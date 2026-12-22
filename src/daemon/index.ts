@@ -313,8 +313,9 @@ import { EXTERNAL_SESSIONS_CHANGED_EVENT, EXTERNAL_SESSIONS_RPC } from '../share
 import { DetectionAgreementLog } from './diagnostics/detectionAgreementLog';
 import { deriveAgentLiveness } from './hooks/agentLiveness';
 import { classifyClaudeStopFailure, classifyCodexTurnCompleted, type TurnFailure } from '../shared/phoneTurnFailure';
-import { authConfigDir, isAuthLostAgent, type AgentAuthLost, type AuthLostAgent, type AuthLostOrigin } from '../shared/agentAuthLost';
+import { authConfigDir, isAuthLostAgent, parseAuthAccount, type AgentAuthLost, type AuthLostAgent, type AuthLostOrigin } from '../shared/agentAuthLost';
 import { AgentLoginGate } from './agentLoginGate';
+import { SignedOutAccounts } from './signedOutAccounts';
 import { refuseSignedOutAgent, SESSION_LOGIN_WAIT_MS } from './web/agentSignedOut';
 import { AgentSetupDetector } from '../main/firstRun/AgentSetupDetector';
 import { serveTurnFailure } from './turnFailure/serveTurnFailure';
@@ -709,6 +710,8 @@ let browserHelpPublisher: string | null = null;
 let noteAuthLost: ((sessionId: string, agent: AuthLostAgent, env: Record<string, string> | undefined, origin: AuthLostOrigin, providerCode?: string, wsl?: WslTarget) => void) | undefined;
 /** N4 — an agent and account was seen to work (a confirmed turn end, or its status said signed in). */
 let noteAuthWorks: ((agent: AuthLostAgent, env: Record<string, string> | undefined, wsl?: WslTarget) => void) | undefined;
+/** N4 — the accounts last seen signed out: a caller nudge waits for them. */
+const signedOutAccounts = new SignedOutAccounts();
 /** N4 — one status probe per agent and account a minute, before a scheduled run and as an agent starts. */
 const agentLoginGate = new AgentLoginGate((agent, env) => new AgentSetupDetector().loginState(agent, env));
 /** The check a box runs before it starts an agent for another PC (offlineEnv
@@ -7150,7 +7153,9 @@ function registerRpcHandlers(
       return { result: 'error' as const, pasted: false };
     }
     return deliverCallerNudge(prompt, {
-      usageHeld: () => usageLimits?.holds(id) === true || treePaused(id),
+      // A caller on a signed-out account waits too: its turn could only fail.
+      usageHeld: () => usageLimits?.holds(id) === true || treePaused(id)
+        || signedOutAccounts.has(agentSlug, sessionManager.getSession(id)?.meta.env),
       input: () => sessionManager.getSession(id)?.bridge,
       refreshDraft: async () => draftOnScreen?.(id),
       deliver: (opts) => deliverPromptToSessionNow(id, agentSlug, incarnationId, prompt, opts, 'caller nudge', 'wmux'),
@@ -10983,6 +10988,7 @@ async function main(): Promise<void> {
   noteAuthLost = (sessionId, agent, env, origin, providerCode, wsl) => {
     const configDir = authConfigDir(agent, env);
     agentLoginGate.forget(agent, configDir);
+    signedOutAccounts.note(agent, configDir);
     const lost: AgentAuthLost = { agent, configDir, origin, ...(providerCode ? { providerCode } : {}), at: Date.now() };
     log('info', `[auth] ${sessionId || (origin === 'schedule' ? 'scheduled run' : 'new pane')}: ${agent} is signed out (${origin}${providerCode ? `, ${providerCode}` : ''})`);
     pipeServer.broadcast({ type: 'agent.auth_lost', sessionId, data: { lost, ...(wsl ? { wsl } : {}) } });
@@ -10990,8 +10996,18 @@ async function main(): Promise<void> {
   noteAuthWorks = (agent, env, wsl) => {
     const configDir = authConfigDir(agent, env);
     agentLoginGate.markWorks(agent, configDir);
+    signedOutAccounts.works(agent, configDir);
     pipeServer.broadcast({ type: 'agent.auth_lost', sessionId: '', data: { works: { agent, configDir }, ...(wsl ? { wsl } : {}) } });
   };
+  // The app's [Sign in again] saw the agent's own status say signed in. App
+  // only: an agent must not be able to end an account's hold.
+  pipeServer.onRpc('daemon.agentAuth.signedIn', async (params, ctx) => {
+    const account = pipeServer.isFirstParty(ctx.clientId) ? parseAuthAccount(params) : null;
+    if (!account) return { ok: false };
+    agentLoginGate.markWorks(account.agent, account.configDir);
+    signedOutAccounts.works(account.agent, account.configDir);
+    return { ok: true };
+  });
   // A re-list nudge for main's HQ approval lane (deck/hqApprovalLane.ts).
   // Subscribed here, not above: that listener runs before `pipeServer` exists.
   // No record field rides along — every subscribed client gets broadcasts.

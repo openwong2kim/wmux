@@ -14,7 +14,7 @@ import {
   notifyOrphanedTasks,
 } from '../fanoutCallerNotify';
 import type { FanoutOrigin } from '../../../shared/fanoutOrigin';
-import { WORKER_IDLE_SUMMARY, WORKER_PROMPT_SUMMARY } from '../fanoutWorkerWatch';
+import { WORKER_IDLE_SUMMARY, WORKER_PROMPT_SUMMARY, workerSignedOutSummary, workerUsageLimitSummary } from '../fanoutWorkerWatch';
 import { remoteReplyWaitText } from '../../worktask/remoteFanout';
 import { buildFanoutCallerNudge, isFanoutCallerNudge, moreSevereKind } from '../../../shared/fanoutCallerNudge';
 import { isCallerNudge } from '../../../shared/prOwnerNudge';
@@ -166,10 +166,10 @@ describe('installFanoutCallerLedgerNotify', () => {
     expect(calls).toEqual([['ws-parent', 'ws-task', 'wtask-1', 'ledger.input_required', 2]]);
   });
 
-  it('stays quiet for the idle flag: the caller got "updated" at the worker\'s last stop', async () => {
+  it.each([WORKER_IDLE_SUMMARY, workerSignedOutSummary('claude'), workerUsageLimitSummary('codex')])('stays quiet for a flag that repeats the worker\'s last turn end: %s', async (summary) => {
     const calls: unknown[][] = [];
     installFanoutCallerLedgerNotify(() => false, (...a) => { calls.push(a); }, ledger);
-    await ledger.update({ id: 'wtask-1', status: 'input_required', actor: { kind: 'system', workspaceId: 'ws-parent' }, expectedRev: 1, summary: WORKER_IDLE_SUMMARY });
+    await ledger.update({ id: 'wtask-1', status: 'input_required', actor: { kind: 'system', workspaceId: 'ws-parent' }, expectedRev: 1, summary });
     expect(ledger.get('wtask-1')?.status).toBe('input_required');
     expect(calls).toEqual([]);
   });

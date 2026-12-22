@@ -10,6 +10,8 @@ import { resolvePtyOwnerWorkspace } from '../workspace/ptyOwnership';
 import { getWorkspaceMirror } from '../workspace/WorkspaceMirror';
 import { getLastBroadcastAgentStatus, hasOutstandingRunningClaim } from '../ipc/handlers/metadata.handler';
 import { createDaemonLaunchProbe, type LaunchProbeDaemon } from '../worktask/fanoutLaunchProbe';
+import { usageLimitHolds } from '../../shared/usageLimit';
+import { getPaneUsageLimit } from '../usageLimit/paneUsageLimits';
 import { installFanoutWorkerWatch, type FanoutWorkerWatch, type WorkerWatchDaemon } from './fanoutWorkerWatch';
 
 export function startFanoutWorkerWatch(
@@ -30,6 +32,10 @@ export function startFanoutWorkerWatch(
     isRunning: (ptyId) => getLastBroadcastAgentStatus(ptyId) === 'running' || hasOutstandingRunningClaim(ptyId),
     isAwaitingInput: (ptyId) => getLastBroadcastAgentStatus(ptyId) === 'awaiting_input',
     agentRunning: (ptyId) => probe.agentRunning(ptyId),
+    usageLimit: (ptyId) => {
+      const limit = getPaneUsageLimit(ptyId);
+      return usageLimitHolds(limit, Date.now()) ? limit : undefined;
+    },
     hasBrain,
   });
   // Its own subscription, not the deck's: that one only runs while Moa is on.

@@ -16,6 +16,11 @@
 //
 // Every wake costs the parent a full agent turn, so it is spent sparingly and
 // fail-closed:
+//   - a worker whose last turn ended because its agent is signed out, or whose
+//     pane is held at a usage limit, is flagged at once with that reason, at
+//     most once per task. Like the idle flag it is the record only: the caller
+//     already got "stopped on an error" for that turn, and a caller on the same
+//     account could only fail a turn on it,
 //   - only a row that is `working` right now, compare-and-swap on its rev
 //     (a row that moved meanwhile is skipped, never retried),
 //   - at most ONE exit/PTY-end wake and ONE idle wake per task, ever (this
@@ -28,6 +33,9 @@
 //   - never for an owner with a brain (Moa hears its workers another way).
 
 import type { TaskLedger } from '../../daemon/ledger/TaskLedger';
+import { authLostKey, parseAgentAuthLost, parseAuthAccount } from '../../shared/agentAuthLost';
+import { agentSlugToDisplay, type AgentSlug } from '../../shared/agentIdentity';
+import type { PaneUsageLimit } from '../../shared/usageLimit';
 import { getTaskLedger } from './taskLedgerHost';
 
 /** A row still `working` this long after the worker's last turn end is flagged. */
@@ -45,11 +53,25 @@ export const WORKER_IDLE_SUMMARY = `worker idle ${FANOUT_WORKER_IDLE_MINUTES}m a
 /** The same flag for a worker whose pane shows it waiting on a prompt (a later turn stopped there, with no Stop). */
 export const WORKER_PROMPT_SUMMARY = `worker waiting on a prompt in its pane ${FANOUT_WORKER_IDLE_MINUTES}m after its last turn`;
 
+const WORKER_STOPPED_PREFIX = 'worker stopped: ';
+export const workerSignedOutSummary = (agent: AgentSlug): string => `${WORKER_STOPPED_PREFIX}${agentSlugToDisplay(agent)} is signed out`;
+export const workerUsageLimitSummary = (agent: AgentSlug): string => `${WORKER_STOPPED_PREFIX}${agentSlugToDisplay(agent)} reached its usage limit`;
+/** A flag that is the ledger's record only: the caller heard of that turn end when it happened. */
+export function isRecordOnlyWorkerFlag(summary: string | undefined): boolean {
+  return summary === WORKER_IDLE_SUMMARY || summary?.startsWith(WORKER_STOPPED_PREFIX) === true;
+}
+/** A failed turn's end is reported right after its sign-in loss; a failure later than this is another one. */
+const SAME_TURN_MS = 60_000;
+
 type SessionListener = (payload: { sessionId: string }) => void;
-type WatchedEvent = 'session:agentProcessExit' | 'session:died' | 'session:restarted';
+type WatchedEvent = 'session:agentProcessExit' | 'session:died' | 'session:destroyed' | 'session:restarted';
+
+type AuthListener = (payload: { sessionId: string; lost?: unknown; works?: unknown }) => void;
 
 /** The slice of DaemonClient the watch subscribes to. */
 export interface WorkerWatchDaemon {
+  on(event: 'agent:authLost', listener: AuthListener): unknown;
+  off(event: 'agent:authLost', listener: AuthListener): unknown;
   on(event: WatchedEvent, listener: SessionListener): unknown;
   off(event: WatchedEvent, listener: SessionListener): unknown;
 }
@@ -67,6 +89,8 @@ export interface FanoutWorkerWatchPorts {
   isAwaitingInput?: (ptyId: string) => boolean;
   /** True when an agent is running in the pane again; undefined = can't tell. */
   agentRunning?: (ptyId: string) => Promise<boolean | undefined>;
+  /** The usage-limit hold on a pane while it lasts, else undefined. */
+  usageLimit?: (ptyId: string) => PaneUsageLimit | undefined;
   hasBrain: (ownerWorkspaceId: string) => boolean;
   ledger?: TaskLedger;
   now?: () => number;
@@ -103,6 +127,9 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
   const workerPty = new Map<string, string>();
   const exitWoken = new Set<string>();
   const idleWoken = new Set<string>();
+  const stopFlagged = new Set<string>();
+  /** ptyId → the sign-in loss its last turn ended on. */
+  const signedOut = new Map<string, { key: string; summary: string; at: number }>();
   const inFlight = new Set<string>();
   const graceTimers = new Set<ReturnType<typeof setTimeout>>();
   let disposed = false;
@@ -163,6 +190,37 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     return { id: e.id, rev: e.rev };
   };
 
+  /** A pane waiting on a prompt still reads as running; it is not work in progress. */
+  const awaiting = (p: string): boolean => ports.isAwaitingInput?.(p) === true;
+  const working = (p: string): boolean => ports.isRunning(p) && !awaiting(p);
+
+  /** Why the pane's agent cannot go on, when that is known. */
+  const stopReason = (ptyId: string): { summary: string; at: number } | undefined => {
+    const lost = signedOut.get(ptyId);
+    if (lost) return lost;
+    const limit = ports.usageLimit?.(ptyId);
+    return limit ? { summary: workerUsageLimitSummary(limit.provider), at: limit.detectedAt } : undefined;
+  };
+
+  /** The worker's turn is over and wmux knows why: say so on its row now. */
+  const flagStopped = async (ptyId: string): Promise<void> => {
+    if (disposed || !stopReason(ptyId)) return;
+    const task = await taskOfPty(ptyId);
+    // Read again: the reason can go while the pane is looked up.
+    const reason = stopReason(ptyId);
+    if (disposed || !task || !reason || stopFlagged.has(task.id) || inFlight.has(task.id)) return;
+    const entry = ledger().get(task.id);
+    // A row that moved since that turn end was moved by someone who knew.
+    if (!entry || entry.updatedAt > reason.at) return;
+    if (ports.workspacePtyIds(entry.taskWorkspaceId)?.some((p) => p !== ptyId && working(p))) return;
+    inFlight.add(task.id);
+    try {
+      if (await flag(task.id, task.rev, reason.summary)) stopFlagged.add(task.id);
+    } finally {
+      inFlight.delete(task.id);
+    }
+  };
+
   const wait = (ms: number): Promise<void> =>
     new Promise<void>((resolve) => {
       const t = setTimeout(() => {
@@ -206,16 +264,37 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     }
   };
 
-  const onExit: SessionListener = (p) => void onEnded(p?.sessionId, 'exit');
-  const onDied: SessionListener = (p) => void onEnded(p?.sessionId, 'died');
+  const onExit: SessionListener = (p) => {
+    signedOut.delete(p?.sessionId);
+    void onEnded(p?.sessionId, 'exit');
+  };
+  const onDied: SessionListener = (p) => {
+    signedOut.delete(p?.sessionId);
+    void onEnded(p?.sessionId, 'died');
+  };
   const onRestarted: SessionListener = (p) => {
     if (p?.sessionId && diedRestarted.has(p.sessionId)) diedRestarted.set(p.sessionId, true);
   };
+  const onAuth: AuthListener = (p) => {
+    const works = parseAuthAccount(p?.works);
+    if (works) {
+      const key = authLostKey(works.agent, works.configDir);
+      for (const [ptyId, lost] of signedOut) if (lost.key === key) signedOut.delete(ptyId);
+      return;
+    }
+    const lost = parseAgentAuthLost(p?.lost);
+    if (!lost || lost.origin !== 'turn' || !p.sessionId) return;
+    signedOut.set(p.sessionId, { key: authLostKey(lost.agent, lost.configDir), summary: workerSignedOutSummary(lost.agent), at: now() });
+    void flagStopped(p.sessionId);
+  };
+  const onGone: SessionListener = (p) => { signedOut.delete(p?.sessionId); };
 
   const detach = (client: WorkerWatchDaemon): void => {
     client.off('session:agentProcessExit', onExit);
     client.off('session:died', onDied);
     client.off('session:restarted', onRestarted);
+    client.off('agent:authLost', onAuth);
+    client.off('session:destroyed', onGone);
   };
 
   /** Follow the current daemon client: it connects after install and is replaced on reconnect. */
@@ -235,6 +314,8 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
       client.on('session:agentProcessExit', onExit);
       client.on('session:died', onDied);
       client.on('session:restarted', onRestarted);
+      client.on('agent:authLost', onAuth);
+      client.on('session:destroyed', onGone);
     }
   };
 
@@ -250,6 +331,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     if (t.to === 'completed' || t.to === 'cancelled') {
       exitWoken.delete(t.entry.id);
       idleWoken.delete(t.entry.id);
+      stopFlagged.delete(t.entry.id);
     }
   });
 
@@ -258,6 +340,8 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     if (disposed || tracked.size === 0) return;
     const at = now();
     for (const [taskId, t] of [...tracked]) {
+      // A stop whose flag had to wait (another pane of the task was at work).
+      if (!working(t.ptyId)) await flagStopped(t.ptyId);
       if (idleWoken.has(taskId) || inFlight.has(taskId) || at - t.lastStopAt < idleMs) continue;
       const entry = ledger().get(taskId);
       if (!entry) {
@@ -268,18 +352,14 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
       // question) starts its idle clock at the move.
       if (entry.status !== 'working' || at - entry.updatedAt < idleMs) continue;
       // A worker stuck on a prompt in a later turn sends no Stop: this flag is
-      // all the caller hears of it. A pane waiting on a prompt still reads as
-      // running (its turn's running claim is not settled by the prompt), so it
-      // is not work in progress here.
-      const awaiting = (p: string): boolean => ports.isAwaitingInput?.(p) === true;
-      const working = (p: string): boolean => ports.isRunning(p) && !awaiting(p);
+      // all the caller hears of it.
       if (working(t.ptyId)) continue;
       // Any agent turn running in the task workspace is work on the task.
       if (ports.workspacePtyIds(entry.taskWorkspaceId)?.some(working)) continue;
       inFlight.add(taskId);
       try {
-        const prompt = awaiting(t.ptyId);
-        if (await flag(taskId, entry.rev, prompt ? WORKER_PROMPT_SUMMARY : WORKER_IDLE_SUMMARY)) idleWoken.add(taskId);
+        const summary = awaiting(t.ptyId) ? WORKER_PROMPT_SUMMARY : stopReason(t.ptyId)?.summary ?? WORKER_IDLE_SUMMARY;
+        if (await flag(taskId, entry.rev, summary)) idleWoken.add(taskId);
       } finally {
         inFlight.delete(taskId);
       }
@@ -295,6 +375,8 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
       if (ev.kind !== 'agent.stop' && ev.kind !== 'agent.stop_failure') return;
       // A shell command end or a rejected turn-end candidate is not the agent's turn end.
       if (ev.source === 'osc133' || ev.decision === 'internal') return;
+      const lost = signedOut.get(ev.ptyId);
+      if (lost && (ev.kind === 'agent.stop' || now() - lost.at > SAME_TURN_MS)) signedOut.delete(ev.ptyId);
       try {
         const entry = ledger().findOpenByTaskWorkspace(ev.workspaceId);
         if (!entry) return;
@@ -304,6 +386,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
         if (prev && prev.ptyId !== ev.ptyId) return;
         tracked.set(entry.id, { ptyId: ev.ptyId, lastStopAt: now() });
         workerPty.set(ev.ptyId, entry.id);
+        void flagStopped(ev.ptyId);
       } catch {
         // best effort
       }
@@ -318,6 +401,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
       attached = null;
       tracked.clear();
       workerPty.clear();
+      signedOut.clear();
     },
   };
 }
