@@ -28,7 +28,7 @@ export interface CallerNudgeReply {
 }
 
 export interface CallerNudgeDeps {
-  /** The pane cannot take a turn now: a usage limit, a paused tree, a signed-out account. */
+  /** The pane cannot take a turn now: a usage limit, a paused tree, its own agent signed out. */
   usageHeld: () => boolean;
   /** The session's input state; undefined when the session is gone. */
   input: () => { hasDraft(): boolean; isKeyInputQuietFor(ms: number): boolean } | undefined;

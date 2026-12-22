@@ -19,8 +19,8 @@
 //   - a worker whose last turn ended because its agent is signed out, or whose
 //     pane is held at a usage limit, is flagged at once with that reason, at
 //     most once per task. Like the idle flag it is the record only: the caller
-//     already got "stopped on an error" for that turn, and a caller on the same
-//     account could only fail a turn on it,
+//     already got "stopped on an error" for that turn (held by the daemon while
+//     the caller's own agent is signed out),
 //   - only a row that is `working` right now, compare-and-swap on its rev
 //     (a row that moved meanwhile is skipped, never retried),
 //   - at most ONE exit/PTY-end wake and ONE idle wake per task, ever (this
