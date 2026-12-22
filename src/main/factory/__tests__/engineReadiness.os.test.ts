@@ -75,15 +75,17 @@ describe('engineReadiness', () => {
   const onApiKey = (key: string | null) => () =>
     resolveBotClaudeAuth(() => ({ claudeAuth: 'apiKey' }), () => ({ status: () => ({ set: true }), key: () => key }) as unknown as ClaudeApiKeyStore);
 
-  it('bots on a usable API key: no sign-in is asked for, claude must still run, and the answer never holds the key', async () => {
+  it('bots on a usable API key: a missing sign-in is only named (workers use it), claude must still run, and the answer never holds the key', async () => {
     const key = 'sk-test-0123456789abcdef';
     const credential = vi.fn(async () => ({ ok: false as const, reason: 'not-found' }));
     const deps = { claudeExecutable: () => '/bin/claude', credential, claudeAuth: onApiKey(key) };
-    expect(await readinessOf({ ...deps, probe: async () => ({ ok: true as const, version: 'x' }) })).toEqual({ ready: true });
+    const probe = async () => ({ ok: true as const, version: 'x' });
+    expect(await readinessOf({ ...deps, probe })).toEqual({ ready: true, claudeSignedOut: true });
+    expect(await readinessOf({ ...deps, probe, credential: async () => ({ ok: true }) })).toEqual({ ready: true });
+    expect(await readinessOf({ ...deps, probe, credential: async () => ({ ok: false, reason: 'read-error' }) })).toEqual({ ready: true });
     const broken = await readinessOf({ ...deps, probe: async () => ({ ok: false as const, detail: 'exited 127' }) });
     expect(broken).toMatchObject({ ready: false, reason: 'claude-unusable' });
     expect(JSON.stringify(broken)).not.toContain(key);
-    expect(credential).not.toHaveBeenCalled();
   });
 
   it('bots on an API key with none usable: key missing, even while Claude is signed in', async () => {
@@ -128,6 +130,15 @@ describe('startEngineLogin', () => {
     expect(claudeLoginLine('win32', 'powershell.exe')).toBe('$env:CLAUDE_CONFIG_DIR=$null; claude auth login');
     expect(claudeLoginLine('win32', 'C:\\Windows\\System32\\cmd.exe')).toBe('set "CLAUDE_CONFIG_DIR=" & claude auth login');
     expect(claudeLoginLine('win32', 'C:\\Program Files\\Git\\bin\\bash.exe')).toBe('env -u CLAUDE_CONFIG_DIR claude auth login');
+  });
+
+  it('runs the claude the bots run by its full path, quoted for the shell; a script or an unquotable path stays `claude`', () => {
+    expect(claudeLoginLine('darwin', undefined, undefined, "/Users/o'b/.local/bin/claude")).toBe(`env -u CLAUDE_CONFIG_DIR '/Users/o'\\''b/.local/bin/claude' auth login`);
+    expect(claudeLoginLine('win32', 'pwsh.exe', undefined, 'C:\\u v\\claude.exe')).toBe("$env:CLAUDE_CONFIG_DIR=$null; & 'C:\\u v\\claude.exe' auth login");
+    expect(claudeLoginLine('win32', 'cmd.exe', undefined, 'C:\\u v\\claude.exe')).toBe('set "CLAUDE_CONFIG_DIR=" & "C:\\u v\\claude.exe" auth login');
+    expect(claudeLoginLine('win32', 'cmd.exe', undefined, 'C:\\%X%\\claude.exe')).toBe('set "CLAUDE_CONFIG_DIR=" & claude auth login');
+    expect(claudeLoginLine('win32', 'pwsh.exe', undefined, 'C:\\npm\\cli.js')).toBe('$env:CLAUDE_CONFIG_DIR=$null; claude auth login');
+    expect(claudeLoginLine('darwin', undefined, undefined, null)).toBe('env -u CLAUDE_CONFIG_DIR claude auth login');
   });
 
   it('with a Claude config folder, the sign-in goes to that exact folder (the one readiness reads and the bots run on), quoted for the shell', () => {
