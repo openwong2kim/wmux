@@ -32,6 +32,9 @@ let hosts: ChatV2Host[] = [];
 
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chatv2-host-')); });
 afterEach(async () => {
+  // A test that timed out under fake timers never reached its own restore, and
+  // dispose() and the retry below need real ones.
+  vi.useRealTimers();
   // dispose() waits (up to its timeout) for the record each host is writing.
   // Newest first, one at a time: several hosts can hold the same record.
   for (const host of hosts.reverse()) await host.dispose();
@@ -951,12 +954,17 @@ describe('chat v2 host: handoff and interrupt guards', () => {
 
 /**
  * Settle `pending` under fake timers, moving the clock in steps and letting
- * real I/O (the registry's and the store's writes) run in between.
+ * real I/O (the registry's and the store's writes) run in between. The clock
+ * moves until `pending` settles, however long that I/O takes: a timer armed
+ * after the last step would never fire. The deadline is in real time (Date is
+ * not faked) and inside the lane's 30 s, so a real hang fails here, by name.
  */
 async function settleOnFakeClock<T>(pending: Promise<T>): Promise<T> {
   let done = false;
-  void pending.finally(() => { done = true; });
-  for (let i = 0; i < 200 && !done; i++) {
+  void pending.catch(() => undefined).finally(() => { done = true; });
+  const deadline = Date.now() + 20_000;
+  while (!done) {
+    if (Date.now() > deadline) throw new Error('not settled after 20 s of moving the fake clock');
     await vi.advanceTimersByTimeAsync(100);
     await new Promise((resolve) => setImmediate(resolve));
   }
