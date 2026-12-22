@@ -213,18 +213,29 @@ jobs:
 
   # macOS (Apple Silicon), on one runner: hosted macOS runners are few, so the
   # leg is not split. rerun-abandoned-macos.yml matches this name.
+  #
+  # Not on pull requests: the leg holds a macOS runner for 26-36 min, and the
+  # required "first-run e2e (macos-15)" then waits an hour or more for one. On
+  # a pull request macOS is still covered by ci.yml's "first-run e2e (macos-15)"
+  # (the terminal core built, the app packaged and driven), by "native-terminal
+  # (macos-15)" when the daemon, the terminal core or shared code changes, and
+  # by "native-hooks (macos-arm64)" when the native bridge does. The full test
+  # suite is not: a failure there that only macOS shows appears on main, after
+  # the merge. To run it before that, for a change to PTY, process, socket or
+  # file code, run this workflow by hand on the branch (Linux runs too):
+  #   gh workflow run ci-cross-platform-baseline.yml --ref <branch>
   # No windows leg: it ran `npm test` serially, the same suites ci.yml already
   # runs on windows-latest, and was the slowest job on every PR.
   baseline-macos:
     name: Baseline (macos-15)
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request'
     # On main at most one leg runs and one waits: GitHub keeps one waiting job
     # per group and cancels it when a newer one arrives, so the newest commit
     # has the waiting place, and a running leg is never cancelled. A burst of
     # merges then costs two legs instead of one per commit. A commit whose leg
     # lost its place shows it as cancelled; the newer commit's leg covers its
-    # change too. rerun-abandoned-macos.yml does not rerun such a leg. A pull
-    # request's run and one started by hand have a group of their own.
+    # change too. rerun-abandoned-macos.yml does not rerun such a leg. A run
+    # started by hand has a group of its own.
     concurrency:
       group: baseline-macos-${{ github.event_name == 'push' && 'main' || github.run_id }}
       cancel-in-progress: false

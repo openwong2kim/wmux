@@ -32,6 +32,14 @@ describe('Cross-Platform Baseline legs', () => {
     expect(linux.steps.filter((s) => s.run === '${{ env.TEST_COMMAND }}')).toHaveLength(1);
   });
 
+  it('runs macOS on pushes to main and by hand, not on pull requests, where Linux runs', () => {
+    const workflow = YAML.parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci-cross-platform-baseline.yml'), 'utf8'));
+    expect(Object.keys(workflow.on)).toEqual(['push', 'pull_request', 'workflow_dispatch']);
+    expect(workflow.on.push.branches).toEqual(['main']);
+    expect(macos.if).toBe("github.event_name != 'pull_request'");
+    expect(linux.if).toBe("github.event_name != 'pull_request' || github.event.pull_request.draft == false");
+  });
+
   it('gives every leg its own artifact names', () => {
     const reports = [...linux.strategy.matrix.include.map((leg) => leg.report), macos.env.REPORT];
     expect(new Set(reports).size).toBe(reports.length);
