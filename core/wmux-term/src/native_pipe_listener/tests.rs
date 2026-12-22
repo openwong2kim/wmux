@@ -112,8 +112,11 @@ fn ran_in_own_process(test: &str) -> bool {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     // A filter that matches no test exits 0: the marker proves the test ran.
+    // libtest may print "test <name> ... " ahead of it on the same line.
     let prefix = format!("{HANDLE_COUNT_MARKER} {test}:");
-    let marker = stdout.lines().find(|line| line.starts_with(&prefix));
+    let marker = stdout
+        .lines()
+        .find_map(|line| line.find(&prefix).map(|at| &line[at..]));
     assert!(
         output.status.success() && marker.is_some(),
         "{test} in its own process: {}\n{stdout}\n{stderr}",
@@ -838,7 +841,6 @@ fn connect_and_disconnect_cycles_return_to_baseline() {
     let workers = worker_count();
     let handles = process_handle_count();
     for _ in 0..200 {
-        std::mem::forget(std::fs::File::open(std::env::current_exe().unwrap()).unwrap()); // TEMP leak
         let client = Client::open(&name);
         let conn = accept(&listener);
         drop(client);
@@ -897,7 +899,6 @@ fn finished_conns_release_their_handles_while_still_referenced() {
     let handles = process_handle_count();
     let mut owners = Vec::new();
     for round in 0..100 {
-        std::mem::forget(std::fs::File::open(std::env::current_exe().unwrap()).unwrap()); // TEMP leak
         let client = Client::open(&name);
         let conn = accept(&listener);
         if round % 2 == 0 {
@@ -1285,7 +1286,6 @@ fn shutdown_during_a_delayed_token_read_waits_for_it() {
     }
     let handles = process_handle_count();
     for _ in 0..20 {
-        std::mem::forget(std::fs::File::open(std::env::current_exe().unwrap()).unwrap()); // TEMP leak
         let name = pipe_name();
         let (notify, _rx) = notifier();
         let listener = Listener::bind(&name, 4, notify).unwrap();

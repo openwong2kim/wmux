@@ -71,13 +71,15 @@ jobs:
             for i in $(seq 1 $n); do
               if cargo test --manifest-path core/wmux-term/Cargo.toml --features native-core --locked -- --nocapture > log.txt 2>&1; then r=ok; else r=FAILED; fails=$((fails+1)); fi
               echo "== $mode run $i: $r ($(grep -E '^test result:' log.txt | head -1))"
-              grep -E '^handle count ' log.txt | sort -u
-              grep -E '^test .* FAILED$|^    native_pipe_listener' log.txt || true
+              grep -o 'handle count .*' log.txt | sort -u || true
+              if [ $r = FAILED ]; then grep -E -A40 '^---- ' log.txt | head -120 || true; fi
             done
             echo "== $mode: $fails of $n runs failed"
           }
           # Old behaviour: the marker variable makes each test run in place, beside the rest.
-          run own-process-with-leak 3
+          # Old behaviour: the marker variable makes each test run in place, beside the rest.
+          WMUX_PIPE_LISTENER_TEST_OWN_PROCESS=1 run in-process 15
+          run own-process 30
       - name: Rust interpreter and grid unit tests
         run: cargo test --manifest-path core/wmux-term/Cargo.toml --no-default-features --locked
       # The pipe listener's tests read back its mandatory label. The hosted runner
