@@ -9,14 +9,19 @@
 //     person after its loss, and the model answered in that turn (a tool hook
 //     of the lead, or a confirmed turn end),
 //   - weak: the app's [Sign in again] saw the status command say signed in, or
-//     an agent started after the losses answered a prompt.
+//     an agent started after the losses answered a prompt. The latter gives a
+//     pane that already had its continue no second one: only a person does.
 // On weak evidence one pane goes first (the oldest loss that can take the
 // message) and the rest wait until the model answers it. A first pane that
 // cannot take the message, or whose turn goes nowhere, passes its turn on.
 //
 // Nothing loops: a pane that fails again after our continue gets no other one
 // until a person gives new evidence, and a failure of a turn that started
-// after the evidence withdraws it. Memory only: a daemon restart replaces every
+// after the evidence withdraws it.
+//
+// One switch, the app's setting, off until the app says otherwise, and the panes
+// whose work was handed on to another pane: those are never continued, until a
+// person prompts them again. Memory only: a daemon restart replaces every
 // agent process, and session resume owns those panes.
 
 import type { AgentSlug } from '../../shared/agentIdentity';
@@ -58,13 +63,13 @@ interface Entry {
   promptAt?: number;
   /** That turn is our continue (sent, or being sent). */
   ours: boolean;
-  /** The evidence our last continue was spent on, when the pane failed again after it. */
+  /** What people had shown when our last continue was spent, once the pane failed again after it. */
   spentOn?: number;
   retryAt: number;
 }
 
 interface Account {
-  /** Counts the evidence people gave. */
+  /** Counts the evidence people gave (an agent start is not theirs). */
   evidence: number;
   signal: 'weak' | 'strong' | null;
   since: number;
@@ -73,14 +78,16 @@ interface Account {
   nextAt: number;
 }
 
-/** Lead hooks that can only follow a model answer. */
-const ANSWER_KINDS: ReadonlySet<string> = new Set(['agent.tool_started', 'agent.activity', 'agent.awaiting_permission']);
-
 export class AuthResumeRegistry {
   private readonly entries = new Map<string, Entry>();
   private readonly accounts = new Map<string, Account>();
-  /** Pane → continue it automatically (the app's setting); kept while the pane lives. */
-  private readonly armed = new Map<string, boolean>();
+  private enabled = false;
+  /** Pane → where its work went, as the app last said. */
+  private handedOn: ReadonlyMap<string, string> = new Map();
+  /** Panes whose conversation the daemon itself copied to another pane. */
+  private readonly copied = new Set<string>();
+  /** Handed-on panes a person prompted since: theirs again. */
+  private readonly takenBack = new Set<string>();
   private readonly lastPromptAt = new Map<string, number>();
   /** Pane → its agent process and when that was first seen. */
   private readonly agents = new Map<string, { pid: number; startedAt: number; answered: boolean }>();
@@ -92,12 +99,21 @@ export class AuthResumeRegistry {
     this.now = deps.now ?? Date.now;
   }
 
-  /** The app's per-pane switch. False for a pane with nothing to continue. */
-  setArmed(sessionId: string, on: boolean): boolean {
-    if (!this.entries.has(sessionId)) return false;
-    this.armed.set(sessionId, on);
-    this.ensureTimer();
-    return true;
+  /** The app's setting, and every pane whose work went on elsewhere (pane → where). Both replaced whole. */
+  configure(on: boolean, handedOn: ReadonlyMap<string, string>): void {
+    for (const [id, to] of handedOn) if (this.handedOn.get(id) !== to) this.takenBack.delete(id);
+    this.enabled = on;
+    this.handedOn = handedOn;
+  }
+
+  /** The daemon copied this pane's conversation for another pane to continue. */
+  noteCopied(sessionId: string): void {
+    this.copied.add(sessionId);
+    this.takenBack.delete(sessionId);
+  }
+
+  private continuable(sessionId: string): boolean {
+    return this.enabled && (this.takenBack.has(sessionId) || !(this.handedOn.has(sessionId) || this.copied.has(sessionId)));
   }
 
   /** A turn of this pane ended on its sign-in. */
@@ -125,26 +141,27 @@ export class AuthResumeRegistry {
     this.ensureTimer();
   }
 
-  /** A hook of exactly this pane. `subagent`: it is not the lead's own. */
-  noteHook(sessionId: string, key: string, kind: string, at: number, subagent: boolean): void {
-    if (kind === 'agent.user_prompt_submit') {
-      this.lastPromptAt.set(sessionId, at);
-      const entry = this.entries.get(sessionId);
-      if (entry && at >= entry.lostAt) entry.promptAt = at;
-      return;
-    }
-    if (!subagent && ANSWER_KINDS.has(kind)) this.noteAnswer(sessionId, key, at);
+  /** A prompt reached the agent in this pane: a person's, or our continue. */
+  notePrompt(sessionId: string, at: number): void {
+    this.lastPromptAt.set(sessionId, at);
+    const entry = this.entries.get(sessionId);
+    if (entry?.ours !== true) this.takenBack.add(sessionId);
+    if (entry && at >= entry.lostAt) entry.promptAt = at;
   }
 
   /** The model answered in this pane: a lead tool hook, or a confirmed normal turn end. */
   noteAnswer(sessionId: string, key: string, at: number): void {
     const entry = this.entries.get(sessionId);
     if (entry) {
-      if (entry.promptAt === undefined || at < entry.promptAt) return;
+      // With no prompt seen (its hook was lost, or Claude started the turn
+      // itself), an answer after the loss says the same.
+      if (at <= (entry.promptAt ?? entry.lostAt)) return;
       this.entries.delete(sessionId);
       const account = this.account(entry.key);
-      if (!entry.ours) this.evidence(entry.key, 'strong', sessionId);
-      else if (account.probe?.sessionId === sessionId) {
+      if (!entry.ours) {
+        account.evidence += 1;
+        this.evidence(entry.key, 'strong', sessionId);
+      } else if (account.probe?.sessionId === sessionId) {
         account.probe = undefined;
         account.signal = 'strong';
         this.deps.log?.(`[auth] ${sessionId} works again; its account's other panes follow`);
@@ -162,13 +179,14 @@ export class AuthResumeRegistry {
 
   /** The app's status check said this account is signed in. */
   noteSignedIn(key: string): void {
+    this.account(key).evidence += 1;
     this.evidence(key, 'weak', 'sign in again');
   }
 
-  /** A turn of this pane ended on something other than its sign-in. */
+  /** A turn of this pane ended on something other than its sign-in, or was interrupted. */
   noteOtherFailure(sessionId: string, at: number): void {
     const entry = this.entries.get(sessionId);
-    if (entry?.promptAt !== undefined && at >= entry.promptAt) this.forget(sessionId);
+    if (entry && at > (entry.promptAt ?? entry.lostAt)) this.forget(sessionId);
   }
 
   /** An agent process runs in the pane. A new one is a new conversation. */
@@ -178,7 +196,7 @@ export class AuthResumeRegistry {
     this.agents.set(sessionId, { pid, startedAt: this.now(), answered: false });
   }
 
-  /** This loss is nobody's to continue any more. */
+  /** This loss is nobody's to continue any more (also: the pane shows another conversation now). */
   forget(sessionId: string): void {
     const entry = this.entries.get(sessionId);
     this.entries.delete(sessionId);
@@ -197,7 +215,8 @@ export class AuthResumeRegistry {
   /** The pane closed. */
   drop(sessionId: string): void {
     this.agentGone(sessionId);
-    this.armed.delete(sessionId);
+    this.copied.delete(sessionId);
+    this.takenBack.delete(sessionId);
   }
 
   /** One pass over the accounts with evidence. Never overlaps itself. Public for tests. */
@@ -221,7 +240,7 @@ export class AuthResumeRegistry {
 
   dispose(): void {
     this.stopTimer();
-    for (const m of [this.entries, this.accounts, this.armed, this.lastPromptAt, this.agents]) m.clear();
+    for (const m of [this.entries, this.accounts, this.copied, this.takenBack, this.lastPromptAt, this.agents]) m.clear();
   }
 
   /** Continue the oldest waiting pane that can take the message. */
@@ -232,7 +251,7 @@ export class AuthResumeRegistry {
       .sort((a, b) => a.lostAt - b.lostAt);
     for (const entry of waiting) {
       const stillWanted = (): boolean => this.entries.get(entry.sessionId) === entry && entry.promptAt === undefined
-        && this.armed.get(entry.sessionId) === true && account.signal !== null;
+        && this.continuable(entry.sessionId) && account.signal !== null;
       if (!stillWanted()) continue;
       // Claimed before the send: its hooks can arrive before the send returns.
       entry.ours = true;
@@ -245,11 +264,13 @@ export class AuthResumeRegistry {
       }
       if (account.probe?.sessionId === entry.sessionId) account.probe = undefined;
       entry.ours = false;
-      if (result === 'unavailable' || result === 'session_changed') {
+      if (result === 'session_changed') {
         if (this.entries.get(entry.sessionId) === entry) this.entries.delete(entry.sessionId);
       } else if (result === 'error') {
         entry.spentOn = evidence; // the text may be in the composer: never typed twice
       } else {
+        // 'unavailable' too: one failed process read. An agent that is gone is
+        // reported on its own (agentGone).
         entry.retryAt = this.now() + AUTH_RESUME_RETRY_MS;
       }
       if (!account.signal) return;
@@ -257,14 +278,13 @@ export class AuthResumeRegistry {
   }
 
   private waits(e: Entry): boolean {
-    return !e.ours && e.promptAt === undefined && this.armed.get(e.sessionId) === true;
+    return !e.ours && e.promptAt === undefined && this.continuable(e.sessionId);
   }
 
   private evidence(key: string, signal: 'weak' | 'strong', from: string): void {
     // Strong evidence stands for a turn still running from before it, too.
     if (signal === 'weak' && ![...this.entries.values()].some((e) => e.key === key)) return;
     const account = this.account(key);
-    account.evidence += 1;
     if (signal === 'strong' || account.signal === null) {
       account.signal = signal;
       account.since = this.now();

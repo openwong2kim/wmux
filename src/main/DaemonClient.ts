@@ -1,6 +1,6 @@
 import net from 'node:net';
 import fs from 'node:fs';
-import type { AuthAccount } from '../shared/agentAuthLost';
+import type { AuthAccount, ContinueAfterSignIn } from '../shared/agentAuthLost';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
 import type { PaneProviderWait } from '../shared/providerWait';
 import { PANE_TREE_RPC, type PaneTreeAction, type PaneTreePausedEntry, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
@@ -1487,11 +1487,11 @@ export class DaemonClient extends EventEmitter {
     await this.rpc('daemon.agentAuth.signedIn', { ...account }).catch(() => undefined); // an older daemon holds nothing
   }
 
-  /** Whether a pane stopped by an expired sign-in is continued once its account works. False when it has none, or the daemon predates it. */
-  async setContinueAfterSignIn(id: string, on: boolean): Promise<boolean> {
+  /** Whether panes stopped by an expired sign-in are continued, and which never are. False when the daemon predates it (it continues none). */
+  async setContinueAfterSignIn(state: ContinueAfterSignIn): Promise<boolean> {
     if (!this.isConnected) return false;
     try {
-      const response = await this.rpc('daemon.agentAuth.setContinue', { id, on }) as { ok?: unknown };
+      const response = await this.rpc('daemon.agentAuth.setContinue', { ...state }) as { ok?: unknown };
       return response.ok === true;
     } catch {
       return false;

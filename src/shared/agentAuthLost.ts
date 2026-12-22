@@ -60,6 +60,22 @@ export function continuesAfterSignIn(value: unknown): value is AuthLostAgent {
   return isAuthLostAgent(value) && agentRow(value)?.continueAfterSignIn === true;
 }
 
+/** The app's setting to continue panes after a sign-in, and the panes whose
+ *  work was handed on (pane → the tab it went on in): never continued. */
+export interface ContinueAfterSignIn {
+  on: boolean;
+  handedOn: Record<string, string>;
+}
+
+/** Validate a setting that crossed a process boundary; anything malformed is null. */
+export function parseContinueAfterSignIn(value: unknown): ContinueAfterSignIn | null {
+  const v = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  if (typeof v.on !== 'boolean' || !v.handedOn || typeof v.handedOn !== 'object' || Array.isArray(v.handedOn)) return null;
+  const pairs = Object.entries(v.handedOn as Record<string, unknown>);
+  if (!pairs.every((p): p is [string, string] => typeof p[1] === 'string')) return null;
+  return { on: v.on, handedOn: Object.fromEntries(pairs) };
+}
+
 export function authConfigEnvKey(agent: AuthLostAgent): 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME' {
   const key = accountEnvOf(agent);
   if (!key) throw new Error(`no account variable for ${agent}`);

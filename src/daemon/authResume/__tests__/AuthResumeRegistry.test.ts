@@ -14,14 +14,13 @@ describe('AuthResumeRegistry', () => {
 
   /** A pane whose turn, started by a person, died on the sign-in. */
   const lose = (id: string, key = A): void => {
-    reg.noteHook(id, key, 'agent.user_prompt_submit', clock, false);
+    reg.notePrompt(id, clock);
     clock += 1_000;
     reg.noteLost(id, key);
-    reg.setArmed(id, true);
     clock += 1_000;
   };
-  const prompt = (id: string, key = A): void => { clock += 1_000; reg.noteHook(id, key, 'agent.user_prompt_submit', clock, false); };
-  const answer = (id: string, key = A): void => { clock += 1_000; reg.noteHook(id, key, 'agent.tool_started', clock, false); };
+  const prompt = (id: string, _key = A): void => { clock += 1_000; reg.notePrompt(id, clock); };
+  const answer = (id: string, key = A): void => { clock += 1_000; reg.noteAnswer(id, key, clock); };
   const pass = async (ms = AUTH_RESUME_PACE_MS): Promise<void> => { clock += ms; await reg.tick(); };
 
   beforeEach(() => {
@@ -40,6 +39,7 @@ describe('AuthResumeRegistry', () => {
         return result;
       },
     });
+    reg.configure(true, new Map());
     for (const id of Object.keys(pids)) reg.noteAgent(id, pids[id]);
     clock += 1_000;
   });
@@ -72,15 +72,25 @@ describe('AuthResumeRegistry', () => {
     expect(sent).toEqual(['w1', 'w2']);
   });
 
-  it("a subagent's tool hook, or one from before the prompt, is no proof", async () => {
+  it('an answer from before the prompt is no proof', async () => {
     lose('caller');
     lose('w1');
-    answer('caller');
     prompt('caller');
-    reg.noteHook('caller', A, 'agent.tool_started', clock + 1, true);
-    reg.noteHook('caller', A, 'agent.tool_started', clock - 1, false);
+    reg.noteAnswer('caller', A, clock - 1);
     await pass();
     expect(sent).toEqual([]);
+  });
+
+  it('an answer whose prompt was never seen is proof, and the pane is not typed into later', async () => {
+    lose('caller');
+    lose('w1');
+    reg.noteAnswer('caller', A, clock - 3_500); // a late hook of the turn that failed
+    await pass();
+    expect(sent).toEqual([]);
+    answer('caller');
+    await pass();
+    await pass();
+    expect(sent).toEqual(['w1']);
   });
 
   it('an agent relaunched in the same shell gets nothing', async () => {
@@ -140,8 +150,8 @@ describe('AuthResumeRegistry', () => {
       expect(sent).toEqual(['w2']);
     });
 
-    it('a pane that was busy is asked again later', async () => {
-      answers.w1 = 'busy';
+    it.each(['busy', 'unavailable'] as const)('a pane that answered %s is asked again later', async (result) => {
+      answers.w1 = result;
       reg.noteSignedIn(A);
       await pass();
       prompt('w2');
@@ -202,7 +212,6 @@ describe('AuthResumeRegistry', () => {
     answer('caller');
     clock += 1_000;
     reg.noteLost('w1', A);
-    reg.setArmed('w1', true);
     await pass();
     expect(sent).toEqual(['w1']);
   });
@@ -219,17 +228,100 @@ describe('AuthResumeRegistry', () => {
     expect(sent).toEqual(['w1']);
   });
 
-  it('sends nothing with the setting off, or to a pane a person prompted again', async () => {
+  it('sends nothing until the app turns it on, nor after it is turned off, nor to a pane prompted again', async () => {
+    reg.configure(false, new Map());
     lose('w1');
     lose('w2');
     lose('caller');
-    reg.setArmed('w1', false);
     prompt('w2');
     prompt('caller');
     answer('caller');
     await pass();
     expect(sent).toEqual([]);
-    expect(reg.setArmed('healthy', true)).toBe(false);
+    reg.configure(true, new Map());
+    await pass();
+    expect(sent).toEqual(['w1']);
+  });
+
+  it('a pane whose work was handed on gets nothing, until a person prompts it again', async () => {
+    lose('w1');
+    lose('w2');
+    lose('w3');
+    lose('caller');
+    reg.configure(true, new Map([['w1', 'tab-9']])); // after the loss, as people do it
+    reg.noteCopied('w2');
+    prompt('caller');
+    answer('caller');
+    for (let i = 0; i < 4; i++) await pass();
+    expect(sent).toEqual(['w3']);
+    lose('w1'); // prompted by a person, and failed again
+    lose('w2');
+    reg.configure(true, new Map([['w1', 'tab-9']])); // the app restarts: the same hand-off
+    reg.noteSignedIn(A);
+    await pass();
+    expect(sent).toEqual(['w3', 'w1']);
+    reg.configure(true, new Map([['w1', 'tab-9'], ['w2', 'tab-12']])); // handed on again
+    answer('w1');
+    await pass();
+    await pass();
+    expect(sent).toEqual(['w3', 'w1']);
+  });
+
+  it('a hand-off while the continue is on its way stops it', async () => {
+    lose('w1');
+    reg.dispose();
+    const wanted: boolean[] = [];
+    reg = new AuthResumeRegistry({
+      now: () => clock,
+      identify: () => ({ slug: 'claude', incarnationId: 'i', pid: 1 }),
+      deliverContinue: async (_id, _expected, stillWanted) => {
+        wanted.push(stillWanted());
+        reg.configure(true, new Map([['w1', 'tab-9']]));
+        wanted.push(stillWanted());
+        return 'error';
+      },
+    });
+    reg.configure(true, new Map());
+    reg.noteLost('w1', A);
+    reg.noteSignedIn(A);
+    await reg.tick();
+    expect(wanted).toEqual([true, false]);
+  });
+
+  it('later agent starts never buy a pane a second continue; a person does', async () => {
+    lose('w1');
+    const start = (id: string, pid: number): void => { pids[id] = pid; reg.noteAgent(id, pid); prompt(id); answer(id); };
+    start('new1', 71);
+    await pass();
+    expect(sent).toEqual(['w1']);
+    prompt('w1');
+    clock += 1_000;
+    reg.noteLost('w1', A); // on another sign-in than its env says: fails whatever happens
+    for (let i = 0; i < 4; i++) { start(`cron${i}`, 80 + i); await pass(); }
+    expect(sent).toEqual(['w1']);
+    reg.noteSignedIn(A);
+    await pass();
+    expect(sent).toEqual(['w1', 'w1']);
+  });
+
+  it('a pane moved to another conversation is forgotten', async () => {
+    lose('w1');
+    lose('w2');
+    reg.forget('w1');
+    reg.noteSignedIn(A);
+    await pass();
+    expect(sent).toEqual(['w2']);
+  });
+
+  it('interrupting the pane that went first lets the next one go at once, its prompt seen or not', async () => {
+    lose('w1');
+    lose('w2');
+    reg.noteSignedIn(A);
+    await pass();
+    clock += 1_000;
+    reg.noteOtherFailure('w1', clock);
+    await pass();
+    expect(sent).toEqual(['w1', 'w2']);
   });
 
   it('forgets a loss after 72 hours, not before', async () => {

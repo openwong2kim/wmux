@@ -15,7 +15,7 @@ const handler = (method: string): string => {
 
 describe('the sign-in continue and the usage-limit switch', () => {
   it('neither RPC reaches the other registry', () => {
-    expect(handler('daemon.agentAuth.setContinue')).toMatch(/authResume\?\.setArmed\(/);
+    expect(handler('daemon.agentAuth.setContinue')).toMatch(/authResume\.configure\(/);
     expect(handler('daemon.agentAuth.setContinue')).not.toMatch(/usageLimits/);
     expect(handler('daemon.usageLimit.update')).toMatch(/usageLimits\?\.update\(/);
     expect(handler('daemon.usageLimit.update')).not.toMatch(/authResume/);
@@ -30,7 +30,7 @@ describe('the sign-in continue and the usage-limit switch', () => {
       limits.noteTranscriptLimit('p', "You've hit your limit");
       await limits.update('p', { autoResume: false });
       auth.noteLost('p', 'claude:');
-      auth.setArmed('p', true);
+      auth.configure(true, new Map());
       expect(limits.get('p')?.autoResume).toBe(false);
       await limits.update('p', { autoResume: false });
       auth.noteSignedIn('claude:');
@@ -48,5 +48,14 @@ describe('the sign-in continue and the usage-limit switch', () => {
     expect(src).toMatch(/continuesAfterSignIn\(signal\.agent\) && !hasOwnSignIn\(sessionId\)/);
     expect(src).toMatch(/continuesAfterSignIn\(data\.signal\.agent\) && data\.signal\.ptyId === sessionId && !hasOwnSignIn\(sessionId\)/);
     expect(src).toMatch(/if \(!found \|\| hasOwnSignIn\(id\)/);
+    // Its failure must not withdraw the account's evidence either.
+    expect(src).toMatch(/if \(origin === 'turn' && [^\n]*meta\.signInEnv !== true\) authResume\?\.noteLost\(/);
+  });
+
+  it('another conversation in the pane, an interrupted turn and a copied conversation reach the registry', () => {
+    expect(src).toMatch(/isFreshSessionSource\([^\n]*authResume\?\.forget\(sessionId\)/);
+    // Outside the decision filter: an interrupted Stop is often 'internal'.
+    expect(src).toMatch(/\|\| \(interrupted && data\.signal\.ptyId === sessionId\)\) authResume\?\.noteOtherFailure\(/);
+    expect(src).toMatch(/if \(result\.ok && 'cwd' in result\) authResume\?\.noteCopied\(id\)/);
   });
 });

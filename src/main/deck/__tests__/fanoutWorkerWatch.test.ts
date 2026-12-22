@@ -445,21 +445,26 @@ describe('fan-out worker watch — a stop with a known reason', () => {
     expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', summary: SIGNED_OUT, rev: 4 });
   });
 
-  it('goes back to working as the worker takes a prompt, not because its pane reads as running', async () => {
+  it('goes back to working as the model answers, not for a prompt, a late hook, a subagent or a running status', async () => {
     let limited = true;
     const limit = { ptyId: 'pty-w1', provider: 'claude' as const, detectedAt: clock, source: 'hook' as const };
     start({ usageLimit: () => (limited ? limit : undefined) });
     lifecycle('agent.stop_failure');
     await settle();
+    const hook = async (kind: string, ts: number, payload = {}): Promise<void> => {
+      daemon.emit('session:agent', { sessionId: 'pty-w1', event: { hookKind: kind, signal: { kind, ts, payload } } });
+      await settle();
+    };
     running.add('pty-w1'); // someone types a draft there
     limited = false;
+    const flaggedAt = clock;
     clock += 60_000;
     await watch!.tick();
-    daemon.emit('session:agent', { sessionId: 'pty-w1', event: { hookKind: 'agent.tool_started' } });
-    await settle();
-    expect(ledger.get('wtask-1')!.summary).toBe(workerUsageLimitSummary('claude'));
-    daemon.emit('session:agent', { sessionId: 'pty-w1', event: { hookKind: 'agent.user_prompt_submit' } });
-    await settle();
+    await hook('agent.activity', flaggedAt - 1);
+    await hook('agent.activity', clock, { agent_id: 'sub-1' });
+    await hook('agent.user_prompt_submit', clock);
+    expect(ledger.get('wtask-1')).toMatchObject({ summary: workerUsageLimitSummary('claude'), rev: 2 });
+    await hook('agent.tool_started', clock);
     expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', summary: WORKER_CONTINUED_SUMMARY });
   });
 

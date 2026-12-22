@@ -10,6 +10,7 @@ vi.mock('../../utils/accountLogin', async (importOriginal) => ({
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useStore } from '../../stores';
+import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import { workspaceHasAuthLost } from '../../stores/slices/agentAuthSlice';
 import { applyAuthLostEntries, resetAgentAuthBridgeForTests, signInAgain, useAgentAuthBridge } from '../useAgentAuthBridge';
 import type { AuthLostEntry } from '../../../shared/agentAuthLost';
@@ -30,13 +31,14 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); loginState.mockReset(); openTerminalTab.mockClear(); });
 
-describe('the continue setting for a signed-out pane', () => {
-  it('is sent for each listed pane, again at a new report, and taken back when turned off', async () => {
+describe('the continue setting for signed-out panes', () => {
+  it('is sent whole on start, on connect, on a change and at a hand-off, and never touches a usage-limit hold', () => {
     const setContinue = vi.fn(async () => ({ ok: true }));
     const update = vi.fn(async () => ({ ok: true }));
-    let push: (entries: AuthLostEntry[]) => void = () => undefined;
+    let connected: () => void = () => undefined;
     vi.stubGlobal('electronAPI', {
-      agentAuth: { loginState, setContinue, list: async () => [], onChanged: (cb: typeof push) => { push = cb; return () => undefined; } },
+      agentAuth: { loginState, setContinue, list: async () => [], onChanged: () => () => undefined },
+      daemon: { onConnected: (cb: () => void) => { connected = cb; return () => undefined; } },
       usageLimit: { update },
     });
     useStore.getState().setUsageLimitAutoResume(true);
@@ -44,20 +46,44 @@ describe('the continue setting for a signed-out pane', () => {
     const root = createRoot(document.createElement('div'));
     const Host = () => { useAgentAuthBridge(); return null; };
     act(() => root.render(createElement(Host)));
-    push([entry()]);
-    expect(setContinue.mock.calls).toEqual([['pty-1', true]]);
-    push([entry()]);
+    // Sent with no loss seen: one from before this app run is covered too.
+    expect(setContinue.mock.calls).toEqual([[{ on: true, handedOn: {} }]]);
+    connected();
     expect(setContinue).toHaveBeenCalledTimes(2);
-    // The entry goes with the sign-in; the daemon may still be about to continue the pane.
-    push([]);
-    expect(setContinue).toHaveBeenCalledTimes(2);
+    // "Continue in another agent" with no usage limit near leaves only `continuedIn`.
+    useStore.setState((s) => { getWorkspaceLeafPanes(s.workspaces[0])[0].surfaces[0].continuedIn = 'tab-2'; });
+    expect(setContinue).toHaveBeenLastCalledWith({ on: true, handedOn: { 'pty-1': 'tab-2' } });
     useStore.getState().setUsageLimitAutoResume(false);
-    expect(setContinue).toHaveBeenLastCalledWith('pty-1', false);
+    expect(setContinue).toHaveBeenLastCalledWith({ on: false, handedOn: { 'pty-1': 'tab-2' } });
+    expect(setContinue).toHaveBeenCalledTimes(4);
     act(() => root.unmount());
     useStore.getState().setUsageLimitAutoResume(true);
-    expect(setContinue).toHaveBeenCalledTimes(3);
-    // A usage-limit hold on the same pane is never touched.
+    expect(setContinue).toHaveBeenCalledTimes(4);
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe('waiting on a sign-in', () => {
+  it('goes on after a healthy pane took the entry away', async () => {
+    applyAuthLostEntries([entry()]);
+    loginState.mockResolvedValueOnce({ known: true, signedIn: false }).mockResolvedValueOnce({ known: true, signedIn: true });
+    let polls = 0;
+    await signInAgain(entry(), { sleep: async () => { if (++polls === 2) applyAuthLostEntries([]); } });
+    expect(loginState).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not ask while the sign-in command still runs in its tab', async () => {
+    applyAuthLostEntries([entry()]);
+    openTerminalTab.mockResolvedValueOnce({ workspaceId: 'ws-1', ptyId: 'pty-1' }); // a tab that is open
+    loginState.mockResolvedValue({ known: true, signedIn: true });
+    let clock = 0;
+    const askedAt: number[] = [];
+    loginState.mockImplementation(async () => { askedAt.push(clock); return { known: true, signedIn: true }; });
+    await signInAgain(entry(), {
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; useStore.getState().hydrateCommandRunning({ 'pty-1': clock > 3_000 && clock < 60_000 }); },
+    });
+    expect(askedAt).toEqual([60_000]);
   });
 });
 

@@ -65,7 +65,8 @@ describe('answerLoginState for a WSL account home', () => {
     expect(await answerLoginState(board, key, probe)).toEqual({ known: true, signedIn: null, cleared: false });
     expect(probe).not.toHaveBeenCalled();
     board.accountWorks('claude', lost.configDir);
-    expect(await answerLoginState(board, key, probe)).toEqual({ known: false });
+    expect(await answerLoginState(board, key, probe)).toEqual({ known: true, signedIn: null, cleared: false });
+    expect(probe).not.toHaveBeenCalled();
   });
 });
 
@@ -78,7 +79,8 @@ describe('answerLoginState generations', () => {
       board.report('pty-2', lost());
       return true;
     });
-    expect(answer).toEqual({ known: true, signedIn: true, cleared: false });
+    // Not a yes any more: whoever waits on it asks again.
+    expect(answer).toEqual({ known: true, signedIn: null, cleared: false });
     expect(board.list()).toHaveLength(1);
   });
 });
@@ -125,24 +127,40 @@ describe('registerAgentAuthHandlers across a daemon reconnect', () => {
 });
 
 describe('[Sign in again] seen signed in', () => {
-  it('tells the daemon which account works, once', async () => {
+  const setup = (board: AuthLostBoard) => {
     const handle = vi.mocked(ipcMain.handle);
     handle.mockClear();
-    const board = new AuthLostBoard();
-    board.report('pty-1', lost({ configDir: '/acc/work' }));
     const noteAgentSignedIn = vi.fn(async () => undefined);
     const client = Object.assign(new EventEmitter(), { noteAgentSignedIn });
     const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => null, { board, loginState: async () => true });
-    const ask = handle.mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_LOGIN_STATE)![1];
-    const key = authLostKey('claude', '/acc/work');
-    await ask({} as Electron.IpcMainInvokeEvent, key);
-    await ask({} as Electron.IpcMainInvokeEvent, key);
+    const handler = handle.mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_LOGIN_STATE)?.[1];
+    return { client, noteAgentSignedIn, cleanup, ask: (key: string) => handler?.({} as Electron.IpcMainInvokeEvent, key) };
+  };
+
+  it('tells the daemon which account works', async () => {
+    const board = new AuthLostBoard();
+    board.report('pty-1', lost({ configDir: '/acc/work' }));
+    const { ask, noteAgentSignedIn, cleanup } = setup(board);
+    expect(await ask(authLostKey('claude', '/acc/work'))).toEqual({ known: true, signedIn: true });
     expect(noteAgentSignedIn.mock.calls).toEqual([[{ agent: 'claude', configDir: '/acc/work' }]]);
+    expect(await ask('claude:/etc')).toEqual({ known: false });
+    expect(noteAgentSignedIn).toHaveBeenCalledTimes(1);
+    cleanup();
+  });
+
+  it('also when a healthy pane took the entry away first', async () => {
+    const board = new AuthLostBoard();
+    board.report('pty-1', lost());
+    const { client, ask, noteAgentSignedIn, cleanup } = setup(board);
+    client.emit('agent:authLost', { sessionId: '', works: { agent: 'claude', configDir: null } });
+    expect(board.list()).toEqual([]);
+    expect(await ask(authLostKey('claude', null))).toEqual({ known: true, signedIn: true });
+    expect(noteAgentSignedIn).toHaveBeenCalledWith({ agent: 'claude', configDir: null });
     cleanup();
   });
 });
 
-describe('the continue setting for a pane', () => {
+describe('the continue setting', () => {
   it('goes to the daemon by its own call, never as a usage-limit edit', async () => {
     const handle = vi.mocked(ipcMain.handle);
     handle.mockClear();
@@ -152,9 +170,10 @@ describe('the continue setting for a pane', () => {
     const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => null, { board: new AuthLostBoard() });
     const set = handle.mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_SET_CONTINUE)?.[1];
     const event = {} as Electron.IpcMainInvokeEvent;
-    expect(await set?.(event, 'pty-1', true)).toEqual({ ok: true });
-    expect(await set?.(event, 'pty-1', 'yes')).toEqual({ ok: false });
-    expect(setContinueAfterSignIn.mock.calls).toEqual([['pty-1', true]]);
+    const setting = { on: true, handedOn: { 'pty-1': 'tab-2' } };
+    expect(await set?.(event, setting)).toEqual({ ok: true });
+    for (const bad of [undefined, { on: 'yes', handedOn: {} }, { on: true }, { on: true, handedOn: { a: 1 } }]) expect(await set?.(event, bad)).toEqual({ ok: false });
+    expect(setContinueAfterSignIn.mock.calls).toEqual([[setting]]);
     expect(updateUsageLimit).not.toHaveBeenCalled();
     cleanup();
   });

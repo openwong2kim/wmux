@@ -21,10 +21,10 @@
 //     most once per task. Like the idle flag it is the record only: the caller
 //     already got "stopped on an error" for that turn (held by the daemon while
 //     the caller's own agent is signed out),
-//     When that worker takes a prompt again (wmux's continue or a person's),
-//     its row goes back to `working`, only while it still holds that flag; a
-//     second stop is then named again. The prompt hook or a normal turn end
-//     says so, never the running status: typing alone can raise that,
+//     When the model answers in that worker again, its row goes back to
+//     `working`, only while it still holds that flag; a second stop is then
+//     named again. A tool hook or a normal turn end says so, not a prompt (it
+//     can fail the same way) nor the running status (typing can raise that),
 //   - only a row that is `working` right now, compare-and-swap on its rev
 //     (a row that moved meanwhile is skipped, never retried),
 //   - at most ONE exit/PTY-end wake and ONE idle wake per task, ever (this
@@ -39,6 +39,7 @@
 import type { TaskLedger } from '../../daemon/ledger/TaskLedger';
 import { authLostKey, parseAgentAuthLost, parseAuthAccount } from '../../shared/agentAuthLost';
 import { agentSlugToDisplay, type AgentSlug } from '../../shared/agentIdentity';
+import { isModelAnswerSignal, type AgentSignal } from '../../shared/hooks/signal-types';
 import type { PaneUsageLimit } from '../../shared/usageLimit';
 import { getTaskLedger } from './taskLedgerHost';
 
@@ -249,7 +250,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
       });
       if (res.ok && !res.noop) stopFlagged.delete(taskId);
     } catch {
-      // The row stays flagged; the next prompt or turn end asks again.
+      // The row stays flagged; the next answer or turn end asks again.
     } finally {
       inFlight.delete(taskId);
     }
@@ -322,10 +323,13 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     void flagStopped(p.sessionId);
   };
   const onAgent: AgentListener = (p) => {
-    if ((p?.event as { hookKind?: unknown } | null | undefined)?.hookKind !== 'agent.user_prompt_submit') return;
+    const signal = (p?.event as { signal?: AgentSignal } | null | undefined)?.signal;
+    const taskId = workerPty.get(p?.sessionId);
+    if (!taskId || !signal || !isModelAnswerSignal(signal)) return;
+    // A tool hook of the turn that failed can arrive after its end.
+    if (signal.ts <= (ledger().get(taskId)?.updatedAt ?? Infinity)) return;
     signedOut.delete(p.sessionId);
-    const taskId = workerPty.get(p.sessionId);
-    if (taskId) void unflagStopped(taskId);
+    void unflagStopped(taskId);
   };
   const onGone: SessionListener = (p) => { signedOut.delete(p?.sessionId); };
 

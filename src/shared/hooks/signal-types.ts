@@ -312,3 +312,14 @@ export function isExternalSessionWhere(value: unknown): value is ExternalSession
       || (typeof field === 'string' && field.length > 0 && field.length <= EXTERNAL_SESSION_LIMITS.whereField);
   });
 }
+
+/** Lead hooks that can only follow an answer of the model: it called a tool. */
+const MODEL_ANSWER_KINDS: ReadonlySet<unknown> = new Set(['agent.tool_started', 'agent.activity', 'agent.awaiting_permission']);
+
+/** Whether `signal` shows that the model answered in the pane's own turn. A
+ *  subagent's hook (it carries an `agent_id`) does not. A turn that only
+ *  writes text shows it at its end, with a normal `agent.stop`. */
+export function isModelAnswerSignal(signal: Pick<AgentSignal, 'kind' | 'payload'>): boolean {
+  const agentId = signal.payload?.['agent_id'];
+  return MODEL_ANSWER_KINDS.has(signal.kind) && !(typeof agentId === 'string' && agentId.length > 0);
+}

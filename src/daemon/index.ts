@@ -313,7 +313,7 @@ import { EXTERNAL_SESSIONS_CHANGED_EVENT, EXTERNAL_SESSIONS_RPC } from '../share
 import { DetectionAgreementLog } from './diagnostics/detectionAgreementLog';
 import { deriveAgentLiveness } from './hooks/agentLiveness';
 import { classifyClaudeStopFailure, classifyCodexTurnCompleted, type TurnFailure } from '../shared/phoneTurnFailure';
-import { authConfigDir, isAuthLostAgent, authLostKey, continuesAfterSignIn, parseAuthAccount, type AgentAuthLost, type AuthLostAgent, type AuthLostOrigin } from '../shared/agentAuthLost';
+import { authConfigDir, isAuthLostAgent, authLostKey, continuesAfterSignIn, parseAuthAccount, parseContinueAfterSignIn, type AgentAuthLost, type AuthLostAgent, type AuthLostOrigin } from '../shared/agentAuthLost';
 import { AgentLoginGate } from './agentLoginGate';
 import { SignedOutPanes } from './signedOutPanes';
 import { AuthResumeRegistry } from './authResume/AuthResumeRegistry';
@@ -321,7 +321,7 @@ import { refuseSignedOutAgent, SESSION_LOGIN_WAIT_MS } from './web/agentSignedOu
 import { AgentSetupDetector } from '../main/firstRun/AgentSetupDetector';
 import { serveTurnFailure } from './turnFailure/serveTurnFailure';
 import { buildTurnFailedPushPayload, turnFailedPushCollapseId } from './push/turnFailedPushPayload';
-import { agentSlugToDisplay, isAgentSignal, type AgentSignal } from '../shared/hooks/signal-types';
+import { agentSlugToDisplay, isAgentSignal, isFreshSessionSource, isModelAnswerSignal, type AgentSignal } from '../shared/hooks/signal-types';
 import { checkNativeTranscriptPath } from './transcript/providers';
 import { keepOwnWslTranscriptPath, proveWslTranscriptPath, wslTranscriptSharePath } from './hooks/transcriptPathGuard';
 import { TranscriptProjector } from './transcript/TranscriptProjector';
@@ -6100,18 +6100,19 @@ function registerRpcHandlers(
             },
           })
           : undefined;
+        const interrupted = data.signal.kind === 'agent.stop' && data.signal.payload?.['wmux_turn_reason'] === 'aborted';
         if (data.signal.kind === 'agent.stop' && data.status === 'complete' && historySession
           && isAuthLostAgent(data.signal.agent)
           && !['internal', 'veto', 'pending'].includes(data.decision ?? '')) {
           noteAuthWorks?.(data.signal.agent, historySession.meta.env,
             wslAuthEvidencePlace(historySession.meta, data.signal.agentSessionId, data.signal.payload));
           if (continuesAfterSignIn(data.signal.agent) && data.signal.ptyId === sessionId && !hasOwnSignIn(sessionId)) {
-            // A Stop replayed for an interrupted turn says nothing of an answer.
-            if (data.signal.payload?.['wmux_turn_reason'] === 'aborted') authResume?.noteOtherFailure(sessionId, data.signal.ts);
-            else authResume?.noteAnswer(sessionId, paneAuthKey(data.signal.agent, historySession.meta.env), data.signal.ts);
+            // A Stop sent for an interrupted turn says nothing of an answer.
+            if (!interrupted) authResume?.noteAnswer(sessionId, paneAuthKey(data.signal.agent, historySession.meta.env), data.signal.ts);
           }
         }
-        if (served && classifiedStop?.reason !== 'auth') authResume?.noteOtherFailure(sessionId, data.signal.ts);
+        // An interrupted turn's Stop is often 'internal' (nothing to announce); the turn is over all the same.
+        if ((served && classifiedStop?.reason !== 'auth') || (interrupted && data.signal.ptyId === sessionId)) authResume?.noteOtherFailure(sessionId, data.signal.ts);
         const failure = served?.failure;
         const liveFailure = served?.current ? served.failure : undefined;
         // Scheduled runs keep their own history; they are not phone runs.
@@ -6238,9 +6239,10 @@ function registerRpcHandlers(
         // type a continue into) a sibling pane in the same directory (#919).
         if (signal.ptyId === sessionId) usageLimits?.noteHookSignal(sessionId, signal);
         if (signal.ptyId === sessionId && continuesAfterSignIn(signal.agent) && !hasOwnSignIn(sessionId)) {
-          const agentId = signal.payload?.['agent_id'];
-          authResume?.noteHook(sessionId, paneAuthKey(signal.agent, sessionManager.getSession(sessionId)?.meta.env), signal.kind, signal.ts,
-            typeof agentId === 'string' && agentId.length > 0);
+          if (signal.kind === 'agent.user_prompt_submit') authResume?.notePrompt(sessionId, signal.ts);
+          // /clear or /resume: the pane shows another conversation now.
+          else if (signal.kind === 'agent.session_start' && isFreshSessionSource(signal.payload?.['source'])) authResume?.forget(sessionId);
+          else if (isModelAnswerSignal(signal)) authResume?.noteAnswer(sessionId, paneAuthKey(signal.agent, sessionManager.getSession(sessionId)?.meta.env), signal.ts);
         }
       },
       onUnroutedSignal: (signal) => { externalSessions?.note(signal); },
@@ -7267,11 +7269,13 @@ function registerRpcHandlers(
     },
     log: (message) => log('info', message),
   });
-  // The app's setting for a pane stopped by an expired sign-in; app only.
+  // The app's setting for panes stopped by an expired sign-in, and the panes
+  // whose work was handed on; app only, sent on connect and at every change.
   pipeServer.onRpc('daemon.agentAuth.setContinue', async (params, ctx) => {
-    const { id, on } = params;
-    if (!pipeServer.isFirstParty(ctx.clientId) || typeof id !== 'string' || typeof on !== 'boolean') return { ok: false };
-    return { ok: authResume?.setArmed(id, on) === true };
+    const state = pipeServer.isFirstParty(ctx.clientId) ? parseContinueAfterSignIn(params) : null;
+    if (!state || !authResume) return { ok: false };
+    authResume.configure(state.on, new Map(Object.entries(state.handedOn)));
+    return { ok: true };
   });
   pipeServer.onRpc('daemon.usageLimit.list', async () => ({ limits: usageLimits?.list() ?? [] }));
   pipeServer.onRpc('daemon.providerWait.list', async () => ({
@@ -11045,7 +11049,7 @@ async function main(): Promise<void> {
     const configDir = authConfigDir(agent, env);
     agentLoginGate.forget(agent, configDir);
     signedOutPanes.note(sessionId, agent, configDir);
-    if (origin === 'turn' && continuesAfterSignIn(agent) && sessionId) authResume?.noteLost(sessionId, authLostKey(agent, configDir));
+    if (origin === 'turn' && continuesAfterSignIn(agent) && sessionId && sessionManager.getSession(sessionId)?.meta.signInEnv !== true) authResume?.noteLost(sessionId, authLostKey(agent, configDir));
     const lost: AgentAuthLost = { agent, configDir, origin, ...(providerCode ? { providerCode } : {}), at: Date.now() };
     log('info', `[auth] ${sessionId || (origin === 'schedule' ? 'scheduled run' : 'new pane')}: ${agent} is signed out (${origin}${providerCode ? `, ${providerCode}` : ''})`);
     pipeServer.broadcast({ type: 'agent.auth_lost', sessionId, data: { lost, ...(wsl ? { wsl } : {}) } });
@@ -11789,7 +11793,7 @@ async function main(): Promise<void> {
     // copies only and opens a new pane on the account.
     if (!copyOnly && sessionManager.getSession(id)?.meta.signInEnv !== false) return { ok: false, code: 'env_sign_in' };
     try {
-      return await continueOnAccount({
+      const result = await continueOnAccount({
         pane: (sid) => sessionManager.getSession(sid)?.meta,
         liveAgent: (sid) => paneLiveAgent(sessionManager, agentProcessTracker, sid),
         turnClosed: (sid) => {
@@ -11891,6 +11895,9 @@ async function main(): Promise<void> {
           return true;
         },
       }, id, configDir, { copyOnly, wslNewPane: p.wslNewPane === true });
+      // Copied for a new pane (`cwd` is what that pane needs): this one's work goes on there.
+      if (result.ok && 'cwd' in result) authResume?.noteCopied(id);
+      return result;
     } catch {
       return { ok: false, code: 'unknown' };
     }
