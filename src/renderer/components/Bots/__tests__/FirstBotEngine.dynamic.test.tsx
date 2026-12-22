@@ -59,6 +59,11 @@ describe('applyClaudeKey', () => {
     // Whether one was saved could not be read: nothing is removed.
     const unread = ports({ check, auth: { status: vi.fn(async () => { throw new Error('ipc'); }) } });
     await applyClaudeKey(KEY, unread.auth, unread.settings, t);
+    // Bots already on a key, and the saved one unreadable: a refused key kept
+    // there would read as ready.
+    const broken = ports({ check, had: true });
+    await applyClaudeKey(KEY, broken.auth, broken.settings, t, true);
+    expect(broken.auth.removeKey).toHaveBeenCalledTimes(1);
     for (const p of [had, unread]) expect(p.auth.removeKey).not.toHaveBeenCalled();
     for (const p of [first, had, unread]) expect(p.settings.set).not.toHaveBeenCalled();
   });
