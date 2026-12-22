@@ -271,7 +271,8 @@ export function registerAgentAuthHandlers(
     daemonClient.on('session:died', onGone);
     daemonClient.on('session:destroyed', onGone);
     // After the listeners, so nothing falls between the answer and the first
-    // event. No notification: it was given when the sign-in was lost.
+    // event. No notification, also for a loss from while the app was closed:
+    // the window's own notice and the sidebar show both.
     void board.restore(() => daemonClient.listSignedOutAccounts())
       .then((changed) => { if (changed) publish(); })
       .catch((err: unknown) => console.warn('[agentAuth] signed-out panes not restored:', err));
