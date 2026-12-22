@@ -111,7 +111,7 @@ import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './b
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
 import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
-import { keepDraft, keptDraft, restoreDraft, takeDraftFocus } from './botsDrafts';
+import { keepDraft, keptDraft, keptFailedPost, openDraftBox, restoreDraft, takeDraftFocus, type FailedPost } from './botsDrafts';
 import '../Chat/chatMono.css';
 
 const EMPTY_TREE: readonly BotTreeRow[] = [];
@@ -1457,6 +1457,11 @@ function workerPanelView(workspaceId: string, workers: readonly BotWorker[], tre
   return { name: displayWorkspaceName(ws?.name ?? '', true), state: null, attention: false };
 }
 
+/** What the owner wrote of `text`: the drafted suggestions left out. */
+function withoutSuggested(text: string, suggested: readonly string[]): string {
+  return suggested.reduce((words, s) => words.replace(s, () => ''), text);
+}
+
 function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, t, api, onSent, readOnly, cards = [], prefill, onDraftGone }: {
   conversation: Conversation;
   threadId: ThreadId;
@@ -1486,7 +1491,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   // Photos staged for the next message (BotsPhotos.tsx): local paths main
   // copies into the room when the message is sent.
   const [photos, setPhotos] = useState<ChatAttachment[]>([]);
-  const failedPost = useRef<{ key: string; clientPostId: string } | null>(null);
+  const failedPost = useRef<FailedPost | null>(keptFailedPost(threadId));
   const textNow = useRef(text);
   const workspaceId = workspaceOverride ?? conversation.workspaceId;
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1524,10 +1529,19 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       pendingCaret.current = textNow.current.length;
       inputRef.current?.focus();
     }
+    // A message that did not go after its chat closed: under what was typed
+    // here since.
+    const closeBox = openDraftBox(threadId, (words, post) => {
+      const typed = textNow.current.trimEnd();
+      if (!typed) failedPost.current = post;
+      textNow.current = typed ? `${typed}\n\n${words}` : words;
+      setText(textNow.current);
+    });
     return () => {
       closed.current = true;
+      closeBox();
       const left = textNow.current === sending.current ? '' : textNow.current;
-      keepDraft(threadId, suggestedNow.current.reduce((words, s) => words.replace(s, () => ''), left));
+      keepDraft(threadId, withoutSuggested(left, suggestedNow.current), failedPost.current);
     };
   }, [threadId]);
   // The pending approval requests whose cards this conversation shows now,
@@ -1583,6 +1597,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     setInFlight(true);
     setError(null);
     sending.current = submitted;
+    const offered = suggestedNow.current;
     let went = false;
     try {
       const r = await bridge.post(params);
@@ -1614,7 +1629,8 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       sending.current = null;
-      if (closed.current && !went) restoreDraft(threadId, submitted);
+      // Text edited while it was sending was kept as edited.
+      if (closed.current && !went && textNow.current === submitted) restoreDraft(threadId, withoutSuggested(submitted, offered), failedPost.current);
       setInFlight(false);
     }
   }, [api, inFlight, refusal, text, photos, workspaceId, threadId, mentions, picks, t, locale, onSent]);

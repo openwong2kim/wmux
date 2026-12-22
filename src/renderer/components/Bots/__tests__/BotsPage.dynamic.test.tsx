@@ -18,6 +18,7 @@ import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
 import type { Pane, Workspace } from '../../../../shared/types';
 import BotsPage, { isStillStarting } from '../BotsPage';
 import { __resetDraftsForTesting } from '../botsDrafts';
+import { getLookAroundPort } from '../BotLookAround';
 import { readReadiness, type EnginePort } from '../botsEngine';
 import MiniSidebar from '../../Sidebar/MiniSidebar';
 import { focusNotificationTarget } from '../../../hooks/useNotificationListener';
@@ -2435,6 +2436,68 @@ describe('Bots page', () => {
     await act(async () => answer(false));
     await back();
     expect(input().value).toBe('deploy that');
+    const ids = () => vi.mocked(rooms.post).mock.calls.map(([p]) => p.clientPostId);
+
+    // Sent again unchanged, it is the same message; changed, a new one.
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    expect(ids()[2]).toBe(ids()[1]);
+    await act(async () => answer(false));
+    await typeText('deploy that now');
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    expect(ids()[3]).not.toBe(ids()[1]);
+
+    // Edited while it was sending: kept as edited, once.
+    await typeText('deploy that now, please');
+    await settings();
+    await act(async () => answer(false));
+    await back();
+    expect(input().value).toBe('deploy that now, please');
+
+    // The chat open again before it failed: back in the open box, under what
+    // was typed since, and kept from there.
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    await settings();
+    await back();
+    await typeText('one more thing');
+    await act(async () => answer(false));
+    expect(input().value).toBe('one more thing\n\ndeploy that now, please');
+    await settings();
+    await back();
+    expect(input().value).toBe('one more thing\n\ndeploy that now, please');
+  });
+
+  it('a suggestion sent from a chat that closed, and that did not go, comes back as a suggestion only: the owner\'s own words are kept without it', async () => {
+    const suggestion = { id: 's-1', botId: LEAD, title: 'Update deps', why: 'old', ask: 'Update the dependencies.', createdAt: 1 };
+    const look = getLookAroundPort();
+    const before = { ...look };
+    Object.assign(look, {
+      available: true,
+      view: async () => ({ ok: true, view: { settings: { on: true, every: 'every4h', weekdaysOnly: true }, unavailable: null, running: false, suggestions: [suggestion] } }),
+      start: async () => ({ ok: true, ask: suggestion.ask }),
+      clearDraft: async () => ({ ok: true }),
+    });
+    try {
+      const rooms = api();
+      let fail: () => void = () => undefined;
+      rooms.post = vi.fn(() => new Promise((resolve) => { fail = () => resolve({ ok: false, code: 'x', message: 'x' } as never); })) as unknown as RoomsApi['post'];
+      seedRooms();
+      await render(<BotsPage api={rooms} />);
+      await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+      const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), 'Before Friday:');
+        input().dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => q('[data-testid="bot-suggestion-start"]')!.click());
+      expect(input().value).toBe('Before Friday:\n\nUpdate the dependencies.');
+      await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+      await act(async () => q('[data-bots-settings]')!.click());
+      await act(async () => fail());
+      await act(async () => q('[data-bot-settings-back]')!.click());
+      expect(input().value.trim()).toBe('Before Friday:');
+    } finally {
+      Object.assign(look, before);
+    }
   });
 
   it('leaving a settings page with unsaved changes asks first: Keep editing stays, Discard leaves', async () => {
