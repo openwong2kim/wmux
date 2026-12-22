@@ -5,6 +5,8 @@ vi.mock('../../notification/dispatchNotification', () => ({ dispatchNotification
 
 import { EventEmitter } from 'node:events';
 import { AuthLostBoard, answerLoginState, loginProbeEnv, noteWslHomeAuth, registerAgentAuthHandlers } from '../agentAuthLost';
+import { ipcMain } from 'electron';
+import { IPC } from '../../../shared/constants';
 import type { DaemonClient } from '../../DaemonClient';
 import { authLostKey, parseAgentAuthLost, type AgentAuthLost } from '../../../shared/agentAuthLost';
 
@@ -119,6 +121,24 @@ describe('registerAgentAuthHandlers across a daemon reconnect', () => {
     second.emit('agent:authLost', { sessionId: '', works: { agent: 'claude', configDir: null } });
     expect(send).toHaveBeenLastCalledWith('agentAuth:lostChanged', []);
     cleanupAgain();
+  });
+});
+
+describe('[Sign in again] seen signed in', () => {
+  it('tells the daemon which account works, once', async () => {
+    const handle = vi.mocked(ipcMain.handle);
+    handle.mockClear();
+    const board = new AuthLostBoard();
+    board.report('pty-1', lost({ configDir: '/acc/work' }));
+    const noteAgentSignedIn = vi.fn(async () => undefined);
+    const client = Object.assign(new EventEmitter(), { noteAgentSignedIn });
+    const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => null, { board, loginState: async () => true });
+    const ask = handle.mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_LOGIN_STATE)![1];
+    const key = authLostKey('claude', '/acc/work');
+    await ask({} as Electron.IpcMainInvokeEvent, key);
+    await ask({} as Electron.IpcMainInvokeEvent, key);
+    expect(noteAgentSignedIn.mock.calls).toEqual([[{ agent: 'claude', configDir: '/acc/work' }]]);
+    cleanup();
   });
 });
 
