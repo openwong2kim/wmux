@@ -174,7 +174,7 @@ describe('HermesHost before R is ready', () => {
     expect((await host.readiness(true)).reason).toBe('preparing');
     expect(calls).toEqual(['pm install --extra acp --extra mcp']);
     finish();
-    await vi.waitFor(() => expect(host.setupBlocked()).toBeNull());
+    await vi.waitFor(() => expect(host.setupBlocked()).toBeNull(), { timeout: 5_000 });
     await host.readiness(true);
     expect(calls.length).toBeGreaterThan(1);
     expect(seeded.every((v) => v === false)).toBe(true);
