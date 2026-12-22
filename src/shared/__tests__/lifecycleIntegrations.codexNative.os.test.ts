@@ -341,6 +341,22 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(await refreshCodexNativeAtBoot(pathsWith(native))).toMatchObject({ native: true, reason: null, notify: { wrote: false } });
   });
 
+  it('an install whose self-test times out says so when notify stays on another native binary', () => {
+    writeCodexConfig('model = "o3"\n');
+    const slow = path.join(home, 'slow');
+    fs.writeFileSync(slow, '');
+    const paths = pathsWith(fakeNative(home, undefined, slow));
+    // As an older wmux registered it.
+    const shared = path.join(home, '.wmux', 'hooks', isWin ? 'wmux-native.exe' : 'wmux-native');
+    fs.mkdirSync(path.dirname(shared), { recursive: true });
+    fs.writeFileSync(shared, 'wmux-managed: native-hooks', { mode: 0o755 });
+    registerCodexNotify(home, paths.codex.destinationPath, shared);
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK, selfTestTimeoutMs: 300 });
+    const written = getNotify(parseConfig(readConfig(), 'toml'))?.[0];
+    expect(written).toContain('wmux-native');
+    expect(out.codexNative).toMatchObject({ notify: written, selfTestTimedOut: true, reason: `self-test gave no answer in 300 ms; notify stays on ${written}` });
+  });
+
   it('never runs a destination wmux does not own', () => {
     writeCodexConfig('model = "o3"\n');
     const dest = path.join(home, '.wmux', 'hooks', codexNativeBasename());

@@ -424,6 +424,9 @@ export function installLifecycleIntegrations(
   if (timedOut && paths.codexNative) {
     if (codexNative.notify && normalizePath(codexNative.notify) === normalizePath(paths.codexNative.destinationPath)) {
       codexNative.reason += '; notify stays on the native copy, and the next wmux start tests it again';
+    } else if (codexNative.notify) {
+      // The shared wmux-native an older wmux registered: unchecked, so it stays.
+      codexNative.reason += `; notify stays on ${codexNative.notify}`;
     } else if (codexNotify && !codexNotify.skipped) {
       codexNative.reason += '; notify runs on node until `wmux setup-hooks` runs again';
     }
