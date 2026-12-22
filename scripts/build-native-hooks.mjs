@@ -36,8 +36,8 @@ export const NATIVE_HOOKS_MARKER = 'wmux-managed: native-hooks';
 
 /**
  * A hash of everything the binary is built from: the crate's src/ tree, the
- * files it compiles in (the flavour table and the Claude hook's and the
- * statusline's pinned script hashes), Cargo.toml, Cargo.lock and .cargo/ (build flags such as the static
+ * files it compiles in (the flavour table and the Claude hook's, the Codex
+ * bridges' and the statusline's pinned script hashes), Cargo.toml, Cargo.lock and .cargo/ (build flags such as the static
  * CRT). Paths are hashed with the bytes, so a moved or added file
  * changes it too.
  */
@@ -51,7 +51,7 @@ export const NATIVE_HOOKS_SHARED_SOURCES = ['../wmux-term/src/pane_reaper_protoc
 export function nativeHooksSourceHash(root) {
   const crate = path.join(root, 'core', 'wmux-native');
   const files = ['flavours.json', 'claude-hook.ported-from.sha256', 'statusline.ported-from.sha256', 'Cargo.toml', 'Cargo.lock'];
-  for (const rel of ['build.rs', ...NATIVE_HOOKS_SHARED_SOURCES]) {
+  for (const rel of ['build.rs', 'codex.ported-from.sha256', ...NATIVE_HOOKS_SHARED_SOURCES]) {
     if (fs.existsSync(path.join(crate, ...rel.split('/')))) files.push(rel);
   }
   const walk = (rel) => {
