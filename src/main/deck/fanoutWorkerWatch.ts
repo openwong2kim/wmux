@@ -71,8 +71,8 @@ type AuthListener = (payload: { sessionId: string; lost?: unknown; works?: unkno
 /** The slice of DaemonClient the watch subscribes to. */
 export interface WorkerWatchDaemon {
   on(event: 'agent:authLost', listener: AuthListener): unknown;
-  off(event: 'agent:authLost', listener: AuthListener): unknown;
   on(event: WatchedEvent, listener: SessionListener): unknown;
+  off(event: 'agent:authLost', listener: AuthListener): unknown;
   off(event: WatchedEvent, listener: SessionListener): unknown;
 }
 
