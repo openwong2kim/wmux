@@ -28,7 +28,7 @@ export interface CallerNudgeReply {
 }
 
 export interface CallerNudgeDeps {
-  /** The pane is held at a usage limit. */
+  /** The pane cannot take a turn now: a usage limit, a paused tree, its own agent signed out. */
   usageHeld: () => boolean;
   /** The session's input state; undefined when the session is gone. */
   input: () => { hasDraft(): boolean; isKeyInputQuietFor(ms: number): boolean } | undefined;
@@ -56,8 +56,12 @@ export async function deliverCallerNudge(prompt: string, deps: CallerNudgeDeps):
   let pasted = false;
   const result = await deps.deliver({
     // Our own paste makes a draft, so the submit stage leans on the
-    // input-revision proof instead.
-    authorized: async (stage) => stage === 'submit' || quiet(),
+    // input-revision proof instead. The hold is read again before the paste:
+    // it can start during the awaits above.
+    authorized: async (stage) => {
+      if (stage === 'submit') return true;
+      return deps.usageHeld() ? 'busy' : quiet();
+    },
     onWrite: (stage) => {
       if (stage === 'paste') pasted = true;
     },

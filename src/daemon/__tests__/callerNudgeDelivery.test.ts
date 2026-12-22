@@ -60,6 +60,13 @@ describe('deliverCallerNudge', () => {
     vi.useRealTimers();
   });
 
+  it('a hold that starts while the delivery waits stops the paste', async () => {
+    let held = false;
+    const refreshDraft = async () => { held = true; };
+    expect(await deliverCallerNudge(LINE, { usageHeld: () => held, input: () => bridge, refreshDraft, deliver })).toEqual({ result: 'held', pasted: false });
+    expect(writes).toEqual([]);
+  });
+
   it('answers approval_pending with nothing pasted when the pane is at a folder-trust prompt', async () => {
     const reply = await deliverCallerNudge(LINE, { usageHeld: () => false, input: () => bridge, deliver: async () => 'folder_trust' });
     expect(reply).toEqual({ result: 'approval_pending', pasted: false });

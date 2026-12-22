@@ -10,6 +10,8 @@ import {
   WORKER_IDLE_SUMMARY,
   WORKER_PROMPT_SUMMARY,
   WORKER_PTY_ENDED_SUMMARY,
+  workerSignedOutSummary,
+  workerUsageLimitSummary,
   type FanoutWorkerWatch,
   type FanoutWorkerWatchPorts,
 } from '../fanoutWorkerWatch';
@@ -326,6 +328,113 @@ describe('fan-out worker watch — idle', () => {
     daemon.emit('session:died', { sessionId: 'pty-x' });
     await settle();
     expect(ledger.get('wtask-1')!.status).toBe('input_required');
+  });
+});
+
+describe('fan-out worker watch — a stop with a known reason', () => {
+  const SIGNED_OUT = workerSignedOutSummary('claude');
+  const authLost = (ptyId = 'pty-w1', over: Record<string, unknown> = {}) =>
+    daemon.emit('agent:authLost', { sessionId: ptyId, lost: { agent: 'claude', configDir: null, origin: 'turn', at: clock, ...over } });
+  const lifecycle = (kind: string, ptyId = 'pty-w1') =>
+    watch!.noteLifecycle({ workspaceId: 'ws-task1', ptyId, kind, source: 'hook' });
+
+  it('names a signed-out agent at once, while the pane still reads as running', async () => {
+    start();
+    running.add('pty-w1');
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', summary: 'worker stopped: Claude Code is signed out', rev: 2 });
+    expect(ledger.get('wtask-2')!.status).toBe('working');
+  });
+
+  it('binds the worker by its first turn end when the workspace has other terminals', async () => {
+    start({ workspacePtyIds: () => ['pty-w1', 'pty-x'] });
+    authLost();
+    await settle();
+    expect(ledger.get('wtask-1')!.status).toBe('working');
+    lifecycle('agent.stop_failure');
+    await settle();
+    expect(ledger.get('wtask-1')!.summary).toBe(SIGNED_OUT);
+  });
+
+  it('waits for another turn running in the task workspace, then flags on a tick', async () => {
+    start({ workspacePtyIds: () => ['pty-w1', 'pty-x'] });
+    running.add('pty-x');
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    expect(ledger.get('wtask-1')!.status).toBe('working');
+    running.delete('pty-x');
+    await watch!.tick();
+    expect(ledger.get('wtask-1')!.summary).toBe(SIGNED_OUT);
+  });
+
+  it('does not flag when another pane starts while the write waits', async () => {
+    start({ workspacePtyIds: () => ['pty-w1', 'pty-x'] });
+    lifecycle('agent.stop');
+    const update = ledger.update.bind(ledger);
+    vi.spyOn(ledger, 'update').mockImplementationOnce((input, guard) => {
+      running.add('pty-x');
+      return update(input, guard);
+    });
+    authLost();
+    await settle();
+    expect(ledger.get('wtask-1')!.status).toBe('working');
+    running.delete('pty-x');
+    await watch!.tick();
+    expect(ledger.get('wtask-1')!.summary).toBe(SIGNED_OUT);
+  });
+
+  it('flags once per task, and only for a failed turn of an owner without a brain', async () => {
+    start();
+    authLost('pty-w1', { origin: 'start' });
+    await settle();
+    expect(ledger.get('wtask-1')!.status).toBe('working');
+    authLost();
+    await settle();
+    await ledger.update({ id: 'wtask-1', status: 'working', actor: { kind: 'worker', workspaceId: 'ws-task1' }, expectedRev: 2 });
+    clock += 1000;
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', rev: 3 });
+    // Still said when the idle flag comes due.
+    clock += IDLE_MS;
+    await watch!.tick();
+    expect(ledger.get('wtask-1')!.summary).toBe(SIGNED_OUT);
+    watch!.dispose();
+    start({ hasBrain: () => true });
+    authLost('pty-w2');
+    await settle();
+    expect(ledger.get('wtask-2')!.status).toBe('working');
+  });
+
+  it('a turn that ends normally, or the account working again, drops the reason', async () => {
+    const pane2 = { workspaceId: 'ws-task2', ptyId: 'pty-w2', source: 'hook' };
+    start({ workspacePtyIds: () => ['pty-w1', 'pty-w2', 'pty-x'] });
+    running.add('pty-x');
+    authLost('pty-w1');
+    lifecycle('agent.stop_failure');
+    lifecycle('agent.stop');
+    authLost('pty-w2');
+    watch!.noteLifecycle({ ...pane2, kind: 'agent.stop_failure' });
+    daemon.emit('agent:authLost', { sessionId: '', works: { agent: 'claude', configDir: null } });
+    running.delete('pty-x');
+    await watch!.tick();
+    expect(ledger.get('wtask-1')!.status).toBe('working');
+    expect(ledger.get('wtask-2')!.status).toBe('working');
+    clock += IDLE_MS;
+    await watch!.tick();
+    expect(ledger.get('wtask-1')!.summary).toBe(WORKER_IDLE_SUMMARY);
+  });
+
+  it('names a usage limit while its hold lasts', async () => {
+    const limit = { ptyId: 'pty-w1', provider: 'claude' as const, detectedAt: clock, source: 'hook' as const };
+    start({ usageLimit: (ptyId) => (ptyId === 'pty-w1' ? limit : undefined) });
+    lifecycle('agent.stop_failure');
+    await settle();
+    expect(ledger.get('wtask-1')!.summary).toBe(workerUsageLimitSummary('claude'));
   });
 });
 

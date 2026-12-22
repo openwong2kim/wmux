@@ -194,9 +194,13 @@ export function registerAgentAuthHandlers(
   // renderer names a key, never a folder, so it cannot point a probe anywhere.
   ipcMain.removeHandler(IPC.AGENT_AUTH_LOGIN_STATE);
   ipcMain.handle(IPC.AGENT_AUTH_LOGIN_STATE, async (_event, key: unknown) => {
+    const entry = typeof key === 'string' ? board.get(key) : undefined;
     const answer = await answerLoginState(board, key, loginState);
     if (!answer.known) return answer;
-    if (answer.cleared) publish();
+    if (answer.cleared) {
+      publish();
+      if (entry) void daemonClient?.noteAgentSignedIn({ agent: entry.agent, configDir: entry.configDir });
+    }
     return { known: true as const, signedIn: answer.signedIn };
   });
 

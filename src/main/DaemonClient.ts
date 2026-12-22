@@ -1,5 +1,6 @@
 import net from 'node:net';
 import fs from 'node:fs';
+import type { AuthAccount } from '../shared/agentAuthLost';
 import type { PaneUsageLimit, PaneUsageLimitPatch } from '../shared/usageLimit';
 import type { PaneProviderWait } from '../shared/providerWait';
 import { PANE_TREE_RPC, type PaneTreeAction, type PaneTreePausedEntry, type PaneTreePausedEvent, type PaneTreeUsageSnapshot } from '../shared/paneTreeUsage';
@@ -1478,6 +1479,12 @@ export class DaemonClient extends EventEmitter {
     } catch {
       return false; // an older daemon has no reserve
     }
+  }
+
+  /** Tell the daemon an account's own status said signed in, so what waits for that sign-in goes on. */
+  async noteAgentSignedIn(account: AuthAccount): Promise<void> {
+    if (!this.isConnected) return;
+    await this.rpc('daemon.agentAuth.signedIn', { ...account }).catch(() => undefined); // an older daemon holds nothing
   }
 
   /** Edit one pane's usage-limit hold (auto-resume, dismiss, resume now, reset fill). */

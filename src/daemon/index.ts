@@ -313,8 +313,9 @@ import { EXTERNAL_SESSIONS_CHANGED_EVENT, EXTERNAL_SESSIONS_RPC } from '../share
 import { DetectionAgreementLog } from './diagnostics/detectionAgreementLog';
 import { deriveAgentLiveness } from './hooks/agentLiveness';
 import { classifyClaudeStopFailure, classifyCodexTurnCompleted, type TurnFailure } from '../shared/phoneTurnFailure';
-import { authConfigDir, isAuthLostAgent, type AgentAuthLost, type AuthLostAgent, type AuthLostOrigin } from '../shared/agentAuthLost';
+import { authConfigDir, isAuthLostAgent, parseAuthAccount, type AgentAuthLost, type AuthLostAgent, type AuthLostOrigin } from '../shared/agentAuthLost';
 import { AgentLoginGate } from './agentLoginGate';
+import { SignedOutPanes } from './signedOutPanes';
 import { refuseSignedOutAgent, SESSION_LOGIN_WAIT_MS } from './web/agentSignedOut';
 import { AgentSetupDetector } from '../main/firstRun/AgentSetupDetector';
 import { serveTurnFailure } from './turnFailure/serveTurnFailure';
@@ -709,6 +710,8 @@ let browserHelpPublisher: string | null = null;
 let noteAuthLost: ((sessionId: string, agent: AuthLostAgent, env: Record<string, string> | undefined, origin: AuthLostOrigin, providerCode?: string, wsl?: WslTarget) => void) | undefined;
 /** N4 — an agent and account was seen to work (a confirmed turn end, or its status said signed in). */
 let noteAuthWorks: ((agent: AuthLostAgent, env: Record<string, string> | undefined, wsl?: WslTarget) => void) | undefined;
+/** N4 — the panes whose own agent was seen signed out: a caller nudge waits for them. */
+const signedOutPanes = new SignedOutPanes();
 /** N4 — one status probe per agent and account a minute, before a scheduled run and as an agent starts. */
 const agentLoginGate = new AgentLoginGate((agent, env) => new AgentSetupDetector().loginState(agent, env));
 /** The check a box runs before it starts an agent for another PC (offlineEnv
@@ -7150,7 +7153,8 @@ function registerRpcHandlers(
       return { result: 'error' as const, pasted: false };
     }
     return deliverCallerNudge(prompt, {
-      usageHeld: () => usageLimits?.holds(id) === true || treePaused(id),
+      // A caller whose own agent is signed out waits too: its turn could only fail.
+      usageHeld: () => usageLimits?.holds(id) === true || treePaused(id) || signedOutPanes.has(id),
       input: () => sessionManager.getSession(id)?.bridge,
       refreshDraft: async () => draftOnScreen?.(id),
       deliver: (opts) => deliverPromptToSessionNow(id, agentSlug, incarnationId, prompt, opts, 'caller nudge', 'wmux'),
@@ -7388,8 +7392,8 @@ function registerRpcHandlers(
   sessionManager.on('session:interrupted', (payload: { id: string }) => { usageLimits?.drop(payload.id); pendingProviderWaits.delete(payload.id); setProviderWait(payload.id, null); });
   trackCodexPaneOwnerCleanup(sessionManager,path.join(os.homedir(),'.codex'),
     (error)=>log('warn','[codex] pane ownership cleanup failed:',error));
-  sessionManager.on('session:died', (payload: { id: string }) => { usageLimits?.drop(payload.id); providerWaits.delete(payload.id); pendingProviderWaits.delete(payload.id); });
-  sessionManager.on('session:destroyed', (payload: { id: string }) => { usageLimits?.drop(payload.id); providerWaits.delete(payload.id); pendingProviderWaits.delete(payload.id); });
+  sessionManager.on('session:died', (payload: { id: string }) => { usageLimits?.drop(payload.id); signedOutPanes.drop(payload.id); providerWaits.delete(payload.id); pendingProviderWaits.delete(payload.id); });
+  sessionManager.on('session:destroyed', (payload: { id: string }) => { usageLimits?.drop(payload.id); signedOutPanes.drop(payload.id); providerWaits.delete(payload.id); pendingProviderWaits.delete(payload.id); });
   sessionManager.on('session:died', (payload: { id: string }) => trustRefusalLogged.delete(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => trustRefusalLogged.delete(payload.id));
 
@@ -10983,6 +10987,7 @@ async function main(): Promise<void> {
   noteAuthLost = (sessionId, agent, env, origin, providerCode, wsl) => {
     const configDir = authConfigDir(agent, env);
     agentLoginGate.forget(agent, configDir);
+    signedOutPanes.note(sessionId, agent, configDir);
     const lost: AgentAuthLost = { agent, configDir, origin, ...(providerCode ? { providerCode } : {}), at: Date.now() };
     log('info', `[auth] ${sessionId || (origin === 'schedule' ? 'scheduled run' : 'new pane')}: ${agent} is signed out (${origin}${providerCode ? `, ${providerCode}` : ''})`);
     pipeServer.broadcast({ type: 'agent.auth_lost', sessionId, data: { lost, ...(wsl ? { wsl } : {}) } });
@@ -10990,8 +10995,20 @@ async function main(): Promise<void> {
   noteAuthWorks = (agent, env, wsl) => {
     const configDir = authConfigDir(agent, env);
     agentLoginGate.markWorks(agent, configDir);
+    signedOutPanes.works(agent, configDir);
     pipeServer.broadcast({ type: 'agent.auth_lost', sessionId: '', data: { works: { agent, configDir }, ...(wsl ? { wsl } : {}) } });
   };
+  // The app's [Sign in again] saw the agent's own status say signed in. App
+  // only: an agent must not be able to release what waits for a sign-in.
+  pipeServer.onRpc('daemon.agentAuth.signedIn', async (params, ctx) => {
+    const account = pipeServer.isFirstParty(ctx.clientId) ? parseAuthAccount(params) : null;
+    if (!account) return { ok: false };
+    agentLoginGate.markWorks(account.agent, account.configDir);
+    signedOutPanes.works(account.agent, account.configDir);
+    // The worker watch drops its reason on this, as after a finished turn.
+    pipeServer.broadcast({ type: 'agent.auth_lost', sessionId: '', data: { works: account } });
+    return { ok: true };
+  });
   // A re-list nudge for main's HQ approval lane (deck/hqApprovalLane.ts).
   // Subscribed here, not above: that listener runs before `pipeServer` exists.
   // No record field rides along — every subscribed client gets broadcasts.
@@ -11860,6 +11877,7 @@ async function main(): Promise<void> {
     if (!state.alive) automationEngine?.onAgentProcessExit(sessionId);
     // The agent that hit the limit is gone; a relaunch is a new agent.
     if (!state.alive || state.replacedLive) usageLimits?.drop(sessionId);
+    if (!state.alive || state.replacedLive) signedOutPanes.drop(sessionId);
     // A lease belongs to the agent that claimed it: an exit or a relaunch ends it.
     leaseService?.agentState(sessionId, state);
     // A question its agent can no longer be waiting on stops holding the pane.
@@ -11898,7 +11916,7 @@ async function main(): Promise<void> {
         const agent = state.slug;
         void agentLoginGate.check(agent, managed.meta.env).then((signedIn) => {
           if (signedIn === true) noteAuthWorks?.(agent, managed.meta.env);
-          else if (signedIn === false && sessionManager.getSession(sessionId) === managed) noteAuthLost?.(sessionId, agent, managed.meta.env, 'start');
+          else if (signedIn === false && sessionManager.getSession(sessionId) === managed && agentProcessTracker.pidFor(sessionId) === pid) noteAuthLost?.(sessionId, agent, managed.meta.env, 'start');
         });
       }
     }
@@ -12927,7 +12945,7 @@ async function main(): Promise<void> {
     },
     broadcast: (event) => {
       // A supervised restart replaces the pane's process: its hold is void.
-      if (event.type === 'session.restarted') usageLimits?.drop(event.sessionId);
+      if (event.type === 'session.restarted') { usageLimits?.drop(event.sessionId); signedOutPanes.drop(event.sessionId); }
       try {
         pipeServer.broadcast(event);
       } catch (err) {
