@@ -35,6 +35,8 @@ export type HermesNotReadyReason =
   /** The install names itself through a link (`/tmp/x` for `/private/tmp/x`);
    *  running it from wmux would rewrite its launchers. */
   | 'linked-path'
+  /** The owner's Hermes is being updated right now. */
+  | 'updating'
   /** wmux's copy of Hermes's dependencies is being built (`place`). */
   | 'preparing'
   /** wmux's Hermes home has no model yet: the owner runs the setup once. */
@@ -88,8 +90,9 @@ export function hermesVersionStatus(version: string): 'ok' | 'outdated' | 'unsup
 // wmux never writes there; its readiness is read-only (main/factory/
 // myHermes.ts). This version stores the choice but does not run it.
 
-/** What moves a main-branch checkout to releases. */
-export const HERMES_STABLE_COMMAND = 'hermes update --set-channel stable';
+/** What moves a main-branch checkout to releases: the first command only
+ *  records the channel. */
+export const HERMES_STABLE_COMMAND = 'hermes update --set-channel stable; hermes update';
 
 /** What the owner runs to update their own Hermes (wmux never does). */
 export const HERMES_UPDATE_COMMAND = 'hermes update';

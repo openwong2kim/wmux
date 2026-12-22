@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import type { BotBinding } from '../../shared/bot';
-import type { HermesReadiness } from '../../shared/hermesEngine';
+import { HERMES_MCP_FIX_COMMAND, type HermesReadiness } from '../../shared/hermesEngine';
 import type { AcpBrainAdapter, AcpHermesPolicy } from '../deck/AcpBrainAdapter';
 import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService } from './approvals';
@@ -18,6 +18,7 @@ import {
   hermesHasModel,
   hermesConfigGet,
   hermesGate,
+  hermesHomeLine,
   hermesNotReadyMessage,
   hermesReadiness,
   hermesRoot,
@@ -142,7 +143,7 @@ export class HermesHost {
     if (!this.inFlight) {
       this.inFlight = this.check().then((value) => {
         // The build ends at any moment; asking again only reads files.
-        this.cached = value.reason === 'preparing' ? null : { at: Date.now(), value };
+        this.cached = value.reason === 'preparing' || value.reason === 'updating' ? null : { at: Date.now(), value };
         return value;
       }).finally(() => {
         this.inFlight = null;
@@ -266,9 +267,6 @@ export class HermesHost {
   policyFor(binding: BotBinding): AcpHermesPolicy {
     return {
       prepare: async () => {
-        // A bot that wakes during the build waits for it instead of parking.
-        const gate = this.gate();
-        if (!gate.ok && gate.preparing) await gate.preparing;
         const r = await this.readiness(true);
         if (!r.ready) return { ok: false, message: hermesNotReadyMessage(r) };
         const exe = this.exe();
@@ -289,6 +287,7 @@ export class HermesHost {
         return approvals.askNativeTool(binding, req, { timeoutMs: HERMES_PERMISSION_TIMEOUT_MS, signal });
       },
       toolAllowed: hermesToolAllowed,
+      mcpFix: hermesHomeLine(this.deps.platform ?? process.platform, this.env(), HERMES_MCP_FIX_COMMAND) ?? HERMES_MCP_FIX_COMMAND,
       mcpReady: (token, since) => waitForCommanderTokenUse(token, since, MCP_READY_MS),
       unsettled: () => {
         // Every Hermes bot shares the gateway: say whose turns the stop ends.

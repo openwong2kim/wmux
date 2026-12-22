@@ -47,7 +47,7 @@ import {
   hermesVersionStatus,
   type HermesReadiness,
 } from '../../shared/hermesEngine';
-import { HERMES_NOT_READY_LEAD } from './engineError';
+import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from './engineError';
 import { readHermesInstall, type HermesInstall, type HermesInstallRead } from './hermesInstall';
 import { parseDocument, isMap } from 'yaml';
 
@@ -397,7 +397,7 @@ export class HermesPreparer {
  *  passes first; only the build itself runs Hermes. */
 export type HermesGate =
   | { ok: true; install: HermesInstall }
-  | { ok: false; readiness: HermesReadiness; preparing?: Promise<void> };
+  | { ok: false; readiness: HermesReadiness };
 
 export function hermesGate(deps: {
   root: string;
@@ -426,11 +426,7 @@ export function hermesGate(deps: {
   if (unseeded) return no(notReady('unknown', unseeded, version));
   const prep = deps.preparer.ensure(realPath(deps.root), r.install, deps.exe, deps.env);
   if (prep.state === 'preparing') {
-    return {
-      ok: false,
-      preparing: prep.done,
-      readiness: { ...notReady('preparing', `wmux is preparing its own copy of what Hermes needs in ${deps.root}.`, version), place: deps.root },
-    };
+    return no({ ...notReady('preparing', `wmux is preparing its own copy of what Hermes needs in ${deps.root}.`, version), place: deps.root });
   }
   if (prep.state === 'failed') {
     return no(notReady('unknown', `wmux could not prepare its copy of Hermes (${prep.detail}). It tries again in ${Math.max(1, Math.ceil(prep.retryInMs / 60_000))} min.`, version));
@@ -732,9 +728,11 @@ export async function hermesReadiness(deps: HermesReadinessDeps): Promise<Hermes
   }
 }
 
-/** The turn error for a not-ready engine (classified `hermes_not_ready`). Pure. */
+/** The turn error for a not-ready engine: classified `hermes_not_ready`, or
+ *  one worth trying again when Hermes will be ready by itself. Pure. */
 export function hermesNotReadyMessage(r: HermesReadiness): string {
-  return `${HERMES_NOT_READY_LEAD} ${r.message ?? r.reason ?? 'unknown reason'}`;
+  const lead = r.reason === 'preparing' || r.reason === 'updating' ? HERMES_NOT_YET_LEAD : HERMES_NOT_READY_LEAD;
+  return `${lead} ${r.message ?? r.reason ?? 'unknown reason'}`;
 }
 
 // ── the setup tab ───────────────────────────────────────────────────────────

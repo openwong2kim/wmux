@@ -48,6 +48,8 @@ export interface HermesInstallDeps {
   /** A file's text when it is a regular file of at most `max` bytes, else null. */
   readText?: (file: string, max: number) => string | null;
   readdir?: (dir: string) => string[];
+  pidAlive?: (pid: number) => boolean;
+  now?: () => number;
 }
 
 function readText(file: string, max: number): string | null {
@@ -189,7 +191,7 @@ export interface HermesInstall {
   key: string;
 }
 
-export type HermesInstallRefusal = 'unreadable' | 'main-branch' | 'desktop-app' | 'install-unclear' | 'linked-path';
+export type HermesInstallRefusal = 'unreadable' | 'updating' | 'main-branch' | 'desktop-app' | 'install-unclear' | 'linked-path';
 export type HermesInstallRead =
   | { ok: true; install: HermesInstall }
   | { ok: false; why: HermesInstallRefusal; message: string; version?: string };
@@ -211,6 +213,26 @@ function headCommit(checkout: string, read: (file: string, max: number) => strin
   return sha(packed.split('\n').find((l) => l.trimEnd().endsWith(` ${ref}`))?.split(' ')[0]);
 }
 
+/** An update that names no end is taken as dead after this long. */
+const UPDATE_MAX_MS = 2 * 60 * 60_000;
+
+/** Whether `hermes update` runs now for the install in `home`: its marker
+ *  (`<pid>`, `<started at, s>`; hermes_cli/update_lock.py) names a live
+ *  process. It moves the checkout first and stamps it last. */
+function updateRunning(home: string, read: (file: string, max: number) => string | null, alive: (pid: number) => boolean, now: number): boolean {
+  const [pid, started] = (read(path.join(home, '.hermes-update-in-progress'), 4096) ?? '').replace(/^\ufeff/, '').split('\n').map((l) => Number(l.trim() || NaN));
+  return Number.isSafeInteger(pid) && pid > 0 && Number.isFinite(started) && now - started * 1000 < UPDATE_MAX_MS && alive(pid);
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /** The Python a checkout launcher runs (hermes_cli/_launchers.py
  *  _launcher_python): `exec <python> -I`, `"<python>" -I` in a .cmd, or the
  *  `#!<python> -I` line inside a Windows .exe. Pure. */
@@ -228,6 +250,9 @@ export function readHermesInstall(exe: string, home: string, deps: HermesInstall
   const module = hermesVersionFiles(exe, deps).find((f) => read(f, VERSION_MAX_BYTES) !== null);
   if (!module) return { ok: false, why: 'unreadable', message: 'wmux could not find the Hermes install that `hermes` runs.' };
   const checkout = real(path.dirname(path.dirname(module)));
+  if ([path.dirname(checkout), home].some((root) => updateRunning(root, read, deps.pidAlive ?? pidAlive, (deps.now ?? Date.now)()))) {
+    return { ok: false, why: 'updating', message: `The Hermes in ${checkout} is being updated.` };
+  }
   let stamp: Record<string, unknown> | null = null;
   try {
     stamp = JSON.parse(read(path.join(checkout, 'install-stamp.json'), STAMP_MAX_BYTES)?.replace(/^\ufeff/, '') ?? 'null') as Record<string, unknown> | null;

@@ -629,7 +629,23 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     expect(await run(() => HERMES_TOOLS_OK)).toMatchObject({ last: { type: 'turn-end' }, prompted: ['old'], made: 0 });
   });
 
-  it('a stop while the turn is still being prepared sends no prompt', async () => {
+  it('a session that replaces one the bot already talked in is told the system prompt again', async () => {
+    const texts: string[] = [];
+    let offered = HERMES_TOOLS_OK;
+    const agent = hermesAgent({ toolsOf: (id) => (id === 'h-1' && agent.children.length === 2 && !remade() ? offered : HERMES_TOOLS_OK) });
+    const remade = (): boolean => agent.children[1].sent.some((s) => s.msg.method === 'session/new');
+    const adapter = new AcpBrainAdapter({ spawnSpec: SPEC, newSessionSettleMs: 0, workspaceId: 'ws-1', mcpBundlePath: null, spawnFn: agent.spawnFn, hermes: hermesPolicy().policy });
+    adapter.start({ systemPrompt: 'SYS' });
+    await collect(adapter.send('one'));
+    offered = 'Available tools (1):\n  terminal: terminal\n';
+    agent.children[0].kill();
+    expect((await collect(adapter.send('two'))).at(-1)?.type).toBe('turn-end');
+    for (const c of agent.children) for (const s of c.sent) if (s.msg.method === 'session/prompt') texts.push(((s.msg.params as { prompt: Array<{ text: string }> }).prompt[0]).text);
+    expect(texts.filter((x) => x !== '/tools')).toEqual(['SYS\n\n---\n\none', 'SYS\n\n---\n\ntwo']);
+    adapter.dispose();
+  });
+
+  it('a stop while the turn is still being prepared starts and sends nothing', async () => {
     let ready: () => void = () => undefined;
     const agent = hermesAgent({});
     const { policy } = hermesPolicy({ prepare: () => new Promise((r) => { ready = () => r({ ok: true, env: { HERMES_HOME: '/r' } }); }) });
@@ -639,7 +655,7 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     adapter.interrupt();
     ready();
     expect(await turn).toEqual([]);
-    expect(agent.prompts()).toBe(0);
+    expect(agent.children).toHaveLength(0);
     adapter.dispose();
   });
 

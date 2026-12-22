@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { HermesHost } from '../hermesHost';
+import { HERMES_NOT_YET_LEAD } from '../engineError';
 import { launcherPython, readHermesInstall } from '../hermesInstall';
 import { HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, seedHermesHome, type HermesRun } from '../hermesEngine';
 
@@ -74,6 +75,18 @@ describe('readHermesInstall', () => {
     expect(read(install({ git: false }))).toMatchObject({ ok: false, why: 'desktop-app' });
     fs.rmSync(path.join(dir, 'home'), { recursive: true });
     expect(read(install({ facts: false }))).toMatchObject({ ok: false, why: 'install-unclear' });
+  });
+
+  it('an update that is running is waited for, whatever the stamp says; one that died is not', () => {
+    const exe = install({ head: 'b'.repeat(40) });
+    const marker = path.join(dir, 'home', '.hermes', '.hermes-update-in-progress');
+    const at = (alive: boolean, startedAgoMs: number) => {
+      write(marker, `4242\n${Math.floor((1e12 - startedAgoMs) / 1000)}\nct:1.000\n`);
+      return readHermesInstall(exe, path.join(dir, 'home', '.hermes'), { pidAlive: (pid) => alive && pid === 4242, now: () => 1e12 });
+    };
+    expect(at(true, 60_000)).toMatchObject({ ok: false, why: 'updating' });
+    expect(at(false, 60_000)).toMatchObject({ ok: false, why: 'install-unclear' });
+    expect(at(true, 24 * 3_600_000)).toMatchObject({ ok: false, why: 'install-unclear' });
   });
 
   it.skipIf(process.platform === 'win32')('refuses an install whose launcher names its Python through a link', () => {
@@ -172,6 +185,10 @@ describe('HermesHost before R is ready', () => {
     expect(await host.hasModel()).toBe(false);
     expect(host.setupBlocked()).toMatch(/preparing/);
     expect((await host.readiness(true)).reason).toBe('preparing');
+    // A bot that wakes meanwhile is told to come back, not that it is broken.
+    const spawn = await host.policyFor({ botId: 'bot-0000000a' } as never).prepare();
+    expect(spawn).toMatchObject({ ok: false });
+    expect((spawn as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
     expect(calls).toEqual(['pm install --extra acp --extra mcp']);
     finish();
     await vi.waitFor(() => expect(host.setupBlocked()).toBeNull(), { timeout: 5_000 });
@@ -191,7 +208,7 @@ describe('HermesHost before R is ready', () => {
     fs.rmSync(path.join(dir, 'home', '.hermes', 'hermes-agent', 'install-stamp.json'));
     write(path.join(dir, 'home', '.hermes', 'hermes-agent', 'hermes_cli', '__init__.py'), '__version__ = "0.19.0"\n');
     expect(await hostOf(old).readiness()).toMatchObject({ reason: 'outdated', version: '0.19.0' });
-    expect(await hostOf(install({ stamp: { distance: 3 } })).readiness()).toMatchObject({ reason: 'main-branch', command: 'hermes update --set-channel stable' });
+    expect(await hostOf(install({ stamp: { distance: 3 } })).readiness()).toMatchObject({ reason: 'main-branch', command: 'hermes update --set-channel stable; hermes update' });
     write(path.join(hermesRoot(wmuxDir), 'config.yaml'), 'a: [1');
     const host = hostOf(install());
     expect(await host.readiness()).toMatchObject({ reason: 'unknown' });
