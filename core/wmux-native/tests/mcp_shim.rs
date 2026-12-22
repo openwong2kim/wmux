@@ -176,20 +176,27 @@ mod stub {
 
     impl Listener {
         pub fn accept(self, within: Duration) -> Conn {
-            self.0.set_nonblocking(true).expect("nonblocking");
             let deadline = Instant::now() + within;
             loop {
-                match self.0.accept() {
-                    Ok((s, _)) => {
-                        s.set_nonblocking(false).expect("blocking");
-                        s.set_read_timeout(Some(super::WAIT)).expect("timeout");
-                        return s;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                        std::thread::sleep(Duration::from_millis(10))
-                    }
-                    Err(e) => panic!("no shim connected: {e}"),
+                if let Some(conn) = self.try_accept() {
+                    return conn;
                 }
+                assert!(Instant::now() < deadline, "no shim connected");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        /// The connection waiting to be accepted, or None.
+        pub fn try_accept(&self) -> Option<Conn> {
+            self.0.set_nonblocking(true).expect("nonblocking");
+            match self.0.accept() {
+                Ok((s, _)) => {
+                    s.set_nonblocking(false).expect("blocking");
+                    s.set_read_timeout(Some(super::WAIT)).expect("timeout");
+                    Some(s)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
+                Err(e) => panic!("no shim connected: {e}"),
             }
         }
     }
@@ -658,7 +665,7 @@ fn with_no_token_file_the_full_bundle_serves_the_session() {
 fn a_missing_broker_endpoint_falls_back_at_once() {
     let sb = Sandbox::new();
     sb.write_token("tok");
-    let lone = Install::new(&sb, Layout::Lone).expect("a lone binary");
+    let lone = Install::new(&sb, Layout::Lone).expect("a lone binary").started_before();
     let started = Instant::now();
     let out = output(lone.shim(&sb, &[]).stdin(Stdio::null())).expect("run shim");
     let elapsed = started.elapsed();
@@ -687,7 +694,7 @@ fn a_refused_connection_is_tried_three_times_then_falls_back() {
     let sb = Sandbox::new();
     sb.write_token("tok");
     stale_socket(&sb);
-    let lone = Install::new(&sb, Layout::Lone).expect("a lone binary");
+    let lone = Install::new(&sb, Layout::Lone).expect("a lone binary").started_before();
     let started = Instant::now();
     let out = output(lone.shim(&sb, &[]).stdin(Stdio::null())).expect("run shim");
     let elapsed = started.elapsed();
@@ -701,24 +708,52 @@ fn a_refused_connection_is_tried_three_times_then_falls_back() {
     assert!(elapsed < Duration::from_millis(2000), "{elapsed:?}");
 }
 
+/// The shim retries for about 600 ms, and a loaded machine can take longer than
+/// that to get to what a test does meanwhile. The shim has then given up, as it
+/// should, and the test missed its moment: it runs the scenario again, this many
+/// times at most. With no bundle beside it (Layout::Lone) giving up is an exit
+/// with 1, so the test can tell.
+#[cfg(unix)]
+const RETRY_WINDOW_ATTEMPTS: u32 = 5;
+
 #[cfg(unix)]
 #[test]
 fn a_broker_that_comes_up_during_the_retries_is_reached() {
-    let sb = Sandbox::new();
-    sb.write_token("tok");
-    stale_socket(&sb);
-    let mut child = spawn(&mut sb.shim(&[])).expect("spawn shim");
-    std::thread::sleep(Duration::from_millis(100));
-    // Bound beside it and renamed over it: the endpoint never goes missing,
-    // as it does not for a broker that comes back.
-    let fresh = format!("{}.new", sb.pipe());
-    let listener = stub::bind(&fresh);
-    std::fs::rename(&fresh, sb.pipe()).expect("replace the stale socket");
-    let mut conn = listener.accept(WAIT);
-    assert!(read_line(&mut conn).starts_with("{\"wmuxShim\":1,\"authToken\":\"tok\","));
-    ack(&mut conn);
-    drop(child.stdin.take());
-    assert_eq!(wait_within(&mut child, WAIT).code(), Some(0));
+    for _ in 0..RETRY_WINDOW_ATTEMPTS {
+        let sb = Sandbox::new();
+        sb.write_token("tok");
+        stale_socket(&sb);
+        // Bound beside it now and renamed over it later: only the rename has to
+        // fall inside the retries, and the endpoint never goes missing, as it
+        // does not for a broker that comes back.
+        let fresh = format!("{}.new", sb.pipe());
+        let listener = stub::bind(&fresh);
+        let lone = Install::new(&sb, Layout::Lone).expect("a lone binary").started_before();
+        let mut child = spawn(&mut lone.shim(&sb, &[])).expect("spawn shim");
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::rename(&fresh, sb.pipe()).expect("replace the stale socket");
+        let deadline = Instant::now() + WAIT;
+        let conn = loop {
+            // Looked at before the queue: what an exited shim left there is final.
+            let exited = child.try_wait().expect("try_wait");
+            if let Some(conn) = listener.try_accept() {
+                break Some(conn);
+            }
+            if let Some(status) = exited {
+                assert_eq!(status.code(), Some(1), "the shim gave up");
+                break None;
+            }
+            assert!(Instant::now() < deadline, "the shim neither connected nor gave up");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let Some(mut conn) = conn else { continue };
+        assert!(read_line(&mut conn).starts_with("{\"wmuxShim\":1,\"authToken\":\"tok\","));
+        ack(&mut conn);
+        drop(child.stdin.take());
+        assert_eq!(wait_within(&mut child, WAIT).code(), Some(0));
+        return;
+    }
+    panic!("no shim connected in {RETRY_WINDOW_ATTEMPTS} attempts");
 }
 
 impl Sandbox {
@@ -738,7 +773,7 @@ fn a_broker_off_marker_hands_the_session_to_the_bundle_without_dialling() {
     sb.write_token("tok");
     sb.broker_off(None);
     let listener = stub::bind(&sb.pipe());
-    let lone = Install::new(&sb, Layout::Lone).expect("a lone binary");
+    let lone = Install::new(&sb, Layout::Lone).expect("a lone binary").started_before();
     let started = Instant::now();
     let out = output(lone.shim(&sb, &[]).stdin(Stdio::null())).expect("run shim");
     assert_eq!(out.status.code(), Some(1));
@@ -882,16 +917,24 @@ fn a_signal_during_the_connect_retries_kills_by_the_signal() {
     extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
     }
-    let sb = Sandbox::new();
-    sb.write_token("tok");
-    stale_socket(&sb);
-    let mut child = spawn(&mut sb.shim(&[])).expect("spawn shim");
-    // Well inside the three tries' 600 ms.
-    std::thread::sleep(Duration::from_millis(100));
-    // SAFETY: signals a child this test spawned and still owns.
-    assert_eq!(unsafe { kill(child.id() as i32, 15) }, 0);
-    let status = wait_within(&mut child, WAIT);
-    assert_eq!((status.code(), status.signal()), (None, Some(15)));
+    for _ in 0..RETRY_WINDOW_ATTEMPTS {
+        let sb = Sandbox::new();
+        sb.write_token("tok");
+        stale_socket(&sb);
+        let lone = Install::new(&sb, Layout::Lone).expect("a lone binary").started_before();
+        let mut child = spawn(&mut lone.shim(&sb, &[])).expect("spawn shim");
+        // Well inside the three tries' 600 ms, on a machine that keeps up.
+        std::thread::sleep(Duration::from_millis(100));
+        // SAFETY: signals a child this test spawned and still owns.
+        assert_eq!(unsafe { kill(child.id() as i32, 15) }, 0);
+        let status = wait_within(&mut child, WAIT);
+        if status.code() == Some(1) {
+            continue; // it had given up before the signal
+        }
+        assert_eq!((status.code(), status.signal()), (None, Some(15)));
+        return;
+    }
+    panic!("the shim gave up before the signal in {RETRY_WINDOW_ATTEMPTS} attempts");
 }
 
 /// A host may hand over non-blocking pipes. EAGAIN on either one is a wait,
@@ -1408,6 +1451,15 @@ impl Install {
         }
         drop(writing);
         Some(Install { exe, files, dirs })
+    }
+
+    /// Run the copy once, for a test that times it: macOS checks a new
+    /// executable at its first start, which takes a quarter of a second alone
+    /// and more on a loaded machine.
+    fn started_before(self) -> Self {
+        let out = output(Command::new(&self.exe).arg("--version")).expect("run the copy");
+        assert!(out.status.success());
+        self
     }
 
     fn shim(&self, sb: &Sandbox, args: &[&str]) -> Command {
