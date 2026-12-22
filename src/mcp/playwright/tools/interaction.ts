@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { leasedMutation } from '../automationLease';
 import { scrollFrameTarget } from '../frameScroll';
+import { checkPresetDrag, checkPresetFrame, presetFrameTouchNote, type FrameFit } from '../presetFrame';
 import {
   browserScopeKey,
   frameRefFallbackMessage,
@@ -294,6 +295,7 @@ function dispatchNote(
   touchAvailable: boolean,
   double: boolean | undefined,
   dispatch: 'touch' | 'mouse',
+  fit: FrameFit,
 ): string {
   if (!touchAvailable) return '';
   if (dispatch === 'touch') return ' (touch tap)';
@@ -303,6 +305,7 @@ function dispatchNote(
     // what the page meant. The mouse double click is the honest fallback.
     return ' (mouse double click — a touchscreen has no double click)';
   }
+  if (fit !== 'right') return presetFrameTouchNote('click');
   return ' (mouse click — touch dispatch was unavailable for this element)';
 }
 
@@ -630,6 +633,8 @@ const MIN_OFFSET_SIZE_PX = 24;
  * mouse, and then a finger is put on it instead of a cursor. Returns which of
  * the two the click actually went out as, because a fallback to the mouse is
  * something the caller has to be told rather than left to assume.
+ *
+ * `atMiddle` aims at the middle: the rest of the element may not show.
  */
 export async function clickWithApproach(
   page: ApproachPage,
@@ -637,6 +642,7 @@ export async function clickWithApproach(
   double: boolean,
   tap?: (point: { x: number; y: number }) => Promise<void>,
   popup?: Pick<PopupWatch, 'arm' | 'fired'>,
+  atMiddle = false,
 ): Promise<'touch' | 'mouse'> {
   const plainClick = async (): Promise<'mouse'> => {
     popup?.arm();
@@ -660,7 +666,7 @@ export async function clickWithApproach(
 
   // A small control has no room for a meaningful offset — aim at the centre.
   const target =
-    box.width < MIN_OFFSET_SIZE_PX || box.height < MIN_OFFSET_SIZE_PX
+    atMiddle || box.width < MIN_OFFSET_SIZE_PX || box.height < MIN_OFFSET_SIZE_PX
       ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       : clickPointInBox(box);
 
@@ -1568,7 +1574,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           // was applied, and a mouse event under that identity contradicts it.
           // Resolved once here so both ref shapes take the same path.
           const tapper = touchTapFor(page);
-          const tap = double ? undefined : tapper;
+          const tapIn = (fit: FrameFit) => (double || fit !== 'right' ? undefined : tapper);
 
           try {
             if (smartRef !== undefined) {
@@ -1580,10 +1586,12 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               // element resolves through its descriptor and says so (#1355).
               const refNotes: string[] = [];
               const locator = await resolveSmartRefLocator(page, smartRef, { notes: refNotes });
+              const fit = await checkPresetFrame(page, locator);
+              const tap = tapIn(fit);
               const dispatch = await settledDispatch(effect, page, () =>
                 withModifiers(page, modifierKeys, () =>
                   untilClickLands(
-                    clickWithApproach(page as unknown as ApproachPage, locator, !!double, tap, popupWatch ?? undefined),
+                    clickWithApproach(page as unknown as ApproachPage, locator, !!double, tap, popupWatch ?? undefined, fit === 'cut'),
                     popupWatch,
                     tap ? 'touch' : 'mouse',
                   ),
@@ -1607,7 +1615,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               }
               return withEffectTrailer(
                 {
-                  content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element smartRef=${smartRef}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${refNotes.map((n) => `\n${n}`).join('')}${await popupNote()}` }],
+                  content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element smartRef=${smartRef}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch, fit)}${refNotes.map((n) => `\n${n}`).join('')}${await popupNote()}` }],
                 },
                 effect.success(),
               );
@@ -1617,10 +1625,12 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
             const el = await resolveRef(page, ref);
             if (!el) throw refMissing(ref, page);
+            const fit = await checkPresetFrame(page, el);
+            const tap = tapIn(fit);
             const dispatch = await settledDispatch(effect, page, () =>
               withModifiers(page, modifierKeys, () =>
                 untilClickLands(
-                  clickWithApproach(page as unknown as ApproachPage, el, !!double, tap, popupWatch ?? undefined),
+                  clickWithApproach(page as unknown as ApproachPage, el, !!double, tap, popupWatch ?? undefined, fit === 'cut'),
                   popupWatch,
                   tap ? 'touch' : 'mouse',
                 ),
@@ -1637,7 +1647,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             }
             return withEffectTrailer(
               {
-                content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ref=${ref}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${await popupNote()}` }],
+                content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ref=${ref}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch, fit)}${await popupNote()}` }],
               },
               effect.success(),
             );
@@ -1939,6 +1949,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
           if (hasTouchEmulation(page)) touchNote = TOUCH_HOVER_NOTE;
+          await checkPresetFrame(page, el);
           await effect.dispatch(() => el.hover());
         } else {
           // RPC fallback: real pointer movement over CDP Input. The synthetic
@@ -2055,6 +2066,8 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           const targetEl = await resolveRef(page, target);
           if (!targetEl) throw refMissing(target, page);
 
+          const touchMisses = (await checkPresetDrag(page, sourceEl, targetEl)) !== 'right';
+
           const sourceBox = await sourceEl.boundingBox();
           const targetBox = await targetEl.boundingBox();
           if (!sourceBox || !targetBox) {
@@ -2076,7 +2089,9 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           // (Modifiers were refused above under a touchscreen preset.)
           const touchDrag = touchDragFor(page);
           let dragged = false;
-          if (touchDrag) {
+          if (touchDrag && touchMisses) {
+            dragNote = presetFrameTouchNote('drag');
+          } else if (touchDrag) {
             try {
               await effect.dispatch(() =>
                 touchDrag({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }),
@@ -2235,6 +2250,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         if (page) {
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
+          await checkPresetFrame(page, el, 'any');
           await effect.dispatch(async () => {
             await scrollFrameTarget(el);
             await el.scrollIntoViewIfNeeded();

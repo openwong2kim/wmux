@@ -14,6 +14,8 @@ import type { Box } from './pointer-path';
 interface FrameArea {
   origin: { x: number; y: number };
   scale: { x: number; y: number };
+  /** The measured box's whole size. */
+  size: { width: number; height: number };
   visible: Box;
 }
 
@@ -25,6 +27,7 @@ interface Clipped {
   origin: { x: number; y: number };
   /** Drawn size over layout size, from transforms in its own frame; negative when mirrored. */
   scale: { x: number; y: number };
+  size: { width: number; height: number };
   visible: Box | null;
   framed: boolean;
 }
@@ -136,17 +139,18 @@ function clipToAncestors(node: Element, content: boolean): Clipped {
   return {
     origin: { x: scale.x < 0 ? rect.right : rect.left, y: scale.y < 0 ? rect.bottom : rect.top },
     scale,
+    size: { width: rect.right - rect.left, height: rect.bottom - rect.top },
     visible: right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null,
     framed: window !== window.top,
   };
 }
 
 async function measure(handle: ElementHandle, clips: FrameClips, content: boolean): Promise<FrameArea | null> {
-  const { origin, scale, visible, framed } = await handle.evaluate(
+  const { origin, scale, size, visible, framed } = await handle.evaluate(
     clipToAncestors as (node: Node, content: boolean) => Clipped,
     content,
   );
-  if (!visible || !framed) return visible && { origin, scale, visible };
+  if (!visible || !framed) return visible && { origin, scale, size, visible };
   const frame = await handle.ownerFrame();
   if (!frame) return null;
   let area = clips.get(frame);
@@ -178,6 +182,7 @@ async function measure(handle: ElementHandle, clips: FrameClips, content: boolea
   return shown && {
     origin: { x: outer.origin.x + origin.x * outer.scale.x, y: outer.origin.y + origin.y * outer.scale.y },
     scale: { x: scale.x * outer.scale.x, y: scale.y * outer.scale.y },
+    size: { width: size.width * Math.abs(outer.scale.x), height: size.height * Math.abs(outer.scale.y) },
     visible: shown,
   };
 }
@@ -189,4 +194,26 @@ async function measure(handle: ElementHandle, clips: FrameClips, content: boolea
  */
 export async function visibleBox(handle: ElementHandle, clips: FrameClips): Promise<Box | null> {
   return (await measure(handle, clips, false))?.visible ?? null;
+}
+
+/**
+ * What `visibleBox` leaves of `handle`: whether all of it shows, and its
+ * middle in main-frame viewport CSS px when the middle shows. Null for nothing.
+ */
+export async function visibleMiddle(
+  handle: ElementHandle,
+): Promise<{ whole: boolean; middle: { x: number; y: number } | null } | null> {
+  const measured = await measure(handle, new Map(), false);
+  if (!measured) return null;
+  const { origin, scale, size, visible } = measured;
+  const middle = {
+    x: origin.x + (Math.sign(scale.x) * size.width) / 2,
+    y: origin.y + (Math.sign(scale.y) * size.height) / 2,
+  };
+  const shows =
+    middle.x > visible.x && middle.x < visible.x + visible.width &&
+    middle.y > visible.y && middle.y < visible.y + visible.height;
+  // Up to a pixel of rounding.
+  const whole = visible.width > size.width - 1 && visible.height > size.height - 1;
+  return { whole, middle: shows ? middle : null };
 }
