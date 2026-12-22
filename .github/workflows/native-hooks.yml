@@ -102,6 +102,29 @@ jobs:
       - name: Build and stage the binary
         if: needs.changes.outputs.relevant != 'false'
         run: node scripts/build-native-hooks.mjs
+      # As Windows reads them: the staged exe, then a copy stamped for a
+      # prerelease, which must still run.
+      - name: Version info of the staged binary
+        if: needs.changes.outputs.relevant != 'false' && matrix.name == 'windows-x64'
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          function Test-Info($file, $version) {
+            $info = (Get-Item -LiteralPath $file).VersionInfo
+            $info | Format-List ProductName, ProductVersion, FileVersion, FileVersionRaw, ProductVersionRaw, FileDescription, InternalName, OriginalFilename, CompanyName, LegalCopyright | Out-String | Write-Host
+            $want = [ordered]@{ ProductName = 'wmux'; ProductVersion = $version; FileVersion = $version; OriginalFilename = 'wmux-native.exe'; CompanyName = $pkg.author.name }
+            foreach ($k in $want.Keys) { if ($info.$k -cne $want[$k]) { Write-Error "$file $k is '$($info.$k)', not '$($want[$k])'"; exit 1 } }
+            foreach ($k in 'FileDescription', 'LegalCopyright') { if (-not $info.$k) { Write-Error "$file has no $k"; exit 1 } }
+          }
+          Write-Host "package.json version: $($pkg.version)"
+          Test-Info "dist/native-hooks/wmux-native.exe" $pkg.version
+          $env:BETA_EXE = "$env:RUNNER_TEMP/wmux-native.exe"
+          Copy-Item "dist/native-hooks/wmux-native.exe" $env:BETA_EXE
+          node --input-type=module -e "import { stampVersionInfo } from './scripts/build-native-hooks.mjs'; await stampVersionInfo(process.env.BETA_EXE, { version: '4.21.0-beta.1', company: 'openwong2kim', copyright: 'test' });"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Test-Info $env:BETA_EXE '4.21.0-beta.1'
+          & $env:BETA_EXE --version
+          if ($LASTEXITCODE -ne 0) { Write-Error "the restamped binary does not run"; exit 1 }
       - name: Parity with the Node bridge and the Node MCP shim, lockstep, installer
         if: needs.changes.outputs.relevant != 'false'
         run: npx vitest run integrations/shared/__tests__/hooksBridgeNative.parity.os.test.ts integrations/codex/__tests__/codexBridgesNative.parity.os.test.ts integrations/claude/__tests__/statuslineNative.parity.os.test.ts src/mcp/__tests__/nativeShim.parity.os.test.ts integrations/shared/__tests__/hookFlavours.lockstep.test.ts integrations/shared/__tests__/hooksBridgeShells.os.test.ts src/shared/hooks/__tests__/compatHookInstall.os.test.ts src/main/mcp/__tests__/hookBridge.lockstep.test.ts scripts/__tests__/buildNativeHooks.os.test.mjs scripts/__tests__/nativeHooksRelease.test.mjs src/shared/__tests__/mcpLauncher.os.test.ts src/main/mcp/__tests__/nativeLauncher.os.test.ts src/shared/hooks/__tests__/claudeNativeHook.os.test.ts src/cli/commands/__tests__/setupHooks.native.os.test.ts src/mcp/__tests__/identityMatrix.os.test.ts src/daemon/__tests__/crashKeep.os.test.ts src/main/pty/__tests__/shareReader.os.test.ts src/main/pty/__tests__/pathReaderNative.parity.os.test.ts

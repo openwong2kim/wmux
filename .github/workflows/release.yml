@@ -78,7 +78,22 @@ jobs:
       HELPER_SIGNING_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_HELPER_ARTIFACT_CONFIGURATION_SLUG != '' }}
       # The native hook bridge (wmux-native.exe) is a third SignPath artifact:
       # repo VARIABLE SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG. Until both
-      # are configured it is not shipped on Windows at all.
+      # are configured it is not shipped on Windows at all. Its artifact
+      # configuration, to paste into the SignPath project (the Foundation terms
+      # want product name and version enforced on every signed file; `version`
+      # is package.json's, passed by the signing step, and `zip-file` is the
+      # archive upload-artifact makes):
+      #
+      #   <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+      #     <parameters>
+      #       <parameter name="version" required="true" />
+      #     </parameters>
+      #     <zip-file>
+      #       <pe-file path="wmux-native.exe" product-name="wmux" product-version="${version}">
+      #         <authenticode-sign/>
+      #       </pe-file>
+      #     </zip-file>
+      #   </artifact-configuration>
       NATIVE_SIGNING_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,13 +217,28 @@ jobs:
 
       # ── Windows native hook bridge ───────────────────────────────────────
       # Order (scripts/__tests__/nativeHooksRelease.test.mjs enforces it):
-      # build -> sign -> make -> check. wmux-native.exe is spawned on every
+      # build -> check the version info -> sign -> make -> check.
+      # wmux-native.exe is spawned on every
       # hook event, so an unsigned one never ships: without signing it is not
       # built at all, forge finds no dist/native-hooks, and the installers keep
       # `node <bridge>` on Windows.
       - name: Build the native hook bridge
         if: env.NATIVE_SIGNING_ENABLED == 'true'
         run: node scripts/build-native-hooks.mjs
+
+      # SignPath refuses a file whose product name or version is not the
+      # configured one; find out here, before a request is submitted.
+      - name: Check the version info of the native hook bridge
+        id: native-version
+        if: env.NATIVE_SIGNING_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $info = (Get-Item -LiteralPath "dist/native-hooks/wmux-native.exe").VersionInfo
+          if ($info.ProductName -cne 'wmux') { Write-Error "native hook bridge ProductName is '$($info.ProductName)', not 'wmux'"; exit 1 }
+          if ($info.ProductVersion -cne $version) { Write-Error "native hook bridge ProductVersion is '$($info.ProductVersion)', not '$version'"; exit 1 }
+          "version=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          Write-Host "Native hook bridge: $($info.ProductName) $($info.ProductVersion)"
 
       - name: Upload unsigned native hook bridge for signing
         id: upload-native-unsigned
@@ -229,6 +259,9 @@ jobs:
           signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
           artifact-configuration-slug: ${{ vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG }}
           github-artifact-id: ${{ steps.upload-native-unsigned.outputs.artifact-id }}
+          # The artifact configuration's `version`: one line, a JSON string.
+          parameters: |
+            version: ${{ toJSON(steps.native-version.outputs.version) }}
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: ${{ env.SIGNPATH_WAIT_SECONDS }}
           output-artifact-directory: out/signed-native
@@ -303,7 +336,10 @@ jobs:
           }
           if ($exes.Count -eq 0) { Write-Error "no native hook bridge in the packaged app"; exit 1 }
           if (-not $env:EXPECTED_THUMBPRINT) { Write-Error "SIGNPATH_RELEASE_SIGNER_THUMBPRINT is not set"; exit 1 }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           foreach ($e in $exes) {
+            if ($e.VersionInfo.ProductName -cne 'wmux') { Write-Error "packaged $($e.FullName) ProductName is '$($e.VersionInfo.ProductName)', not 'wmux'"; exit 1 }
+            if ($e.VersionInfo.ProductVersion -cne $version) { Write-Error "packaged $($e.FullName) ProductVersion is '$($e.VersionInfo.ProductVersion)', not '$version'"; exit 1 }
             $hash = (Get-FileHash $e.FullName -Algorithm SHA256).Hash.ToLower()
             if ($hash -ne $env:WMUX_WIN_NATIVE_SHA256) { Write-Error "packaged $($e.FullName) hashes to $hash, signed $env:WMUX_WIN_NATIVE_SHA256"; exit 1 }
             $sig = Get-AuthenticodeSignature $e.FullName

@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NtExecutable, NtExecutableResource, Resource } from 'resedit';
 import { parse as parseYaml } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  NATIVE_HOOKS_MARKER, NATIVE_HOOKS_SHARED_SOURCES, NATIVE_HOOKS_TARGETS, nativeHooksBinary, nativeHooksSourceHash, nativeHooksStageProblem,
+  NATIVE_HOOKS_MARKER, NATIVE_HOOKS_SHARED_SOURCES, NATIVE_HOOKS_TARGETS, nativeHooksBinary, nativeHooksSourceHash, nativeHooksStageProblem, stampVersionInfo,
 } from '../build-native-hooks.mjs';
 import { NATIVE_TERMINAL_TARGETS } from '../lib/native-terminal-targets.mjs';
 
@@ -190,6 +191,21 @@ describe('native hooks stage freshness', () => {
     expect(nativeHooksStageProblem(root, stage())).toMatch(/build-native-hooks/);
   });
 
+  // The version is stamped into the Windows exe, so it is an input there.
+  it('refuses a Windows stage stamped for another version, or for none', () => {
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '4.21.0-beta.1' }));
+    const sourceHash = nativeHooksSourceHash(root);
+    writeStage({ platform: 'win32', sourceHash, version: '4.21.0-beta.1' });
+    expect(nativeHooksStageProblem(root, stage())).toBeNull();
+    for (const version of ['4.21.0', undefined]) {
+      writeStage({ platform: 'win32', sourceHash, version });
+      expect(nativeHooksStageProblem(root, stage())).toMatch(/stamped for version .*build-native-hooks/);
+    }
+    // Elsewhere nothing is stamped.
+    writeStage({ platform: 'linux', sourceHash });
+    expect(nativeHooksStageProblem(root, stage())).toBeNull();
+  });
+
   // In a package hook, not at config load: loading the config (to run any
   // forge command, or a test) must not depend on the stage.
   // A build with no stage ships no wmux-native: it warns and packages on. A
@@ -204,5 +220,33 @@ describe('native hooks stage freshness', () => {
     expect(notStaged).toMatch(/console\.warn\(/);
     expect(notStaged).not.toMatch(/\bthrow\b/);
     expect(forge).not.toMatch(/^if \(shipsNativeHooks\)/m);
+  });
+});
+
+describe('stampVersionInfo', () => {
+  let dir;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-native-stamp-')); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // cargo's exe has no version resource; a second stamp replaces the first.
+  it('writes package.json\'s version verbatim, a prerelease too, over nothing or an earlier stamp', async () => {
+    const exe = path.join(dir, 'wmux-native.exe');
+    fs.writeFileSync(exe, Buffer.from(NtExecutable.createEmpty(false, false).generate()));
+    for (const [version, revision] of [['4.20.0', 0], ['4.21.0-beta.1', 1]]) {
+      await stampVersionInfo(exe, { version, company: 'openwong2kim', copyright: 'Copyright (c) 2025 openwong2kim' });
+      const infos = Resource.VersionInfo.fromEntries(NtExecutableResource.from(NtExecutable.from(fs.readFileSync(exe))).entries);
+      expect(infos).toHaveLength(1);
+      expect(infos[0].getStringValues({ lang: 1033, codepage: 1200 })).toEqual({
+        CompanyName: 'openwong2kim',
+        FileDescription: 'wmux native helper',
+        FileVersion: version,
+        InternalName: 'wmux-native',
+        LegalCopyright: 'Copyright (c) 2025 openwong2kim',
+        OriginalFilename: 'wmux-native.exe',
+        ProductName: 'wmux',
+        ProductVersion: version,
+      });
+      expect(infos[0].fixedInfo.productVersionLS).toBe(revision);
+    }
   });
 });
