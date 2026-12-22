@@ -1508,7 +1508,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   asked for: a usable saved key is enough, and without one the line says so
   over the key field, with Open settings (Settings › Bots) second. Beside Log
   in to Claude, Use an API key opens the same password field in the panel: the
-  key is saved, checked, then bots switch to it; one line says the usage is
+  key is checked, saved unless the API refuses it, then bots switch to it; one line says the usage is
   billed to it and that workers still use this computer's Claude Code
   sign-in, so with that signed out Log in to Claude stays as a link. A saved
   key is offered by its last four characters; with no encrypted storage the

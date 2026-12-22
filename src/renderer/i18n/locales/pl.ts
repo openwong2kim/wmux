@@ -3319,6 +3319,7 @@ export const pl = {
   'settings.factory.claudeAuth.save': "Zapisz",
   'settings.factory.claudeAuth.saved': "Klucz zapisany. Jest przechowywany w postaci zaszyfrowanej na tym komputerze i używają go tylko boty.",
   'settings.factory.claudeAuth.saveFailed': "Klucz nie został zapisany: {message}",
+  'settings.factory.claudeAuth.saveRefused': "API Claude odrzuciło ten klucz ({status}), więc nie został zapisany.",
   'settings.factory.claudeAuth.remove': "Usuń",
   'settings.factory.claudeAuth.removeConfirm': "Usunąć zapisany klucz API? Boty ustawione na klucz API zatrzymają się, dopóki nie zapiszesz nowego.",
   'settings.factory.claudeAuth.removeFailed': "Nie udało się usunąć klucza.",

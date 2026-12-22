@@ -19,7 +19,7 @@ function ports(over: { had?: boolean; check?: ClaudeKeyCheckView; auth?: Partial
   const auth = {
     available: true,
     status: vi.fn(async () => ({ set: over.had ?? false, ...(over.had ? { last4: 'wxyz' } : {}) })),
-    setKey: vi.fn(async () => ({ ok: true as const, status: { set: true } })),
+    setKey: vi.fn(async () => ({ ok: true as const, status: { set: true }, checked: over.check ?? { ok: true as const } })),
     removeKey: vi.fn(async () => ({ ok: true })),
     check: vi.fn(async () => over.check ?? { ok: true as const }),
     ...over.auth,
@@ -32,13 +32,11 @@ function ports(over: { had?: boolean; check?: ClaudeKeyCheckView; auth?: Partial
 }
 
 describe('applyClaudeKey', () => {
-  it('stores, checks, then switches bots to the key', async () => {
+  it('saves, then switches bots to the key', async () => {
     const { auth, settings } = ports();
     expect(await applyClaudeKey(KEY, auth, settings, t)).toBeNull();
+    expect(auth.setKey).toHaveBeenCalledWith(KEY);
     expect(settings.set).toHaveBeenCalledWith({ claudeAuth: 'apiKey' });
-    const at = (fn: unknown) => vi.mocked(fn as () => void).mock.invocationCallOrder[0];
-    expect(at(auth.setKey)).toBeLessThan(at(auth.check));
-    expect(at(auth.check)).toBeLessThan(at(settings.set));
   });
 
   it('a store that fails switches nothing', async () => {
@@ -50,23 +48,11 @@ describe('applyClaudeKey', () => {
     expect(thrown.settings.set).not.toHaveBeenCalled();
   });
 
-  it('a refused key switches nothing, and is removed only when none was saved before', async () => {
-    const check = { ok: false as const, code: 'invalid_key', status: 401 };
-    const first = ports({ check });
-    expect(await applyClaudeKey(KEY, first.auth, first.settings, t)).toMatchObject({ tone: 'danger' });
-    expect(first.auth.removeKey).toHaveBeenCalledTimes(1);
-    const had = ports({ check, had: true });
-    await applyClaudeKey(KEY, had.auth, had.settings, t);
-    // Whether one was saved could not be read: nothing is removed.
-    const unread = ports({ check, auth: { status: vi.fn(async () => { throw new Error('ipc'); }) } });
-    await applyClaudeKey(KEY, unread.auth, unread.settings, t);
-    // Bots already on a key, and the saved one unreadable: a refused key kept
-    // there would read as ready.
-    const broken = ports({ check, had: true });
-    await applyClaudeKey(KEY, broken.auth, broken.settings, t, true);
-    expect(broken.auth.removeKey).toHaveBeenCalledTimes(1);
-    for (const p of [had, unread]) expect(p.auth.removeKey).not.toHaveBeenCalled();
-    for (const p of [first, had, unread]) expect(p.settings.set).not.toHaveBeenCalled();
+  it('a refused key switches nothing and touches no saved one', async () => {
+    const p = ports({ had: true, auth: { setKey: vi.fn(async () => ({ ok: false as const, code: 'refused', status: 401, message: 'x' })) } });
+    expect(await applyClaudeKey(KEY, p.auth, p.settings, t)).toEqual({ text: 'settings.factory.claudeAuth.saveRefused', tone: 'danger' });
+    expect(p.auth.removeKey).not.toHaveBeenCalled();
+    expect(p.settings.set).not.toHaveBeenCalled();
   });
 
   it('no answer from the check warns and goes on', async () => {

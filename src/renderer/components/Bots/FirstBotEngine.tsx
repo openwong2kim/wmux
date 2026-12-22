@@ -13,7 +13,7 @@ import Button from '../ui/Button';
 import Input from '../ui/Input';
 import { AgentCard } from '../FirstRunAgentCards';
 import { agentStatusOf, getAgentSetupState, refreshAgentStatus, subscribeAgentSetup, useAgentSetup } from '../../utils/agentSetupRuns';
-import { claudeKeyCheckText, type ClaudeAuthPort, type ClaudeKeyCheckView, type ClaudeKeyStatusView } from '../Settings/ClaudeAuthSection';
+import { claudeKeyCheckText, claudeKeyNotSavedText, type ClaudeAuthPort, type ClaudeKeyCheckView, type ClaudeKeyStatusView } from '../Settings/ClaudeAuthSection';
 import type { FactorySettingsPort } from '../Room/factoryPorts';
 import type { EngineReadiness } from './botsEngine';
 import { CLAUDE_CODE_INSTALL_URL } from '../../../shared/factoryEngine';
@@ -45,30 +45,25 @@ function openClaudeInstallPage(): void {
   void window.electronAPI?.shell?.openExternal?.(CLAUDE_CODE_INSTALL_URL)?.catch?.(() => undefined);
 }
 
-/** Save `key` (null: use the saved one), check it, then set bots to it. A key
- *  the API refuses is never switched to, and is removed again only when none
- *  was saved before it. `noUsable`: bots are on a key already and none is
- *  readable, so nothing saved is worth keeping, and a refused key left there
- *  would read as ready. A check that gets no answer does not stop the switch.
- *  Resolves what to tell the owner, or null when there is nothing to say. */
+/** Save `key` (null: use the saved one), then set bots to it. Main tries a key
+ *  before it saves it, so a refused one changes nothing. A key the API gave no
+ *  answer on is switched to as well. Resolves what to tell the owner, or null
+ *  when there is nothing to say. */
 export async function applyClaudeKey(
   key: string | null,
   auth: ClaudeAuthPort,
   settings: Pick<FactorySettingsPort, 'get' | 'set'>,
   t: T,
-  noUsable = false,
 ): Promise<Note | null> {
-  // Unread status: assume one was saved, so no key of the owner's is removed.
-  const hadKey = !noUsable && (key === null || (await auth.status().catch(() => null))?.set !== false);
+  let checked: ClaudeKeyCheckView;
   if (key !== null) {
-    const saved = await auth.setKey(key).catch((err: unknown) => ({ ok: false as const, message: err instanceof Error ? err.message : String(err) }));
-    if (!saved.ok) return { text: t('settings.factory.claudeAuth.saveFailed', { message: saved.message }), tone: 'danger' };
-  }
-  const checked: ClaudeKeyCheckView = await auth.check().catch(() => ({ ok: false as const, code: 'error' }));
-  if (!checked.ok && checked.code === 'no_key') return { text: t('botsPage.onboarding.keyUnreadable'), tone: 'danger' };
-  if (!checked.ok && checked.code === 'invalid_key') {
-    if (!hadKey) await auth.removeKey().catch(() => undefined);
-    return claudeKeyCheckText(checked, t);
+    const saved = await auth.setKey(key).catch((err: unknown) => ({ ok: false as const, code: 'error', message: err instanceof Error ? err.message : String(err) }));
+    if (!saved.ok) return { text: claudeKeyNotSavedText(saved, t), tone: 'danger' };
+    checked = saved.checked;
+  } else {
+    checked = await auth.check().catch(() => ({ ok: false as const, code: 'error' }));
+    if (!checked.ok && checked.code === 'no_key') return { text: t('botsPage.onboarding.keyUnreadable'), tone: 'danger' };
+    if (!checked.ok && checked.code === 'invalid_key') return claudeKeyCheckText(checked, t);
   }
   const set = await settings.set({ claudeAuth: 'apiKey' }).catch(() => null);
   if (set?.claudeAuth !== 'apiKey') {
@@ -138,7 +133,7 @@ export function FirstBotEngine({ t, text, readiness, checking, recheck, onLogin,
     setNote(null);
     setBusy(true);
     try {
-      setNote(await applyClaudeKey(key, auth, settings, t, needsKey));
+      setNote(await applyClaudeKey(key, auth, settings, t));
     } finally {
       setBusy(false);
       recheck();

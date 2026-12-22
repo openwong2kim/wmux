@@ -3493,6 +3493,7 @@ export const zh = {
   "settings.factory.claudeAuth.save": "保存",
   "settings.factory.claudeAuth.saved": "密钥已保存。它在本机加密存储，仅供 bots 使用。",
   "settings.factory.claudeAuth.saveFailed": "密钥未保存：{message}",
+  "settings.factory.claudeAuth.saveRefused": "Claude API 拒绝了此密钥（{status}），因此未保存。",
   "settings.factory.claudeAuth.remove": "移除",
   "settings.factory.claudeAuth.removeConfirm": "移除已保存的 API 密钥？设置为使用 API 密钥的 Bots 会停止，直到你再次保存。",
   "settings.factory.claudeAuth.removeFailed": "无法移除密钥。",

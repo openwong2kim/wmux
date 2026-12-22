@@ -2,7 +2,8 @@
 //
 // The mode (factory settings `claudeAuth`, written through the tab's settings
 // patch): the owner's Claude subscription (default) or a Claude API key. The
-// key row saves a key once (main encrypts it, main/factory/claudeApiKey.ts)
+// key row saves a key once (main tries it against the API first, then encrypts
+// it, main/factory/claudeApiKey.ts)
 // and from then on shows only that one is saved and its last four
 // characters; Remove forgets it, Check connection asks main to try it.
 // Below, the sign-in bots actually ran on last, as their sessions reported it.
@@ -32,7 +33,9 @@ export type ClaudeKeyCheckView =
 export interface ClaudeAuthPort {
   readonly available: boolean;
   status(): Promise<ClaudeKeyStatusView | null>;
-  setKey(key: string): Promise<{ ok: true; status: ClaudeKeyStatusView } | { ok: false; code: string; message: string }>;
+  /** Main tries the key first: `refused` was not saved, and a key saved
+   *  before is still there. `checked`: what the API said of the one saved. */
+  setKey(key: string): Promise<{ ok: true; status: ClaudeKeyStatusView; checked: ClaudeKeyCheckView } | { ok: false; code: string; status?: number; message: string }>;
   removeKey(): Promise<{ ok: boolean; status?: ClaudeKeyStatusView }>;
   check(): Promise<ClaudeKeyCheckView>;
 }
@@ -61,6 +64,13 @@ export function claudeKeyCheckText(r: ClaudeKeyCheckView, t: T): { text: string;
     case 'no_key': return { text: t('settings.factory.claudeAuth.checkNoKey'), tone: 'danger' };
     default: return { text: t('settings.factory.claudeAuth.checkError', { status }), tone: 'danger' };
   }
+}
+
+/** Why a key was not saved, as one line. Pure over `t`. */
+export function claudeKeyNotSavedText(r: { code: string; status?: number; message: string }, t: T): string {
+  return r.code === 'refused'
+    ? t('settings.factory.claudeAuth.saveRefused', { status: r.status ?? '—' })
+    : t('settings.factory.claudeAuth.saveFailed', { message: r.message });
 }
 
 export function ClaudeAuthSection({ t, mode, disabled, onModeChange, port, now }: {
@@ -104,9 +114,10 @@ export function ClaudeAuthSection({ t, mode, disabled, onModeChange, port, now }
     if (r.ok) {
       setStatus(r.status);
       setDraft('');
-      setNote({ text: t('settings.factory.claudeAuth.saved'), tone: 'muted' });
+      const saved = t('settings.factory.claudeAuth.saved');
+      setNote({ text: r.checked.ok ? saved : `${saved} ${claudeKeyCheckText(r.checked, t).text}`, tone: 'muted' });
     } else {
-      setNote({ text: t('settings.factory.claudeAuth.saveFailed', { message: r.message }), tone: 'danger' });
+      setNote({ text: claudeKeyNotSavedText(r, t), tone: 'danger' });
     }
   });
   const remove = () => run(async () => {

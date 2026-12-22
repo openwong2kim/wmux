@@ -3374,6 +3374,7 @@ export const en = {
   'settings.factory.claudeAuth.save': "Save",
   'settings.factory.claudeAuth.saved': "Key saved. It is stored encrypted on this computer and only bots use it.",
   'settings.factory.claudeAuth.saveFailed': "The key was not saved: {message}",
+  'settings.factory.claudeAuth.saveRefused': "The Claude API refused this key ({status}), so it was not saved.",
   'settings.factory.claudeAuth.remove': "Remove",
   'settings.factory.claudeAuth.removeConfirm': "Remove the saved API key? Bots set to the API key stop until you save one again.",
   'settings.factory.claudeAuth.removeFailed': "The key could not be removed.",

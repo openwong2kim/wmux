@@ -655,11 +655,20 @@ export function factoryClaudeAuthHandlers(
       if (!isMainWindowSender(e, getWindow())) return null;
       try { return store().status(); } catch { return null; }
     },
-    setKey: (e: E, req: unknown): ClaudeApiKeySetResult | typeof denied | typeof failed => {
+    // The key is tried before it is saved, so one the API refuses never takes
+    // the place of a key that works. No answer from the API saves it unchecked.
+    setKey: async (e: E, req: unknown): Promise<(Extract<ClaudeApiKeySetResult, { ok: true }> & { checked: ClaudeApiKeyCheck }) | (Extract<ClaudeApiKeySetResult, { ok: false }>) | { ok: false; code: 'refused'; status?: number; message: string } | typeof denied | typeof failed> => {
       if (!isMainWindowSender(e, getWindow())) return denied;
       try {
         const key = req && typeof req === 'object' ? (req as { key?: unknown }).key : undefined;
-        return store().set(key);
+        const vetted = store().vet(key);
+        if (!vetted.ok) return vetted;
+        const checked = await check(vetted.key);
+        if (!checked.ok && checked.code === 'invalid_key') {
+          return { ok: false, code: 'refused', message: 'The Claude API refused this key.', ...(checked.status !== undefined ? { status: checked.status } : {}) };
+        }
+        const saved = store().set(vetted.key);
+        return saved.ok ? { ...saved, checked } : saved;
       } catch {
         return failed;
       }

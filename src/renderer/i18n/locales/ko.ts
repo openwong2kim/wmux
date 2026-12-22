@@ -2761,6 +2761,7 @@ export const ko = {
   'settings.factory.claudeAuth.save': "저장",
   'settings.factory.claudeAuth.saved': "키를 저장했습니다. 이 컴퓨터에 암호화되어 보관되며 봇만 사용합니다.",
   'settings.factory.claudeAuth.saveFailed': "키를 저장하지 못했습니다: {message}",
+  'settings.factory.claudeAuth.saveRefused': "Claude API가 이 키를 거부해서({status}) 저장하지 않았습니다.",
   'settings.factory.claudeAuth.remove': "삭제",
   'settings.factory.claudeAuth.removeConfirm': "저장된 API 키를 삭제할까요? API 키로 설정된 봇은 키를 다시 저장할 때까지 멈춥니다.",
   'settings.factory.claudeAuth.removeFailed': "키를 삭제하지 못했습니다.",
