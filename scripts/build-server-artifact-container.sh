@@ -7,10 +7,11 @@
 # Run from the repo root on a host of the same arch with docker and Node
 # (node-pty is native and never cross-built; docker --platform emulation works
 # but is slow). The whole build happens in the container: `npm ci` (which
-# compiles node-pty against the image's glibc), the Rust terminal core, the CLI
-# and daemon bundles, and scripts/build-server-artifact.mjs. It runs on the same
-# pinned Node it ships, fetched and sha256-checked on the host first. The build
-# fails if anything in the artifact needs a glibc newer than 2.28.
+# compiles node-pty against the image's glibc), the Rust terminal core, the
+# wmux-native helper, the CLI and daemon bundles, and
+# scripts/build-server-artifact.mjs. It runs on the same pinned Node it ships,
+# fetched and sha256-checked on the host first. The build fails if anything in
+# the artifact needs a glibc newer than 2.28.
 #
 # The images are pinned by digest; bump both together (docker pull, then
 # `docker inspect --format '{{index .RepoDigests 0}}'`). The image has no Rust,
@@ -71,6 +72,8 @@ docker run --rm --platform "$PLATFORM" \
     # goes through the same glibc scan, and the staged smoke loads it on the
     # shipped Node.
     npm run build:terminal-core
+    # The wmux-native helper: a static musl build, so it adds no glibc need.
+    node scripts/build-native-hooks.mjs
     npm run build:cli
     npm run build:daemon
     node scripts/build-server-artifact.mjs build --arch "$ARCH" --out "$OUT" --cache "$CACHE" --max-glibc "$MAX_GLIBC"

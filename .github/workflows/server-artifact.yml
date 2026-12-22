@@ -16,11 +16,24 @@ on:
       - 'scripts/prove-server-artifact.mjs'
       - 'scripts/prove-server-artifact.sh'
       - 'scripts/build-native-terminal.mjs'
+      - 'scripts/build-native-hooks.mjs'
       - 'scripts/lib/native-terminal-targets.mjs'
       - 'scripts/verify-native-terminal-package.cjs'
       - 'scripts/generate-rust-unicode11.mjs'
       - 'core/wmux-term/**'
+      - 'core/wmux-native/**'
       - 'src/shared/nativeTerminalCore.ts'
+      - 'src/shared/nativeHelper.ts'
+      - 'src/main/pty/shareReader.ts'
+      - 'src/main/pty/gitContextWatch.ts'
+      - 'src/cli/commands/setupHooks.ts'
+      - 'src/cli/commands/setupStatusline.ts'
+      - 'src/shared/hooks/**'
+      - 'src/shared/lifecycleIntegrations.ts'
+      - 'src/shared/probedNative.ts'
+      - 'integrations/claude/bin/**'
+      - 'integrations/codex/bin/**'
+      - 'integrations/shared/bin/**'
       - 'src/shared/terminalCoreSettings.ts'
       - 'src/shared/daemon/daemonLauncherCore.ts'
       - 'src/cli/commands/daemon.ts'
@@ -62,9 +75,10 @@ jobs:
           node-version: 22
 
       # In a manylinux_2_28 image pinned by digest: `npm ci` (compiling
-      # node-pty against glibc 2.28), the Rust terminal core, the bundles,
-      # staging, a real PTY on the staged Node through node-pty and through the
-      # terminal core, then the tarball. Fails if anything needs glibc > 2.28.
+      # node-pty against glibc 2.28), the Rust terminal core, the static
+      # wmux-native helper, the bundles, staging, a real PTY on the staged Node
+      # through node-pty and through the terminal core, the helper's --version,
+      # then the tarball. Fails if anything needs glibc > 2.28.
       - name: Build the server artifact
         env:
           ARCH: ${{ matrix.arch }}
@@ -72,7 +86,8 @@ jobs:
 
       # The tarball as shipped, extracted into a fresh home on Debian 11 and
       # started through its own CLI with no engine saved: the daemon must run
-      # a shell on the rust engine, its default.
+      # a shell on the rust engine, its default. It must also read a pane's
+      # branch through wmux-native, and still read it with the helper removed.
       - name: Prove the artifact on the rust engine
         env:
           ARCH: ${{ matrix.arch }}

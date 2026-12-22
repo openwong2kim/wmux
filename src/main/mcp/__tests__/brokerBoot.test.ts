@@ -6,6 +6,7 @@ function neverReady() {
   let settle: (ready: boolean) => void = () => undefined;
   const supervisor = {
     start: vi.fn(),
+    stopIfUnreachable: vi.fn(),
     whenReady: vi.fn((timeoutMs: number) => new Promise<boolean>((resolve) => {
       settle = resolve;
       setTimeout(() => resolve(false), timeoutMs);
@@ -35,6 +36,8 @@ describe('startBrokerAndRegister', () => {
     expect(supervisor.start).toHaveBeenCalledTimes(1);
     expect(supervisor.whenReady).not.toHaveBeenCalled();
     expect(register).toHaveBeenCalledWith();
+    // Only after the registration, which may have run the launcher's self-test.
+    expect(supervisor.stopIfUnreachable.mock.invocationCallOrder[0]).toBeGreaterThan(register.mock.invocationCallOrder[0]);
   });
 
   it('dev, flag on: waits for the broker and registers the shim when it answers', async () => {

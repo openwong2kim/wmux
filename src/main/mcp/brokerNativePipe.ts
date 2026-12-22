@@ -1,5 +1,6 @@
 import { loadNativePipe, type NativePipeModule } from '../../mcp/nativePipe';
 import { brokerHostsSessions } from '../../shared/mcpBroker';
+import { brokerReachable } from './brokerReach';
 
 /**
  * The native pipe module as main loads it (Windows; the same capability the
@@ -45,9 +46,13 @@ export function resetBrokerNativePipeForTests(): void {
 }
 
 /**
- * Whether the broker can host agents in this app: every platform but
- * Windows, and Windows when the terminal core has the native pipe listener.
+ * Whether the broker can host agents in this app: a launcher here connects to
+ * it (brokerReach.ts), and on Windows the terminal core also has the native
+ * pipe listener.
  */
-export function brokerHostsSessionsHere(platform: NodeJS.Platform = process.platform): boolean {
-  return brokerHostsSessions(platform, () => brokerNativePipe().module !== null);
+export function brokerHostsSessionsHere(
+  platform: NodeJS.Platform = process.platform,
+  reachable: () => boolean = brokerReachable,
+): boolean {
+  return reachable() && brokerHostsSessions(platform, () => brokerNativePipe().module !== null);
 }

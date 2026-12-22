@@ -41,15 +41,22 @@ describe('brokerNativePipe', () => {
 describe('brokerHostsSessionsHere', () => {
   it('is true off Windows whatever the module', () => {
     brokerNativePipe(() => null);
-    expect(brokerHostsSessionsHere('darwin')).toBe(true);
-    expect(brokerHostsSessionsHere('linux')).toBe(true);
+    expect(brokerHostsSessionsHere('darwin', () => true)).toBe(true);
+    expect(brokerHostsSessionsHere('linux', () => true)).toBe(true);
   });
 
   it('on Windows follows whether the native pipe listener loaded', () => {
     brokerNativePipe(() => MODULE);
-    expect(brokerHostsSessionsHere('win32')).toBe(true);
+    expect(brokerHostsSessionsHere('win32', () => true)).toBe(true);
     resetBrokerNativePipeForTests();
     brokerNativePipe(() => { throw new Error('no core'); });
-    expect(brokerHostsSessionsHere('win32')).toBe(false);
+    expect(brokerHostsSessionsHere('win32', () => true)).toBe(false);
+  });
+
+  it('is false on every platform when no launcher reaches the broker', () => {
+    brokerNativePipe(() => MODULE);
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      expect(brokerHostsSessionsHere(platform, () => false)).toBe(false);
+    }
   });
 });

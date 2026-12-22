@@ -7,7 +7,8 @@
 //   node scripts/build-server-artifact.mjs manifest --in out/server --out dist/server-manifest.json
 //
 // `build` runs on a Linux machine of the target arch (node-pty is native, so it
-// is never cross-built) after `npm ci`, `npm run build:cli` and
+// is never cross-built) after `npm ci`, `npm run build:terminal-core`,
+// `node scripts/build-native-hooks.mjs`, `npm run build:cli` and
 // `npm run build:daemon`. Releases run it inside an old-glibc image through
 // scripts/build-server-artifact-container.sh, which uses `fetch-node` to hand
 // the container the pinned Node. It writes, into --out:
@@ -26,9 +27,17 @@
 //   <ver>/resources/daemon-web/               dist/daemon-web (web terminal UI)
 //   <ver>/resources/wmux-native/              dist/wmux-native (Rust terminal core),
 //                                             built on this host by `npm run build:terminal-core`
+//   <ver>/resources/native-hooks/wmux-native  dist/native-hooks (the wmux-native helper, a
+//                                             static musl binary: no glibc of its own to need),
+//                                             built by scripts/build-native-hooks.mjs
 // The daemon finds the native terminal core at `<daemon-bundle>/../wmux-native`
 // (src/shared/nativeTerminalCore.ts). It runs on it unless the host picks the
 // node engine, and on node when it cannot load.
+// It runs the helper from `<daemon-bundle>/../native-hooks` to read git context
+// (src/shared/nativeHelper.ts), and its own Node when the helper is missing.
+// The CLI finds the helper there too, so `wmux setup-hooks` and
+// `wmux setup-statusline` on the host write the native entries, as they do in
+// the Linux desktop app.
 //
 // `manifest` merges the per-arch fragments into the ServerArtifactManifest the
 // desktop app ships as resources/server-manifest.json (release.yml runs it
@@ -41,6 +50,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { NATIVE_HOOKS_MARKER, nativeHooksBinary, nativeHooksStageProblem } from './build-native-hooks.mjs';
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { verifyIntegrity } = createRequire(import.meta.url)('./verify-native-terminal-package.cjs');
@@ -187,9 +197,27 @@ export function stageNativeCore(src, dest, arch) {
   verifyIntegrity(dest, 'linux', arch);
 }
 
+/** The `wmux-native` helper as scripts/build-native-hooks.mjs staged it: built
+ * for this arch, from this checkout's sources. */
+export function stageNativeHelper(src, dest, arch) {
+  requireFile(path.join(src, 'manifest.json'), 'run `node scripts/build-native-hooks.mjs` on this Linux host first');
+  const problem = nativeHooksStageProblem(repoRoot, src);
+  if (problem) throw new Error(problem);
+  const manifest = JSON.parse(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8'));
+  if (manifest.platform !== 'linux' || manifest.arch !== arch) {
+    throw new Error(`${src} was built for ${manifest.platform}-${manifest.arch}, not linux-${arch}`);
+  }
+  const binary = nativeHooksBinary('linux');
+  requireFile(path.join(src, binary), 'rerun `node scripts/build-native-hooks.mjs`');
+  fs.mkdirSync(dest, { recursive: true });
+  fs.copyFileSync(path.join(src, binary), path.join(dest, binary));
+  fs.chmodSync(path.join(dest, binary), 0o755);
+}
+
 /** Run the staged Node against the staged node-pty and open a real PTY, then
- * run the native terminal core's package smoke on the same Node. Catches an
- * ABI or glibc mismatch here instead of on a user's host. */
+ * run the native terminal core's package smoke on the same Node, then the
+ * staged helper. Catches an ABI or glibc mismatch here instead of on a user's
+ * host. */
 function smokeStaged(root) {
   const node = path.join(root, 'node', 'bin', 'node');
   const pty = path.join(root, 'resources', 'daemon-bundle', 'node_modules', 'node-pty');
@@ -205,6 +233,10 @@ function smokeStaged(root) {
   execFileSync(node, [path.join(repoRoot, 'scripts', 'verify-native-terminal-package.cjs'), path.join(root, 'resources'), '--node'], {
     stdio: 'inherit', env: { PATH: '/usr/bin:/bin' }, timeout: 30_000,
   });
+  const helper = path.join(root, 'resources', 'native-hooks', nativeHooksBinary('linux'));
+  const version = execFileSync(helper, ['--version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' }, timeout: 30_000 });
+  if (!version.includes(NATIVE_HOOKS_MARKER)) throw new Error(`the staged wmux-native --version answered: ${version}`);
+  console.log('wmux-native ok');
 }
 
 async function build(opts) {
@@ -246,6 +278,7 @@ async function build(opts) {
     }
     stageNodePty(path.join(resources, 'daemon-bundle', 'node_modules', 'node-pty'));
     stageNativeCore(path.join(dist, 'wmux-native'), path.join(resources, 'wmux-native'), arch);
+    stageNativeHelper(path.join(dist, 'native-hooks'), path.join(resources, 'native-hooks'), arch);
 
     // Every ELF file in the artifact (addons, helpers it execs), so a future
     // native file cannot slip past.

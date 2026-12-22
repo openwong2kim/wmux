@@ -26,6 +26,12 @@ const CASE_TIMEOUT_MS = 60_000;
  * page is always slow here, so a test that doesn't wait for it fails every run.
  */
 const PAGE_DELAY_MS = 300;
+/**
+ * How long a new tab gets to load the page. A page usually loads in under a
+ * second, but in the first ~10 minutes of a Windows CI job Chrome is sometimes
+ * many times slower: 10 s ran out twice in a row there (run 50938003443).
+ */
+const PAGE_LOAD_MS = 30_000;
 
 /** The same page on the other loopback name: another site, so a cross-origin frame. */
 function otherOrigin(host: string): string {
@@ -57,10 +63,11 @@ async function until<T>(read: () => T | undefined | null | false, ms = 10_000): 
     await sleep(25);
   }
 }
-async function eventually(check: () => Promise<boolean>, ms = 5_000): Promise<void> {
+/** `state` says, for the error, what the last check saw. */
+async function eventually(check: () => Promise<boolean>, ms = 5_000, state?: () => string): Promise<void> {
   const end = Date.now() + ms;
   while (!(await check())) {
-    if (Date.now() > end) throw new Error('timed out');
+    if (Date.now() > end) throw new Error(state ? `timed out after ${ms} ms: ${state()}` : 'timed out');
     await sleep(50);
   }
 }
@@ -132,7 +139,12 @@ function describeMode(mode: Mode): void {
   async function open(path: string): Promise<string> {
     const { surfaceId } = await launcher!.openTab(`http://127.0.0.1:${port}${path}`, 'ws-1');
     const loaded = `${path}|complete`;
-    await eventually(async () => (await evaluate(surfaceId, 'location.pathname + "|" + document.readyState').catch(() => null)) === loaded, 10_000);
+    let last: unknown;
+    await eventually(async () => {
+      last = await evaluate(surfaceId, 'location.pathname + "|" + document.readyState')
+        .catch((err: unknown) => `no answer (${err instanceof Error ? err.message : String(err)})`);
+      return last === loaded;
+    }, PAGE_LOAD_MS, () => `waiting for ${loaded}, the page last said ${String(last)}`);
     return surfaceId;
   }
   /** The page's own (main-world) script. */
