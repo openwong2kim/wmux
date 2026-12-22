@@ -67,6 +67,9 @@ pub fn native_core_capabilities() -> Vec<String> {
         // pane-reaper` (#3776), and `paneReaperPid()`, the running one's pid.
         // Windows only; an error and null elsewhere.
         "pane-reaper-v1".into(),
+        // `startPaneReaper(exe)` returns a promise: the reaper is created off
+        // the JS thread (before this, it returned the result itself).
+        "pane-reaper-async-v1".into(),
         "ansi-v2".into(),
         "ansi-v3".into(),
         // `terminal.setConptyRows(on)`: a taller screen resizes by ConPTY's

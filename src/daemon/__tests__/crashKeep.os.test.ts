@@ -52,7 +52,7 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
   }, 60_000);
 
   /** A fake daemon whose pane started the GUI stub, a windowless program and a console program. */
-  async function startPane(opts: { reaperExe?: string; noBreakaway?: boolean } = {}) {
+  async function startPane(opts: { reaperExe?: string; noBreakaway?: boolean; paneFirst?: boolean } = {}) {
     const pidFile = path.join(trackedTempDir('wmux-crash-pane-'), 'pids');
     const d = await startFakeDaemon(process.execPath, ['-e', paneScript(guiStub, pidFile)], record, opts);
     expect(d.job).toBe('joined');
@@ -98,6 +98,18 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
 
     it('a crash keeps the GUI program, stops the shell, the windowless and the console program, and the reaper exits', async () => {
       const { d, gui, bg, con } = await startPane({ reaperExe });
+      d.crash();
+      await waitFor(() => !isAlive(d.reaper?.pid ?? 0), 15_000, 'the reaper stops the pane and exits');
+      await waitFor(() => ![d.shell, bg, con].some(isAlive), 10_000, 'the shell, the windowless and the console program are stopped');
+      await deliberateSleep(1_000, 'a job closed with its limit set would have ended the GUI program by now');
+      expect(isAlive(gui)).toBe(true);
+    }, 60_000);
+
+    // The daemon does not wait for the reaper's create: a pane opened before
+    // the reaper is stored is handed to it then.
+    it('a pane opened before the reaper starts is handed to it: a crash still stops it as a close does', async () => {
+      const { d, gui, bg, con } = await startPane({ reaperExe, paneFirst: true });
+      expect(isAlive(d.reaper?.pid ?? 0)).toBe(true);
       d.crash();
       await waitFor(() => !isAlive(d.reaper?.pid ?? 0), 15_000, 'the reaper stops the pane and exits');
       await waitFor(() => ![d.shell, bg, con].some(isAlive), 10_000, 'the shell, the windowless and the console program are stopped');

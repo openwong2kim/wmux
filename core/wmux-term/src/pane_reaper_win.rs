@@ -175,6 +175,8 @@ struct Reaper {
     keep: bool,
     disarmed: bool,
     failures: u32,
+    /// The first start's CreateProcessW is running, outside the lock.
+    starting: bool,
 }
 
 fn reaper() -> &'static Mutex<Reaper> {
@@ -190,20 +192,33 @@ pub(crate) struct Started {
 }
 
 /// Start the reaper at `exe`, once per daemon. A second call returns the
-/// running one.
+/// running one. CreateProcessW runs outside the lock, since a scanner can
+/// hold a freshly written exe for seconds: panes spawned meanwhile are held
+/// here and handed to the reaper once it is stored, as on a restart.
 pub(crate) fn start(exe: &Path) -> Result<Started, String> {
-    let mut state = reaper().lock().map_err(|_| "pane reaper state poisoned")?;
-    if state.disarmed {
-        return Err("the daemon is exiting".into());
+    {
+        let mut state = reaper().lock().map_err(|_| "pane reaper state poisoned")?;
+        if state.disarmed {
+            return Err("the daemon is exiting".into());
+        }
+        if let Some(running) = &state.running {
+            return Ok(Started {
+                pid: running.pid,
+                broke_away: running.broke_away,
+            });
+        }
+        if state.starting {
+            return Err("the pane reaper is already starting".into());
+        }
+        state.exe = Some(exe.to_path_buf());
+        state.starting = true;
     }
-    if let Some(running) = &state.running {
-        return Ok(Started {
-            pid: running.pid,
-            broke_away: running.broke_away,
-        });
-    }
-    state.exe = Some(exe.to_path_buf());
-    launch(&mut state)?;
+    let launched = launch(|state| {
+        state.starting = false;
+        state.running.is_none()
+    });
+    let state = reaper().lock().map_err(|_| "pane reaper state poisoned")?;
+    launched?;
     let running = state.running.as_ref().ok_or("no pane reaper")?;
     Ok(Started {
         pid: running.pid,
@@ -283,11 +298,34 @@ pub(crate) fn disarm() {
     }
 }
 
-/// Start a reaper, watched, and hand it every live pane.
-fn launch(state: &mut Reaper) -> Result<(), String> {
-    let exe = state.exe.clone().ok_or("no pane reaper")?;
+/// Start a reaper, watched, and hand it every live pane. The process is
+/// created outside the lock, so a slow CreateProcessW never holds up a
+/// hand_over; it is stored only if `wanted` (called under the lock, after
+/// the create) still wants it and no disarm came in between.
+fn launch(wanted: impl FnOnce(&mut Reaper) -> bool) -> Result<(), String> {
+    let exe = {
+        let state = reaper().lock().map_err(|_| "pane reaper state poisoned")?;
+        state.exe.clone()
+    };
+    #[cfg(test)]
+    if let Some(hook) = tests::BEFORE_CREATE.lock().unwrap().take() {
+        hook();
+    }
+    let created = exe
+        .ok_or_else(|| "no pane reaper".to_string())
+        .and_then(|exe| spawn(&exe));
+    let mut state = reaper().lock().map_err(|_| "pane reaper state poisoned")?;
+    let wanted = wanted(&mut state);
     // Until it is stored, an error drops `running`: its input closes and it exits.
-    let running = spawn(&exe)?;
+    let mut running = created?;
+    if state.disarmed {
+        // It holds no pane yet; it clears nothing and exits.
+        send(&mut running, "disarm");
+        return Err("the daemon is exiting".into());
+    }
+    if !wanted {
+        return Err("another pane reaper runs".into());
+    }
     let generation = state.generation + 1;
     let watched = running.process.try_clone().map_err(|e| e.to_string())?;
     std::thread::Builder::new()
@@ -347,16 +385,29 @@ fn watch(process: OwnedHandle, generation: u64) {
             Duration::from_secs(1 << (state.failures - 1))
         };
         std::thread::sleep(delay);
-        let Ok(mut state) = reaper().lock() else {
+        {
+            let Ok(state) = reaper().lock() else {
+                return;
+            };
+            if state.generation != generation || state.disarmed || state.running.is_some() {
+                return;
+            }
+        }
+        // Still this watcher's turn once the process is created: no other
+        // start stored one and the generation is the one it watched.
+        let launched = launch(|state| state.generation == generation && state.running.is_none());
+        let Ok(state) = reaper().lock() else {
             return;
         };
-        if state.generation != generation || state.disarmed || state.running.is_some() {
-            return;
-        }
-        match launch(&mut state) {
+        match launched {
             Ok(()) => {
                 let pid = state.running.as_ref().map_or(0, |r| r.pid);
                 eprintln!("{}", restarted_line(pid, state.failures));
+                return;
+            }
+            Err(_)
+                if state.disarmed || state.generation != generation || state.running.is_some() =>
+            {
                 return;
             }
             Err(e) => eprintln!("[terminal-core] the pane reaper could not start again: {e}"),
@@ -586,6 +637,59 @@ fn create(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::channel;
+
+    /// Runs once in launch(), outside the lock, just before the create.
+    pub(super) static BEFORE_CREATE: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+    /// Runs `hook` in the next launch(), outside the lock, before the create.
+    fn before_create(hook: impl FnOnce() + Send + 'static) {
+        *BEFORE_CREATE.lock().unwrap() = Some(Box::new(hook));
+    }
+
+    /// A scanner can hold a freshly written exe for seconds: the create must
+    /// not hold the lock that every pane's hand_over takes. And a disarm that
+    /// comes while it runs is honoured: the new reaper is never stored.
+    /// One test, in this order: the disarm is for the rest of the process.
+    #[test]
+    fn the_reaper_is_created_outside_the_lock_and_a_disarm_meanwhile_is_honoured() {
+        // The create is held until `go`; meanwhile the lock is taken (as a
+        // hand_over takes it) on another thread, which must not wait for it.
+        let (entered_tx, entered) = channel();
+        let (go, go_rx) = channel::<()>();
+        before_create(move || {
+            entered_tx.send(()).unwrap();
+            let _ = go_rx.recv();
+        });
+        let missing = Path::new(r"C:\wmux-no-such-dir\wmux-native.exe");
+        let starting = std::thread::spawn(move || start(missing));
+        entered.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (locked_tx, locked) = channel();
+        std::thread::spawn(move || {
+            let state = reaper().lock().unwrap();
+            locked_tx.send(state.starting).unwrap();
+        });
+        let starting_seen = locked
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the lock is free while the reaper is created");
+        assert!(starting_seen);
+        assert!(matches!(start(missing), Err(e) if e.contains("already starting")));
+        go.send(()).unwrap();
+        let error = starting.join().unwrap().err().expect("no such exe");
+        assert!(error.contains("CreateProcessW"), "{error}");
+        assert!(!reaper().lock().unwrap().starting);
+
+        // A real program, created while a disarm comes in: not stored.
+        let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("whoami.exe");
+        before_create(disarm);
+        let error = start(&exe).err().expect("disarmed while it was created");
+        assert!(error.contains("exiting"), "{error}");
+        assert_eq!(running_pid(), None);
+        let state = reaper().lock().unwrap();
+        assert!(state.disarmed && !state.starting && state.running.is_none());
+    }
 
     #[test]
     fn a_restart_and_the_end_before_it_are_logged() {

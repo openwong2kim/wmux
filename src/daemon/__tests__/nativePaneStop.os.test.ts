@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createNativePaneStop, packagedReaperExe, reaperExeCandidates, type PaneStopNative } from '../nativePaneStop';
+import { deliberateSleep } from '../../test-utils/waitFor';
 
 function fake(overrides: Partial<PaneStopNative> = {}) {
   const native: PaneStopNative = {
@@ -50,23 +51,42 @@ describe('createNativePaneStop', () => {
     expect(logs).toEqual([expect.stringMatching(/^warn .*1 pane job\(s\) could not be disarmed/)]);
   });
 
-  it('starts the pane reaper from the binary it is given', () => {
-    const startPaneReaper = vi.fn(() => ({ pid: 42, brokeAway: true }));
+  it('starts the pane reaper from the binary it is given', async () => {
+    const startPaneReaper = vi.fn(async () => ({ pid: 42, brokeAway: true }));
     const logs: string[] = [];
     const stop = createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => fake({ startPaneReaper }), reaperExe: () => 'C:\\wmux\\resources\\native-hooks\\wmux-native.exe' });
     stop.startReaper();
     expect(startPaneReaper).toHaveBeenCalledWith('C:\\wmux\\resources\\native-hooks\\wmux-native.exe');
-    expect(logs).toEqual([expect.stringMatching(/^info .*pane reaper 42 started/)]);
+    await vi.waitFor(() => expect(logs).toEqual([expect.stringMatching(/^info .*pane reaper 42 started/)]), { timeout: 5_000 });
   });
 
-  it('a reaper left inside a job that refuses breakaway is a warning', () => {
+  it('returns before the reaper is created, and logs the start once it is', async () => {
+    let created!: (started: { pid: number; brokeAway: boolean }) => void;
+    const startPaneReaper = vi.fn(() => new Promise<{ pid: number; brokeAway: boolean }>((resolve) => { created = resolve; }));
     const logs: string[] = [];
-    const native = fake({ startPaneReaper: vi.fn(() => ({ pid: 42, brokeAway: false })) });
-    createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => native, reaperExe: () => 'x.exe' }).startReaper();
-    expect(logs).toEqual([expect.stringMatching(/^warn .*refuses breakaway/)]);
+    createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => fake({ startPaneReaper }), reaperExe: () => 'x.exe' }).startReaper();
+    expect(startPaneReaper).toHaveBeenCalledTimes(1);
+    await deliberateSleep(20, 'negative: nothing is logged while the create runs');
+    expect(logs).toEqual([]);
+    created({ pid: 42, brokeAway: true });
+    await vi.waitFor(() => expect(logs).toEqual([expect.stringMatching(/^info .*pane reaper 42 started/)]), { timeout: 5_000 });
   });
 
-  it('runs without a reaper when there is no binary, no contract, or the start fails', () => {
+  it('a core that returns the result itself is still logged', async () => {
+    const logs: string[] = [];
+    const native = fake({ startPaneReaper: vi.fn(() => ({ pid: 42, brokeAway: true })) });
+    createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => native, reaperExe: () => 'x.exe' }).startReaper();
+    await vi.waitFor(() => expect(logs).toEqual([expect.stringMatching(/^info .*pane reaper 42 started/)]), { timeout: 5_000 });
+  });
+
+  it('a reaper left inside a job that refuses breakaway is a warning', async () => {
+    const logs: string[] = [];
+    const native = fake({ startPaneReaper: vi.fn(async () => ({ pid: 42, brokeAway: false })) });
+    createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => native, reaperExe: () => 'x.exe' }).startReaper();
+    await vi.waitFor(() => expect(logs).toEqual([expect.stringMatching(/^warn .*refuses breakaway/)]), { timeout: 5_000 });
+  });
+
+  it('runs without a reaper when there is no binary, no contract, or the start fails', async () => {
     const startPaneReaper = vi.fn(() => { throw new Error('CreateProcessW error 2'); });
     const logs: string[] = [];
     createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => fake({ startPaneReaper }), reaperExe: () => null }).startReaper();
@@ -75,7 +95,12 @@ describe('createNativePaneStop', () => {
     expect(() => createNativePaneStop({ log: () => undefined, platform: 'win32', load: () => fake(), reaperExe: () => 'x.exe' }).startReaper()).not.toThrow();
     logs.length = 0;
     createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => fake({ startPaneReaper }), reaperExe: () => 'x.exe' }).startReaper();
-    expect(logs).toEqual([expect.stringMatching(/^warn .*could not start \(CreateProcessW error 2\)/)]);
+    await vi.waitFor(() => expect(logs).toEqual([expect.stringMatching(/^warn .*could not start \(CreateProcessW error 2\)/)]), { timeout: 5_000 });
+    // A rejection from the core is the same warning.
+    logs.length = 0;
+    const rejected = vi.fn(async () => { throw new Error('CreateProcessW error 2'); });
+    createNativePaneStop({ log: (l, m) => logs.push(`${l} ${m}`), platform: 'win32', load: () => fake({ startPaneReaper: rejected }), reaperExe: () => 'x.exe' }).startReaper();
+    await vi.waitFor(() => expect(logs).toEqual([expect.stringMatching(/^warn .*could not start \(CreateProcessW error 2\)/)]), { timeout: 5_000 });
   });
 
   it('the packaged reaper is wmux-native under resources/native-hooks, found from the daemon bundle too', () => {

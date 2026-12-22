@@ -29,14 +29,18 @@ export const PANE_STOP_CAPABILITY = 'pane-stop-v1';
 export interface PaneStopNative {
   setPaneCloseKeep(keep: boolean): void;
   disarmPaneJobs(): { cleared: number; refused: number };
-  /** pane-reaper-v1. */
-  startPaneReaper?(exe: string): { pid: number; brokeAway: boolean };
+  /** pane-reaper-v1: a promise, or the result itself from an older core. */
+  startPaneReaper?(exe: string): Promise<{ pid: number; brokeAway: boolean }> | { pid: number; brokeAway: boolean };
 }
 
 export interface NativePaneStop {
   setKeep(keep: boolean): void;
   disarm(): void;
-  /** Once, after paneJob.enter(). */
+  /**
+   * Once, after paneJob.enter(). Returns at once: the reaper's process is
+   * created off the daemon's thread, since a scanner holding a freshly
+   * written exe can delay that for seconds, and its outcome is logged.
+   */
   startReaper(): void;
 }
 
@@ -107,13 +111,16 @@ export function createNativePaneStop(opts: {
         opts.log('info', '[pane-stop] no wmux-native in this build: pane programs end with a crashed daemon');
         return;
       }
-      try {
-        const { pid, brokeAway } = n.startPaneReaper(exe);
-        if (brokeAway) opts.log('info', `[pane-stop] pane reaper ${pid} started`);
-        else opts.log('warn', `[pane-stop] pane reaper ${pid} started inside the daemon's job, which refuses breakaway: it ends with the daemon`);
-      } catch (err) {
-        opts.log('warn', `[pane-stop] the pane reaper could not start (${err instanceof Error ? err.message : String(err)}); pane programs end with a crashed daemon`);
-      }
+      const start = n.startPaneReaper.bind(n);
+      void new Promise<{ pid: number; brokeAway: boolean }>((resolve) => resolve(start(exe))).then(
+        ({ pid, brokeAway }) => {
+          if (brokeAway) opts.log('info', `[pane-stop] pane reaper ${pid} started`);
+          else opts.log('warn', `[pane-stop] pane reaper ${pid} started inside the daemon's job, which refuses breakaway: it ends with the daemon`);
+        },
+        (err: unknown) => {
+          opts.log('warn', `[pane-stop] the pane reaper could not start (${err instanceof Error ? err.message : String(err)}); pane programs end with a crashed daemon`);
+        },
+      );
     },
   };
 }

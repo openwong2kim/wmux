@@ -127,25 +127,41 @@ pub struct PaneReaperStarted {
     pub broke_away: bool,
 }
 
+/// Starts the pane reaper off the JS thread (start_pane_reaper).
+pub struct StartPaneReaperTask {
+    exe: String,
+}
+
+impl Task for StartPaneReaperTask {
+    type Output = (u32, bool);
+    type JsValue = PaneReaperStarted;
+    fn compute(&mut self) -> Result<Self::Output> {
+        #[cfg(windows)]
+        {
+            let started = crate::pane_reaper_win::start(std::path::Path::new(&self.exe))
+                .map_err(Error::from_reason)?;
+            Ok((started.pid, started.broke_away))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = &self.exe;
+            Err(Error::from_reason("the pane reaper is Windows only"))
+        }
+    }
+    fn resolve(&mut self, _env: Env, (pid, broke_away): Self::Output) -> Result<Self::JsValue> {
+        Ok(PaneReaperStarted { pid, broke_away })
+    }
+}
+
 /// Start `exe pane-reaper` (wmux-native), which holds a copy of each pane's
 /// job for this daemon (#3776). Once per daemon; a second call returns the
-/// running one. Windows only.
+/// running one. Windows only. Resolves once the reaper is created: the
+/// create runs off the JS thread, since a scanner holding a freshly written
+/// exe can delay it for seconds, and panes spawned meanwhile are handed to
+/// the reaper when it is stored.
 #[napi(catch_unwind)]
-pub fn start_pane_reaper(exe: String) -> Result<PaneReaperStarted> {
-    #[cfg(windows)]
-    {
-        let started = crate::pane_reaper_win::start(std::path::Path::new(&exe))
-            .map_err(Error::from_reason)?;
-        Ok(PaneReaperStarted {
-            pid: started.pid,
-            broke_away: started.broke_away,
-        })
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = exe;
-        Err(Error::from_reason("the pane reaper is Windows only"))
-    }
+pub fn start_pane_reaper(exe: String) -> AsyncTask<StartPaneReaperTask> {
+    AsyncTask::new(StartPaneReaperTask { exe })
 }
 
 /// The running pane reaper's pid, without starting one (pane-reaper-v1):

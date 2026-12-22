@@ -17,7 +17,9 @@
 // read only). Exits by itself
 // after selfExitMs.
 // With FAKE_DAEMON_NO_BREAKAWAY=1 its job refuses breakaway, as an outer job
-// without BREAKAWAY_OK would.
+// without BREAKAWAY_OK would. With FAKE_DAEMON_PANE_FIRST=1 the pane opens
+// before the reaper's start is asked, so it is handed over when the reaper is
+// stored (as for a pane opened while a slow create runs).
 'use strict';
 
 const [selfExitMs, reaperExe, command, ...args] = process.argv.slice(2);
@@ -85,10 +87,13 @@ function consoleHost(pid) {
 
 const core = require(process.env.WMUX_TERMINAL_CORE_MODULE);
 let reaper = null;
-if (reaperExe !== '-') {
-  const started = core.startPaneReaper(reaperExe);
+// The daemon does not wait for the reaper's create either: the pane below may
+// spawn first, and is handed to the reaper once it is stored.
+const startReaper = () => (reaperExe === '-' ? Promise.resolve() : core.startPaneReaper(reaperExe).then((started) => {
   reaper = { ...started, inDaemonJob: inJob(started.pid, job), inAnyJob: inJob(started.pid, 0n) };
-}
+}));
+const paneFirst = process.env.FAKE_DAEMON_PANE_FIRST === '1';
+let reaperStarted = paneFirst ? null : startReaper();
 const env = { ...process.env, TERM: 'xterm-256color' };
 let transport = null;
 // Output is read and dropped, so the pane never blocks on a full pipe.
@@ -96,6 +101,7 @@ const wake = () => setImmediate(() => {
   try { while (transport?.read().more) { /* drain */ } } catch { /* ended */ }
 });
 transport = new core.NativeTransport(command, args, process.cwd(), env, 120, 30, wake);
+if (paneFirst) reaperStarted = startReaper();
 const hostAtSpawn = consoleHost(transport.pid);
 
 (async () => {
@@ -105,6 +111,7 @@ const hostAtSpawn = consoleHost(transport.pid);
     host = consoleHost(transport.pid);
   }
   const shellInDaemonJob = inJob(transport.pid, job);
+  await reaperStarted;
   process.stdout.write(`${JSON.stringify({ daemon: process.pid, shell: transport.pid, shellInDaemonJob, job: joined, hostAtSpawn, host, reaper })}\n`);
 })();
 

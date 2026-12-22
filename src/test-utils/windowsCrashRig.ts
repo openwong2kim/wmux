@@ -88,21 +88,22 @@ export interface FakeDaemon {
 
 /**
  * Start fakePaneDaemon.cjs with one pane running command, and the pane reaper
- * at reaperExe if given. noBreakaway: its job refuses breakaway. Detached, so it is not in node's own kill-on-close
+ * at reaperExe if given. noBreakaway: its job refuses breakaway. paneFirst: the
+ * pane opens before the reaper's start is asked. Detached, so it is not in node's own kill-on-close
  * job, which would end it with the test runner and nest its job under that one.
  */
 export async function startFakeDaemon(
   command: string,
   args: string[],
   record: (pid: number) => void,
-  opts: { reaperExe?: string; noBreakaway?: boolean } = {},
+  opts: { reaperExe?: string; noBreakaway?: boolean; paneFirst?: boolean } = {},
 ): Promise<FakeDaemon> {
   const script = path.join(__dirname, 'fakePaneDaemon.cjs');
   const child = spawn(process.execPath, [script, String(RIG_SELF_EXIT_MS), opts.reaperExe ?? '-', command, ...args], {
     detached: true,
     stdio: ['pipe', 'pipe', 'inherit'],
     windowsHide: true,
-    env: { ...process.env, FAKE_DAEMON_NO_BREAKAWAY: opts.noBreakaway ? '1' : '0' },
+    env: { ...process.env, FAKE_DAEMON_NO_BREAKAWAY: opts.noBreakaway ? '1' : '0', FAKE_DAEMON_PANE_FIRST: opts.paneFirst ? '1' : '0' },
   });
   if (child.pid) record(child.pid);
   let out = '';

@@ -51,8 +51,12 @@ export interface NativeTerminalCore {
   /** pane-stop-v1 (#3768): a Windows pane's stop runs in the transport. */
   setPaneCloseKeep?(keep: boolean): void;
   disarmPaneJobs?(): { cleared: number; refused: number };
-  /** pane-reaper-v1 (#3776): start `wmux-native pane-reaper` for this daemon. Windows only. */
-  startPaneReaper?(exe: string): { pid: number; brokeAway: boolean };
+  /**
+   * pane-reaper-v1 (#3776): start `wmux-native pane-reaper` for this daemon.
+   * Windows only. Resolves once the reaper is created, off the JS thread (a
+   * core built before that returned the result itself).
+   */
+  startPaneReaper?(exe: string): Promise<{ pid: number; brokeAway: boolean }> | { pid: number; brokeAway: boolean };
   nativeCoreAbiVersion(): number;
   nativeCoreCapabilities(): string[];
   /** `compress` keeps finished chunks compressed (`ring-compress-v1`); an older core ignores it. */
