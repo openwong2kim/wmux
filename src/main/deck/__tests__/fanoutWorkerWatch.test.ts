@@ -370,6 +370,22 @@ describe('fan-out worker watch — a stop with a known reason', () => {
     expect(ledger.get('wtask-1')!.summary).toBe(SIGNED_OUT);
   });
 
+  it('does not flag when another pane starts while the write waits', async () => {
+    start({ workspacePtyIds: () => ['pty-w1', 'pty-x'] });
+    lifecycle('agent.stop');
+    const update = ledger.update.bind(ledger);
+    vi.spyOn(ledger, 'update').mockImplementationOnce((input, guard) => {
+      running.add('pty-x');
+      return update(input, guard);
+    });
+    authLost();
+    await settle();
+    expect(ledger.get('wtask-1')!.status).toBe('working');
+    running.delete('pty-x');
+    await watch!.tick();
+    expect(ledger.get('wtask-1')!.summary).toBe(SIGNED_OUT);
+  });
+
   it('flags once per task, and only for a failed turn of an owner without a brain', async () => {
     start();
     authLost('pty-w1', { origin: 'start' });

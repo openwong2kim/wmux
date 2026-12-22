@@ -56,8 +56,12 @@ export async function deliverCallerNudge(prompt: string, deps: CallerNudgeDeps):
   let pasted = false;
   const result = await deps.deliver({
     // Our own paste makes a draft, so the submit stage leans on the
-    // input-revision proof instead.
-    authorized: async (stage) => stage === 'submit' || quiet(),
+    // input-revision proof instead. The hold is read again before the paste:
+    // it can start during the awaits above.
+    authorized: async (stage) => {
+      if (stage === 'submit') return true;
+      return deps.usageHeld() ? 'busy' : quiet();
+    },
     onWrite: (stage) => {
       if (stage === 'paste') pasted = true;
     },

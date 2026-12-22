@@ -136,7 +136,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
   let attached: WorkerWatchDaemon | null = null;
 
   /** Move a still-working row to input_required. True when it moved. */
-  const flag = async (taskId: string, expectedRev: number, summary: string): Promise<boolean> => {
+  const flag = async (taskId: string, expectedRev: number, summary: string, guard?: () => boolean): Promise<boolean> => {
     try {
       const entry = ledger().get(taskId);
       if (!entry || entry.status !== 'working' || entry.rev !== expectedRev) return false;
@@ -147,7 +147,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
         actor: { kind: 'system', workspaceId: entry.ownerWorkspaceId },
         expectedRev,
         summary,
-      });
+      }, guard);
       return res.ok && !res.noop;
     } catch {
       return false;
@@ -212,10 +212,12 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     const entry = ledger().get(task.id);
     // A row that moved since that turn end was moved by someone who knew.
     if (!entry || entry.updatedAt > reason.at) return;
-    if (ports.workspacePtyIds(entry.taskWorkspaceId)?.some((p) => p !== ptyId && working(p))) return;
+    // Asked again as the row is written: a pane can start while the write waits.
+    const othersAtRest = (): boolean => !ports.workspacePtyIds(entry.taskWorkspaceId)?.some((p) => p !== ptyId && working(p));
+    if (!othersAtRest()) return;
     inFlight.add(task.id);
     try {
-      if (await flag(task.id, task.rev, reason.summary)) stopFlagged.add(task.id);
+      if (await flag(task.id, task.rev, reason.summary, othersAtRest)) stopFlagged.add(task.id);
     } finally {
       inFlight.delete(task.id);
     }

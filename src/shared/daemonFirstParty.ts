@@ -43,11 +43,14 @@ export const HISTORY_SEARCH_METHODS: ReadonlySet<string> = new Set([
  */
 export const PANE_TREE_ACTION_METHODS: ReadonlySet<string> = new Set(Object.values(PANE_TREE_RPC));
 
+/** An account's sign-in, as the app's own status check saw it: it releases what waits for that sign-in. */
+export const AGENT_AUTH_METHODS: ReadonlySet<string> = new Set(['daemon.agentAuth.signedIn']);
+
 /**
  * Daemon methods the daemon answers only on the app's own connection: A2A
  * tasks, channels, principals and remote links, fan-out task missions and the
  * pane delivery lock, which act for whichever workspace or pane the call
- * names, a device's grant, the history search, and pausing or stopping a pane's tree. The exceptions are listed in DaemonPipeServer:
+ * names, a device's grant, the history search, pausing or stopping a pane's tree, and an account's sign-in. The exceptions are listed in DaemonPipeServer:
  * the channel calls a pane's own tools make, and the pairing calls of
  * `wmux remote` on a host the app does not use.
  */
@@ -58,7 +61,8 @@ export function isAppOnlyDaemonMethod(method: string): boolean {
     PANE_DELIVERY_LOCK_METHODS.has(method) ||
     DEVICE_GRANT_METHODS.has(method) ||
     HISTORY_SEARCH_METHODS.has(method) ||
-    PANE_TREE_ACTION_METHODS.has(method)
+    PANE_TREE_ACTION_METHODS.has(method) ||
+    AGENT_AUTH_METHODS.has(method)
   );
 }
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildFanoutCallerNudge } from '../../shared/fanoutCallerNudge';
 import { deliverCallerNudge } from '../callerNudgeDelivery';
+import { isAppOnlyDaemonMethod } from '../../shared/daemonFirstParty';
 import { SignedOutPanes } from '../signedOutPanes';
 
 describe('SignedOutPanes and the caller line', () => {
@@ -27,6 +28,10 @@ describe('SignedOutPanes and the caller line', () => {
     expect(await nudgeCaller()).toBe('held');
     panes.works('claude', null);
     expect(await nudgeCaller()).toBe('sent');
+  });
+
+  it('only the app may say an account signed in', () => {
+    expect(isAppOnlyDaemonMethod('daemon.agentAuth.signedIn')).toBe(true);
   });
 
   it('an agent restarted in the pane is not held by the old mark', async () => {

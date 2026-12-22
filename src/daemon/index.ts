@@ -11005,6 +11005,8 @@ async function main(): Promise<void> {
     if (!account) return { ok: false };
     agentLoginGate.markWorks(account.agent, account.configDir);
     signedOutPanes.works(account.agent, account.configDir);
+    // The worker watch drops its reason on this, as after a finished turn.
+    pipeServer.broadcast({ type: 'agent.auth_lost', sessionId: '', data: { works: account } });
     return { ok: true };
   });
   // A re-list nudge for main's HQ approval lane (deck/hqApprovalLane.ts).
@@ -11914,7 +11916,7 @@ async function main(): Promise<void> {
         const agent = state.slug;
         void agentLoginGate.check(agent, managed.meta.env).then((signedIn) => {
           if (signedIn === true) noteAuthWorks?.(agent, managed.meta.env);
-          else if (signedIn === false && sessionManager.getSession(sessionId) === managed) noteAuthLost?.(sessionId, agent, managed.meta.env, 'start');
+          else if (signedIn === false && sessionManager.getSession(sessionId) === managed && agentProcessTracker.pidFor(sessionId) === pid) noteAuthLost?.(sessionId, agent, managed.meta.env, 'start');
         });
       }
     }
