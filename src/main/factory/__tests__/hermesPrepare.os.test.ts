@@ -1,0 +1,196 @@
+// wmux's own Hermes home: which install it accepts (Hermes's install stamp),
+// the setting that is in place before any Hermes process, and the one build of
+// its dependencies.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parse } from 'yaml';
+import { HermesHost } from '../hermesHost';
+import { launcherPython, readHermesInstall } from '../hermesInstall';
+import { HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, seedHermesHome, type HermesRun } from '../hermesEngine';
+
+const COMMIT = 'bf0203a794a07aac3ff764972ab9087baa4e4f4e';
+// What the official installer wrote for the v0.22.5 release.
+const STAMP = {
+  schemaVersion: 2, commit: COMMIT, commitDate: 1792722267, branch: null, builtAt: '2026-12-22T22:34:52.970121+00:00', dirty: false, source: 'git',
+  distribution: null, updateMechanism: 'self', baseVersion: '0.22.5', displayVersion: '0.22.5', distance: 0, payload: 'bootstrap', tag: null,
+};
+
+let dir = '';
+beforeEach(() => { dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-prep-'))); });
+afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+const write = (file: string, text: string): void => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, { mode: 0o755 });
+};
+const keyOf = (checkout: string): string => crypto.createHash('sha256').update(checkout).digest('hex').slice(0, 16);
+
+/** An installer-shaped install in `<dir>/home/.hermes`, and its command. */
+function install(over: { stamp?: Record<string, unknown> | null; head?: string; git?: boolean; facts?: boolean; python?: string } = {}): string {
+  const home = path.join(dir, 'home', '.hermes');
+  const checkout = path.join(home, 'hermes-agent');
+  // 0.22.5 computes its version when it is asked for: no literal to read.
+  write(path.join(checkout, 'hermes_cli', '__init__.py'), 'def __getattr__(name):\n    ...\n');
+  if (over.stamp !== null) write(path.join(checkout, 'install-stamp.json'), JSON.stringify({ ...STAMP, ...over.stamp }));
+  if (over.git !== false) write(path.join(checkout, '.git', 'HEAD'), `${over.head ?? COMMIT}\n`);
+  if (over.facts !== false) write(path.join(home, 'installs', keyOf(checkout), 'facts.json'), '{}');
+  const python = over.python ?? path.join(home, 'tools', 'python', 'bin', 'python3');
+  write(python, '');
+  const launcher = path.join(checkout, '.hermes', 'bin', 'hermes');
+  write(launcher, `#!/bin/sh\nexec ${python} -I -c 'import sys' "$@"\n`);
+  const exe = path.join(dir, 'home', '.local', 'bin', 'hermes');
+  write(exe, `#!/bin/sh\nexec ${launcher} "$@"\n`);
+  return exe;
+}
+const read = (exe: string) => readHermesInstall(exe, path.join(dir, 'home', '.hermes'));
+
+describe('readHermesInstall', () => {
+  it('reads the release from the stamp of the checkout behind the command', () => {
+    const checkout = path.join(dir, 'home', '.hermes', 'hermes-agent');
+    expect(read(install())).toEqual({ ok: true, install: { checkout, version: '0.22.5', commit: COMMIT, key: keyOf(checkout) } });
+  });
+
+  it('follows a branch to its commit, loose or packed', () => {
+    const exe = install({ head: 'ref: refs/heads/stable' });
+    const git = path.join(dir, 'home', '.hermes', 'hermes-agent', '.git');
+    expect(read(exe)).toMatchObject({ ok: false, why: 'install-unclear' });
+    write(path.join(git, 'packed-refs'), `# pack-refs with: peeled\n${COMMIT} refs/heads/stable\n`);
+    expect(read(exe)).toMatchObject({ ok: true });
+    write(path.join(git, 'refs', 'heads', 'stable'), `${'a'.repeat(40)}\n`);
+    expect(read(exe)).toMatchObject({ ok: false, why: 'install-unclear' });
+  });
+
+  it('refuses no stamp, a stale one, a main-branch checkout, the desktop app and an unfinished install', () => {
+    expect(read(install({ stamp: null }))).toMatchObject({ ok: false, why: 'unreadable' });
+    expect(read(install({ stamp: { baseVersion: '0.22.5-dev' } }))).toMatchObject({ ok: false, why: 'unreadable' });
+    expect(read(install({ head: 'b'.repeat(40) }))).toMatchObject({ ok: false, why: 'install-unclear', version: '0.22.5' });
+    expect(read(install({ stamp: { distance: 12 } }))).toMatchObject({ ok: false, why: 'main-branch' });
+    expect(read(install({ stamp: { distance: null } }))).toMatchObject({ ok: false, why: 'main-branch' });
+    expect(read(install({ stamp: { updateMechanism: 'external' } }))).toMatchObject({ ok: false, why: 'desktop-app' });
+    fs.rmSync(path.join(dir, 'home'), { recursive: true });
+    expect(read(install({ git: false }))).toMatchObject({ ok: false, why: 'desktop-app' });
+    fs.rmSync(path.join(dir, 'home'), { recursive: true });
+    expect(read(install({ facts: false }))).toMatchObject({ ok: false, why: 'install-unclear' });
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses an install whose launcher names its Python through a link', () => {
+    const exe = install();
+    fs.symlinkSync(path.join(dir, 'home'), path.join(dir, 'link'));
+    const python = path.join(dir, 'link', '.hermes', 'tools', 'python', 'bin', 'python3');
+    write(path.join(dir, 'home', '.hermes', 'hermes-agent', '.hermes', 'bin', 'hermes'), `#!/bin/sh\nexec ${python} -I -c 'x' "$@"\n`);
+    expect(read(exe)).toMatchObject({ ok: false, why: 'linked-path' });
+  });
+
+  it('reads a launcher\'s Python in each form Hermes writes', () => {
+    expect(launcherPython("#!/bin/sh\nexec '/a b/python3' -I -c 'x' \"$@\"\n")).toBe('/a b/python3');
+    expect(launcherPython('MZ\0\0#!C:\\h x\\python.exe -I\r\nPK')).toBe('C:\\h x\\python.exe');
+    expect(launcherPython('@echo off\r\n"C:\\h x\\python.exe" -I -c "x" %*\r\n')).toBe('C:\\h x\\python.exe');
+    expect(launcherPython('#!/bin/sh\necho hi\n')).toBeNull();
+  });
+});
+
+describe('seedHermesHome', () => {
+  const file = () => path.join(dir, 'config.yaml');
+  it('writes the setting, keeps the rest of a file, and refuses one it cannot read', () => {
+    expect(seedHermesHome(dir)).toBeNull();
+    expect(parse(fs.readFileSync(file(), 'utf8'))).toEqual({ auth: { adopt_external_logins: false } });
+    fs.writeFileSync(file(), '# mine\nmodel:\n  default: m1\nauth:\n  adopt_external_logins: true\n  other: 1\n');
+    expect(seedHermesHome(dir)).toBeNull();
+    const text = fs.readFileSync(file(), 'utf8');
+    expect(text).toContain('# mine');
+    expect(parse(text)).toEqual({ model: { default: 'm1' }, auth: { adopt_external_logins: false, other: 1 } });
+    for (const bad of ['a: [1', '- a\n- b\n', 'auth: yes please\n']) {
+      fs.writeFileSync(file(), bad);
+      expect(seedHermesHome(dir)).toMatch(/config\.yaml/);
+      expect(fs.readFileSync(file(), 'utf8')).toBe(bad);
+    }
+  });
+});
+
+describe('HermesPreparer', () => {
+  const inst = { checkout: '/c', version: '0.22.5', commit: COMMIT, key: 'k' };
+  const facts = (): void => write(path.join(dir, 'installs', 'k', 'facts.json'), '{}');
+  const ok = { code: 0, stdout: '', stderr: '' };
+
+  it('builds once, in one process, and again only when the commit changes', async () => {
+    const run = vi.fn<HermesRun>(async () => { facts(); return ok; });
+    const p = new HermesPreparer(run);
+    const first = p.ensure(dir, inst, 'hermes', {});
+    expect(first.state).toBe('preparing');
+    expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('preparing');
+    await (first as { done: Promise<void> }).done;
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][1]).toEqual(['pm', 'install', '--extra', 'acp', '--extra', 'mcp']);
+    expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('ready');
+    expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {}).state).toBe('ready');
+    expect(p.ensure(dir, { ...inst, commit: 'c'.repeat(40) }, 'hermes', {}).state).toBe('preparing');
+  });
+
+  it('a build another Hermes process holds is waited for; one that fails is tried again only after a while', async () => {
+    let now = 0;
+    const answers = [{ code: 1, stdout: '', stderr: 'another Hermes process is installing dependencies (waited 60s)' }, { code: 1, stdout: '', stderr: 'no network' }];
+    const run = vi.fn<HermesRun>(async () => answers.shift() ?? ok);
+    const p = new HermesPreparer(run, { now: () => now, sleep: async () => undefined });
+    await (p.ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(p.ensure(dir, inst, 'hermes', {})).toMatchObject({ state: 'failed', detail: 'no network' });
+    now = HERMES_PREPARE_RETRY_MS + 1;
+    expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('preparing');
+  });
+
+  it('an exit 0 that left no record of the dependencies is a failure', async () => {
+    const p = new HermesPreparer(async () => ok);
+    await (p.ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
+    expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('failed');
+  });
+});
+
+describe('HermesHost before R is ready', () => {
+  it('no Hermes process starts before the setting is in place, and only the build does until it ends', async () => {
+    const exe = install();
+    const wmuxDir = path.join(dir, 'data');
+    const root = hermesRoot(wmuxDir);
+    const checkout = path.join(dir, 'home', '.hermes', 'hermes-agent');
+    const calls: string[] = [];
+    const seeded: unknown[] = [];
+    let finish: () => void = () => undefined;
+    const run: HermesRun = async (_exe, args, opts) => {
+      calls.push(args.join(' '));
+      seeded.push(parse(fs.readFileSync(path.join(root, 'config.yaml'), 'utf8'))?.auth?.adopt_external_logins);
+      expect(opts.env.HERMES_GATEWAY_LOCK_DIR).toBe(path.join(fs.realpathSync.native(root), 'locks'));
+      if (args[0] !== 'pm') return { code: 1, stdout: '', stderr: 'Config key not set' };
+      await new Promise<void>((r) => { finish = r; });
+      write(path.join(root, 'installs', keyOf(checkout), 'facts.json'), '{}');
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    const host = new HermesHost({ wmuxDir: () => wmuxDir, resolveExe: () => exe, readInstall: read, run, log: () => undefined });
+    const first = await host.readiness();
+    expect(first).toMatchObject({ ready: false, reason: 'preparing', place: root });
+    expect(await host.hasModel()).toBe(false);
+    expect(host.setupBlocked()).toMatch(/preparing/);
+    expect((await host.readiness(true)).reason).toBe('preparing');
+    expect(calls).toEqual(['pm install --extra acp --extra mcp']);
+    finish();
+    await vi.waitFor(() => expect(host.setupBlocked()).toBeNull());
+    await host.readiness(true);
+    expect(calls.length).toBeGreaterThan(1);
+    expect(seeded.every((v) => v === false)).toBe(true);
+  });
+
+  it('an install wmux does not support, or a config it cannot read, starts nothing', async () => {
+    const run = vi.fn<HermesRun>(async () => ({ code: 0, stdout: '', stderr: '' }));
+    const wmuxDir = path.join(dir, 'data');
+    const hostOf = (exe: string) => new HermesHost({ wmuxDir: () => wmuxDir, resolveExe: () => exe, readInstall: read, run, log: () => undefined });
+    expect(await hostOf(install({ stamp: { baseVersion: '0.23.0' } })).readiness()).toMatchObject({ reason: 'unsupported', version: '0.23.0' });
+    expect(await hostOf(install({ stamp: { baseVersion: '0.21.9' } })).readiness()).toMatchObject({ reason: 'outdated' });
+    expect(await hostOf(install({ stamp: { distance: 3 } })).readiness()).toMatchObject({ reason: 'main-branch', command: 'hermes update --set-channel stable' });
+    write(path.join(hermesRoot(wmuxDir), 'config.yaml'), 'a: [1');
+    const host = hostOf(install());
+    expect(await host.readiness()).toMatchObject({ reason: 'unknown' });
+    expect(host.setupLine('darwin', undefined)).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+});

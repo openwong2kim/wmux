@@ -14,7 +14,8 @@ export const HERMES_VERSION_MIN = '0.22.5';
 /** The first Hermes release wmux has not been tested against. */
 export const HERMES_VERSION_BELOW = '0.23.0';
 
-/** What adds Hermes's MCP support to an install that lacks it. */
+/** What adds Hermes's MCP support to an install that lacks it. For wmux's own
+ *  home it needs that home named (main/factory/hermesEngine.ts hermesHomeLine). */
 export const HERMES_MCP_FIX_COMMAND = 'hermes pm install --extra mcp';
 
 export type HermesNotReadyReason =
@@ -23,6 +24,19 @@ export type HermesNotReadyReason =
   | 'outdated'
   /** At or past HERMES_VERSION_BELOW: wmux has not been tested on it. */
   | 'unsupported'
+  /** A checkout of Hermes's main branch, past its last release: the owner
+   *  moves it to the stable channel. */
+  | 'main-branch'
+  /** Hermes inside its desktop app, which wmux cannot prepare a copy from. */
+  | 'desktop-app'
+  /** The install is half updated (its stamp names another commit, or its own
+   *  dependencies are not recorded): the owner runs `hermes update`. */
+  | 'install-unclear'
+  /** The install names itself through a link (`/tmp/x` for `/private/tmp/x`);
+   *  running it from wmux would rewrite its launchers. */
+  | 'linked-path'
+  /** wmux's copy of Hermes's dependencies is being built (`place`). */
+  | 'preparing'
   /** wmux's Hermes home has no model yet: the owner runs the setup once. */
   | 'not-set-up'
   /** Hermes cannot load MCP servers (its `mcp` extra is missing), so a bot
@@ -41,6 +55,10 @@ export interface HermesReadiness {
   version?: string;
   /** A short, credential-free detail for the owner (English). */
   message?: string;
+  /** `preparing`: the folder the copy goes to. */
+  place?: string;
+  /** A command that fixes it, for the owner's shell. */
+  command?: string;
 }
 
 function compareVersions(a: string, b: string): number {
@@ -69,6 +87,9 @@ export function hermesVersionStatus(version: string): 'ok' | 'outdated' | 'unsup
 // Hermes profile: `~/.hermes` (profile `default`) or `~/.hermes/profiles/<n>`.
 // wmux never writes there; its readiness is read-only (main/factory/
 // myHermes.ts). This version stores the choice but does not run it.
+
+/** What moves a main-branch checkout to releases. */
+export const HERMES_STABLE_COMMAND = 'hermes update --set-channel stable';
 
 /** What the owner runs to update their own Hermes (wmux never does). */
 export const HERMES_UPDATE_COMMAND = 'hermes update';

@@ -37,9 +37,16 @@ describe('hermesReadinessView', () => {
     expect(hermesReadinessView({ ready: false, reason: 'config-mismatch', message: 'x' }).detail).toBeUndefined();
   });
 
-  it('a ready answer has no fix and names the version when known', () => {
-    expect(hermesReadinessView({ ready: true, version: '0.22.6' })).toEqual({ key: 'botsPage.hermes.ready', vars: { version: '0.22.6' } });
-    expect(hermesReadinessView({ ready: true })).toEqual({ key: 'botsPage.hermes.readyNoVersion', vars: {} });
+  it('a ready answer names the version when known and keeps the setup, where the sign-in changes', () => {
+    expect(hermesReadinessView({ ready: true, version: '0.22.6' })).toEqual({ key: 'botsPage.hermes.ready', vars: { version: '0.22.6' }, fix: 'setup' });
+    expect(hermesReadinessView({ ready: true })).toEqual({ key: 'botsPage.hermes.readyNoVersion', vars: {}, fix: 'setup' });
+  });
+
+  it('an install wmux cannot use shows main\'s command; preparing says where and offers nothing to press', () => {
+    const read = (raw: unknown) => hermesReadinessView(readHermesReadiness(raw));
+    expect(read({ ready: false, reason: 'main-branch', command: 'hermes update --set-channel stable' })).toEqual({ key: 'botsPage.hermes.mainBranch', vars: {}, fix: 'recheck', command: 'hermes update --set-channel stable' });
+    expect(read({ ready: false, reason: 'mcp-missing', command: "HERMES_HOME='/r' hermes pm install --extra mcp" }).command).toContain('/r');
+    expect(read({ ready: false, reason: 'preparing', place: '/data/hermes' })).toEqual({ key: 'botsPage.hermes.preparing', vars: { place: '/data/hermes' } });
   });
 });
 

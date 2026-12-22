@@ -63,7 +63,7 @@ interface HermesBridge {
   factoryMyHermes?: (req?: { profile?: string; fresh?: boolean }) => Promise<unknown>;
 }
 
-const REASONS: ReadonlySet<string> = new Set<HermesNotReadyReason>(['not-installed', 'outdated', 'unsupported', 'not-set-up', 'mcp-missing', 'config-mismatch', 'unknown']);
+const REASONS: ReadonlySet<string> = new Set<HermesNotReadyReason>(['not-installed', 'outdated', 'unsupported', 'main-branch', 'desktop-app', 'install-unclear', 'linked-path', 'preparing', 'not-set-up', 'mcp-missing', 'config-mismatch', 'unknown']);
 
 function shortText(raw: unknown, max: number): string | undefined {
   return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, max) : undefined;
@@ -77,7 +77,9 @@ export function readHermesReadiness(raw: unknown): HermesReadiness {
   if (r.ready === true) return { ready: true, ...(version ? { version } : {}) };
   const reason = typeof r.reason === 'string' && REASONS.has(r.reason) ? (r.reason as HermesNotReadyReason) : 'unknown';
   const message = shortText(r.message, 300);
-  return { ready: false, reason, ...(version ? { version } : {}), ...(message ? { message } : {}) };
+  const place = shortText(r.place, 400);
+  const command = shortText(r.command, 600);
+  return { ready: false, reason, ...(version ? { version } : {}), ...(message ? { message } : {}), ...(place ? { place } : {}), ...(command ? { command } : {}) };
 }
 
 /** The preload's Hermes verbs, when this build has them. */
@@ -235,13 +237,20 @@ const TESTED_LINE = `${HERMES_VERSION_MIN.split('.').slice(0, 2).join('.')}.x`;
 /** What the readiness row says for an answer, and its one fix. Pure. */
 export function hermesReadinessView(r: HermesReadiness): HermesReadinessView {
   const version = r.version ?? '—';
-  if (r.ready) return r.version ? { key: 'botsPage.hermes.ready', vars: { version: r.version } } : { key: 'botsPage.hermes.readyNoVersion', vars: {} };
+  // Set up stays there: the sign-in and the model of wmux's Hermes change in it.
+  if (r.ready) return r.version ? { key: 'botsPage.hermes.ready', vars: { version: r.version }, fix: 'setup' } : { key: 'botsPage.hermes.readyNoVersion', vars: {}, fix: 'setup' };
+  const command = r.command ? { command: r.command } : {};
   switch (r.reason) {
     case 'not-installed': return { key: 'botsPage.hermes.notInstalled', vars: {}, fix: 'install' };
     case 'outdated': return { key: 'botsPage.hermes.outdated', vars: { version, min: HERMES_VERSION_MIN }, fix: 'recheck' };
     case 'unsupported': return { key: 'botsPage.hermes.unsupported', vars: { version, tested: TESTED_LINE }, fix: 'recheck' };
+    case 'main-branch': return { key: 'botsPage.hermes.mainBranch', vars: {}, fix: 'recheck', ...command };
+    case 'desktop-app': return { key: 'botsPage.hermes.desktopApp', vars: {}, fix: 'install' };
+    case 'install-unclear': return { key: 'botsPage.hermes.installUnclear', vars: {}, fix: 'recheck', ...command };
+    case 'linked-path': return { key: 'botsPage.hermes.linkedPath', vars: {}, fix: 'recheck' };
+    case 'preparing': return { key: 'botsPage.hermes.preparing', vars: { place: r.place ?? '—' } };
     case 'not-set-up': return { key: 'botsPage.hermes.notSetUp', vars: {}, fix: 'setup' };
-    case 'mcp-missing': return { key: 'botsPage.hermes.mcpMissing', vars: {}, fix: 'recheck', command: HERMES_MCP_FIX_COMMAND };
+    case 'mcp-missing': return { key: 'botsPage.hermes.mcpMissing', vars: {}, fix: 'recheck', command: r.command ?? HERMES_MCP_FIX_COMMAND };
     case 'config-mismatch': return { key: 'botsPage.hermes.configMismatch', vars: {}, fix: 'recheck' };
     default: return { key: 'botsPage.hermes.unknown', vars: {}, fix: 'recheck', ...(r.message ? { detail: r.message } : {}) };
   }

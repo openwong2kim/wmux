@@ -206,6 +206,14 @@ export class AcpBrainAdapter implements BrainAdapter {
    *  replays the whole transcript on some agents; re-loading every turn made
    *  latency grow with history — Codex review P2). */
   private _sessionAttached = false;
+  /** The attached session came from session/load. */
+  private sessionLoaded = false;
+  /** Managed Hermes: the session whose tools were checked before its first
+   *  prompt from the running agent process. */
+  private promptChecked: string | null = null;
+  /** Stops so far: one that lands while a turn is still being prepared keeps
+   *  its prompt from being sent. */
+  private stops = 0;
   /** A disk-seeded resume id is unvalidated until a prompt succeeds against
    *  it; some agents report an unknown id as a SUCCESSFUL empty load, so the
    *  failure only surfaces at prompt time (Codex review P2). */
@@ -301,6 +309,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     this.child = child;
     this._initialized = false;
     this._sessionAttached = false;
+    this.promptChecked = null;
     this.stdoutBuf = '';
     // StringDecoder keeps a multi-byte UTF-8 character split across chunk
     // boundaries intact (Buffer.toString would emit replacement chars and
@@ -710,6 +719,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       });
       if (!loaded.error) {
         this._sessionAttached = true;
+        this.sessionLoaded = true;
         const refused = await this.hermesSessionCheck(since);
         if (refused) return { error: refused };
         return this._sessionId;
@@ -737,6 +747,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     }
     this._sessionId = sid;
     this._sessionAttached = true;
+    this.sessionLoaded = false;
     this._resumeUnvalidated = false;
     const refused = await this.hermesSessionCheck(since);
     if (refused) return { error: refused };
@@ -770,15 +781,16 @@ export class AcpBrainAdapter implements BrainAdapter {
     }
     if (await hermes.mcpReady(this._commanderToken, since)) return null;
     this._sessionAttached = false;
-    return `${HERMES_MCP_MISSING_LEAD} its session started, but the wmux tools never connected (if Hermes was installed without its MCP support, run \`hermes pm install --extra mcp\`)`;
+    return `${HERMES_MCP_MISSING_LEAD} its session started, but the wmux tools never connected (Settings of this bot › Engine says how to add Hermes's MCP support)`;
   }
 
-  /** Hermes, after a session's first completed turn: the tools it really
-   *  holds (`/tools`, answered by Hermes without a model turn) must all be
-   *  allowed. Null when they are; else the error that ends the bot's turn. */
-  private async hermesToolsCheck(sessionId: string): Promise<string | null> {
+  /** The tools a Hermes session holds (`/tools`, answered by Hermes without a
+   *  model turn), checked against the allowed ones: null when every one is
+   *  allowed, else why the bot gets no prompt. An empty or unreadable list is
+   *  refused: Hermes also prints one when it could not look the tools up. */
+  private async hermesToolsRefusal(sessionId: string): Promise<string | null> {
     const hermes = this.deps.hermes;
-    if (!hermes || this.toolsChecked.has(sessionId)) return null;
+    if (!hermes) return null;
     let text = '';
     this.turnSink = (ev) => {
       if (ev.type === 'text-delta') text += ev.text;
@@ -792,9 +804,40 @@ export class AcpBrainAdapter implements BrainAdapter {
     const names = parseHermesToolsList(text);
     if (!names) return `${HERMES_TOOLS_CHANGED_LEAD} wmux could not read the tools of this Hermes session`;
     const outside = names.filter((n) => !hermes.toolAllowed(n));
-    if (outside.length > 0) return `${HERMES_TOOLS_CHANGED_LEAD} ${outside.slice(0, 5).join(', ')}`;
-    this.toolsChecked.add(sessionId);
-    return null;
+    return outside.length > 0 ? `${HERMES_TOOLS_CHANGED_LEAD} ${outside.slice(0, 5).join(', ')}` : null;
+  }
+
+  /** wmux's managed Hermes, before the first prompt a session gets from this
+   *  agent process: its tools must be allowed. A resumed session keeps the
+   *  tools it was made with, so a refused one is replaced by a new session,
+   *  once. The session to prompt, or why there is none. */
+  private async hermesFirstPromptCheck(sessionId: string): Promise<string | { error: string }> {
+    if (!this.deps.hermes || this.own() || this.promptChecked === sessionId) return sessionId;
+    let id = sessionId;
+    let refused = await this.hermesToolsRefusal(id);
+    if (refused && this.sessionLoaded) {
+      this._sessionId = null;
+      this._sessionAttached = false;
+      const next = await this.ensureSession();
+      if (typeof next !== 'string') return next;
+      id = next;
+      refused = await this.hermesToolsRefusal(id);
+    }
+    if (refused) {
+      this._sessionId = null;
+      return { error: refused };
+    }
+    this.promptChecked = id;
+    return id;
+  }
+
+  /** Hermes, after a session's first completed turn: checked again, now that
+   *  the list holds the session's MCP tools too. */
+  private async hermesToolsCheck(sessionId: string): Promise<string | null> {
+    if (!this.deps.hermes || this.toolsChecked.has(sessionId)) return null;
+    const refused = await this.hermesToolsRefusal(sessionId);
+    if (!refused) this.toolsChecked.add(sessionId);
+    return refused;
   }
 
   // ── the turn ────────────────────────────────────────────────────────────
@@ -811,6 +854,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     }
     const own = this.own();
     const epoch = this.ownEpoch;
+    const stops = this.stops;
     if (own) {
       // The bot stays blocked while a cancelled turn has not ended in Hermes.
       // A stop while waiting ends this send: it never prompts afterwards.
@@ -855,11 +899,14 @@ export class AcpBrainAdapter implements BrainAdapter {
     // dead id and retry once on a fresh session.
     for (let attempt = 0; attempt < 2; attempt++) {
       const resumingUnvalidated = this._resumeUnvalidated && !!this._sessionId;
-      const session = await this.ensureSession();
+      let session = await this.ensureSession();
+      if (typeof session === 'string') session = await this.hermesFirstPromptCheck(session);
       if (typeof session !== 'string') {
+        if (this.deps.hermes && !own) this.killChildTree();
         yield { type: 'error', message: session.error };
         return;
       }
+      if (this.deps.hermes && !own && (this._disposed || this.stops !== stops)) return;
       // Own mode: stopped while the session started; nothing is sent.
       if (own && (this._disposed || epoch !== this.ownEpoch)) return;
 
@@ -1066,6 +1113,7 @@ export class AcpBrainAdapter implements BrainAdapter {
   }
 
   interrupt(): void {
+    this.stops++;
     if (this._sessionId) {
       // Fire-and-forget notification per ACP (no response expected).
       this.writeMessage({

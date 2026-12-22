@@ -390,6 +390,8 @@ const HERMES_TOOLS_OK = 'Available tools (2):\n  web: web_search\n  mcp-wmux: mc
  *  `onPrompt`, and a prompt it holds ends `cancelled` on session/cancel.
  *  `onReply` sees the adapter's answers to the agent's own requests. */
 function hermesAgent(script: {
+  /** What `/tools` answers for a session (default `tools`). */
+  toolsOf?: (sessionId: unknown) => string | { error: string };
   onPrompt?: (c: FakeChild, promptId: number, sessionId: unknown) => 'hold' | void;
   onReply?: (c: FakeChild, msg: Record<string, unknown>) => void;
   tools?: string;
@@ -422,7 +424,12 @@ function hermesAgent(script: {
           const params = msg.params as Record<string, unknown>;
           const text = ((params.prompt as Array<Record<string, unknown>>)[0]?.text ?? '') as string;
           if (text === '/tools') {
-            const update = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: script.tools ?? HERMES_TOOLS_OK } };
+            const answer = script.toolsOf?.(params.sessionId) ?? script.tools ?? HERMES_TOOLS_OK;
+            if (typeof answer !== 'string') {
+              c.emitLine({ jsonrpc: '2.0', id, error: { code: -32603, message: answer.error } });
+              return;
+            }
+            const update = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: answer } };
             c.emitLine({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update } });
             c.emitLine({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
             return;
@@ -545,8 +552,8 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     expect(asks[0].signal.aborted).toBe(true);
     expect(child.sent.some((s) => s.msg.method === 'session/cancel')).toBe(true);
     await turn;
-    // The cancelled turn ran no /tools check and no other prompt.
-    expect(child.sent.filter((s) => s.msg.method === 'session/prompt')).toHaveLength(1);
+    // The cancelled turn ran no other prompt, and no /tools check after the one before it.
+    expect(child.sent.filter((s) => s.msg.method === 'session/prompt')).toHaveLength(2);
 
     // Dispose while a request waits: rejected, the turn settles, the agent goes.
     const turn2 = collect(adapter.send('again'));
@@ -589,6 +596,51 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     const e4 = await collect(a4.send('go'));
     expect(e4.at(-1)).toEqual({ type: 'error', message: `${HERMES_TOOLS_CHANGED_LEAD} wmux could not read the tools of this Hermes session` });
     a4.dispose();
+  });
+
+  it('a session offered another tool, no tools, an error or an unreadable list before its first prompt gets no prompt', async () => {
+    const answers = ['Available tools (2):\n  web: web_search\n  terminal: terminal\n', 'No tools available.', 'something else', { error: 'boom' }];
+    for (const answer of answers) {
+      const agent = hermesAgent({ toolsOf: () => answer });
+      const adapter = new AcpBrainAdapter({ spawnSpec: SPEC, newSessionSettleMs: 0, workspaceId: 'ws-1', mcpBundlePath: null, spawnFn: agent.spawnFn, hermes: hermesPolicy().policy });
+      adapter.start({});
+      const events = await collect(adapter.send('go'));
+      expect(events).toHaveLength(1);
+      expect((events[0] as { message: string }).message.startsWith(HERMES_TOOLS_CHANGED_LEAD)).toBe(true);
+      expect(agent.prompts()).toBe(0);
+      adapter.dispose();
+    }
+  });
+
+  it('a resumed session with another tool is replaced once by a new one; a new one that has it too is refused', async () => {
+    const bad = 'Available tools (2):\n  web: web_search\n  terminal: terminal\n';
+    const run = async (toolsOf: (sessionId: unknown) => string) => {
+      const prompted: unknown[] = [];
+      const agent = hermesAgent({ toolsOf, onPrompt: (c, id, sessionId) => { prompted.push(sessionId); c.emitLine({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } }); } });
+      const adapter = new AcpBrainAdapter({ spawnSpec: SPEC, newSessionSettleMs: 0, workspaceId: 'ws-1', mcpBundlePath: null, spawnFn: agent.spawnFn, hermes: hermesPolicy().policy });
+      adapter.start({ resumeSessionId: 'old' });
+      const events = await collect(adapter.send('go'));
+      const made = agent.children.flatMap((c) => c.sent).filter((s) => s.msg.method === 'session/new').length;
+      adapter.dispose();
+      return { last: events.at(-1), prompted, made };
+    };
+    expect(await run((id) => (id === 'old' ? bad : HERMES_TOOLS_OK))).toMatchObject({ last: { type: 'turn-end', sessionId: 'h-1' }, prompted: ['h-1'], made: 1 });
+    expect(await run(() => bad)).toMatchObject({ last: { type: 'error' }, prompted: [], made: 1 });
+    expect(await run(() => HERMES_TOOLS_OK)).toMatchObject({ last: { type: 'turn-end' }, prompted: ['old'], made: 0 });
+  });
+
+  it('a stop while the turn is still being prepared sends no prompt', async () => {
+    let ready: () => void = () => undefined;
+    const agent = hermesAgent({});
+    const { policy } = hermesPolicy({ prepare: () => new Promise((r) => { ready = () => r({ ok: true, env: { HERMES_HOME: '/r' } }); }) });
+    const adapter = new AcpBrainAdapter({ spawnSpec: SPEC, newSessionSettleMs: 0, workspaceId: 'ws-1', mcpBundlePath: null, spawnFn: agent.spawnFn, hermes: policy });
+    adapter.start({});
+    const turn = collect(adapter.send('go'));
+    adapter.interrupt();
+    ready();
+    expect(await turn).toEqual([]);
+    expect(agent.prompts()).toBe(0);
+    adapter.dispose();
   });
 
   it('a session whose wmux tools never connect, or a Hermes that is not ready, gets no prompt', async () => {
