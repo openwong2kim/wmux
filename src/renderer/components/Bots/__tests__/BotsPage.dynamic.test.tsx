@@ -605,6 +605,22 @@ describe('Bots page', () => {
     expect(openSettingsTab).toHaveBeenCalledWith('factory');
   });
 
+  it('first screen: a settings push from main asks the engine again (settings that load after the page opened)', async () => {
+    bots = [];
+    seedRooms();
+    const pushes = new Set<() => void>();
+    const subscribe = (fn: () => void) => { pushes.add(fn); return () => { pushes.delete(fn); }; };
+    setFactoryBotPort({ ...port, create: vi.fn(), subscribe } as unknown as FactoryBotPort);
+    let ready = false;
+    const engine: EnginePort = { readiness: vi.fn(async () => (ready ? { ready: true } : { ready: false, reason: 'claude-not-logged-in' as const })) };
+    await render(<BotsPage engine={engine} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(q('[data-bots-engine]')).not.toBeNull();
+    ready = true;
+    await act(async () => { for (const fn of [...pushes]) fn(); await Promise.resolve(); });
+    expect(q('[data-bots-engine]')).toBeNull();
+  });
+
   it('first screen: Claude not installed but found in WSL says so in one muted line', async () => {
     bots = [];
     seedRooms();

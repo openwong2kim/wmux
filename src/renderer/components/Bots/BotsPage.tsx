@@ -299,6 +299,9 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { readiness, checking, recheck, login } = useEngineReadiness(engine);
+  // How bots sign in is a setting: ask again when main pushes a change, its
+  // settings loading after this page opened included.
+  useEffect(() => botPort.subscribe(recheck), [botPort, recheck]);
   const repo = useAddBotRepo(botPort, rows, workspace?.id ?? '', pickFolderDialog);
   const typed = normalizeBotName(name);
   const blocked = addBotBlockedReason({ canCreate: !!botPort.create, workspaceId: workspace?.id ?? '', name, jobOk: true, repoPending: repo.pending });
