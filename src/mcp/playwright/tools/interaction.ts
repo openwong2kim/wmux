@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { leasedMutation } from '../automationLease';
 import { scrollFrameTarget } from '../frameScroll';
+import { matchPresetFrame } from '../presetFrame';
 import {
   browserScopeKey,
   frameRefFallbackMessage,
@@ -1580,6 +1581,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               // element resolves through its descriptor and says so (#1355).
               const refNotes: string[] = [];
               const locator = await resolveSmartRefLocator(page, smartRef, { notes: refNotes });
+              const ratioNote = await matchPresetFrame(page, locator);
               const dispatch = await settledDispatch(effect, page, () =>
                 withModifiers(page, modifierKeys, () =>
                   untilClickLands(
@@ -1607,7 +1609,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               }
               return withEffectTrailer(
                 {
-                  content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element smartRef=${smartRef}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${refNotes.map((n) => `\n${n}`).join('')}${await popupNote()}` }],
+                  content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element smartRef=${smartRef}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${refNotes.map((n) => `\n${n}`).join('')}${await popupNote()}${ratioNote}` }],
                 },
                 effect.success(),
               );
@@ -1617,6 +1619,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
             const el = await resolveRef(page, ref);
             if (!el) throw refMissing(ref, page);
+            const ratioNote = await matchPresetFrame(page, el);
             const dispatch = await settledDispatch(effect, page, () =>
               withModifiers(page, modifierKeys, () =>
                 untilClickLands(
@@ -1637,7 +1640,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             }
             return withEffectTrailer(
               {
-                content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ref=${ref}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${await popupNote()}` }],
+                content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ref=${ref}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${await popupNote()}${ratioNote}` }],
               },
               effect.success(),
             );
@@ -1934,11 +1937,13 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
       try {
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
         let touchNote = '';
+        let ratioNote = '';
 
         if (page) {
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
           if (hasTouchEmulation(page)) touchNote = TOUCH_HOVER_NOTE;
+          ratioNote = await matchPresetFrame(page, el);
           await effect.dispatch(() => el.hover());
         } else {
           // RPC fallback: real pointer movement over CDP Input. The synthetic
@@ -1957,7 +1962,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         recordAction(deps, { scope, tool: 'browser_hover', page, ref });
 
         return withEffectTrailer(
-          { content: [{ type: 'text' as const, text: `Hovered over element ref=${ref}${touchNote}` }] },
+          { content: [{ type: 'text' as const, text: `Hovered over element ref=${ref}${touchNote}${ratioNote}` }] },
           effect.success(),
         );
       } catch (error) {
@@ -2048,12 +2053,15 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         const target = targetRef as string;
         const modifierKeys = modifierKeysFor(modifiers, page, pageError, 'drag without modifiers');
         let dragNote = '';
+        let ratioNote = '';
 
         if (page) {
           const sourceEl = await resolveRef(page, source);
           if (!sourceEl) throw refMissing(source, page);
           const targetEl = await resolveRef(page, target);
           if (!targetEl) throw refMissing(target, page);
+
+          ratioNote = (await matchPresetFrame(page, sourceEl)) || (await matchPresetFrame(page, targetEl));
 
           const sourceBox = await sourceEl.boundingBox();
           const targetBox = await targetEl.boundingBox();
@@ -2123,7 +2131,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
         return withEffectTrailer(
           {
-            content: [{ type: 'text' as const, text: `Dragged element ref=${source} to ref=${target}${modifiersNote(modifierKeys)}${dragNote}` }],
+            content: [{ type: 'text' as const, text: `Dragged element ref=${source} to ref=${target}${modifiersNote(modifierKeys)}${dragNote}${ratioNote}` }],
           },
           effect.success(),
         );
@@ -2230,11 +2238,13 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
     BROWSER_SCROLL_INTO_VIEW_SHAPE,
     async ({ ref, surfaceId }) => leasedMutation(deps, surfaceId, async (scope, effect) => {
       try {
+        let ratioNote = '';
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
 
         if (page) {
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
+          ratioNote = await matchPresetFrame(page, el);
           await effect.dispatch(async () => {
             await scrollFrameTarget(el);
             await el.scrollIntoViewIfNeeded();
@@ -2254,7 +2264,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         recordAction(deps, { scope, tool: 'browser_scroll_into_view', page, ref });
 
         return withEffectTrailer(
-          { content: [{ type: 'text' as const, text: `Scrolled element ref=${ref} into view` }] },
+          { content: [{ type: 'text' as const, text: `Scrolled element ref=${ref} into view${ratioNote}` }] },
           effect.success(),
         );
       } catch (error) {

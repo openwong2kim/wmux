@@ -145,10 +145,12 @@ for (const mode of MODES) {
       await call('browser_emulate', { device: 'Desktop Chrome' });
       await call('browser_resize', { width: 800, height: 500 });
       expect(await size()).toBe('800x500');
+      await page.reload();
+      await expect.poll(size).toBe('800x500');
       const reset = await call('browser_emulate', { device: null });
       expect(reset.content[0].text).toContain('viewport 1100x700 restored');
       expect(await size()).toBe('1100x700');
-      expect(page.viewportSize()).toEqual({ width: 1_100, height: 700 });
+      expect(page.viewportSize()).toBeNull();
       await call('browser_resize', { width: 900, height: 600 });
       expect(await size()).toBe('900x600');
       // A size that was replaced must not come back with the next document.
