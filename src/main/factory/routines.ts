@@ -78,7 +78,7 @@ export const ONCE_GRACE_MS = 6 * 3_600_000;
 const DONE_KEEP_MS = 7 * 24 * 3_600_000;
 /** The timer looks at the routines at least this often. */
 const TICK_MAX_MS = 60_000;
-const TICK_MIN_MS = 250;
+export const TICK_MIN_MS = 250;
 
 export function routinesPath(wmuxDir: string): string {
   return path.join(wmuxDir, 'factory', ROUTINES_FILENAME);

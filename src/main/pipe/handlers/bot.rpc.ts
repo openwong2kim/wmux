@@ -696,8 +696,9 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
         ...(usage ? { claudeQuota: (workspaceId: string, accountId: string | null | undefined) => botAccountQuota(usage, workspaceId, accountId) } : {}),
         claudeAccountName: botAccountName,
       });
-      setFactorySettingsStore(settings);
+      // The bots first: the settings' listeners look them up (routine.rpc.ts).
       setBotStore(store);
+      setFactorySettingsStore(settings);
       noteBotSetChanged();
       setWakeQueue(queue);
       setBotRuntime(runtime);
