@@ -2019,7 +2019,7 @@ export const pl = {
   'settings.mcpBrokerFileProblem': "Nie udało się odczytać zapisanego wyboru, więc obowiązuje domyślny. Wybierz ponownie, aby go zastąpić.",
   'settings.mcpBrokerSaveFailed': "Wybór nie został zapisany.",
   'settings.mcpBrokerUnavailable': "Nie udało się odczytać bieżącego wyboru z wmux.",
-  'settings.mcpBrokerUnreachable': "W tej wersji wmux agenci nie mogą połączyć się ze wspólnym procesem, więc nie działa on nawet po wybraniu Wł. Każdy agent zachowuje własny serwer MCP. Wybór zostaje zapisany dla wersji, w której to działa.",
+  'settings.mcpBrokerUnreachable': "Przy tym uruchomieniu agenci nie mogli połączyć się ze wspólnym procesem, więc nie działa on nawet po wybraniu Wł. Każdy agent zachowuje własny serwer MCP. Wybór zostaje zapisany, a wmux sprawdza to ponownie przy każdym uruchomieniu.",
   'settings.mcpBrokerPeerUnavailable': "wmux nie może potwierdzić, który proces łączy się ze wspólnym procesem w tym systemie, więc jest on zatrzymany do ponownego uruchomienia wmux. Każdy agent używa własnego serwera MCP.",
   'settings.mcpBrokerPathOccupied': "Inny program zajmuje w tym systemie nazwę połączenia wspólnego procesu, więc wspólny proces jest zatrzymany do ponownego uruchomienia wmux. Każdy agent używa własnego serwera MCP.",
   'settings.mcpRegistered': 'zarejestrowano',
