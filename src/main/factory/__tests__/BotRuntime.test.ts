@@ -631,6 +631,49 @@ describe('BotRuntime', () => {
     expect(r.runtime.park(other).ok).toBe(true);
   });
 
+  it('an automatic resume lifts only the error park it names', () => {
+    const r = rig();
+    const id = createBot(r);
+    r.store.setParked(id, { reason: 'error', at: 7 });
+    expect(r.runtime.resume(id, 6)).toMatchObject({ ok: false, code: 'park_changed' });
+    r.runtime.park(id);
+    expect(r.runtime.resume(id, 7)).toMatchObject({ ok: false, code: 'park_changed' });
+    expect(r.store.get(id)?.parked?.reason).toBe('human');
+    r.store.setParked(id, { reason: 'error', at: 7 });
+    expect(r.runtime.resume(id, 7).ok).toBe(true);
+    expect(r.store.get(id)?.parked).toBeUndefined();
+  });
+
+  it('a bot the owner\'s Stop put to rest stays so through a failing turn, a hand park and a restart, until resumed', async () => {
+    const events: string[] = [];
+    setBotRuntimePorts({ onBotLifecycle: (_id, event) => events.push(event) });
+    const r = rig({ mode: 'error' });
+    const id = createBot(r);
+    r.runtime.wake(id);
+    r.runtime.rest(id, 'all');
+    await settle(10);
+    expect(r.store.get(id)?.parked).toEqual({ reason: 'human', at: clock, byStop: 'all' });
+    r.runtime.rest(id, 'bot');
+    r.runtime.park(id);
+    expect(r.store.get(id)?.parked?.byStop).toBe('all');
+    await r.store.flush();
+    const reread = new BotStore(botsFilePath(dir), { now: () => clock });
+    reread.load();
+    expect(reread.get(id)?.parked?.byStop).toBe('all');
+    r.runtime.resume(id);
+    expect(r.store.get(id)?.parked).toBeUndefined();
+    expect(events.slice(0, 2)).toEqual(['parked', 'resumed_rest']);
+    // One the owner had paused is not Resume all's.
+    r.runtime.park(id);
+    expect(r.runtime.rest(id, 'all')).toBe(true);
+    expect(r.store.get(id)?.parked?.byStop).toBe('bot');
+    r.runtime.resume(id);
+    // A bot that is off is not put to rest.
+    r.store.update(id, { enabled: false });
+    r.runtime.rest(id, 'bot');
+    expect(r.store.get(id)?.parked).toBeUndefined();
+  });
+
   it('retries a failed turn once, then parks the item and the bot with a bot.error hook', async () => {
     const r = rig({ mode: 'error' });
     const id = createBot(r);

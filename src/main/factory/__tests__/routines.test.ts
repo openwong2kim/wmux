@@ -11,6 +11,7 @@ import type { FactDraft } from '../../../shared/facts';
 import { ROUTINE_LIMITS, type RoutineSchedule } from '../../../shared/botRoutine';
 import type { WakeEnqueueInput } from '../wakeQueue';
 import type { RoomCardInput } from '../roomWriter';
+import { onBotLifecycle } from '../../pipe/handlers/routine.rpc';
 import { ONCE_GRACE_MS, RoutineStore, inQuietHours, latestSlot, nextSlot, parseQuietHours, parseSchedule, routinesPath, scheduleLabel } from '../routines';
 
 const MIN = 60_000;
@@ -245,7 +246,7 @@ describe('RoutineStore', () => {
     expect(r.store.tick()).toEqual([]);
   });
 
-  it('pauseFor / resumeFor: a stop stays until resumed by hand; a park or an off switch lifts with its cause', () => {
+  it('pauseFor / resumeFor: a stop does not lift with a park or an off switch; those lift with their cause', () => {
     const bots = [profile(A), profile(B)];
     const r = rig({ bots });
     const a = set(r, A);
@@ -269,7 +270,7 @@ describe('RoutineStore', () => {
     expect(r.store.get(a.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'stop' } });
   });
 
-  it('a pause takes back the routine\'s wake still queued; a stop takes over a park or off pause', () => {
+  it('a pause takes back the routine\'s wake still queued; a stop that stays takes over a park or off pause, the owner\'s Stop does not', () => {
     const r = rig();
     const a = set(r, A);
     const b = set(r, B);
@@ -282,12 +283,56 @@ describe('RoutineStore', () => {
     // Parked, then stopped: lifting the park does not resume it.
     expect(r.store.pauseFor(B, 'park')).toBe(1);
     expect(r.queued[1].state).toBe('dropped');
+    expect(r.store.pauseFor(B, 'stop', new Set([B]))).toBe(0);
+    expect(r.store.get(b.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'park' } });
     expect(r.store.pauseFor(B, 'stop')).toBe(1);
-    expect(r.store.get(b.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'stop' } });
+    expect(r.store.get(b.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'stop', stays: true } });
     expect(r.store.resumeFor(B, 'park')).toBe(0);
     expect(r.store.resumeFor(undefined, 'off')).toBe(0);
     // A stop again changes nothing; a bot's own pause is left as it is.
     expect(r.store.pauseFor(B, 'stop')).toBe(0);
+  });
+
+  it('resuming a rested bot brings back what the stop, an older build\'s stop or a park paused, at the next slot, also across a restart', async () => {
+    const r = rig();
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const x = set(r, A);
+      if (!x.ok) throw new Error('create');
+      ids.push(x.routine.id);
+    }
+    const [stopped, byOwner, stays, parked, off] = ids;
+    r.store.pause({ kind: 'owner' }, byOwner, true);
+    // One paused by the bots' off switch, one by stop_my_work, one by a park: set on disk.
+    r.store.pauseFor(A, 'stop', new Set([A]));
+    await r.store.flush();
+    const file = routinesPath(dir);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const at = (id: string) => saved.routines.find((x: { id: string }) => x.id === id);
+    at(stays).paused.stays = true;
+    at(parked).paused.reason = 'park';
+    at(off).paused.reason = 'off';
+    fs.writeFileSync(file, JSON.stringify(saved));
+    clock += 5 * HOUR + 10 * MIN;
+    const again = r.make();
+    again.load();
+    // The owner pauses one of the stopped ones during the rest: it stays paused.
+    again.pause({ kind: 'owner' }, ids[5], true);
+    onBotLifecycle(again, A, 'resumed_rest');
+    const state = (id: string) => again.get(id)?.state;
+    expect(ids.map(state)).toEqual(['active', 'paused', 'paused', 'active', 'paused', 'paused']);
+    expect(again.get(stopped)?.nextDueAt).toBeGreaterThan(clock);
+    // No catch-up run for the slots slept through.
+    expect(again.tick()).toEqual([]);
+  });
+
+  it('a plain Resume leaves a stopped routine paused', () => {
+    const r = rig();
+    const a = set(r, A);
+    if (!a.ok) throw new Error('create');
+    r.store.pauseFor(A, 'stop', new Set([A]));
+    onBotLifecycle(r.store, A, 'resumed');
+    expect(r.store.get(a.routine.id)?.state).toBe('paused');
   });
 
   it('a pause also takes back the routine\'s wake parked with its bot, so a resumed bot does not run it', () => {

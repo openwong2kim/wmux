@@ -322,6 +322,7 @@ export function onBotLifecycle(
   switch (event) {
     case 'parked': store.pauseFor(botId, 'park'); break;
     case 'resumed': store.resumeFor(botId, 'park'); break;
+    case 'resumed_rest': store.resumeFor(botId, 'park'); store.resumeFor(botId, 'stop'); break;
     case 'disabled': store.pauseFor(botId, 'off'); break;
     // A bot switched back on resumes what its own off switch paused, unless
     // "Run bots" is off too (that one resumes them when it is switched on).

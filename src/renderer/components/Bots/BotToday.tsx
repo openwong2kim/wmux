@@ -96,8 +96,9 @@ const ENGINE_ERROR_KEYS: Record<EngineErrorCode, string> = {
   other: 'botsPage.engineError.other',
 };
 
-function openClaudeInstallPage(): void {
-  void window.electronAPI?.shell?.openExternal?.(CLAUDE_CODE_INSTALL_URL)?.catch?.(() => undefined);
+/** Rejects when the page could not be opened. */
+async function openClaudeInstallPage(): Promise<void> {
+  await window.electronAPI?.shell?.openExternal?.(CLAUDE_CODE_INSTALL_URL);
 }
 
 type EngineError = NonNullable<BotStatus['lastError']>;
@@ -125,7 +126,7 @@ function useEngineFix({ botId, code, canResume, onResume, t }: { botId: string; 
     setFixBusy(true);
     try {
       if (code === 'not_installed') {
-        openClaudeInstallPage();
+        await openClaudeInstallPage();
         return true;
       }
       if (code === 'not_logged_in' && engine.login) {

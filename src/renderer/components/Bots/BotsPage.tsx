@@ -73,7 +73,8 @@ import type { BotGroup } from '../../../shared/botGroup';
 import { unreadCount } from './botsTimeline';
 import { BOTS_SESSION_START } from '../../stores/slices/roomSlice';
 import { loadWholeThread, useBots, useBotsSync } from './useBots';
-import { botsStopPort, stopAllSummary, toastStoppedWork, type BotsStopPort } from './botsStop';
+import { useBotRoutines } from '../Schedules/BotRoutines';
+import { botsStopPort, restConfirmText, restingByStopAll, resumeAllBots, stopAllSummary, toastStoppedWork, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import GuestBotsDialog, { type GuestConversationOption } from './GuestBotsDialog';
 import { getGuestBotPort, type GuestBotPort } from './guestBots';
@@ -485,7 +486,7 @@ function StartingChat({ bot, t, onBack }: { bot: BotProfile; t: T; onBack: () =>
 }
 
 /** The list header's menu: Stop all bots (only when main offers it). */
-function HeaderMenu({ t, onStopAll, onGuests }: { t: T; onStopAll: (() => void) | null; onGuests: (() => void) | null }) {
+function HeaderMenu({ t, onStopAll, onResumeAll, onGuests }: { t: T; onStopAll: (() => void) | null; onResumeAll: (() => void) | null; onGuests: (() => void) | null }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -530,12 +531,24 @@ function HeaderMenu({ t, onStopAll, onGuests }: { t: T; onStopAll: (() => void) 
               {t('botsPage.guest.menu')}
             </button>
           )}
+          {onResumeAll && (
+            <button
+              type="button"
+              role="menuitem"
+              data-bots-resume-all
+              autoFocus={!onGuests}
+              onClick={() => { close(); onResumeAll(); }}
+              className={`ui-section-row w-full text-left text-[13px] text-[var(--text-main)] ${FOCUS_RING}`}
+            >
+              {t('botsPage.stop.resumeAll')}
+            </button>
+          )}
           {onStopAll && (
             <button
               type="button"
               role="menuitem"
               data-bots-stop-all
-              autoFocus={!onGuests}
+              autoFocus={!onGuests && !onResumeAll}
               onClick={() => { setOpen(false); onStopAll(); }}
               className={`ui-section-row w-full text-left text-[13px] text-[var(--accent-red)] ${FOCUS_RING}`}
             >
@@ -983,6 +996,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   }, [settingsPort, askConsent]);
   const enginePort = useMemo(() => engine ?? bridgeEnginePort(), [engine]);
   const [confirmStopAll, setConfirmStopAll] = useState(false);
+  const routines = useBotRoutines()?.routines;
   const [stopping, setStopping] = useState(false);
   const stopAll = async () => {
     if (!stopPort.stopAll) return;
@@ -1169,6 +1183,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
               <HeaderMenu
                 t={t}
                 onStopAll={stopPort.stopAll ? () => setConfirmStopAll(true) : null}
+                onResumeAll={!paused && restingByStopAll(bots).length > 0 ? () => void resumeAllBots(bots, botPort.act, t, useStore.getState()) : null}
                 onGuests={guestsPort.available ? () => setGuestsOpen(true) : null}
               />
             )}
@@ -1186,7 +1201,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
           {confirmStopAll && (
             <div className="px-4 pb-3">
               <InlineConfirm
-                text={t('botsPage.stop.allConfirm')}
+                text={paused ? t('botsPage.stop.allConfirm') : restConfirmText(null, bots.filter((r) => r.bot.enabled).map((r) => r.bot.id), routines, t)}
                 confirmLabel={t('botsPage.stop.allAction')}
                 cancelLabel={t('room.hq.cancel')}
                 busy={stopping}
