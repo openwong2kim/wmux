@@ -13,8 +13,11 @@ import { botActionsFor } from '../Room/BotChips';
 import { formatNoticeTime } from '../Room/roomFormat';
 import { botBudgetView, type BotBlocker, type BotTodayLine } from './botBudgetView';
 import { bridgeEnginePort } from './botsEngine';
+import { canTellSignIn, resumeOnceSignedIn, signedInSince } from './botSignInResume';
 import { bridgeHermesPort, hermesReadinessView } from './botsHermes';
 import { showWorkspaces } from '../../utils/showWorkspaces';
+import type { BotStatus } from '../../../shared/bot';
+import { stoppedByError } from './botsModel';
 import { CLAUDE_CODE_INSTALL_URL } from '../../../shared/factoryEngine';
 import { openFactorySettings } from './botsAddBot';
 
@@ -97,6 +100,87 @@ function openClaudeInstallPage(): void {
   void window.electronAPI?.shell?.openExternal?.(CLAUDE_CODE_INSTALL_URL)?.catch?.(() => undefined);
 }
 
+type EngineError = NonNullable<BotStatus['lastError']>;
+
+/** An engine error in one line. */
+function engineErrorText(code: EngineErrorCode, account: string | undefined, t: T): string {
+  return code === 'not_logged_in' && account ? t('botsPage.engineError.notLoggedInAccount', { account }) : t(ENGINE_ERROR_KEYS[code]);
+}
+
+/** The engine error that stopped the bot, when its cause is known. */
+function engineErrorOf(row: FactoryBotRow): (EngineError & { code: EngineErrorCode }) | null {
+  const err = row.status?.lastError;
+  return err?.code && botBudgetView(row.bot, row.status).blocker?.kind === 'errors' ? { ...err, code: err.code } : null;
+}
+
+/** What fixes an engine error, for the settings page's card and the chat's
+ *  line: its button's label, whether there is one, and what it does
+ *  (`run` answers true when it only opened something: the bot stays parked
+ *  until it is resumed). */
+function useEngineFix({ botId, code, canResume, onResume, t }: { botId: string; code: EngineErrorCode; canResume: boolean; onResume: () => void; t: T }): { label: string; show: boolean; busy: boolean; run: () => Promise<boolean> } {
+  const [fixBusy, setFixBusy] = useState(false);
+  const engine = bridgeEnginePort();
+
+  const fix = async (): Promise<boolean> => {
+    setFixBusy(true);
+    try {
+      if (code === 'not_installed') {
+        openClaudeInstallPage();
+        return true;
+      }
+      if (code === 'not_logged_in' && engine.login) {
+        // The sign-in of the account this bot runs on, in a terminal tab the
+        // page steps aside to (as the first screen's Log in does).
+        await engine.login(botId);
+        const st = useStore.getState();
+        st.pushToast({ message: t('botsPage.onboarding.loginOpened'), level: 'info' });
+        showWorkspaces(st);
+        return true;
+      }
+      // Bots' Claude sign-in is chosen in Settings › Bots.
+      if (code === 'api_key_missing' || code === 'subscription_refused') {
+        openFactorySettings();
+        return true;
+      }
+      // Hermes not ready: ask again first, and resume only once it is (else
+      // say what still stands in the way).
+      const ask = bridgeHermesPort().readiness;
+      if ((code === 'hermes_not_ready' || code === 'hermes_mcp_missing') && ask) {
+        const r = await ask({ fresh: true });
+        if (!r.ready) {
+          const view = hermesReadinessView(r);
+          useStore.getState().pushToast({ message: t(view.key, view.vars), level: 'warn' });
+          return false;
+        }
+      }
+      // mcp_missing / unusable / other / acp / hermes_tools_changed: resume
+      // after the owner fixed it, or just open details — Resume is the
+      // recovery once the cause is gone.
+      if (canResume) onResume();
+      return false;
+    } catch (err) {
+      useStore.getState().pushToast({
+        message: err instanceof Error ? err.message : String(err),
+        level: 'error',
+      });
+      return false;
+    } finally {
+      setFixBusy(false);
+    }
+  };
+
+  const fixLabel =
+    code === 'not_installed' ? t('botsPage.onboarding.install')
+      : code === 'not_logged_in' ? t('botsPage.onboarding.login')
+        : code === 'api_key_missing' || code === 'subscription_refused' ? t('botsPage.openSettings')
+          : t('botsPage.engineError.fix');
+
+  // My Hermes does not run in this version: the fix is another engine in the
+  // profile, so there is nothing to retry here.
+  const showFix = code !== 'my_hermes_unavailable' && (code === 'not_installed' || (code === 'not_logged_in' && !!engine.login) || code === 'api_key_missing' || code === 'subscription_refused' || canResume);
+  return { label: fixLabel, show: showFix, busy: fixBusy, run: fix };
+}
+
 /** Localized engine-error card with Fix + details. Pure over the row's lastError. */
 function EngineErrorCard({
   botId,
@@ -122,64 +206,7 @@ function EngineErrorCard({
   resumeButton: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [fixBusy, setFixBusy] = useState(false);
-  const engine = bridgeEnginePort();
-
-  const fix = async () => {
-    setFixBusy(true);
-    try {
-      if (code === 'not_installed') {
-        openClaudeInstallPage();
-        return;
-      }
-      if (code === 'not_logged_in' && engine.login) {
-        // The sign-in of the account this bot runs on, in a terminal tab the
-        // page steps aside to (as the first screen's Log in does).
-        await engine.login(botId);
-        const st = useStore.getState();
-        st.pushToast({ message: t('botsPage.onboarding.loginOpened'), level: 'info' });
-        showWorkspaces(st);
-        return;
-      }
-      // Bots' Claude sign-in is chosen in Settings › Bots.
-      if (code === 'api_key_missing' || code === 'subscription_refused') {
-        openFactorySettings();
-        return;
-      }
-      // Hermes not ready: ask again first, and resume only once it is (else
-      // say what still stands in the way).
-      const ask = bridgeHermesPort().readiness;
-      if ((code === 'hermes_not_ready' || code === 'hermes_mcp_missing') && ask) {
-        const r = await ask({ fresh: true });
-        if (!r.ready) {
-          const view = hermesReadinessView(r);
-          useStore.getState().pushToast({ message: t(view.key, view.vars), level: 'warn' });
-          return;
-        }
-      }
-      // mcp_missing / unusable / other / acp / hermes_tools_changed: resume
-      // after the owner fixed it, or just open details — Resume is the
-      // recovery once the cause is gone.
-      if (canResume) onResume();
-    } catch (err) {
-      useStore.getState().pushToast({
-        message: err instanceof Error ? err.message : String(err),
-        level: 'error',
-      });
-    } finally {
-      setFixBusy(false);
-    }
-  };
-
-  const fixLabel =
-    code === 'not_installed' ? t('botsPage.onboarding.install')
-      : code === 'not_logged_in' ? t('botsPage.onboarding.login')
-        : code === 'api_key_missing' || code === 'subscription_refused' ? t('botsPage.openSettings')
-          : t('botsPage.engineError.fix');
-
-  // My Hermes does not run in this version: the fix is another engine in the
-  // profile, so there is nothing to retry here.
-  const showFix = code !== 'my_hermes_unavailable' && (code === 'not_installed' || (code === 'not_logged_in' && !!engine.login) || code === 'api_key_missing' || code === 'subscription_refused' || canResume);
+  const fix = useEngineFix({ botId, code, canResume, onResume, t });
 
   return (
     <div className="flex flex-col gap-1 pb-1" data-bots-engine-error={code} role="status">
@@ -187,11 +214,11 @@ function EngineErrorCard({
           popover): the text keeps a readable width, never squeezed to 0. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-bots-engine-error-row>
         <span className="min-w-[10rem] flex-1 text-[var(--text-sub)]">
-          {code === 'not_logged_in' && account ? t('botsPage.engineError.notLoggedInAccount', { account }) : t(ENGINE_ERROR_KEYS[code])}
+          {engineErrorText(code, account, t)}
         </span>
-        {showFix && (
-          <Button size="sm" variant="primary" data-bots-engine-error-fix disabled={fixBusy || busy} onClick={() => void fix()}>
-            {fixLabel}
+        {fix.show && (
+          <Button size="sm" variant="primary" data-bots-engine-error-fix disabled={fix.busy || busy} onClick={() => void fix.run()}>
+            {fix.label}
           </Button>
         )}
         {canResume && resumeButton && (
@@ -216,18 +243,9 @@ function EngineErrorCard({
   );
 }
 
-/** `liveWorkers`: the bot's workers live now (the profile's "Workers now"),
- *  to name the slots held by tasks in review. `underStrip`: shown under the
- *  settings page's status strip, which names the blocker and holds the one
- *  Resume, so it shows neither (an engine error's Fix still resumes once its
- *  cause is gone). `workerLines` false: no worker time or slots (a bot that
- *  starts no wmux workers). */
-export function BotToday({ row, act, liveWorkers, t, underStrip = false, workerLines = true }: { row: FactoryBotRow; act?: FactoryBotPort['act']; liveWorkers?: number; t: T; underStrip?: boolean; workerLines?: boolean }) {
+/** The owner's Resume of a parked bot. */
+function useResume(row: FactoryBotRow, act: FactoryBotPort['act'] | undefined, t: T): { canResume: boolean; busy: boolean; resume: () => Promise<void> } {
   const [busy, setBusy] = useState(false);
-  const view = botBudgetView(row.bot, row.status);
-  if (!view.blocker && view.lines.length === 0) return null;
-  const canResume = !!act && botActionsFor(row).resume;
-  const inReviewTasks = (row.tasks ?? []).filter((task) => task.stage === 'coded').length;
   const resume = async () => {
     if (!act) return;
     setBusy(true);
@@ -240,17 +258,92 @@ export function BotToday({ row, act, liveWorkers, t, underStrip = false, workerL
       setBusy(false);
     }
   };
-  const err = row.status?.lastError;
-  const engineCode = view.blocker?.kind === 'errors' && err?.code ? err.code : null;
+  return { canResume: !!act && botActionsFor(row).resume, busy, resume };
+}
+
+/** Why a parked bot takes no turn, in one line: the engine error when its
+ *  cause is known, else its park. The one source for the chat's line, the
+ *  Needs you home and the settings page's strip. Null: not parked, or off. */
+export function parkedText(row: FactoryBotRow, t: T): string | null {
+  if (!row.bot.enabled || !row.bot.parked) return null;
+  const err = engineErrorOf(row);
+  if (err) return engineErrorText(err.code, err.account, t);
+  const blocker = botBudgetView(row.bot, row.status).blocker;
+  return blocker && blockerText(blocker, row.bot.name, t);
+}
+
+/** Per bot, the park (its time) whose fix was opened from the line (a
+ *  sign-in, an install page, a setting): the bot stays parked after it, so
+ *  the line's one button then resumes it. A sign-in wmux can see land
+ *  resumes it by itself (botSignInResume.ts). */
+const openedFix = new Map<string, number>();
+
+/** A parked bot's one line above its chat's composer and in the Needs you
+ *  home: why it is not working and the one button that helps. An error it
+ *  cannot leave by itself has the danger dot and its fix; a bot resting by
+ *  the owner or until a time is muted, with Resume. */
+export function BotParkedLine({ row, act, t, className }: { row: FactoryBotRow; act?: FactoryBotPort['act']; t: T; className: string }): React.ReactElement | null {
+  const { canResume, busy, resume } = useResume(row, act, t);
+  const err = engineErrorOf(row);
+  const code = err?.code ?? 'other';
+  const fix = useEngineFix({ botId: row.bot.id, code, canResume, onResume: () => void resume(), t });
+  const [running, setRunning] = useState(false);
+  const text = parkedText(row, t);
+  if (text === null || !row.bot.parked) return null;
+  const at = row.bot.parked.at;
+  const stopped = stoppedByError(row.bot);
+  // An engine this build cannot run is switched in the bot's settings.
+  const switchEngine = code === 'my_hermes_unavailable' || code === 'acp_test_only';
+  const fixing = stopped && !!err && openedFix.get(row.bot.id) !== at && !signedInSince(row) && (switchEngine || fix.show);
+  const run = async () => {
+    if (!fixing) return resume();
+    setRunning(true);
+    try {
+      const canTell = await canTellSignIn(row);
+      if (switchEngine) useStore.getState().openBotSettings(row.bot.id);
+      else if (!(await fix.run())) return;
+      if (canTell) resumeOnceSignedIn(row.bot.id, at);
+      openedFix.set(row.bot.id, at);
+    } finally {
+      setRunning(false);
+    }
+  };
+  return (
+    <div className={className} data-bots-parked-line={row.bot.parked.reason} role="status">
+      {stopped && <span aria-hidden="true" className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--accent-red)]" />}
+      <span className={`min-w-0 flex-1 text-[12px] ${stopped ? 'text-[var(--text-sub)]' : 'text-[var(--text-muted)]'}`}>
+        {row.bot.parked.reason === 'human' ? t('botsPage.pausedHint', { name: row.bot.name }) : text}
+      </span>
+      {(fixing || canResume) && (
+        <Button size="sm" variant={stopped ? 'primary' : 'secondary'} className="shrink-0" data-testid={fixing ? 'bots-parked-fix' : 'bots-parked-resume'} disabled={busy || running} onClick={() => void run()}>
+          {!fixing ? t('room.bot.resume') : switchEngine ? t('botsPage.openSettings') : fix.label}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** `liveWorkers`: the bot's workers live now (the profile's "Workers now"),
+ *  to name the slots held by tasks in review. `underStrip`: shown under the
+ *  settings page's status strip, which names the blocker and holds the one
+ *  Resume, so it shows neither (an engine error's Fix still resumes once its
+ *  cause is gone). `workerLines` false: no worker time or slots (a bot that
+ *  starts no wmux workers). */
+export function BotToday({ row, act, liveWorkers, t, underStrip = false, workerLines = true }: { row: FactoryBotRow; act?: FactoryBotPort['act']; liveWorkers?: number; t: T; underStrip?: boolean; workerLines?: boolean }) {
+  const { canResume, busy, resume } = useResume(row, act, t);
+  const view = botBudgetView(row.bot, row.status);
+  if (!view.blocker && view.lines.length === 0) return null;
+  const inReviewTasks = (row.tasks ?? []).filter((task) => task.stage === 'coded').length;
+  const err = engineErrorOf(row);
 
   return (
     <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-today>
       <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('botsPage.profile.today')}</span>
       <div className="min-w-0 flex-1">
-        {view.blocker && engineCode && err && (
+        {err && (
           <EngineErrorCard
             botId={row.bot.id}
-            code={engineCode}
+            code={err.code}
             {...(err.account ? { account: err.account } : {})}
             message={err.message}
             t={t}
@@ -260,7 +353,7 @@ export function BotToday({ row, act, liveWorkers, t, underStrip = false, workerL
             resumeButton={!underStrip}
           />
         )}
-        {view.blocker && !engineCode && !underStrip && (
+        {view.blocker && !err && !underStrip && (
           <div
             className="flex items-center gap-3 pb-1"
             data-bots-profile-blocker={view.blocker.kind}

@@ -1420,14 +1420,16 @@ describe('Bots page', () => {
     seedRooms();
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    const status = q('[data-testid="bots-composer-status"]')!;
-    expect(status.textContent).toBe('Paused. Lead reads this when you resume it.');
-    expect(status.className).toContain('text-[var(--text-muted)]');
+    const status = q('[data-bots-parked-line="human"]')!;
+    expect(status.textContent).toBe('Paused. Lead reads this when you resume it.Resume');
+    expect(status.querySelector('span')!.className).toContain('text-[var(--text-muted)]');
     expect(status.getAttribute('role')).toBe('status');
+    // Said once: not by the composer too.
+    expect(q('[data-testid="bots-composer-status"]')).toBeNull();
     expect(q<HTMLTextAreaElement>('[data-bots-composer] textarea, textarea')!.disabled).toBe(false);
     // Another bot's 1:1, not paused, has no line.
     act(() => q(`[data-bots-row="bot:${VERIFIER}"]`)!.click());
-    expect(q('[data-testid="bots-composer-status"]')).toBeNull();
+    expect(q('[data-bots-parked-line]')).toBeNull();
   });
 
   it('a group with no bot on takes no message, and says why', async () => {

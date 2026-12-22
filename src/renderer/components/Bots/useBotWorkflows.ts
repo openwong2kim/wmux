@@ -16,7 +16,8 @@ export interface WorkflowOwner { botId: string; workspaceId: string }
 
 const EMPTY: WorkflowView[] = [];
 
-export function useBotWorkflows(owners: readonly WorkflowOwner[], port?: FactoryBotPort): {
+/** `waiting`: only those waiting on the owner. */
+export function useBotWorkflows(owners: readonly WorkflowOwner[], port?: FactoryBotPort, waiting = false): {
   workflows: WorkflowView[];
   cancel?: (workflow: WorkflowView) => Promise<OwnerWorkflowCancelResult>;
 } {
@@ -38,7 +39,7 @@ export function useBotWorkflows(owners: readonly WorkflowOwner[], port?: Factory
     let seq = 0;
     const load = () => {
       const mine = ++seq;
-      void Promise.all(list.map((o) => read(o).catch(() => null))).then((results) => {
+      void Promise.all(list.map((o) => read(waiting ? { ...o, waiting: true } : o).catch(() => null))).then((results) => {
         if (!live || mine !== seq) return;
         setWorkflows((prev) => list.flatMap((o, i) => {
           const r = results[i];
@@ -60,7 +61,7 @@ export function useBotWorkflows(owners: readonly WorkflowOwner[], port?: Factory
       reload.current = () => undefined;
       off();
     };
-  }, [p, key]);
+  }, [p, key, waiting]);
   // Only the current bots' workflows, while a read for new ones is out.
   const shown = useMemo(() => {
     const current = new Set(key.split('\u0001'));

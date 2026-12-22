@@ -735,7 +735,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   row: its open questions, its open plan (its newest; an older plan left
   open is superseded) and open proposals, plus its workers waiting on the
   owner — a waiting worker its bot's open question already asks about (the
-  question's task) counts once. What a bot asks in a group counts on that
+  question's task) counts once. Two more count (owner-approved plan
+  2026-12-23): the bot itself while an error keeps it stopped until the
+  owner brings it back, and each of its blocked workflows the owner has not
+  cancelled and no newer one in the same thread supersedes. Not counted: a
+  bot the owner paused (its blocked workflows neither), one that comes back
+  by itself (the usage limit until a time, out of turns), and one turned
+  off. What a bot asks in a group counts on that
   bot's row too, and while nothing it waits on is in its 1:1 the row leads
   to it: a click opens that group with the newest waiting card's thread
   beside the chat. Group rows carry none (every question has a bot that asked it), and the
@@ -756,7 +762,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   newest first drawn exactly as in its chat and answered right there, each
   with its files (a file opens in the side panel beside the home) and
   one 11px muted "Asked in <conversation> · <clock>" under it that opens
-  that conversation (the card's thread beside it), then its workers
+  that conversation (the card's thread beside it), its blocked workflows as
+  their own cards with Cancel, and, first of all, the bot itself when an
+  error stopped it: the chat's stopped line (Stopped line, below) in one
+  needs-you-hairline row, with its button; then its workers
   waiting on it, one needs-you-hairline row each (the needs-you dot, the
   title, what it waits for in the needs-you text, **Open**; one stopped
   with an error has the danger dot and "Stopped with an error" in red). A
@@ -1138,6 +1147,19 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   resumable with their pane cleared — one 28px row each with Resume; three
   rows, then "+N more". No spinner or shimmer. With nothing working it is
   not drawn.
+- **Stopped line (owner-approved plan 2026-12-23):** while a bot is parked,
+  its 1:1 says why in one 12px line right above the composer, under the
+  working rail, with one button. Stopped by an error it does not leave by
+  itself: a steady 6px danger dot, the reason in `--text-sub` and the fix as
+  the primary — the engine error's own (Log in to Claude, Install Claude
+  Code, Open settings, Fix), else Resume. A fix that only opens something
+  gives way to Resume once opened, until the bot stops again; after a Log in
+  opened here, wmux resumes the bot by itself once it sees the sign-in land
+  (the default Claude sign-in only). Resting (paused
+  by the owner, at the usage limit until a time, out of turns): muted, no
+  dot, Resume as a neutral secondary. The words are one source with the
+  Needs you home and the settings page's strip. Not drawn while the bots, or
+  this bot, are off.
 - **Max calls per task (2026-12-11):** in the connection dialog, a remote
   HTTP connection that sends no key (no key, no Authorization or Cookie header: one
   that runs on a sign-in, whose calls go through wmux) has one stacked field
@@ -3214,6 +3236,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-21 | Orchestrator decision (roadmap #1904, "the attention inbox as the first screen"): Settings › Notifications gains "Open the Inbox on launch", off by default. When on, the main window opens the Inbox once at launch, on Catch up when there are new turns, else on the Inbox list; the check does not move the seen marker, and it never reopens on its own. Catch up's Show all label now starts on the words' left edge. Amends Components › Inbox | A person who wants the Inbox as the first screen had to press Ctrl+I every launch. Opt-in keeps the default launch unchanged; opening once and never again respects a closed panel |
 | 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines at most with Show more, when that hides more than a line. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
 | 2026-12-23 | Owner-approved plan: the Bots first run follows how bots sign in. With Bots set to a Claude API key, a usable saved key is enough and no Claude sign-in is asked for; with no usable key the panel says so in one line and offers Open settings (Settings › Bots), and Start waits. Subscription mode is unchanged. Amends Bots › First run | A person who had saved an API key was still told to log in to Claude and could not start a bot that would have run |
+| 2026-12-23 | Owner-approved plan (Bots, a stopped bot recovers from its chat): a bot an error stopped until the owner brings it back, and a blocked workflow waiting on the owner, count as things waiting (the bot's row, its folder, the rail badge and the Needs you home). A parked bot's 1:1 says why above the composer with one button (its fix, else Resume); resting by the owner or until a time it says so muted. |
 
 ### Desktop conversation view
 

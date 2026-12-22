@@ -706,6 +706,15 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   min-height: 28px;
 }
 
+/* Why a parked bot is not working, above its 1:1's composer. */
+.wmux-bots-parked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 6px 28px 0;
+}
+
 /* An empty 1:1's start. */
 .wmux-bots-intro { padding: 24px 8px 8px; }
 .wmux-bots-suggestion {
@@ -890,7 +899,8 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   .wmux-bots-head-workers { display: inline-flex; }
   .wmux-bots-messages { padding-left: 12px; padding-right: 12px; }
   .wmux-bots-composer { padding-left: 12px; padding-right: 12px; }
-  .wmux-bots-rail { padding-left: 20px; padding-right: 20px; }
+  .wmux-bots-rail,
+  .wmux-bots-parked { padding-left: 20px; padding-right: 20px; }
   .wmux-bots-suggestions { padding-left: 20px; padding-right: 20px; }
 }
 
@@ -1044,6 +1054,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   color: var(--text-muted);
 }
 .wmux-bots-needs-where:hover { color: var(--text-main); text-decoration: underline; }
+.wmux-bots-needs-workflow { margin: 4px 0 4px 38px; }
 .wmux-bots-needs-worker {
   display: flex;
   align-items: center;
