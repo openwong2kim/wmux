@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { authConfigEnvKey, type AuthLostEntry } from '../../shared/agentAuthLost';
 import { parseWslAuthRef } from '../../shared/wslAccountMark';
 import { loginInitialCommand, openTerminalTab } from '../utils/accountLogin';
+import { getWorkspaceLeafPanes, type WorkspacePaneOwner } from '../../shared/paneUtils';
 import { paneWslSession } from '../terminal/paneForegroundProbe';
 
 // ─── Lost sign-in bridge (N4) ────────────────────────────────────────────────
@@ -12,16 +13,47 @@ import { paneWslSession } from '../terminal/paneForegroundProbe';
 // AppLayout. Mirrors main's entries into the store, keeps one toast with
 // [Sign in again] per entry, and after a click waits for the agent's own
 // status to say signed in. main drops the entry then, and the toast and the
-// sidebar's "Signed out" go with it.
+// sidebar's "Signed out" go with it, and tells the daemon, which continues the
+// panes that stopped (daemon/authResume). It also keeps that setting in step.
 
 const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex' } as const;
 export const SIGN_IN_POLL_MS = 3_000;
 export const SIGN_IN_WAIT_MS = 10 * 60_000;
+/** A continue setting the daemon did not take is sent again after this, this many times. */
+export const CONTINUE_SETTING_RETRY_MS = 5_000;
+export const CONTINUE_SETTING_RETRIES = 5;
 
 /** key → the toast offering [Sign in again] for it. */
 const toasts = new Map<string, string>();
-/** Keys whose sign-in tab is open and being waited on (no toast meanwhile), with that wait's token. */
-const waiting = new Map<string, symbol>();
+/** Keys whose sign-in tab is open and being waited on (no toast meanwhile), with that wait's token.
+ *  `untilEntryGoes`: nothing is polled (a WSL home), so the wait ends with the entry. */
+const waiting = new Map<string, { token: symbol; untilEntryGoes?: true }>();
+/** A sign-in tab whose shell never said the command started is taken as done after this. */
+export const SIGN_IN_COMMAND_GRACE_MS = 30_000;
+
+/** Panes whose work went on in another tab (pane → that tab), stashed panes too. */
+export function handedOnPanes(workspaces: readonly WorkspacePaneOwner[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const ws of workspaces) {
+    for (const pane of getWorkspaceLeafPanes(ws)) {
+      for (const s of pane.surfaces) if (s.ptyId && (s.continuedIn || s.handoff)) out[s.ptyId] = s.continuedIn ?? 'handoff';
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether the sign-in command in its tab has ended, as far as the shell says.
+ * A status asked before that may still speak of the old sign-in: whether it
+ * reports an expired one as signed out is not documented. A closed tab has ended.
+ */
+function signInCommandEnded(ptyId: string, seen: { running: boolean }, elapsedMs: number): boolean {
+  const state = useStore.getState();
+  if (!state.workspaces.some((ws) => getWorkspaceLeafPanes(ws).some((p) => p.surfaces.some((s) => s.ptyId === ptyId)))) return true;
+  const running = state.commandRunningByPtyId[ptyId];
+  if (running) seen.running = true;
+  return running !== true && (seen.running || elapsedMs >= SIGN_IN_COMMAND_GRACE_MS);
+}
 
 /** Mirror main's entries: store, then one toast per entry nobody is signing in to yet. */
 export function applyAuthLostEntries(entries: readonly AuthLostEntry[]): void {
@@ -33,7 +65,9 @@ export function applyAuthLostEntries(entries: readonly AuthLostEntry[]): void {
     store.dismissToast(toastId);
     toasts.delete(key);
   }
-  for (const key of [...waiting.keys()]) if (!live.has(key)) waiting.delete(key);
+  // A wait that polls goes on: a healthy pane's turn end can take the entry
+  // away before the sign-in is done, and the daemon still has to hear of it.
+  for (const [key, wait] of waiting) if (wait.untilEntryGoes && !live.has(key)) waiting.delete(key);
   for (const entry of entries) if (!toasts.has(entry.key) && !waiting.has(entry.key)) offerSignIn(entry);
 }
 
@@ -68,8 +102,8 @@ export async function signInAgain(
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
   const token = Symbol(entry.key);
-  waiting.set(entry.key, token);
-  const mine = () => waiting.get(entry.key) === token;
+  waiting.set(entry.key, { token });
+  const mine = () => waiting.get(entry.key)?.token === token;
   let settled = false;
   let keepWaiting = false;
   try {
@@ -100,12 +134,17 @@ export async function signInAgain(
     if (wsl) {
       settled = true;
       keepWaiting = true;
+      if (mine() && stillLost(entry.key)) waiting.set(entry.key, { token, untilEntryGoes: true });
+      else keepWaiting = false;
       return;
     }
-    const until = now() + SIGN_IN_WAIT_MS;
+    const started = now();
+    const until = started + SIGN_IN_WAIT_MS;
+    const seen = { running: false };
     while (mine() && now() < until) {
       await sleep(SIGN_IN_POLL_MS);
       if (!mine()) return;
+      if (!signInCommandEnded(tab.ptyId, seen, now() - started)) continue;
       const state = await window.electronAPI.agentAuth.loginState(entry.key).catch(() => null);
       if (state && (!state.known || state.signedIn === true)) {
         settled = true;
@@ -160,9 +199,61 @@ export function useAgentAuthBridge(): void {
       changed = true;
       applyAuthLostEntries(entries);
     });
+    // "Continue after ... you sign in again": one switch in the daemon, and the
+    // panes it must leave alone. Sent whole on connect and at every change. Never
+    // a pane's usage-limit hold: that keeps the choice made for it.
+    // One call at a time, always with the latest state. One the daemon did not
+    // take (refused, not connected) is sent again a few times; the next change
+    // or connect starts over.
+    let taken = '';
+    let tried = '';
+    let tries = 0;
+    let sending = false;
+    let connection = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const send = async (): Promise<void> => {
+      const state = useStore.getState();
+      if (!alive || sending || !state.sessionSettingsLoaded) return;
+      const setting = { on: state.usageLimitAutoResume, handedOn: handedOnPanes(state.workspaces) };
+      const json = JSON.stringify(setting);
+      if (json === taken) return;
+      if (json !== tried) tries = 0;
+      else if (retry !== undefined || tries > CONTINUE_SETTING_RETRIES) return;
+      clearTimeout(retry);
+      retry = undefined;
+      tried = json;
+      tries += 1;
+      sending = true;
+      const to = connection;
+      const ok = await api.setContinue(setting).then((r) => r.ok, () => false);
+      sending = false;
+      if (to !== connection) return send(); // answered by a daemon that is gone
+      if (ok) {
+        taken = json;
+        return send(); // what changed meanwhile
+      }
+      taken = ''; // it may have been applied all the same
+      if (!alive || tries > CONTINUE_SETTING_RETRIES) return send();
+      retry = setTimeout(() => { retry = undefined; void send(); }, CONTINUE_SETTING_RETRY_MS);
+      return send();
+    };
+    void send();
+    const offConnected = window.electronAPI.daemon?.onConnected?.(() => {
+      connection += 1;
+      taken = '';
+      tried = '';
+      void send();
+    });
+    const offStore = useStore.subscribe((state, prev) => {
+      if (state.workspaces !== prev.workspaces || state.usageLimitAutoResume !== prev.usageLimitAutoResume
+        || state.sessionSettingsLoaded !== prev.sessionSettingsLoaded) void send();
+    });
     return () => {
       alive = false;
+      clearTimeout(retry);
       off();
+      offConnected?.();
+      offStore();
     };
   }, []);
 }

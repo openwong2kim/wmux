@@ -102,7 +102,7 @@ import type { ResumeBinding } from '../shared/agentResume';
 import type { PaneUsageLimit, PaneUsageLimitPatch, PaneUsageWindow } from '../shared/usageLimit';
 import type { PaneProviderWait } from '../shared/providerWait';
 import type { LeaseRow } from '../shared/leases';
-import type { AuthLostEntry } from '../shared/agentAuthLost';
+import type { AuthLostEntry, ContinueAfterSignIn } from '../shared/agentAuthLost';
 import type { DictationAssetsResult, DictationMicAccess, DictationModelState } from '../shared/dictation';
 import type { PreviewChangedEvent, PreviewLinkEvent, PreviewOpenResult } from '../shared/filePreview';
 import type {
@@ -2552,6 +2552,9 @@ const electronAPI = {
       ipcRenderer.on(IPC.AGENT_AUTH_LOST_CHANGED, listener);
       return () => { ipcRenderer.removeListener(IPC.AGENT_AUTH_LOST_CHANGED, listener); };
     },
+    // Whether panes stopped by an expired sign-in are continued once the account works, and which never are.
+    setContinue: (state: ContinueAfterSignIn) =>
+      ipcRenderer.invoke(IPC.AGENT_AUTH_SET_CONTINUE, state) as Promise<{ ok: boolean }>,
     loginState: (key: string) =>
       ipcRenderer.invoke(IPC.AGENT_AUTH_LOGIN_STATE, key) as Promise<{ known: false } | { known: true; signedIn: boolean | null }>,
   },

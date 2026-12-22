@@ -14,6 +14,7 @@ import {
   isWindowsReadableAccount,
   parseAgentAuthLost,
   parseAuthAccount,
+  parseContinueAfterSignIn,
   type AgentAuthLost,
   type AuthLostEntry,
 } from '../../shared/agentAuthLost';
@@ -29,16 +30,22 @@ import { validWslTarget } from '../../shared/wslTarget';
 
 const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex' } as const;
 
+/** An account the daemon reported: what a status check needs. */
+export type KnownAccount = Pick<AuthLostEntry, 'key' | 'agent' | 'configDir'>;
+
 /** The entries, keyed by agent and account. Pure, so the rules are testable without Electron. */
 export class AuthLostBoard {
   private readonly entries = new Map<string, AuthLostEntry>();
   /** Bumped on every report, so a status check that started before one cannot clear it. */
   private readonly generations = new Map<string, number>();
+  /** Every account ever reported: a sign-in someone waits on is still asked about after its entry went. */
+  private readonly known = new Map<string, KnownAccount>();
 
   /** Record a report; true when it opened a new entry (the one that gets a notification). */
   report(ptyId: string, lost: AgentAuthLost): boolean {
     const key = authLostKey(lost.agent, lost.configDir);
     this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
+    this.known.set(key, { key, agent: lost.agent, configDir: lost.configDir });
     const entry = this.entries.get(key);
     if (entry) {
       if (ptyId && !entry.ptyIds.includes(ptyId)) entry.ptyIds.push(ptyId);
@@ -76,6 +83,10 @@ export class AuthLostBoard {
 
   get(key: string): AuthLostEntry | undefined {
     return this.entries.get(key);
+  }
+
+  account(key: string): KnownAccount | undefined {
+    return this.known.get(key);
   }
 
   list(): AuthLostEntry[] {
@@ -120,9 +131,12 @@ export function loginProbeEnv(entry: Pick<AuthLostEntry, 'agent' | 'configDir'>,
 }
 
 /**
- * [Sign in again]'s check: the agent's own status for an entry the board holds.
- * Signed in drops the entry (returned as `cleared`). An unknown key is not
- * probed, so the renderer can only ask about accounts the daemon reported. A
+ * [Sign in again]'s check: the agent's own status for an account the board was
+ * told of. Signed in drops its entry (`cleared`). A healthy pane's turn end can
+ * have dropped it first, and the sign-in being waited on must still be seen. A
+ * key never reported is not probed, so the renderer can only ask about accounts
+ * the daemon named. A loss reported while the status ran makes a yes worthless:
+ * `signedIn` is null then. A
  * WSL account home is not probed either: the Windows status command would read
  * the Windows folder, another sign-in. Its entry goes when that pane's agent is
  * seen to work (the daemon's report), and the wait ends then or times out.
@@ -130,16 +144,16 @@ export function loginProbeEnv(entry: Pick<AuthLostEntry, 'agent' | 'configDir'>,
 export async function answerLoginState(
   board: AuthLostBoard,
   key: unknown,
-  loginState: (entry: AuthLostEntry) => Promise<boolean | null>,
+  loginState: (entry: KnownAccount) => Promise<boolean | null>,
 ): Promise<{ known: false } | { known: true; signedIn: boolean | null; cleared: boolean }> {
-  const entry = typeof key === 'string' ? board.get(key) : undefined;
+  const entry = typeof key === 'string' ? board.account(key) : undefined;
   if (!entry) return { known: false };
   if (!isWindowsReadableAccount(entry.configDir)) return { known: true, signedIn: null, cleared: false };
   const started = board.generation(entry.key);
   const signedIn = await loginState(entry).catch(() => null);
   // A newer report arrived while the status ran: that loss stands.
-  const cleared = signedIn === true && board.generation(entry.key) === started && board.clear(entry.key);
-  return { known: true, signedIn, cleared };
+  if (signedIn === true && board.generation(entry.key) !== started) return { known: true, signedIn: null, cleared: false };
+  return { known: true, signedIn, cleared: signedIn === true && board.clear(entry.key) };
 }
 
 /**
@@ -152,11 +166,11 @@ const appBoard = new AuthLostBoard();
 export function registerAgentAuthHandlers(
   daemonClient: DaemonClient | undefined,
   getWindow: () => BrowserWindow | null,
-  deps: { loginState?: (entry: AuthLostEntry) => Promise<boolean | null>; board?: AuthLostBoard } = {},
+  deps: { loginState?: (entry: KnownAccount) => Promise<boolean | null>; board?: AuthLostBoard } = {},
 ): () => void {
   const board = deps.board ?? appBoard;
   const loginState = deps.loginState
-    ?? ((entry: AuthLostEntry) => new AgentSetupDetector().loginState(entry.agent, loginProbeEnv(entry, withFreshWindowsPath(process.env))));
+    ?? ((entry: KnownAccount) => new AgentSetupDetector().loginState(entry.agent, loginProbeEnv(entry, withFreshWindowsPath(process.env))));
   const publish = (): void => {
     const win = getWindow();
     if (win && !win.isDestroyed()) win.webContents.send(IPC.AGENT_AUTH_LOST_CHANGED, board.list());
@@ -194,14 +208,24 @@ export function registerAgentAuthHandlers(
   // renderer names a key, never a folder, so it cannot point a probe anywhere.
   ipcMain.removeHandler(IPC.AGENT_AUTH_LOGIN_STATE);
   ipcMain.handle(IPC.AGENT_AUTH_LOGIN_STATE, async (_event, key: unknown) => {
-    const entry = typeof key === 'string' ? board.get(key) : undefined;
+    const account = typeof key === 'string' ? board.account(key) : undefined;
     const answer = await answerLoginState(board, key, loginState);
     if (!answer.known) return answer;
-    if (answer.cleared) {
-      publish();
-      if (entry) void daemonClient?.noteAgentSignedIn({ agent: entry.agent, configDir: entry.configDir });
+    if (answer.cleared) publish();
+    // Whatever became of the entry: the daemon waits for this sign-in. Not
+    // taken (no connection, a refusal): no yes yet, so the wait asks again.
+    if (account && answer.signedIn === true
+      && (await daemonClient?.noteAgentSignedIn({ agent: account.agent, configDir: account.configDir })) === false) {
+      return { known: true as const, signedIn: null };
     }
     return { known: true as const, signedIn: answer.signedIn };
+  });
+
+  // The setting. Its own call: a pane's usage-limit hold keeps the choice made for it.
+  ipcMain.removeHandler(IPC.AGENT_AUTH_SET_CONTINUE);
+  ipcMain.handle(IPC.AGENT_AUTH_SET_CONTINUE, async (_event, raw: unknown) => {
+    const state = parseContinueAfterSignIn(raw);
+    return { ok: state !== null && (await daemonClient?.setContinueAfterSignIn(state)) === true };
   });
 
   // The renderer's copy is brought back in step with the board on every registration.
@@ -215,6 +239,7 @@ export function registerAgentAuthHandlers(
   return () => {
     ipcMain.removeHandler(IPC.AGENT_AUTH_LOST_LIST);
     ipcMain.removeHandler(IPC.AGENT_AUTH_LOGIN_STATE);
+    ipcMain.removeHandler(IPC.AGENT_AUTH_SET_CONTINUE);
     if (daemonClient) {
       daemonClient.removeListener('agent:authLost', onAuthLost);
       daemonClient.removeListener('session:died', onGone);

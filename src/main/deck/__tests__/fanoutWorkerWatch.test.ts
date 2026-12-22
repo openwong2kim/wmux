@@ -6,6 +6,7 @@ import path from 'node:path';
 import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import {
   installFanoutWorkerWatch,
+  WORKER_CONTINUED_SUMMARY,
   WORKER_EXIT_SUMMARY,
   WORKER_IDLE_SUMMARY,
   WORKER_PROMPT_SUMMARY,
@@ -427,6 +428,80 @@ describe('fan-out worker watch — a stop with a known reason', () => {
     clock += IDLE_MS;
     await watch!.tick();
     expect(ledger.get('wtask-1')!.summary).toBe(WORKER_IDLE_SUMMARY);
+  });
+
+  it('goes back to working when the worker ends a turn again, and names a second loss', async () => {
+    start();
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    clock += 60_000;
+    lifecycle('agent.stop');
+    await settle();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', summary: WORKER_CONTINUED_SUMMARY, rev: 3 });
+    clock += 1_000;
+    authLost();
+    await settle();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', summary: SIGNED_OUT, rev: 4 });
+  });
+
+  it('goes back to working as the model answers, not for a prompt, a late hook, a subagent or a running status', async () => {
+    let limited = true;
+    const limit = { ptyId: 'pty-w1', provider: 'claude' as const, detectedAt: clock, source: 'hook' as const };
+    start({ usageLimit: () => (limited ? limit : undefined) });
+    lifecycle('agent.stop_failure');
+    await settle();
+    const hook = async (kind: string, ts: number, payload = {}): Promise<void> => {
+      daemon.emit('session:agent', { sessionId: 'pty-w1', event: { hookKind: kind, signal: { kind, ts, payload } } });
+      await settle();
+    };
+    running.add('pty-w1'); // someone types a draft there
+    limited = false;
+    const flaggedAt = clock;
+    clock += 60_000;
+    await watch!.tick();
+    await hook('agent.activity', flaggedAt - 1);
+    await hook('agent.activity', clock, { agent_id: 'sub-1' });
+    await hook('agent.user_prompt_submit', clock);
+    expect(ledger.get('wtask-1')).toMatchObject({ summary: workerUsageLimitSummary('claude'), rev: 2 });
+    await hook('agent.tool_started', clock);
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', summary: WORKER_CONTINUED_SUMMARY });
+  });
+
+  it('stays flagged when the pane now belongs to another workspace, or loses its sign-in again as the row is written', async () => {
+    let owner = 'ws-task1';
+    start({ resolveWorkspace: async () => owner });
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    clock += 60_000;
+    const answer = async (): Promise<void> => {
+      daemon.emit('session:agent', { sessionId: 'pty-w1', event: { signal: { kind: 'agent.activity', ts: clock, payload: {} } } });
+      await settle();
+    };
+    owner = 'ws-task2';
+    await answer();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', rev: 2 });
+    owner = 'ws-task1';
+    const update = ledger.update.bind(ledger);
+    vi.spyOn(ledger, 'update').mockImplementationOnce((input, guard) => { authLost(); return update(input, guard); });
+    await answer();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', rev: 2 });
+    await answer();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', summary: WORKER_CONTINUED_SUMMARY });
+  });
+
+  it('leaves a row someone else moved, or an idle flag, alone', async () => {
+    start();
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    await ledger.update({ id: 'wtask-1', status: 'working', actor: { kind: 'worker', workspaceId: 'ws-task1' }, expectedRev: 2 });
+    await ledger.update({ id: 'wtask-1', status: 'input_required', actor: { kind: 'worker', workspaceId: 'ws-task1' }, expectedRev: 3 });
+    clock += 60_000;
+    lifecycle('agent.stop');
+    await settle();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', rev: 4 });
   });
 
   it('names a usage limit while its hold lasts', async () => {

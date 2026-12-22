@@ -38,6 +38,9 @@ function lfSha(file: string): string {
   return createHash('sha256').update(Buffer.from(text, 'latin1')).digest('hex');
 }
 
+// Far above the 300 ms the tests allow, far below a test's own limit: a slow Windows runner waited a hang out after the kill.
+const HANG_MS = 5_000;
+
 // On Windows a stand-in binary must be a real executable: a copy of node.exe
 // with a trailer naming what it does, read by a preload this suite puts in
 // NODE_OPTIONS (a node with no trailer, the test runner's included, is left
@@ -56,7 +59,7 @@ try {
   if (at >= 0) {
     const spec = JSON.parse(text.slice(at + 10, text.indexOf('\\n', at + 1)));
     if (spec.touch) fs.writeFileSync(spec.touch, '');
-    if (spec.hangsWhile && fs.existsSync(spec.hangsWhile)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
+    if (spec.hangsWhile && fs.existsSync(spec.hangsWhile)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${HANG_MS});
     if (spec.line) fs.writeSync(1, spec.line + '\\n');
     process.exit(0);
   }
@@ -75,7 +78,7 @@ function fakeExecutable(dir: string, spec: { line?: string; touch?: string; hang
       '#!/bin/sh',
       ...(spec.owned ? ['# wmux-managed: native-hooks'] : []),
       ...(spec.touch ? [`touch "${spec.touch}"`] : []),
-      ...(spec.hangsWhile ? [`[ -e "${spec.hangsWhile}" ] && exec sleep 30`] : []),
+      ...(spec.hangsWhile ? [`[ -e "${spec.hangsWhile}" ] && exec sleep ${HANG_MS / 1000}`] : []),
       ...(spec.line ? [`echo "${spec.line}"`] : []),
     ];
     fs.writeFileSync(file, `${body.join('\n')}\n`, { mode: 0o755 });

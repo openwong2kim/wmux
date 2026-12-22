@@ -7,9 +7,12 @@ vi.mock('../../utils/accountLogin', async (importOriginal) => ({
   openTerminalTab,
 }));
 
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { useStore } from '../../stores';
+import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import { workspaceHasAuthLost } from '../../stores/slices/agentAuthSlice';
-import { applyAuthLostEntries, resetAgentAuthBridgeForTests, signInAgain } from '../useAgentAuthBridge';
+import { applyAuthLostEntries, CONTINUE_SETTING_RETRIES, resetAgentAuthBridgeForTests, signInAgain, useAgentAuthBridge } from '../useAgentAuthBridge';
 import type { AuthLostEntry } from '../../../shared/agentAuthLost';
 import type { SessionData, Workspace } from '../../../shared/types';
 
@@ -27,6 +30,100 @@ beforeEach(() => {
   vi.stubGlobal('electronAPI', { agentAuth: { loginState } });
 });
 afterEach(() => { vi.unstubAllGlobals(); loginState.mockReset(); openTerminalTab.mockClear(); });
+
+/** Let a sent setting be answered. */
+const settled = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+
+describe('the continue setting for signed-out panes', () => {
+  it('is sent whole on start, on connect, on a change and at a hand-off, and never touches a usage-limit hold', async () => {
+    const setContinue = vi.fn(async () => ({ ok: true }));
+    const update = vi.fn(async () => ({ ok: true }));
+    let connected: () => void = () => undefined;
+    vi.stubGlobal('electronAPI', {
+      agentAuth: { loginState, setContinue, list: async () => [], onChanged: () => () => undefined },
+      daemon: { onConnected: (cb: () => void) => { connected = cb; return () => undefined; } },
+      usageLimit: { update },
+    });
+    useStore.getState().setUsageLimitAutoResume(true);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const root = createRoot(document.createElement('div'));
+    const Host = () => { useAgentAuthBridge(); return null; };
+    act(() => root.render(createElement(Host)));
+    // Sent with no loss seen: one from before this app run is covered too.
+    expect(setContinue.mock.calls).toEqual([[{ on: true, handedOn: {} }]]);
+    await settled();
+    connected();
+    await settled();
+    expect(setContinue).toHaveBeenCalledTimes(2);
+    // "Continue in another agent" with no usage limit near leaves only `continuedIn`.
+    useStore.setState((s) => { getWorkspaceLeafPanes(s.workspaces[0])[0].surfaces[0].continuedIn = 'tab-2'; });
+    await settled();
+    expect(setContinue).toHaveBeenLastCalledWith({ on: true, handedOn: { 'pty-1': 'tab-2' } });
+    useStore.getState().setUsageLimitAutoResume(false);
+    await settled();
+    expect(setContinue).toHaveBeenLastCalledWith({ on: false, handedOn: { 'pty-1': 'tab-2' } });
+    expect(setContinue).toHaveBeenCalledTimes(4);
+    act(() => root.unmount());
+    useStore.getState().setUsageLimitAutoResume(true);
+    expect(setContinue).toHaveBeenCalledTimes(4);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('a setting the daemon does not take is sent again, as the latest state, a bounded number of times', async () => {
+    vi.useFakeTimers();
+    try {
+      const setContinue = vi.fn(async (_setting: { on: boolean }) => ({ ok: false }));
+      let connected: () => void = () => undefined;
+      vi.stubGlobal('electronAPI', {
+        agentAuth: { loginState, setContinue, list: async () => [], onChanged: () => () => undefined },
+        daemon: { onConnected: (cb: () => void) => { connected = cb; return () => undefined; } },
+      });
+      useStore.getState().setUsageLimitAutoResume(true);
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      const root = createRoot(document.createElement('div'));
+      const Host = () => { useAgentAuthBridge(); return null; };
+      act(() => root.render(createElement(Host)));
+      useStore.getState().setUsageLimitAutoResume(false); // while the first call is out
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(setContinue.mock.calls.map(([s]) => s.on)).toEqual([true, ...Array(CONTINUE_SETTING_RETRIES + 1).fill(false)]);
+      // An unrelated change does not start it again; a connect does, and a yes ends it.
+      useStore.setState((s) => { s.workspaces[0].name = 'renamed'; });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(setContinue).toHaveBeenCalledTimes(CONTINUE_SETTING_RETRIES + 2);
+      setContinue.mockResolvedValue({ ok: true });
+      connected();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(setContinue).toHaveBeenCalledTimes(CONTINUE_SETTING_RETRIES + 3);
+      act(() => root.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('waiting on a sign-in', () => {
+  it('goes on after a healthy pane took the entry away', async () => {
+    applyAuthLostEntries([entry()]);
+    loginState.mockResolvedValueOnce({ known: true, signedIn: false }).mockResolvedValueOnce({ known: true, signedIn: true });
+    let polls = 0;
+    await signInAgain(entry(), { sleep: async () => { if (++polls === 2) applyAuthLostEntries([]); } });
+    expect(loginState).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not ask while the sign-in command still runs in its tab', async () => {
+    applyAuthLostEntries([entry()]);
+    openTerminalTab.mockResolvedValueOnce({ workspaceId: 'ws-1', ptyId: 'pty-1' }); // a tab that is open
+    loginState.mockResolvedValue({ known: true, signedIn: true });
+    let clock = 0;
+    const askedAt: number[] = [];
+    loginState.mockImplementation(async () => { askedAt.push(clock); return { known: true, signedIn: true }; });
+    await signInAgain(entry(), {
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; useStore.getState().hydrateCommandRunning({ 'pty-1': clock > 3_000 && clock < 60_000 }); },
+    });
+    expect(askedAt).toEqual([60_000]);
+  });
+});
 
 describe('lost sign-in bridge', () => {
   it('shows one [Sign in again] toast per agent and account and takes it and the sidebar mark away when the entry goes', () => {

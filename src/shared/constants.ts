@@ -801,6 +801,7 @@ export const IPC = {
   AGENT_AUTH_LOST_CHANGED: 'agentAuth:lostChanged',
   AGENT_AUTH_LOST_LIST: 'agentAuth:lostList',
   AGENT_AUTH_LOGIN_STATE: 'agentAuth:loginState',
+  AGENT_AUTH_SET_CONTINUE: 'agentAuth:setContinue',
   USAGE_LIMIT_UPDATE: 'usageLimit:update',
   // Voice dictation (shared/dictation). Renderer → main: the model's state,
   // its one-time download (only from the owner's consent) and cancel, the

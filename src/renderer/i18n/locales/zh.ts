@@ -1688,8 +1688,8 @@ export const zh = {
   'claudeIntegration.usage.description':
     '每 15 分钟使用你的 Claude Code 登录从 Anthropic 的用量端点读取你的用量。仅读取用量——不会发送任何模型请求，也不会消耗配额。令牌绝不会被写回、绝不会被记录，仅发送至 api.anthropic.com。',
   'claudeIntegration.usage.enableLabel': '在状态栏显示 5h / 7d 用量',
-  "claudeIntegration.usageLimit.autoResume": "用量限额重置后自动继续",
-  "claudeIntegration.usageLimit.autoResumeDesc": "限额重置后向暂停的智能体发送一条简短的继续消息。默认开启；每个窗格可单独覆盖。",
+  "claudeIntegration.usageLimit.autoResume": "用量限额重置或重新登录后自动继续",
+  "claudeIntegration.usageLimit.autoResumeDesc": "向因用量限额而停止的智能体，或因登录失效而停止的 Claude Code 发送一条简短的继续消息。默认开启；达到限额的窗格可单独覆盖。",
   'claudeIntegration.usage.refreshButton': '立即刷新',
   'claudeIntegration.usage.refreshCooldown': '{seconds} 秒后可刷新',
   'claudeIntegration.usage.subscription': '套餐：{tier}',

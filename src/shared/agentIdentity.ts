@@ -282,6 +282,11 @@ export interface AgentIdentityRow {
    *  exact resume under that account's CLAUDE_CONFIG_DIR picks the copy up
    *  (src/daemon/continueOnAccount.ts). */
   readonly continueOnAccount?: true;
+  /** A running agent that stopped on an expired sign-in picks up a new one, so
+   *  its pane gets one continue message once the account works
+   *  (src/daemon/authResume/AuthResumeRegistry.ts). Not Codex: its panes share
+   *  one server per account, and that it re-reads a new sign-in is unproven. */
+  readonly continueAfterSignIn?: true;
   /** A conversation can continue on another paired PC: its transcript is one
    *  `projects/<folder>/<id>.jsonl` and a `<id>/` folder beside it, <folder>
    *  named by claudeProjectFolder, and the exact resume there picks it up
@@ -372,6 +377,7 @@ export const AGENT_IDENTITIES = [
     terminalChat: { send: true, cancel: true, images: true, queue: true },
     accounts: 'account-store',
     continueOnAccount: true,
+    continueAfterSignIn: true,
     continueOnPc: true,
     usageReserve: true,
     rewindPicker: true,
