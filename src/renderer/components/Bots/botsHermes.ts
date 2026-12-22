@@ -63,7 +63,7 @@ interface HermesBridge {
   factoryMyHermes?: (req?: { profile?: string; fresh?: boolean }) => Promise<unknown>;
 }
 
-const REASONS: ReadonlySet<string> = new Set<HermesNotReadyReason>(['not-installed', 'outdated', 'unsupported', 'main-branch', 'desktop-app', 'install-unclear', 'linked-path', 'updating', 'preparing', 'not-set-up', 'mcp-missing', 'config-mismatch', 'unknown']);
+const REASONS: ReadonlySet<string> = new Set<HermesNotReadyReason>(['not-installed', 'outdated', 'unsupported', 'main-branch', 'desktop-app', 'no-release', 'install-unclear', 'linked-path', 'updating', 'preparing', 'not-set-up', 'mcp-missing', 'config-mismatch', 'unknown']);
 
 function shortText(raw: unknown, max: number): string | undefined {
   return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, max) : undefined;
@@ -246,6 +246,7 @@ export function hermesReadinessView(r: HermesReadiness): HermesReadinessView {
     case 'unsupported': return { key: 'botsPage.hermes.unsupported', vars: { version, tested: TESTED_LINE }, fix: 'recheck' };
     case 'main-branch': return { key: 'botsPage.hermes.mainBranch', vars: {}, fix: 'recheck', ...command };
     case 'desktop-app': return { key: 'botsPage.hermes.desktopApp', vars: {}, fix: 'install' };
+    case 'no-release': return { key: 'botsPage.hermes.noRelease', vars: {}, fix: 'recheck', ...command };
     case 'install-unclear': return { key: 'botsPage.hermes.installUnclear', vars: {}, fix: 'recheck', ...command };
     case 'linked-path': return { key: 'botsPage.hermes.linkedPath', vars: {}, fix: 'recheck' };
     case 'updating': return { key: 'botsPage.hermes.updating', vars: {} };

@@ -29,6 +29,9 @@ export type HermesNotReadyReason =
   | 'main-branch'
   /** Hermes inside its desktop app, which wmux cannot prepare a copy from. */
   | 'desktop-app'
+  /** The install does not say which release it is (no install stamp): the
+   *  owner updates Hermes. */
+  | 'no-release'
   /** The install is half updated (its stamp names another commit, or its own
    *  dependencies are not recorded): the owner runs `hermes update`. */
   | 'install-unclear'

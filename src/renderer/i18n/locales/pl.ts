@@ -7011,6 +7011,7 @@ export const pl = {
   'botsPage.hermes.unsupported': "wmux testowano z Hermesem {tested}, a Hermes {version} nie jest jeszcze obsługiwany.",
   'botsPage.hermes.mainBranch': "Ten Hermes śledzi gałąź rozwojową. wmux uruchamia boty tylko na wydaniach Hermes. Przełącz go na kanał stabilny i sprawdź ponownie:",
   'botsPage.hermes.desktopApp': "Znaleziony tu Hermes jest częścią aplikacji desktopowej i wmux nie może uruchamiać na nim botów. Zainstaluj Hermes dla wiersza poleceń.",
+  'botsPage.hermes.noRelease': "Ten Hermes nie podaje, którym jest wydaniem, więc wmux nie może uruchamiać na nim botów. Zaktualizuj Hermes i sprawdź ponownie:",
   'botsPage.hermes.installUnclear': "Instalacja lub aktualizacja tego Hermes nie została dokończona. Uruchom to i sprawdź ponownie:",
   'botsPage.hermes.linkedPath': "Ten Hermes zainstalowano przez folder będący dowiązaniem, a uruchomienie go z wmux zmieniłoby jego pliki. Zainstaluj go pod rzeczywistą ścieżką folderu.",
   'botsPage.hermes.updating': "Hermes jest aktualizowany. Ten wiersz sprawdzi ponownie sam.",

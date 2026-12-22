@@ -6196,6 +6196,7 @@ export const zh = {
   'botsPage.hermes.unsupported': "wmux 已在 Hermes {tested} 上测试，暂不支持 Hermes {version}。",
   'botsPage.hermes.mainBranch': "这个 Hermes 跟随开发分支。wmux 只在 Hermes 正式版本上运行机器人。请切换到稳定频道，然后再检查一次：",
   'botsPage.hermes.desktopApp': "这里找到的 Hermes 在它的桌面应用里，wmux 无法用它运行机器人。请安装命令行版 Hermes。",
+  'botsPage.hermes.noRelease': "这个 Hermes 没有说明自己是哪个版本，所以 wmux 无法用它运行机器人。请更新 Hermes，然后再检查一次：",
   'botsPage.hermes.installUnclear': "这个 Hermes 的安装或更新没有完成。请运行下面的命令，然后再检查一次：",
   'botsPage.hermes.linkedPath': "这个 Hermes 是通过链接的文件夹安装的，从 wmux 运行会改动它的文件。请安装到该文件夹的真实路径下。",
   'botsPage.hermes.updating': "Hermes 正在更新。这一行会自动再次检查。",

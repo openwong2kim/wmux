@@ -7083,6 +7083,7 @@ export const en = {
   'botsPage.hermes.unsupported': "wmux was tested with Hermes {tested}, and Hermes {version} isn't supported yet.",
   'botsPage.hermes.mainBranch': "This Hermes follows its development branch. wmux runs bots on Hermes releases only. Switch it to the stable channel, then check again:",
   'botsPage.hermes.desktopApp': "The Hermes found here is inside its desktop app, and wmux can't run bots on that one. Install Hermes for the command line.",
+  'botsPage.hermes.noRelease': "This Hermes doesn't say which release it is, so wmux can't run bots on it. Update Hermes, then check again:",
   'botsPage.hermes.installUnclear': "This Hermes is only partly installed or updated. Run this, then check again:",
   'botsPage.hermes.linkedPath': "This Hermes was installed through a linked folder, and running it from wmux would change its files. Install it under the folder's real path.",
   'botsPage.hermes.updating': "Hermes is being updated. This line checks again by itself.",

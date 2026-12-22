@@ -8,6 +8,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } from '../../deck/BrainAdapter';
 import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
+import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from '../engineError';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { BotStore, botsFilePath } from '../botStore';
 import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
@@ -798,6 +799,9 @@ describe('BotRuntime', () => {
   });
 
   it('isTransientEngineError: network and server failures, not the turn\'s own errors', () => {
+    // A Hermes still being prepared is ready later by itself; one that is not ready is the owner's to fix.
+    expect(isTransientEngineError(`${HERMES_NOT_YET_LEAD} x`)).toBe(true);
+    expect(isTransientEngineError(`${HERMES_NOT_READY_LEAD} x`)).toBe(false);
     for (const m of ["API Error: Can't reach the API server (ENOTFOUND)", 'getaddrinfo EAI_AGAIN api.anthropic.com', 'read ECONNRESET', 'connect ETIMEDOUT', 'API Error: 529 {"type":"overloaded_error"}', 'API Error: 503 Service Unavailable', 'socket hang up']) {
       expect(isTransientEngineError(m), m).toBe(true);
     }

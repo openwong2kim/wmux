@@ -73,6 +73,8 @@ export interface AcpBrainAdapterDeps {
   promptTimeoutMs?: number;
   /** Fresh-session settle override (tests: 0). See NEW_SESSION_SETTLE_MS. */
   newSessionSettleMs?: number;
+  /** The wait before `/tools` is asked again (tests). See HERMES_TOOLS_RETRY_MS. */
+  hermesToolsRetryMs?: number;
   /** Own mode: the cancel bound override (tests). See OWN_CANCEL_BOUND_MS. */
   ownCancelBoundMs?: number;
   /** Own mode, POSIX: how the agent and what it started are stopped
@@ -128,6 +130,8 @@ export interface AcpHermesPolicy {
   turnGate?: { ended: Promise<void> | null };
 }
 
+/** The wait before a `/tools` that failed or could not be read is asked again. */
+const HERMES_TOOLS_RETRY_MS = 3_000;
 /** How long a cancelled Hermes turn may take to settle before its gateway is stopped. */
 const HERMES_SETTLE_MS = 10_000;
 /** Own mode: how long a cancelled turn may take to end in Hermes before wmux
@@ -800,8 +804,9 @@ export class AcpBrainAdapter implements BrainAdapter {
   /** The tools a Hermes session holds (`/tools`, answered by Hermes without a
    *  model turn), checked against the allowed ones: null when every one is
    *  allowed, else why the bot gets no prompt. An empty or unreadable list is
-   *  refused: Hermes also prints one when it could not look the tools up. */
-  private async hermesToolsRefusal(sessionId: string): Promise<string | null> {
+   *  refused: Hermes also prints one when it could not look the tools up.
+   *  `listed`: a tool that is not allowed was really named. */
+  private async hermesToolsRefusal(sessionId: string): Promise<{ message: string; listed: boolean } | null> {
     const hermes = this.deps.hermes;
     if (!hermes) return null;
     let text = '';
@@ -810,24 +815,29 @@ export class AcpBrainAdapter implements BrainAdapter {
     };
     try {
       const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: '/tools' }] });
-      if (r.error) return `${HERMES_TOOLS_CHANGED_LEAD} wmux could not read the tools of this Hermes session (${r.error.message ?? 'no answer'})`;
+      if (r.error) return { listed: false, message: `${HERMES_TOOLS_CHANGED_LEAD} wmux could not read the tools of this Hermes session (${r.error.message ?? 'no answer'})` };
     } finally {
       this.turnSink = null;
     }
     const names = parseHermesToolsList(text);
-    if (!names) return `${HERMES_TOOLS_CHANGED_LEAD} wmux could not read the tools of this Hermes session`;
+    if (!names) return { listed: false, message: `${HERMES_TOOLS_CHANGED_LEAD} wmux could not read the tools of this Hermes session` };
     const outside = names.filter((n) => !hermes.toolAllowed(n));
-    return outside.length > 0 ? `${HERMES_TOOLS_CHANGED_LEAD} ${outside.slice(0, 5).join(', ')}` : null;
+    return outside.length > 0 ? { listed: true, message: `${HERMES_TOOLS_CHANGED_LEAD} ${outside.slice(0, 5).join(', ')}` } : null;
   }
 
   /** wmux's managed Hermes, before the first prompt a session gets from this
    *  agent process: its tools must be allowed. A resumed session keeps the
-   *  tools it was made with, so a refused one is replaced by a new session,
-   *  once. The session to prompt, or why there is none. */
+   *  tools it was made with, so one that names another tool is replaced by a
+   *  new session, once. An answer that cannot be read may only be a slow
+   *  gateway: it is asked for once more before the session counts as refused. The session to prompt, or why there is none. */
   private async hermesFirstPromptCheck(sessionId: string, stopped: () => boolean): Promise<string | { error: string }> {
     if (!this.deps.hermes || this.own() || this.promptChecked === sessionId) return sessionId;
     let id = sessionId;
     let refused = await this.hermesToolsRefusal(id);
+    if (refused && !refused.listed && !stopped()) {
+      await new Promise((r) => setTimeout(r, this.deps.hermesToolsRetryMs ?? HERMES_TOOLS_RETRY_MS));
+      if (!stopped()) refused = await this.hermesToolsRefusal(id);
+    }
     // A stop cuts the question itself: that says nothing about the session.
     if (stopped()) return { error: 'the turn was stopped' };
     if (refused && this.sessionLoaded) {
@@ -840,7 +850,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     }
     if (refused) {
       this._sessionId = null;
-      return { error: refused };
+      return { error: refused.message };
     }
     this.promptChecked = id;
     return id;
@@ -852,7 +862,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     if (!this.deps.hermes || this.toolsChecked.has(sessionId)) return null;
     const refused = await this.hermesToolsRefusal(sessionId);
     if (!refused) this.toolsChecked.add(sessionId);
-    return refused;
+    return refused?.message ?? null;
   }
 
   // ── the turn ────────────────────────────────────────────────────────────

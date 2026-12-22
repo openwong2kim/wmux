@@ -413,7 +413,7 @@ export function hermesGate(deps: {
     if (r.why === 'unreadable') {
       return no(r.version && hermesVersionStatus(r.version) === 'outdated'
         ? notReady('outdated', `Hermes ${r.version} is older than ${HERMES_VERSION_MIN}.`, r.version)
-        : notReady('unknown', r.message));
+        : { ...notReady('no-release', r.message), command: HERMES_UPDATE_COMMAND });
     }
     const command = r.why === 'main-branch' ? HERMES_STABLE_COMMAND : r.why === 'install-unclear' ? HERMES_UPDATE_COMMAND : undefined;
     return no({ ...notReady(r.why, r.message, r.version), ...(command ? { command } : {}) });

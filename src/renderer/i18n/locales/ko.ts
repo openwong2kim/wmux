@@ -6665,6 +6665,7 @@ export const ko = {
   'botsPage.hermes.unsupported': "wmux는 Hermes {tested}에서 테스트했어요. Hermes {version}은 아직 지원하지 않아요.",
   'botsPage.hermes.mainBranch': "이 Hermes는 개발 버전을 따라가고 있어요. wmux는 정식 버전의 Hermes에서만 봇을 실행해요. 안정 채널로 바꾼 뒤 다시 확인하세요:",
   'botsPage.hermes.desktopApp': "여기서 찾은 Hermes는 데스크톱 앱 안에 있는 것이라 wmux가 봇을 실행할 수 없어요. 명령줄용 Hermes를 설치하세요.",
+  'botsPage.hermes.noRelease': "이 Hermes는 어떤 버전인지 알 수 없어서 wmux가 봇을 실행할 수 없어요. Hermes를 업데이트한 뒤 다시 확인하세요:",
   'botsPage.hermes.installUnclear': "이 Hermes는 설치나 업데이트가 끝나지 않았어요. 아래 명령을 실행한 뒤 다시 확인하세요:",
   'botsPage.hermes.linkedPath': "이 Hermes는 링크된 폴더를 거쳐 설치되어 있어서, wmux에서 실행하면 그 파일이 바뀌어요. 폴더의 실제 경로에 설치하세요.",
   'botsPage.hermes.updating': "Hermes를 업데이트하고 있어요. 끝나면 이 줄이 저절로 바뀌어요.",
