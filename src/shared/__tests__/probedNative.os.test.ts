@@ -196,6 +196,49 @@ describe('prepareProbedNative', () => {
   });
 });
 
+// Something (the user, an antivirus) removed the copy: a pass recorded for
+// those bytes before that proves nothing about the next copy.
+describe('prepareProbedNative — a copy that is gone', () => {
+  const answer = (verdict: ProbeVerdict) => async (binary: string): Promise<ProbeVerdict> => {
+    probed.push(binary);
+    return verdict;
+  };
+
+  it('is put back only after a fresh pass, on every start it is missing', async () => {
+    ship('good');
+    await prepare();
+    for (let start = 0; start < 2; start++) {
+      fs.unlinkSync(dest());
+      probed = [];
+      expect(await prepare()).toEqual({ binary: dest() });
+      expect(probed).toHaveLength(1);
+      expect(probed[0]).toContain('.staged-');
+      expect(fs.existsSync(dest())).toBe(true);
+    }
+    probed = [];
+    expect(await prepare()).toEqual({ binary: dest() });
+    expect(probed).toEqual([]);
+  });
+
+  it('is not put back when the probe fails, times out or cannot start, whatever was recorded', async () => {
+    for (const [verdict, reason] of [['timeout', 'self-test timed out'], ['unstartable', 'self-test could not start'], ['fail', 'self-test failed']] as const) {
+      ship('good');
+      expect(await prepare({ reprobe: true })).toEqual({ binary: dest() });
+      fs.unlinkSync(dest());
+      expect(await prepare({ probe: answer(verdict) }), verdict).toEqual({ binary: null, reason });
+      expect(fs.readdirSync(dir).filter((f) => !f.startsWith('.')), verdict).toEqual([]);
+    }
+  });
+
+  it('bytes recorded as failing are not probed again', async () => {
+    ship('bad');
+    await prepare();
+    probed = [];
+    expect(await prepare()).toEqual({ binary: null, reason: 'recorded as failing' });
+    expect(probed).toEqual([]);
+  });
+});
+
 describe('runProbe — what a pass is', () => {
   const printing = (text: string) => ['-e', `process.stdout.write(${JSON.stringify(text)})`];
 

@@ -520,6 +520,15 @@ jobs:
         with:
           name: terminal-core-${{ runner.os }}
 
+      # resources/native-hooks: forge packages it when it is staged. Windows
+      # only: there the daemon and the hook installers start it from the
+      # package, and no other job runs a packaged app with it inside.
+      - name: Build the native helper
+        if: runner.os == 'Windows'
+        run: |
+          rustup toolchain install stable --profile minimal
+          node scripts/build-native-hooks.mjs
+
       - name: Package
         run: npm run package
 
@@ -527,6 +536,8 @@ jobs:
         run: node scripts/check-release-bundle.mjs out
 
       - name: First-run scenario
+        env:
+          WMUX_E2E_REQUIRE_NATIVE_HELPER: ${{ runner.os == 'Windows' && '1' || '' }}
         run: npm run e2e:first-run -- --app ${{ matrix.app }}
 
       - name: Upload first-run evidence

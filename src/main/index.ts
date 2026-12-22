@@ -2688,7 +2688,8 @@ app.on('ready', async () => {
         const br = refreshHookBridgeAtBootFor(initial);
         logBridge(br);
         const logCopy = (nr: Awaited<ReturnType<typeof refreshClaudeNativeAtBootFor>>) => {
-          if (nr === 'refreshed') logLine('info', 'main', `claude hook copy refresh: ${nr}`);
+          if (nr === 'refreshed' || nr === 'restored') logLine('info', 'main', `claude hook copy refresh: ${nr}`);
+          else if (nr === 'missing') logLine('warn', 'main', 'claude hook copy refresh: missing; the Claude hook entries name a copy that is gone and could not be put back, so they fail until the hooks are updated in Settings or `wmux setup-hooks` runs');
           else if (nr === 'kept' || nr === 'stale-bridge') logLine('warn', 'main', `claude hook copy refresh: ${nr}`);
         };
         const copyNow = refreshClaudeNativeAtBootFor(initial, br).then((nr) => {
@@ -2705,7 +2706,7 @@ app.on('ready', async () => {
             bridge = refreshHookBridgeAtBootFor(targets.filter((t) => t.kind === 'env'));
             logBridge(bridge);
           }
-          if (copied === 'not-in-use') logCopy(await refreshClaudeNativeAtBootFor(targets, bridge));
+          if (copied === 'not-in-use' || copied === 'not-installed') logCopy(await refreshClaudeNativeAtBootFor(targets, bridge));
         }).catch((err: unknown) => console.warn('[hooks] bridge or claude hook copy refresh failed (non-fatal):', err));
       } catch (err) {
         console.warn('[hooks] bridge refresh failed (non-fatal):', err);

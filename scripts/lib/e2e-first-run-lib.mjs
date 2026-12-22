@@ -408,6 +408,20 @@ export function verdictLine({ ok, step, reason, seconds }) {
     : `first-run e2e: FAIL at ${step}: ${String(reason).replace(/\s+/g, ' ').trim()}${took}`;
 }
 
+/** The pid in the daemon's own line for a pane reaper that outlives it
+ *  (src/daemon/nativePaneStop.ts), or null. One started inside the daemon's
+ *  job says so on the same line, and does not count. */
+export function paneReaperPid(daemonLog) {
+  const m = /\[pane-stop\] pane reaper (\d+) started\s*$/m.exec(daemonLog);
+  return m ? Number(m[1]) : null;
+}
+
+/** Every command hook in a Claude settings.json: its event, command and args. */
+export function claudeHookLeaves(settings) {
+  return Object.entries(settings?.hooks ?? {}).flatMap(([event, groups]) =>
+    groups.flatMap((g) => g.hooks.map((h) => ({ event, command: h.command, args: h.args }))));
+}
+
 /** Exit codes of a run cut short by a signal (128 + the signal number). */
 export const INTERRUPT_EXIT_CODES = Object.freeze({ SIGINT: 130, SIGTERM: 143 });
 

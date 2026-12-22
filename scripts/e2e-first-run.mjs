@@ -24,7 +24,12 @@
 //      on the Fleet page (where the tour used to start) or on Workspaces;
 //   6. the user's next step, run by hand in the workspace's pane: `claude`
 //      with a prompt starts the fake agent there (its own log), the sidebar
-//      lists it, and its status leaves `running` for a status at rest.
+//      lists it, and its status leaves `running` for a status at rest;
+//   7. Windows, with the native helper packaged (WMUX_E2E_REQUIRE_NATIVE_HELPER=1
+//      fails a package without it): the daemon started the pane reaper from
+//      it, and the hooks the packaged CLI installs run the native copy. The
+//      CLI, not the wizard: a suffixed instance installs the node form by
+//      design, so this step runs `wmux setup-hooks` unsuffixed in the sandbox.
 //
 // The pane's claude is checked to be the fake before it is run (step 6), and
 // step 2's 9.9.9 proves main resolves the fake too, not a real install.
@@ -59,6 +64,7 @@ import {
   adoptDaemon,
   agentRanInPane,
   appEnvExtras,
+  claudeHookLeaves,
   fakeAgentShims,
   INTERRUPT_EXIT_CODES,
   killSurvivors,
@@ -67,6 +73,7 @@ import {
   onceAsync,
   paneProbeCommand,
   paneProbeRefusal,
+  paneReaperPid,
   parseRunArgs,
   removableLeftovers,
   runProcessTree,
@@ -637,6 +644,7 @@ async function scenario() {
   });
 
   await agentInPane();
+  if (WIN) await nativeHelper();
 
   await step('evidence', async () => {
     const snap = await cw(['snapshot', '--as', 'final'], { timeoutMs: 30_000 });
@@ -710,6 +718,58 @@ async function agentInPane() {
     }
     result.observed.sidebarStatuses = seen;
     throw new StepError(`the Claude Code row never reached a status at rest (seen: ${seen.join(' -> ') || 'none'})`);
+  });
+}
+
+/** The helper in the package, run by the daemon and by the installed hooks. */
+async function nativeHelper() {
+  const packaged = path.join(path.dirname(app), 'resources', 'native-hooks', 'wmux-native.exe');
+  if (!fs.existsSync(packaged)) {
+    if (process.env.WMUX_E2E_REQUIRE_NATIVE_HELPER === '1') await step('native helper packaged', () => { throw new StepError(`the package has no ${packaged}`); });
+    log('no native helper in this package: its steps are skipped');
+    return;
+  }
+
+  await step('daemon started the pane reaper', async () => {
+    const dataDir = path.join(sandbox, `.wmux${suffix}`);
+    const daemonLog = () => fs.readdirSync(dataDir).filter((n) => /\.log(\.\d+)?$/.test(n))
+      .map((n) => fs.readFileSync(path.join(dataDir, n), 'utf8')).join('\n');
+    const deadline = Date.now() + 15_000;
+    let text = daemonLog();
+    while (paneReaperPid(text) === null && Date.now() < deadline) {
+      await sleep(500);
+      text = daemonLog();
+    }
+    const pid = paneReaperPid(text);
+    const said = text.split('\n').filter((l) => l.includes('[pane-stop]')).join(' | ') || 'nothing';
+    if (pid === null) throw new StepError(`no running pane reaper in the daemon log ([pane-stop] lines: ${said})`);
+    const rows = await listProcesses();
+    if (rows && !rows.some((r) => r.ProcessId === pid)) throw new StepError(`pane reaper ${pid} is no longer running`);
+    return { pid };
+  });
+
+  await step('installed hooks run the native copy', async () => {
+    const env = scrubEnv(driverEnv, suffix);
+    delete env.WMUX_DATA_SUFFIX;
+    const run = (file, runArgs, input) => new Promise((resolve) => {
+      const child = execFile(file, runArgs, { env, timeout: 60_000, windowsHide: true },
+        (err, stdout, stderr) => resolve({ ok: !err, out: `${err && !stdout && !stderr ? err.message : ''}${stdout}${stderr}`.trim().slice(0, 800) }));
+      child.stdin.on('error', () => { /* it exited without reading */ });
+      child.stdin.end(input);
+    });
+    const installed = await run(process.execPath, [packagedCliBundle(app), 'setup-hooks'], '');
+    if (!installed.ok) throw new StepError(`setup-hooks failed: ${installed.out}`);
+    const hooksDir = path.join(sandbox, '.wmux', 'hooks');
+    const copy = path.join(hooksDir, 'wmux-claude-hook.exe');
+    const leaves = claudeHookLeaves(JSON.parse(fs.readFileSync(path.join(sandbox, '.claude', 'settings.json'), 'utf8')));
+    const other = leaves.filter((l) => l.command !== copy);
+    if (leaves.length === 0 || other.length) throw new StepError(`${other.length} of ${leaves.length} hook entries do not run ${copy} (${other[0]?.command}); setup-hooks said: ${installed.out}`);
+    if (!fs.readFileSync(copy).equals(fs.readFileSync(packaged))) throw new StepError('the installed copy is not the packaged helper');
+    // As Claude Code starts an exec-form entry: the program itself, no shell.
+    const stop = leaves.find((l) => l.event === 'Stop');
+    const fired = await run(stop.command, stop.args, JSON.stringify({ session_id: 'e2e', cwd: sandbox, hook_event_name: 'Stop' }));
+    if (!fired.ok) throw new StepError(`the installed Stop hook failed: ${fired.out}`);
+    return { entries: leaves.length };
   });
 }
 

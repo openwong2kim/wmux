@@ -12,7 +12,8 @@
 // The verdict of each probe is recorded by sha256 and the line the probe
 // expects, so a boot runs the probe only for bytes (or a protocol) it has not
 // judged yet. A timeout or a copy that could not be started proves nothing
-// and is never recorded.
+// and is never recorded. A copy that is missing is probed whatever is
+// recorded: something may have removed those very bytes since they passed.
 //
 // Serialized twice: in this process by a queue, and across processes (the app
 // and the CLI) by an O_EXCL lock file in the record directory.
@@ -21,7 +22,7 @@ import { execFile } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { sweepAsides } from './lifecycleIntegrations';
+import { swapIn, sweepAsides } from './lifecycleIntegrations';
 
 /** What a probe proved: it runs, it does not, or nothing. Nothing is proved
  *  when it timed out (an antivirus scan, load) or could not be started at all
@@ -382,14 +383,17 @@ async function prepareOnce(opts: ProbedNativeOptions, sourcePath: string): Promi
   }
   const key = probeKey(sha256Of(bytes), opts.line);
   const recorded = recordedProbe(opts.recordDir, key);
-  const known = opts.reprobe ? undefined : recorded;
+  // A recorded pass says nothing about a copy that is gone: whatever removed
+  // it may also stop the next one. It is put back only after a fresh pass.
+  const known = opts.reprobe || (!current && recorded === 'pass') ? undefined : recorded;
   // What a reprobe settles, when these bytes had a verdict: a timeout proves
   // nothing (a slow antivirus scan), so the recorded verdict stands, as if it
-  // had not run. A copy that could not be started (a home turned noexec) is
+  // had not run (unless the copy is missing, when only a pass now will do).
+  // A copy that could not be started (a home turned noexec) is
   // not offered, and the recorded verdict is forgotten, so the next run
   // probes again rather than trusting it; nothing new is recorded.
   const settle = (probed: ProbeVerdict): { verdict: ProbeVerdict; known: 'pass' | 'fail' | undefined } => {
-    if (probed === 'timeout' && recorded) return { verdict: recorded, known: recorded };
+    if (probed === 'timeout' && recorded && current) return { verdict: recorded, known: recorded };
     if (probed === 'unstartable' && recorded) forgetProbe(opts.recordDir, key);
     return { verdict: probed, known };
   };
@@ -459,31 +463,4 @@ function writeSynced(file: string, bytes: Buffer, mode: number): void {
   }
   // The mode above went through the umask.
   fs.chmodSync(file, mode);
-}
-
-/**
- * Move a staged copy that passed into place.
- *   unix: one rename, which replaces atomically; a running copy keeps its
- *         inode.
- *   Windows: a running exe cannot be replaced, only renamed: it goes aside,
- *         the staged copy takes its name, and only if that second rename
- *         fails is the aside renamed back (a filesystem undo; nothing failed
- *         a probe). An aside still running is swept on a later run.
- */
-function swapIn(staged: string, dest: string, hasCurrent: boolean, platform: NodeJS.Platform): void {
-  if (platform !== 'win32' || !hasCurrent) {
-    fs.renameSync(staged, dest);
-    return;
-  }
-  const aside = `${dest}.previous-${process.pid}-${randomBytes(4).toString('hex')}`;
-  fs.renameSync(dest, aside);
-  try {
-    fs.renameSync(staged, dest);
-  } catch (error) {
-    // Undo; if that fails too the name stays empty and the aside is kept
-    // (see sweep). Either way the first failure is the one reported.
-    try { fs.renameSync(aside, dest); } catch { /* the aside is kept */ }
-    throw error;
-  }
-  try { fs.unlinkSync(aside); } catch { /* still running: swept next time */ }
 }

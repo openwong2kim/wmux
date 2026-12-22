@@ -1578,9 +1578,11 @@ export async function refreshClaudeNativeAtBootFor(
 /** What a boot-time refresh of the wmux-claude-hook copy did. */
 export type NativeCopyRefreshOutcome =
   | 'refreshed'     // the shipped build passed and took the copy's place
+  | 'restored'      // native entries named a copy that was gone; the shipped build passed and is there again
+  | 'missing'       // native entries name a copy that is gone, and it could not be put back: every Claude hook fails
   | 'up-to-date'    // the copy is the shipped build already
   | 'kept'          // the shipped build did not pass (or could not be put in place); the copy stays
-  | 'not-installed' // no copy of wmux's there: nothing is installed at boot
+  | 'not-installed' // no copy of wmux's there, and no native entry names it: nothing is installed at boot
   | 'no-source'     // this build ships none
   | 'runtime-node'  // ~/.wmux/hooks/claude-runtime says node: the copy is not run; an install refreshes it
   | 'not-in-use'    // no native entry names the copy: an install refreshes it
@@ -1593,7 +1595,9 @@ export type NativeCopyRefreshOutcome =
  * its outcome: a new copy pins this build's bridge, so it is refreshed only
  * once that bridge is in place. Only a copy wmux installed and native entries
  * name is refreshed, through the same stage, probe and swap as an install; it
- * never writes settings.json, and never installs a copy where there is none.
+ * never writes settings.json. A copy that is gone (deleted by the user or an
+ * antivirus) is put back only while native entries name it, since every hook
+ * fails without it; otherwise none is installed where there is none.
  */
 export async function refreshClaudeNativeAtBoot(
   paths: SetupHooksPaths,
@@ -1604,8 +1608,9 @@ export async function refreshClaudeNativeAtBoot(
   let before: Buffer;
   try {
     before = fs.readFileSync(copy);
-  } catch {
-    return 'not-installed';
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !entriesNameCopy(paths.settingsPath, copy)) return 'not-installed';
+    return (await restoreClaudeNative(paths, copy, bridge)) ? 'restored' : 'missing';
   }
   if (!before.includes(Buffer.from(NATIVE_HOOKS_MARKER))) return 'not-installed';
   if (!paths.nativeSource || !fs.existsSync(paths.nativeSource)) return 'no-source';
@@ -1619,6 +1624,20 @@ export async function refreshClaudeNativeAtBoot(
   try { shipped = fs.readFileSync(paths.nativeSource); } catch { /* reported as kept */ }
   if (!plan.binary || !after || !shipped || !after.equals(shipped)) return 'kept';
   return after.equals(before) ? 'up-to-date' : 'refreshed';
+}
+
+/** Put back the copy native entries name, through the same staging and probe
+ *  as an install. True when the shipped build is in place. */
+async function restoreClaudeNative(paths: SetupHooksPaths, copy: string, bridge: BridgeRefreshOutcome | 'isolated'): Promise<boolean> {
+  // A new copy pins this build's bridge.
+  if (bridge !== 'refreshed' && bridge !== 'up-to-date') return false;
+  if (!paths.nativeSource || !fs.existsSync(paths.nativeSource)) return false;
+  try {
+    const plan = await planClaudeNative(paths, { suffixed: false });
+    return plan.binary !== null && fs.readFileSync(copy).equals(fs.readFileSync(paths.nativeSource));
+  } catch {
+    return false;
+  }
 }
 
 // ----- Remove -------------------------------------------------------------
