@@ -41,15 +41,18 @@
 //
 // Needs you lives on the 1:1 rows only — a bot's open questions, its open
 // plan (the newest one; an older plan left open is superseded) and open
-// proposals, in its 1:1 or a group chat, plus its workers waiting on the
+// proposals, in its 1:1 or a group chat, its workers waiting on the
 // owner (a worker its bot's open
-// question already asks about, by task, is that question) — so each waiting
+// question already asks about, by task, is that question), the bot itself
+// when an error stopped it for good (stoppedByError), and its blocked
+// workflows waiting on the owner — so each waiting
 // thing is counted once, and the rail badge is the sum of those rows
 // (botsNeedsYou). While the bots are paused the page is read-only and
 // nothing on it is counted.
 
 import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
+import { workflowsWaitingOnOwner, type WorkflowView } from '../../../shared/botWorkflow';
 import type { BotGroup } from '../../../shared/botGroup';
 import type { BotFolder } from '../../../shared/botFolder';
 import type { FleetAttentionClass } from '../../stores/selectors/fleet';
@@ -119,6 +122,12 @@ export interface BotConversation extends ConversationBase {
   /** Its workers waiting on the owner that `needsYou` counts by themselves
    *  (no open question of its asks about their task). Absent: none. */
   waitingWorkers?: BotWorker[];
+  /** An error stopped it and only the owner brings it back (one thing
+   *  waiting). Absent: no (and always while read-only). */
+  stopped?: true;
+  /** Its blocked workflows waiting on the owner, newest first, each with the
+   *  conversation that shows it. Absent: none. */
+  blockedWorkflows?: Array<{ workflow: WorkflowView; conversationId: string }>;
   /** The bot was deleted: its 1:1 stays to read (its messages stay), at the
    *  bottom of the list, with nothing to send or change. `row` then holds
    *  only what its tombstone kept. */
@@ -196,6 +205,8 @@ export interface BotsInput {
   readOnly?: boolean;
   /** Deleted bots: each whose 1:1 holds messages gets a read-only row. */
   removed?: readonly RemovedBotRef[];
+  /** The bots' saved workflows (those waiting on the owner are enough). */
+  workflows?: readonly WorkflowView[];
 }
 
 export interface BotsModel {
@@ -568,6 +579,13 @@ function lastOf(cards: readonly RoomCard[]): RoomCard | null {
   return null;
 }
 
+/** Whether an error stopped the bot until the owner brings it back: not one
+ *  the owner paused, one that comes back by itself (a usage limit's `until`,
+ *  out of turns) or one turned off. Pure. */
+export function stoppedByError(bot: Pick<BotProfile, 'enabled' | 'parked'>): boolean {
+  return bot.enabled && bot.parked?.reason === 'error' && bot.parked.until === undefined;
+}
+
 /** The conversations, newest first. */
 export function buildBots(input: BotsInput): BotsModel {
   const bots = [...input.bots].sort((a, b) => a.bot.createdAt - b.bot.createdAt || a.bot.id.localeCompare(b.bot.id));
@@ -635,7 +653,30 @@ export function buildBots(input: BotsInput): BotsModel {
     ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
     const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks);
     // A waiting worker whose question the bot already asked counts once.
-    const held = input.readOnly ? [] : waitingWorkers(workers, openQuestionTasks(asked, row.bot.id, input.threads));
+    const askedTasks = openQuestionTasks(asked, row.bot.id, input.threads);
+    const held = input.readOnly ? [] : waitingWorkers(workers, askedTasks);
+    const stopped = !input.readOnly && stoppedByError(row.bot);
+    // A bot turned off or paused by the owner: its blocked workflow waits
+    // with it. One whose task an open question asks about, or whose worker
+    // waits on the owner, is that question or worker; one saved in a group
+    // the bot is no longer in (or that is gone) is shown nowhere.
+    const resting = input.readOnly || !row.bot.enabled || row.bot.parked?.reason === 'human';
+    const counted = new Set([...askedTasks, ...held.flatMap((w) => (w.taskId ? [w.taskId] : []))]);
+    const flowAt = (w: WorkflowView): string | undefined => (!groupThreadGroup(w.threadId) ? ownId
+      : rooms.find((r) => r.workspaceId === w.workspaceId && r.threadId === w.threadId && r.bots.some((b) => b.bot.id === row.bot.id))?.id);
+    const blocked = resting ? [] : workflowsWaitingOnOwner(input.workflows ?? [])
+      .filter((w) => w.botId === row.bot.id && w.workspaceId === row.bot.workspaceId && !counted.has(w.steps.find((s) => s.state === 'blocked')?.taskId ?? ''))
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+      .flatMap((workflow) => {
+        const conversationId = flowAt(workflow);
+        return conversationId ? [{ workflow, conversationId }] : [];
+      });
+    const groupFlow = blocked.find((b) => b.conversationId !== ownId);
+    const waitsInOwn = stopped || blocked.some((b) => b.conversationId === ownId);
+    const needsAt = waitsInOwn ? undefined
+      : groupWait ? { conversationId: groupWait.conversationId, workspaceId: groupWait.card.workspaceId, threadId: groupWait.card.threadId }
+        : groupFlow && !own.some(waitsHere) ? { conversationId: groupFlow.conversationId, workspaceId: groupFlow.workflow.workspaceId, threadId: groupFlow.workflow.threadId }
+          : undefined;
     return {
       kind: 'bot',
       id: botConversationId(row.bot.id),
@@ -648,11 +689,13 @@ export function buildBots(input: BotsInput): BotsModel {
       workers,
       tree: botWorkerTree(row.bot.id, workers, row.tasks, input.workspaceName, input.botTaskOf, input.workerClass),
       lone,
-      ...(groupWait ? { needsAt: { conversationId: groupWait.conversationId, workspaceId: groupWait.card.workspaceId, threadId: groupWait.card.threadId } } : {}),
+      ...(needsAt ? { needsAt } : {}),
       ...(lastGroupPost && (!last || lastGroupPost.card.at > last.at) ? { elsewhere: lastGroupPost } : {}),
       ...(waiting.length > 0 ? { waiting } : {}),
       ...(held.length > 0 ? { waitingWorkers: held } : {}),
-      needsYou: input.readOnly ? 0 : openQuestions + openApprovals + held.length,
+      ...(stopped ? { stopped: true as const } : {}),
+      ...(blocked.length > 0 ? { blockedWorkflows: blocked } : {}),
+      needsYou: input.readOnly ? 0 : openQuestions + openApprovals + held.length + (stopped ? 1 : 0) + blocked.length,
     };
   });
 

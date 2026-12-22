@@ -8,7 +8,7 @@ import type { FactoryBotRow } from '../../Room/factoryPorts';
 import { DEFAULT_BOT_BUDGETS, type BotProfile, type BotStatus } from '../../../../shared/bot';
 import { en } from '../../../i18n/locales/en';
 import { useStore } from '../../../stores';
-import { BotToday } from '../BotToday';
+import { BotParkedLine, BotToday } from '../BotToday';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -122,5 +122,46 @@ describe('BotToday', () => {
     expect(host.querySelector('[data-bots-profile-blocker]')).toBeNull();
     expect(host.querySelector('[data-bots-today-line="workerTime"]')?.textContent).toBe('Worker time2h 15m of 6h');
     expect(host.querySelector('[data-bots-today-line="queue"]')).toBeNull();
+  });
+});
+
+describe('BotParkedLine', () => {
+  const q = (sel: string) => host.querySelector<HTMLElement>(sel);
+  const line = (r: FactoryBotRow, actFn = vi.fn(async () => ({ ok: true }))) => {
+    act(() => root.render(<BotParkedLine row={r} act={actFn} t={t} className="x" />));
+    return actFn;
+  };
+
+  it('an error with no known cause: why, and Resume brings it back', async () => {
+    const actFn = line(row({ parked: { reason: 'error', at: 1 } }, { presence: 'parked' }));
+    expect(q('[data-bots-parked-line="error"]')?.textContent).toBe('Stopped after errors: it takes no turn until you resume it.Resume');
+    await act(async () => { q('[data-testid="bots-parked-resume"]')!.click(); });
+    expect(actFn).toHaveBeenCalledWith('resume', 'bot-0000000a');
+  });
+
+  it('a signed-out engine: the button opens the sign-in, then resumes; a new error asks to sign in again', async () => {
+    const login = vi.fn(async () => undefined);
+    vi.stubGlobal('electronAPI', { factory: { factoryEngineLogin: login } });
+    const signedOut = (at: number) => row({ parked: { reason: 'error', at } }, { presence: 'parked', lastError: { message: 'raw', at, code: 'not_logged_in' } });
+    const actFn = line(signedOut(10));
+    expect(q('button')?.textContent).toBe('Log in to Claude');
+    await act(async () => { q('button')!.click(); });
+    expect(login).toHaveBeenCalledTimes(1);
+    expect(actFn).not.toHaveBeenCalled();
+    expect(q('button')?.textContent).toBe('Resume');
+    await act(async () => { q('button')!.click(); });
+    expect(actFn).toHaveBeenCalledWith('resume', 'bot-0000000a');
+    line(signedOut(20));
+    expect(q('button')?.textContent).toBe('Log in to Claude');
+  });
+
+  it('resting until a time is muted, with Resume; not parked or off draws nothing', () => {
+    line(row({ parked: { reason: 'error', at: 1, until: Date.now() + 60_000 } }, { presence: 'parked' }));
+    expect(q('[data-bots-parked-line] span')?.className).toContain('--text-muted');
+    expect(q('[data-testid="bots-parked-resume"]')).not.toBeNull();
+    line(row());
+    expect(q('[data-bots-parked-line]')).toBeNull();
+    line(row({ enabled: false, parked: { reason: 'error', at: 1 } }));
+    expect(q('[data-bots-parked-line]')).toBeNull();
   });
 });

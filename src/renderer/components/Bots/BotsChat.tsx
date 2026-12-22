@@ -107,6 +107,8 @@ import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
 import BotsWorkflowCard from './BotsWorkflowCard';
+import type { WorkflowView } from '../../../shared/botWorkflow';
+import { BotParkedLine } from './BotToday';
 import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './botsWorkflow';
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
@@ -153,8 +155,9 @@ export function oneToOneRefusal(row: FactoryBotRow, t: T): string | null {
   return row.bot.enabled ? null : t('botsPage.botOff', { name: row.bot.name });
 }
 
-/** The quiet line by a 1:1's composer while the owner has paused its bot:
- *  a message still goes, and the bot reads it once resumed. Null otherwise.
+/** The quiet line by a thread's composer beside a 1:1 while the owner has
+ *  paused its bot: a message still goes, and the bot reads it once resumed
+ *  (the 1:1 says it above its composer, BotParkedLine). Null otherwise.
  *  Pure. */
 export function pausedHint(row: FactoryBotRow, t: T): string | null {
   return row.bot.enabled && row.bot.parked?.reason === 'human' ? t('botsPage.pausedHint', { name: row.bot.name }) : null;
@@ -1720,7 +1723,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       setPhotos((current) => current.slice(0, -1));
     }
   };
-  const line = error ?? refusal ?? (conversation.kind === 'bot' ? pausedHint(conversation.row, t) : null);
+  const line = error ?? refusal ?? (conversation.kind === 'bot' && !isConversationThread(threadId) ? pausedHint(conversation.row, t) : null);
   // "+": what to put in the box — a suggested message, or (in a room) a bot
   // to address. It closes on a pick, Escape or a press outside it.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -2842,6 +2845,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
           />
         )}
         <WorkingRail turns={turns} tasks={railTasks} t={t} now={now} readOnly={readOnly} resumePort={resumePort} shownId={shownId} onOpen={openWorker} />
+        {!readOnly && !removedBot && conversation.kind === 'bot' && (
+          <BotParkedLine key={conversation.id} row={conversation.row} act={jobPort?.act} t={t} className="wmux-bots-parked" />
+        )}
         {removedBot ? (
           <>
             <p data-bots-removed-note className="py-3 text-center text-[12px] text-[var(--text-muted)]">{t('botsPage.removedChat')}</p>
@@ -2932,8 +2938,9 @@ const NO_STARTED: ReadonlySet<string> = new Set();
 
 /** The Needs you home (botsNeedsYou.ts) in the chat's place: one summary
  *  line, then each bot that waits on the owner — its waiting cards drawn as
- *  in its chat and answered right here, each with where it was asked, and
- *  its workers waiting on input. Nothing waiting: one quiet line. */
+ *  in its chat and answered right here, each with where it was asked, the
+ *  bot itself when an error stopped it (BotParkedLine), its blocked
+ *  workflows, and its workers waiting on input. Nothing waiting: one quiet line. */
 export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = false, jobPort, titleOf, onOpen, onOpenWorker, onBack }: {
   home: NeedsYouHome;
   /** Every card read, across rooms: they name threads as the chat does. */
@@ -2943,7 +2950,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
   api?: RoomsApi | null;
   now?: number;
   readOnly?: boolean;
-  jobPort?: Pick<FactoryBotPort, 'update'>;
+  jobPort?: Pick<FactoryBotPort, 'update'> & Partial<Pick<FactoryBotPort, 'act' | 'cancelWorkflow'>>;
   /** A conversation's name as the list shows it. */
   titleOf: (conversationId: string) => string;
   /** Opens a conversation, with a thread beside it when the card lives in one. */
@@ -2979,6 +2986,9 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
     return (id: string) => byId.get(id) ?? null;
   }, [bots]);
   const botNames = useMemo(() => bots.map((b) => b.bot.name), [bots]);
+  // The list re-reads once the cancel lands (main says the bots changed).
+  const cancelPort = jobPort?.cancelWorkflow;
+  const cancelWorkflow = cancelPort && ((w: WorkflowView) => cancelPort({ botId: w.botId, workspaceId: w.workspaceId, workflowId: w.id, expectedRevision: w.revision }));
   const title = t('botsPage.needsYou.title');
   const summary = needsYouSummary(home, (c) => titleOf(c.id), t);
   return (
@@ -3014,6 +3024,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       {t('botsPage.needsYou.openChat')}
                     </button>
                   </div>
+                  {b.stopped && <BotParkedLine row={b.conversation.row} act={jobPort?.act} t={t} className="wmux-bots-needs-worker" />}
                   {/* An access request reads as a message with its answers, as in the 1:1. */}
                   {b.waiting.map(({ card, conversationId }) => (
                     <div key={card.id} data-bots-needs-card={card.id}>
@@ -3027,6 +3038,11 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       >
                         {t('botsPage.needsYou.askedIn', { where: titleOf(conversationId), time: clockTime(card.at) })}
                       </button>
+                    </div>
+                  ))}
+                  {b.workflows.map(({ workflow }) => (
+                    <div key={workflow.id} className="wmux-bots-needs-workflow" data-bots-needs-workflow={workflow.id}>
+                      <BotsWorkflowCard workflow={workflow} t={t} onCancel={cancelWorkflow} />
                     </div>
                   ))}
                   {b.workers.map((r) => (

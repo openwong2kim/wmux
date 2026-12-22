@@ -1,6 +1,6 @@
 // Owner-only workflow controls. Bot MCP retains read/create/advance only.
 import { ipcMain, type BrowserWindow } from 'electron';
-import { WORKFLOW_OWNER_IPC, workflowView, type OwnerWorkflowRequest, type OwnerWorkflowReadResult, type OwnerWorkflowCancelResult } from '../../../shared/botWorkflow';
+import { WORKFLOW_OWNER_IPC, workflowsWaitingOnOwner, workflowView, type OwnerWorkflowRequest, type OwnerWorkflowReadResult, type OwnerWorkflowCancelResult } from '../../../shared/botWorkflow';
 import { BOT_EVENT } from '../../../shared/bot';
 import { getBotWorkflowStore, onBotWorkflowsChanged } from '../../factory/botWorkflow';
 import { isMainWindowSender } from '../mainWindowSender';
@@ -12,7 +12,7 @@ function request(raw: unknown): OwnerWorkflowRequest | null {
   if (typeof r.botId !== 'string' || !r.botId.trim() || r.botId.length > 100
     || typeof r.workspaceId !== 'string' || !r.workspaceId.trim() || r.workspaceId.length > 200
     || (r.workflowId !== undefined && (typeof r.workflowId !== 'string' || !/^wf-[a-f0-9]{24}$/.test(r.workflowId)))) return null;
-  return { botId: r.botId, workspaceId: r.workspaceId, ...(typeof r.workflowId === 'string' ? { workflowId: r.workflowId } : {}) };
+  return { botId: r.botId, workspaceId: r.workspaceId, ...(typeof r.workflowId === 'string' ? { workflowId: r.workflowId } : {}), ...(r.waiting === true ? { waiting: true } : {}) };
 }
 
 export function workflowOwnerHandlers(getWindow: () => BrowserWindow | null, store = getBotWorkflowStore) {
@@ -28,7 +28,8 @@ export function workflowOwnerHandlers(getWindow: () => BrowserWindow | null, sto
         const w = s.get(r.workflowId, r.botId, r.workspaceId);
         return w ? { ok: true, workflows: [workflowView(w)] } : { ok: false, code: 'not_found' };
       }
-      return { ok: true, workflows: s.list(r.botId, r.workspaceId).map(workflowView) };
+      const all = s.list(r.botId, r.workspaceId);
+      return { ok: true, workflows: (r.waiting ? workflowsWaitingOnOwner(all) : all).map(workflowView) };
     },
     cancel: async (e: { sender?: unknown; senderFrame?: unknown }, raw: unknown): Promise<OwnerWorkflowCancelResult> => {
       if (!isMainWindowSender(e, getWindow())) return { ok: false, code: 'operator_only' };
