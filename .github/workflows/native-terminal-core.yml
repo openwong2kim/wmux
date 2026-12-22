@@ -27,9 +27,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022]
+        os: [macos-15, windows-2022, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 30
     # Each vitest step below names the module it needs (and requires it with
     # WMUX_REQUIRE_RUST_CORE); the others run before the build or stub it, so
     # the suite's setup does not ask for it on CI (requireRustEngine.ts).
@@ -61,24 +61,6 @@ jobs:
         run: npx vitest run scripts/__tests__/generateRustUnicode11.os.test.mjs scripts/__tests__/nativeTerminalPackage.os.test.mjs
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal
-      - name: TEMP handle count repeats beside the whole suite
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          cargo test --manifest-path core/wmux-term/Cargo.toml --features native-core --locked --no-run
-          run() {
-            mode=$1; n=$2; fails=0
-            for i in $(seq 1 $n); do
-              if cargo test --manifest-path core/wmux-term/Cargo.toml --features native-core --locked -- --nocapture > log.txt 2>&1; then r=ok; else r=FAILED; fails=$((fails+1)); fi
-              echo "== $mode run $i: $r ($(grep -E '^test result:' log.txt | head -1))"
-              grep -o 'handle count .*' log.txt | sort -u || true
-              if [ $r = FAILED ]; then grep -E -A40 '^---- ' log.txt | head -120 || true; fi
-            done
-            echo "== $mode: $fails of $n runs failed"
-          }
-          # Old behaviour: the marker variable makes each test run in place, beside the rest.
-          # Old behaviour: the marker variable makes each test run in place, beside the rest.
-          run own-process-with-leak 3
       - name: Rust interpreter and grid unit tests
         run: cargo test --manifest-path core/wmux-term/Cargo.toml --no-default-features --locked
       # The pipe listener's tests read back its mandatory label. The hosted runner
