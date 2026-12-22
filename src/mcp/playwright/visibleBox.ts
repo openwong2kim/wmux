@@ -23,7 +23,7 @@ export type FrameClips = Map<Frame, Promise<FrameArea | null>>;
 interface Clipped {
   /** Where the measured box starts, and its visible part, in its own frame. */
   origin: { x: number; y: number };
-  /** Drawn size over layout size, from transforms in its own frame. */
+  /** Drawn size over layout size, from transforms in its own frame; negative when mirrored. */
   scale: { x: number; y: number };
   visible: Box | null;
   framed: boolean;
@@ -62,6 +62,16 @@ function clipToAncestors(node: Element, content: boolean): Clipped {
   const own = inner(node, true);
   const rect = content ? own : node.getBoundingClientRect();
   let { left, top, right, bottom } = rect;
+  // A mirrored iframe draws its document from the opposite edge: a negative
+  // scale, starting there.
+  const { scale } = own;
+  for (let el: Element | null = content ? node : null; el; el = el.assignedSlot ?? el.parentElement) {
+    const style = getComputedStyle(el);
+    const matrix = new DOMMatrixReadOnly(style.transform);
+    const [x, y = x] = style.scale === 'none' ? [1] : style.scale.split(' ').map(Number);
+    if (matrix.a * x < 0) scale.x = -scale.x;
+    if (matrix.d * y < 0) scale.y = -scale.y;
+  }
 
   let position = getComputedStyle(node).position;
   const up = (el: Element): Element | null => {
@@ -83,20 +93,37 @@ function clipToAncestors(node: Element, content: boolean): Clipped {
     const style = getComputedStyle(el);
     if (style.display === 'contents') continue;
     // Paint containment clips like overflow does, whatever overflow says.
-    const paint = /paint|strict|content/.test(style.contain) || style.contentVisibility !== 'visible';
+    const inline = style.display === 'inline';
+    const paint = !inline && (/paint|strict|content/.test(style.contain) || style.contentVisibility !== 'visible');
     // A fixed or absolute box is clipped only from its containing block up.
+    // An inline box takes no transform and no containment, but a filter counts.
     const holdsFixed =
-      paint || style.contain.includes('layout') ||
-      [style.transform, style.translate, style.rotate, style.scale, style.perspective, style.filter, style.backdropFilter]
-        .some((value) => value !== 'none') ||
-      /transform|translate|rotate|scale|perspective|filter|contain/.test(style.willChange);
+      [style.filter, style.backdropFilter].some((value) => value !== 'none') || style.willChange.includes('filter') ||
+      (!inline && (
+        paint || style.contain.includes('layout') ||
+        [style.transform, style.translate, style.rotate, style.scale, style.perspective].some((value) => value !== 'none') ||
+        /transform|translate|rotate|scale|perspective|contain/.test(style.willChange)
+      ));
     if (position === 'fixed' && !holdsFixed) continue;
     if (position === 'absolute' && style.position === 'static' && !holdsFixed) continue;
     position = style.position;
-    if (style.display === 'inline') continue;
+    if (inline) continue;
     // The body's overflow belongs to the viewport unless <html> sets its own.
     const toViewport = el === document.body && getComputedStyle(document.documentElement).overflowX === 'visible';
-    const clip = inner(el, false);
+    // overflow-clip-margin moves the edge out, for overflow: clip on both axes
+    // and for paint containment; a scroller or overflow: hidden ignores it.
+    const flow = `${style.overflowX} ${style.overflowY}`;
+    const spreads = flow === 'clip clip' || (paint && flow === 'visible visible');
+    const [, from, px] = (spreads && /^(content-box|border-box|padding-box)?\s*([\d.]+)?/.exec(style.overflowClipMargin)) || [];
+    const edge = inner(el, from === 'content-box');
+    const outer = from === 'border-box' ? el.getBoundingClientRect() : edge;
+    const margin = Number(px ?? 0);
+    const clip = {
+      left: outer.left - margin * edge.scale.x,
+      top: outer.top - margin * edge.scale.y,
+      right: outer.right + margin * edge.scale.x,
+      bottom: outer.bottom + margin * edge.scale.y,
+    };
     if (paint || (style.overflowX !== 'visible' && !toViewport)) {
       left = Math.max(left, clip.left);
       right = Math.min(right, clip.right);
@@ -107,8 +134,8 @@ function clipToAncestors(node: Element, content: boolean): Clipped {
     }
   }
   return {
-    origin: { x: rect.left, y: rect.top },
-    scale: own.scale,
+    origin: { x: scale.x < 0 ? rect.right : rect.left, y: scale.y < 0 ? rect.bottom : rect.top },
+    scale,
     visible: right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null,
     framed: window !== window.top,
   };
@@ -140,10 +167,11 @@ async function measure(handle: ElementHandle, clips: FrameClips, content: boolea
   if (!outer) return null;
   const shown = intersect(
     {
-      x: outer.origin.x + visible.x * outer.scale.x,
-      y: outer.origin.y + visible.y * outer.scale.y,
-      width: visible.width * outer.scale.x,
-      height: visible.height * outer.scale.y,
+      // A mirrored frame counts from its far edge: the box's far side comes first.
+      x: outer.origin.x + (visible.x + (outer.scale.x < 0 ? visible.width : 0)) * outer.scale.x,
+      y: outer.origin.y + (visible.y + (outer.scale.y < 0 ? visible.height : 0)) * outer.scale.y,
+      width: visible.width * Math.abs(outer.scale.x),
+      height: visible.height * Math.abs(outer.scale.y),
     },
     outer.visible,
   );

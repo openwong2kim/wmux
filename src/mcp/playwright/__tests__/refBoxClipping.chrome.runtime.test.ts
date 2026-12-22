@@ -42,6 +42,7 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
 }
 
 const TARGET = button('target', 'position:absolute;left:200px;top:120px');
+const FIXED = button('target', 'position:fixed;left:200px;top:120px');
 const framed = (style: string) => `<iframe src="FRAME" style="border:4px solid;padding:3px;width:600px;height:400px;${style}"></iframe>`;
 const boxed = (style: string, inner = TARGET) => `<div style="width:100px;height:100px;${style}">${inner}</div>`;
 
@@ -59,6 +60,9 @@ const CASES: { name: string; html: string[]; cross?: boolean; shown: boolean }[]
     { name: 'an iframe with the scale property', html: [framed('scale:.5 .8'), TARGET], cross, shown: true },
     { name: 'an iframe in a scaled box', html: [boxed('transform:scale(.6);transform-origin:0 0', framed('')), TARGET], cross, shown: true },
     { name: 'nested scaled iframes', html: [framed('transform:scale(.8);transform-origin:0 0'), framed('transform:scale(.5);transform-origin:0 0'), TARGET], cross, shown: true },
+    { name: 'a mirrored iframe', html: [framed('transform:scaleX(-1)'), TARGET], cross, shown: true },
+    { name: 'an iframe in a box turned upside down', html: [boxed('transform:rotate(180deg);width:620px;height:420px', framed('scale:.5')), TARGET], cross, shown: true },
+    { name: 'mirrored iframes in each other', html: [framed('scale:-1 1'), framed('transform:scale(-.5,-.5)'), TARGET], cross, shown: true },
     { name: 'a zoomed iframe', html: [framed('zoom:.5'), TARGET], cross, shown: true },
     { name: 'a scaled iframe that clips it', html: [framed('transform:scale(.5);width:150px'), TARGET], cross, shown: false },
   ]),
@@ -72,6 +76,11 @@ const CASES: { name: string; html: string[]; cross?: boolean; shown: boolean }[]
   { name: 'a modal dialog in a clipped track', html: [inTrack(`<dialog ${TOP}width:400px;height:300px">${TARGET}</dialog>`, 'showModal')], shown: true },
   { name: 'a target that is itself a popover', html: [inTrack(`<button popover aria-label="target" ${TOP}left:200px;top:120px;width:100px;height:40px"></button>`, 'showPopover')], shown: true },
   { name: 'a popover that clips it', html: [inTrack(`<div popover ${TOP}width:100px;height:100px">${TARGET}</div>`, 'showPopover')], shown: false },
+  { name: 'a fixed target in an inline box with a transform', html: [boxed('overflow:hidden', `<span style="transform:scale(1)">${FIXED}</span>`)], shown: true },
+  { name: 'a fixed target in an inline box with a filter', html: [boxed('overflow:hidden;position:relative', `<span style="filter:blur(0px)">${FIXED}</span>`)], shown: false },
+  { name: 'overflow: clip with a margin that reaches it', html: [boxed('overflow:clip;overflow-clip-margin:150px;position:relative')], shown: true },
+  { name: 'overflow: clip with a margin that does not', html: [boxed('overflow:clip;overflow-clip-margin:15px;position:relative')], shown: false },
+  { name: 'overflow: hidden, which has no margin', html: [boxed('overflow:hidden;overflow-clip-margin:150px;position:relative')], shown: false },
   { name: 'a clipping ancestor that does not hold it', html: [boxed('overflow:hidden')], shown: true },
 ];
 
