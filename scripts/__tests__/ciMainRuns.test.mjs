@@ -15,6 +15,16 @@ describe('CI runs on main', () => {
     expect(concurrency.group).toContain("github.event_name == 'pull_request' && github.ref || github.sha");
     expect(concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
   });
+
+  // The one exception: the Baseline's macOS leg, for want of macOS runners.
+  it('runs one macOS Baseline leg at a time on main with one waiting, and never cancels a running one', () => {
+    const { jobs } = load('ci-cross-platform-baseline.yml');
+    expect(jobs['baseline-macos'].concurrency).toEqual({
+      group: "baseline-macos-${{ github.event_name == 'push' && 'main' || github.run_id }}",
+      'cancel-in-progress': false,
+    });
+    expect(jobs['baseline-linux'].concurrency).toBeUndefined();
+  });
 });
 
 describe('perf artifact-contract', () => {

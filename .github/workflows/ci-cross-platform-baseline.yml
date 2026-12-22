@@ -30,6 +30,7 @@ concurrency:
   # A push to main gets a group per commit (as ci.yml does) and is never
   # cancelled: with one group per branch, almost every main run was cancelled
   # by the next merge, so a macOS-only regression showed up only on PRs (#2095).
+  # The macOS leg has a group of its own on top of this one, see baseline-macos.
   group: baseline-${{ github.event_name == 'pull_request' && github.ref || github.sha }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -217,6 +218,16 @@ jobs:
   baseline-macos:
     name: Baseline (macos-15)
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # On main at most one leg runs and one waits: GitHub keeps one waiting job
+    # per group and cancels it when a newer one arrives, so the newest commit
+    # has the waiting place, and a running leg is never cancelled. A burst of
+    # merges then costs two legs instead of one per commit. A commit whose leg
+    # lost its place shows it as cancelled; the newer commit's leg covers its
+    # change too. rerun-abandoned-macos.yml does not rerun such a leg. A pull
+    # request's run and one started by hand have a group of their own.
+    concurrency:
+      group: baseline-macos-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-15
     # The leg takes 26-36 min; a hung test must not hold a runner for the 6 h
     # default.

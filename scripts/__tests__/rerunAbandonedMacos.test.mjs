@@ -91,6 +91,16 @@ describe('superseded', () => {
     expect(superseded(run(1, 'push'), run(2, 'push'))).toBe(false);
   });
 
+  it('holds back a Baseline run on main once a newer commit has one: its macOS leg would take the waiting place back', () => {
+    const baseline = (id) => ({ ...run(id, 'push'), path: '.github/workflows/ci-cross-platform-baseline.yml' });
+    expect(superseded(baseline(1), baseline(2))).toBe(true);
+    expect(superseded(baseline(2), baseline(2))).toBe(false);
+    expect(superseded({ ...run(1, 'push'), path: '.github/workflows/ci.yml' }, run(2, 'push'))).toBe(false);
+    // The path it knows is the workflow whose macOS leg shares the group.
+    const { concurrency } = YAML.parse(fs.readFileSync(path.join(ROOT, baseline(1).path), 'utf8')).jobs['baseline-macos'];
+    expect(concurrency.group).toContain("github.event_name == 'push' && 'main'");
+  });
+
   it('does not hold back a run when the newest run cannot be read', () => {
     expect(superseded(run(1), undefined)).toBe(false);
   });

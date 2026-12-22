@@ -18,7 +18,12 @@ name: Rerun abandoned macOS core
 # branch of the same name): all three workflows cancel a pull request's
 # in-progress run when a newer one starts, so rerunning a superseded run would
 # cancel the run of the newer commit. A push run (main) is rerun regardless,
-# since each commit there has a group of its own.
+# since each commit there has a group of its own, with one exception: the
+# Baseline's macOS leg shares one waiting place on main, which the newest commit
+# wins. A leg that lost it looks like one that never got a runner (cancelled, no
+# step run), and rerunning it would take the place back from the newer commit.
+# So a Baseline run on main, too, is rerun only while it is the newest there; a
+# leg that lost its place never is.
 #
 # The rerun request can be refused when the run is rerun at the same moment
 # (on 2026-12-11 a 403 came back while the run's second attempt was starting).
@@ -60,6 +65,8 @@ jobs:
           const DEPENDENT = 'first-run e2e (macos-15)';
           const MACOS = /\((macos-15|macos-arm64)\)$/;
           const LAST_ATTEMPT = 2;
+          /** Its macOS leg shares one concurrency group across the commits of main. */
+          const BASELINE = '.github/workflows/ci-cross-platform-baseline.yml';
           const OK = new Set(['success', 'skipped', 'neutral']);
           const ABANDONED = new Set(['cancelled', 'startup_failure', 'abandoned']);
           /** A macOS job that GitHub gave up on before it ran a step. */
@@ -78,9 +85,13 @@ jobs:
             const lost = notOk.filter(abandoned).map((j) => j.name).join(', ');
             return { rerun: true, why: `abandoned before any step: ${lost}` };
           }
+          /** Whether a rerun of this run can cancel a newer run of its workflow on the branch, or a job of it. */
+          function sharesGroup(run) {
+            return run.event !== 'push' || (run.path ?? '').startsWith(BASELINE);
+          }
           /** Whether a newer run of the same workflow on the same branch would be cancelled by a rerun. */
           function superseded(run, newest) {
-            return run.event !== 'push' && newest != null && newest.id !== run.id;
+            return sharesGroup(run) && newest != null && newest.id !== run.id;
           }
           /** The first (newest) run in a newest-first page that comes from the given head repository. */
           function newestFrom(runs, repo) {
@@ -118,7 +129,7 @@ jobs:
             // the newest from this run's own head repository. The run itself
             // is on one of these pages, so the search ends there at the latest.
             // If the pages run out first, a newer run of this repository may be
-            // further on, so a pull request run is then left alone.
+            // further on, so a run that shares its group is then left alone.
             const branch = encodeURIComponent(now.head_branch ?? '');
             const repo = now.head_repository?.full_name;
             let newest;
@@ -132,7 +143,7 @@ jobs:
             }
             if (now.run_attempt !== attempt || now.status !== 'completed') {
               console.log(`run ${runId} is now on attempt ${now.run_attempt} (${now.status}): no rerun`);
-            } else if (now.event !== 'push' && newest == null && !listEnded) {
+            } else if (sharesGroup(now) && newest == null && !listEnded) {
               console.log(`run ${runId}: no run from ${repo} in the newest 300 runs on ${now.head_branch}, it may be superseded: no rerun`);
             } else if (superseded(now, newest)) {
               console.log(`run ${runId} is superseded by run ${newest.id} on ${now.head_branch}: no rerun`);
