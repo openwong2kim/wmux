@@ -36,6 +36,7 @@ function step(text, name) {
 }
 
 const BUILD = 'Build the native hook bridge';
+const VERSION = 'Check the version info of the native hook bridge';
 const CHECK = 'Check the packaged native hook bridge';
 const WINDOWS = job('build', 'winget');
 const MACOS = job('macos', 'linux');
@@ -71,6 +72,7 @@ describe('release.yml native hook bridge', () => {
     const steps = stepsOf(WINDOWS);
     const order = [
       BUILD,
+      VERSION,
       'Upload unsigned native hook bridge for signing',
       'Sign native hook bridge via SignPath',
       'Replace the unsigned native hook bridge with the signed one',
@@ -89,7 +91,7 @@ describe('release.yml native hook bridge', () => {
       "NATIVE_SIGNING_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG != '' }}",
     );
     // Nothing is built that cannot be signed.
-    for (const name of [BUILD, 'Upload unsigned native hook bridge for signing', 'Sign native hook bridge via SignPath',
+    for (const name of [BUILD, VERSION, 'Upload unsigned native hook bridge for signing', 'Sign native hook bridge via SignPath',
       'Replace the unsigned native hook bridge with the signed one']) {
       expect(step(WINDOWS, name), name).toContain("if: env.NATIVE_SIGNING_ENABLED == 'true'");
     }
@@ -114,6 +116,49 @@ describe('release.yml native hook bridge', () => {
     expect(check).toMatch(/if \(\$hash -ne \$env:WMUX_WIN_NATIVE_SHA256\) \{ Write-Error [^\n]*; exit 1 \}/);
     expect(check).toMatch(/if \(\$sig\.Status -ne 'Valid'\) \{ Write-Error [^\n]*; exit 1 \}/);
     expect(check).toMatch(/if \(\$sig\.SignerCertificate\.Thumbprint -ne \$env:EXPECTED_THUMBPRINT\.ToUpper\(\)\) \{ Write-Error [^\n]*; exit 1 \}/);
+  });
+
+  // The SignPath Foundation terms want the project's name and one version on
+  // every signed file, enforced by the artifact configuration.
+  it('requires the product name and version before signing and on every packaged copy', () => {
+    for (const [name, info] of [[VERSION, '\\$info'], [CHECK, '\\$e\\.VersionInfo']]) {
+      const text = step(WINDOWS, name);
+      expect(text, name).toContain('$version = (Get-Content package.json -Raw | ConvertFrom-Json).version');
+      expect(text, name).toMatch(new RegExp(`if \\(${info}\\.ProductName -cne 'wmux'\\) \\{ Write-Error [^\\n]*; exit 1 \\}`));
+      expect(text, name).toMatch(new RegExp(`if \\(${info}\\.ProductVersion -cne \\$version\\) \\{ Write-Error [^\\n]*; exit 1 \\}`));
+    }
+  });
+
+  it('passes the checked version to SignPath as the parameter its configuration requires', () => {
+    expect(step(WINDOWS, VERSION)).toMatch(/id: native-version\n[\s\S]*"version=\$version" \| Out-File -Append -Encoding utf8 \$env:GITHUB_OUTPUT/);
+    expect(step(WINDOWS, 'Sign native hook bridge via SignPath')).toMatch(
+      /\n {10}parameters: \|\n {12}version: \$\{\{ toJSON\(steps\.native-version\.outputs\.version\) \}\}\n/,
+    );
+    // The text the setup notes give for that configuration.
+    expect(WINDOWS).toContain('<parameter name="version" required="true" />');
+    expect(WINDOWS).toContain('<pe-file path="wmux-native.exe" product-name="wmux" product-version="${version}">');
+  });
+
+  // The signing action leaves its own wmux-native.exe under out/.
+  it('counts only copies inside the packaged app once signing is on, and runs each', () => {
+    expect(step(WINDOWS, 'Sign native hook bridge via SignPath')).toContain('output-artifact-directory: out/signed-native');
+    const check = step(WINDOWS, CHECK);
+    const at = (text) => {
+      const i = check.indexOf(text);
+      expect(i, text).toBeGreaterThanOrEqual(0);
+      return i;
+    };
+    const order = [
+      '$exes = @(Get-ChildItem out -Recurse -Filter "wmux-native.exe")\n',
+      "if ($env:NATIVE_SIGNING_ENABLED -ne 'true') {",
+      "$exes = @($exes | Where-Object { $_.FullName -match '\\\\resources\\\\native-hooks\\\\' })\n",
+      'if ($exes.Count -eq 0) { Write-Error',
+      'foreach ($e in $exes) {',
+      '$printed = (& $e.FullName --version) -join "`n"\n',
+    ].map(at);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(check).toMatch(/if \(\$exes\.Count -eq 0\) \{ Write-Error [^\n]*; exit 1 \}/);
+    expect(check).toMatch(/if \(\$LASTEXITCODE -ne 0 -or -not \$printed\.Contains\('wmux-managed: native-hooks'\)\) \{ Write-Error [^\n]*; exit 1 \}/);
   });
 
   it('touches the stage nowhere after make on Windows', () => {

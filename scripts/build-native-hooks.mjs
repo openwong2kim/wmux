@@ -9,6 +9,10 @@
 // naming the platform it was built for and a hash of the sources it was built
 // from. forge refuses a stage for another platform, or from other sources than
 // the checkout's.
+//
+// On Windows the staged exe also carries a version resource (stampVersionInfo)
+// with package.json's version, so there the version is an input of the binary:
+// the manifest records it, and forge refuses a stage stamped for another one.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +74,8 @@ export function nativeHooksSourceHash(root) {
   return hash.digest('hex');
 }
 
+const readPackage = (root) => JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+
 /** Why `stageDir` must not be packaged from this checkout, or null when it may. */
 export function nativeHooksStageProblem(root, stageDir) {
   let manifest;
@@ -81,10 +87,68 @@ export function nativeHooksStageProblem(root, stageDir) {
   if (manifest.sourceHash !== nativeHooksSourceHash(root)) {
     return `${stageDir} was built from other sources than core/wmux-native in this checkout; rerun node scripts/build-native-hooks.mjs`;
   }
+  if (manifest.platform === 'win32') {
+    const { version } = readPackage(root);
+    if (manifest.version !== version) {
+      return `${stageDir} is stamped for version ${manifest.version}, not ${version}; rerun node scripts/build-native-hooks.mjs`;
+    }
+  }
   return null;
 }
 
-function main() {
+/**
+ * Give a Windows exe the version resource wmux.exe has: @electron/packager
+ * stamps that one with package.json's version, verbatim, as ProductVersion and
+ * FileVersion (a prerelease too: `4.21.0-beta.1`), and with the author as
+ * CompanyName. LegalCopyright is LICENSE's line: wmux.exe still carries
+ * Electron's own, which is not this binary's. SignPath checks ProductName and
+ * ProductVersion before it signs. Run it before signing: any later change
+ * breaks the signature.
+ */
+export async function stampVersionInfo(exe, { version, company, copyright }) {
+  // A dev dependency only this step needs: forge.config.ts and the Linux
+  // server build load this module without it.
+  const { NtExecutable, NtExecutableResource, Resource } = await import('resedit');
+  const image = NtExecutable.from(fs.readFileSync(exe));
+  const resources = NtExecutableResource.from(image);
+  const language = { lang: 1033, codepage: 1200 };
+  const info = Resource.VersionInfo.create({
+    lang: language.lang,
+    // VS_FFI_FILEFLAGSMASK, VOS_NT_WINDOWS32, VFT_APP
+    fixedInfo: { fileFlagsMask: 0x3f, fileOS: 0x40004, fileType: 1 },
+    strings: [],
+  });
+  // The numeric fields, parsed as packager does. The setters also write the
+  // strings as a.b.c.d, so the exact strings go in after them.
+  const [major, minor, patch, revision = 0] = version.split('.').map((part) => parseInt(part, 10));
+  info.setFileVersion(major, minor, patch, revision, language.lang);
+  info.setProductVersion(major, minor, patch, revision, language.lang);
+  info.setStringValues(language, {
+    CompanyName: company,
+    FileDescription: 'wmux native helper',
+    FileVersion: version,
+    InternalName: 'wmux-native',
+    LegalCopyright: copyright,
+    OriginalFilename: nativeHooksBinary('win32'),
+    ProductName: 'wmux',
+    ProductVersion: version,
+  });
+  info.outputToResourceEntries(resources.entries);
+  resources.outputResource(image);
+  fs.writeFileSync(exe, Buffer.from(image.generate()));
+}
+
+/** What the staged binary must answer: the ownership marker, and the first
+ *  words of each self-test the installers probe for. */
+const SELF_TESTS = [
+  [['--version'], NATIVE_HOOKS_MARKER],
+  [['--self-test'], 'wmux-claude-hook protocol '],
+  [['codex', '--self-test'], 'wmux-codex protocol '],
+  [['statusline', '--self-test'], 'wmux-statusline protocol '],
+  [['mcp-shim', '--self-test'], 'wmux-mcp-shim protocol '],
+];
+
+async function main() {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const crate = path.join(root, 'core', 'wmux-native');
   const target = NATIVE_HOOKS_TARGETS[`${process.platform}-${process.arch}`];
@@ -97,17 +161,27 @@ function main() {
   execFileSync('cargo', ['build', '--release', '--locked', '--target', target], { cwd: crate, stdio: 'inherit' });
   const built = path.join(crate, 'target', target, 'release', binary);
 
-  const version = execFileSync(built, ['--version'], { encoding: 'utf8' });
-  if (!version.includes(NATIVE_HOOKS_MARKER)) throw new Error(`${built} --version lacks the ownership marker: ${version}`);
-
   const stage = path.join(root, 'dist', 'native-hooks');
   fs.mkdirSync(stage, { recursive: true });
   for (const name of fs.readdirSync(stage)) fs.unlinkSync(path.join(stage, name));
-  fs.copyFileSync(built, path.join(stage, binary));
-  fs.chmodSync(path.join(stage, binary), 0o755);
+  const staged = path.join(stage, binary);
+  fs.copyFileSync(built, staged);
+  fs.chmodSync(staged, 0o755);
   const manifest = { platform: process.platform, arch: process.arch, target, binary, sourceHash: nativeHooksSourceHash(root) };
+  if (process.platform === 'win32') {
+    const { version, author } = readPackage(root);
+    const copyright = fs.readFileSync(path.join(root, 'LICENSE'), 'utf8').match(/^Copyright .+$/m)[0].trim();
+    await stampVersionInfo(staged, { version, company: author.name, copyright });
+    manifest.version = version;
+  }
+  // On the staged file, the one that ships, not on cargo's output. The
+  // manifest comes last: without it forge does not take the stage.
+  for (const [args, expected] of SELF_TESTS) {
+    const printed = execFileSync(staged, args, { encoding: 'utf8', timeout: 30_000 });
+    if (!printed.includes(expected)) throw new Error(`${staged} ${args.join(' ')} lacks "${expected}": ${printed}`);
+  }
   fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-  console.log(`[build-native-hooks] staged ${path.relative(root, path.join(stage, binary))} (${target})`);
+  console.log(`[build-native-hooks] staged ${path.relative(root, staged)} (${target})`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) void main(); // no top-level await: forge require()s this module

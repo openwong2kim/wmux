@@ -112,6 +112,7 @@
     "patch-package": "^8.0.1",
     "png2icons": "^2.0.1",
     "postcss": "^8.5.8",
+    "resedit": "^2.0.3",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
