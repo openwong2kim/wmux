@@ -6849,6 +6849,7 @@ export const en = {
   'botsPage.onboarding.notInstalled': "Bots talk through Claude Code, and it isn't installed on this computer. Install it, then check again.",
   'botsPage.onboarding.notLoggedIn': "Bots talk through Claude, and Claude isn't signed in on this computer.",
   'botsPage.onboarding.login': "Log in to Claude",
+  'botsPage.onboarding.keyMissing': "Bots are set to use a Claude API key, but there is no saved key this computer can read. Enter the key in Settings › Bots.",
   'botsPage.onboarding.checkAgain': "Check again",
   'botsPage.onboarding.install': "Install Claude Code",
   'botsPage.onboarding.unusable': "Claude Code is installed, but it did not start. Check the install, then check again.",

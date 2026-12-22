@@ -6431,6 +6431,7 @@ export const ko = {
   'botsPage.onboarding.notInstalled': "봇은 Claude Code로 대화하는데, 이 컴퓨터에 설치되어 있지 않아요. 설치한 뒤 다시 확인하세요.",
   'botsPage.onboarding.notLoggedIn': "봇은 Claude로 대화하는데, 이 컴퓨터에서 Claude에 로그인되어 있지 않아요.",
   'botsPage.onboarding.login': "Claude에 로그인",
+  'botsPage.onboarding.keyMissing': "봇이 Claude API 키를 쓰도록 설정되어 있는데, 이 컴퓨터에서 읽을 수 있는 저장된 키가 없어요. 설정 › 봇에서 키를 입력하세요.",
   'botsPage.onboarding.checkAgain': "다시 확인",
   'botsPage.onboarding.install': "Claude Code 설치",
   'botsPage.onboarding.unusable': "Claude Code는 설치되어 있지만 실행되지 않았어요. 설치를 확인한 뒤 다시 확인하세요.",

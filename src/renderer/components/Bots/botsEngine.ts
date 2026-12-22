@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isValidWslDistroName } from '../../../shared/wslDistro';
 
-export type EngineNotReadyReason = 'claude-not-installed' | 'claude-not-logged-in' | 'claude-unusable' | 'unknown';
+export type EngineNotReadyReason = 'claude-not-installed' | 'claude-not-logged-in' | 'claude-key-missing' | 'claude-unusable' | 'unknown';
 
 export interface EngineReadiness {
   ready: boolean;
@@ -32,7 +32,7 @@ interface EngineBridge {
   factoryEngineLogin?: (req?: { botId: string }) => Promise<void>;
 }
 
-const REASONS: ReadonlySet<string> = new Set<EngineNotReadyReason>(['claude-not-installed', 'claude-not-logged-in', 'claude-unusable', 'unknown']);
+const REASONS: ReadonlySet<string> = new Set<EngineNotReadyReason>(['claude-not-installed', 'claude-not-logged-in', 'claude-key-missing', 'claude-unusable', 'unknown']);
 
 /** main's answer, checked (anything unreadable is "unknown"). Pure. */
 export function readReadiness(raw: unknown): EngineReadiness {
@@ -61,7 +61,7 @@ export function bridgeEnginePort(): EnginePort {
 /** Whether the answer holds Start back: only a known reason does (an
  *  unknown answer lets the bot's first turn say what is wrong). Pure. */
 export function blocksStart(r: EngineReadiness | null): boolean {
-  return !!r && !r.ready && (r.reason === 'claude-not-installed' || r.reason === 'claude-not-logged-in' || r.reason === 'claude-unusable');
+  return !!r && !r.ready && (r.reason === 'claude-not-installed' || r.reason === 'claude-not-logged-in' || r.reason === 'claude-key-missing' || r.reason === 'claude-unusable');
 }
 
 /** After a login opens, how often and how long the page asks again (the

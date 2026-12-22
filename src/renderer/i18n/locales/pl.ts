@@ -6777,6 +6777,7 @@ export const pl = {
   'botsPage.onboarding.notInstalled': "Boty rozmawiają przez Claude Code, a nie jest on zainstalowany na tym komputerze. Zainstaluj go i sprawdź ponownie.",
   'botsPage.onboarding.notLoggedIn': "Boty rozmawiają przez Claude, a na tym komputerze Claude nie jest zalogowany.",
   'botsPage.onboarding.login': "Zaloguj się do Claude",
+  'botsPage.onboarding.keyMissing': "Boty mają używać klucza API Claude, ale na tym komputerze nie ma zapisanego klucza, który da się odczytać. Wpisz klucz w Ustawienia › Boty.",
   'botsPage.onboarding.checkAgain': "Sprawdź ponownie",
   'botsPage.onboarding.install': "Zainstaluj Claude Code",
   'botsPage.onboarding.unusable': "Claude Code jest zainstalowany, ale nie uruchomił się. Sprawdź instalację, a potem sprawdź ponownie.",
