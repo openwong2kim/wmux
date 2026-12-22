@@ -39,6 +39,7 @@ import { nativeLauncherPath, type SelfTestVerdict } from '../../../shared/mcpLau
 import { getMcpServerEntry, parseConfig } from '../../../shared/configIO';
 import { BROKER_DEFAULT_ON } from '../../../shared/mcpBroker';
 import { resetBrokerSettingForTests } from '../BrokerSupervisor';
+import { brokerReachable, resetBootLauncherForTests } from '../brokerReach';
 
 const stableDir = () => path.join(tmpHome, '.wmux', 'mcp');
 const nativeCopy = () => nativeLauncherPath(stableDir());
@@ -55,6 +56,7 @@ beforeEach(() => {
   saved = { suffix: process.env.WMUX_DATA_SUFFIX, broker: process.env.WMUX_MCP_BROKER, resourcesPath: process.resourcesPath };
   delete process.env.WMUX_DATA_SUFFIX;
   process.env.WMUX_MCP_BROKER = '1';
+  resetBootLauncherForTests();
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-mcp-native-'));
   resources = path.join(tmpHome, 'app', 'resources');
   fs.mkdirSync(path.join(resources, 'mcp-bundle'), { recursive: true });
@@ -285,5 +287,96 @@ describe('McpRegistrar — upgrade and rollback across several agent CLIs', () =
     }
     expect(fs.readFileSync(f.qwen, 'utf8')).toBe(handEdited);
     expect(JSON.parse(fs.readFileSync(f.claude, 'utf8')).mcpServers.mine).toEqual({ command: 'uvx', args: ['mine'] });
+  });
+});
+
+describe('brokerReachable agrees with what the registrar registers', () => {
+  const register = (selfTest = runsIfGood) => new McpRegistrar({ nativeSelfTest: selfTest }).register('tok');
+  const boot = (selfTest = runsIfGood) => {
+    resetBootLauncherForTests();
+    return register(selfTest);
+  };
+  const dev = { packaged: false, shippedNative: '', stableDir: '', isolated: false };
+
+  it('packaged with the launcher: reachable before and after it is registered', async () => {
+    ship('good');
+    expect(brokerReachable()).toBe(true);
+    await boot();
+    expect(claudeEntry()?.command).toBe(nativeCopy());
+    expect(brokerReachable()).toBe(true);
+  });
+
+  it('packaged without it: the bundle, not reachable, even beside a copy an earlier build left', async () => {
+    expect(brokerReachable()).toBe(false);
+    await boot();
+    expect(claudeEntry()?.command).toBe('node');
+    ship('good');
+    await boot();
+    fs.rmSync(nativeSource());
+    await boot();
+    expect(fs.existsSync(nativeCopy())).toBe(true);
+    expect(claudeEntry()?.command).toBe('node');
+    expect(brokerReachable()).toBe(false);
+  });
+
+  it('a launcher that fails its self-test: the bundle, not reachable once that is recorded', async () => {
+    ship('broken');
+    await boot();
+    expect(claudeEntry()?.command).toBe('node');
+    expect(brokerReachable()).toBe(false);
+    // The next start knows it before registering.
+    resetBootLauncherForTests();
+    expect(brokerReachable()).toBe(false);
+  });
+
+  it('a failing launcher over an earlier copy that passed: still native, still reachable', async () => {
+    ship('good v1');
+    await boot();
+    ship('broken v2');
+    await boot();
+    expect(claudeEntry()?.command).toBe(nativeCopy());
+    expect(brokerReachable()).toBe(true);
+  });
+
+  it.each(['timeout', 'unstartable'] as const)('a self-test that ended in %s: not reachable this run, tried again at the next start', async (verdict) => {
+    ship('good');
+    await boot(async () => verdict);
+    expect(claudeEntry()?.command).toBe('node');
+    expect(brokerReachable()).toBe(false);
+    resetBootLauncherForTests();
+    expect(brokerReachable()).toBe(true);
+  });
+
+  it.each(['timeout', 'unstartable'] as const)('an update whose self-test ended in %s over an approved copy: that copy stays registered, reachable', async (verdict) => {
+    ship('good v1');
+    await boot();
+    ship('good v2');
+    await boot(async () => verdict);
+    expect(claudeEntry()?.command).toBe(nativeCopy());
+    expect(fs.readFileSync(nativeCopy(), 'utf8')).toContain('good v1');
+    expect(brokerReachable()).toBe(true);
+  });
+
+  it('a later re-registration does not change the answer within the run', async () => {
+    ship('good');
+    await boot(async () => 'timeout');
+    await register();
+    expect(claudeEntry()?.command).toBe(nativeCopy());
+    expect(brokerReachable()).toBe(false);
+  });
+
+  it.each([true, false])('an isolated instance (ships the launcher: %s) follows the copy the installed app approved', async (ships) => {
+    ship('good');
+    await boot();
+    if (!ships) fs.rmSync(nativeSource());
+    process.env.WMUX_DATA_SUFFIX = '-isolated';
+    resetBootLauncherForTests();
+    expect(brokerReachable()).toBe(true);
+    fs.rmSync(nativeCopy());
+    expect(brokerReachable()).toBe(false);
+  });
+
+  it('unpackaged: always reachable, through the node shim', () => {
+    expect(brokerReachable(dev)).toBe(true);
   });
 });

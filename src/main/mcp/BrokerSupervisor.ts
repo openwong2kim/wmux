@@ -11,6 +11,7 @@ import { BROKER_EXIT_PATH_OCCUPIED, BROKER_EXIT_PEER_UNAVAILABLE, brokerDecision
 import { readBrokerSetting, type BrokerSettingRead } from '../../shared/brokerSetting';
 import { BROKER_LIMITS_ENV, type BrokerLimits } from '../../shared/brokerLimits';
 import { readBrokerLimitsConfig } from './brokerConfig';
+import { brokerReachable } from './brokerReach';
 
 /**
  * Supervises the shared MCP broker process (Option A,
@@ -137,6 +138,7 @@ export class BrokerSupervisor {
   private readonly brokerOff: BrokerOffEffects;
   private readonly startTimeOf: (pid: number) => bigint | null;
   private readonly readLimits: () => { limits: BrokerLimits; ignored: string[] };
+  private readonly reachable: () => boolean;
   /** The limits the current or last broker was started with; null before the first start. */
   private limits: { limits: BrokerLimits; ignored: string[] } | null = null;
 
@@ -144,7 +146,9 @@ export class BrokerSupervisor {
     brokerOff?: BrokerOffEffects;
     startTimeOf?: (pid: number) => bigint | null;
     readLimits?: () => { limits: BrokerLimits; ignored: string[] };
+    reachable?: () => boolean;
   } = {}) {
+    this.reachable = opts.reachable ?? brokerReachable;
     this.readLimits = opts.readLimits ?? (() => readBrokerLimitsConfig());
     this.brokerOff = opts.brokerOff ?? brokerOffEffects();
     this.startTimeOf = opts.startTimeOf ?? processStartTime;
@@ -220,6 +224,10 @@ export class BrokerSupervisor {
 
   start(): void {
     if (this.stopped || this.child || this.tripped) return;
+    if (!this.reachable()) {
+      console.log('[BrokerSupervisor] no launcher in this build can reach the broker; not starting it (agents use their own MCP server)');
+      return;
+    }
     const script = this.getBrokerScriptPath();
     if (!script) {
       this.scriptMissing = true;
@@ -486,6 +494,13 @@ export class BrokerSupervisor {
     }
     console.log('[BrokerSupervisor] broker pipe orphaned — reclaiming');
     this.start();
+  }
+
+  /** Stop the broker when the registration just proved that no launcher reaches it. */
+  stopIfUnreachable(): void {
+    if (this.reachable()) return;
+    if (this.child) console.log('[BrokerSupervisor] no launcher in this build can reach the broker; stopping it');
+    this.stop();
   }
 
   stop(): void {

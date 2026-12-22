@@ -2072,7 +2072,7 @@ export const en = {
   'settings.mcpBrokerFileProblem': "The saved choice could not be read, so the default applies. Choose again to replace it.",
   'settings.mcpBrokerSaveFailed': "The choice was not saved.",
   'settings.mcpBrokerUnavailable': "The current choice could not be read from wmux.",
-  'settings.mcpBrokerIdleHere': "On Windows the shared process does not host agents yet: each agent keeps its own MCP server, so On only adds an idle process.",
+  'settings.mcpBrokerUnreachable': "Agents cannot connect to the shared process in this build of wmux, so it does not run, even with On. Each agent keeps its own MCP server. Your choice is kept for a build where it works.",
   'settings.mcpBrokerPeerUnavailable': "wmux could not confirm which process connects to the shared process on this system, so it is stopped until wmux restarts. Each agent uses its own MCP server.",
   'settings.mcpBrokerPathOccupied': "Another program holds the shared process's connection name on this system, so the shared process is stopped until wmux restarts. Each agent uses its own MCP server.",
   'settings.mcpRegistered': 'registered',

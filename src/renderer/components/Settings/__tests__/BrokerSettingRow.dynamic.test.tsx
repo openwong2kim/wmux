@@ -185,17 +185,32 @@ describe('BrokerSettingRow', () => {
     expect(text()).not.toContain('The saved choice could not be read');
   });
 
-  it('says where the shared process hosts no agents yet (Windows), and only there', async () => {
+  it('says when no agent can connect to the shared process, and only then', async () => {
     stub(payload({ hostsSessions: false }), async () => payload());
     await render();
-    expect(container.querySelector('[data-testid=settings-mcp-broker-idle]')?.textContent).toBe(
-      'On Windows the shared process does not host agents yet: each agent keeps its own MCP server, so On only adds an idle process.',
+    expect(container.querySelector('[data-testid=settings-mcp-broker-unreachable]')?.textContent).toBe(
+      'Agents cannot connect to the shared process in this build of wmux, so it does not run, even with On. Each agent keeps its own MCP server. Your choice is kept for a build where it works.',
     );
     act(() => root.unmount());
     root = createRoot(container);
     stub(payload(), async () => payload());
     await render();
-    expect(container.querySelector('[data-testid=settings-mcp-broker-idle]')).toBeNull();
+    expect(container.querySelector('[data-testid=settings-mcp-broker-unreachable]')).toBeNull();
+  });
+
+  it('where no agent can connect, still saves the choice, and promises no restart or override', async () => {
+    stub(payload({ hostsSessions: false }), async (s) => payload({ saved: s, hostsSessions: false, next: { on: true, source: 'setting' } }));
+    await render();
+    await act(async () => { radio('On')!.click(); });
+    await settle();
+    expect(setBrokerSetting).toHaveBeenCalledWith('on');
+    expect(radio('On')?.getAttribute('aria-checked')).toBe('true');
+    expect(container.querySelector('[data-testid=settings-mcp-broker-restart]')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    stub(payload({ hostsSessions: false, env: 'on', running: { on: true, source: 'env' }, next: { on: true, source: 'env' } }), async () => payload());
+    await render();
+    expect(container.querySelector('[data-testid=settings-mcp-broker-env]')).toBeNull();
   });
 
   it('renders nothing on an app without the channel', async () => {
