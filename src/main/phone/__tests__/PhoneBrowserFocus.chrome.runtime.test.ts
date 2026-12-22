@@ -38,9 +38,7 @@ function otherOrigin(host: string): string {
   return host.startsWith('127.0.0.1') ? host.replace('127.0.0.1', 'localhost') : host.replace('localhost', '127.0.0.1');
 }
 
-const requests: { path: string; at: number }[] = [];
 function serve(req: http.IncomingMessage, res: http.ServerResponse): void {
-  requests.push({ path: String(req.headers.host) + String(req.url), at: Date.now() });
   const path = String(req.url ?? '/').split('?')[0];
   const host = String(req.headers.host ?? '');
   res.writeHead(200, { 'content-type': 'text/html' });
@@ -142,15 +140,11 @@ function describeMode(mode: Mode): void {
     const { surfaceId } = await launcher!.openTab(`http://127.0.0.1:${port}${path}`, 'ws-1');
     const loaded = `${path}|complete`;
     let last: unknown;
-    const t0 = Date.now(); const trail: string[] = []; const n0 = requests.length;
-    const note = () => { const v = String(last); if (trail.at(-1)?.split('@')[0] !== v) trail.push(`${v}@${Date.now() - t0}`); };
-    try { await eventually(async () => {
+    await eventually(async () => {
       last = await evaluate(surfaceId, 'location.pathname + "|" + document.readyState')
         .catch((err: unknown) => `no answer (${err instanceof Error ? err.message : String(err)})`);
-      note();
       return last === loaded;
     }, PAGE_LOAD_MS, () => `waiting for ${loaded}, the page last said ${String(last)}`);
-    } finally { console.log(`OPENMS ${mode.name} ${Date.now() - t0} trail=${trail.join(' > ')} requests=${requests.slice(Math.max(0, n0 - 4)).map((r) => `${r.path}@${r.at - t0}`).join(',')}`); }
     return surfaceId;
   }
   /** The page's own (main-world) script. */
