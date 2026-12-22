@@ -8,7 +8,7 @@
 //
 // No box is stored anywhere a snapshot writes (RefEntry and IndexedElement
 // carry none), and a stored one would be stale by the time a screenshot is
-// taken anyway, so every row is a live boundingBox() read under one shared
+// taken anyway, so every row is a live read of the visible box under one shared
 // time budget.
 // ---------------------------------------------------------------------------
 
@@ -16,6 +16,7 @@ import type { Page } from 'playwright-core';
 import { listRefEntries, resolveRef } from './snapshot';
 import { listSmartElementsOnPage, resolveSmartRefLocator } from './dom-intelligence';
 import type { Box } from './pointer-path';
+import { visibleBox, type FrameClips } from './visibleBox';
 import type { ScreenshotGeometry } from './screenshotScale';
 
 /** Total wall time for measuring every box. */
@@ -35,7 +36,8 @@ export interface RefBoxCandidate {
   role: string;
   name: string;
   /**
-   * A fresh box in viewport CSS px, or null when the element has none. Must
+   * The visible part of the element in viewport CSS px, or null when nothing
+   * of it shows (no box, or clipped away by its iframe or a scroller). Must
    * stop waiting after `timeoutMs` and release anything it acquired.
    */
   measure: (timeoutMs: number) => Promise<Box | null>;
@@ -129,6 +131,7 @@ export function interleaveByPosition<T>(a: readonly T[], b: readonly T[]): T[] {
  * record belongs to this page.
  */
 export function refBoxCandidates(page: Page): RefBoxCandidate[] {
+  const clips: FrameClips = new Map();
   const refs: RefBoxCandidate[] = listRefEntries(page).map((entry) => ({
     param: 'ref',
     ref: entry.ref,
@@ -141,7 +144,7 @@ export function refBoxCandidates(page: Page): RefBoxCandidate[] {
       const handle = await resolveRef(page, String(entry.ref), { timeout: timeoutMs });
       if (!handle) return null;
       try {
-        return await handle.boundingBox();
+        return await visibleBox(handle, clips);
       } finally {
         await handle.dispose().catch(() => undefined);
       }
@@ -154,8 +157,16 @@ export function refBoxCandidates(page: Page): RefBoxCandidate[] {
     name: element.name,
     // A Locator waits for its element by default; bound it by what is left of
     // the budget so an absent element cannot outlive the screenshot call.
-    measure: async (timeoutMs) =>
-      (await resolveSmartRefLocator(page, element.ref)).boundingBox({ timeout: timeoutMs }),
+    measure: async (timeoutMs) => {
+      const locator = await resolveSmartRefLocator(page, element.ref);
+      const handle = await locator.elementHandle({ timeout: timeoutMs });
+      if (!handle) return null;
+      try {
+        return await visibleBox(handle, clips);
+      } finally {
+        await handle.dispose().catch(() => undefined);
+      }
+    },
   }));
   return interleaveByPosition(refs, smart);
 }
@@ -324,7 +335,7 @@ export async function formatRefBoxTable(
   if (rows.length === 0) lines.push('(none of the snapshot refs is inside the captured area)');
   if (timedOut + outside + cut > 0) {
     lines.push(
-      `Not listed: ${timedOut} timed out, ${outside} outside the capture or without a box, ${cut} cut by the ${rowCap}-row / ${measureCap}-measure caps.`,
+      `Not listed: ${timedOut} timed out, ${outside} outside the capture, clipped away or without a box, ${cut} cut by the ${rowCap}-row / ${measureCap}-measure caps.`,
     );
   }
   return lines.join('\n');
