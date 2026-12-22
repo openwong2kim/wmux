@@ -53,7 +53,7 @@ describe('formatRefBoxTable', () => {
       'ref=1 button "b1" 500,100,50,20',
       'ref=5 button "b5" 990,790,50,50',
     ]);
-    expect(rows[5]).toBe('Not listed: 0 timed out, 2 outside the capture or without a box, 0 cut by the 60-row / 150-measure caps.');
+    expect(rows[5]).toBe('Not listed: 0 timed out, 2 outside the capture, clipped away or without a box, 0 cut by the 60-row / 150-measure caps.');
   });
 
   it('names the parameter each ref belongs in and applies the fullPage offset', async () => {
@@ -107,7 +107,7 @@ describe('formatRefBoxTable', () => {
       { basis: 'viewport CSS px' },
     );
     expect(text).toContain('(none of the snapshot refs is inside the captured area)');
-    expect(text).toContain('1 outside the capture or without a box');
+    expect(text).toContain('1 outside the capture, clipped away or without a box');
   });
 
   it('tells the agent to snapshot first when there are no refs', async () => {
@@ -179,7 +179,7 @@ describe('refBoxCandidates measurement', () => {
     const handle = (ref: number) => {
       created.push(ref);
       return {
-        boundingBox: async () => ({ x: ref, y: ref, width: 10, height: 10 }),
+        evaluate: async () => ({ origin: { x: ref, y: ref }, scale: { x: 1, y: 1 }, visible: { x: ref, y: ref, width: 10, height: 10 }, framed: false }),
         dispose: async () => { disposed.push(ref); },
       };
     };

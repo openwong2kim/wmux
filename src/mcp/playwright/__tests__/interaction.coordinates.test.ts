@@ -172,7 +172,12 @@ beforeEach(() => {
 
 /** A resolved element with a fixed box and nothing else. */
 function boxed(box: { x: number; y: number; width: number; height: number }) {
-  return { boundingBox: async () => box, dispose: async () => undefined };
+  return {
+    boundingBox: async () => box,
+    // What the ref table reads: the box, clipped by nothing.
+    evaluate: async () => ({ origin: box, scale: { x: 1, y: 1 }, visible: box, framed: false }),
+    dispose: async () => undefined,
+  };
 }
 
 describe('browser_click coordinates', () => {
