@@ -45,6 +45,12 @@ const TARGET = button('target', 'position:absolute;left:200px;top:120px');
 const framed = (style: string) => `<iframe src="FRAME" style="border:4px solid;padding:3px;width:600px;height:400px;${style}"></iframe>`;
 const boxed = (style: string, inner = TARGET) => `<div style="width:100px;height:100px;${style}">${inner}</div>`;
 
+/** `element` opened in the top layer, inside a transformed track in a clipping box. */
+const inTrack = (element: string, open: string) =>
+  boxed('overflow:hidden', `<div style="transform:translateX(10px)">${element}</div>`) +
+  `<script>document.querySelector('[data-top]').${open}()</script>`;
+const TOP = 'data-top style="position:fixed;inset:0 auto auto 0;margin:0;border:0;padding:0;max-width:none;max-height:none;';
+
 /** One document per entry, each inside the iframe of the one before. */
 const CASES: { name: string; html: string[]; cross?: boolean; shown: boolean }[] = [
   ...[false, true].flatMap((cross) => [
@@ -62,6 +68,10 @@ const CASES: { name: string; html: string[]; cross?: boolean; shown: boolean }[]
   { name: 'contain: paint around it', html: [boxed('contain:paint;width:400px;height:300px')], shown: true },
   ...['transform:translateX(10px)', 'translate:10px 0', 'rotate:1deg', 'scale:1.1', 'backdrop-filter:blur(1px)', 'will-change:translate'].map((style) => (
     { name: `a clipping ancestor with ${style}`, html: [boxed(`${style};overflow:hidden`)], shown: false })),
+  { name: 'an open popover in a clipped track', html: [inTrack(`<div popover ${TOP}width:400px;height:300px">${TARGET}</div>`, 'showPopover')], shown: true },
+  { name: 'a modal dialog in a clipped track', html: [inTrack(`<dialog ${TOP}width:400px;height:300px">${TARGET}</dialog>`, 'showModal')], shown: true },
+  { name: 'a target that is itself a popover', html: [inTrack(`<button popover aria-label="target" ${TOP}left:200px;top:120px;width:100px;height:40px"></button>`, 'showPopover')], shown: true },
+  { name: 'a popover that clips it', html: [inTrack(`<div popover ${TOP}width:100px;height:100px">${TARGET}</div>`, 'showPopover')], shown: false },
   { name: 'a clipping ancestor that does not hold it', html: [boxed('overflow:hidden')], shown: true },
 ];
 

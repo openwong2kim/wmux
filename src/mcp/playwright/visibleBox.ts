@@ -68,7 +68,18 @@ function clipToAncestors(node: Element, content: boolean): Clipped {
     const parent = el.assignedSlot ?? el.parentNode;
     return parent instanceof ShadowRoot ? parent.host : parent instanceof Element ? parent : null;
   };
-  for (let el = up(node); el && el !== document.documentElement; el = up(el)) {
+  // Drawn above the page, so no ancestor clips it: an open popover, a modal
+  // dialog, a fullscreen element. Its own overflow still clips what it holds.
+  const inTopLayer = (el: Element) =>
+    [':popover-open', ':modal', ':fullscreen'].some((state) => {
+      try {
+        return el.matches(state);
+      } catch {
+        return false; // a Chrome that does not know the state
+      }
+    });
+  const clipper = (el: Element) => (inTopLayer(el) ? null : up(el));
+  for (let el = clipper(node); el && el !== document.documentElement; el = clipper(el)) {
     const style = getComputedStyle(el);
     if (style.display === 'contents') continue;
     // Paint containment clips like overflow does, whatever overflow says.
