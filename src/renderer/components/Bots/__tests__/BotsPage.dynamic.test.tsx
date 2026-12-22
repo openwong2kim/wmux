@@ -2453,17 +2453,32 @@ describe('Bots page', () => {
     await back();
     expect(input().value).toBe('deploy that now, please');
 
-    // The chat open again before it failed: back in the open box, under what
-    // was typed since, and kept from there.
+    // The chat open again before it failed: what is typed there is left as it
+    // is, and the message comes back alone once the box is empty, still the
+    // same message.
     await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    const sentId = ids().at(-1);
+    const failFirst = answer;
     await settings();
     await back();
     await typeText('one more thing');
-    await act(async () => answer(false));
-    expect(input().value).toBe('one more thing\n\ndeploy that now, please');
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    await act(async () => failFirst(false));
+    expect(input().value).toBe('one more thing');
+    await act(async () => answer(true));
+    expect(input().value).toBe('deploy that now, please');
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    expect(ids().at(-1)).toBe(sentId);
+    expect(vi.mocked(rooms.post).mock.calls.filter(([p]) => p.title === 'one more thing')).toHaveLength(1);
+
+    // Replaced by other words while it was sending: neither is lost.
+    await typeText('also check the logs');
     await settings();
+    await act(async () => answer(false));
     await back();
-    expect(input().value).toBe('one more thing\n\ndeploy that now, please');
+    expect(input().value).toBe('also check the logs');
+    await typeText('');
+    expect(input().value).toBe('deploy that now, please');
   });
 
   it('a suggestion sent from a chat that closed, and that did not go, comes back as a suggestion only: the owner\'s own words are kept without it', async () => {

@@ -13,8 +13,12 @@ export interface FailedPost { key: string; clientPostId: string }
 
 const drafts = new Map<string, string>();
 const failed = new Map<string, FailedPost>();
-/** The open chats' boxes, which take back a message that did not go. */
-const open = new Map<string, (text: string, post: FailedPost | null) => void>();
+/** Messages whose chat closed while they were sending and that did not go.
+ *  Never joined to other words: each comes back alone, to an empty box, so
+ *  sent again unchanged it is the same message. */
+const returned = new Map<string, Array<{ text: string; post: FailedPost | null }>>();
+/** The open chats, told when a message of theirs came back. */
+const open = new Map<string, () => void>();
 let focusNext: string | null = null;
 
 export function keptDraft(threadId: string): string {
@@ -35,24 +39,30 @@ export function keepDraft(threadId: string, text: string, post: FailedPost | nul
   else failed.delete(threadId);
 }
 
-/** An open chat's box; returns what closes it. */
-export function openDraftBox(threadId: string, take: (text: string, post: FailedPost | null) => void): () => void {
-  open.set(threadId, take);
-  return () => { if (open.get(threadId) === take) open.delete(threadId); };
+/** The bot was removed: nothing of its chat is kept. */
+export function dropDraft(threadId: string): void {
+  keepDraft(threadId, '');
+  returned.delete(threadId);
 }
 
-/** A message whose chat closed while it was sending did not go: its words
- *  come back, to the box when the chat is open again, else before any kept
- *  since. */
-export function restoreDraft(threadId: string, text: string, post: FailedPost | null = null): void {
+/** A chat is open; returns what closes it. */
+export function openDraftBox(threadId: string, cameBack: () => void): () => void {
+  open.set(threadId, cameBack);
+  return () => { if (open.get(threadId) === cameBack) open.delete(threadId); };
+}
+
+export function returnMessage(threadId: string, text: string, post: FailedPost | null): void {
   if (!text.trim() || !dmThreadBot(threadId)) return;
-  const box = open.get(threadId);
-  if (box) {
-    box(text, post);
-    return;
-  }
-  const now = keptDraft(threadId);
-  keepDraft(threadId, now ? `${text.trimEnd()}\n\n${now}` : text, post);
+  returned.set(threadId, [...(returned.get(threadId) ?? []), { text, post }]);
+  open.get(threadId)?.();
+}
+
+/** The oldest message that came back, handed over once. */
+export function takeReturned(threadId: string): { text: string; post: FailedPost | null } | null {
+  const [first, ...rest] = returned.get(threadId) ?? [];
+  if (rest.length > 0) returned.set(threadId, rest);
+  else returned.delete(threadId);
+  return first ?? null;
 }
 
 /** Put a starting sentence in a closed chat's box, after the words already
@@ -74,6 +84,7 @@ export function takeDraftFocus(threadId: string): boolean {
 export function __resetDraftsForTesting(): void {
   drafts.clear();
   failed.clear();
+  returned.clear();
   open.clear();
   focusNext = null;
 }
