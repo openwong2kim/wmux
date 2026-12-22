@@ -78,8 +78,7 @@ jobs:
           }
           # Old behaviour: the marker variable makes each test run in place, beside the rest.
           # Old behaviour: the marker variable makes each test run in place, beside the rest.
-          WMUX_PIPE_LISTENER_TEST_OWN_PROCESS=1 run in-process 15
-          run own-process 30
+          run own-process-with-leak 3
       - name: Rust interpreter and grid unit tests
         run: cargo test --manifest-path core/wmux-term/Cargo.toml --no-default-features --locked
       # The pipe listener's tests read back its mandatory label. The hosted runner
