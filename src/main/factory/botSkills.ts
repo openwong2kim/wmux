@@ -342,11 +342,11 @@ function view(m: SkillMeta, changed: boolean, now?: number): BotSkillView {
   return {
     name: m.name,
     state: m.state,
-    ...(m.approved ? { description: m.approved.description, version: m.approved.version, approvedAt: m.approved.at } : {}),
+    ...(m.approved ? { description: redactStoredSecrets(m.approved.description), version: m.approved.version, approvedAt: m.approved.at } : {}),
     ...(m.proposed ? {
       proposed: {
         version: m.proposed.version,
-        description: m.proposed.description,
+        description: redactStoredSecrets(m.proposed.description),
         at: m.proposed.at,
         ...(m.proposed.approvalId ? { approvalId: m.proposed.approvalId } : {}),
       },

@@ -17,6 +17,7 @@ import type { BotProfile, BotRole } from '../../../../shared/bot';
 import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
 import type { Pane, Workspace } from '../../../../shared/types';
 import BotsPage, { isStillStarting } from '../BotsPage';
+import { __resetDraftsForTesting } from '../botsDrafts';
 import type { EnginePort } from '../botsEngine';
 import MiniSidebar from '../../Sidebar/MiniSidebar';
 import { focusNotificationTarget } from '../../../hooks/useNotificationListener';
@@ -140,6 +141,7 @@ function seedRooms(on = true) {
 }
 
 beforeEach(() => {
+  __resetDraftsForTesting();
   seq = 0;
   posted = [];
   bots = [botRow(MOA, 'moa', 'hq', 1, 'Moa'), botRow(LEAD, 'lead', 'w1', 2, 'Lead'), botRow(VERIFIER, 'verifier', 'w1', 3, 'Verifier')];
@@ -2349,6 +2351,48 @@ describe('Bots page', () => {
     expect(q(`[data-bot-settings="${VERIFIER}"]`)).not.toBeNull();
     // The ask is taken once: coming back to the page shows the chat.
     expect(useStore.getState().botsSettingsAsk).toBeNull();
+  });
+
+  it('a 1:1 keeps its unsent words while its settings are open; Teach\'s sentence joins them, focused; a message being sent never comes back', async () => {
+    const rooms = api();
+    let answer: (ok: boolean) => void = () => undefined;
+    rooms.post = vi.fn((p: Parameters<RoomsApi['post']>[0]) => new Promise((resolve) => {
+      answer = (ok) => resolve((ok
+        ? { ok: true, card: card({ workspaceId: p.workspaceId, actor: { kind: 'human' }, kind: 'human', title: p.title }) }
+        : { ok: false, code: 'x', message: 'x' }) as never);
+    })) as unknown as RoomsApi['post'];
+    seedRooms();
+    await render(<BotsPage api={rooms} />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const typeText = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), value);
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const settings = () => act(async () => q('[data-bots-settings]')!.click());
+    const back = () => act(async () => q('[data-bot-settings-back]')!.click());
+    await typeText('half a thought');
+    await settings();
+    await act(async () => useStore.getState().openBotFromInbox({ botId: LEAD, draft: 'Learn this: ' }));
+    expect(input().value).toBe('half a thought\n\nLearn this: ');
+    expect(document.activeElement).toBe(input());
+    expect(input().selectionStart).toBe(input().value.length);
+    expect(rooms.post).not.toHaveBeenCalled();
+
+    // Sent, and the chat left before main answered: gone once it went …
+    await typeText('deploy it');
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    await settings();
+    await back();
+    expect(input().value).toBe('');
+    await act(async () => answer(true));
+    // … and back in the box when it did not.
+    await typeText('deploy that');
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    await settings();
+    await act(async () => answer(false));
+    await back();
+    expect(input().value).toBe('deploy that');
   });
 
   it('leaving a settings page with unsaved changes asks first: Keep editing stays, Discard leaves', async () => {

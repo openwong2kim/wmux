@@ -20,9 +20,11 @@ export function keepDraft(threadId: string, text: string): void {
   else drafts.delete(threadId);
 }
 
-/** `text` was sent: a chat closed while it was sending does not bring it back. */
-export function draftSent(threadId: string, text: string): void {
-  if (drafts.get(threadId) === text) drafts.delete(threadId);
+/** A message whose chat closed while it was sending did not go: its words
+ *  come back, before any kept since. */
+export function restoreDraft(threadId: string, text: string): void {
+  const now = keptDraft(threadId);
+  keepDraft(threadId, now ? `${text.trimEnd()}\n\n${now}` : text);
 }
 
 /** Put a starting sentence in a closed chat's box, after the words already

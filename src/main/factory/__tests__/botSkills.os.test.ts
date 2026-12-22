@@ -436,6 +436,10 @@ describe('skill store: main keeps the approval record', () => {
     const r = s.viewText(A, 'report');
     expect(r).toMatchObject({ ok: true, approved: { content: skillMd('report'), references: refs }, proposed: { content: next, references: [] } });
     expect(fs.readFileSync(path.join(wmuxDir, 'factory', BOT_SKILLS_FILENAME), 'utf8')).toBe(record);
+    // A secret stored since is in neither the text nor the description.
+    setRedactedSecrets([{ name: 'TASK_TOKEN', value: 'How to report a task' }]);
+    expect(JSON.stringify(s.viewText(A, 'report'))).not.toContain('How to report a task');
+    __resetRedactedSecretsForTesting();
     // Archived, its approved text can still be read.
     s.archive(A, 'report');
     expect(s.viewText(A, 'report')).toMatchObject({ ok: true, skill: { state: 'archived' }, approved: { content: skillMd('report') } });
