@@ -62,7 +62,7 @@ import { getHermesHost, type HermesHost } from '../../factory/hermesHost';
 import type { HermesReadiness, MyHermesStatus } from '../../../shared/hermesEngine';
 import { confirmMyHermesNatively, myHermesBindRefusal, myHermesStatus, type MyHermesBindDeps, type MyHermesConfirm } from '../../factory/myHermesBind';
 import { getGroupStore } from '../../factory/groupStore';
-import { checkClaudeApiKey, getClaudeApiKeyStore, type ClaudeApiKeyCheck, type ClaudeApiKeySetResult, type ClaudeApiKeyStatus, type ClaudeApiKeyStore } from '../../factory/claudeApiKey';
+import { checkClaudeApiKey, getClaudeApiKeyStore, resolveBotClaudeAuth, type ClaudeApiKeyCheck, type ClaudeApiKeySetResult, type ClaudeApiKeyStatus, type ClaudeApiKeyStore } from '../../factory/claudeApiKey';
 
 export interface FactoryBotRow {
   bot: BotProfile;
@@ -190,6 +190,7 @@ export function factoryTaskApplyHandler(
 
 const DEFAULT_READINESS_DEPS: EngineReadinessDeps = {
   claudeExecutable: resolveClaudeExecutable,
+  claudeAuth: () => resolveBotClaudeAuth(),
   credential: async () => {
     // The folder the bot engine's claude reads (it inherits main's env).
     const r = await loadClaudeCredential(botClaudeConfigDir());

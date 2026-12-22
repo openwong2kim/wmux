@@ -4,8 +4,9 @@
 // (claude-sdk) can run here, without spending a model turn: the claude
 // executable resolves (the same lookup botEngines.ts refuses a spawn on),
 // a Claude sign-in is stored (the same credential check a bot's Claude
-// login_request is settled on, botSecret.rpc.ts), and a short `claude
-// --version` probe succeeds (no billing). The credential is read only to
+// login_request is settled on, botSecret.rpc.ts) or, with Bots set to a Claude
+// API key, a usable key is saved (the decision a bot's turn makes,
+// claudeApiKey.ts), and a short `claude --version` probe succeeds (no billing). The credential is read only to
 // learn that it exists; nothing of it leaves this module.
 //
 // FACTORY_ENGINE_LOGIN starts the sign-in the app already uses for accounts:
@@ -22,11 +23,16 @@
 
 import type { FactoryEngineReadiness } from '../../shared/factoryEngine';
 import { probeClaudeExecutable, type ClaudeProbeDeps } from './claudeProbe';
+import type { BotClaudeAuth } from './claudeApiKey';
 import { redactSecrets } from '../../shared/redactSecrets';
 
 export interface EngineReadinessDeps {
   claudeExecutable: () => string | null;
-  /** loadClaudeCredential's outcome, without the credential. */
+  /** How a bot's turn signs in now (resolveBotClaudeAuth): only the mode is
+   *  read, never the key. */
+  claudeAuth: () => Pick<BotClaudeAuth, 'mode'>;
+  /** loadClaudeCredential's outcome, without the credential. Asked only when
+   *  bots run on the subscription. */
   credential: () => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
   /** Optional: override the version probe (tests). Absent: live probe. */
   probe?: (exe: string) => Promise<{ ok: true; version: string } | { ok: false; detail: string }>;
@@ -60,7 +66,11 @@ export async function engineReadiness(deps: EngineReadinessDeps): Promise<Factor
     };
   }
   try {
-    const r = await deps.credential();
+    const { mode } = deps.claudeAuth();
+    if (mode === 'refused') {
+      return { ready: false, reason: 'claude-key-missing', message: 'Bots are set to a Claude API key, but no usable key is saved on this computer.' };
+    }
+    const r = mode === 'apiKey' ? { ok: true as const } : await deps.credential();
     if (!r.ok) {
       if (r.reason === 'not-found') {
         return { ready: false, reason: 'claude-not-logged-in', message: 'Claude Code is not signed in.' };

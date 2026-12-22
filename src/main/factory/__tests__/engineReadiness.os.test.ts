@@ -1,35 +1,40 @@
 // The default engine's readiness (no model turn) and the Claude sign-in tab.
 
 import { describe, expect, it, vi } from 'vitest';
-import { botClaudeConfigDir, claudeLoginLine, engineReadiness, startEngineLogin, type EngineLoginDeps } from '../engineReadiness';
+import { botClaudeConfigDir, claudeLoginLine, engineReadiness, startEngineLogin, type EngineLoginDeps, type EngineReadinessDeps } from '../engineReadiness';
+import { type ClaudeApiKeyStore, resolveBotClaudeAuth } from '../claudeApiKey';
+
+/** Readiness with bots on the subscription, unless `deps` says otherwise. */
+const readinessOf = (deps: Omit<EngineReadinessDeps, 'claudeAuth'> & Partial<EngineReadinessDeps>) =>
+  engineReadiness({ claudeAuth: () => ({ mode: 'subscription' }), ...deps });
 
 describe('engineReadiness', () => {
   it('no claude executable: not installed, and the credential is never read', async () => {
     const credential = vi.fn(async () => ({ ok: true as const }));
-    const r = await engineReadiness({ claudeExecutable: () => null, credential });
+    const r = await readinessOf({ claudeExecutable: () => null, credential });
     expect(r).toMatchObject({ ready: false, reason: 'claude-not-installed' });
     expect(credential).not.toHaveBeenCalled();
   });
 
   it('not installed natively: names the WSL distro where claude was found', async () => {
     const wslClaude = vi.fn(async () => 'Ubuntu');
-    expect(await engineReadiness({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude }))
+    expect(await readinessOf({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude }))
       .toMatchObject({ ready: false, reason: 'claude-not-installed', wslClaudeDistro: 'Ubuntu' });
   });
 
   it('the WSL probe adds nothing when it finds no claude or fails, and is never asked when claude is installed', async () => {
-    const none = await engineReadiness({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude: async () => null });
+    const none = await readinessOf({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude: async () => null });
     expect(none).not.toHaveProperty('wslClaudeDistro');
-    const failed = await engineReadiness({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude: async () => { throw new Error('wsl.exe missing'); } });
+    const failed = await readinessOf({ claudeExecutable: () => null, credential: async () => ({ ok: true }), wslClaude: async () => { throw new Error('wsl.exe missing'); } });
     expect(failed).toMatchObject({ ready: false, reason: 'claude-not-installed' });
     expect(failed).not.toHaveProperty('wslClaudeDistro');
     const wslClaude = vi.fn(async () => 'Ubuntu');
-    await engineReadiness({ claudeExecutable: () => '/bin/claude', credential: async () => ({ ok: true }), probe: async () => ({ ok: true as const, version: 'x' }), wslClaude });
+    await readinessOf({ claudeExecutable: () => '/bin/claude', credential: async () => ({ ok: true }), probe: async () => ({ ok: true as const, version: 'x' }), wslClaude });
     expect(wslClaude).not.toHaveBeenCalled();
   });
 
   it('installed and signed in: ready when the version probe succeeds', async () => {
-    expect(await engineReadiness({
+    expect(await readinessOf({
       claudeExecutable: () => '/bin/claude',
       credential: async () => ({ ok: true }),
       probe: async () => ({ ok: true as const, version: '2.0.0 (Claude Code)' }),
@@ -37,7 +42,7 @@ describe('engineReadiness', () => {
   });
 
   it('installed and signed in but the version probe fails: unusable', async () => {
-    const r = await engineReadiness({
+    const r = await readinessOf({
       claudeExecutable: () => '/bin/claude',
       credential: async () => ({ ok: true }),
       probe: async () => ({ ok: false as const, detail: 'claude --version exited 127' }),
@@ -48,9 +53,9 @@ describe('engineReadiness', () => {
 
   it('the version probe is never asked when Claude is missing or not signed in', async () => {
     const probe = vi.fn(async () => ({ ok: true as const, version: 'x' }));
-    await engineReadiness({ claudeExecutable: () => null, credential: async () => ({ ok: true }), probe });
+    await readinessOf({ claudeExecutable: () => null, credential: async () => ({ ok: true }), probe });
     expect(probe).not.toHaveBeenCalled();
-    await engineReadiness({
+    await readinessOf({
       claudeExecutable: () => '/bin/claude',
       credential: async () => ({ ok: false, reason: 'not-found' }),
       probe,
@@ -59,15 +64,39 @@ describe('engineReadiness', () => {
   });
 
   it('no stored sign-in: not logged in; an unreadable one: unknown with the sanitized detail', async () => {
-    expect(await engineReadiness({ claudeExecutable: () => '/bin/claude', credential: async () => ({ ok: false, reason: 'not-found' }) }))
+    expect(await readinessOf({ claudeExecutable: () => '/bin/claude', credential: async () => ({ ok: false, reason: 'not-found' }) }))
       .toMatchObject({ ready: false, reason: 'claude-not-logged-in' });
-    const r = await engineReadiness({ claudeExecutable: () => '/bin/claude', credential: async () => ({ ok: false, reason: 'read-error', detail: 'Error EACCES' }) });
+    const r = await readinessOf({ claudeExecutable: () => '/bin/claude', credential: async () => ({ ok: false, reason: 'read-error', detail: 'Error EACCES' }) });
     expect(r).toMatchObject({ ready: false, reason: 'unknown' });
     expect(r.message).toContain('EACCES');
   });
 
+  /** The decision a bot's turn makes, over a store holding `key`. */
+  const onApiKey = (key: string | null) => () =>
+    resolveBotClaudeAuth(() => ({ claudeAuth: 'apiKey' }), () => ({ status: () => ({ set: true }), key: () => key }) as unknown as ClaudeApiKeyStore);
+
+  it('bots on a usable API key: no sign-in is asked for, claude must still run, and the answer never holds the key', async () => {
+    const key = 'sk-test-0123456789abcdef';
+    const credential = vi.fn(async () => ({ ok: false as const, reason: 'not-found' }));
+    const deps = { claudeExecutable: () => '/bin/claude', credential, claudeAuth: onApiKey(key) };
+    expect(await readinessOf({ ...deps, probe: async () => ({ ok: true as const, version: 'x' }) })).toEqual({ ready: true });
+    const broken = await readinessOf({ ...deps, probe: async () => ({ ok: false as const, detail: 'exited 127' }) });
+    expect(broken).toMatchObject({ ready: false, reason: 'claude-unusable' });
+    expect(JSON.stringify(broken)).not.toContain(key);
+    expect(credential).not.toHaveBeenCalled();
+  });
+
+  it('bots on an API key with none usable: key missing, even while Claude is signed in', async () => {
+    const probe = vi.fn(async () => ({ ok: true as const, version: 'x' }));
+    const deps = { claudeExecutable: () => '/bin/claude', credential: async () => ({ ok: true as const }), probe };
+    // Saved but not decryptable here, and none saved.
+    expect(await readinessOf({ ...deps, claudeAuth: onApiKey(null) })).toMatchObject({ ready: false, reason: 'claude-key-missing' });
+    expect(await readinessOf({ ...deps, claudeAuth: () => ({ mode: 'refused' }) })).toMatchObject({ ready: false, reason: 'claude-key-missing' });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it('a throwing lookup reads as unknown, never as ready', async () => {
-    const r = await engineReadiness({ claudeExecutable: () => '/bin/claude', credential: async () => { throw new Error('boom'); } });
+    const r = await readinessOf({ claudeExecutable: () => '/bin/claude', credential: async () => { throw new Error('boom'); } });
     expect(r).toMatchObject({ ready: false, reason: 'unknown' });
   });
 });

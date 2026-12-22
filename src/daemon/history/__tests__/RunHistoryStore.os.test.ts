@@ -113,4 +113,20 @@ describe('durable phone results', () => {
     store.ingest('pane',{}, {...signal('agent.stop','complete'),message:'x'.repeat(900)+'\u001b[31m'});
     expect(store.list().entries[0].summary.length).toBe(600);
   });
+  it('replaces the line of one completed entry, cleaned and capped, with one write', () => {
+    const store = new RunHistoryStore(root);
+    const id = store.ingest('pane',{},signal('agent.stop','complete',1))!;
+    store.ingest('pane',{},signal('agent.stop','complete',2));
+    expect(store.ingest('pane',{},signal('agent.stop','complete',2))).toBeUndefined();
+    expect(store.ingest('pane',{},signal('agent.stop_failure','error',3))).toBeUndefined();
+    store.setSummary(id,'a\nb' + 'x'.repeat(900));
+    const file = path.join(root,'phone-run-history.json');
+    const summaries = new RunHistoryStore(root).list().entries.map(x=>x.summary);
+    expect(summaries).toEqual(['Result summary','Result summary','a b' + 'x'.repeat(597)]);
+    const before = fs.readFileSync(file+'.bak','utf8');
+    store.setSummary(id,'a\nb' + 'x'.repeat(900));
+    store.setSummary(id,' \n ');
+    store.setSummary('gone','text');
+    expect(fs.readFileSync(file+'.bak','utf8')).toBe(before);
+  });
 });

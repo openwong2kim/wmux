@@ -395,8 +395,9 @@ export function ownerSetSecret(raw: unknown, deps: OwnerSecretDeps): OwnerSecret
 }
 
 /** FACTORY secret decline: the owner does not have the key an open card asks
- *  for. The card and the same bot's other open cards for that name close,
- *  with one fact card and one wake; the store is not touched. */
+ *  for, or closes a request for a connection's key (which no card can take,
+ *  stored or not). The card and the same bot's other open cards for that
+ *  name close, with one fact card and one wake; the store is not touched. */
 export function ownerDeclineSecret(raw: unknown, deps: OwnerSecretDeps): { ok: true } | { ok: false; code: string; message: string } {
   const store = deps.store();
   const writer = deps.writer();
@@ -406,18 +407,21 @@ export function ownerDeclineSecret(raw: unknown, deps: OwnerSecretDeps): { ok: t
   if (typeof card === 'string') return { ok: false, code: 'invalid_card', message: card };
   const name = card.refs?.secretName;
   if (!name || card.actor.kind !== 'bot') return { ok: false, code: 'invalid_card', message: 'the card names no key' };
-  if (store.has(name)) return { ok: false, code: 'already_stored', message: `${name} is already stored.` };
+  const connection = (deps.isConnectionKey ?? ((n: string) => isConnectionKey(n)))(name);
+  if (!connection && store.has(name)) return { ok: false, code: 'already_stored', message: `${name} is already stored.` };
   const botId = card.actor.botId;
   const closed = settleRequest(
     writer,
     deps.ports(),
     card,
-    {
+    connection ? `Request closed: ${name} is a connection's key` : {
       title: `Key not available: ${name}`,
       body: 'The owner does not have this key. The bot is to go on without it, and not ask again unless the owner brings it up.',
       notice: { code: 'secret.declined', args: { name } },
     },
-    `The owner does not have the key ${name} you asked for. Do not ask for it again unless the owner brings it up. Go on without it, or say what cannot be done without it.`,
+    connection
+      ? `The owner closed your request for ${name}: it is a connection's key, entered only in Settings › Bots › Connections. Do not ask for it with secret_request.`
+      : `The owner does not have the key ${name} you asked for. Do not ask for it again unless the owner brings it up. Go on without it, or say what cannot be done without it.`,
     true,
   );
   if (!closed) return { ok: false, code: 'not_saved', message: 'The request could not be closed. Try again.' };

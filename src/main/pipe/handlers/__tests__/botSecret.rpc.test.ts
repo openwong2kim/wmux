@@ -280,6 +280,17 @@ describe('the owner does not have the key', () => {
     expect(wakes).toHaveLength(1);
   });
 
+  it('a request for a connection\'s key can be closed, stored or not, and the bot is told where it is entered', () => {
+    const id = ask();
+    expect(store.set('NPM_TOKEN', VALUE).ok).toBe(true);
+    expect(ownerDeclineSecret(card(id), { ...deps, isConnectionKey: () => true })).toEqual({ ok: true });
+    expect(writer.get('ws-1', id)?.state).toBe('resolved');
+    expect(writer.read('ws-1', {}).cards.filter((c) => c.notice?.code === 'secret.declined')).toEqual([]);
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0].reason).toMatchObject({ text: expect.stringContaining('Settings › Bots › Connections') });
+    expect(store.has('NPM_TOKEN')).toBe(true);
+  });
+
   it('a card that could not be closed answers not ok and wakes nobody', () => {
     const id = ask();
     vi.spyOn(writer, 'setState').mockReturnValue(null);

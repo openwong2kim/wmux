@@ -126,12 +126,12 @@ describe('OwnerRequestAnswers', () => {
   });
 
   it('a connection\'s key is entered in its connection: no Enter key, the card says where', async () => {
-    setBotSecretPort({ ...secretPort, state: async () => ({ ok: true, stored: false, connection: true }) });
+    setBotSecretPort({ ...secretPort, state: async () => ({ ok: true, stored: true, connection: true }) });
     act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
     await flush();
     expect(container.querySelector('[data-testid="secret-request-connection"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="secret-request-enter"]')).toBeNull();
-    expect(container.querySelector('[data-testid="secret-request-decline"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="secret-request-decline"]')?.textContent).toBe('botSecret.closeRequest');
   });
 
   it('Enter key → dialog with the bot and env name, the bot\'s words as plain text; the value is sent once and cleared', async () => {
