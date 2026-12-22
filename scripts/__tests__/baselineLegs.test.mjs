@@ -19,6 +19,8 @@ describe('Cross-Platform Baseline legs', () => {
     const commands = linux.strategy.matrix.include.map((leg) => leg.command);
     const shards = commands.flatMap((c) => /^npm run test:parallel -- --shard=(\d+)\/(\d+)$/.exec(c)?.slice(1).map(Number) ?? []);
     const count = shards[1];
+    // Without this, a matrix with no shard at all would leave count undefined and pass.
+    expect(count).toBe(2);
     expect(commands.slice().sort()).toEqual([
       ...Array.from({ length: count }, (_, i) => `npm run test:parallel -- --shard=${i + 1}/${count}`),
       'npm run test:runtime',
