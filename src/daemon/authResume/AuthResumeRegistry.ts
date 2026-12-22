@@ -118,6 +118,14 @@ export class AuthResumeRegistry {
 
   /** A turn of this pane ended on its sign-in. */
   noteLost(sessionId: string, key: string): void {
+    // First: a pane that is not ours to continue (inside WSL, on its own key, a
+    // bot's) can run on another sign-in than its key says, so its loss says
+    // nothing about the account.
+    const identity = this.deps.identify(sessionId);
+    if (!identity) {
+      this.forget(sessionId);
+      return;
+    }
     const now = this.now();
     const prev = this.entries.get(sessionId);
     const account = this.account(key);
@@ -128,11 +136,6 @@ export class AuthResumeRegistry {
       this.deps.log?.(`[auth] ${sessionId} failed on its sign-in again; no pane of that account is continued`);
       account.signal = null;
       account.probe = undefined;
-    }
-    const identity = this.deps.identify(sessionId);
-    if (!identity) {
-      this.entries.delete(sessionId);
-      return;
     }
     this.entries.set(sessionId, {
       sessionId, key, identity, lostAt: now, ours: false, retryAt: 0,

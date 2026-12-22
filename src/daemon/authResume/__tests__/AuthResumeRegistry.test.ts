@@ -304,6 +304,14 @@ describe('AuthResumeRegistry', () => {
     expect(sent).toEqual(['w1', 'w1']);
   });
 
+  it("a loss in a pane that is not ours to continue leaves the account's evidence in place", async () => {
+    lose('w1');
+    reg.noteSignedIn(A);
+    lose('wsl'); // no identity, and a prompt after the evidence
+    await pass();
+    expect(sent).toEqual(['w1']);
+  });
+
   it('a pane moved to another conversation is forgotten', async () => {
     lose('w1');
     lose('w2');
