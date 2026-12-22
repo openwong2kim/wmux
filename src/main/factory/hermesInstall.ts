@@ -236,7 +236,11 @@ export function readHermesInstall(exe: string, home: string, deps: HermesInstall
   }
   const version = typeof stamp?.baseVersion === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(stamp.baseVersion) ? stamp.baseVersion : null;
   const commit = typeof stamp?.commit === 'string' && /^[0-9a-f]{40,64}$/.test(stamp.commit) ? stamp.commit : null;
-  if (!stamp || !version || !commit) return { ok: false, why: 'unreadable', message: `The Hermes install in ${checkout} does not say which release it is.` };
+  if (!stamp || !version || !commit) {
+    // Releases before the stamp wrote their version in the module.
+    const old = parseInstallVersion(read(module, VERSION_MAX_BYTES) ?? '');
+    return { ok: false, why: 'unreadable', message: `The Hermes install in ${checkout} does not say which release it is.`, ...(old ? { version: old } : {}) };
+  }
   const refuse = (why: HermesInstallRefusal, message: string): HermesInstallRead => ({ ok: false, why, message, version });
   // Only a checkout Hermes updates by itself builds dependencies for another
   // home (hermes_cli/venv_sync.py prepare_launch); the desktop app's does not.

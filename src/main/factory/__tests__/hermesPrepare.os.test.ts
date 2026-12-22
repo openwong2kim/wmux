@@ -186,6 +186,11 @@ describe('HermesHost before R is ready', () => {
     const hostOf = (exe: string) => new HermesHost({ wmuxDir: () => wmuxDir, resolveExe: () => exe, readInstall: read, run, log: () => undefined });
     expect(await hostOf(install({ stamp: { baseVersion: '0.23.0' } })).readiness()).toMatchObject({ reason: 'unsupported', version: '0.23.0' });
     expect(await hostOf(install({ stamp: { baseVersion: '0.21.9' } })).readiness()).toMatchObject({ reason: 'outdated' });
+    // A release from before the stamp says its version in the module.
+    const old = install({ stamp: null });
+    fs.rmSync(path.join(dir, 'home', '.hermes', 'hermes-agent', 'install-stamp.json'));
+    write(path.join(dir, 'home', '.hermes', 'hermes-agent', 'hermes_cli', '__init__.py'), '__version__ = "0.19.0"\n');
+    expect(await hostOf(old).readiness()).toMatchObject({ reason: 'outdated', version: '0.19.0' });
     expect(await hostOf(install({ stamp: { distance: 3 } })).readiness()).toMatchObject({ reason: 'main-branch', command: 'hermes update --set-channel stable' });
     write(path.join(hermesRoot(wmuxDir), 'config.yaml'), 'a: [1');
     const host = hostOf(install());

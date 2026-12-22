@@ -410,7 +410,11 @@ export function hermesGate(deps: {
   if (!deps.exe) return no(notReady('not-installed', 'Hermes is not installed (no hermes executable found).'));
   const r = (deps.read ?? ((exe) => readHermesInstall(exe, realPath(defaultHermesHome()))))(deps.exe);
   if (!r.ok) {
-    if (r.why === 'unreadable') return no(notReady('unknown', r.message));
+    if (r.why === 'unreadable') {
+      return no(r.version && hermesVersionStatus(r.version) === 'outdated'
+        ? notReady('outdated', `Hermes ${r.version} is older than ${HERMES_VERSION_MIN}.`, r.version)
+        : notReady('unknown', r.message));
+    }
     const command = r.why === 'main-branch' ? HERMES_STABLE_COMMAND : r.why === 'install-unclear' ? HERMES_UPDATE_COMMAND : undefined;
     return no({ ...notReady(r.why, r.message, r.version), ...(command ? { command } : {}) });
   }
