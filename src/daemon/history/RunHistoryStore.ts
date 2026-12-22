@@ -72,7 +72,8 @@ export class RunHistoryStore {
     return { entries, nextOffset: offset + entries.length < newest.length ? offset + entries.length : null };
   }
 
-  ingest(sessionId: string, env: Record<string,string>, data: HookAgentEventData, handoffFrom?: StoredHandoffFrom, failure?: TurnFailure) {
+  /** Record a turn's end. Returns the new entry's id when it is a completed turn's. */
+  ingest(sessionId: string, env: Record<string,string>, data: HookAgentEventData, handoffFrom?: StoredHandoffFrom, failure?: TurnFailure): string | undefined {
     if (isBrainPty({id:sessionId,env})) return;
     const kind = data.signal.kind;
     if (data.source !== 'hook') return;
@@ -103,6 +104,16 @@ export class RunHistoryStore {
     const summary = outcome === 'completed' && typeof reported === 'string' && reported.trim() ? reported : data.message;
     this.append({id,sessionId,workspace,agent,outcome,at,summary:clean(summary,RUN_HISTORY_SUMMARY_MAX),...(handoffFrom ? {handoffFrom} : {}),
       ...(outcome === 'failed' && failure ? {failure} : {})});
+    return outcome === 'completed' ? id : undefined;
+  }
+
+  /** Give a completed entry the agent's own last words, found after it was recorded. One save, none when nothing changes. */
+  setSummary(id: string, text: string) {
+    const entry = this.entries.find(e => e.id === id);
+    const summary = clean(text, RUN_HISTORY_SUMMARY_MAX);
+    if (!entry || entry.outcome !== 'completed' || !summary || entry.summary === summary) return;
+    entry.summary = summary;
+    this.save();
   }
 
   /**
