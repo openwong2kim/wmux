@@ -315,6 +315,32 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(hookBlock().native).toBe(out.codexNative.hooks);
   });
 
+  it('an install whose self-test times out leaves an entry on the copy, and a first one writes node; each says so', async () => {
+    writeCodexConfig('model = "o3"\n');
+    const slow = path.join(home, 'slow');
+    fs.writeFileSync(slow, '');
+    const native = fakeNative(home, undefined, slow);
+    const install = (selfTestTimeoutMs?: number) => installLifecycleIntegrations(pathsWith(native), { codexVersionOutput: VERSION_OK, selfTestTimeoutMs });
+    const first = install(300);
+    expect(first.codexNative).toMatchObject({ hooks: null, notify: null, selfTestTimedOut: true });
+    expect(first.codexNative.reason).toBe('self-test gave no answer in 300 ms; notify runs on node until `wmux setup-hooks` runs again');
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+    // It answers: the same command moves both entries to the copy.
+    fs.unlinkSync(slow);
+    const copy = install().codexNative.notify!;
+    expect(copy).toContain('wmux-codex-native');
+    const text = readConfig();
+    // The next release's build, slow again on its first run.
+    fs.writeFileSync(slow, '');
+    fs.appendFileSync(native, '\n');
+    const again = install(300);
+    expect(again.codexNative).toMatchObject({ copy: { action: 'refreshed' }, hooks: copy, notify: copy, selfTestTimedOut: true });
+    expect(again.codexNative.reason).toBe('self-test gave no answer in 300 ms; notify stays on the native copy, and the next wmux start tests it again');
+    expect(readConfig()).toBe(text);
+    fs.unlinkSync(slow);
+    expect(await refreshCodexNativeAtBoot(pathsWith(native))).toMatchObject({ native: true, reason: null, notify: { wrote: false } });
+  });
+
   it('never runs a destination wmux does not own', () => {
     writeCodexConfig('model = "o3"\n');
     const dest = path.join(home, '.wmux', 'hooks', codexNativeBasename());
@@ -439,7 +465,7 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     const shipped = fakeNative(home, { notify: lfSha(paths.codex.destinationPath) }, slow);
     const text = readConfig();
     const out = await refreshCodexNativeAtBoot(pathsWith(shipped), 300);
-    expect(out).toMatchObject({ state: 'checked', copy: { action: 'refreshed' }, notify: { wrote: false }, reason: expect.stringContaining('no answer in 300 ms') });
+    expect(out).toMatchObject({ state: 'checked', copy: { action: 'refreshed' }, native: true, notify: { wrote: false }, reason: expect.stringContaining('no answer in 300 ms') });
     expect(readConfig()).toBe(text);
     expect(cachedCodexSelfTest(copy)).toBeNull();
     fs.unlinkSync(slow);
@@ -454,7 +480,7 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     // NUL bytes: no shell falls back to reading it as a script.
     fs.writeFileSync(broken, Buffer.from('\0\0wmux-managed: native-hooks\0'));
     const out = await refreshCodexNativeAtBoot(pathsWith(broken));
-    expect(out).toMatchObject({ state: 'checked', notify: { wrote: true }, reason: 'self-test did not run' });
+    expect(out).toMatchObject({ state: 'checked', native: false, notify: { wrote: true }, reason: 'self-test did not run' });
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
   });
 

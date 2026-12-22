@@ -447,7 +447,7 @@ const norm = (p: string): string => p.replace(/\\/g, '/');
 /** What `wmux-native codex --self-test` prints: the SHA-256 (CRLF read as LF)
  *  of each bridge the binary was ported from. */
 const CODEX_SELF_TEST = /^wmux-codex protocol 1 hooks ([0-9a-f]{64}) notify ([0-9a-f]{64}) thread ([0-9a-f]{64})$/;
-const CODEX_SELF_TEST_TIMEOUT_MS = 5000;
+export const CODEX_SELF_TEST_TIMEOUT_MS = 5000;
 
 function lfSha256(file: string): string | null {
   try {
@@ -492,7 +492,14 @@ export function cacheCodexSelfTest(binary: string, line: string): void {
   } catch { /* the next check runs the binary again */ }
 }
 
-export interface CodexNativePins { hooks: boolean; notify: boolean; reason: string | null }
+export interface CodexNativePins {
+  hooks: boolean;
+  notify: boolean;
+  reason: string | null;
+  /** The self-test gave no answer in time, which proves nothing about the
+   *  binary (an antivirus scan is slowest on a new file). */
+  timedOut?: true;
+}
 
 /** Judge a self-test answer against the installed bridges: an entry passes
  *  when its bridge, and the thread module beside it, are the files the
@@ -511,18 +518,21 @@ export function codexPinsFromSelfTest(
 
 /** Which Codex entries may run `binary`. Runs its self-test once (cached by
  *  the binary's size and mtime); anything else (it does not start, times
- *  out, prints something else) passes nothing. For the CLI: it blocks. */
+ *  out, prints something else) passes nothing, and `timedOut` tells a timeout
+ *  from the rest. For the CLI: it blocks. */
 export function checkCodexNativePins(
   binary: string,
   bridges: { hooks?: string; notify?: string; thread: string },
+  timeoutMs = CODEX_SELF_TEST_TIMEOUT_MS,
 ): CodexNativePins {
   const none = (reason: string) => ({ hooks: false, notify: false, reason });
   if (!fs.existsSync(binary)) return none('not installed');
   let line = cachedCodexSelfTest(binary);
   if (line === null) {
     const run = spawnSync(binary, ['codex', '--self-test'], {
-      encoding: 'utf8', timeout: CODEX_SELF_TEST_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8', timeout: timeoutMs, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
     });
+    if ((run.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return { ...none(`self-test gave no answer in ${timeoutMs} ms`), timedOut: true };
     if (run.error || run.status !== 0) return none(`self-test did not run (${run.error?.message ?? `exit ${run.status}`})`);
     line = run.stdout.trim();
     if (CODEX_SELF_TEST.test(line)) cacheCodexSelfTest(binary, line);

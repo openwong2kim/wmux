@@ -2837,6 +2837,7 @@ export async function handleSetupHooks(args: string[], jsonMode: boolean): Promi
     } else {
       console.log(`codex notify: already registered in ${integrations.codexNotify.configPath}`);
     }
+    if (integrations.codexNative.selfTestTimedOut) console.warn(`codex native copy: ${integrations.codexNative.reason}`);
     printAssetInstall('opencode plugin', integrations.opencodePlugin);
     console.log(`opencode terminal chat: ${opencodeTerminalChat.state}`);
     if (opencodeTerminalChat.state === 'manual-config') console.log(`Add ${opencodeTerminalChat.pluginUrl} to the plugin array in ${opencodeTerminalChat.configPath} (or tui.jsonc).`);
