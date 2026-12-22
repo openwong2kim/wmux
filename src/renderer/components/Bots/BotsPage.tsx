@@ -52,6 +52,7 @@ import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
 import { mergeChatSearch, useBotsChatSearch } from './useBotsChatSearch';
 import { BotsChat, BotsNeedsYou } from './BotsChat';
 import { BotSettingsPage } from './BotSettingsPage';
+import { startDraft } from './botsDrafts';
 import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
 import { confirmBotsAlreadyOn, useBotsPlanConsent } from './BotsPlanConsent';
 import { showWorkspaces } from '../../utils/showWorkspaces';
@@ -827,6 +828,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
         selectNow(groupConversationId(groupId));
         return;
       }
+      if (openAsk.draft) startDraft(dmThreadId(openAsk.botId), openAsk.draft);
       selectNow(conversationId);
       if (thread && dmThreadBot(thread.threadId) !== openAsk.botId) setThreadAsk({ conversationId, ...thread, nonce: openAsk.nonce });
       if (openAsk.workItem !== undefined) setWorkAsk({ conversationId, n: openAsk.workItem, nonce: openAsk.nonce });
