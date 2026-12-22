@@ -22,6 +22,7 @@ import {
   handleSecretList,
   handleSecretRequest,
   loginPageUrl,
+  ownerDeclineSecret,
   ownerDeleteSecret,
   ownerLogin,
   ownerSetSecret,
@@ -237,6 +238,47 @@ describe('the owner stores a value', () => {
     const listed = await ipcHandlers.get(BOT_SECRET_IPC.list)!({ sender: wc, senderFrame: mainFrame }, {});
     expect(listed).toMatchObject({ ok: true, cannotStore: { code: 'basic_text' } });
     expect(await ipcHandlers.get(BOT_SECRET_IPC.set)!({ sender: wc, senderFrame: mainFrame }, { name: 'NPM_TOKEN', value: 'abcdefgh12345678' })).toMatchObject({ ok: false, code: 'basic_text' });
+  });
+});
+
+describe('the owner does not have the key', () => {
+  const ask = (name = 'NPM_TOKEN') => (handleSecretRequest({ name, label: 'npm token', why: 'publish' }, botCtx, deps) as { cardId: string }).cardId;
+  const card = (cardId: string) => ({ workspaceId: 'ws-1', cardId });
+  const VALUE = 'abcdefgh12345678';
+
+  it('closes every open card of that bot for that name, with one fact card and one wake, and stores nothing', () => {
+    const [first, second, other] = [ask(), ask(), ask('GH_TOKEN')];
+    expect(ownerDeclineSecret(card(first), deps)).toEqual({ ok: true });
+    expect([first, second, other].map((id) => writer.get('ws-1', id)?.state)).toEqual(['resolved', 'resolved', 'open']);
+    const facts = writer.read('ws-1', {}).cards.filter((c) => c.kind === 'fact');
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ actor: { kind: 'system' }, notice: { code: 'secret.declined', args: { name: 'NPM_TOKEN' } } });
+    expect(phoneRoomCard(facts[0] as never, () => null)).toMatchObject({ notice: { code: 'secret.declined', args: { name: 'NPM_TOKEN' } } });
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0].reason).toMatchObject({ kind: 'human', text: expect.stringContaining('does not have the key NPM_TOKEN') });
+    expect(store.list()).toEqual([]);
+    // Then a value for the closed card: refused, nothing stored, no wake.
+    expect(ownerSetSecret({ name: 'NPM_TOKEN', value: VALUE, ...card(first) }, deps)).toMatchObject({ ok: false, code: 'invalid_card' });
+    expect(ownerDeclineSecret(card(second), deps)).toMatchObject({ ok: false, code: 'invalid_card' });
+    expect(store.list()).toEqual([]);
+    expect(wakes).toHaveLength(1);
+  });
+
+  it('is refused once the key is stored, on that card or another', () => {
+    const [first, second] = [ask(), ask()];
+    expect(ownerSetSecret({ name: 'NPM_TOKEN', value: VALUE, ...card(first) }, deps)).toMatchObject({ ok: true });
+    expect(ownerDeclineSecret(card(first), deps)).toMatchObject({ ok: false, code: 'invalid_card' });
+    expect(ownerDeclineSecret(card(second), deps)).toMatchObject({ ok: false, code: 'already_stored' });
+    expect(store.has('NPM_TOKEN')).toBe(true);
+    expect(wakes).toHaveLength(1);
+  });
+
+  it('a card that could not be closed answers not ok and wakes nobody', () => {
+    const id = ask();
+    vi.spyOn(writer, 'setState').mockReturnValue(null);
+    expect(ownerDeclineSecret(card(id), deps)).toMatchObject({ ok: false, code: 'not_saved' });
+    expect(wakes).toEqual([]);
+    expect(writer.read('ws-1', {}).cards.filter((c) => c.kind === 'fact')).toEqual([]);
   });
 });
 

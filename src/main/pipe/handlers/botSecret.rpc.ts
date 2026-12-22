@@ -12,9 +12,10 @@
 //   botLogin.request   a bot: posts a `login_request` card (refs.label = the
 //                      service; refs.url = a website's https login page).
 // The owner's writes are main-window IPC only (BOT_SECRET_IPC, the main
-// window's top frame), never a pipe RPC: storing or deleting a value, and
-// completing a login card. Storing answers names and use only; the value
-// goes from the modal to the store and nowhere else.
+// window's top frame), never a pipe RPC: storing or deleting a value, saying
+// they do not have a key asked for, and completing a login card. Storing
+// answers names and use only; the value goes from the modal to the store and
+// nowhere else.
 
 import os from 'node:os';
 import path from 'node:path';
@@ -34,6 +35,7 @@ import { GENERAL_THREAD, dmThreadBot, dmThreadId, parseThreadId, type RoomCard, 
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import {
+  type RoomCardInput,
   getRoomWriter,
   isClientId,
   isRoomWorkspaceId,
@@ -330,11 +332,16 @@ function openRequestCard(writer: RoomWriter, workspaceId: unknown, cardId: unkno
 }
 
 /** Close a request card and wake the bot that asked, with the owner's
- *  words (a name and a service, never a value). */
-function settleRequest(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, card: RoomCard, done: string, wakeText: string): void {
-  if (!writer.setState(card.workspaceId, card.id, 'resolved')) return;
-  writer.append({ workspaceId: card.workspaceId, threadId: card.threadId, kind: 'fact', actor: { kind: 'human' }, title: done });
-  if (card.actor.kind !== 'bot') return;
+ *  words (a name and a service, never a value). `done`: the fact card's
+ *  title, or the whole system card. False when the card did not close:
+ *  nothing is posted and nobody is woken. */
+function settleRequest(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, card: RoomCard, done: string | Pick<RoomCardInput, 'title' | 'body' | 'notice'>, wakeText: string): boolean {
+  if (!writer.setState(card.workspaceId, card.id, 'resolved')) return false;
+  writer.append({
+    workspaceId: card.workspaceId, threadId: card.threadId, kind: 'fact',
+    ...(typeof done === 'string' ? { actor: { kind: 'human' }, title: done } : { actor: { kind: 'system' }, ...done }),
+  });
+  if (card.actor.kind !== 'bot') return true;
   try {
     ports.wakes?.enqueue({
       botId: card.actor.botId,
@@ -346,6 +353,7 @@ function settleRequest(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, car
   } catch (err) {
     console.warn('[factory] secrets: the asking bot was not woken', err instanceof Error ? err.message : '');
   }
+  return true;
 }
 
 /** FACTORY secret set: store one value from the modal. The answer never
@@ -382,6 +390,42 @@ export function ownerSetSecret(raw: unknown, deps: OwnerSecretDeps): OwnerSecret
     );
   }
   return { ok: true, entry: r.entry };
+}
+
+/** FACTORY secret decline: the owner does not have the key an open card asks
+ *  for. The card and the same bot's other open cards for that name close,
+ *  with one fact card and one wake; the store is not touched. */
+export function ownerDeclineSecret(raw: unknown, deps: OwnerSecretDeps): { ok: true } | { ok: false; code: string; message: string } {
+  const store = deps.store();
+  const writer = deps.writer();
+  if (!store || !writer) return { ok: false, code: 'not_started', message: 'The key store is not running yet.' };
+  const p = params(raw);
+  const card = openRequestCard(writer, p.workspaceId, p.cardId, 'secret_request');
+  if (typeof card === 'string') return { ok: false, code: 'invalid_card', message: card };
+  const name = card.refs?.secretName;
+  if (!name || card.actor.kind !== 'bot') return { ok: false, code: 'invalid_card', message: 'the card names no key' };
+  if (store.has(name)) return { ok: false, code: 'already_stored', message: `${name} is already stored.` };
+  const botId = card.actor.botId;
+  const closed = settleRequest(
+    writer,
+    deps.ports(),
+    card,
+    {
+      title: `Key not available: ${name}`,
+      body: 'The owner does not have this key. The bot goes on without it and does not ask for it again unless the owner brings it up.',
+      notice: { code: 'secret.declined', args: { name } },
+    },
+    `The owner does not have the key ${name} you asked for. Do not ask for it again unless the owner brings it up. Go on without it, or say what cannot be done without it.`,
+  );
+  if (!closed) return { ok: false, code: 'not_saved', message: 'The request could not be closed. Try again.' };
+  const others = writer.ownerCards(card.workspaceId, (c) => c.kind === 'secret_request' && c.state === 'open'
+    && c.actor.kind === 'bot' && c.actor.botId === botId && c.refs?.secretName === name).cards;
+  for (const c of others) {
+    if (!writer.setState(c.workspaceId, c.id, 'resolved')) {
+      console.warn('[factory] secrets: another request for a declined key could not be closed');
+    }
+  }
+  return { ok: true };
 }
 
 export function ownerDeleteSecret(raw: unknown, deps: OwnerSecretDeps): { ok: boolean } {
@@ -446,7 +490,7 @@ function defaultLoginChecks(): LoginCheckPorts {
   };
 }
 
-/** The four main-window IPC handlers. Each answers only the main window's
+/** The main-window IPC handlers. Each answers only the main window's
  *  top frame and never throws (nothing reaches the IPC error log). */
 export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: OwnerSecretDeps, checks: LoginCheckPorts = defaultLoginChecks()): () => void {
   const channels = Object.values(BOT_SECRET_IPC);
@@ -472,10 +516,15 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
         const connections = lib.filter((c) => c.secrets.some((s) => s.secret === e.name)).map((c) => c.name);
         return { ...e, usable: store.has(e.name), ...(connections.length > 0 ? { connections } : {}) };
       }),
+      connectionKeys: [...new Set([
+        ...lib.flatMap((c) => c.secrets.map((s) => s.secret)),
+        ...store.list().filter((e) => store.isConnectorKey(e.name)).map((e) => e.name),
+      ])],
       ...(refusalNow ? { cannotStore: { code: refusalNow.code, message: refusalNow.message } } : {}),
     };
   }));
   ipcMain.handle(BOT_SECRET_IPC.set, guard((req) => ownerSetSecret(req, deps)));
+  ipcMain.handle(BOT_SECRET_IPC.decline, guard((req) => ownerDeclineSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.delete, guard((req) => ownerDeleteSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.login, guard((req) => ownerLogin(req, deps, checks)));
   return () => {

@@ -1059,7 +1059,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   component: a plan's Approve — the primary — Edit and Decline, a
   proposal's Approve / Decline) under the title and the body (owner
   decision 2026-12-22: what a yes does is read before the answers; an Edit
-  hides the body while it is open). A plan names each
+  hides the body while it is open). A key request takes Enter key (the
+  primary) and, while no such key is stored, **I don't have this key**
+  (secondary, also in the dialog): it acts at once, closes the bot's open
+  requests for that key, and one notice in the chat says the bot goes on
+  without it. A connection's key has no Enter key; one muted-sub line says to
+  enter it in Settings › Bots › Connections. The dialog says what the key is
+  and what it is for first, the environment variable's name after them. A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a
   message sent from here; once the bot has taken the message up it stays
@@ -3224,6 +3230,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-21 | Orchestrator decision (roadmap #1904, "the attention inbox as the first screen"): Settings › Notifications gains "Open the Inbox on launch", off by default. When on, the main window opens the Inbox once at launch, on Catch up when there are new turns, else on the Inbox list; the check does not move the seen marker, and it never reopens on its own. Catch up's Show all label now starts on the words' left edge. Amends Components › Inbox | A person who wants the Inbox as the first screen had to press Ctrl+I every launch. Opt-in keeps the default launch unchanged; opening once and never again respects a closed panel |
 | 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines at most with Show more, when that hides more than a line. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
 | 2026-12-23 | Owner-approved plan (Bots, wave 1): on a bot's settings page a skill's name opens its approved text, and the proposed text when one waits, as plain text in a dialog; Teach a skill opens the bot's chat with a starting sentence in the composer. A 1:1's unsent text now survives closing its chat. Amends Bots › Skills ("With none, one muted line says when a bot proposes one") | Once its card was gone, an approved skill could not be read anywhere, and nothing said how to start one. Plain text shows exactly what the bot loads |
+| 2026-12-23 | Owner-approved plan (Bots, wave 1): a key request card gains "I don't have this key", secondary beside Enter key and in the dialog, offered only while the key is not stored. The dialog leads with what the key is and what it is for; the environment variable's name comes after | The only answer was to enter a key, so a request for one the owner did not have waited forever and the bot kept asking |
 
 ### Desktop conversation view
 

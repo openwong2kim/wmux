@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../factoryPorts';
-import { setBotSecretPort, type BotSecretPort } from '../botSecrets';
+import { setBotSecretPort, type BotSecretPort, type SecretDeclineResult } from '../botSecrets';
 import { OwnerRequestAnswers, isOwnerRequestCard } from '../OwnerRequestAnswers';
 import { BotSecretsSection } from '../../Settings/BotSecretsSection';
 import { awaitsApproval } from '../../Bots/botsModel';
@@ -44,6 +44,8 @@ let container: HTMLDivElement;
 let root: Root;
 let sent: unknown[];
 let replies: unknown[];
+let declined: unknown[];
+let declineAnswer: SecretDeclineResult;
 
 const secretPort: BotSecretPort = {
   available: true,
@@ -58,12 +60,15 @@ const secretPort: BotSecretPort = {
     replies.push(r);
     return r;
   },
+  decline: async (req) => { declined.push(req); return declineAnswer; },
   delete: async () => ({ ok: true }),
   login: async () => ({ ok: true as const, service: 'github' as const, signedIn: false }),
 };
 
 beforeEach(() => {
   sent = [];
+  declined = [];
+  declineAnswer = { ok: true };
   replies = [];
   setFactoryBotPort(botPort);
   setBotSecretPort(secretPort);
@@ -96,6 +101,36 @@ describe('OwnerRequestAnswers', () => {
     expect(isOwnerRequestCard({ ...card, state: 'resolved' })).toBe(false);
     act(() => root.render(<OwnerRequestAnswers card={{ ...card, state: 'resolved' }} t={t} />));
     expect(container.innerHTML).toBe('');
+  });
+
+  it('I don\'t have this key: offered only while the key is not stored, on the card and in the dialog; a refusal is shown', async () => {
+    const q = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
+    // Stored already (secretPort lists it): not offered.
+    act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
+    await flush();
+    expect(q('secret-request-decline')).toBeNull();
+    const other: RoomCard = { ...card, id: 'c-2', refs: { secretName: 'GH_TOKEN' } };
+    declineAnswer = { ok: false, code: 'not_saved', message: 'could not close' };
+    act(() => root.render(<OwnerRequestAnswers key="c-2" card={other} t={t} />));
+    await flush();
+    await act(async () => { q('secret-request-decline')!.click(); });
+    expect(declined).toEqual([{ workspaceId: 'ws-1', cardId: 'c-2' }]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('could not close');
+    declineAnswer = { ok: true };
+    await act(async () => { q('secret-request-enter')!.click(); });
+    await act(async () => { q('secret-request-decline-dialog')!.click(); });
+    expect(declined).toHaveLength(2);
+    expect(q('secret-request-dialog')).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it('a connection\'s key is entered in its connection: no Enter key, the card says where', async () => {
+    setBotSecretPort({ ...secretPort, list: async () => ({ ok: true, secrets: [], connectionKeys: ['NPM_TOKEN'] }) });
+    act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
+    await flush();
+    expect(container.querySelector('[data-testid="secret-request-connection"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="secret-request-enter"]')).toBeNull();
+    expect(container.querySelector('[data-testid="secret-request-decline"]')).not.toBeNull();
   });
 
   it('Enter key → dialog with the bot and env name, the bot\'s words as plain text; the value is sent once and cleared', async () => {

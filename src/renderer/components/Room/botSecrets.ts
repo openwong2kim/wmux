@@ -11,12 +11,14 @@ export interface SecretRow extends BotSecretEntry {
 }
 
 export type SecretListResult =
-  | { ok: true; secrets: SecretRow[]; cannotStore?: { code: string; message: string } }
+  | { ok: true; secrets: SecretRow[]; /** Names that belong to a connection. */ connectionKeys?: string[]; cannotStore?: { code: string; message: string } }
   | { ok: false; code: string; message: string };
 
 export type SecretSetResult =
   | { ok: true; entry: BotSecretEntry }
   | { ok: false; code: string; message: string };
+
+export type SecretDeclineResult = { ok: true } | { ok: false; code: string; message: string };
 
 export type LoginResult =
   | { ok: true; service: LoginService; signedIn: boolean }
@@ -26,6 +28,7 @@ export interface BotSecretPort {
   readonly available: boolean;
   list(): Promise<SecretListResult>;
   set(req: { name: string; value: string; workspaceId?: string; cardId?: string }): Promise<SecretSetResult>;
+  decline(req: { workspaceId: string; cardId: string }): Promise<SecretDeclineResult>;
   delete(name: string): Promise<{ ok: boolean }>;
   login(req: { workspaceId: string; cardId: string; done?: boolean }): Promise<LoginResult>;
 }
@@ -33,6 +36,7 @@ export interface BotSecretPort {
 interface SecretsBridge {
   list?: () => Promise<SecretListResult>;
   set?: (req: { name: string; value: string; workspaceId?: string; cardId?: string }) => Promise<SecretSetResult>;
+  decline?: (req: { workspaceId: string; cardId: string }) => Promise<SecretDeclineResult>;
   delete?: (name: string) => Promise<{ ok: boolean }>;
   login?: (req: { workspaceId: string; cardId: string; done?: boolean }) => Promise<LoginResult>;
 }
@@ -46,6 +50,7 @@ function bridgePort(): BotSecretPort {
     available: !!b?.list && !!b.set,
     list: () => b?.list?.() ?? Promise.resolve(UNAVAILABLE),
     set: (req) => b?.set?.(req) ?? Promise.resolve(UNAVAILABLE),
+    decline: (req) => b?.decline?.(req) ?? Promise.resolve(UNAVAILABLE),
     delete: (name) => b?.delete?.(name) ?? Promise.resolve({ ok: false }),
     login: (req) => b?.login?.(req) ?? Promise.resolve(UNAVAILABLE),
   };
