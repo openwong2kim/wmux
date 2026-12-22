@@ -184,8 +184,11 @@ describe('pointer gestures and the action ring', () => {
   }
 
   function boxedElement() {
+    const box = { x: 100, y: 100, width: 40, height: 40 };
     return {
-      boundingBox: vi.fn(async () => ({ x: 100, y: 100, width: 40, height: 40 })),
+      boundingBox: vi.fn(async () => box),
+      // What a drag reads: the box, clipped by nothing.
+      evaluate: vi.fn(async () => ({ origin: box, scale: { x: 1, y: 1 }, visible: box, framed: false })),
       scrollIntoViewIfNeeded: vi.fn(async () => undefined),
       click: vi.fn(async () => undefined),
       dblclick: vi.fn(async () => undefined),

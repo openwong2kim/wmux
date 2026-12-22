@@ -1,5 +1,6 @@
 import type { ElementHandle, Page } from 'playwright-core';
 import { generateSnapshot, listRefEntries, resolveRef, StaleRefError } from '../playwright/snapshot';
+import { dragEnds } from '../playwright/dragEnds';
 import { waitForIsolated } from '../playwright/isolated-eval';
 import { countSmartNamedPopulation } from '../playwright/dom-intelligence';
 import { describeToolError } from '../playwright/toolError';
@@ -532,12 +533,11 @@ async function runStep(
       if (!step.target2) return { error: 'the recorded drag has no target' };
       const target = await resolveAxis(page, step.target2);
       if ('error' in target) return target;
-      const from = await element.boundingBox();
-      const to = await target.element.boundingBox();
-      if (!from || !to) return { error: 'the drag source or target has no box on screen' };
-      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      // Throws when the ends cannot both be shown, which stops the replay here.
+      const [from, to] = await dragEnds(page, element, target.element);
+      await page.mouse.move(from.x, from.y);
       await page.mouse.down();
-      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+      await page.mouse.move(to.x, to.y, { steps: 10 });
       await page.mouse.up();
       return { detail: `dragged ${describeAxis(step.axis)}` };
     }
