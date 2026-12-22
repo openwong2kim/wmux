@@ -21,9 +21,10 @@
 //     most once per task. Like the idle flag it is the record only: the caller
 //     already got "stopped on an error" for that turn (held by the daemon while
 //     the caller's own agent is signed out),
-//     When that worker goes on (it takes a turn again, by wmux's continue or a
-//     person's prompt), its row goes back to `working`, only while it still
-//     holds that flag; a second stop is then named again,
+//     When that worker takes a prompt again (wmux's continue or a person's),
+//     its row goes back to `working`, only while it still holds that flag; a
+//     second stop is then named again. The prompt hook or a normal turn end
+//     says so, never the running status: typing alone can raise that,
 //   - only a row that is `working` right now, compare-and-swap on its rev
 //     (a row that moved meanwhile is skipped, never retried),
 //   - at most ONE exit/PTY-end wake and ONE idle wake per task, ever (this
@@ -67,19 +68,20 @@ export function isRecordOnlyWorkerFlag(summary: string | undefined): boolean {
 }
 /** A failed turn's end is reported right after its sign-in loss; a failure later than this is another one. */
 const SAME_TURN_MS = 60_000;
-/** A pane still settling after the failed turn can read as running for a moment. */
-const SETTLE_MS = 10_000;
 
 type SessionListener = (payload: { sessionId: string }) => void;
 type WatchedEvent = 'session:agentProcessExit' | 'session:died' | 'session:destroyed' | 'session:restarted';
 
+type AgentListener = (payload: { sessionId: string; event?: unknown }) => void;
 type AuthListener = (payload: { sessionId: string; lost?: unknown; works?: unknown }) => void;
 
 /** The slice of DaemonClient the watch subscribes to. */
 export interface WorkerWatchDaemon {
   on(event: 'agent:authLost', listener: AuthListener): unknown;
+  on(event: 'session:agent', listener: AgentListener): unknown;
   on(event: WatchedEvent, listener: SessionListener): unknown;
   off(event: 'agent:authLost', listener: AuthListener): unknown;
+  off(event: 'session:agent', listener: AgentListener): unknown;
   off(event: WatchedEvent, listener: SessionListener): unknown;
 }
 
@@ -247,7 +249,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
       });
       if (res.ok && !res.noop) stopFlagged.delete(taskId);
     } catch {
-      // The row stays flagged; the next turn end or tick asks again.
+      // The row stays flagged; the next prompt or turn end asks again.
     } finally {
       inFlight.delete(taskId);
     }
@@ -319,6 +321,12 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     signedOut.set(p.sessionId, { key: authLostKey(lost.agent, lost.configDir), summary: workerSignedOutSummary(lost.agent), at: now() });
     void flagStopped(p.sessionId);
   };
+  const onAgent: AgentListener = (p) => {
+    if ((p?.event as { hookKind?: unknown } | null | undefined)?.hookKind !== 'agent.user_prompt_submit') return;
+    signedOut.delete(p.sessionId);
+    const taskId = workerPty.get(p.sessionId);
+    if (taskId) void unflagStopped(taskId);
+  };
   const onGone: SessionListener = (p) => { signedOut.delete(p?.sessionId); };
 
   const detach = (client: WorkerWatchDaemon): void => {
@@ -326,6 +334,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     client.off('session:died', onDied);
     client.off('session:restarted', onRestarted);
     client.off('agent:authLost', onAuth);
+    client.off('session:agent', onAgent);
     client.off('session:destroyed', onGone);
   };
 
@@ -347,6 +356,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
       client.on('session:died', onDied);
       client.on('session:restarted', onRestarted);
       client.on('agent:authLost', onAuth);
+      client.on('session:agent', onAgent);
       client.on('session:destroyed', onGone);
     }
   };
@@ -374,10 +384,6 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     for (const [taskId, t] of [...tracked]) {
       // A stop whose flag had to wait (another pane of the task was at work).
       if (!working(t.ptyId)) await flagStopped(t.ptyId);
-      else if (at - (ledger().get(taskId)?.updatedAt ?? at) >= SETTLE_MS) {
-        signedOut.delete(t.ptyId);
-        await unflagStopped(taskId);
-      }
       if (idleWoken.has(taskId) || inFlight.has(taskId) || at - t.lastStopAt < idleMs) continue;
       const entry = ledger().get(taskId);
       if (!entry) {

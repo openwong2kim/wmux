@@ -313,7 +313,7 @@ import { EXTERNAL_SESSIONS_CHANGED_EVENT, EXTERNAL_SESSIONS_RPC } from '../share
 import { DetectionAgreementLog } from './diagnostics/detectionAgreementLog';
 import { deriveAgentLiveness } from './hooks/agentLiveness';
 import { classifyClaudeStopFailure, classifyCodexTurnCompleted, type TurnFailure } from '../shared/phoneTurnFailure';
-import { authConfigDir, isAuthLostAgent, authLostKey, parseAuthAccount, type AgentAuthLost, type AuthLostAgent, type AuthLostOrigin } from '../shared/agentAuthLost';
+import { authConfigDir, isAuthLostAgent, authLostKey, continuesAfterSignIn, parseAuthAccount, type AgentAuthLost, type AuthLostAgent, type AuthLostOrigin } from '../shared/agentAuthLost';
 import { AgentLoginGate } from './agentLoginGate';
 import { SignedOutPanes } from './signedOutPanes';
 import { AuthResumeRegistry } from './authResume/AuthResumeRegistry';
@@ -717,8 +717,8 @@ const signedOutPanes = new SignedOutPanes();
 let authResume: AuthResumeRegistry | null = null;
 /** Whether a pane runs an agent another PC started: a sign-in error already failed its task there. */
 let isHeadlessPane: (sessionId: string) => boolean = () => false;
-/** The account key of a pane's Claude (shared/agentAuthLost). */
-const claudeAuthKey = (env: Record<string, string> | undefined): string => authLostKey('claude', authConfigDir('claude', env));
+/** The account key of a pane's agent (shared/agentAuthLost). */
+const paneAuthKey = (agent: AuthLostAgent, env: Record<string, string> | undefined): string => authLostKey(agent, authConfigDir(agent, env));
 /** N4 — one status probe per agent and account a minute, before a scheduled run and as an agent starts. */
 const agentLoginGate = new AgentLoginGate((agent, env) => new AgentSetupDetector().loginState(agent, env));
 /** The check a box runs before it starts an agent for another PC (offlineEnv
@@ -6102,10 +6102,10 @@ function registerRpcHandlers(
           && !['internal', 'veto', 'pending'].includes(data.decision ?? '')) {
           noteAuthWorks?.(data.signal.agent, historySession.meta.env,
             wslAuthEvidencePlace(historySession.meta, data.signal.agentSessionId, data.signal.payload));
-          if (data.signal.agent === 'claude' && data.signal.ptyId === sessionId) {
+          if (continuesAfterSignIn(data.signal.agent) && data.signal.ptyId === sessionId) {
             // A Stop replayed for an interrupted turn says nothing of an answer.
             if (data.signal.payload?.['wmux_turn_reason'] === 'aborted') authResume?.noteOtherFailure(sessionId, data.signal.ts);
-            else authResume?.noteAnswer(sessionId, claudeAuthKey(historySession.meta.env), data.signal.ts);
+            else authResume?.noteAnswer(sessionId, paneAuthKey(data.signal.agent, historySession.meta.env), data.signal.ts);
           }
         }
         if (served && classifiedStop?.reason !== 'auth') authResume?.noteOtherFailure(sessionId, data.signal.ts);
@@ -6234,9 +6234,9 @@ function registerRpcHandlers(
         // Exact pane identity only: a cwd-resolved guess could hold (or later
         // type a continue into) a sibling pane in the same directory (#919).
         if (signal.ptyId === sessionId) usageLimits?.noteHookSignal(sessionId, signal);
-        if (signal.ptyId === sessionId && signal.agent === 'claude') {
+        if (signal.ptyId === sessionId && continuesAfterSignIn(signal.agent)) {
           const agentId = signal.payload?.['agent_id'];
-          authResume?.noteHook(sessionId, claudeAuthKey(sessionManager.getSession(sessionId)?.meta.env), signal.kind, signal.ts,
+          authResume?.noteHook(sessionId, paneAuthKey(signal.agent, sessionManager.getSession(sessionId)?.meta.env), signal.kind, signal.ts,
             typeof agentId === 'string' && agentId.length > 0);
         }
       },
@@ -7239,17 +7239,18 @@ function registerRpcHandlers(
   // owner are never taken: a scheduled run, a bot's brain, an agent another PC
   // started, and a pane spawned with its own key or token, which signing in
   // again does not change.
-  const claudeProcess = (id: string) => {
+  const resumableProcess = (id: string) => {
     const managed = sessionManager.getSession(id);
     const state = readDaemonAgentState(id);
+    const slug = state.agentName ? agentDisplayToSlug(state.agentName) : undefined;
     const pid = agentProcessTracker.pidFor(id);
-    return managed && state.agentVerified && state.agentName && agentDisplayToSlug(state.agentName) === 'claude' && state.incarnationId && pid !== undefined
-      ? { managed, identity: { slug: 'claude' as const, incarnationId: state.incarnationId, pid } } : null;
+    return managed && state.agentVerified && continuesAfterSignIn(slug) && state.incarnationId && pid !== undefined
+      ? { managed, identity: { slug, incarnationId: state.incarnationId, pid } } : null;
   };
   authResume?.dispose();
   authResume = new AuthResumeRegistry({
     identify: (id) => {
-      const found = claudeProcess(id);
+      const found = resumableProcess(id);
       if (!found || found.managed.meta.signInEnv || automationEngine?.ownsPane(id) === true || isHeadlessPane(id)
         || isBrainPty({ id, env: found.managed.meta.env })) return null;
       return found.identity;
@@ -11037,7 +11038,7 @@ async function main(): Promise<void> {
     const configDir = authConfigDir(agent, env);
     agentLoginGate.forget(agent, configDir);
     signedOutPanes.note(sessionId, agent, configDir);
-    if (origin === 'turn' && agent === 'claude' && sessionId) authResume?.noteLost(sessionId, authLostKey(agent, configDir));
+    if (origin === 'turn' && continuesAfterSignIn(agent) && sessionId) authResume?.noteLost(sessionId, authLostKey(agent, configDir));
     const lost: AgentAuthLost = { agent, configDir, origin, ...(providerCode ? { providerCode } : {}), at: Date.now() };
     log('info', `[auth] ${sessionId || (origin === 'schedule' ? 'scheduled run' : 'new pane')}: ${agent} is signed out (${origin}${providerCode ? `, ${providerCode}` : ''})`);
     pipeServer.broadcast({ type: 'agent.auth_lost', sessionId, data: { lost, ...(wsl ? { wsl } : {}) } });
@@ -11930,8 +11931,8 @@ async function main(): Promise<void> {
     if (!state.alive || state.replacedLive) usageLimits?.drop(sessionId);
     if (!state.alive || state.replacedLive) signedOutPanes.drop(sessionId);
     if (!state.alive || state.replacedLive) authResume?.agentGone(sessionId);
-    const claudePid = state.alive && state.slug === 'claude' ? agentProcessTracker.pidFor(sessionId) : undefined;
-    if (claudePid !== undefined) authResume?.noteAgent(sessionId, claudePid);
+    const resumablePid = state.alive && continuesAfterSignIn(state.slug) ? agentProcessTracker.pidFor(sessionId) : undefined;
+    if (resumablePid !== undefined) authResume?.noteAgent(sessionId, resumablePid);
     // A lease belongs to the agent that claimed it: an exit or a relaunch ends it.
     leaseService?.agentState(sessionId, state);
     // A question its agent can no longer be waiting on stops holding the pane.

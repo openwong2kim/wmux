@@ -55,6 +55,11 @@ export function isAuthLostAgent(value: unknown): value is AuthLostAgent {
   return typeof value === 'string' && accountEnvOf(value) !== undefined;
 }
 
+/** An agent whose stopped panes are continued once its account works again. */
+export function continuesAfterSignIn(value: unknown): value is AuthLostAgent {
+  return isAuthLostAgent(value) && agentRow(value)?.continueAfterSignIn === true;
+}
+
 export function authConfigEnvKey(agent: AuthLostAgent): 'CLAUDE_CONFIG_DIR' | 'CODEX_HOME' {
   const key = accountEnvOf(agent);
   if (!key) throw new Error(`no account variable for ${agent}`);
