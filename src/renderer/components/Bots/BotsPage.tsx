@@ -22,7 +22,8 @@
 // turns the bots on if they are off and adds the bot to the current
 // workspace; its 1:1 opens at once, "Starting…" until its greeting arrives.
 // When the Claude engine cannot sign in, the panel says why and offers
-// Log in to Claude, and Start waits. "+" is always there; adding a bot while
+// Log in to Claude (or, with Bots set to a Claude API key and none usable,
+// Open settings), and Start waits. "+" is always there; adding a bot while
 // the bots are off turns them on after one inline confirm. With the bots off
 // and some added, the page stays: the conversations and live workers
 // read-only under a "Bots are off" banner with Turn bots on. The header's
@@ -212,6 +213,7 @@ function PausedBanner({ t, settings, confirmOn }: { t: T; settings: FactorySetti
 function engineLine(r: ReturnType<typeof useEngineReadiness>['readiness'], t: T): string | null {
   if (!blocksStart(r)) return null;
   if (r?.reason === 'claude-not-installed') return t('botsPage.onboarding.notInstalled');
+  if (r?.reason === 'claude-key-missing') return t('botsPage.onboarding.keyMissing');
   if (r?.reason === 'claude-unusable') return t('botsPage.onboarding.unusable');
   return t('botsPage.onboarding.notLoggedIn');
 }
@@ -298,6 +300,9 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { readiness, checking, recheck, login } = useEngineReadiness(engine);
+  // How bots sign in is a setting: ask again when main pushes a change, its
+  // settings loading after this page opened included.
+  useEffect(() => botPort.subscribe(recheck), [botPort, recheck]);
   const repo = useAddBotRepo(botPort, rows, workspace?.id ?? '', pickFolderDialog);
   const typed = normalizeBotName(name);
   const blocked = addBotBlockedReason({ canCreate: !!botPort.create, workspaceId: workspace?.id ?? '', name, jobOk: true, repoPending: repo.pending });
@@ -442,6 +447,9 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
             <p className="min-w-0 flex-1 text-[12px] leading-snug text-[var(--text-sub)]">{engineText}</p>
             {readiness?.reason === 'claude-not-installed' && (
               <Button size="sm" variant="primary" data-bots-engine-install onClick={openClaudeInstallPage}>{t('botsPage.onboarding.install')}</Button>
+            )}
+            {readiness?.reason === 'claude-key-missing' && (
+              <Button size="sm" variant="primary" data-bots-engine-settings onClick={openFactorySettings}>{t('botsPage.openSettings')}</Button>
             )}
             {canLogin && (
               <Button size="sm" variant="primary" data-bots-engine-login onClick={() => void loginNow()}>{t('botsPage.onboarding.login')}</Button>

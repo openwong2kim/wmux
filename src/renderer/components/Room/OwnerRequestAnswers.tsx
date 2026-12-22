@@ -328,7 +328,7 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
     setError(await decline());
     setBusy(false);
   };
-  const canDecline = secret && key.stored === false;
+  const canDecline = secret && (key.connection || key.stored === false);
   return (
     <div data-card-answers={card.kind} className="mt-1.5 flex flex-wrap items-center gap-1.5">
       {secret && key.connection
@@ -339,7 +339,7 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
           </Button>
         )}
       {canDecline && (
-        <Button size="sm" variant="secondary" disabled={busy} data-testid="secret-request-decline" onClick={() => void declineOnCard()}>{t('botSecret.decline')}</Button>
+        <Button size="sm" variant="secondary" disabled={busy} data-testid="secret-request-decline" onClick={() => void declineOnCard()}>{t(key.connection ? 'botSecret.closeRequest' : 'botSecret.decline')}</Button>
       )}
       {error && <p role="alert" className="m-0 w-full text-[12px] text-[var(--accent-red)]">{error}</p>}
       {open && (secret

@@ -1064,7 +1064,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (secondary, also in the dialog): it acts at once, closes the bot's open
   requests for that key, and one notice in the chat says the bot is to
   go on without it. A connection's key has no Enter key; one muted-sub line says to
-  enter it in Settings › Bots › Connections. The dialog says what the key is
+  enter it in Settings › Bots › Connections, and the one button is Close
+  request, stored or not. The dialog says what the key is
   and what it is for first, the environment variable's name after them. A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a
@@ -1500,7 +1501,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   adds the bot to the current workspace and opens its 1:1, where its
   greeting arrives. When the Claude engine cannot sign in the panel says why in
   one line and offers Log in to Claude (and Check again); Start waits until
-  it can. A build that cannot tell never blocks Start. On Windows, when
+  it can. With Bots set to a Claude API key (Settings › Bots) no sign-in is
+  asked for: a usable saved key is enough, and without one the line says so
+  and offers Open settings, which opens Settings › Bots. A build that cannot tell never blocks Start. On Windows, when
   Claude Code is not installed but the WSL distro wmux opens finds a
   `claude`, one muted line under that panel says it was found in WSL
   (<distro>) and that Bots need the Windows version. With WSL as the
@@ -3229,8 +3232,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-21 | Orchestrator decision (roadmap #1904): the Inbox gains a Catch up view, one row per pane whose agent finished a turn since the person last opened it, quoting the agent's own last message from the daemon's run history, with the outcome, the time and the pane, Enter going to the pane, and closed panes' runs listed but not jumpable. Amends Components › Inbox. On the 2026-12-19 rule ("a fixed phrase keeps command lines and secrets on screen out of a floating list"): Catch up quotes only the agent's own final prose, the hook's `last_assistant_message` (on a failed turn, the provider's error text), never screen text, a command line or tool input. It shows only after the person opens Catch up, clamped to 4 lines. The phone's run history already shows the same text. A turn with no such words shows a fixed line, never the daemon's placeholder as if the agent said it | After time away, the person had no single place to read what each agent ended on: the record existed for the phone but not on the desktop. Quoting, not summarising, keeps the agent's own words. A seen marker keeps the view to what is new |
 | 2026-12-21 | Orchestrator decision (roadmap #1904, "the attention inbox as the first screen"): Settings › Notifications gains "Open the Inbox on launch", off by default. When on, the main window opens the Inbox once at launch, on Catch up when there are new turns, else on the Inbox list; the check does not move the seen marker, and it never reopens on its own. Catch up's Show all label now starts on the words' left edge. Amends Components › Inbox | A person who wants the Inbox as the first screen had to press Ctrl+I every launch. Opt-in keeps the default launch unchanged; opening once and never again respects a closed panel |
 | 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines at most with Show more, when that hides more than a line. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
-| 2026-12-23 | Owner-approved plan (Bots, wave 1): on a bot's settings page a skill's name opens its approved text, and the proposed text when one waits, as plain text in a dialog; Teach a skill opens the bot's chat with a starting sentence in the composer. A 1:1's unsent text now survives closing its chat. Amends Bots › Skills ("With none, one muted line says when a bot proposes one") | Once its card was gone, an approved skill could not be read anywhere, and nothing said how to start one. Plain text shows exactly what the bot loads |
-| 2026-12-23 | Owner-approved plan (Bots, wave 1): a key request card gains "I don't have this key", secondary beside Enter key and in the dialog, offered only while the key is not stored. The dialog leads with what the key is and what it is for; the environment variable's name comes after | The only answer was to enter a key, so a request for one the owner did not have waited forever and the bot kept asking |
+| 2026-12-23 | Owner-approved plan: the Bots first run follows how bots sign in. With Bots set to a Claude API key, a usable saved key is enough and no Claude sign-in is asked for; with no usable key the panel says so in one line and offers Open settings (Settings › Bots), and Start waits. Subscription mode is unchanged. Amends Bots › First run | A person who had saved an API key was still told to log in to Claude and could not start a bot that would have run |
 
 ### Desktop conversation view
 
