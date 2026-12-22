@@ -6060,6 +6060,9 @@ function registerRpcHandlers(
     return { ok: id.length > 0 && externalRegistry.hide(id) };
   });
 
+  // A pane started with its own key or token runs on that, not on its config
+  // folder's sign-in: it is never continued, and its answers prove nothing.
+  const hasOwnSignIn = (id: string): boolean => sessionManager.getSession(id)?.meta.signInEnv === true;
   if (!hookIngest) {
     hookIngest = new HookIngest({
       listLiveSessions: () => sessionManager.listLiveSessions(),
@@ -6102,7 +6105,7 @@ function registerRpcHandlers(
           && !['internal', 'veto', 'pending'].includes(data.decision ?? '')) {
           noteAuthWorks?.(data.signal.agent, historySession.meta.env,
             wslAuthEvidencePlace(historySession.meta, data.signal.agentSessionId, data.signal.payload));
-          if (continuesAfterSignIn(data.signal.agent) && data.signal.ptyId === sessionId) {
+          if (continuesAfterSignIn(data.signal.agent) && data.signal.ptyId === sessionId && !hasOwnSignIn(sessionId)) {
             // A Stop replayed for an interrupted turn says nothing of an answer.
             if (data.signal.payload?.['wmux_turn_reason'] === 'aborted') authResume?.noteOtherFailure(sessionId, data.signal.ts);
             else authResume?.noteAnswer(sessionId, paneAuthKey(data.signal.agent, historySession.meta.env), data.signal.ts);
@@ -6234,7 +6237,7 @@ function registerRpcHandlers(
         // Exact pane identity only: a cwd-resolved guess could hold (or later
         // type a continue into) a sibling pane in the same directory (#919).
         if (signal.ptyId === sessionId) usageLimits?.noteHookSignal(sessionId, signal);
-        if (signal.ptyId === sessionId && continuesAfterSignIn(signal.agent)) {
+        if (signal.ptyId === sessionId && continuesAfterSignIn(signal.agent) && !hasOwnSignIn(sessionId)) {
           const agentId = signal.payload?.['agent_id'];
           authResume?.noteHook(sessionId, paneAuthKey(signal.agent, sessionManager.getSession(sessionId)?.meta.env), signal.kind, signal.ts,
             typeof agentId === 'string' && agentId.length > 0);
@@ -7251,7 +7254,7 @@ function registerRpcHandlers(
   authResume = new AuthResumeRegistry({
     identify: (id) => {
       const found = resumableProcess(id);
-      if (!found || found.managed.meta.signInEnv || automationEngine?.ownsPane(id) === true || isHeadlessPane(id)
+      if (!found || hasOwnSignIn(id) || automationEngine?.ownsPane(id) === true || isHeadlessPane(id)
         || isBrainPty({ id, env: found.managed.meta.env })) return null;
       return found.identity;
     },
@@ -7263,6 +7266,12 @@ function registerRpcHandlers(
         'sign-in continue', { refuseUnknown: true });
     },
     log: (message) => log('info', message),
+  });
+  // The app's setting for a pane stopped by an expired sign-in; app only.
+  pipeServer.onRpc('daemon.agentAuth.setContinue', async (params, ctx) => {
+    const { id, on } = params;
+    if (!pipeServer.isFirstParty(ctx.clientId) || typeof id !== 'string' || typeof on !== 'boolean') return { ok: false };
+    return { ok: authResume?.setArmed(id, on) === true };
   });
   pipeServer.onRpc('daemon.usageLimit.list', async () => ({ limits: usageLimits?.list() ?? [] }));
   pipeServer.onRpc('daemon.providerWait.list', async () => ({
@@ -7290,9 +7299,7 @@ function registerRpcHandlers(
       ...(p['dismiss'] === true ? { dismiss: true as const } : {}),
       ...(p['resumeNow'] === true ? { resumeNow: true as const } : {}),
     };
-    // The same switch covers a pane stopped by an expired sign-in.
-    const armed = patch.autoResume !== undefined && authResume?.setArmed(id, patch.autoResume) === true;
-    return { ok: (await usageLimits?.update(id, patch)) === true || armed };
+    return { ok: (await usageLimits?.update(id, patch)) === true };
   });
   // Named resource leases (shared/leases.ts, leases/LeaseService.ts). The
   // holder is a live pane; its workspace comes from the daemon's own session

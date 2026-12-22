@@ -1487,6 +1487,17 @@ export class DaemonClient extends EventEmitter {
     await this.rpc('daemon.agentAuth.signedIn', { ...account }).catch(() => undefined); // an older daemon holds nothing
   }
 
+  /** Whether a pane stopped by an expired sign-in is continued once its account works. False when it has none, or the daemon predates it. */
+  async setContinueAfterSignIn(id: string, on: boolean): Promise<boolean> {
+    if (!this.isConnected) return false;
+    try {
+      const response = await this.rpc('daemon.agentAuth.setContinue', { id, on }) as { ok?: unknown };
+      return response.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Edit one pane's usage-limit hold (auto-resume, dismiss, resume now, reset fill). */
   async updateUsageLimit(id: string, patch: PaneUsageLimitPatch): Promise<boolean> {
     if (!this.isConnected) return false;

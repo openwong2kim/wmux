@@ -2552,6 +2552,9 @@ const electronAPI = {
       ipcRenderer.on(IPC.AGENT_AUTH_LOST_CHANGED, listener);
       return () => { ipcRenderer.removeListener(IPC.AGENT_AUTH_LOST_CHANGED, listener); };
     },
+    // Whether a pane stopped by its expired sign-in is continued once the account works.
+    setContinue: (ptyId: string, on: boolean) =>
+      ipcRenderer.invoke(IPC.AGENT_AUTH_SET_CONTINUE, ptyId, on) as Promise<{ ok: boolean }>,
     loginState: (key: string) =>
       ipcRenderer.invoke(IPC.AGENT_AUTH_LOGIN_STATE, key) as Promise<{ known: false } | { known: true; signedIn: boolean | null }>,
   },

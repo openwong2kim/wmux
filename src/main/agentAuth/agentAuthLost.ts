@@ -204,6 +204,13 @@ export function registerAgentAuthHandlers(
     return { known: true as const, signedIn: answer.signedIn };
   });
 
+  // The setting, per pane an entry names. Its own call: a pane's usage-limit
+  // hold keeps the choice made for it.
+  ipcMain.removeHandler(IPC.AGENT_AUTH_SET_CONTINUE);
+  ipcMain.handle(IPC.AGENT_AUTH_SET_CONTINUE, async (_event, ptyId: unknown, on: unknown) => ({
+    ok: typeof ptyId === 'string' && typeof on === 'boolean' && (await daemonClient?.setContinueAfterSignIn(ptyId, on)) === true,
+  }));
+
   // The renderer's copy is brought back in step with the board on every registration.
   publish();
   if (daemonClient) {
@@ -215,6 +222,7 @@ export function registerAgentAuthHandlers(
   return () => {
     ipcMain.removeHandler(IPC.AGENT_AUTH_LOST_LIST);
     ipcMain.removeHandler(IPC.AGENT_AUTH_LOGIN_STATE);
+    ipcMain.removeHandler(IPC.AGENT_AUTH_SET_CONTINUE);
     if (daemonClient) {
       daemonClient.removeListener('agent:authLost', onAuthLost);
       daemonClient.removeListener('session:died', onGone);

@@ -32,10 +32,11 @@ afterEach(() => { vi.unstubAllGlobals(); loginState.mockReset(); openTerminalTab
 
 describe('the continue setting for a signed-out pane', () => {
   it('is sent for each listed pane, again at a new report, and taken back when turned off', async () => {
+    const setContinue = vi.fn(async () => ({ ok: true }));
     const update = vi.fn(async () => ({ ok: true }));
     let push: (entries: AuthLostEntry[]) => void = () => undefined;
     vi.stubGlobal('electronAPI', {
-      agentAuth: { loginState, list: async () => [], onChanged: (cb: typeof push) => { push = cb; return () => undefined; } },
+      agentAuth: { loginState, setContinue, list: async () => [], onChanged: (cb: typeof push) => { push = cb; return () => undefined; } },
       usageLimit: { update },
     });
     useStore.getState().setUsageLimitAutoResume(true);
@@ -44,17 +45,19 @@ describe('the continue setting for a signed-out pane', () => {
     const Host = () => { useAgentAuthBridge(); return null; };
     act(() => root.render(createElement(Host)));
     push([entry()]);
-    expect(update.mock.calls).toEqual([['pty-1', { autoResume: true }]]);
+    expect(setContinue.mock.calls).toEqual([['pty-1', true]]);
     push([entry()]);
-    expect(update).toHaveBeenCalledTimes(2);
+    expect(setContinue).toHaveBeenCalledTimes(2);
     // The entry goes with the sign-in; the daemon may still be about to continue the pane.
     push([]);
-    expect(update).toHaveBeenCalledTimes(2);
+    expect(setContinue).toHaveBeenCalledTimes(2);
     useStore.getState().setUsageLimitAutoResume(false);
-    expect(update).toHaveBeenLastCalledWith('pty-1', { autoResume: false });
+    expect(setContinue).toHaveBeenLastCalledWith('pty-1', false);
     act(() => root.unmount());
     useStore.getState().setUsageLimitAutoResume(true);
-    expect(update).toHaveBeenCalledTimes(3);
+    expect(setContinue).toHaveBeenCalledTimes(3);
+    // A usage-limit hold on the same pane is never touched.
+    expect(update).not.toHaveBeenCalled();
   });
 });
 

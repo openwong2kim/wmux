@@ -142,6 +142,24 @@ describe('[Sign in again] seen signed in', () => {
   });
 });
 
+describe('the continue setting for a pane', () => {
+  it('goes to the daemon by its own call, never as a usage-limit edit', async () => {
+    const handle = vi.mocked(ipcMain.handle);
+    handle.mockClear();
+    const setContinueAfterSignIn = vi.fn(async () => true);
+    const updateUsageLimit = vi.fn(async () => true);
+    const client = Object.assign(new EventEmitter(), { setContinueAfterSignIn, updateUsageLimit });
+    const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => null, { board: new AuthLostBoard() });
+    const set = handle.mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_SET_CONTINUE)?.[1];
+    const event = {} as Electron.IpcMainInvokeEvent;
+    expect(await set?.(event, 'pty-1', true)).toEqual({ ok: true });
+    expect(await set?.(event, 'pty-1', 'yes')).toEqual({ ok: false });
+    expect(setContinueAfterSignIn.mock.calls).toEqual([['pty-1', true]]);
+    expect(updateUsageLimit).not.toHaveBeenCalled();
+    cleanup();
+  });
+});
+
 describe('noteWslHomeAuth (a WSL home\'s sign-in evidence)', () => {
   const folder = 'C:\\Users\\me\\.wmux\\accounts\\claude-b';
   const target = { distribution: 'Ubuntu', user: 'me' };
