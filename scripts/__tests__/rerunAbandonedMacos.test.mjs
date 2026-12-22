@@ -47,7 +47,7 @@ describe('decide', () => {
   });
 
   it('reruns a Cross-Platform Baseline run whose macOS leg was abandoned before any step', () => {
-    const baseline = [job('Baseline (ubuntu-22.04)', 'success')];
+    const baseline = ['tests 1/2', 'tests 2/2', 'runtime'].map((part) => job(`Baseline (ubuntu-22.04, ${part})`, 'success'));
     expect(decide(1, [...baseline, job('Baseline (macos-15)', 'cancelled', [])]).rerun).toBe(true);
     expect(decide(1, [...baseline, job('Baseline (macos-15)', 'failure')]).rerun).toBe(false);
     expect(decide(1, [...baseline, job('Baseline (macos-15)', 'cancelled', [step()])]).rerun).toBe(false);
@@ -154,8 +154,7 @@ describe('the workflow', () => {
     expect(ci).toMatch(/^name: CI$/m);
     const baseline = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci-cross-platform-baseline.yml'), 'utf8');
     expect(baseline).toMatch(/^name: CI Cross-Platform Baseline$/m);
-    expect(baseline).toContain('name: Baseline (${{ matrix.os }})');
-    expect(baseline).toContain('- macos-15');
+    expect(YAML.parse(baseline).jobs['baseline-macos']).toMatchObject({ name: 'Baseline (macos-15)', 'runs-on': 'macos-15' });
     const hooks = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'native-hooks.yml'), 'utf8');
     expect(hooks).toMatch(/^name: Native hooks$/m);
     expect(hooks).toContain('name: native-hooks (${{ matrix.name }})');
