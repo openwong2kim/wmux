@@ -497,11 +497,19 @@ export type CodexNativeBootOutcome =
   | { state: 'isolated' | 'no-source' | 'not-in-use'; notify: RegisterNotifyResult }
   | { state: 'checked'; copy: LifecycleAssetInstallOutcome; notify: RegisterNotifyResult; reason: string | null };
 
-const execFileAsync = (file: string, args: readonly string[], timeout: number): Promise<string | null> =>
+/** The copy's Codex self-test answer; null when it did not run or failed, and
+ *  'timeout' when it gave none in time, which proves nothing about the copy. */
+const runCodexSelfTest = (binary: string, timeout: number): Promise<{ line: string } | 'timeout' | null> =>
   new Promise((resolve) => {
-    execFile(file, args, { encoding: 'utf8', timeout, windowsHide: true }, (error, stdout) => {
-      resolve(error ? null : String(stdout).trim());
-    });
+    try {
+      execFile(binary, ['codex', '--self-test'], { encoding: 'utf8', timeout, windowsHide: true }, (error, stdout) => {
+        if (!error) resolve({ line: String(stdout).trim() });
+        else resolve(error.killed ? 'timeout' : null);
+      });
+    } catch {
+      // Thrown, not passed to the callback, for a file that is no program (ENOEXEC).
+      resolve(null);
+    }
   });
 
 /** True when the Codex notify entry runs `copy` (and this is not an isolated
@@ -525,8 +533,10 @@ export function codexNativeCopyInUse(home: string, copy: string): boolean {
  * When the refresh fails, the entry stays on the copy in place, so the next
  * start tries again: on node, no later start would. The copy hands a run to
  * node itself when it was ported from another bridge than the one beside it.
+ * It stays after a self-test that timed out too: the first run of a new file is
+ * when an antivirus scan is slowest. Nothing is recorded then.
  */
-export async function refreshCodexNativeAtBoot(paths: LifecycleIntegrationPaths): Promise<CodexNativeBootOutcome> {
+export async function refreshCodexNativeAtBoot(paths: LifecycleIntegrationPaths, selfTestTimeoutMs = 5000): Promise<CodexNativeBootOutcome> {
   // Anything else registers as a caller that does not check.
   const plain = (state: 'isolated' | 'no-source' | 'not-in-use') =>
     ({ state, notify: registerCodexNotify(paths.home, paths.codex.destinationPath) });
@@ -540,13 +550,14 @@ export async function refreshCodexNativeAtBoot(paths: LifecycleIntegrationPaths)
   const copy = installLifecycleAsset(spec);
   const binary = spec.destinationPath;
   const owned = copy.state !== 'foreign' && ownedByWmux(spec);
-  if (copy.state === 'error' && owned) {
-    const notify = registerCodexNotify(paths.home, paths.codex.destinationPath, binary);
-    return { state: 'checked', copy, notify, reason: `could not refresh the copy: ${copy.error}` };
-  }
+  const keepNative = (reason: string): CodexNativeBootOutcome =>
+    ({ state: 'checked', copy, notify: registerCodexNotify(paths.home, paths.codex.destinationPath, binary), reason });
+  if (copy.state === 'error' && owned) return keepNative(`could not refresh the copy: ${copy.error}`);
   let line = owned ? cachedCodexSelfTest(binary) : null;
   if (line === null && owned) {
-    line = await execFileAsync(binary, ['codex', '--self-test'], 5000);
+    const answer = await runCodexSelfTest(binary, selfTestTimeoutMs);
+    if (answer === 'timeout') return keepNative(`self-test gave no answer in ${selfTestTimeoutMs} ms; the next start tests the copy again`);
+    line = answer?.line ?? null;
     if (line !== null) cacheCodexSelfTest(binary, line);
   }
   const pins = line === null

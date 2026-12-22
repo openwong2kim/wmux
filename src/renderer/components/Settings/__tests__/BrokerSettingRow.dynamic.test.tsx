@@ -189,7 +189,7 @@ describe('BrokerSettingRow', () => {
     stub(payload({ hostsSessions: false }), async () => payload());
     await render();
     expect(container.querySelector('[data-testid=settings-mcp-broker-unreachable]')?.textContent).toBe(
-      'Agents cannot connect to the shared process in this build of wmux, so it does not run, even with On. Each agent keeps its own MCP server. Your choice is kept for a build where it works.',
+      'Agents could not connect to the shared process at this start, so it does not run, even with On. Each agent keeps its own MCP server. Your choice is kept, and wmux checks again at every start.',
     );
     act(() => root.unmount());
     root = createRoot(container);
