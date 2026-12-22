@@ -273,6 +273,56 @@ describe('daemon runtime staging', () => {
     });
   });
 
+  // The helper is optional at run time: one that cannot be read or written
+  // (a scanner holding a file just installed) must not cost the whole copy,
+  // which would leave the daemon in the install folder for Setup.exe to end.
+  describe('the native helper', () => {
+    const helperIn = (dir: string) => path.join(dir, 'resources', 'native-hooks', 'wmux-native.exe');
+    beforeEach(() => {
+      fs.mkdirSync(path.dirname(helperIn(appDir)), { recursive: true });
+      fs.writeFileSync(helperIn(appDir), 'helper');
+    });
+    /** The real fs, but the helper's own copy fails with `code`. */
+    const heldHelper = (code: string) => {
+      const real = fs.promises;
+      const copyFile = vi.fn(async () => { throw Object.assign(new Error(`${code}: helper held`), { code }); });
+      return { copyFile, treeFs: { promises: { ...real, copyFile } } as unknown as TreeFs };
+    };
+
+    it('is copied with the rest', async () => {
+      const staged = (await stage())!;
+      expect(fs.readFileSync(helperIn(staged.dir), 'utf8')).toBe('helper');
+    });
+
+    it('a helper that cannot be copied is left out with a warning; the daemon still runs from the copy', async () => {
+      const { copyFile, treeFs } = heldHelper('EBUSY');
+      const warn = vi.fn();
+      const staged = await stageDaemonRuntime({ appDir, exeName: 'wmux.exe', stageRoot, version: '4.13.0', treeFs, warn });
+      expect(staged).not.toBeNull();
+      expect(fs.readFileSync(staged!.script, 'utf8')).toBe('daemon');
+      expect(fs.readFileSync(staged!.nodePath, 'utf8')).toBe('exe');
+      // The tree copy left it out, and its own failed copy left nothing behind.
+      expect(copyFile).toHaveBeenCalledTimes(1);
+      expect(fs.readdirSync(path.dirname(helperIn(staged!.dir)))).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('EBUSY: helper held'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('the daemon runs without it'));
+      // The next spawn reuses the copy and adds the helper.
+      const again = await stage();
+      expect(again).toEqual(staged);
+      expect(fs.readFileSync(helperIn(staged!.dir), 'utf8')).toBe('helper');
+    });
+
+    it('a copy without a helper in the install has none and warns of nothing', async () => {
+      fs.rmSync(helperIn(appDir));
+      const warn = vi.fn();
+      const staged = await stageDaemonRuntime({ appDir, exeName: 'wmux.exe', stageRoot, version: '4.13.0', warn });
+      expect(staged).not.toBeNull();
+      expect(fs.existsSync(helperIn(staged!.dir))).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a partial copy left by an earlier process', () => {
     // Only one app process per data dir copies into the stage root (the
     // single-instance lock), so another pid's partial was left by a process

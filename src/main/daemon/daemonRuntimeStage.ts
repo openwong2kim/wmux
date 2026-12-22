@@ -28,6 +28,13 @@ export interface StagedDaemon {
 
 const SCRIPT = ['resources', 'daemon-bundle', 'index.js'];
 
+/**
+ * The native helper (pane reaper, path reader). The daemon runs without it,
+ * so it is copied on its own: a helper that cannot be read or written (a
+ * scanner holding a file just installed) costs a warning, not the whole copy.
+ */
+const HELPER = ['resources', 'native-hooks', 'wmux-native.exe'];
+
 /** A copy in progress is named `<build>.partial-<pid of the copying process>`. */
 const PARTIAL_INFIX = '.partial-';
 
@@ -84,6 +91,9 @@ export function stagedDaemonScripts(stageRoot: string): string[] {
     .filter((p) => fs.existsSync(p));
 }
 
+/** Copies a folder, leaving out each source path `filter` refuses. */
+export type CopyTree = (from: string, to: string, filter: (source: string) => boolean) => Promise<void>;
+
 /** The copy of each build in progress, shared by every spawn that asks while it runs. */
 const copies = new Map<string, Promise<void>>();
 
@@ -109,7 +119,7 @@ export async function stageDaemonRuntime(opts: {
   warn?: (msg: string) => void;
   log?: (msg: string) => void;
   /** Test seam: copies a folder. The tree fs's promises.cp by default. */
-  copy?: (from: string, to: string) => Promise<void>;
+  copy?: CopyTree;
   /** Test seam: COPY_WAIT_MS by default. */
   maxWaitMs?: number;
   /** Test seam: the fs for the tree (treeFsFor). original-fs under Electron. */
@@ -141,7 +151,13 @@ export async function stageDaemonRuntime(opts: {
     });
     // The old copies go while this one is made; the prune skips it and this
     // process's own partial copy.
-    await Promise.race([Promise.all([copied, pruneStages(treeFs, opts.stageRoot, path.basename(dir), opts.exeName)]), tooLong]);
+    await Promise.race([
+      Promise.all([
+        copied.then(() => copyHelper(treeFs, opts.appDir, dir, warn)),
+        pruneStages(treeFs, opts.stageRoot, path.basename(dir), opts.exeName),
+      ]),
+      tooLong,
+    ]);
     return staged;
   } catch (err) {
     warn(`[launcher] could not copy the daemon runtime out of the install (${err instanceof Error ? err.message : String(err)}); running it from the install`);
@@ -183,15 +199,17 @@ async function renameHeldCopy(treeFs: TreeFs, from: string, to: string, delayMs:
  * removed.
  */
 async function copyStage(
-  opts: { appDir: string; log?: (msg: string) => void; copy?: (from: string, to: string) => Promise<void>; renameRetryDelayMs?: number },
+  opts: { appDir: string; log?: (msg: string) => void; copy?: CopyTree; renameRetryDelayMs?: number },
   treeFs: TreeFs,
   staged: StagedDaemon,
 ): Promise<void> {
   const partial = `${staged.dir}${PARTIAL_INFIX}${process.pid}`;
   const started = Date.now();
+  const helper = path.resolve(opts.appDir, ...HELPER);
+  const notHelper = (source: string) => path.resolve(source) !== helper;
   try {
     await treeFs.promises.rm(partial, { recursive: true, force: true });
-    await (opts.copy ?? ((from, to) => treeFs.promises.cp(from, to, { recursive: true })))(opts.appDir, partial);
+    await (opts.copy ?? ((from, to, filter) => treeFs.promises.cp(from, to, { recursive: true, filter })))(opts.appDir, partial, notHelper);
     for (const file of [staged.script, staged.nodePath]) {
       await treeFs.promises.access(path.join(partial, path.relative(staged.dir, file)));
     }
@@ -202,6 +220,27 @@ async function copyStage(
     throw err;
   }
   opts.log?.(`[launcher] copied the daemon runtime to ${staged.dir} in ${Date.now() - started} ms`);
+}
+
+/**
+ * Copies the native helper into the staged copy `dir` when the install has
+ * one and the copy does not, under a temporary name renamed once whole, so a
+ * failed copy never leaves a truncated exe. A failure is only warned: the
+ * daemon runs without the helper, and the next spawn tries again.
+ */
+async function copyHelper(treeFs: TreeFs, appDir: string, dir: string, warn: (msg: string) => void): Promise<void> {
+  const from = path.join(appDir, ...HELPER);
+  const to = path.join(dir, ...HELPER);
+  if (!fs.existsSync(from) || fs.existsSync(to)) return;
+  const partial = `${to}${PARTIAL_INFIX}${process.pid}`;
+  try {
+    await treeFs.promises.mkdir(path.dirname(to), { recursive: true });
+    await treeFs.promises.copyFile(from, partial);
+    await treeFs.promises.rename(partial, to);
+  } catch (err) {
+    await treeFs.promises.rm(partial, { force: true }).catch(() => { /* tried again on the next spawn */ });
+    warn(`[launcher] could not copy ${HELPER.join(path.sep)} to the daemon runtime (${err instanceof Error ? err.message : String(err)}); the daemon runs without it`);
+  }
 }
 
 /**
