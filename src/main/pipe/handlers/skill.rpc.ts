@@ -84,6 +84,12 @@ export const SKILL_CHANGE_REFUSED = 'this conversation has taken in outside text
  *  skill, before any tool call. */
 const SKILL_COMMAND_RE = /!`|(?:`{3,}|~{3,})[^\S\n]*!/;
 
+/** Why another proposal of that name, not asked for here, is left waiting. */
+const SKILL_NAME_WAITS = 'another proposal of this skill already waits for the owner; give this one another name, or tell the owner to answer that card first';
+
+/** The card shows SKILL.md as written, so its description reads as it loads. */
+const SKILL_DESCRIPTION_REFUSED = 'write the description on its own line as plain words, with no escapes, so the owner\'s card shows it as it loads';
+
 const SKILL_COMMAND_REFUSED = 'a skill proposed from a conversation that has read outside text holds no inline command (an exclamation mark before a backtick, or a code block opened with one); write the command as plain text or in an ordinary code block';
 
 /** The card an Archive posts in the bot's conversation thread: worded from
@@ -183,6 +189,11 @@ function proposeOwnerAskedSkill(
     if (prep.update) return refuse('not_authorized', SKILL_CHANGE_REFUSED);
     const files = prep.prepared.files;
     if ([files.content, ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t))) return refuse('invalid', SKILL_COMMAND_REFUSED);
+    if (!files.content.split('\n').some((l) => l.startsWith('description:') && l.includes(prep.description))) return refuse('invalid', SKILL_DESCRIPTION_REFUSED);
+    // A proposal waiting from elsewhere (a recipe's, a clean conversation's)
+    // is not replaced from here.
+    const waiting = prep.skill.proposed?.approvalId ? approvals.get(prep.skill.proposed.approvalId) : null;
+    if (waiting?.state === 'pending' && !waiting.ownerCardId) return refuse('not_authorized', SKILL_NAME_WAITS);
     const name = prep.prepared.name;
     const asked = approvals.proposeOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files }, proof);
     if (!asked.ok) return asked;

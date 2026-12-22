@@ -185,11 +185,24 @@ describe('a skill the owner asked for in a tainted conversation', () => {
     for (const raw of [
       { references: [{ name: 'notes.md', content: 'a\u200Bb' }] },
       { content: skillMd('1.0.0', 'State: !`git status`\n') },
+      { content: SKILL.replace('How to report', '"How to \\x72eport\\u200b"') },
       { content: skillMd('1.0.0', '```!\ngit status\n```\n') },
       { content: skillMd('1.0.0', `${'x'.repeat(79)}\n`.repeat(Math.ceil(ROOM_LIMITS.CARD_BODY_MAX / 80))) },
     ]) expect(await r.teach(raw)).toMatchObject({ ok: false });
     expect(r.approvalCards()).toEqual([]);
     expect(r.skills.list(A)).toEqual([]);
+  });
+
+  it('a proposal waiting from elsewhere is not replaced', async () => {
+    const r = rig();
+    const own = r.svc.proposeSkill(binding, { name: 'report', hash: 'h', version: '1.0.0', update: false, diff: '+ x', reason: 'learned' });
+    const clean = r.skills.propose(A, { name: 'report', content: SKILL, reason: 'learned' });
+    if (!own.ok || !clean.ok) throw new Error('not proposed');
+    r.skills.attachApproval(A, 'report', clean.hash, own.request.requestId);
+    r.ownerSays('learn this');
+    expect(await r.teach({ content: skillMd('1.0.0', 'Other.\n') })).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(r.svc.get(own.request.requestId)?.state).toBe('pending');
+    expect(r.skills.list(A)[0].proposed?.approvalId).toBe(own.request.requestId);
   });
 
   it('files that could not be written close the card, and the same message may ask again', async () => {
