@@ -17,7 +17,7 @@ import type { BotProfile, BotRole } from '../../../../shared/bot';
 import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
 import type { Pane, Workspace } from '../../../../shared/types';
 import BotsPage, { isStillStarting } from '../BotsPage';
-import type { EnginePort } from '../botsEngine';
+import { readReadiness, type EnginePort } from '../botsEngine';
 import MiniSidebar from '../../Sidebar/MiniSidebar';
 import { focusNotificationTarget } from '../../../hooks/useNotificationListener';
 import { chatCards, composerHint, fitSideSplit, isOwnJump, oneToOneRefusal } from '../BotsChat';
@@ -577,6 +577,48 @@ describe('Bots page', () => {
     expect(engine.login).toHaveBeenCalledTimes(1);
     expect(q('[data-bots-engine]')).toBeNull();
     expect(q<HTMLButtonElement>('[data-bots-first-start]')!.disabled).toBe(false);
+  });
+
+  it('first screen: bots on an API key with none usable hold Start and offer Settings › Bots, not a sign-in', async () => {
+    bots = [];
+    seedRooms();
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    const engine: EnginePort = {
+      readiness: vi.fn(async () => readReadiness({ ready: false, reason: 'claude-key-missing' })),
+      login: vi.fn(async () => undefined),
+    };
+    await render(<BotsPage engine={engine} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(q('[data-bots-engine="claude-key-missing"]')?.textContent).toContain('Claude API key');
+    expect(q('[data-bots-engine-login]')).toBeNull();
+    const input = q<HTMLInputElement>('[data-bots-first-name]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(q<HTMLButtonElement>('[data-bots-first-start]')!.disabled).toBe(true);
+    const real = useStore.getState().openSettingsTab;
+    const openSettingsTab = vi.fn();
+    act(() => useStore.setState({ openSettingsTab } as never));
+    act(() => q('[data-bots-engine-settings]')!.click());
+    act(() => useStore.setState({ openSettingsTab: real } as never));
+    expect(openSettingsTab).toHaveBeenCalledWith('factory');
+  });
+
+  it('first screen: a settings push from main asks the engine again (settings that load after the page opened)', async () => {
+    bots = [];
+    seedRooms();
+    const pushes = new Set<() => void>();
+    const subscribe = (fn: () => void) => { pushes.add(fn); return () => { pushes.delete(fn); }; };
+    setFactoryBotPort({ ...port, create: vi.fn(), subscribe } as unknown as FactoryBotPort);
+    let ready = false;
+    const engine: EnginePort = { readiness: vi.fn(async () => (ready ? { ready: true } : { ready: false, reason: 'claude-not-logged-in' as const })) };
+    await render(<BotsPage engine={engine} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(q('[data-bots-engine]')).not.toBeNull();
+    ready = true;
+    await act(async () => { for (const fn of [...pushes]) fn(); await Promise.resolve(); });
+    expect(q('[data-bots-engine]')).toBeNull();
   });
 
   it('first screen: Claude not installed but found in WSL says so in one muted line', async () => {

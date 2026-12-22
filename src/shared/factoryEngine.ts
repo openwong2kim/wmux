@@ -2,8 +2,8 @@
 //
 // Whether a bot on the default engine (Claude through the Agent SDK) can run
 // on this computer, answered without a model turn: the claude executable is
-// found, a Claude sign-in is stored, and a cheap `claude --version` probe
-// succeeds. Never carries a credential or any part of one.
+// found, a Claude sign-in is stored (or, with Bots set to a Claude API key, a
+// usable key is saved), and a cheap `claude --version` probe succeeds. Never carries a credential or any part of one.
 
 /** Official Claude Code install / setup page (https only; opened via shell.openExternal). */
 export const CLAUDE_CODE_INSTALL_URL = 'https://docs.anthropic.com/en/docs/claude-code/setup';
@@ -11,6 +11,8 @@ export const CLAUDE_CODE_INSTALL_URL = 'https://docs.anthropic.com/en/docs/claud
 export type FactoryEngineNotReadyReason =
   | 'claude-not-installed'
   | 'claude-not-logged-in'
+  /** Bots are set to a Claude API key and none is usable here. */
+  | 'claude-key-missing'
   | 'claude-unusable'
   | 'unknown';
 

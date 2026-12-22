@@ -5940,6 +5940,7 @@ export const zh = {
   'botsPage.onboarding.notInstalled': "机器人通过 Claude Code 对话，但这台电脑没有安装它。安装后再检查一次。",
   'botsPage.onboarding.notLoggedIn': "机器人通过 Claude 对话，但这台电脑上还没有登录 Claude。",
   'botsPage.onboarding.login': "登录 Claude",
+  'botsPage.onboarding.keyMissing': "机器人已设置为使用 Claude API 密钥，但这台电脑上没有可读取的已保存密钥。请在“设置 › 机器人”中输入密钥。",
   'botsPage.onboarding.checkAgain': "再检查一次",
   'botsPage.onboarding.install': "安装 Claude Code",
   'botsPage.onboarding.unusable': "已安装 Claude Code，但未能启动。请检查安装后再试一次。",
