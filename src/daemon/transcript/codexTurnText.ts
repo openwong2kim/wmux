@@ -12,12 +12,13 @@
 //     then only what was appended, up to MAX_READ_BYTES in all (plus its first line).
 
 import fs from 'node:fs';
+import path from 'node:path';
 import type { ResumeBinding } from '../../shared/agentResume';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { AgentSignal } from '../../shared/hooks/signal-types';
 import { openResolvedFile } from '../web/openResolvedFile';
 import { parseCodexTurnRecord } from './parseCodexEntry';
-import { checkNativeTranscriptPath } from './providers';
+import { checkNativeTranscriptPath, codexSessionRoot } from './providers';
 import { TAIL_BYTES } from './readTail';
 
 /** How long the turn's completion may take to reach the rollout after its Stop. */
@@ -104,9 +105,17 @@ async function openRollout(signal: AgentSignal, opts: CodexTurnTextOptions): Pro
   const threadId = signal.agentSessionId ?? own?.sessionId;
   const file = own?.transcriptPath ?? (typeof claimed === 'string' ? claimed : undefined);
   if (!threadId || !file) return null;
+  // The native realpath spells a path as the disk does (long names, letter
+  // case), which openResolvedFile needs. The check compares with the account's
+  // home as it is typed, so it gets that home in the same spelling: an 8.3
+  // name or another letter case in CODEX_HOME would refuse the pane's own file.
   let real: string;
-  try { real = await fs.promises.realpath(file); } catch { return null; }
-  if (!checkNativeTranscriptPath('codex', real, threadId, opts.env).ok) return null;
+  let home: string;
+  try {
+    real = await fs.promises.realpath(file);
+    home = await fs.promises.realpath(path.dirname(codexSessionRoot(opts.env)));
+  } catch { return null; }
+  if (!checkNativeTranscriptPath('codex', real, threadId, { ...opts.env, CODEX_HOME: home }).ok) return null;
   const handle = await openResolvedFile(real);
   return handle && { handle, threadId };
 }
