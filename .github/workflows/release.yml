@@ -334,6 +334,9 @@ jobs:
             Write-Host "No native hook bridge packaged (signing not configured)"
             exit 0
           }
+          # Only the app's own copies: out/signed-native holds the signing
+          # action's output, which would pass for a packaged one.
+          $exes = @($exes | Where-Object { $_.FullName -match '\\resources\\native-hooks\\' })
           if ($exes.Count -eq 0) { Write-Error "no native hook bridge in the packaged app"; exit 1 }
           if (-not $env:EXPECTED_THUMBPRINT) { Write-Error "SIGNPATH_RELEASE_SIGNER_THUMBPRINT is not set"; exit 1 }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
@@ -345,6 +348,8 @@ jobs:
             $sig = Get-AuthenticodeSignature $e.FullName
             if ($sig.Status -ne 'Valid') { Write-Error "packaged $($e.FullName) signature is not Valid: $($sig.Status)"; exit 1 }
             if ($sig.SignerCertificate.Thumbprint -ne $env:EXPECTED_THUMBPRINT.ToUpper()) { Write-Error "packaged $($e.FullName) is signed by $($sig.SignerCertificate.Thumbprint)"; exit 1 }
+            $printed = (& $e.FullName --version) -join "`n"
+            if ($LASTEXITCODE -ne 0 -or -not $printed.Contains('wmux-managed: native-hooks')) { Write-Error "packaged $($e.FullName) --version exited $LASTEXITCODE and printed '$printed'"; exit 1 }
           }
           Write-Host "Packaged native hook bridge is the signed one ($env:WMUX_WIN_NATIVE_SHA256)"
 

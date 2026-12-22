@@ -139,6 +139,28 @@ describe('release.yml native hook bridge', () => {
     expect(WINDOWS).toContain('<pe-file path="wmux-native.exe" product-name="wmux" product-version="${version}">');
   });
 
+  // The signing action leaves its own wmux-native.exe under out/.
+  it('counts only copies inside the packaged app once signing is on, and runs each', () => {
+    expect(step(WINDOWS, 'Sign native hook bridge via SignPath')).toContain('output-artifact-directory: out/signed-native');
+    const check = step(WINDOWS, CHECK);
+    const at = (text) => {
+      const i = check.indexOf(text);
+      expect(i, text).toBeGreaterThanOrEqual(0);
+      return i;
+    };
+    const order = [
+      '$exes = @(Get-ChildItem out -Recurse -Filter "wmux-native.exe")\n',
+      "if ($env:NATIVE_SIGNING_ENABLED -ne 'true') {",
+      "$exes = @($exes | Where-Object { $_.FullName -match '\\\\resources\\\\native-hooks\\\\' })\n",
+      'if ($exes.Count -eq 0) { Write-Error',
+      'foreach ($e in $exes) {',
+      '$printed = (& $e.FullName --version) -join "`n"\n',
+    ].map(at);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(check).toMatch(/if \(\$exes\.Count -eq 0\) \{ Write-Error [^\n]*; exit 1 \}/);
+    expect(check).toMatch(/if \(\$LASTEXITCODE -ne 0 -or -not \$printed\.Contains\('wmux-managed: native-hooks'\)\) \{ Write-Error [^\n]*; exit 1 \}/);
+  });
+
   it('touches the stage nowhere after make on Windows', () => {
     const after = WINDOWS.slice(WINDOWS.indexOf('- name: Build & Make'));
     const writes =
