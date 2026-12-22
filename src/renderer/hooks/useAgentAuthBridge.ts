@@ -19,6 +19,9 @@ import { paneWslSession } from '../terminal/paneForegroundProbe';
 const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex' } as const;
 export const SIGN_IN_POLL_MS = 3_000;
 export const SIGN_IN_WAIT_MS = 10 * 60_000;
+/** A continue setting the daemon did not take is sent again after this, this many times. */
+export const CONTINUE_SETTING_RETRY_MS = 5_000;
+export const CONTINUE_SETTING_RETRIES = 5;
 
 /** key → the toast offering [Sign in again] for it. */
 const toasts = new Map<string, string>();
@@ -199,27 +202,55 @@ export function useAgentAuthBridge(): void {
     // "Continue after ... you sign in again": one switch in the daemon, and the
     // panes it must leave alone. Sent whole on connect and at every change. Never
     // a pane's usage-limit hold: that keeps the choice made for it.
-    let sent = '';
-    const send = (state: ReturnType<typeof useStore.getState>) => {
-      if (!state.sessionSettingsLoaded) return;
+    // One call at a time, always with the latest state. One the daemon did not
+    // take (refused, not connected) is sent again a few times; the next change
+    // or connect starts over.
+    let taken = '';
+    let tried = '';
+    let tries = 0;
+    let sending = false;
+    let connection = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const send = async (): Promise<void> => {
+      const state = useStore.getState();
+      if (!alive || sending || !state.sessionSettingsLoaded) return;
       const setting = { on: state.usageLimitAutoResume, handedOn: handedOnPanes(state.workspaces) };
       const json = JSON.stringify(setting);
-      if (json === sent) return;
-      sent = json;
-      // Not applied (no daemon yet, or one that predates it): the next connect sends it again.
-      void api.setContinue(setting).catch(() => undefined);
+      if (json === taken) return;
+      if (json !== tried) tries = 0;
+      else if (retry !== undefined || tries > CONTINUE_SETTING_RETRIES) return;
+      clearTimeout(retry);
+      retry = undefined;
+      tried = json;
+      tries += 1;
+      sending = true;
+      const to = connection;
+      const ok = await api.setContinue(setting).then((r) => r.ok, () => false);
+      sending = false;
+      if (to !== connection) return send(); // answered by a daemon that is gone
+      if (ok) {
+        taken = json;
+        return send(); // what changed meanwhile
+      }
+      taken = ''; // it may have been applied all the same
+      if (!alive || tries > CONTINUE_SETTING_RETRIES) return send();
+      retry = setTimeout(() => { retry = undefined; void send(); }, CONTINUE_SETTING_RETRY_MS);
+      return send();
     };
-    send(useStore.getState());
+    void send();
     const offConnected = window.electronAPI.daemon?.onConnected?.(() => {
-      sent = '';
-      send(useStore.getState());
+      connection += 1;
+      taken = '';
+      tried = '';
+      void send();
     });
     const offStore = useStore.subscribe((state, prev) => {
       if (state.workspaces !== prev.workspaces || state.usageLimitAutoResume !== prev.usageLimitAutoResume
-        || state.sessionSettingsLoaded !== prev.sessionSettingsLoaded) send(state);
+        || state.sessionSettingsLoaded !== prev.sessionSettingsLoaded) void send();
     });
     return () => {
       alive = false;
+      clearTimeout(retry);
       off();
       offConnected?.();
       offStore();

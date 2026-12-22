@@ -234,7 +234,10 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
   };
 
   /** The flagged worker takes turns again: its row goes back to working. */
-  const unflagStopped = async (taskId: string): Promise<void> => {
+  const unflagStopped = async (taskId: string, ptyId: string): Promise<void> => {
+    // A pane moved to another workspace is no longer this task's worker.
+    const owner = await ports.resolveWorkspace(ptyId).catch(() => null);
+    if (owner && owner !== ledger().get(taskId)?.taskWorkspaceId) return;
     const entry = ledger().get(taskId);
     // Only wmux's own stop flag, still in place: a row anyone moved is theirs.
     if (disposed || !entry || entry.status !== 'input_required' || entry.updatedBy.kind !== 'system'
@@ -247,7 +250,8 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
         actor: { kind: 'system', workspaceId: entry.ownerWorkspaceId },
         expectedRev: entry.rev,
         summary: WORKER_CONTINUED_SUMMARY,
-      });
+        // Lost its sign-in again while the write waited: the flag stands.
+      }, () => !signedOut.has(ptyId));
       if (res.ok && !res.noop) stopFlagged.delete(taskId);
     } catch {
       // The row stays flagged; the next answer or turn end asks again.
@@ -329,7 +333,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
     // A tool hook of the turn that failed can arrive after its end.
     if (signal.ts <= (ledger().get(taskId)?.updatedAt ?? Infinity)) return;
     signedOut.delete(p.sessionId);
-    void unflagStopped(taskId);
+    void unflagStopped(taskId, p.sessionId);
   };
   const onGone: SessionListener = (p) => { signedOut.delete(p?.sessionId); };
 
@@ -432,7 +436,7 @@ export function installFanoutWorkerWatch(ports: FanoutWorkerWatchPorts): FanoutW
         if (prev && prev.ptyId !== ev.ptyId) return;
         tracked.set(entry.id, { ptyId: ev.ptyId, lastStopAt: now() });
         workerPty.set(ev.ptyId, entry.id);
-        if (ev.kind === 'agent.stop' && !stopReason(ev.ptyId)) void unflagStopped(entry.id);
+        if (ev.kind === 'agent.stop' && !stopReason(ev.ptyId)) void unflagStopped(entry.id, ev.ptyId);
         else void flagStopped(ev.ptyId);
       } catch {
         // best effort

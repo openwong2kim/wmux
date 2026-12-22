@@ -52,6 +52,12 @@ describe('the sign-in continue and the usage-limit switch', () => {
     expect(src).toMatch(/if \(origin === 'turn' && [^\n]*meta\.signInEnv !== true\) authResume\?\.noteLost\(/);
   });
 
+  it("a continue refused before anything was typed is 'busy', and only then", () => {
+    const at = src.indexOf('const deliverContinueMessage = async');
+    const body = src.slice(at, src.indexOf('\n  };', at));
+    expect(body).toMatch(/stage === 'submit' \? stillWanted\(\)\s*: \(stillWanted\(\) && [^\n]*hasDraft\(\) !== true\) \|\| 'busy'/);
+  });
+
   it('another conversation in the pane, an interrupted turn and a copied conversation reach the registry', () => {
     expect(src).toMatch(/isFreshSessionSource\([^\n]*authResume\?\.forget\(sessionId\)/);
     // Outside the decision filter: an interrupted Stop is often 'internal'.

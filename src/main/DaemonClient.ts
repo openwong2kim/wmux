@@ -1481,21 +1481,25 @@ export class DaemonClient extends EventEmitter {
     }
   }
 
-  /** Tell the daemon an account's own status said signed in, so what waits for that sign-in goes on. */
-  async noteAgentSignedIn(account: AuthAccount): Promise<void> {
-    if (!this.isConnected) return;
-    await this.rpc('daemon.agentAuth.signedIn', { ...account }).catch(() => undefined); // an older daemon holds nothing
+  /** Tell the daemon an account's own status said signed in, so what waits for that sign-in goes on. False: not taken, ask again. */
+  async noteAgentSignedIn(account: AuthAccount): Promise<boolean> {
+    return this.agentAuthTaken('daemon.agentAuth.signedIn', { ...account });
   }
 
-  /** Whether panes stopped by an expired sign-in are continued, and which never are. False when the daemon predates it (it continues none). */
-  async setContinueAfterSignIn(state: ContinueAfterSignIn): Promise<boolean> {
+  /** Whether the daemon took it. One that predates the method holds and continues nothing: taken, never asked again. */
+  private async agentAuthTaken(method: string, params: Record<string, unknown>): Promise<boolean> {
     if (!this.isConnected) return false;
     try {
-      const response = await this.rpc('daemon.agentAuth.setContinue', { ...state }) as { ok?: unknown };
+      const response = await this.rpc(method, params) as { ok?: unknown };
       return response.ok === true;
-    } catch {
-      return false;
+    } catch (err) {
+      return err instanceof Error && err.message.includes('Unknown method');
     }
+  }
+
+  /** Whether panes stopped by an expired sign-in are continued, and which never are. False: not applied, send it again. */
+  async setContinueAfterSignIn(state: ContinueAfterSignIn): Promise<boolean> {
+    return this.agentAuthTaken('daemon.agentAuth.setContinue', { ...state });
   }
 
   /** Edit one pane's usage-limit hold (auto-resume, dismiss, resume now, reset fill). */

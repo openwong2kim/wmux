@@ -130,7 +130,7 @@ describe('[Sign in again] seen signed in', () => {
   const setup = (board: AuthLostBoard) => {
     const handle = vi.mocked(ipcMain.handle);
     handle.mockClear();
-    const noteAgentSignedIn = vi.fn(async () => undefined);
+    const noteAgentSignedIn = vi.fn(async () => true);
     const client = Object.assign(new EventEmitter(), { noteAgentSignedIn });
     const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => null, { board, loginState: async () => true });
     const handler = handle.mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_LOGIN_STATE)?.[1];
@@ -145,6 +145,17 @@ describe('[Sign in again] seen signed in', () => {
     expect(noteAgentSignedIn.mock.calls).toEqual([[{ agent: 'claude', configDir: '/acc/work' }]]);
     expect(await ask('claude:/etc')).toEqual({ known: false });
     expect(noteAgentSignedIn).toHaveBeenCalledTimes(1);
+    cleanup();
+  });
+
+  it('is no yes until the daemon took it', async () => {
+    const board = new AuthLostBoard();
+    board.report('pty-1', lost());
+    const { ask, noteAgentSignedIn, cleanup } = setup(board);
+    noteAgentSignedIn.mockResolvedValueOnce(false);
+    expect(await ask(authLostKey('claude', null))).toEqual({ known: true, signedIn: null });
+    expect(await ask(authLostKey('claude', null))).toEqual({ known: true, signedIn: true });
+    expect(noteAgentSignedIn).toHaveBeenCalledTimes(2);
     cleanup();
   });
 

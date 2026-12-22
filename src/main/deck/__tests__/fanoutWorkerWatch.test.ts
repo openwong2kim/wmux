@@ -468,6 +468,29 @@ describe('fan-out worker watch — a stop with a known reason', () => {
     expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', summary: WORKER_CONTINUED_SUMMARY });
   });
 
+  it('stays flagged when the pane now belongs to another workspace, or loses its sign-in again as the row is written', async () => {
+    let owner = 'ws-task1';
+    start({ resolveWorkspace: async () => owner });
+    authLost();
+    lifecycle('agent.stop_failure');
+    await settle();
+    clock += 60_000;
+    const answer = async (): Promise<void> => {
+      daemon.emit('session:agent', { sessionId: 'pty-w1', event: { signal: { kind: 'agent.activity', ts: clock, payload: {} } } });
+      await settle();
+    };
+    owner = 'ws-task2';
+    await answer();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', rev: 2 });
+    owner = 'ws-task1';
+    const update = ledger.update.bind(ledger);
+    vi.spyOn(ledger, 'update').mockImplementationOnce((input, guard) => { authLost(); return update(input, guard); });
+    await answer();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'input_required', rev: 2 });
+    await answer();
+    expect(ledger.get('wtask-1')).toMatchObject({ status: 'working', summary: WORKER_CONTINUED_SUMMARY });
+  });
+
   it('leaves a row someone else moved, or an idle flag, alone', async () => {
     start();
     authLost();

@@ -7200,8 +7200,10 @@ function registerRpcHandlers(
       // Asked before the paste and before the Enter: the hold must still be
       // this one and still armed, and no human draft may sit in the
       // composer (the input-revision proof covers the gap after the paste).
-      authorized: async (stage) => stillWanted()
-        && (stage === 'submit' || sessionManager.getSession(id)?.bridge.hasDraft() !== true),
+      // Refused before the first write, nothing was typed: 'busy', not 'error',
+      // so a draft that appeared since the check above does not cost the try.
+      authorized: async (stage) => (stage === 'submit' ? stillWanted()
+        : (stillWanted() && sessionManager.getSession(id)?.bridge.hasDraft() !== true) || 'busy'),
     }, writer, 'wmux', trust);
   };
   const isVerifiedCodex = (id: string): boolean => {

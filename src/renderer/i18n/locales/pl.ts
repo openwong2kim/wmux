@@ -4990,7 +4990,7 @@ export const pl = {
     'Co 15 minut odczytuje Twoje zużycie z punktu końcowego zużycia Anthropic, używając Twojego logowania Claude Code. Tylko odczytuje zużycie — nie wysyła żadnego żądania do modelu i nie zużywa limitu. Token nigdy nie jest zapisywany z powrotem ani logowany, jest wysyłany wyłącznie do api.anthropic.com.',
   'claudeIntegration.usage.enableLabel': 'Pokaż wykorzystanie 5h / 7d na pasku stanu',
   'claudeIntegration.usageLimit.autoResume': "Kontynuuj po odnowieniu limitu użycia lub ponownym zalogowaniu",
-  'claudeIntegration.usageLimit.autoResumeDesc': "Wyślij krótką wiadomość „kontynuuj” do agenta, który zatrzymał się na limicie użycia lub z powodu wylogowania. Domyślnie włączone; panel, który osiągnął limit, może to zmienić.",
+  'claudeIntegration.usageLimit.autoResumeDesc': "Wyślij krótką wiadomość „kontynuuj” do agenta, który zatrzymał się na limicie użycia, lub do Claude Code zatrzymanego z powodu wylogowania. Domyślnie włączone; panel, który osiągnął limit, może to zmienić.",
   'claudeIntegration.scheduledRetry': "Ponawiaj zaplanowane uruchomienia po chwilowym błędzie",
   'claudeIntegration.scheduledRetryDesc': "Gdy tura zaplanowanego uruchomienia nie powiedzie się z powodu błędu sieci lub serwera dostawcy, odczekaj 5 minut i wyślij jedną wiadomość z prośbą o kontynuację. Domyślnie włączone; każdy harmonogram może to wyłączyć.",
   'claudeIntegration.scheduledRetryUnknown': "Jeszcze nieznane: oczekiwanie na usługę w tle wmux.",

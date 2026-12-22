@@ -4334,7 +4334,7 @@ export const ko = {
     '15분마다 Claude Code 로그인으로 Anthropic 사용량 엔드포인트에서 사용량을 읽어 옵니다. 사용량 조회만 하므로 모델 요청을 보내지 않고 quota도 차감되지 않습니다. 토큰은 디스크에 다시 쓰지 않고, 로그에 남기지 않으며, api.anthropic.com으로만 전송됩니다.',
   'claudeIntegration.usage.enableLabel': '상태 표시줄에 5h / 7d 사용률 표기',
   'claudeIntegration.usageLimit.autoResume': "사용량 한도가 풀리거나 다시 로그인하면 이어서 진행",
-  'claudeIntegration.usageLimit.autoResumeDesc': "한도에 걸렸거나 로그아웃되어 멈춘 에이전트에게 짧은 이어가기 메시지를 보냅니다. 기본값은 켜짐이며, 한도에 걸린 판은 따로 바꿀 수 있습니다.",
+  'claudeIntegration.usageLimit.autoResumeDesc': "한도에 걸려 멈춘 에이전트나 로그아웃되어 멈춘 Claude Code에 짧은 이어가기 메시지를 보냅니다. 기본값은 켜짐이며, 한도에 걸린 판은 따로 바꿀 수 있습니다.",
   'claudeIntegration.scheduledRetry': "일시적 오류 후 예약 실행 재시도",
   'claudeIntegration.scheduledRetryDesc': "예약 실행의 턴이 네트워크나 제공자 서버 오류로 실패하면 5분 기다린 뒤 이어가기 메시지를 한 번 보냅니다. 기본으로 켜져 있으며, 예약마다 끌 수 있습니다.",
   'claudeIntegration.scheduledRetryUnknown': "아직 알 수 없음: wmux 백그라운드 서비스의 응답을 기다리는 중입니다.",

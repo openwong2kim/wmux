@@ -212,8 +212,12 @@ export function registerAgentAuthHandlers(
     const answer = await answerLoginState(board, key, loginState);
     if (!answer.known) return answer;
     if (answer.cleared) publish();
-    // Whatever became of the entry: the daemon waits for this sign-in.
-    if (account && answer.signedIn === true) void daemonClient?.noteAgentSignedIn({ agent: account.agent, configDir: account.configDir });
+    // Whatever became of the entry: the daemon waits for this sign-in. Not
+    // taken (no connection, a refusal): no yes yet, so the wait asks again.
+    if (account && answer.signedIn === true
+      && (await daemonClient?.noteAgentSignedIn({ agent: account.agent, configDir: account.configDir })) === false) {
+      return { known: true as const, signedIn: null };
+    }
     return { known: true as const, signedIn: answer.signedIn };
   });
 

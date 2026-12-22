@@ -5047,7 +5047,7 @@ export const en = {
     "Reads your usage from Anthropic's usage endpoint every 15 minutes with your Claude Code login. It only reads usage — no model request is sent and no quota is spent. Token is never written back, never logged, only sent to api.anthropic.com.",
   'claudeIntegration.usage.enableLabel': 'Show 5h / 7d utilization in status bar',
   'claudeIntegration.usageLimit.autoResume': "Continue after a usage limit resets or you sign in again",
-  'claudeIntegration.usageLimit.autoResumeDesc': "Send a short continue message to an agent that stopped at its usage limit or because it was signed out. On by default; a pane at its limit can override it.",
+  'claudeIntegration.usageLimit.autoResumeDesc': "Send a short continue message to an agent that stopped at its usage limit, or to Claude Code that stopped because it was signed out. On by default; a pane at its limit can override it.",
   'claudeIntegration.scheduledRetry': "Retry scheduled runs after a temporary error",
   'claudeIntegration.scheduledRetryDesc': "When a scheduled run's turn fails on a network or provider server error, wait 5 minutes and send one continue message. On by default; each schedule can turn it off.",
   'claudeIntegration.scheduledRetryUnknown': "Not known yet: waiting for the wmux background service.",
