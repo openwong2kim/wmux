@@ -46,7 +46,7 @@ describe('the last assistant text of one Codex turn', () => {
     expect(await read()).toBe('two');
   });
   it('waits for a completion flushed after the Stop, and never settles for a mid-turn message', async () => {
-    write(meta(), start('t1'), say('t1', 'one'), end('t1'), start('t2'), say('t2', 'looking'));
+    write(meta({ base_instructions: 'x'.repeat(200 * 1024) }), start('t1'), say('t1', 'one'), end('t1'), start('t2'), say('t2', 'looking'));
     expect(await read()).toBeUndefined();
     const reading = read(stop(), 5_000);
     const final = say('t2', 'done') + end('t2');
@@ -79,6 +79,15 @@ describe('the last assistant text of one Codex turn', () => {
       { env: { CODEX_HOME: home }, waitMs: 0, binding: () => ({ agent: 'codex', sessionId: THREAD, cwd: '/repo', transcriptPath: file, ts: 1 }) })).toBeUndefined();
     write(meta({ source: { subagent: { other: 'review' } } }), start('t2'), say('t2', 'nested'), end('t2'));
     expect(await read()).toBeUndefined();
+    // Its first line is long, or still being written when the Stop arrives.
+    const nested = meta({ base_instructions: 'x'.repeat(200 * 1024), source: { subagent: { other: 'review' } } });
+    write(nested, start('t2'), say('t2', 'nested'), end('t2'));
+    expect(await read()).toBeUndefined();
+    write(nested.slice(0, 1000));
+    const reading = read(stop(), 5_000);
+    await deliberateSleep(30, 'lets a few 10 ms polls of the reader pass first; any order passes');
+    append(nested.slice(1000), start('t2'), say('t2', 'nested'), end('t2'));
+    expect(await reading).toBeUndefined();
     const outside = path.join(home, path.basename(file));
     fs.writeFileSync(outside, meta() + start('t2') + say('t2', 'x') + end('t2'));
     expect(await read(stop({ 'turn-id': 't2', transcript_path: outside }))).toBeUndefined();

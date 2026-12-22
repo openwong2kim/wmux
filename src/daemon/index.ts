@@ -334,7 +334,7 @@ import { ApiErrorTurnEnds, stopFailureSignal } from './transcript/apiErrorTurnEn
 import { TeammateWakes, turnEndAt } from './transcript/teammateWake';
 import { TranscriptDiscovery, DISCOVERABLE_AGENT } from './transcript/TranscriptDiscovery';
 import { admitCodexCapture, gateCodexStop } from './transcript/codexCapture';
-import { codexTurnText } from './transcript/codexTurnText';
+import { TURN_TEXT_READERS } from './transcript/codexTurnText';
 import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, type CodexPaneFacts } from './transcript/codexRolloutByCwd';
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
 import { PushSender } from './push/PushSender';
@@ -6104,8 +6104,9 @@ function registerRpcHandlers(
           const { env, wslTarget, cmd } = historySession.meta;
           const id = store.ingest(sessionId, env, data, historySession.meta.handoffFrom, failure);
           // A Codex Stop carries no text: its turn's last words come from the rollout, a moment later.
-          if (!id || data.signal.agent !== 'codex' || wslTarget || isWslShell(cmd)) return;
-          void codexTurnText(data.signal, { env, binding: () => currentTranscriptBinding?.(sessionId) })
+          const readText = TURN_TEXT_READERS[data.signal.agent];
+          if (!id || !readText || wslTarget || isWslShell(cmd)) return;
+          void readText(data.signal, { env, binding: () => currentTranscriptBinding?.(sessionId) })
             .then(text => { if (text) recordHistory(s => s.setSummary(id, text)); });
         });
         if (automationPane) {

@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import type { ResumeBinding } from '../../shared/agentResume';
+import type { AgentSlug } from '../../shared/agentIdentity';
 import type { AgentSignal } from '../../shared/hooks/signal-types';
 import { openResolvedFile } from '../web/openResolvedFile';
 import { parseCodexTurnRecord } from './parseCodexEntry';
@@ -72,25 +73,33 @@ function turnIdOf(signal: Pick<AgentSignal, 'payload'>): string | undefined {
   return typeof id === 'string' && id ? id : undefined;
 }
 
-/** The rollout's first line carries the base instructions (~22KB). */
-const HEAD_BYTES = 128 * 1024;
+/** Longest first line read, the Codex bridge's own bound for it. It carries the base instructions (~22KB, more with large custom ones). */
+const SESSION_META_MAX_BYTES = 1024 * 1024;
 
-/** Whether the rollout says it is a sub-agent's: a bridge that could not read it yet sends that thread's Stop as the pane's. */
-async function isSubagentRollout(handle: fs.promises.FileHandle): Promise<boolean> {
-  const head = Buffer.alloc(HEAD_BYTES);
-  const { bytesRead } = await handle.read(head, 0, HEAD_BYTES, 0);
-  const nl = head.subarray(0, bytesRead).indexOf(0x0a);
-  if (nl < 0) return false;
-  try {
-    const { type, payload } = JSON.parse(head.toString('utf8', 0, nl)) as { type?: unknown; payload?: { source?: { subagent?: unknown }; thread_source?: unknown } };
-    return type === 'session_meta' && (!!payload?.source?.subagent || payload?.thread_source === 'subagent');
-  } catch { return false; }
+/**
+ * Whether the rollout is a top-level thread's: a bridge that could not read a
+ * sub-agent's rollout yet sends that thread's Stop as the pane's. Undefined
+ * while the first line is not fully written; false when it cannot be read.
+ */
+async function isTopLevelRollout(handle: fs.promises.FileHandle): Promise<boolean | undefined> {
+  let head = Buffer.alloc(0);
+  let nl = -1;
+  while (nl === -1) {
+    if (head.length >= SESSION_META_MAX_BYTES) return false;
+    const chunk = Buffer.alloc(128 * 1024);
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, head.length);
+    if (bytesRead === 0) return undefined;
+    head = Buffer.concat([head, chunk.subarray(0, bytesRead)]);
+    nl = head.indexOf(0x0a);
+  }
+  const { type, payload } = JSON.parse(head.toString('utf8', 0, nl)) as { type?: unknown; payload?: { source?: { subagent?: unknown }; thread_source?: unknown } };
+  return type === 'session_meta' && !payload?.source?.subagent && payload?.thread_source !== 'subagent';
 }
 
 /** The checked rollout of the Stop's own thread, open for reading; null while there is none. */
 async function openRollout(signal: AgentSignal, opts: CodexTurnTextOptions): Promise<{ handle: fs.promises.FileHandle; threadId: string } | null> {
   const bound = opts.binding?.();
-  const own = bound?.agent === 'codex' && (!signal.agentSessionId || bound.sessionId === signal.agentSessionId) ? bound : undefined;
+  const own = bound?.agent === signal.agent && (!signal.agentSessionId || bound.sessionId === signal.agentSessionId) ? bound : undefined;
   const claimed = signal.payload?.['transcript_path'];
   const threadId = signal.agentSessionId ?? own?.sessionId;
   const file = own?.transcriptPath ?? (typeof claimed === 'string' ? claimed : undefined);
@@ -120,10 +129,11 @@ export async function codexTurnText(signal: AgentSignal, opts: CodexTurnTextOpti
   let budget = MAX_READ_BYTES;
   try {
     for (;;) {
-      if (!rollout) {
-        rollout = await openRollout(signal, opts);
-        if (rollout) {
-          if (await isSubagentRollout(rollout.handle)) return undefined;
+      if (!scan) {
+        rollout ??= await openRollout(signal, opts);
+        const topLevel = rollout ? await isTopLevelRollout(rollout.handle) : undefined;
+        if (topLevel === false) return undefined;
+        if (rollout && topLevel) {
           scan = new CodexTurnTextScan(turnId, rollout.threadId);
           // One byte early, so a window that starts on a line keeps that line.
           at = Math.max(0, (await rollout.handle.stat()).size - TAIL_BYTES - 1);
@@ -156,3 +166,6 @@ export async function codexTurnText(signal: AgentSignal, opts: CodexTurnTextOpti
     await rollout?.handle.close().catch(() => { /* already closed */ });
   }
 }
+
+/** Agents whose Stop carries no text, and how the turn's last words are read instead. */
+export const TURN_TEXT_READERS: Partial<Record<AgentSlug, typeof codexTurnText>> = { codex: codexTurnText };
