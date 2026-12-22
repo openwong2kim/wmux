@@ -104,6 +104,7 @@ extern "system" {
     ) -> i32;
     fn SetInformationJobObject(job: Handle, class: u32, info: *const c_void, length: u32) -> i32;
     fn GetLastError() -> u32;
+    fn IsProcessInJob(process: Handle, job: Handle, result: *mut i32) -> i32;
     fn GetCurrentProcessId() -> u32;
     fn GetCurrentProcess() -> Handle;
     fn DuplicateHandle(
@@ -232,6 +233,13 @@ impl Process {
 
     fn exited(&self) -> bool {
         unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
+    }
+
+    /// Whether this process is in `job`; None when that cannot be read.
+    fn in_job(&self, job: Handle) -> Option<bool> {
+        let mut result = 0;
+        let ok = unsafe { IsProcessInJob(self.0, job, &mut result) };
+        (ok != 0).then_some(result != 0)
     }
 }
 
@@ -407,20 +415,13 @@ impl<F: FnOnce()> WinStop<F> {
     }
 }
 
-impl<F: FnOnce()> StopOps for WinStop<F> {
-    fn clear_kill_on_close(&mut self) -> bool {
-        clear_limit(self.job.handle())
-    }
-
-    fn pin_job(&mut self) {
-        // Never dropped: this handle keeps the job open for the daemon's
-        // life, so its limit never applies. No call that can fail.
-        std::mem::forget(self.job.clone());
-    }
-
-    fn read_members(&mut self) -> Option<Vec<Member>> {
-        let pids = job_pids(self.job.handle())?;
+impl<F: FnOnce()> WinStop<F> {
+    /// The members among `pids` (read from the pane's job), each opened and
+    /// kept open in `opened` so its pid cannot change hands until the stop
+    /// ends it.
+    fn members_of(&mut self, pids: Vec<u32>) -> Vec<Member> {
         let set: HashSet<u32> = pids.iter().copied().collect();
+
         let windows = windows();
         if windows.is_none() {
             // Every member's window fact is then unknown, so every one is kept.
@@ -447,6 +448,20 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
                 });
                 continue;
             };
+            // The pid was read from the job before it was opened: it may
+            // have changed hands since. A process outside the job is not a
+            // member; one whose membership cannot be read is kept as unknown.
+            match process.in_job(self.job.handle()) {
+                Some(true) => {}
+                Some(false) => continue,
+                None => {
+                    members.push(Member {
+                        pid,
+                        ..Member::default()
+                    });
+                    continue;
+                }
+            }
             let Some(created) = process.created() else {
                 members.push(Member {
                     pid,
@@ -465,7 +480,24 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
             self.opened.insert(pid, (process, created));
             members.push(member);
         }
-        Some(members)
+        members
+    }
+}
+
+impl<F: FnOnce()> StopOps for WinStop<F> {
+    fn clear_kill_on_close(&mut self) -> bool {
+        clear_limit(self.job.handle())
+    }
+
+    fn pin_job(&mut self) {
+        // Never dropped: this handle keeps the job open for the daemon's
+        // life, so its limit never applies. No call that can fail.
+        std::mem::forget(self.job.clone());
+    }
+
+    fn read_members(&mut self) -> Option<Vec<Member>> {
+        let pids = job_pids(self.job.handle())?;
+        Some(self.members_of(pids))
     }
 
     fn end_shell(&mut self) {
@@ -719,6 +751,31 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(alive(&mut gui), "the GUI program outlives the job");
         let _ = gui.kill();
+    }
+
+    /// A pid read from the job can change hands before it is opened: a
+    /// process outside the job is never taken for a member, so never ended.
+    #[test]
+    fn a_pid_that_is_no_longer_in_the_job_is_left_out() {
+        let job = std::sync::Arc::new(pane_job());
+        let mut shell = windowless(&job);
+        let mut member = windowless(&job);
+        let mut outside = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .creation_flags(DETACHED_PROCESS)
+            .spawn()
+            .expect("spawn");
+        let pids = {
+            let mut ops = WinStop::new(job.clone(), shell.as_raw_handle() as _, || {});
+            let members = ops.members_of(vec![member.id(), outside.id()]);
+            assert!(!ops.opened.contains_key(&outside.id()));
+            assert!(ops.opened.contains_key(&member.id()));
+            members.iter().map(|m| m.pid).collect::<Vec<_>>()
+        };
+        assert_eq!(pids, vec![member.id()]);
+        for child in [&mut shell, &mut member, &mut outside] {
+            let _ = child.kill();
+        }
     }
 
     #[test]

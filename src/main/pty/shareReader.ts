@@ -229,6 +229,9 @@ function readerCommand(): { command: string; env: NodeJS.ProcessEnv } {
  * the reader's next process is the script; one ready line clears the count,
  * so a passing shortage or a sleep costs one start, while a helper that never
  * works (missing, or older than the subcommand) is left alone after a few.
+ * A failure counts only for a try started after the last counted one, so
+ * readers that miss the deadline in one slow moment (the host and two WSL
+ * distros at once) count once, and the helper is tried again later.
  */
 const helperFailures = new Map<string, number>();
 const HELPER_MAX_FAILURES = 3;
@@ -263,6 +266,8 @@ export class ChildProbeReader extends QueuedProbeReader {
   private onTrial: readonly string[] | null = null;
   /** The helper just failed: the next process is the script. */
   private scriptNext = false;
+  /** The helper's failure count when this reader last started it (see helperFailures). */
+  private failuresAtStart = 0;
 
   /**
    * @param idleMs Lets the process go after this long with nothing to read
@@ -331,9 +336,10 @@ export class ChildProbeReader extends QueuedProbeReader {
   private start(): ChildProcess {
     const generation = ++this.generation;
     const { command, env } = readerCommand();
-    const helper = this.helper && !this.scriptNext && (helperFailures.get(helperKey(this.helper)) ?? 0) < HELPER_MAX_FAILURES
-      ? this.helper : null;
+    const failures = this.helper ? helperFailures.get(helperKey(this.helper)) ?? 0 : 0;
+    const helper = this.helper && !this.scriptNext && failures < HELPER_MAX_FAILURES ? this.helper : null;
     this.scriptNext = false;
+    this.failuresAtStart = failures;
     const [file, ...args] = helper ?? [command, '-e', this.source];
     let child: ChildProcess;
     try {
@@ -406,7 +412,9 @@ export class ChildProbeReader extends QueuedProbeReader {
 
   private helperFailed(helper: readonly string[]): void {
     const key = helperKey(helper);
-    helperFailures.set(key, (helperFailures.get(key) ?? 0) + 1);
+    const failures = helperFailures.get(key) ?? 0;
+    // Another reader's try that failed in the same moment already counted.
+    if (failures === this.failuresAtStart) helperFailures.set(key, failures + 1);
     this.scriptNext = true;
   }
 
