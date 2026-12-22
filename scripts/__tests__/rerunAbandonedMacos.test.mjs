@@ -1,4 +1,4 @@
-// The "Rerun abandoned macOS core" workflow
+// The "Rerun abandoned macOS jobs" workflow
 // (.github/workflows/rerun-abandoned-macos.yml): its decision function, taken
 // from the workflow's own script, and the workflow's shape (trigger, token
 // scope, no checkout, the job names it relies on).
@@ -18,32 +18,26 @@ const { decide, superseded, newestFrom } = new Function(`${source}\nreturn { dec
 
 const step = (status = 'completed', conclusion = 'success') => ({ name: 'step', status, conclusion });
 const job = (name, conclusion, steps = [step()]) => ({ name, status: 'completed', conclusion, steps });
-const CORE = 'native core (macos-15)';
 const E2E = 'first-run e2e (macos-15)';
 const green = [job('checks', 'success'), job('validate (1/2)', 'success'), job('first-run e2e (windows-latest)', 'success')];
 
 describe('decide', () => {
-  it('reruns when the macOS core was cancelled with no step run and only its e2e failed after it', () => {
-    expect(decide(1, [...green, job(CORE, 'cancelled', []), job(E2E, 'failure')])).toMatchObject({ rerun: true });
+  it('reruns when the macOS e2e was cancelled with no step run', () => {
+    expect(decide(1, [...green, job(E2E, 'cancelled', [])])).toMatchObject({ rerun: true, why: expect.stringContaining(E2E) });
   });
 
-  it('reruns for a startup failure or an abandoned core whose steps never completed', () => {
-    expect(decide(1, [...green, job(CORE, 'startup_failure', []), job(E2E, 'failure')]).rerun).toBe(true);
-    expect(decide(1, [...green, job(CORE, 'abandoned', [step('queued', null)]), job(E2E, 'failure')]).rerun).toBe(true);
+  it('reruns for a startup failure or an abandoned e2e whose steps never completed', () => {
+    expect(decide(1, [...green, job(E2E, 'startup_failure', [])]).rerun).toBe(true);
+    expect(decide(1, [...green, job(E2E, 'abandoned', [step('queued', null)])]).rerun).toBe(true);
   });
 
   it('does not rerun when another job failed for a real reason', () => {
-    expect(decide(1, [...green, job('validate (2/2)', 'failure'), job(CORE, 'cancelled', []), job(E2E, 'failure')])).toMatchObject({ rerun: false, why: expect.stringContaining('validate (2/2)') });
+    expect(decide(1, [...green, job('validate (2/2)', 'failure'), job(E2E, 'cancelled', [])])).toMatchObject({ rerun: false, why: expect.stringContaining('validate (2/2)') });
   });
 
   it('reruns a second attempt that lost its macOS runner again, but not a third', () => {
-    expect(decide(2, [...green, job(CORE, 'cancelled', []), job(E2E, 'failure')]).rerun).toBe(true);
-    expect(decide(3, [...green, job(CORE, 'cancelled', []), job(E2E, 'failure')])).toMatchObject({ rerun: false, why: expect.stringContaining('attempt 3') });
-  });
-
-  it('reruns when the macOS e2e itself was abandoned after its core passed', () => {
-    expect(decide(1, [...green, job(CORE, 'success'), job(E2E, 'cancelled', [])]).rerun).toBe(true);
-    expect(decide(1, [...green, job(CORE, 'success'), job(E2E, 'cancelled', [step()])]).rerun).toBe(false);
+    expect(decide(2, [...green, job(E2E, 'cancelled', [])]).rerun).toBe(true);
+    expect(decide(3, [...green, job(E2E, 'cancelled', [])])).toMatchObject({ rerun: false, why: expect.stringContaining('attempt 3') });
   });
 
   it('reruns a Cross-Platform Baseline run whose macOS leg was abandoned before any step', () => {
@@ -57,16 +51,12 @@ describe('decide', () => {
     expect(decide(1, [...green, job('validate (2/2)', 'cancelled', [])]).rerun).toBe(false);
   });
 
-  it('does not rerun the macOS e2e failing on its own while its core passed', () => {
-    expect(decide(1, [...green, job(CORE, 'success'), job(E2E, 'failure')]).rerun).toBe(false);
+  it('does not rerun when the macOS e2e failed itself (its core build included), or ran steps before it stopped', () => {
+    expect(decide(1, [...green, job(E2E, 'failure')]).rerun).toBe(false);
+    expect(decide(1, [...green, job(E2E, 'cancelled', [step()])]).rerun).toBe(false);
   });
 
-  it('does not rerun when the macOS core failed itself, or ran steps before it stopped', () => {
-    expect(decide(1, [...green, job(CORE, 'failure'), job(E2E, 'failure')]).rerun).toBe(false);
-    expect(decide(1, [...green, job(CORE, 'cancelled', [step()]), job(E2E, 'failure')]).rerun).toBe(false);
-  });
-
-  it('does not rerun a run without the macOS core job', () => {
+  it('does not rerun a run in which every job passed', () => {
     expect(decide(1, green).rerun).toBe(false);
   });
 
@@ -159,8 +149,11 @@ describe('the workflow', () => {
 
   it('names jobs that exist in CI', () => {
     const ci = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
-    expect(ci).toContain(`name: ${CORE}`);
-    expect(ci).toContain('first-run e2e (${{ matrix.os }})');
+    expect(YAML.parse(ci).jobs['first-run-e2e-macos']).toMatchObject({
+      name: 'first-run e2e (${{ matrix.os }})',
+      'runs-on': 'macos-15',
+      strategy: { matrix: { include: [{ os: 'macos-15' }] } },
+    });
     expect(ci).toMatch(/^name: CI$/m);
     const baseline = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci-cross-platform-baseline.yml'), 'utf8');
     expect(baseline).toMatch(/^name: CI Cross-Platform Baseline$/m);
