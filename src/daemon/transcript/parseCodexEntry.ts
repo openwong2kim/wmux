@@ -68,3 +68,35 @@ export function parseCodexLineDetailed(line: string, offset: number): ParsedTran
   }
   return empty();
 }
+
+/** A rollout line that opens, ends or speaks in a turn. */
+export type CodexTurnRecord =
+  | { kind: 'started' | 'completed' | 'aborted'; turnId?: string }
+  | { kind: 'text'; turnId?: string; threadId?: string; text: string };
+
+/** The same display records as parseCodexLineDetailed reads, for a caller that
+ * needs a turn's assistant text as written (code blocks in place). Undefined
+ * for every other line: a user message, reasoning, a tool call, a
+ * response_item copy. */
+export function parseCodexTurnRecord(line: string): CodexTurnRecord | undefined {
+  if (!line.includes('event_msg')) return undefined; // Most of a rollout's bytes: skip the JSON parse.
+  let entry: Record<string, unknown>;
+  try { entry = object(JSON.parse(line)); } catch { return undefined; }
+  if (entry.type !== 'event_msg') return undefined;
+  const payload = object(entry.payload);
+  const turn = typeof payload.turn_id === 'string' ? { turnId: payload.turn_id } : {};
+  switch (payload.type) {
+    case 'task_started': return { kind: 'started', ...turn };
+    case 'task_complete': return { kind: 'completed', ...turn };
+    case 'turn_aborted': return { kind: 'aborted', ...turn };
+    case 'agent_message': return typeof payload.message === 'string' ? { kind: 'text', ...turn, text: payload.message } : undefined;
+    case 'item_completed': {
+      const item = object(payload.item);
+      if (item.type !== 'AgentMessage' || !Array.isArray(item.content)) return undefined;
+      const text = item.content.map(object)
+        .flatMap(p => ['text', 'Text'].includes(String(p.type)) && typeof p.text === 'string' ? [p.text] : []).join('');
+      return { kind: 'text', ...turn, ...(typeof payload.thread_id === 'string' ? { threadId: payload.thread_id } : {}), text };
+    }
+    default: return undefined;
+  }
+}
