@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { scrollFrameTarget } from '../frameScroll';
-import { PRESET_FRAME_SHOT_NOTE, checkPresetFrame } from '../presetFrame';
+import { matchPresetFrame } from '../presetFrame';
 import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { withAutomationLease } from '../automationLease';
@@ -925,7 +925,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
             if (!el) {
               throw new Error(`Could not resolve ref="${ref}" to an element.`);
             }
-            const fit = await checkPresetFrame(page, el);
+            const ratioNote = await matchPresetFrame(page, el);
             await scrollFrameTarget(el);
             const buffer = (await el.screenshot({ ...FROZEN_CAPTURE })) as Buffer;
             const fitted = await fitScreenshot(
@@ -935,14 +935,10 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
                 el.screenshot({ type: 'jpeg', quality: rung.quality, ...FROZEN_CAPTURE }) as Promise<Buffer>,
               ),
             );
-            const basis = coordinateBasis('element', null);
+            const basis = `${coordinateBasis('element', null)}${ratioNote}`;
             return imageResult(
               fitted,
-              [
-                basis,
-                ...(fit === 'smaller' || fit === 'cut' ? [PRESET_FRAME_SHOT_NOTE] : []),
-                ...(refs ? ['refs:true lists boxes for page captures only; omit ref.'] : []),
-              ].join('\n\n'),
+              refs ? `${basis}\n\nrefs:true lists boxes for page captures only; omit ref.` : basis,
             );
           }
           // Falling through would answer with the whole viewport and report success.

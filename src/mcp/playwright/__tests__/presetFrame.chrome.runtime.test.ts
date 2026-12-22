@@ -1,7 +1,6 @@
 // A device preset whose pixel ratio is not the display's gives a cross-site
 // iframe the wrong size on recent Chrome. Through the real tool handlers, on a
-// forced 2x display: an action lands on its target, or fails at once and says
-// why. A Chrome that sizes the frame right passes too.
+// forced 1x and 2x display: every action lands on its target.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Browser, Page } from 'playwright-core';
 import { describe, expect, it, vi } from 'vitest';
@@ -25,7 +24,7 @@ import { registerStateTools } from '../tools/state';
 import { refFor } from './egoCorpus/_support';
 
 type Handler = (args: Record<string, unknown>) => Promise<{
-  content: { type: string; text?: string }[];
+  content: { type: string; text?: string; data?: string }[];
   isError?: boolean;
 }>;
 const tools = new Map<string, Handler>();
@@ -37,10 +36,10 @@ async function call(name: string, args: Record<string, unknown>) {
   const handler = tools.get(name);
   if (!handler) throw new Error(`no tool ${name}`);
   const result = await handler(args);
-  return { isError: result.isError === true, text: result.content.map((part) => part.text ?? '').join('\n') };
+  return { isError: result.isError === true, text: result.content.map((part) => part.text ?? '').join('\n'), data: result.content.find((part) => part.data)?.data };
 }
 
-/** `/?gap=N&inner=M&tail=T`: a 300 px high cross-site iframe N px down, its nine buttons M px down in it, `Last` T px after them. */
+/** `/?gap=N&inner=M`: a 300 px high cross-site iframe N px down, its nine buttons M px down in it. */
 function serve(req: IncomingMessage, res: ServerResponse): void {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const port = (req.headers.host ?? '').split(':').pop();
@@ -49,165 +48,134 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
   const log =
     '<script>window.presses = [];' +
     "addEventListener('click', (e) => presses.push(e.target.id));" +
-    "addEventListener('pointerdown', (e) => presses.push('down ' + e.target.id));</script>";
+    "addEventListener('pointerdown', (e) => presses.push(e.pointerType + ' ' + e.target.id));</script>";
   const buttons = Array.from({ length: 9 }, (_, i) =>
-    `<button id="b${i}" aria-label="${i === 4 ? 'Target' : `Other ${i}`}" style="width:120px;height:36px;margin:2px"></button>` +
+    `<button id="b${i}" aria-label="${i === 4 ? 'Target' : `Other ${i}`}" ` +
+      `style="width:120px;height:36px;margin:2px;border:0;background:${i === 4 ? '#f00' : '#00f'}"></button>` +
       (i % 3 === 2 ? '<br>' : ''));
   res.setHeader('content-type', 'text/html');
   res.end(
     '<!doctype html><meta name="viewport" content="width=device-width">' + log +
       (url.pathname === '/frame'
-        ? `<style>html{scroll-behavior:smooth}</style><button id="card" aria-label="Card" style="display:${query('card') ? 'block' : 'none'};width:200px;height:${query('card')}px"></button><div style="height:${query('inner')}px"></div>${buttons.join('')}` +
-          `<div style="height:${query('tail')}px"></div><button id="last" aria-label="Last" style="width:120px;height:36px"></button><div style="height:${query('room')}px"></div>`
-        : '<button id="outer" aria-label="Outer" style="display:block;width:120px;height:36px"></button>' +
-          `<div style="height:${query('gap')}px"></div>` +
-          `<iframe src="http://localhost:${port}/frame?inner=${query('inner')}&tail=${query('tail')}&room=${query('room')}&card=${query('card')}" style="width:500px;height:300px;border:0"></iframe>` +
+        ? `<div style="height:${query('inner')}px"></div>${buttons.join('')}`
+        : `<div style="height:${query('gap')}px"></div>` +
+          `<iframe src="http://localhost:${port}/frame?inner=${query('inner')}" style="width:500px;height:300px;border:0"></iframe>` +
           '<div style="height:900px"></div>'),
   );
 }
 
-for (const mode of MODES) {
-  const h = harnessFor(mode, { suiteName: 'presetFrame', serve, args: ['--force-device-scale-factor=2'] });
+/** Colour of the middle pixel of a PNG, read on a page of its own. */
+async function middlePixel(browser: Browser, base64: string | undefined): Promise<number[]> {
+  const page = await browser.newPage();
+  try {
+    return await page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      if (!context) return [];
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(image.width / 2, image.height / 2, 1, 1).data];
+    }, base64);
+  } finally {
+    await page.close();
+  }
+}
 
-  const withPreset = async (
-    device: string,
-    place: { gap: number; inner: number; tail?: number; room?: number; card?: number },
-    run: (act: (tool: string, args?: Record<string, unknown>) => ReturnType<typeof call>, presses: () => Promise<string[]>) => Promise<void>,
-  ): Promise<void> => {
-    const context = await (h.browser() as unknown as Browser).newContext({ viewport: null });
-    try {
-      const page: Page = await context.newPage();
-      page.setDefaultTimeout(5_000);
-      await page.goto(`${h.origin()}?gap=${place.gap}&inner=${place.inner}&tail=${place.tail ?? 0}&room=${place.room ?? 0}&card=${place.card ?? 0}`);
-      current.page = page;
-      expect((await call('browser_emulate', { device })).isError).toBe(false);
+const PLACES = [{ gap: 0, inner: 0 }, { gap: 0, inner: 330 }, { gap: 1_700, inner: 0 }, { gap: 1_700, inner: 330 }];
+
+for (const display of [1, 2]) for (const mode of MODES) {
+  const h = harnessFor(mode, {
+    suiteName: `presetFrame ${display}x`,
+    serve,
+    args: [`--force-device-scale-factor=${display}`],
+  });
+  const browser = () => h.browser() as unknown as Browser;
+
+  /** A page under `device`, with a fresh snapshot's refs. */
+  const open = async (device: string, place: { gap: number; inner: number }) => {
+    const context = await browser().newContext({ viewport: null });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5_000);
+    const go = async () => {
+      await page.goto(`${h.origin()}?gap=${place.gap}&inner=${place.inner}`);
       await page.frames()[1].waitForSelector('#b4', { state: 'attached' });
-      const snapshot = await generateSnapshot(page);
-      const read = (where: Pick<Page, 'evaluate'>) =>
-        where.evaluate(() => (window as unknown as { presses: string[] }).presses);
-      await run(
-        (tool, args) => call(tool, args ?? { ref: refFor(snapshot, 'Target') }),
-        async () => [...(await read(page)).map((press) => `page ${press}`), ...(await read(page.frames()[1] as unknown as Page))],
-      );
-    } finally {
-      await context.close();
-    }
+    };
+    await go();
+    current.page = page;
+    expect((await call('browser_emulate', { device })).isError).toBe(false);
+    const read = (where: Pick<Page, 'evaluate'>) =>
+      where.evaluate(() => (window as unknown as { presses: string[] }).presses);
+    return {
+      page,
+      context,
+      go,
+      ref: async (name = 'Target') => refFor(await generateSnapshot(page), name),
+      presses: async () => [
+        ...(await read(page)).map((press) => `page ${press}`),
+        ...(await read(page.frames()[1] as unknown as Page)),
+      ],
+      frameWidth: () => page.frames()[1].evaluate(() => innerWidth),
+      ratio: () => page.evaluate(() => devicePixelRatio),
+    };
   };
 
-  describe(`device preset and a cross-site iframe (${mode.name})`, { timeout: 60_000 }, () => {
-    for (const device of ['iPhone 13', 'Pixel 7']) {
-      it(`${device}: a click and a drag start on the target`, async (ctx) => {
+  describe(`device preset and a cross-site iframe (${mode.name}, ${display}x display)`, { timeout: 60_000 }, () => {
+    for (const [device, pointer] of [['iPhone 13', 'touch'], ['Pixel 7', 'touch'], ['Desktop Chrome', 'mouse']] as const) {
+      it(`${device}: every action lands on the target`, async (ctx) => {
         if (h.skipUnless(ctx)) return;
-        for (const place of [{ gap: 0, inner: 0 }, { gap: 0, inner: 330 }, { gap: 1_700, inner: 0 }]) {
-          await withPreset(device, place, async (act, presses) => {
-            expect(await act('browser_click')).toMatchObject({ isError: false });
-            expect((await presses()).filter((press) => !press.startsWith('down'))).toEqual(['b4']);
-          });
+        for (const place of PLACES) {
+          const at = `${place.gap}/${place.inner}`;
+          const click = await open(device, place);
+          expect([at, (await call('browser_click', { ref: await click.ref() })).isError]).toEqual([at, false]);
+          await expect.poll(async () => [at, ...(await click.presses())]).toEqual([at, `${pointer} b4`, 'b4']);
+          await click.context.close();
+
+          const shot = await open(device, place);
+          const picture = await call('browser_screenshot', { ref: await shot.ref() });
+          const [red, green, blue] = await middlePixel(browser(), picture.data);
+          expect([at, red > 200, green < 90, blue < 90]).toEqual([at, true, true, true]);
+          await shot.context.close();
         }
-        await withPreset(device, { gap: 1_700, inner: 0 }, async (act, presses) => {
-          expect(await act('browser_scroll_into_view')).toMatchObject({ isError: false });
-          const snapshot = await generateSnapshot(current.page as Page);
-          await act('browser_drag', { sourceRef: refFor(snapshot, 'Target'), targetRef: refFor(snapshot, 'Other 8') });
-          expect((await presses()).find((press) => press.includes('down'))).toBe('down b4');
-        });
       });
     }
 
-    it('Desktop Chrome: a target the iframe cannot scroll to fails at once with the cause', async (ctx) => {
+    it('switches the ratio once, says so, and keeps it over a navigation', async (ctx) => {
       if (h.skipUnless(ctx)) return;
-      for (const tool of ['browser_click', 'browser_hover', 'browser_scroll_into_view', 'browser_screenshot']) {
-        await withPreset('Desktop Chrome', { gap: 0, inner: 330 }, async (act, presses) => {
-          const wrongSize = (await (current.page as Page).frames()[1].evaluate(() => innerWidth)) !== 500;
-          const started = Date.now();
-          const result = await act(tool);
-          if (!wrongSize) {
-            expect(result.isError).toBe(false);
-            return;
-          }
-          expect(result.isError).toBe(true);
-          expect(result.text).toContain('emulated pixel ratio');
-          expect(result.text).toContain('browser_emulate device:null');
-          expect(Date.now() - started).toBeLessThan(3_000);
-          expect(await presses()).toEqual([]);
-        });
-      }
+      const t = await open('iPhone 13', { gap: 0, inner: 0 });
+      const other = await t.context.newPage();
+      expect(await t.ratio()).toBe(3);
+      const first = await call('browser_hover', { ref: await t.ref() });
+      expect(first.text).toContain(`switched from 3 to ${display}`);
+      expect(await t.ratio()).toBe(display);
+      expect(await t.frameWidth()).toBe(500);
+      expect(await other.evaluate(() => devicePixelRatio)).toBe(display);
+      await t.go();
+      await expect.poll(t.ratio).toBe(display);
+      expect(await t.frameWidth()).toBe(500);
+      const second = await call('browser_click', { ref: await t.ref() });
+      expect(second.text).toContain('(touch tap)');
+      expect(second.text).not.toContain('switched');
+      await expect.poll(t.presses).toEqual(['touch b4', 'b4']);
+      // Set again, twice, the preset has its own ratio again, and is switched again.
+      await call('browser_emulate', { device: 'iPhone 13' });
+      await call('browser_emulate', { device: 'iPhone 13' });
+      expect(await t.ratio()).toBe(3);
+      expect((await call('browser_click', { ref: await t.ref() })).text).toContain(`switched from 3 to ${display}`);
+      await t.context.close();
     });
 
-    it('Desktop Chrome: reaches a target by scrolling the frame, or says why not', async (ctx) => {
+    it('leaves a preset alone for a target outside a cross-site iframe', async (ctx) => {
       if (h.skipUnless(ctx)) return;
-      // Room to scroll: the click lands.
-      await withPreset('Desktop Chrome', { gap: 0, inner: 330, tail: 2_000, room: 800 }, async (act, presses) => {
-        expect(await act('browser_click')).toMatchObject({ isError: false });
-        expect((await presses()).filter((press) => !press.startsWith('down'))).toEqual(['b4']);
-      });
-      // Both ends of a drag never show together: nothing is pressed.
-      await withPreset('Desktop Chrome', { gap: 0, inner: 0, tail: 2_000, room: 800 }, async (_act, presses) => {
-        const wrongSize = (await (current.page as Page).frames()[1].evaluate(() => innerWidth)) !== 500;
-        const snapshot = await generateSnapshot(current.page as Page);
-        if (!wrongSize) return;
-        const drag = await call('browser_drag', { sourceRef: refFor(snapshot, 'Target'), targetRef: refFor(snapshot, 'Last') });
-        expect(drag.text).toContain('do not show at the same time');
-        expect(await presses()).toEqual([]);
-      });
-      // Both fit once the frame has scrolled a little.
-      await withPreset('Desktop Chrome', { gap: 0, inner: 110, tail: 100, room: 800 }, async (_act, presses) => {
-        const snapshot = await generateSnapshot(current.page as Page);
-        const drag = await call('browser_drag', { sourceRef: refFor(snapshot, 'Target'), targetRef: refFor(snapshot, 'Last') });
-        expect(drag.isError).toBe(false);
-        expect((await presses()).filter((press) => press.includes('down'))).toEqual(['down b4']);
-      });
-      // From the page into the frame: the page must not scroll its end away.
-      await withPreset('Desktop Chrome', { gap: 200, inner: 330, tail: 2_000 }, async (act, presses) => {
-        const snapshot = await generateSnapshot(current.page as Page);
-        const drag = await act('browser_drag', { sourceRef: refFor(snapshot, 'Outer'), targetRef: refFor(snapshot, 'Target') });
-        expect(drag.isError).toBe(false);
-        expect((await presses()).filter((press) => press.includes('down'))).toEqual(['page down outer']);
-      });
-      // Taller than the frame: its middle shows, and that is where a click goes.
-      await withPreset('Desktop Chrome', { gap: 0, inner: 0, card: 450 }, async (_act, presses) => {
-        const wrongSize = (await (current.page as Page).frames()[1].evaluate(() => innerWidth)) !== 500;
-        const ref = refFor(await generateSnapshot(current.page as Page), 'Card');
-        const started = Date.now();
-        expect((await call('browser_click', { ref })).isError).toBe(false);
-        expect(Date.now() - started).toBeLessThan(4_000);
-        expect((await presses()).at(-1)).toBe('card');
-        const shot = await call('browser_screenshot', { ref });
-        expect(shot.isError).toBe(false);
-        expect(shot.text.includes('may show another part')).toBe(wrongSize);
-      });
-      // Only the target's upper edge can be scrolled into view. The advice still
-      // holds after a resize under the preset, which a reset does not undo.
-      await withPreset('Desktop Chrome', { gap: 0, inner: 330, tail: 187 }, async (act, presses) => {
-        const wrongSize = (await (current.page as Page).frames()[1].evaluate(() => innerWidth)) !== 500;
-        if (!wrongSize) return;
-        const share = async () => {
-          const top = await (current.page as Page).frames()[1].evaluate(() => document.querySelector('#b4')?.getBoundingClientRect().top ?? NaN);
-          return (300 - top) / 36;
-        };
-        const click = await act('browser_click');
-        expect(click.text).toContain('try again');
-        expect(await share()).toBeGreaterThan(0);
-        expect(await share()).toBeLessThan(0.5);
-        await call('browser_resize', { width: 1_200, height: 800 });
-        await call('browser_emulate', { device: null });
-        const frame = (current.page as Page).frames()[1];
-        await frame.waitForSelector('#b4', { state: 'attached' });
-        const again = await call('browser_click', { ref: refFor(await generateSnapshot(current.page as Page), 'Target') });
-        expect(again.text).toContain('open the page in a new tab');
-        expect(await presses()).toEqual([]);
-      });
-    });
-
-    it('says when an element picture may be off, and only then', async (ctx) => {
-      if (h.skipUnless(ctx)) return;
-      for (const [device, off] of [['iPhone 13', true], ['Desktop Chrome', false], ['Desktop Chrome HiDPI', false]] as const) {
-        await withPreset(device, { gap: 0, inner: 0 }, async (act) => {
-          const wrongSize = (await (current.page as Page).frames()[1].evaluate(() => innerWidth)) !== 500;
-          const shot = await act('browser_screenshot');
-          expect(shot.isError).toBe(false);
-          expect(shot.text.includes('may show another part')).toBe(off && wrongSize);
-        });
-      }
+      const t = await open('iPhone 13', { gap: 0, inner: 0 });
+      await t.page.goto(`${h.origin()}frame?inner=0`);
+      const click = await call('browser_click', { ref: await t.ref() });
+      expect(click.text).not.toContain('switched');
+      expect(await t.ratio()).toBe(3);
+      await t.context.close();
     });
   });
 }
