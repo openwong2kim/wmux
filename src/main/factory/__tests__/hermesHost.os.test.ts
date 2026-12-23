@@ -111,19 +111,13 @@ describe('HermesHost gateway', () => {
     expect(await updated.ensureOwnGateway('c2')).toBe(true);
     expect([stops(), released]).toEqual([4, ['a', 'b']]);
 
-    // One started before the optional packages were added is replaced too, but no turn is waited for.
+    // One started before the optional packages were added is replaced too.
     const added = host();
     writeGateway(107);
     added.markOwned();
     (added as unknown as { preparer: { optionalAt: number } }).preparer.optionalAt = Date.now() + 1_000;
-    let turn = true;
-    let attached = true;
-    added.register({ agentLive: () => attached, agentBusy: () => turn, releaseAgent: () => { attached = false; } } as never);
-    expect(await added.ensureOwnGateway()).toBe(true);
-    expect([stops(), attached]).toEqual([4, true]);
-    turn = false;
-    expect(await added.ensureOwnGateway()).toBe(true);
-    expect([stops(), attached]).toEqual([5, false]);
+    await added.ensureOwnGateway();
+    expect(stops()).toBe(5);
 
     // A bot's agent attached: its gateway is in use and kept.
     const other = host();

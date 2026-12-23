@@ -7090,7 +7090,6 @@ export const en = {
   'botsPage.hermes.preparing': "wmux is getting its own copy of what Hermes needs, about 650 MB, in {place}. This can take a few minutes the first time.",
   'botsPage.hermes.prepareFailed': "wmux couldn't get its own copy of what Hermes needs. It tries again by itself every few minutes.",
   'botsPage.hermes.plugins': "wmux's own Hermes has plugins, and bots run without any. Remove what is in {place}, then check again.",
-  'botsPage.hermes.optionalBuilding': "wmux is still getting the packages some model providers and web search services need.",
   'botsPage.hermes.optionalFailed': "wmux couldn't get the packages some model providers and web search services need, such as Anthropic, Bedrock or Exa. The others work; it tries again later.",
   'botsPage.hermes.notSetUp': "wmux runs its own Hermes, separate from yours, and never reads your Hermes's settings or keys. So you pick a model and sign in once more there.",
   'botsPage.hermes.setup': "Set up Hermes for wmux",

@@ -10,7 +10,7 @@ import { parse } from 'yaml';
 import { HermesHost } from '../hermesHost';
 import { HERMES_NOT_YET_LEAD } from '../engineError';
 import { launcherPython, readHermesInstall, throughLink } from '../hermesInstall';
-import { HERMES_EXTRAS_OPTIONAL, HERMES_OPTIONAL_RETRY_MS, HERMES_OPTIONAL_TIMEOUT_MS, HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, seedHermesHome, type HermesRun } from '../hermesEngine';
+import { HERMES_EXTRAS_OPTIONAL, HERMES_OPTIONAL_RETRY_MS, HERMES_OPTIONAL_TIMEOUT_MS, HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, runHermes, seedHermesHome, type HermesRun } from '../hermesEngine';
 
 const COMMIT = 'bf0203a794a07aac3ff764972ab9087baa4e4f4e';
 // What the official installer wrote for the v0.22.5 release.
@@ -168,80 +168,75 @@ describe('seedHermesHome', () => {
   });
 });
 
+const ALL = `pm install ${['acp', 'mcp', ...HERMES_EXTRAS_OPTIONAL].map((e) => `--extra ${e}`).join(' ')}`;
+
 describe('HermesPreparer', () => {
   const inst = { checkout: '/c', version: '0.22.5', commit: COMMIT, key: 'k', recordHome: '/' };
   const facts = (): void => write(path.join(dir, 'installs', 'k', 'facts.json'), '{}');
   const ok = { code: 0, stdout: '', stderr: '' };
 
-  it('installs what every bot needs once, in one process, and again only when the commit changes', async () => {
+  it('installs what every bot needs, then the optional packages, once, and again only when the commit changes', async () => {
     const run = vi.fn<HermesRun>(async () => { facts(); return ok; });
     const p = new HermesPreparer(run);
     const first = p.ensure(dir, inst, 'hermes', {});
     expect(first.state).toBe('preparing');
     expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('preparing');
     await (first as { done: Promise<void> }).done;
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run.mock.calls[0][1]).toEqual(['pm', 'install', '--extra', 'acp', '--extra', 'mcp']);
+    expect(run.mock.calls.map(([, args]) => args.join(' '))).toEqual(['pm install --extra acp --extra mcp', ALL]);
     expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('ready');
     expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {}).state).toBe('ready');
     expect(p.ensure(dir, { ...inst, commit: 'c'.repeat(40) }, 'hermes', {}).state).toBe('preparing');
   });
 
-  it('adds the optional packages while bots run; a failure leaves them running and is tried again later', async () => {
+  it('when only the optional packages fail bots run without them, and they are tried again later while no bot runs', async () => {
     let now = 1;
     let online = false;
-    const optional = (args: string[]): boolean => args.includes('anthropic');
     const run = vi.fn<HermesRun>(async (_exe, args) => {
-      if (optional(args) && !online) return { code: 1, stdout: '', stderr: 'no network' };
+      if (args.includes('anthropic') && !online) return { code: 1, stdout: '', stderr: 'no network' };
       facts();
       return ok;
     });
     const p = new HermesPreparer(run, { now: () => now, sleep: async () => undefined });
-    const ask = () => p.ensure(dir, inst, 'hermes', {});
-    const start = () => p.startOptional(dir, inst, 'hermes', {});
-    expect(start()).toBe(false);
-    await (ask() as { done: Promise<void> }).done;
-    expect(ask()).toEqual({ state: 'ready' });
-    // Only one runs, also when asked twice.
-    expect([start(), start()]).toEqual([true, true]);
-    expect(ask()).toEqual({ state: 'ready', optional: 'building' });
-    await vi.waitFor(() => expect(ask()).toEqual({ state: 'ready', optional: 'failed' }), { timeout: 5_000 });
-    expect(start()).toBe(false);
+    const ask = (idle: boolean) => p.ensure(dir, inst, 'hermes', {}, idle);
+    await (ask(true) as { done: Promise<void> }).done;
+    expect(ask(true)).toEqual({ state: 'ready', optional: 'failed' });
     expect(run).toHaveBeenCalledTimes(2);
     expect(run.mock.calls[1][2].timeoutMs).toBe(HERMES_OPTIONAL_TIMEOUT_MS);
     expect(p.optionalAt).toBe(0);
     online = true;
     now += HERMES_OPTIONAL_RETRY_MS + 1;
-    expect(start()).toBe(true);
-    await vi.waitFor(() => expect(p.busy).toBe(false), { timeout: 5_000 });
-    expect(ask()).toEqual({ state: 'ready' });
-    expect(run.mock.calls[2][1]).toEqual(['pm', 'install', ...['acp', 'mcp', ...HERMES_EXTRAS_OPTIONAL].flatMap((e) => ['--extra', e])]);
+    // A bot's agent runs: not now.
+    expect(ask(false)).toEqual({ state: 'ready', optional: 'failed' });
+    const again = ask(true);
+    expect(again.state).toBe('preparing');
+    expect(p.busy).toBe(true);
+    await (again as { done: Promise<void> }).done;
+    expect(ask(true)).toEqual({ state: 'ready' });
+    expect(run.mock.calls.slice(2).map(([, args]) => args.join(' '))).toEqual([ALL]);
     expect(p.optionalAt).toBe(now);
     // Kept over a restart.
-    expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {})).toEqual({ state: 'ready' });
-    expect(run).toHaveBeenCalledTimes(3);
+    expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {}, true)).toEqual({ state: 'ready' });
   });
 
-  it('a new release waits for a running optional step, then installs what it needs', async () => {
-    let finish: () => void = () => undefined;
-    let running = 0;
-    let most = 0;
-    const run = vi.fn<HermesRun>(async (_exe, args) => {
-      most = Math.max(most, ++running);
-      if (args.includes('anthropic')) await new Promise<void>((r) => { finish = r; });
-      running--;
-      facts();
-      return ok;
-    });
+  it('a step cut short by a quit is finished on the next start, before any bot', async () => {
+    const run = vi.fn<HermesRun>(async () => { facts(); return ok; });
+    facts();
+    fs.writeFileSync(path.join(dir, '.wmux-prepared.json'), JSON.stringify({ checkout: inst.checkout, commit: inst.commit, extras: 'acp mcp' }));
     const p = new HermesPreparer(run);
-    await (p.ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
-    expect(p.startOptional(dir, inst, 'hermes', {})).toBe(true);
-    const next = p.ensure(dir, { ...inst, commit: 'c'.repeat(40) }, 'hermes', {});
-    expect(next.state).toBe('preparing');
-    finish();
-    await (next as { done: Promise<void> }).done;
-    expect(run).toHaveBeenCalledTimes(3);
-    expect(most).toBe(1);
+    const first = p.ensure(dir, inst, 'hermes', {}, true);
+    expect(first.state).toBe('preparing');
+    await (first as { done: Promise<void> }).done;
+    expect(run.mock.calls.map(([, args]) => args.join(' '))).toEqual([ALL]);
+  });
+
+  it.skipIf(process.platform === 'win32')('an install over its limit is stopped with the processes it started', async () => {
+    const file = path.join(dir, 'child.pid');
+    const exe = path.join(dir, 'slow');
+    fs.writeFileSync(exe, `#!/bin/sh\nsleep 60 &\necho $! > '${file}'\nwait\n`, { mode: 0o755 });
+    const r = await runHermes(exe, ['pm', 'install'], { env: { PATH: process.env.PATH ?? '', HERMES_HOME: dir }, timeoutMs: 1_000 });
+    expect(r.code).not.toBe(0);
+    const pid = Number(fs.readFileSync(file, 'utf8'));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
   });
 
   it('a build another Hermes process holds is waited for; one that fails is tried again only after a while', async () => {
@@ -291,54 +286,12 @@ describe('HermesHost before R is ready', () => {
     const spawn = await host.policyFor({ botId: 'bot-0000000a' } as never).prepare();
     expect(spawn).toMatchObject({ ok: false });
     expect((spawn as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
-    expect(calls).toEqual(['pm install --extra acp --extra mcp']);
+    expect(calls[0]).toBe('pm install --extra acp --extra mcp');
     finish();
     await vi.waitFor(() => expect(host.setupBlocked()).toBeNull(), { timeout: 5_000 });
     await host.readiness(true);
     expect(calls.length).toBeGreaterThan(1);
     expect(seeded.every((v) => v === false)).toBe(true);
-  });
-
-  it('adds the optional packages after a session is up, never before a spawn; a bot that wakes meanwhile comes back', async () => {
-    const exe = install();
-    const root = hermesRoot(path.join(dir, 'data'));
-    const checkout = path.join(dir, 'home', '.hermes', 'hermes-agent');
-    write(path.join(root, 'installs', keyOf(checkout), 'facts.json'), '{}');
-    write(path.join(root, '.wmux-prepared.json'), JSON.stringify({ checkout, commit: COMMIT, extras: 'acp mcp' }));
-    const set = new Map<string, unknown>([['model', 'm1']]);
-    let finish: () => void = () => undefined;
-    const installs: string[][] = [];
-    const commands: string[][] = [];
-    const run: HermesRun = async (_exe, args) => {
-      if (args[0] === 'pm') {
-        installs.push(args);
-        await new Promise<void>((r) => { finish = r; });
-        return { code: 0, stdout: '', stderr: '' };
-      }
-      commands.push(args);
-      const key = args[args.length - 1];
-      if (args[1] === 'get') return set.has(key) ? { code: 0, stdout: JSON.stringify(set.get(key)), stderr: '' } : { code: 1, stdout: '', stderr: 'Config key not set' };
-      if (args[1] === 'set') set.set(args[2], parse(args[3]));
-      return { code: 0, stdout: '', stderr: '' };
-    };
-    const host = new HermesHost({ wmuxDir: () => path.join(dir, 'data'), resolveExe: () => exe, readInstall: read, run, probe: async () => ({ ok: true }), log: () => undefined });
-    const policy = host.policyFor({ botId: 'bot-0000000a' } as never);
-    expect(await policy.prepare()).toMatchObject({ ok: true });
-    expect(installs).toEqual([]);
-    expect(policy.sessionStarted()).toBeNull();
-    expect(installs).toHaveLength(1);
-    const asked = commands.length;
-    const other = await policy.prepare();
-    expect((other as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
-    // The screens keep the answer from before; no Hermes command waits for the install.
-    expect(await host.readiness(true)).toEqual({ ready: true, version: '0.22.5', optional: 'building' });
-    expect(host.setupBlocked()).toMatch(/adding/);
-    expect(commands).toHaveLength(asked);
-    finish();
-    await vi.waitFor(() => expect(host.setupBlocked()).toBeNull(), { timeout: 5_000 });
-    expect(await policy.prepare()).toMatchObject({ ok: true });
-    expect(await host.readiness(true)).toEqual({ ready: true, version: '0.22.5' });
-    expect(installs).toHaveLength(1);
   });
 
   it('a wake after a build that failed is tried again, and builds again once the wait is over', async () => {

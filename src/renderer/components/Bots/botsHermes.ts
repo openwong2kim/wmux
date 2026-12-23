@@ -78,7 +78,7 @@ export function readHermesReadiness(raw: unknown): HermesReadiness {
   if (!raw || typeof raw !== 'object') return { ready: false, reason: 'unknown' };
   const r = raw as Record<string, unknown>;
   const version = shortText(r.version, 40);
-  const optional = r.optional === 'building' || r.optional === 'failed' ? { optional: r.optional } as const : {};
+  const optional = r.optional === 'failed' ? { optional: r.optional } as const : {};
   if (r.ready === true) return { ready: true, ...(version ? { version } : {}), ...optional };
   const reason = typeof r.reason === 'string' && REASONS.has(r.reason) ? (r.reason as HermesNotReadyReason) : 'unknown';
   const message = shortText(r.message, 300);
@@ -310,7 +310,7 @@ export function useHermesReadiness(ask: HermesPort['readiness'], active: boolean
       window.removeEventListener('focus', onFocus);
     };
   }, [active, run]);
-  const ready = readiness?.ready === true && readiness.optional !== 'building';
+  const ready = readiness?.ready === true;
   useEffect(() => {
     if (!active || ready || !ask) return undefined;
     const timer = window.setInterval(() => run(false), POLL_MS);

@@ -38,6 +38,7 @@ import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { isExecutableFile } from '../claude/resolveClaudeExecutable';
+import { killProcessTree } from '../../daemon/automation/treeKill';
 import {
   HERMES_MCP_FIX_COMMAND,
   HERMES_STABLE_COMMAND,
@@ -275,11 +276,17 @@ export type HermesRun = (exe: string, args: string[], opts: { env: Record<string
 
 /** Run `hermes <args>` to completion (bounded). Never throws. */
 export const runHermes: HermesRun = (exe, args, opts) => new Promise((resolve) => {
-  execFile(exe, args, { env: opts.env, timeout: opts.timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024, cwd: opts.env.HERMES_HOME },
+  // An install runs through child processes that outlive the one started
+  // here: at the limit its whole tree goes, and with it Hermes's install lock.
+  const install = args[0] === 'pm';
+  let limit: NodeJS.Timeout | undefined;
+  const child = execFile(exe, args, { env: opts.env, timeout: install ? 0 : opts.timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024, cwd: opts.env.HERMES_HOME },
     (err, stdout, stderr) => {
+      clearTimeout(limit);
       const code = err ? (typeof (err as NodeJS.ErrnoException & { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0;
       resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
     });
+  if (install) limit = setTimeout(() => { if (child.pid) void killProcessTree(child.pid); }, opts.timeoutMs);
 });
 
 /** The resolved value of `key` in R (undefined: not set). Throws when Hermes
@@ -344,10 +351,10 @@ export const HERMES_PREPARE_TIMEOUT_MS = 30 * 60_000;
 const PREPARE_BUSY_RETRY_MS = 15_000;
 /** After a build that failed. */
 export const HERMES_PREPARE_RETRY_MS = 5 * 60_000;
-/** After the optional packages failed: bots run without them meanwhile. */
+/** After the optional packages failed (bots run without them meanwhile). */
 export const HERMES_OPTIONAL_RETRY_MS = 30 * 60_000;
-/** The optional step is cut off here: every Hermes that starts meanwhile
- *  waits for it. What it downloaded is kept for the next try. */
+/** The optional step is cut off here, since bots wait for it. What it
+ *  downloaded is kept for the next try. */
 export const HERMES_OPTIONAL_TIMEOUT_MS = 5 * 60_000;
 const PREPARED_FILE = '.wmux-prepared.json';
 
@@ -369,93 +376,74 @@ export function hermesPrepared(root: string, install: HermesInstall): boolean {
   return preparedExtras(root, install) !== null;
 }
 
-/** The optional packages (HERMES_EXTRAS_OPTIONAL) in R: absent when there,
- *  or when they are only due (startOptional). */
-export type HermesOptionalExtras = NonNullable<HermesReadiness['optional']>;
-
 export type HermesPreparation =
-  | { state: 'ready'; optional?: HermesOptionalExtras }
+  /** `optional`: the optional packages could not be added; tried again later. */
+  | { state: 'ready'; optional?: 'failed' }
   | { state: 'preparing'; done: Promise<void> }
   | { state: 'failed'; detail: string; retryInMs: number };
 
-interface Build { commit: string; done: Promise<void> }
 interface BuildFailure { commit: string; detail: string; until: number }
 
 /** Builds R's copy of Hermes's dependencies: first what every bot needs, then
- *  the optional packages, when the host says so (startOptional), while running
- *  bots go on. One process at a time, not
- *  waited on by readiness. A build cut short (wmux quit) is asked for again on
- *  the next start; Hermes's own lock makes that one wait for the first. */
+ *  the optional packages, without which bots run too when that step fails.
+ *  Every Hermes process that starts during an install waits for it (Hermes's
+ *  install lock), so bots start after both steps, and a failed optional step
+ *  is tried again only while none runs. One process at a time, not waited on
+ *  by readiness. A build cut short (wmux quit) is asked for again on the next
+ *  start; Hermes's own lock makes that one wait for the first. */
 export class HermesPreparer {
-  private building: Build | null = null;
+  private building: Promise<void> | null = null;
   private failure: BuildFailure | null = null;
-  private optionalBuilding: Build | null = null;
   private optionalFailure: BuildFailure | null = null;
   /** When the optional packages were added in this run (ms; 0: they were not):
    *  a gateway started before does not see them. */
   optionalAt = 0;
 
-  constructor(private readonly run: HermesRun, private readonly opts: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {}) {}
+  constructor(private readonly run: HermesRun, private readonly opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void } = {}) {}
 
   /** Whether an install runs now. */
   get busy(): boolean {
-    return this.building !== null || this.optionalBuilding !== null;
+    return this.building !== null;
   }
 
   private now(): number {
     return (this.opts.now ?? Date.now)();
   }
 
-  ensure(root: string, install: HermesInstall, exe: string, env: Record<string, string>): HermesPreparation {
-    if (this.building) return { state: 'preparing', done: this.building.done };
+  /** `idle`: no Hermes process of a bot or a check runs or is about to, so the
+   *  optional packages may be tried again. */
+  ensure(root: string, install: HermesInstall, exe: string, env: Record<string, string>, idle = false): HermesPreparation {
+    if (this.building) return { state: 'preparing', done: this.building };
     const has = preparedExtras(root, install);
+    const recent = (f: BuildFailure | null): f is BuildFailure => !!f && f.commit === install.commit && f.until > this.now();
     if (has) {
-      const optional = this.optionalState(install, has);
-      return { state: 'ready', ...(optional ? { optional } : {}) };
+      if (HERMES_EXTRAS_OPTIONAL.every((e) => has.includes(e))) return { state: 'ready' };
+      if (!idle || recent(this.optionalFailure)) return { state: 'ready', optional: 'failed' };
+    } else if (recent(this.failure)) {
+      return { state: 'failed', detail: this.failure.detail, retryInMs: this.failure.until - this.now() };
     }
-    const now = this.now();
-    if (this.failure && this.failure.commit === install.commit && this.failure.until > now) {
-      return { state: 'failed', detail: this.failure.detail, retryInMs: this.failure.until - now };
-    }
-    const before = this.optionalBuilding?.done;
-    const done = (async () => {
-      await before;
-      const detail = await this.build(root, install, exe, env, HERMES_EXTRAS_NEEDED);
-      this.failure = detail === null ? null : { commit: install.commit, detail, until: this.now() + HERMES_PREPARE_RETRY_MS };
-    })().finally(() => {
+    const done = this.steps(root, install, exe, env, has !== null).finally(() => {
       this.building = null;
     });
-    this.building = { commit: install.commit, done };
+    this.building = done;
     return { state: 'preparing', done };
   }
 
-  private optionalState(install: HermesInstall, has: readonly string[]): HermesOptionalExtras | null {
-    if (this.optionalBuilding) return 'building';
-    if (HERMES_EXTRAS_OPTIONAL.every((e) => has.includes(e))) return null;
-    return this.optionalFailure && this.optionalFailure.commit === install.commit && this.optionalFailure.until > this.now() ? 'failed' : null;
-  }
-
-  /** Add the optional packages, when they are due: whether that runs now.
-   *  Every Hermes process that starts meanwhile waits for it (its install
-   *  lock), so this is for when none is about to. */
-  startOptional(root: string, install: HermesInstall, exe: string, env: Record<string, string>): boolean {
-    const has = preparedExtras(root, install);
-    if (this.optionalBuilding) return true;
-    if (this.building || !has || HERMES_EXTRAS_OPTIONAL.every((e) => has.includes(e)) || this.optionalState(install, has)) return false;
-    const done = (async () => {
-      const detail = await this.build(root, install, exe, env, [...HERMES_EXTRAS_NEEDED, ...HERMES_EXTRAS_OPTIONAL], HERMES_OPTIONAL_TIMEOUT_MS);
-      this.optionalFailure = detail === null ? null : { commit: install.commit, detail, until: this.now() + HERMES_OPTIONAL_RETRY_MS };
-      if (detail === null) this.optionalAt = this.now();
-    })().finally(() => {
-      this.optionalBuilding = null;
-    });
-    this.optionalBuilding = { commit: install.commit, done };
-    return true;
+  private async steps(root: string, install: HermesInstall, exe: string, env: Record<string, string>, hasNeeded: boolean): Promise<void> {
+    if (!hasNeeded) {
+      const detail = await this.build(root, install, exe, env, HERMES_EXTRAS_NEEDED, HERMES_PREPARE_TIMEOUT_MS);
+      this.failure = detail === null ? null : { commit: install.commit, detail, until: this.now() + HERMES_PREPARE_RETRY_MS };
+      if (detail !== null) return;
+    }
+    const detail = await this.build(root, install, exe, env, [...HERMES_EXTRAS_NEEDED, ...HERMES_EXTRAS_OPTIONAL], HERMES_OPTIONAL_TIMEOUT_MS);
+    this.optionalFailure = detail === null ? null : { commit: install.commit, detail, until: this.now() + HERMES_OPTIONAL_RETRY_MS };
+    if (detail === null) this.optionalAt = this.now();
+    else this.opts.log?.(`[hermes] the optional packages could not be added (${detail}); bots run without them, tried again later`);
   }
 
   /** One `hermes pm install` of `extras`, noted in PREPARED_FILE: null, or why
    *  it failed. */
-  private async build(root: string, install: HermesInstall, exe: string, env: Record<string, string>, extras: readonly string[], limitMs = HERMES_PREPARE_TIMEOUT_MS): Promise<string | null> {
+  private async build(root: string, install: HermesInstall, exe: string, env: Record<string, string>, extras: readonly string[], limitMs: number): Promise<string | null> {
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const start = this.now();
     for (;;) {
@@ -494,7 +482,7 @@ function isEmptyDir(dir: string): boolean {
 /** The install, version and preparation checks every use of R's Hermes
  *  passes first; only the build itself runs Hermes. */
 export type HermesGate =
-  | { ok: true; install: HermesInstall; optional?: HermesOptionalExtras }
+  | { ok: true; install: HermesInstall; optional?: 'failed' }
   | { ok: false; readiness: HermesReadiness };
 
 export function hermesGate(deps: {
@@ -502,6 +490,8 @@ export function hermesGate(deps: {
   exe: string | null;
   env: Record<string, string>;
   preparer: HermesPreparer;
+  /** HermesPreparer.ensure. */
+  idle?: boolean;
   read?: (exe: string) => HermesInstallRead;
 }): HermesGate {
   const no = (readiness: HermesReadiness): HermesGate => ({ ok: false, readiness });
@@ -524,7 +514,7 @@ export function hermesGate(deps: {
   if (unseeded) return no(notReady('unknown', unseeded, version));
   const plugins = path.join(deps.root, 'plugins');
   if (!isEmptyDir(plugins)) return no({ ...notReady('plugins', `wmux's Hermes home holds plugins in ${plugins}.`, version), place: plugins });
-  const prep = deps.preparer.ensure(realPath(deps.root), r.install, deps.exe, deps.env);
+  const prep = deps.preparer.ensure(realPath(deps.root), r.install, deps.exe, deps.env, deps.idle);
   if (prep.state === 'preparing') {
     return no({ ...notReady('preparing', `wmux is preparing its own copy of what Hermes needs in ${deps.root}.`, version), place: deps.root });
   }

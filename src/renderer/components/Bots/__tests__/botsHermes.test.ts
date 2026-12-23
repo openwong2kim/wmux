@@ -12,9 +12,9 @@ describe('readHermesReadiness', () => {
     expect(readHermesReadiness({ ready: false, reason: 'on-fire' })).toEqual({ ready: false, reason: 'unknown' });
   });
 
-  it('says when the optional packages are still being added or failed', () => {
+  it('says when the optional packages could not be added', () => {
     expect(readHermesReadiness({ ready: true, version: '1.0.8', optional: 'failed' })).toEqual({ ready: true, version: '1.0.8', optional: 'failed' });
-    expect(readHermesReadiness({ ready: false, reason: 'not-set-up', optional: 'building' })).toEqual({ ready: false, reason: 'not-set-up', optional: 'building' });
+    expect(readHermesReadiness({ ready: false, reason: 'not-set-up', optional: 'failed' })).toEqual({ ready: false, reason: 'not-set-up', optional: 'failed' });
     expect(readHermesReadiness({ ready: true, optional: 'x' })).toEqual({ ready: true });
   });
 

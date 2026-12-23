@@ -207,7 +207,7 @@ export function HermesReadinessRow({ readiness, checking, recheck, port, t }: {
   return (
     <div data-bots-hermes-readiness={readiness.ready ? 'ready' : readiness.reason} role="status" className="mt-1 flex flex-col gap-1 text-[11px] leading-snug">
       <p className={readiness.ready ? 'text-[var(--text-muted)]' : 'text-[var(--text-sub)]'}>{t(view.key, view.vars)}</p>
-      {readiness.optional && <p data-bots-hermes-optional={readiness.optional} className="text-[var(--text-muted)]">{t(readiness.optional === 'building' ? 'botsPage.hermes.optionalBuilding' : 'botsPage.hermes.optionalFailed')}</p>}
+      {readiness.optional && <p data-bots-hermes-optional className="text-[var(--text-muted)]">{t('botsPage.hermes.optionalFailed')}</p>}
       {readiness.ready && <p data-bots-hermes-can-do className="text-[var(--text-muted)]">{t('botsPage.hermes.canDo')}</p>}
       {view.command && (
         <div className="flex min-w-0 items-center gap-2">
