@@ -51,7 +51,7 @@ describe('unsent-paste hold daemon wiring', () => {
   it("main's report is first-party only, in the lock methods' budget, and taken only while main holds the pane", () => {
     const rpc = block("pipeServer.onRpc('daemon.session.unsentPasteV1'", 850);
     expect(rpc).toContain("firstPartyOnly(ctx.clientId, 'daemon.session.unsentPasteV1')");
-    expect(rpc.indexOf('paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf('unsentPasteHolds?.record('));
+    expect(rpc.indexOf('paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf("unsentPasteHolds?.report(id, 'main delivery', token, shown,"));
     expect(isAppOnlyDaemonMethod('daemon.session.unsentPasteV1')).toBe(true);
   });
 
@@ -60,7 +60,7 @@ describe('unsent-paste hold daemon wiring', () => {
     expect(rpc).toContain("firstPartyOnly(ctx.clientId, 'daemon.session.takeBackPasteV1')");
     expect(rpc.indexOf('!paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf('unsentPasteHolds.free(id, locked)'));
     expect(rpc).toContain('const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);');
-    expect(rpc).toContain("unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked })");
+    expect(rpc).toContain("unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked, token })");
     expect(isAppOnlyDaemonMethod('daemon.session.takeBackPasteV1')).toBe(true);
   });
 

@@ -114,6 +114,62 @@ describe('takeBack: the screen by the time it is asked', () => {
   });
 });
 
+describe('main\'s report after a take-back whose answer it did not get', () => {
+  const pasted = (): { box: Box; holds: UnsentPasteHolds } => {
+    const box = new Box(60);
+    const holds = holdsFor(box);
+    box.paste(NUDGE);
+    holds.wrote('p');
+    return { box, holds };
+  };
+  const report = (holds: UnsentPasteHolds, token: string): boolean => holds.report('p', 'main delivery', token, shownOf(NUDGE));
+
+  it('the box was erased whole: the pane is free, with no turn needed', async () => {
+    const { box, holds } = pasted();
+    expect(await holds.takeBack('p', 'main delivery', shownOf(NUDGE), { token: 'tok-1' })).toBe('gone');
+    expect(report(holds, 'tok-1')).toBe(true);
+    expect({ left: box.text, held: holds.held('p') }).toEqual({ left: '', held: false });
+    // A later delivery's own paste, under its own lock, is recorded.
+    box.paste(NUDGE);
+    holds.wrote('p');
+    expect(report(holds, 'tok-2')).toBe(true);
+    expect(holds.held('p')).toBe(true);
+  });
+
+  it('a key stopped the erase: that key still counts', async () => {
+    const { box, holds } = pasted();
+    const erase = box.ctrlU.bind(box);
+    box.ctrlU = () => { erase(); queueMicrotask(() => box.type('my words')); return true; };
+    expect(await holds.takeBack('p', 'main delivery', shownOf(NUDGE), { token: 'tok-1' })).toBe('left');
+    expect(report(holds, 'tok-1')).toBe(true);
+    expect(holds.held('p')).toBe(false);
+  });
+
+  it('some of it was left: still held, and still not known whole', async () => {
+    const { box, holds } = pasted();
+    const erase = box.ctrlU.bind(box);
+    box.ctrlU = () => { erase(); box.hidden = true; return true; };
+    expect(await holds.takeBack('p', 'main delivery', shownOf(NUDGE), { token: 'tok-1' })).toBe('left');
+    box.hidden = false;
+    expect(report(holds, 'tok-1')).toBe(true);
+    expect(holds.held('p')).toBe(true);
+    const { keys } = box;
+    expect(await holds.free('p')).toBe(false);
+    expect(box.keys).toBe(keys);
+  });
+
+  it('the request never arrived, or found a shell line and typed nothing: recorded', async () => {
+    const never = pasted();
+    expect(report(never.holds, 'tok-1')).toBe(true);
+    expect(never.holds.held('p')).toBe(true);
+    const shell = pasted();
+    shell.box.overlay = [`$ ${NUDGE}`];
+    expect(await shell.holds.takeBack('p', 'main delivery', shownOf(NUDGE), { token: 'tok-1' })).toBe('no-box');
+    expect(report(shell.holds, 'tok-1')).toBe(true);
+    expect(shell.holds.held('p')).toBe(true);
+  });
+});
+
 describe('a delivery that meets the hold', () => {
   /** wmux's nudge left in the box, then a second later whatever the test does. */
   const left = (cols = 120, text = NUDGE): { box: Box; holds: UnsentPasteHolds } => {

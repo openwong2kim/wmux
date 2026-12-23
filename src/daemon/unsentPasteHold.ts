@@ -111,6 +111,8 @@ export class UnsentPasteHolds {
   private readonly records = new Map<string, UnsentPasteRecord>();
   /** The pane's key count and time right after the lock holder's latest write: what a record is taken from. */
   private readonly lastWrite = new Map<string, { at: number; keys: number }>();
+  /** The lock token main's latest take-back of its own paste ran under, per session. */
+  private readonly takenUnder = new Map<string, string>();
   private readonly now: () => number;
   private readonly log: (line: string) => void;
 
@@ -165,6 +167,16 @@ export class UnsentPasteHolds {
   }
 
   /**
+   * Main's report of a paste it left, under its lock `token`. A take-back that ran under the same token already
+   * recorded the paste and knows what became of it (held, cleared by a key, or gone), also when its answer never
+   * reached main: that stands, and nothing is recorded anew.
+   */
+  report(sessionId: string, writer: string, token: string, shown?: ShownPaste, onlyCopy = false): boolean {
+    if (this.takenUnder.get(sessionId) === token || this.held(sessionId)) return true;
+    return this.record(sessionId, writer, shown, onlyCopy);
+  }
+
+  /**
    * For a delivery that holds the pane's lock and meets the hold: true once the pane is clear. The paste is erased
    * only while no key came since the record, the agent is there in plain input mode, and the box shows exactly the
    * recorded text, which its sender keeps or repeats; anything else types nothing. An empty box clears the hold only after a turn started, and only
@@ -211,11 +223,12 @@ export class UnsentPasteHolds {
    * `left`: the pane is held. `no-box`: the text still shows, but on a line that is no input box (a shell took over);
    * nothing was typed or recorded. A screen that cannot be read, or shows something else by now, is `left`.
    */
-  async takeBack(sessionId: string, writer: string, shown: ShownPaste, opts: { onlyCopy?: boolean; locked?: () => boolean } = {}): Promise<TakeBackResult> {
+  async takeBack(sessionId: string, writer: string, shown: ShownPaste, opts: { onlyCopy?: boolean; locked?: () => boolean; token?: string } = {}): Promise<TakeBackResult> {
     if (!this.deps.box) return 'no-box';
     const frame = await this.deps.box.frame(sessionId).catch(() => null);
     if (onPlainLine(frame, pastedOf(shown))) return 'no-box';
     this.record(sessionId, writer, shown, opts.onlyCopy);
+    if (opts.token) this.takenUnder.set(sessionId, opts.token);
     const record = this.records.get(sessionId);
     if (!record || record.shown === undefined || (await this.erase(sessionId, record, opts.locked ?? (() => true))) !== 'gone') return 'left';
     this.drop(sessionId, 'its text was taken back');
@@ -308,6 +321,7 @@ export class UnsentPasteHolds {
   /** The session ended. */
   sessionEnded(sessionId: string): void {
     this.lastWrite.delete(sessionId);
+    this.takenUnder.delete(sessionId);
     this.drop(sessionId, 'the session ended');
   }
 

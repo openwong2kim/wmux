@@ -5479,9 +5479,7 @@ function registerRpcHandlers(
     if (!token || !paneLocks.holds(id, token, ctx.clientId)) return { ok: false, error: 'not held' };
     // What it looks like stays in memory, to take it back later; it is never logged. An older main sends none.
     const shown = shownPasteOf(params);
-    // Already held: a take-back whose answer main missed recorded it, and follows its own keys.
-    if (unsentPasteHolds?.held(id)) return { ok: true };
-    return { ok: unsentPasteHolds?.record(id, 'main delivery', shown, params['onlyCopy'] === true) === true };
+    return { ok: unsentPasteHolds?.report(id, 'main delivery', token, shown, params['onlyCopy'] === true) === true };
   });
   // Main's delivery, holding the pane, asks for a paste to be taken back: with `shown…`, the one it just left in the box
   // (its own check found it there); without, the one the pane is held for. `result` is unsentPasteHold.ts's answer.
@@ -5494,7 +5492,7 @@ function registerRpcHandlers(
     // Main may give up on a slow answer and release the pane: no key after that.
     const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);
     if (!shown) return { ok: true, result: (await unsentPasteHolds.free(id, locked)) ? 'gone' : 'left' };
-    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked }) };
+    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked, token }) };
   });
 
   // wmux_search_history (history/historySearch.ts): main resolves the

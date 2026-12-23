@@ -377,7 +377,9 @@ describe('a paste left unsent in the input box (#3390)', () => {
         const wiring = harness();
         answers = [PROCESS, PROCESS, NOT_SHOWN];
         expect(await wiring.gatedSubmit('pty-a', text, 'Claude Code', opts as never)).toMatchObject({ ok: false, pasted: true });
-        return daemonHold.reports[0]?.paste?.onlyCopy === true;
+        const paste = daemonHold.reports[0]?.paste;
+        expect(paste).toMatchObject(shownOf(text));
+        return paste?.onlyCopy === true;
       };
       expect(await leftBy('please rebase')).toBe(true);
       expect(await leftBy('please rebase', { senderTaskIds: ['t-1'] })).toBe(false);
