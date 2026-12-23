@@ -6672,6 +6672,8 @@ export const ko = {
   'botsPage.hermes.preparing': "wmux가 쓸 Hermes 구성 요소를 따로 받고 있어요. 약 650MB이고 위치는 {place}예요. 처음에는 몇 분 걸릴 수 있어요.",
   'botsPage.hermes.prepareFailed': "wmux가 쓸 Hermes 구성 요소를 받지 못했어요. 몇 분마다 저절로 다시 시도해요.",
   'botsPage.hermes.plugins': "wmux가 쓰는 Hermes에 플러그인이 있어요. 봇은 플러그인 없이 실행돼요. {place} 안의 내용을 지운 뒤 다시 확인하세요.",
+  'botsPage.hermes.optionalBuilding': "일부 모델 제공자와 웹 검색 서비스에 필요한 패키지를 아직 받고 있어요.",
+  'botsPage.hermes.optionalFailed': "Anthropic, Bedrock, Exa 같은 일부 모델 제공자와 웹 검색 서비스에 필요한 패키지를 받지 못했어요. 나머지는 쓸 수 있고, 나중에 다시 시도해요.",
   'botsPage.hermes.notSetUp': "wmux는 내 Hermes와 별개인 wmux 전용 Hermes를 써요. 내 Hermes의 설정이나 키는 읽지 않으니, 그곳에서 모델 선택과 로그인을 한 번 더 해 주세요.",
   'botsPage.hermes.setup': "wmux용 Hermes 설정",
   'botsPage.hermes.setupOpened': "터미널 탭에서 Hermes 설정을 마친 뒤 Bots로 돌아오세요.",

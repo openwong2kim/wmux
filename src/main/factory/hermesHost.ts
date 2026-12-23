@@ -94,7 +94,7 @@ function defaultKill(pid: number): void {
 
 export class HermesHost {
   /** Gateway PIDs of R that wmux saw start after its own spawn, this run. */
-  private readonly owned = new Set<number>();
+  private readonly owned = new Map<number, number>();
   private readonly adapters = new Set<AcpBrainAdapter>();
   private readonly run: HermesRun;
   private readonly preparer: HermesPreparer;
@@ -170,7 +170,7 @@ export class HermesHost {
     if (!(await this.ensureOwnGateway(gate.install.commit))) {
       return { ready: false, reason: 'updating', version: gate.install.version, message: 'Another Hermes bot is finishing its turn on the release before the update.' };
     }
-    return hermesReadiness({
+    const readiness = await hermesReadiness({
       root: this.root(),
       exe,
       version: gate.install.version,
@@ -186,6 +186,7 @@ export class HermesHost {
         }
       },
     });
+    return gate.optional ? { ...readiness, optional: gate.optional } : readiness;
   }
 
   /** Why the setup tab may not open yet (the version is not supported, or R
@@ -221,7 +222,7 @@ export class HermesHost {
   /** Record R's running gateway as wmux's (it started after wmux's spawn). */
   markOwned(): void {
     const state = readHermesGatewayState(this.root());
-    if (state && this.pidAlive(state.pid) && isHermesGatewayOf(this.root(), state)) this.owned.add(state.pid);
+    if (state && this.pidAlive(state.pid) && isHermesGatewayOf(this.root(), state) && !this.owned.has(state.pid)) this.owned.set(state.pid, Date.now());
   }
 
   /** Before a Hermes process attaches: a running gateway of R that wmux did
@@ -236,17 +237,20 @@ export class HermesHost {
     if (!state || !this.pidAlive(state.pid)) return true;
     // One still running the release before an update is replaced too.
     const old = commit !== undefined && state.codeSha !== undefined && state.codeSha !== commit;
+    // So is one started before the optional packages were added, which it
+    // does not see; a turn on it is not waited for.
+    const partial = (this.owned.get(state.pid) ?? Infinity) < this.preparer.optionalAt;
     const live = [...this.adapters].filter((a) => a.agentLive());
     if (live.length > 0) {
-      if (!old) {
+      if (!old && (!partial || live.some((a) => a.agentBusy()))) {
         this.markOwned();
         return true;
       }
       if (live.some((a) => a.agentBusy())) return false;
       for (const a of live) a.releaseAgent();
     }
-    if (!old && this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return true;
-    this.log(`[hermes] restarting a gateway of wmux's Hermes home that ${old ? 'runs another Hermes release' : 'wmux did not start'} (pid ${state.pid})`);
+    if (!old && !partial && this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return true;
+    this.log(`[hermes] restarting a gateway of wmux's Hermes home that ${old ? 'runs another Hermes release' : partial ? 'started before all packages were there' : 'wmux did not start'} (pid ${state.pid})`);
     await this.stopGateway();
     return true;
   }

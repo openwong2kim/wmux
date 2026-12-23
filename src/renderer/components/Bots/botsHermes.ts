@@ -78,12 +78,13 @@ export function readHermesReadiness(raw: unknown): HermesReadiness {
   if (!raw || typeof raw !== 'object') return { ready: false, reason: 'unknown' };
   const r = raw as Record<string, unknown>;
   const version = shortText(r.version, 40);
-  if (r.ready === true) return { ready: true, ...(version ? { version } : {}) };
+  const optional = r.optional === 'building' || r.optional === 'failed' ? { optional: r.optional } as const : {};
+  if (r.ready === true) return { ready: true, ...(version ? { version } : {}), ...optional };
   const reason = typeof r.reason === 'string' && REASONS.has(r.reason) ? (r.reason as HermesNotReadyReason) : 'unknown';
   const message = shortText(r.message, 300);
   const place = shortText(r.place, 400);
   const command = shortText(r.command, 5000);
-  return { ready: false, reason, ...(version ? { version } : {}), ...(message ? { message } : {}), ...(place ? { place } : {}), ...(command ? { command } : {}) };
+  return { ready: false, reason, ...(version ? { version } : {}), ...(message ? { message } : {}), ...(place ? { place } : {}), ...(command ? { command } : {}), ...optional };
 }
 
 /** The preload's Hermes verbs, when this build has them. */
@@ -309,7 +310,7 @@ export function useHermesReadiness(ask: HermesPort['readiness'], active: boolean
       window.removeEventListener('focus', onFocus);
     };
   }, [active, run]);
-  const ready = readiness?.ready === true;
+  const ready = readiness?.ready === true && readiness.optional !== 'building';
   useEffect(() => {
     if (!active || ready || !ask) return undefined;
     const timer = window.setInterval(() => run(false), POLL_MS);

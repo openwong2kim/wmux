@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HermesHost } from '../hermesHost';
-import { HERMES_EXTRAS, hermesRoot, type HermesRun } from '../hermesEngine';
+import { hermesRoot, type HermesRun } from '../hermesEngine';
 
 // The gateway of wmux's Hermes home: a gateway wmux did not see start is
 // restarted before a bot attaches; on quit only a gateway wmux started is
@@ -39,7 +39,7 @@ describe('HermesHost gateway', () => {
     // R holds the dependencies of INSTALL.
     fs.mkdirSync(path.join(root, 'installs', INSTALL.key), { recursive: true });
     fs.writeFileSync(path.join(root, 'installs', INSTALL.key, 'facts.json'), '{}');
-    fs.writeFileSync(path.join(root, '.wmux-prepared.json'), JSON.stringify({ checkout: INSTALL.checkout, commit: prepared, extras: HERMES_EXTRAS.join(' ') }));
+    fs.writeFileSync(path.join(root, '.wmux-prepared.json'), JSON.stringify({ checkout: INSTALL.checkout, commit: prepared, extras: 'acp mcp' }));
     fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid, argv, hermes_home: root, platforms: {}, ...(startTime ? { start_time: startTime } : {}) }));
     alive.add(pid);
   };
@@ -111,12 +111,26 @@ describe('HermesHost gateway', () => {
     expect(await updated.ensureOwnGateway('c2')).toBe(true);
     expect([stops(), released]).toEqual([4, ['a', 'b']]);
 
+    // One started before the optional packages were added is replaced too, but no turn is waited for.
+    const added = host();
+    writeGateway(107);
+    added.markOwned();
+    (added as unknown as { preparer: { optionalAt: number } }).preparer.optionalAt = Date.now() + 1_000;
+    let turn = true;
+    let attached = true;
+    added.register({ agentLive: () => attached, agentBusy: () => turn, releaseAgent: () => { attached = false; } } as never);
+    expect(await added.ensureOwnGateway()).toBe(true);
+    expect([stops(), attached]).toEqual([4, true]);
+    turn = false;
+    expect(await added.ensureOwnGateway()).toBe(true);
+    expect([stops(), attached]).toEqual([5, false]);
+
     // A bot's agent attached: its gateway is in use and kept.
     const other = host();
     other.register({ agentLive: () => true } as never);
     writeGateway(104);
     await other.ensureOwnGateway();
-    expect(stops()).toBe(4);
+    expect(stops()).toBe(5);
   });
 
   it('on quit stops only a gateway it started, signalling it when Hermes\'s stop does not', async () => {

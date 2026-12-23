@@ -74,6 +74,9 @@ export interface HermesReadiness {
   place?: string;
   /** A command that fixes it, for the owner's shell. */
   command?: string;
+  /** The packages some model providers and web search services need are still
+   *  being added, or could not be (tried again later). Bots run without. */
+  optional?: 'building' | 'failed';
 }
 
 function compareVersions(a: string, b: string): number {

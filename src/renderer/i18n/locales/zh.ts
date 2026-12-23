@@ -6203,6 +6203,8 @@ export const zh = {
   'botsPage.hermes.preparing': "wmux 正在为自己下载 Hermes 所需的组件，约 650 MB，位置：{place}。第一次可能需要几分钟。",
   'botsPage.hermes.prepareFailed': "wmux 没能下载自己所需的 Hermes 组件。它每隔几分钟会自动重试。",
   'botsPage.hermes.plugins': "wmux 自己的 Hermes 里有插件，而机器人运行时不使用插件。请删除 {place} 中的内容，然后再检查一次。",
+  'botsPage.hermes.optionalBuilding': "wmux 仍在下载部分模型提供商和网页搜索服务所需的软件包。",
+  'botsPage.hermes.optionalFailed': "wmux 没能下载部分模型提供商和网页搜索服务（如 Anthropic、Bedrock 或 Exa）所需的软件包。其他的可以使用，稍后会再次尝试。",
   'botsPage.hermes.notSetUp': "wmux 使用独立于你自己 Hermes 的专属 Hermes，从不读取你的 Hermes 的设置或密钥。因此需要在那里再选择一次模型并登录。",
   'botsPage.hermes.setup': "为 wmux 设置 Hermes",
   'botsPage.hermes.setupOpened': "请在终端标签页中完成 Hermes 设置，然后回到机器人页面。",

@@ -7018,6 +7018,8 @@ export const pl = {
   'botsPage.hermes.preparing': "wmux pobiera własną kopię składników Hermes, około 650 MB, do {place}. Za pierwszym razem może to potrwać kilka minut.",
   'botsPage.hermes.prepareFailed': "wmux nie mógł pobrać własnej kopii składników Hermes. Sam spróbuje ponownie co kilka minut.",
   'botsPage.hermes.plugins': "Własny Hermes wmux ma wtyczki, a boty działają bez nich. Usuń zawartość {place} i sprawdź ponownie.",
+  'botsPage.hermes.optionalBuilding': "wmux wciąż pobiera pakiety potrzebne niektórym dostawcom modeli i usługom wyszukiwania.",
+  'botsPage.hermes.optionalFailed': "wmux nie mógł pobrać pakietów potrzebnych niektórym dostawcom modeli i usługom wyszukiwania, np. Anthropic, Bedrock czy Exa. Pozostałe działają; spróbuje ponownie później.",
   'botsPage.hermes.notSetUp': "wmux używa własnego Hermesa, oddzielnego od Twojego, i nigdy nie czyta ustawień ani kluczy Twojego Hermesa. Dlatego wybierz tam model i zaloguj się jeszcze raz.",
   'botsPage.hermes.setup': "Skonfiguruj Hermesa dla wmux",
   'botsPage.hermes.setupOpened': "Dokończ konfigurację Hermesa w karcie terminala, a potem wróć do Botów.",
