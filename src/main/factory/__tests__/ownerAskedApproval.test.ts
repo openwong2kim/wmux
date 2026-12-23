@@ -186,6 +186,9 @@ describe('a skill the owner asked for in a tainted conversation', () => {
       { references: [{ name: 'notes.md', content: 'a\u200Bb' }] },
       { content: skillMd('1.0.0', 'State: !`git status`\n') },
       { content: SKILL.replace('How to report', '"How to \\x72eport\\u200b"') },
+      // A line of the body, or of another field, does not stand in for the front matter's.
+      { content: SKILL.replace('How to report', '"How to \\x72eport"').replace('Lead with', 'description: How to report\nLead with') },
+      { content: `\uFEFF${SKILL.replace('How to report', '"How to \\x72eport"')}\n---\ndescription: How to report\n---\n` },
       { content: skillMd('1.0.0', '```!\ngit status\n```\n') },
       { content: skillMd('1.0.0', `${'x'.repeat(79)}\n`.repeat(Math.ceil(ROOM_LIMITS.CARD_BODY_MAX / 80))) },
     ]) expect(await r.teach(raw)).toMatchObject({ ok: false });
@@ -203,6 +206,36 @@ describe('a skill the owner asked for in a tainted conversation', () => {
     expect(await r.teach({ content: skillMd('1.0.0', 'Other.\n') })).toMatchObject({ ok: false, code: 'not_authorized' });
     expect(r.svc.get(own.request.requestId)?.state).toBe('pending');
     expect(r.skills.list(A)[0].proposed?.approvalId).toBe(own.request.requestId);
+  });
+
+  it('a proposal waiting from another message of the owner is not replaced', async () => {
+    const r = rig();
+    r.ownerSays('learn this');
+    const first = await r.teach();
+    r.ownerSays('learn that');
+    expect(await r.teach({ content: skillMd('1.0.0', 'Other.\n') })).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(await r.teach()).toMatchObject({ ok: false, code: 'not_authorized' });
+    expect(r.approvalCards().filter((c) => c.state === 'open')).toHaveLength(1);
+    expect(r.skills.list(A)[0].proposed?.approvalId).toBe(first.approvalId);
+  });
+
+  it('a card its proposal could not be linked to closes; when it cannot close either, the same skill again links them', async () => {
+    const r = rig();
+    r.ownerSays('learn this');
+    vi.spyOn(r.skills, 'attachApproval').mockReturnValueOnce(false);
+    expect(await r.teach()).toMatchObject({ ok: false, code: 'write_failed' });
+    expect(r.approvalCards().filter((c) => c.state === 'open')).toEqual([]);
+
+    vi.spyOn(r.skills, 'attachApproval').mockReturnValueOnce(false);
+    const stuck = vi.spyOn(r.svc, 'withdraw').mockReturnValueOnce(false);
+    expect(await r.teach()).toMatchObject({ ok: false, message: expect.stringContaining('its card is still open') });
+    stuck.mockRestore();
+    const again = await r.teach();
+    expect(again).toMatchObject({ ok: true, pending: true });
+    expect(r.skills.list(A)[0].proposed?.approvalId).toBe(again.approvalId);
+    expect(r.approvalCards().filter((c) => c.state === 'open')).toHaveLength(1);
+    expect((await r.svc.decide({ requestId: again.approvalId as string, decision: 'approve' }, 'desktop')).ok).toBe(true);
+    expect(r.skills.index(A).map((s) => s.name)).toEqual(['report']);
   });
 
   it('files that could not be written close the card, and the same message may ask again', async () => {

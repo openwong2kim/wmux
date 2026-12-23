@@ -33,6 +33,7 @@ import { BOT_SKILL_IPC, BOT_SKILL_RPC } from '../../../shared/botSkill';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
+import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
 import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted } from '../../factory/conversationMarks';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
@@ -189,31 +190,34 @@ function proposeOwnerAskedSkill(
     if (prep.update) return refuse('not_authorized', SKILL_CHANGE_REFUSED);
     const files = prep.prepared.files;
     if ([files.content, ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t))) return refuse('invalid', SKILL_COMMAND_REFUSED);
-    if (!files.content.split('\n').some((l) => l.startsWith('description:') && l.includes(prep.description))) return refuse('invalid', SKILL_DESCRIPTION_REFUSED);
-    // A proposal waiting from elsewhere (a recipe's, a clean conversation's)
-    // is not replaced from here.
+    if (!descriptionReadsAsWritten(files.content, prep.description)) return refuse('invalid', SKILL_DESCRIPTION_REFUSED);
+    // A proposal waiting from elsewhere (a recipe's, a clean conversation's,
+    // another message of the owner's) is not replaced from here.
     const waiting = prep.skill.proposed?.approvalId ? approvals.get(prep.skill.proposed.approvalId) : null;
-    if (waiting?.state === 'pending' && !waiting.ownerCardId) return refuse('not_authorized', SKILL_NAME_WAITS);
+    if (waiting?.state === 'pending' && waiting.ownerCardId !== proof.cardId) return refuse('not_authorized', SKILL_NAME_WAITS);
     const name = prep.prepared.name;
     const asked = approvals.proposeOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files }, proof);
     if (!asked.ok) return asked;
     const approvalId = asked.request.requestId;
     const pending = { ok: true, pending: true, approvalId, message: SKILL_PENDING };
-    // The same skill again while its card waits: already written.
-    if (asked.duplicate && prep.duplicate) return { ...pending, duplicate: true };
+    // The same skill again while its card waits: already written, and its
+    // card is the one it names (else the write below links them).
+    if (asked.duplicate && prep.duplicate && prep.approvalId === approvalId) return { ...pending, duplicate: true };
     let failed: unknown;
     try {
       const res = store.writeProposal(bot.botId, prep);
       if (res.ok) {
         if (res.replacedApprovalId && res.replacedApprovalId !== approvalId) approvals.withdraw(res.replacedApprovalId);
-        store.attachApproval(bot.botId, name, res.hash, approvalId);
+        if (!store.attachApproval(bot.botId, name, res.hash, approvalId)) failed = refuse('write_failed', `skill ${name} could not be linked to its card; propose it again`);
       } else failed = res;
     } catch (err) {
       failed = refuse('invalid', `skill ${name} could not be written: ${String(err)}`);
     }
     if (failed) {
       // Not the owner's answer: the same message may ask again.
-      approvals.withdraw(approvalId, { unwritten: true });
+      if (!approvals.withdraw(approvalId, { unwritten: true })) {
+        return refuse('write_failed', `skill ${name} could not be saved, and its card is still open: propose the same skill again, or tell the owner to deny that card`);
+      }
       return failed;
     }
     try {
