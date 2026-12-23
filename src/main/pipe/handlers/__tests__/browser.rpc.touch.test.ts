@@ -24,6 +24,10 @@ const mockWebContents = {
       sent.push({ method, params: params ?? {} });
       if (method === 'Runtime.evaluate') {
         const expression = String(params?.expression ?? '');
+        // dragPoints asks for both ends at once.
+        if (expression.includes('const selectors')) {
+          return { result: { value: { from: { x: 120, y: 240 }, to: { x: 120, y: 400 } } } };
+        }
         // pointIsOnTarget asks whether the point still hits the element;
         // elementCenter asks where the element is.
         if (expression.includes('elementFromPoint')) return { result: { value: true } };

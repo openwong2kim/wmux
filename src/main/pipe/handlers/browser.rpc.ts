@@ -982,6 +982,86 @@ async function approachElement(
 }
 
 /**
+ * The two points of a drag, taken in ONE read. Asked for one after the other,
+ * bringing the target into view moved the page under the source's point, and
+ * the press landed on whatever was there by then.
+ *
+ * Ends that already show are used where they are. Otherwise the source is
+ * brought into view, then the target with as little scrolling as it takes.
+ * Throws, before any input, when they do not show together, or when something
+ * covers one of them where the scrolling left it.
+ */
+async function dragPoints(
+  wc: WebContents,
+  sourceSelector: string,
+  targetSelector: string,
+): Promise<{ from: Point; to: Point }> {
+  const result = await wc.debugger.sendCommand('Runtime.evaluate', {
+    expression: `(() => {
+      const selectors = [${JSON.stringify(sourceSelector)}, ${JSON.stringify(targetSelector)}];
+      const els = selectors.map((selector) => document.querySelector(selector));
+      for (const [i, el] of els.entries()) {
+        const r = el?.getBoundingClientRect();
+        if (!r || r.width <= 0 || r.height <= 0) return { error: 'Element not found: ' + selectors[i] };
+      }
+      // The middle of what the viewport and the scrollers around it leave of el.
+      const middle = (el) => {
+        let { left, top, right, bottom } = el.getBoundingClientRect();
+        const cut = (l, t, r, b) => {
+          left = Math.max(left, l); top = Math.max(top, t); right = Math.min(right, r); bottom = Math.min(bottom, b);
+        };
+        cut(0, 0, innerWidth, innerHeight);
+        let position = getComputedStyle(el).position;
+        // What is drawn around what: a slotted element is inside its slot's scroller.
+        const up = (n) => n.assignedSlot ?? n.parentElement ?? n.getRootNode().host ?? null;
+        for (let p = up(el); p && p !== document.body && p !== document.documentElement && position !== 'fixed'; p = up(p)) {
+          const style = getComputedStyle(p);
+          if (style.display === 'contents' || (position === 'absolute' && style.position === 'static')) continue;
+          position = style.position;
+          const r = p.getBoundingClientRect();
+          if (style.overflowX !== 'visible') cut(r.left, -Infinity, r.right, Infinity);
+          if (style.overflowY !== 'visible') cut(-Infinity, r.top, Infinity, r.bottom);
+        }
+        return right > left && bottom > top ? { x: (left + right) / 2, y: (top + bottom) / 2 } : null;
+      };
+      // A container of el counts too: it gets the input of a label that lets the pointer through.
+      const free = (el, point) => {
+        const hit = document.elementFromPoint(point.x, point.y);
+        return !!hit && (el.contains(hit) || hit.contains(el));
+      };
+      const scroll = (el, where) => el.scrollIntoView({ block: where, inline: where, behavior: 'instant' });
+      const [source, target] = els;
+      let from = middle(source);
+      let to = middle(target);
+      if (from && to && free(source, from) && free(target, to)) return { from, to };
+      const showed = !!to;
+      scroll(source, 'center');
+      to = middle(target);
+      // Out from under a sticky header, or just into view.
+      if (!to || !free(target, to)) scroll(target, to ? 'center' : 'nearest');
+      // A target larger than the view scrolls further than it has to.
+      if (!middle(source)) scroll(source, 'nearest');
+      from = middle(source);
+      to = middle(target);
+      if (!from || !to) {
+        return { error: 'the source and the target do not show at the same time. Make the browser pane larger, or move the element another way.' };
+      }
+      // A target that showed all along may have an overlay that takes the drop for it.
+      const covered = !free(source, from) ? 'source' : !showed && !free(target, to) ? 'target' : null;
+      if (covered) return { error: 'something is covering the ' + covered + '. Scroll until both ends show, then drag again.' };
+      return { from, to };
+    })()`,
+    returnByValue: true,
+  }) as { result: { value?: { from: Point; to: Point } | { error: string } } };
+  const value = result.result?.value;
+  if (!value) throw new Error('browser.drag.cdp: the page did not say where the elements are');
+  if ('error' in value) {
+    throw new Error(value.error.startsWith('Element not found') ? value.error : `browser.drag.cdp: nothing was dragged: ${value.error}`);
+  }
+  return value;
+}
+
+/**
  * Is a device preset with a touchscreen active on this WebContents?
  *
  * When one is, input has to arrive as touch: the preset already told the page
@@ -5146,11 +5226,22 @@ export function registerBrowserRpc(
     // sources would trade real input for events carrying isTrusted === false,
     // which is the thing this handler exists to stop doing.
     const touch = touchPresetActive(wc);
-    const from = touch
-      ? await touchTargetPoint(wc, sourceSelector, 'browser.drag.cdp')
-      : await approachElement(wc, target.webContentsId, sourceSelector, 'browser.drag.cdp');
-    const to = await elementCenter(wc, targetSelector);
-    if (!to) throw new Error(`Element not found: ${targetSelector}`);
+    let { from, to } = await dragPoints(wc, sourceSelector, targetSelector);
+    // Either end may move while the pointer walks: read both again after it,
+    // and walk the rest of the way once if the source did.
+    for (let walk = 0; !touch && walk < 2; walk++) {
+      await movePointerTo(wc, target.webContentsId, from.x, from.y);
+      const now = await dragPoints(wc, sourceSelector, targetSelector);
+      to = now.to;
+      if (Math.hypot(now.from.x - from.x, now.from.y - from.y) < 1) break;
+      if (walk === 0) from = now.from;
+    }
+    if (!(await pointIsOnTarget(wc, sourceSelector, from))) {
+      throw new Error(
+        `browser.drag.cdp: ${sourceSelector} is not the element at (${Math.round(from.x)}, ${Math.round(from.y)}) ` +
+        `— it is moving, or something is covering it. Refusing to drag what is there instead.`,
+      );
+    }
 
     // A drag under a touchscreen preset is a finger sliding across the glass:
     // the same three phases as below, on the input the emulated device has.
