@@ -3264,9 +3264,9 @@ export function registerInputRpc(
         return answer;
       },
     };
-    // A task's text and a mention are stored, and wmux's own notices only point at them. A hand-off or a bot's message
-    // (they wait for a quiet pane) is nowhere else.
-    const onlyCopy = opts?.waitQuiet === true && !opts.taskId && !opts.senderTaskIds?.length;
+    // Erasable later only when known to be kept elsewhere: a task's text, a channel message's, or a one-line notice of
+    // wmux's own. A hand-off, a bot's message or a broadcast may be nowhere but in this box.
+    const onlyCopy = !(opts?.taskId || opts?.pointerTaskId || opts?.senderTaskIds?.length || opts?.senderMentions?.length || /^(?:\[wmux\]|wmux: #\S+ joined the company)[^\r\n]*$/.test(text));
     const unsentPasteOf = (pasted: string): UnsentPaste => ({ ...shownOf(pasted), ...(onlyCopy ? { onlyCopy } : {}) });
     /** This delivery's paste as the pane got it, once written. */
     let ownPaste: UnsentPaste | undefined;

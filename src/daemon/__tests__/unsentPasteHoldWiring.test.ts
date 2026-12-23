@@ -91,13 +91,13 @@ describe('unsent-paste hold daemon wiring', () => {
     expect(next).toContain('if (personDraft(id)');
   });
 
-  it('only wmux\'s own lines may be erased by a later delivery, and never in a paused tree', () => {
-    expect(block('const deliverPromptToSessionNow = async (', 2_300)).toContain("onlyCopy: author !== 'wmux',");
+  it('the owner\'s prompt is never erased by a later delivery, and no key goes into a paused tree', () => {
+    expect(block('const deliverPromptToSessionNow = async (', 2_300)).toContain("onlyCopy: author === 'owner',");
     expect(block('const eraseLineIn = (id: string): boolean => {', 250)).toContain('if (!managed || treePaused(id)) return false;');
   });
 
   it('the chat sends and the wake nudge take a held paste back first, then consult the hold', () => {
-    expect(block('const afterTakeBack =', 250)).toMatch(/await unsentPasteHolds\?\.free\(id\);\s*return send\(\);/);
+    expect(block('const afterTakeBack =', 250)).toMatch(/await unsentPasteHolds\?\.freeAndSettle\(id\);\s*return send\(\);/);
     expect(block('channelWakeWorkerRef = new ChannelWakeWorker({', 900)).toContain('await unsentPasteHolds?.free(id)');
     expect(block("paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat'", 300)).toContain('unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true');
     expect(block("paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat'", 300)).toContain('unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true');

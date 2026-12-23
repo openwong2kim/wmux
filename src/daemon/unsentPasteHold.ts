@@ -75,6 +75,8 @@ export interface UnsentPasteBox {
   presence(sessionId: string, check: DeliveryCheck): Promise<DeliveryPresence>;
   /** Ctrl+U into the pane, counted like any write; false: no session. */
   eraseLine(sessionId: string): boolean;
+  /** No key reached the pane lately, wmux's own included: a daemon delivery is refused until then. */
+  quiet?: (sessionId: string) => boolean;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -84,6 +86,8 @@ const BOX_SETTLE_MS = 50;
 const BOX_READS = 8;
 /** Between the two reads that must both find the box empty: one taken while the agent redraws can miss its text. */
 const BOX_EMPTY_AGREE_MS = 200;
+/** The longest wait for the pane to read quiet again after a take-back's own keys (INPUT_ECHO_QUIET_MS and a margin). */
+const BOX_QUIET_WAIT_MS = 4_000;
 /** Erases per take-back at most. Claude Code's Ctrl+U deletes one visual row (#1699). */
 const BOX_MAX_ERASES = 48;
 
@@ -189,6 +193,16 @@ export class UnsentPasteHolds {
     if (!same() || !presence || presence.tier === 'none' || presence.pasteShown !== true) return false;
     if ((await this.erase(sessionId, record, locked)) !== 'gone') return false;
     this.drop(sessionId, `its text was taken back (left by ${record.writer})`);
+    return true;
+  }
+
+  /** `free` for a daemon writer, whose delivery wants a quiet pane: a take-back's own keys are waited out. */
+  async freeAndSettle(sessionId: string): Promise<boolean> {
+    if (!this.held(sessionId)) return true;
+    const keys = this.deps.keyRevision(sessionId);
+    if (!(await this.free(sessionId))) return false;
+    const until = this.now() + BOX_QUIET_WAIT_MS;
+    while (this.deps.keyRevision(sessionId) !== keys && this.deps.box?.quiet?.(sessionId) === false && this.now() < until) await this.pause(100);
     return true;
   }
 
@@ -355,7 +369,7 @@ export interface HeldDeliveryOptions<R extends string> {
  */
 export async function deliverUnderHold<R extends string>(opts: HeldDeliveryOptions<R>): Promise<R | 'busy'> {
   const { holds, sessionId, writer } = opts;
-  if (holds?.held(sessionId) && !(await holds.free(sessionId))) {
+  if (holds?.held(sessionId) && !(await holds.freeAndSettle(sessionId))) {
     holds.heldFor(sessionId, writer);
     return 'busy';
   }

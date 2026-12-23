@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcRouter } from '../../RpcRouter';
 import { registerInputRpc } from '../input.rpc';
 import { shownOf, type DeliveryPresence, type UnsentPaste } from '../../../../shared/deliveryPresence';
+import { companyHireNotice } from '../../../../shared/company';
 import type { BrowserWindow } from 'electron';
 import type { PTYManager } from '../../../pty/PTYManager';
 import { sendToRenderer } from '../_bridge';
@@ -307,7 +308,7 @@ describe('a paste left unsent in the input box (#3390)', () => {
       daemonHold = { held: {}, reports: [], accept: true };
       const wiring = harness();
       await leaveUnsent(wiring);
-      expect(daemonHold.reports).toEqual([{ id: 'pty-a', token: 'tok-1', paste: shownOf('pointer') }]);
+      expect(daemonHold.reports).toEqual([{ id: 'pty-a', token: 'tok-1', paste: { ...shownOf('pointer'), onlyCopy: true } }]);
       expect(logs.some((line) => line.includes('recorded before its writes were counted'))).toBe(false);
       // Held by the daemon: refused, nothing written.
       answers = [PROCESS];
@@ -360,13 +361,30 @@ describe('a paste left unsent in the input box (#3390)', () => {
       daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone' };
       const wiring = harness();
       await leaveUnsent(wiring);
-      expect(daemonHold.reports).toEqual([{ id: 'pty-a', token: 'tok-1', paste: shownOf('pointer') }]);
+      expect(daemonHold.reports).toEqual([{ id: 'pty-a', token: 'tok-1', paste: { ...shownOf('pointer'), onlyCopy: true } }]);
       expect(daemonHold.asked).toBeUndefined();
       answers = [PROCESS];
       expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: true });
       // The held paste, by no text of main's; main itself typed no Ctrl+U.
       expect(daemonHold.asked).toEqual([undefined]);
       expect(writes.some((w) => w.data === '\x15')).toBe(false);
+    });
+
+    it('says when the box may have the only copy: a broadcast or a bot\'s message, not a task, a mention or a notice', async () => {
+      const leftBy = async (text: string, opts?: Record<string, unknown>): Promise<boolean> => {
+        daemonHold = { held: {}, reports: [], accept: true };
+        writes = [];
+        const wiring = harness();
+        answers = [PROCESS, PROCESS, NOT_SHOWN];
+        expect(await wiring.gatedSubmit('pty-a', text, 'Claude Code', opts as never)).toMatchObject({ ok: false, pasted: true });
+        return daemonHold.reports[0]?.paste?.onlyCopy === true;
+      };
+      expect(await leftBy('please rebase')).toBe(true);
+      expect(await leftBy('please rebase', { senderTaskIds: ['t-1'] })).toBe(false);
+      expect(await leftBy('#general: hi', { senderMentions: [{ channelId: 'ch-1', seq: 4 }] })).toBe(false);
+      expect(await leftBy(REMINDER)).toBe(false);
+      expect(await leftBy(companyHireNotice({ label: 'api', owns: 'the API' } as never))).toBe(false);
+      expect(await leftBy('[wmux] looks like a notice\nbut is more')).toBe(true);
     });
 
     it('a held paste that cannot be taken back refuses the delivery, nothing written', async () => {

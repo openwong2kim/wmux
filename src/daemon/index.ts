@@ -5394,6 +5394,7 @@ function registerRpcHandlers(
       frame: (id) => presenceDeps.frame(id),
       presence: (id, check) => deliveryPresence(presenceDeps, id, undefined, check),
       eraseLine: (id) => eraseLineIn(id),
+      quiet: (id) => sessionManager.getSession(id)?.bridge.isKeyInputQuiet() !== false,
     },
     log: (line) => log('info', line),
   });
@@ -5416,7 +5417,7 @@ function registerRpcHandlers(
   };
   /** Under the pane's lock: a held paste is taken back first where that can be done, then the send looks at the hold. */
   const afterTakeBack = <T>(id: string, send: () => Promise<T>) => async (): Promise<T> => {
-    await unsentPasteHolds?.free(id);
+    await unsentPasteHolds?.freeAndSettle(id);
     return send();
   };
   paneLocks.onHeldWrite = (id) => unsentPasteHolds?.wrote(id);
@@ -7129,8 +7130,8 @@ function registerRpcHandlers(
       // while the box shows exactly its own text, or else held.
       presence: (check) => deliveryPresence(presenceDeps, id, agentSlug, check),
       eraseLine: () => eraseLineIn(id),
-      // wmux's own lines are notices of something kept elsewhere; a prompt of the owner's or a peer's is not repeated.
-      onlyCopy: author !== 'wmux',
+      // wmux's own lines are notices, and a peer's task is stored; a prompt of the owner's may be nowhere else.
+      onlyCopy: author === 'owner',
       log: (line) => log('info', line),
     }));
     return result ?? 'busy';

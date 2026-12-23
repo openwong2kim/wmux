@@ -213,6 +213,28 @@ describe('a delivery that meets the hold', () => {
     expect(holds.held('p')).toBe(true);
   });
 
+  it('a daemon delivery waits out the take-back\'s own keys, which would refuse it as a pane in use', async () => {
+    const box = new Box(60);
+    let lastKey = 0;
+    const holds = new UnsentPasteHolds({
+      keyRevision: () => box.keys, promptSubmittedAt: () => undefined, agentPid: () => 1, now: () => clock,
+      box: {
+        frame: async () => box.frame(), presence: (_id, check) => box.presence(check),
+        eraseLine: () => { lastKey = clock; return box.ctrlU(); }, quiet: () => clock - lastKey >= 3_000, sleep: async (ms) => { clock += ms; },
+      },
+    });
+    box.paste(NUDGE);
+    holds.wrote('p');
+    holds.record('p', 'main delivery', shownOf(NUDGE));
+    expect(await holds.freeAndSettle('p')).toBe(true);
+    expect(clock - lastKey).toBeGreaterThanOrEqual(3_000);
+    expect(clock - lastKey).toBeLessThan(4_000);
+    // Nothing held: no wait.
+    const from = clock;
+    expect(await holds.freeAndSettle('p')).toBe(true);
+    expect(clock).toBe(from);
+  });
+
   it('a paused pane gets no key, and the paste is taken back once it runs again', async () => {
     const { box, holds } = left(60);
     const erase = box.ctrlU.bind(box);
