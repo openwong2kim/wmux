@@ -1087,7 +1087,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   requests for that key, and one notice in the chat says the bot is to
   go on without it. A connection's key has no Enter key; one muted-sub line says to
   enter it in Settings › Bots › Connections, and the one button is Close
-  request, stored or not. The dialog says what the key is
+  request, stored or not. A key stored for other bots has no Enter key
+  either: one muted line says so, then **Allow this bot** (the primary)
+  and **Don't allow** (secondary); nothing is typed again. The dialog says what the key is
   and what it is for first, the environment variable's name after them. A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a

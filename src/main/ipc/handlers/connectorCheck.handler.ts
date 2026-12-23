@@ -4,6 +4,7 @@ import { CONNECTOR_CHECK_IPC, type ConnectorCheckResult } from '../../../shared/
 import { CONNECTOR_ID_RE } from '../../../shared/botConnector';
 import { getConnectorStore } from '../../factory/connectorStore';
 import { getSecretStore } from '../../factory/secretStore';
+import { connectorKeyRefusal, type SecretRefusalCode } from '../../factory/vaultAccess';
 import { isMainWindowSender } from '../mainWindowSender';
 import { wrapHandler } from '../wrapHandler';
 
@@ -17,12 +18,15 @@ export function registerConnectorCheckHandlers(getWindow: () => BrowserWindow | 
     if (!connector || !connector.enabled) return { status: 'unavailable' };
     if (connector.transport !== 'http') return { status: 'unsupported' };
     const secretNames = connector.secrets.map((s) => s.secret);
-    const values = secretNames.length ? getSecretStore()?.values(secretNames) : { ok: true as const, env: {} as Record<string, string> };
-    if (!values?.ok) return { status: 'missing-key' };
-    const headers = { ...connector.remote?.headers };
-    for (const key of connector.secrets) {
-      if (key.as === 'header') headers[key.header] = key.scheme === 'bearer' ? `Bearer ${values.env[key.secret]}` : values.env[key.secret];
+    const store = getSecretStore();
+    const ask = { names: [], connectionNames: secretNames };
+    const refused = (code: SecretRefusalCode): ConnectorCheckResult => ({ status: connectorKeyRefusal(code) });
+    if (secretNames.length) {
+      const refusal = store ? store.refusal(ask) : { code: 'not_running' as const };
+      if (refusal) return refused(refusal.code);
     }
+    const headers = { ...connector.remote?.headers };
+    const revision = store?.revision(secretNames);
     const fingerprint = JSON.stringify(connector);
     const controller = new AbortController();
     active.set(id, controller);
@@ -31,18 +35,29 @@ export function registerConnectorCheckHandlers(getWindow: () => BrowserWindow | 
       const { checkConnector } = await import('../../connectors/checkConnector');
       const authRevision = oauth?.revision(id);
       const authStatus = oauth?.status(id).status;
-      if (oauth && (authStatus === 'authorized' || authStatus === 'expired')) {
+      const signedIn = !!oauth && (authStatus === 'authorized' || authStatus === 'expired');
+      // One line for the check, on disk before a key or the sign-in is used.
+      if (secretNames.length || signedIn) {
+        const released = store?.release(ask, { actor: 'owner', purpose: 'connection_check', ...(signedIn ? { signIns: [connector.name] } : {}) });
+        if (!released) return { status: 'not-recorded' };
+        if (!released.ok) return refused(released.refusal.code);
+        for (const key of connector.secrets) {
+          if (key.as === 'header') headers[key.header] = key.scheme === 'bearer' ? `Bearer ${released.env[key.secret]}` : released.env[key.secret];
+        }
+      }
+      if (oauth && signedIn) {
         const token = await oauth.accessToken(id);
         if (token) headers.Authorization = `Bearer ${token}`;
       }
       if (controller.signal.aborted || authRevision !== oauth?.revision(id) || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint) return { status: 'changed' };
       const result = await checkConnector(connector, headers, controller.signal);
-      const latestValues = secretNames.length ? getSecretStore()?.values(secretNames) : values;
       // Never let a late check validate a removed/edited configuration or a
       // rotated key. This check has no persistent effects on the library.
       if (controller.signal.aborted || authRevision !== oauth?.revision(id) || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint
-        || !latestValues?.ok || JSON.stringify(latestValues.env) !== JSON.stringify(values.env)) return { status: 'changed' };
-      return result;
+        || getSecretStore()?.revision(secretNames) !== revision) return { status: 'changed' };
+      // A key may have ended, or lost its use here, while the check ran.
+      const late = secretNames.length ? getSecretStore()?.refusal(ask) : null;
+      return late ? refused(late.code) : result;
     } catch { return { status: 'failed' }; }
     finally { active.delete(id); }
   }));

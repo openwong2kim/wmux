@@ -25,14 +25,18 @@ import {
   mintSecretGrant,
   parseSecretNames,
   resolveSecretGrant,
+  revokeSecretGrant,
   secretEnvForCreate,
   secretNamesRefusal,
   setSecretGrantSource,
 } from '../secretGrants';
 import { isBotSecretName } from '../../../shared/botSecret';
+import { SecretStore as OldSecretStore } from './fixtures/secretStore.v4.20.0';
+import { SECRET_USES_LIMITS, SecretUseLog } from '../vaultLog';
 import { beginBotWorkerSpawn, botWorkerForCreate } from '../../agents/botWorkerMergeGuard';
 
 const VALUE = 'npm_AbCdEf0123456789xyz';
+const OWNER = { actor: 'owner', purpose: 'connection_check' } as const;
 
 /** A reversible stand-in for safeStorage: never the plaintext on disk. */
 function fakeCrypto(state: SecretCryptoState = 'ok'): SecretCrypto & { setState(s: SecretCryptoState): void } {
@@ -95,9 +99,14 @@ describe('SecretStore', () => {
     expect(text).not.toContain(VALUE);
     const parsed = JSON.parse(text);
     expect(parsed.version).toBe(1);
-    expect(parsed.secrets[0]).toMatchObject({ name: 'NPM_TOKEN', label: 'npm publish token', requestedBy: 'bot-0000abcd' });
-    expect(typeof parsed.secrets[0].cipher).toBe('string');
-    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    // Asked for by a bot: its record is with its rule, its ciphertext alone here.
+    const rules = fs.readFileSync(path.join(dir, 'factory', 'secret-rules.json'), 'utf8');
+    expect(rules).not.toContain(VALUE);
+    const [item] = JSON.parse(rules).items;
+    expect(parsed).toMatchObject({ secrets: [], retired: [{ name: 'NPM_TOKEN', cipher: item.cipher }] });
+    expect(item).toMatchObject({ name: 'NPM_TOKEN', label: 'npm publish token', requestedBy: 'bot-0000abcd' });
+    expect(typeof item.cipher).toBe('string');
+    if (process.platform !== 'win32') for (const f of [file, path.join(dir, 'factory', 'secret-rules.json')]) expect(fs.statSync(f).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(store.list())).not.toContain(VALUE);
   });
 
@@ -110,8 +119,8 @@ describe('SecretStore', () => {
     const b = new SecretStore({ file, crypto });
     b.load();
     expect(b.has('NPM_TOKEN')).toBe(true);
-    expect(b.values(['NPM_TOKEN'])).toEqual({ ok: true, env: { NPM_TOKEN: VALUE } });
-    expect(b.values(['NPM_TOKEN', 'GH_TOKEN'])).toEqual({ ok: false, missing: ['GH_TOKEN'] });
+    expect(b.release({ names: ['NPM_TOKEN'] }, OWNER)).toMatchObject({ ok: true, env: { NPM_TOKEN: VALUE } });
+    expect(b.release({ names: ['NPM_TOKEN', 'GH_TOKEN'] }, OWNER)).toEqual({ ok: false, refusal: { code: 'missing', names: ['GH_TOKEN'] } });
   });
 
   it('refuses to store when encryption is unavailable or the Linux backend is basic_text', () => {
@@ -270,7 +279,7 @@ describe('SecretStore', () => {
       store.load();
       expect(safeStorage.isEncryptionAvailable).toHaveBeenCalledTimes(1);
       expect(safeStorage.decryptString).toHaveBeenCalledTimes(2);
-      expect(store.values(['NPM_TOKEN', 'GH_TOKEN'])).toEqual({ ok: true, env: { NPM_TOKEN: VALUE, GH_TOKEN: `${VALUE}2` } });
+      expect(store.release({ names: ['NPM_TOKEN', 'GH_TOKEN'] }, OWNER)).toMatchObject({ ok: true, env: { NPM_TOKEN: VALUE, GH_TOKEN: `${VALUE}2` } });
     });
   });
 
@@ -346,6 +355,293 @@ describe('redaction', () => {
   });
 });
 
+describe('a key\'s rule', () => {
+  const A = 'bot-0000abcd';
+  const B = 'bot-0000ffff';
+  const rulesOf = () => JSON.parse(fs.readFileSync(path.join(dir, 'factory', 'secret-rules.json'), 'utf8'));
+  const usesText = () => { try { return fs.readFileSync(path.join(dir, 'factory', 'secret-uses', 'uses.jsonl'), 'utf8'); } catch { return ''; } };
+  const open = (now?: () => number, uses?: SecretUseLog) => {
+    const s = new SecretStore({ file, crypto: fakeCrypto(), log: () => undefined, ...(now ? { now } : {}), ...(uses ? { uses } : {}) });
+    s.load();
+    return s;
+  };
+  const code = (s: SecretStore, botId?: string) => s.refusal({ names: ['NPM_TOKEN'], ...(botId ? { botId } : {}) })?.code ?? null;
+
+  it('a new key is for the bot that asked; one no bot asked for, and one stored before the rules, are every bot\'s', () => {
+    const s = open();
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    s.set('GH_TOKEN', `${VALUE}2`);
+    expect([code(s, A), code(s, B), code(s)]).toEqual([null, 'not_yours', null]);
+    expect(s.refusal({ names: ['GH_TOKEN'], botId: B })).toBeNull();
+    // Replacing it on another bot's card lets that bot in, and keeps who asked first.
+    s.set('NPM_TOKEN', `${VALUE}3`, { requestedBy: B });
+    expect(s.list().find((e) => e.name === 'NPM_TOKEN')).toMatchObject({ requestedBy: A, bots: [A, B] });
+    s.setRule('NPM_TOKEN', { bots: [] });
+    expect([code(open(), A), code(open(), B)]).toEqual(['not_yours', 'not_yours']);
+    s.setRule('NPM_TOKEN', { bots: null });
+    expect(code(open(), B)).toBeNull();
+    expect(rulesOf().items).toEqual([]);
+
+    const old = new OldSecretStore({ file, crypto: fakeCrypto() });
+    old.load();
+    old.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const again = open();
+    expect(code(again, B)).toBeNull();
+    again.set('NPM_TOKEN', `${VALUE}4`, { requestedBy: A });
+    expect(code(again, B)).toBeNull();
+  });
+
+  it('ends at its end date, for the owner too; a value entered after it starts without one', () => {
+    let now = 1_000_000;
+    const s = open(() => now);
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    s.setRule('NPM_TOKEN', { endsAt: now + 10 });
+    expect(code(s, A)).toBeNull();
+    now += 10;
+    expect([code(s, A), code(s)]).toEqual(['ended', 'ended']);
+    expect(redactStoredSecrets(VALUE)).toBe('[secret:NPM_TOKEN]');
+    s.set('NPM_TOKEN', `${VALUE}2`, { requestedBy: A });
+    expect([code(s, A), code(s, B)]).toEqual([null, 'not_yours']);
+  });
+
+  it('wmux 4.20.0 on the same files masks a restricted key and never gives it out, and its rule is intact back here', () => {
+    const s = open();
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    s.set('GH_TOKEN', `${VALUE}-open`);
+    const old = new OldSecretStore({ file, crypto: fakeCrypto() });
+    old.load();
+    expect(old.values(['NPM_TOKEN'])).toEqual({ ok: false, missing: ['NPM_TOKEN'] });
+    expect(redactStoredSecrets(`x ${VALUE} y`)).toBe('x [secret:NPM_TOKEN] y');
+    old.markUsed(['GH_TOKEN'], B);
+    old.set('PYPI_TOKEN', 'pypi-0123456789');
+    const back = open();
+    expect([code(back, A), code(back, B)]).toEqual([null, 'not_yours']);
+    expect(back.release({ names: ['NPM_TOKEN'], botId: A }, { actor: 'bot', purpose: 'worker' })).toMatchObject({ ok: true, env: { NPM_TOKEN: VALUE } });
+    // The name stored again there: the newer value, still under the rule.
+    const later = new OldSecretStore({ file, crypto: fakeCrypto(), now: () => Date.now() + 1000 });
+    later.load();
+    later.set('NPM_TOKEN', `${VALUE}-new`);
+    const both = open();
+    expect(code(both, B)).toBe('not_yours');
+    expect(both.release({ names: ['NPM_TOKEN'], botId: A }, { actor: 'bot', purpose: 'worker' })).toMatchObject({ ok: true, env: { NPM_TOKEN: `${VALUE}-new` } });
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).secrets.map((e: { name: string }) => e.name)).not.toContain('NPM_TOKEN');
+    expect(redactStoredSecrets(VALUE)).toBe('[secret:NPM_TOKEN]');
+  });
+
+  it('is still there after 40 days in an older wmux, which drops the masking entry after 30', () => {
+    const day = 24 * 3600_000;
+    const start = Date.now();
+    open().set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const old = new OldSecretStore({ file, crypto: fakeCrypto(), now: () => start + 40 * day });
+    old.load();
+    old.set('GH_TOKEN', `${VALUE}-open`);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('NPM_TOKEN');
+    const back = open(() => start + 41 * day);
+    expect([code(back, A), code(back, B)]).toEqual([null, 'not_yours']);
+    // Opening it here wrote the masking entry again, dated now.
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).retired).toEqual([expect.objectContaining({ name: 'NPM_TOKEN', at: start + 41 * day })]);
+  });
+
+  it('a missing or broken rules file refuses the restricted keys, and a broken one is never written over', () => {
+    const s = open();
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    s.set('GH_TOKEN', `${VALUE}-open`);
+    const rules = path.join(dir, 'factory', 'secret-rules.json');
+    const good = fs.readFileSync(rules, 'utf8');
+    for (const bad of ['{', '{"version":2,"items":[]}', '{"version":1,"items":[{"name":"NPM_TOKEN"}]}']) {
+      fs.writeFileSync(rules, bad);
+      const b = open();
+      expect(code(b, A)).toBe('rules_unreadable');
+      expect(b.refusal({ names: ['GH_TOKEN'], botId: B })).toBeNull();
+      expect([b.rulesRefusal()?.code, b.ruleLost('NPM_TOKEN'), b.ruleLost('GH_TOKEN')]).toEqual(['store_unreadable', true, false]);
+      expect(b.set('NPM_TOKEN', VALUE)).toMatchObject({ ok: false, code: 'store_unreadable' });
+      expect(b.set('NEW_TOKEN', VALUE, { requestedBy: A })).toMatchObject({ ok: false, code: 'store_unreadable' });
+      b.markUsed(['GH_TOKEN'], A);
+      expect(fs.readFileSync(rules, 'utf8')).toBe(bad);
+      expect(redactStoredSecrets(VALUE)).toBe('[secret:NPM_TOKEN]');
+    }
+    fs.writeFileSync(rules, good);
+    expect(code(open(), A)).toBeNull();
+    fs.rmSync(rules);
+    expect(code(open(), A)).toBe('missing');
+  });
+
+  it('a rule from a newer wmux refuses the key, is kept as it is, and is not changed here', () => {
+    open().set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const rules = path.join(dir, 'factory', 'secret-rules.json');
+    const raw = rulesOf();
+    raw.items[0].rule.askFirst = true;
+    fs.writeFileSync(rules, JSON.stringify(raw));
+    const s = open();
+    expect(code(s, A)).toBe('unknown_rule');
+    expect(s.setRule('NPM_TOKEN', { bots: null }).ok).toBe(false);
+    s.set('GH_TOKEN', `${VALUE}-open`, { requestedBy: B });
+    expect(rulesOf().items.find((i: { name: string }) => i.name === 'NPM_TOKEN').rule).toEqual({ bots: [A], askFirst: true });
+  });
+
+  it('opening a key never puts more in the keys file than an older wmux reads, and none past that is dropped here', () => {
+    open().set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const old = new OldSecretStore({ file, crypto: fakeCrypto() });
+    old.load();
+    for (let i = 0; i < 64; i += 1) expect(old.set(`K${i}_TOKEN`, `${VALUE}-${i}`).ok).toBe(true);
+    const s = open();
+    expect(s.setRule('NPM_TOKEN', { bots: null })).toMatchObject({ ok: false, code: 'too_many' });
+    s.markUsed(['K0_TOKEN'], A);
+    expect(open().list()).toHaveLength(65);
+    s.delete('K1_TOKEN');
+    expect(s.setRule('NPM_TOKEN', { bots: null }).ok).toBe(true);
+    expect(code(open(), B)).toBeNull();
+  });
+
+  it('a change that did not reach the disk changes nothing, and a move cut short keeps the rule', () => {
+    const s = open();
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to).endsWith('secret-rules.json')) throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+      rename(from, to);
+    });
+    try {
+      expect(s.setRule('NPM_TOKEN', { bots: null }).ok).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    // Now in both files: the keys file already had it for every bot.
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).secrets).toHaveLength(1);
+    expect([code(s, B), code(open(), B)]).toEqual(['not_yours', 'not_yours']);
+  });
+
+  it('a use is on disk before the value: names, bot, task, purpose, never a value; the title masked', () => {
+    const s = open();
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const r = s.release({ names: ['NPM_TOKEN'], botId: A }, { actor: 'bot', purpose: 'worker', taskId: 'wtask-1', title: `use ${VALUE}\nnow` });
+    expect(r.ok).toBe(true);
+    const line = JSON.parse(usesText());
+    expect(line).toMatchObject({ v: 1, actor: 'bot', purpose: 'worker', botId: A, taskId: 'wtask-1', items: ['NPM_TOKEN'], title: 'use [secret:NPM_TOKEN] now' });
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(dir, 'factory', 'secret-uses', 'uses.jsonl')).mode & 0o777).toBe(0o600);
+    // A lease asks again with no new line, and is refused once the rule says so.
+    if (!r.ok) return;
+    expect(r.again()).toEqual({ NPM_TOKEN: VALUE });
+    s.setRule('NPM_TOKEN', { bots: [] });
+    expect(r.again()).toBeNull();
+    expect(usesText().trim().split('\n')).toHaveLength(1);
+  });
+
+  it('a stored value wrapped over two lines in the title, or with spaces of its own, does not reach the line', () => {
+    const s = open();
+    s.set('NPM_TOKEN', 'abcdefghijklmnop', { requestedBy: A });
+    s.set('PASS_TOKEN', 'one two three four', { requestedBy: A });
+    const titles = ['use abcdefgh\nijklmnop now', 'use one two\n three four now'].map((title) => {
+      s.release({ names: ['NPM_TOKEN'], botId: A }, { actor: 'bot', purpose: 'worker', taskId: 'wtask-1', title });
+      return JSON.parse(usesText().trim().split('\n').at(-1) as string).title;
+    });
+    expect(titles).toEqual(['use [secret:NPM_TOKEN] now', 'use [secret:PASS_TOKEN] now']);
+  });
+
+  it('no line, no value: a full disk, a line cut short or a failed sync refuses, leaves whole lines, and asks for no new key', () => {
+    const full = () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); };
+    let io: Partial<typeof fs> = {};
+    const uses = new SecretUseLog(path.join(dir, 'factory', 'secret-uses'), Date.now, new Proxy(fs, { get: (t, k) => (io as Record<string | symbol, unknown>)[k] ?? Reflect.get(t, k) }), () => undefined);
+    const s = open(undefined, uses);
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const ask = { names: ['NPM_TOKEN'], botId: A };
+    expect(s.release(ask, { actor: 'bot', purpose: 'worker' }).ok).toBe(true);
+    const before = usesText();
+    let writes = 0;
+    const partial = ((fd: number, b: Buffer, off: number, _len: number, at: number) => (writes++ === 0 ? fs.writeSync(fd, b, off, 5, at) : full())) as unknown as typeof fs.writeSync;
+    setSecretGrantSource(() => s);
+    for (const broken of [{ writeSync: full as never }, { writeSync: partial }, { fsyncSync: full }, { openSync: full as never }]) {
+      io = broken;
+      writes = 0;
+      expect(s.release(ask, { actor: 'bot', purpose: 'worker' })).toEqual({ ok: false, refusal: { code: 'log_unwritable', names: ['NPM_TOKEN'] } });
+      expect(usesText()).toBe(before);
+      writes = 0;
+      const why = mintSecretGrant({ botId: A, taskId: 't', ownerWorkspaceId: 'w', cwd: dir, names: ['NPM_TOKEN'] });
+      expect(why).toMatchObject({ ok: false, reason: expect.stringMatching(/record of their use.*do not ask for it with secret_request/) });
+      expect(usesText()).toBe(before);
+    }
+    io = {};
+    expect(s.readyRefusal(ask)).toBeNull();
+    expect(usesText()).toBe(before);
+  });
+
+  it('keeps a bounded number of files, and a move that fails does not stop the line', () => {
+    const d = path.join(dir, 'uses');
+    fs.mkdirSync(d);
+    const newest = path.join(d, 'uses.jsonl');
+    const fill = () => fs.writeFileSync(newest, `${'x'.repeat(SECRET_USES_LIMITS.FILE_MAX_BYTES - 1)}\n`);
+    const uses = new SecretUseLog(d);
+    for (let i = 0; i < 7; i += 1) {
+      fill();
+      expect(uses.record({ actor: 'owner', purpose: 'terminal' })).toBeTruthy();
+    }
+    expect(fs.readdirSync(d)).toHaveLength(SECRET_USES_LIMITS.FILES);
+    fill();
+    const stuck = new SecretUseLog(d, Date.now, { ...fs, renameSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } }, () => undefined);
+    expect(stuck.record({ actor: 'owner', purpose: 'terminal' })).toBeTruthy();
+    expect(fs.statSync(newest).size).toBeGreaterThan(SECRET_USES_LIMITS.FILE_MAX_BYTES);
+  });
+
+  it('a move cut short leaves a gap the next one fills, and no older file is lost to it', () => {
+    const d = path.join(dir, 'uses');
+    fs.mkdirSync(d);
+    const at = (n: number) => path.join(d, n === 0 ? 'uses.jsonl' : `uses.${n}.jsonl`);
+    for (let n = 0; n < SECRET_USES_LIMITS.FILES; n += 1) fs.writeFileSync(at(n), n === 0 ? `${'x'.repeat(SECRET_USES_LIMITS.FILE_MAX_BYTES - 1)}\n` : `file ${n}\n`);
+    let busy = true;
+    const uses = new SecretUseLog(d, Date.now, { ...fs, renameSync: (from: fs.PathLike, to: fs.PathLike) => {
+      if (busy && from === at(0)) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      fs.renameSync(from, to);
+    } }, () => undefined);
+    const record = () => expect(uses.record({ actor: 'owner', purpose: 'terminal' })).toBeTruthy();
+    for (let i = 0; i < 4; i += 1) record();
+    // Only the oldest went, once.
+    expect([2, 3, 4].map((n) => fs.readFileSync(at(n), 'utf8'))).toEqual(['file 1\n', 'file 2\n', 'file 3\n']);
+    busy = false;
+    record();
+    expect(fs.statSync(at(1)).size).toBeGreaterThan(SECRET_USES_LIMITS.FILE_MAX_BYTES);
+    expect([2, 3, 4].map((n) => fs.readFileSync(at(n), 'utf8'))).toEqual(['file 1\n', 'file 2\n', 'file 3\n']);
+  });
+
+  it('both files are synced before they take their names', () => {
+    const s = open();
+    const order: string[] = [];
+    const [sync, rename] = [fs.fsyncSync, fs.renameSync];
+    const spies = [
+      vi.spyOn(fs, 'fsyncSync').mockImplementation((fd) => { order.push(`sync ${fs.fstatSync(fd).size > 0}`); sync(fd); }),
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { order.push(path.basename(String(to))); rename(from, to); }),
+    ];
+    try {
+      s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(order).toEqual(['sync true', 'secret-rules.json', 'sync true', path.basename(file)]);
+  });
+
+  it('while the rules cannot be read, a connection\'s key replaced lately still works', () => {
+    const s = open();
+    s.set('API_KEY', `${VALUE}-one`, { connectorId: 'con-0000000a' });
+    s.set('API_KEY', `${VALUE}-two`, { connectorId: 'con-0000000a' });
+    fs.writeFileSync(path.join(dir, 'factory', 'secret-rules.json'), '{');
+    expect(open().refusal({ names: [], connectionNames: ['API_KEY'] })).toBeNull();
+  });
+
+  it('only the store reads a stored value: no other file calls for one', () => {
+    const root = path.join(process.cwd(), 'src');
+    const hits: string[] = [];
+    const walk = (at: string): void => {
+      for (const e of fs.readdirSync(at, { withFileTypes: true })) {
+        const p = path.join(at, e.name);
+        if (e.isDirectory()) { if (e.name !== '__tests__') walk(p); }
+        else if (/\.tsx?$/.test(e.name) && /getSecretStore\(\)\??\.values\(|new SecretStore\(/.test(fs.readFileSync(p, 'utf8'))) hits.push(path.relative(root, p).split(path.sep).join('/'));
+      }
+    };
+    walk(root);
+    // The one place that makes it; `values` itself is private (TypeScript).
+    expect(hits).toEqual(['main/pipe/handlers/botSecret.rpc.ts']);
+  });
+});
+
 describe('secret grants', () => {
   const worktree = path.join(os.tmpdir(), 'wtask-x');
   let store: SecretStore;
@@ -357,7 +653,11 @@ describe('secret grants', () => {
   });
 
   const me = { botId: 'bot-0000abcd', taskId: 'wtask-t-10000000' };
-  const mint = () => mintSecretGrant({ ...me, ownerWorkspaceId: 'ws-1', cwd: worktree, names: ['NPM_TOKEN'] });
+  const mint = () => {
+    const r = mintSecretGrant({ ...me, ownerWorkspaceId: 'ws-1', cwd: worktree, names: ['NPM_TOKEN'], title: 'Publish it' });
+    if (!r.ok) throw new Error(r.reason);
+    return r.id;
+  };
   const spawn = { strictBotWorker: true, fanoutTaskOf: 'ws-1', cwd: worktree, spawns: [me] };
 
   it('resolves once, for the bot worker launch it was minted for, and records the use', () => {
@@ -366,6 +666,21 @@ describe('secret grants', () => {
     expect(resolveSecretGrant(id, spawn)).toEqual({ ok: true, env: { NPM_TOKEN: VALUE }, botId: 'bot-0000abcd', names: ['NPM_TOKEN'] });
     expect(resolveSecretGrant(id, spawn)).toMatchObject({ ok: false });
     expect(store.list()[0].lastUsed?.botId).toBe('bot-0000abcd');
+  });
+
+  it('a rule changed after the mint refuses the launch, and a launch that failed is noted beside its use', () => {
+    const lines = () => fs.readFileSync(path.join(dir, 'factory', 'secret-uses', 'uses.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const late = mint();
+    store.setRule('NPM_TOKEN', { bots: ['bot-0000ffff'] });
+    expect(resolveSecretGrant(late, spawn)).toMatchObject({ ok: false, reason: expect.stringMatching(/not for you to use yet: NPM_TOKEN.*lets the owner allow you/) });
+    expect(secretNamesRefusal({ botId: me.botId, names: ['NPM_TOKEN'] })?.message).not.toMatch(/not stored/);
+    store.setRule('NPM_TOKEN', { bots: null });
+    const id = mint();
+    expect(resolveSecretGrant(id, spawn).ok).toBe(true);
+    revokeSecretGrant(id, true);
+    const [used, failed] = lines();
+    expect(used).toMatchObject({ purpose: 'worker', title: 'Publish it', taskId: me.taskId });
+    expect(failed).toMatchObject({ id: used.id, outcome: 'launch_failed' });
   });
 
   it('refuses another workspace, folder, bot or task, a non-bot create, and is consumed by the failed look', () => {
@@ -395,12 +710,12 @@ describe('secret grants', () => {
   });
 
   it('is not minted for a name that is not stored, and a fan-out naming one is refused', () => {
-    expect(mintSecretGrant({ ...me, ownerWorkspaceId: 'ws-1', cwd: worktree, names: ['GH_TOKEN'] })).toBeNull();
-    expect(mintSecretGrant({ ...me, taskId: '', ownerWorkspaceId: 'ws-1', cwd: worktree, names: ['NPM_TOKEN'] })).toBeNull();
-    expect(secretNamesRefusal(['GH_TOKEN'])).toMatch(/not stored: GH_TOKEN/);
-    expect(secretNamesRefusal(['NPM_TOKEN'])).toBeNull();
+    expect(mintSecretGrant({ ...me, ownerWorkspaceId: 'ws-1', cwd: worktree, names: ['GH_TOKEN'] })).toMatchObject({ ok: false, reason: expect.stringMatching(/not stored: GH_TOKEN/) });
+    expect(mintSecretGrant({ ...me, taskId: '', ownerWorkspaceId: 'ws-1', cwd: worktree, names: ['NPM_TOKEN'] })).toMatchObject({ ok: false });
+    expect(secretNamesRefusal({ botId: me.botId, names: ['GH_TOKEN'] })?.message).toMatch(/not stored: GH_TOKEN/);
+    expect(secretNamesRefusal({ botId: me.botId, names: ['NPM_TOKEN'] })).toBeNull();
     setSecretGrantSource(null);
-    expect(secretNamesRefusal(['NPM_TOKEN'])).toMatch(/not running/);
+    expect(secretNamesRefusal({ botId: me.botId, names: ['NPM_TOKEN'] })?.message).toMatch(/not running/);
   });
 
   it('the in-flight spawn mark carries main\'s bot and task for the fan-out launch only, until released', () => {

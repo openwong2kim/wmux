@@ -6,7 +6,9 @@
 // (electronAPI.factory.secrets.set) and the field is cleared at once; main
 // answers with the name only. While no such key is stored, I don't have this
 // key closes the request instead and tells the bot to go on without it. A
-// connection's key is entered in its connection, so its card says where. An
+// connection's key is entered in its connection, so its card says where. A
+// key stored for other bots takes Allow this bot or Don't allow; nothing is
+// typed. An
 // open `login_request` card takes Log in:
 // GitHub runs the GitHub CLI sign-in (a device code), Claude asks for a
 // terminal sign-in and checks it, a website opens its login page in a
@@ -59,17 +61,21 @@ function Detail({ label, children, mono }: { label: string; children: string; mo
   );
 }
 
-/** Whether the key a card asks for is stored (null until main answers) and
- *  whether it belongs to a connection; read again on every bot event. */
-function useAskedKey(card: RoomCard, port: BotSecretPort): { stored: boolean | null; connection: boolean } {
+interface AskedKey { stored: boolean | null; connection: boolean; notAllowed: boolean }
+
+/** Whether the key a card asks for is stored (null until main answers),
+ *  belongs to a connection, or is stored for other bots only; read again on
+ *  every bot event. */
+function useAskedKey(card: RoomCard, port: BotSecretPort): AskedKey {
+  const botId = card.actor.kind === 'bot' ? card.actor.botId : undefined;
   const name = card.kind === 'secret_request' && card.state === 'open' ? card.refs?.secretName : undefined;
-  const [key, setKey] = useState<{ stored: boolean | null; connection: boolean }>({ stored: null, connection: false });
+  const [key, setKey] = useState<AskedKey>({ stored: null, connection: false, notAllowed: false });
   useEffect(() => {
     if (!name || !port.available) return undefined;
     let live = true;
     const read = () => {
-      port.state(name).then((r) => {
-        if (live && r.ok) setKey({ stored: r.stored, connection: r.connection });
+      port.state(name, botId).then((r) => {
+        if (live && r.ok) setKey({ stored: r.stored, connection: r.connection, notAllowed: r.notAllowed === true });
       }, () => undefined);
     };
     read();
@@ -78,7 +84,7 @@ function useAskedKey(card: RoomCard, port: BotSecretPort): { stored: boolean | n
       live = false;
       off();
     };
-  }, [name, port]);
+  }, [name, botId, port]);
   return key;
 }
 
@@ -311,6 +317,7 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [halfAllowed, setHalfAllowed] = useState(false);
   const port = getBotSecretPort();
   const key = useAskedKey(card, port);
   if (!isOwnerRequestCard(card)) return null;
@@ -323,23 +330,39 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
       return err instanceof Error ? err.message : String(err);
     }
   };
-  const declineOnCard = async () => {
+  const allow = async (): Promise<string | null> => {
+    try {
+      const r = await port.allow({ workspaceId: card.workspaceId, cardId: card.id });
+      // Allowed, but the card is still open: Allow stays, to close it.
+      setHalfAllowed(!r.ok && r.code === 'not_saved');
+      return r.ok ? null : r.message;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+  const answerOnCard = async (answer: () => Promise<string | null>) => {
     setBusy(true);
-    setError(await decline());
+    setError(await answer());
     setBusy(false);
   };
-  const canDecline = secret && (key.connection || key.stored === false);
+  const share = secret && !key.connection && (key.notAllowed || halfAllowed);
+  const canDecline = secret && (key.connection || key.notAllowed || key.stored === false);
   return (
     <div data-card-answers={card.kind} className="mt-1.5 flex flex-wrap items-center gap-1.5">
       {secret && key.connection
         ? <p data-testid="secret-request-connection" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.connectionKey')}</p>
-        : (
+        : share ? (
+          <>
+            {key.notAllowed && <p data-testid="secret-request-not-allowed" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.notAllowed')}</p>}
+            <Button size="sm" variant="primary" disabled={busy} data-testid="secret-request-allow" onClick={() => void answerOnCard(allow)}>{t('botSecret.allow')}</Button>
+          </>
+        ) : (
           <Button size="sm" variant="primary" disabled={busy} data-testid={secret ? 'secret-request-enter' : 'login-request-open-dialog'} onClick={() => setOpen(true)}>
             {secret ? t('botSecret.enter') : t('botSecret.login')}
           </Button>
         )}
       {canDecline && (
-        <Button size="sm" variant="secondary" disabled={busy} data-testid="secret-request-decline" onClick={() => void declineOnCard()}>{t(key.connection ? 'botSecret.closeRequest' : 'botSecret.decline')}</Button>
+        <Button size="sm" variant="secondary" disabled={busy} data-testid="secret-request-decline" onClick={() => void answerOnCard(decline)}>{t(key.connection ? 'botSecret.closeRequest' : share ? 'botSecret.dontAllow' : 'botSecret.decline')}</Button>
       )}
       {error && <p role="alert" className="m-0 w-full text-[12px] text-[var(--accent-red)]">{error}</p>}
       {open && (secret
