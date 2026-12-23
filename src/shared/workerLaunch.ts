@@ -224,6 +224,8 @@ export const FANOUT_WORKER_ALLOWED_TOOLS: readonly string[] = [
   'mcp__wmux__a2a_whoami',
 ];
 
+const BROWSER_TOOLS_RULE = 'mcp__wmux__browser_*';
+
 /**
  * The wmux tools a worker may not call at all, in any permission mode: fan
  * out again, type into or open panes, message other agents, drive a browser.
@@ -237,8 +239,18 @@ export const FANOUT_WORKER_DISALLOWED_TOOLS: readonly string[] = [
   'mcp__wmux__a2a_task_send',
   'mcp__wmux__surface_new',
   'mcp__wmux__pane_split',
-  'mcp__wmux__browser_*',
+  BROWSER_TOOLS_RULE,
 ];
+
+/**
+ * A browser task's worker line: the one rule that keeps the browser from every
+ * other worker taken out of its deny list. What it may call is its gate's to
+ * say (main/agents/workerToolGate.ts). Any other line is returned as it is.
+ */
+export function withBrowserTools(line: string): string {
+  return line.replace(/(--disallowedTools ")([^"]*)(")/, (_all, head: string, list: string, tail: string) =>
+    `${head}${list.split(',').filter((rule) => rule !== BROWSER_TOOLS_RULE).join(',')}${tail}`);
+}
 
 /**
  * A rule every worker line wmux writes denies, with or without the parent

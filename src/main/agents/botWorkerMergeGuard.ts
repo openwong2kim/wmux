@@ -54,8 +54,8 @@ import {
 } from '../../shared/botWorkerMcp';
 import type { Connector } from '../../shared/botConnector';
 import { tokenize, type PermissionMode } from '../../shared/agentResume';
-import { splitModelEnvMarker } from '../../shared/workerLaunch';
-import { WORKER_GATE_TIMEOUT_S, workerToolGateCommand, workerToolGateScript } from './workerToolGate';
+import { splitModelEnvMarker, withBrowserTools } from '../../shared/workerLaunch';
+import { WORKER_GATE_TIMEOUT_S, browserWorkerGateScript, workerToolGateCommand, workerToolGateScript } from './workerToolGate';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getConnectorStore } from '../factory/connectorStore';
 import { launchesCodex, namesCodex } from '../../shared/codexWorkerGuard';
@@ -66,7 +66,7 @@ import { bridgeHookGroups, findBridgeSourceFrom } from '../../cli/commands/setup
 import { attachWorkerFence, lastWorkerFenceSupport, pruneWorkerTempDirs, writeContentFile, type WorkerFenceAttach, type WorkerFenceAttachInput, type WorkerFenceStrength, type WorkerFenceSupport } from './botWorkerFence';
 import { isWorkerFenceOff } from './workerFencePolicy';
 import { paneFenceNamedPaths } from './paneFenceSessions';
-import { mergeWorkerFenceSettings, workerFenceLaunch } from './workerFence';
+import { mergeWorkerFenceSettings, workerFenceHookCommand, workerFenceLaunch } from './workerFence';
 
 // The pure parts live in shared/ (the daemon guards a phone's launches too).
 export {
@@ -162,6 +162,9 @@ export interface BotSpawnIdentity {
   /** Which of them go through main's gateway (signed-in connections, decided
    *  when the fan-out was accepted; main/connectors/workerGateway.ts). */
   gatewayConnectors?: string[];
+  /** A browser task (shared/botBrowser.ts): its worker launches with the
+   *  browser tools, their gate, and no shell. */
+  browser?: true;
 }
 const inflightSpawnIdentities = new Map<string, BotSpawnIdentity[]>();
 const spawnKey = (ownerWorkspaceId: string, cwd: string): string => `${ownerWorkspaceId}\u0000${path.resolve(cwd)}`;
@@ -177,6 +180,7 @@ export function beginBotWorkerSpawn(ownerWorkspaceId: string, cwd: string, ident
       taskId: identity.taskId,
       ...(identity.connectors && identity.connectors.length > 0 ? { connectors: identity.connectors } : {}),
       ...(identity.gatewayConnectors && identity.gatewayConnectors.length > 0 ? { gatewayConnectors: [...identity.gatewayConnectors] } : {}),
+      ...(identity.browser ? { browser: true as const } : {}),
     }
     : null;
   if (mark) inflightSpawnIdentities.set(key, [...(inflightSpawnIdentities.get(key) ?? []), mark]);
@@ -347,6 +351,13 @@ export function withBotWorkerMergeGuard<T extends { initialCommand?: string; exe
   } else if (!options.initialCommand || !namesClaude(options.initialCommand)) {
     return options;
   }
+  // A browser task's launch: every in-flight spawn of this folder is one.
+  const browser = worker.strict && !!worker.spawns?.some((s) => s.browser);
+  if (browser) {
+    if (worker.spawns?.some((s) => !s.browser)) throw guardError('PTY_CREATE', 'two task spawns in one folder disagree on the browser');
+    if (launch.wsl) throw guardError('PTY_CREATE', 'a browser task does not run in a WSL shell');
+    if (connectors.length > 0 || launch.gateway) throw guardError('PTY_CREATE', 'a browser task carries no connections');
+  }
   if (launch.wsl && connectors.length > 0) throw guardError('PTY_CREATE', 'a task with connections does not run in a WSL shell');
   const cwd = typeof options.cwd === 'string' && options.cwd ? path.resolve(options.cwd) : '';
   if (!launch.wsl && !cwd) throw guardError('PTY_CREATE', 'no folder to check the worker\'s settings in');
@@ -365,14 +376,14 @@ export function withBotWorkerMergeGuard<T extends { initialCommand?: string; exe
     throw guardError('PTY_CREATE', 'a gateway was opened for a task without signed-in connections');
   }
   // A worker with a signed-in connection gets the narrow wmux surface.
-  const level = launch.gateway ? 'core' : workerWmuxLevel(launch.level, (deps.registeredLevel ?? defaultRegisteredLevel)());
+  const level = launch.gateway ? 'core' : browser ? 'full' : workerWmuxLevel(launch.level, (deps.registeredLevel ?? defaultRegisteredLevel)());
   // The fence's owner workspace: the one main's in-flight spawn record
   // matched, else the task ledger's.
   const facts = taskFactsOf(worker.workspaceId, deps);
   const fence: FencePlan = { ownerWorkspaceId: worker.ownerWorkspaceId ?? facts?.ownerWorkspaceId ?? null, facts };
   const plan: LaunchPlan = launch.wsl
     ? { kind: 'legacy', level, fence }
-    : { kind: 'strict', connectors, level, cwd, fence, ...(launch.gateway ? { gateway: launch.gateway } : {}) };
+    : { kind: 'strict', connectors, level, cwd, fence, ...(launch.gateway ? { gateway: launch.gateway } : {}), ...(browser ? { browser } : {}) };
   // A worker with a signed-in connection runs the claude its sandbox support
   // was checked on, by its absolute path.
   const line = launch.gateway ? pinClaudeLauncher(options.initialCommand, launch.gateway.claudeExe) : options.initialCommand;
@@ -474,7 +485,7 @@ function guardError(where: string, why: string): Error {
  *  checked first. */
 type LaunchPlan =
   | { kind: 'legacy'; level: WorkerWmuxLevel; fence: FencePlan }
-  | { kind: 'strict'; connectors: readonly Connector[]; level: WorkerWmuxLevel; cwd: string; fence: FencePlan; folders?: readonly string[]; strayKeys?: readonly string[]; gateway?: WorkerGatewayLaunch };
+  | { kind: 'strict'; connectors: readonly Connector[]; level: WorkerWmuxLevel; cwd: string; fence: FencePlan; folders?: readonly string[]; strayKeys?: readonly string[]; gateway?: WorkerGatewayLaunch; browser?: true };
 
 /** What decides a launch's worker fence (botWorkerFence.ts): the bot's
  *  workspace (its off switch) and what the session's first launch ran in. */
@@ -615,16 +626,16 @@ function guardLaunchLine(where: string, line: string, deps: BotWorkerGuardDeps, 
   if (fenced && !ownBridge) throw new Error(`${where}: worker fence: wmux's hook bridge was not found, so a fenced worker could not report`);
   let files: BotWorkerLaunchFiles;
   try {
-    files = writeWorkerLaunchFiles(dir, entry, plan.level, plan.connectors, plan.strayKeys, ownBridge, plan.gateway, fence.kind === 'fence' ? fence : undefined);
+    files = writeWorkerLaunchFiles(dir, entry, plan.level, plan.connectors, plan.strayKeys, ownBridge, plan.gateway, fence.kind === 'fence' ? fence : undefined, plan.browser ? plan.cwd : undefined);
   } catch (err) {
     if ((err as Error).message.startsWith('worker fence:')) throw new Error(`${where}: ${(err as Error).message}`);
     throw guardError(where, `the worker's MCP and rules files could not be written: ${String(err)}`);
   }
   checkFencedLine(where, line, files.settingsFile, fence);
   // The full fence runs exactly the claude its self-test ran.
-  let launchLine = line;
+  let launchLine = plan.browser ? withBrowserTools(line) : line;
   if (fence.kind === 'fence' && fence.launcher) {
-    const pinned = pinClaudeLauncher(line, fence.launcher);
+    const pinned = pinClaudeLauncher(launchLine, fence.launcher);
     if (pinned === null) throw new Error(`${where}: worker fence: the launch line cannot run the claude the fence was checked on`);
     launchLine = pinned;
   }
@@ -636,10 +647,10 @@ function guardLaunchLine(where: string, line: string, deps: BotWorkerGuardDeps, 
 /** A worker launch's two files under `<dir>/factory/` (0600, folders 0700),
  *  named by their content, and each stdio connection's run folder with its
  *  empty npm user config. They hold names and paths only. */
-export function writeWorkerLaunchFiles(dir: string, entry: string, level: WorkerWmuxLevel, connectors: readonly Connector[], strayKeys: readonly string[] = [], ownBridge: string | null = null, gateway?: WorkerGatewayLaunch, fence?: Extract<WorkerFenceAttach, { kind: 'fence' }>): BotWorkerLaunchFiles {
+export function writeWorkerLaunchFiles(dir: string, entry: string, level: WorkerWmuxLevel, connectors: readonly Connector[], strayKeys: readonly string[] = [], ownBridge: string | null = null, gateway?: WorkerGatewayLaunch, fence?: Extract<WorkerFenceAttach, { kind: 'fence' }>, browserCwd?: string): BotWorkerLaunchFiles {
   const factory = path.join(dir, 'factory');
   const { runDir, npmrc } = prepareConnectorRunDirs(dir, connectors);
-  const mcp = `${JSON.stringify(buildWorkerMcpConfig({ entry, level, connectors, runDir, npmrc, strayKeys, ...(gateway ? { gateway: gateway.routes } : {}) }), null, 2)}\n`;
+  const mcp = `${JSON.stringify(buildWorkerMcpConfig({ entry, level, connectors, runDir, npmrc, strayKeys, ...(gateway ? { gateway: gateway.routes } : {}), ...(browserCwd ? { browser: true as const } : {}) }), null, 2)}\n`;
   // The gateway bearers are in the pane's env too: recorded with the keys, so
   // a later launch keeps them out of every stdio server.
   const bearers = Object.values(gateway?.routes ?? {}).map((r) => r.envName);
@@ -653,7 +664,17 @@ export function writeWorkerLaunchFiles(dir: string, entry: string, level: Worker
     if (!gateCommand) throw new Error('the tool gate\'s runtime or path cannot be quoted');
     gatewaySettings = { names: Object.keys(gateway.routes), sandbox: gateway.sandbox, gateCommand, gateTimeout: WORKER_GATE_TIMEOUT_S };
   }
-  let doc = buildWorkerSettings(connectors, ownBridge ? bridgeHookGroups(ownBridge) : undefined, gatewaySettings);
+  // A browser task's worker: every tool call through its own gate.
+  let browserGate: { gateCommand: string; gateTimeout: number } | undefined;
+  if (browserCwd) {
+    const gate = writeContentFile(path.join(factory, 'worker-hooks'), browserWorkerGateScript(), '.cjs');
+    const gateCommand = process.platform === 'win32'
+      ? workerFenceHookCommand(process.execPath, gate, [browserCwd])
+      : workerToolGateCommand(process.execPath, gate);
+    if (!gateCommand) throw new Error('the browser tool gate\'s runtime or path cannot be quoted');
+    browserGate = { gateCommand, gateTimeout: WORKER_GATE_TIMEOUT_S };
+  }
+  let doc = buildWorkerSettings(connectors, ownBridge ? bridgeHookGroups(ownBridge) : undefined, gatewaySettings, browserGate);
   // The fence first (its hook leads), with the worker's rules and hooks.
   if (fence) {
     const merged = mergeWorkerFenceSettings(fence.settings, [doc]);
@@ -667,6 +688,7 @@ export function writeWorkerLaunchFiles(dir: string, entry: string, level: Worker
     mcpConfigFile: writeContentFile(path.join(factory, 'worker-mcp'), mcp),
     level,
     ...(connectionKeys.length > 0 ? { connectionKeys } : {}),
+    ...(browserCwd ? { browser: true as const } : {}),
     // Its hooks are in its own file: the user's (which name the shared
     // bridge) are not loaded. A worker with a signed-in connection loads no
     // settings but that file: none from its folder either. A fenced worker
@@ -934,6 +956,8 @@ function recordedPlan(where: string, sessionId: string, deps: BotWorkerGuardDeps
     ...(deps.folders ? { folders: deps.folders } : {}),
     // The first launch's keys are still in the pane's environment.
     ...(rec.launch?.connectionKeys ? { strayKeys: rec.launch.connectionKeys } : {}),
+    // A browser task's worker stays one, whatever the line says.
+    ...(rec.launch?.browser ? { browser: true as const } : {}),
   };
 }
 

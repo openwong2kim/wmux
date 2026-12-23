@@ -8,6 +8,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  beginBotWorkerSpawn,
+  botWorkerForCreate,
+  botWorkerLaunchTask,
   guardRefireLine,
   guardSessionLaunch,
   guardedLaunchOf,
@@ -20,6 +23,7 @@ import {
   withBotWorkerMergeGuard,
   type BotWorkerGuardDeps,
 } from '../botWorkerMergeGuard';
+import { guardBotWorkerLaunch } from '../../../daemon/chat/botWorkerLaunchGuard';
 import {
   __resetWorkerFenceSupportForTesting,
   WORKER_FENCE_SELF_TEST_RETRY_MS,
@@ -288,6 +292,73 @@ describe.skipIf(isWin)('a resume and a re-fire keep the fence', () => {
       expect(hooksOf(s).PreToolUse[0].hooks[0].command).toContain(`"${files.fence!.tempDir}"`);
       expect(line.startsWith(`${EXE} `)).toBe(true);
     }
+  });
+
+  it('a browser task\'s worker gets the browser tools behind their gate and no shell, and a resume keeps them; any other worker gets none', () => {
+    const line = `claude --dangerously-skip-permissions --allowedTools "mcp__wmux__ledger_update" --disallowedTools "mcp__wmux__terminal_send,mcp__wmux__browser_*"`;
+    const launch = (browser: boolean) => {
+      const release = beginBotWorkerSpawn('ws-bot', wt, { botId: 'bot-0000beef', taskId: 'wtask-abc-12345678', ...(browser ? { browser: true as const } : {}) });
+      try {
+        const options = { workspaceId: 'ws-new', cwd: wt, fanoutTaskOf: 'ws-bot', initialCommand: line };
+        const worker = botWorkerForCreate(options, deps());
+        const staged = withBotWorkerMergeGuard(options, worker, deps());
+        noteBotWorkerSession(browser ? 'pty-b' : 'pty-n', 'ws-new', dir, { ...guardedLaunchOf(staged), ...botWorkerLaunchTask(worker) });
+        return staged!.initialCommand!;
+      } finally {
+        release();
+      }
+    };
+    const mcpOf = (l: string) => (JSON.parse(fs.readFileSync(/--mcp-config="([^"]+)"/.exec(l)![1], 'utf8')) as { mcpServers: { wmux: { env?: unknown; args: string[] } } }).mcpServers.wmux;
+    const gateOf = (l: string) => (hooksOf(settingsOf(l)).PreToolUse ?? []).flatMap((g) => g.hooks.map((h) => h.command)).filter((c) => {
+      const script = /'([^']+worker-hooks[^']+)'/.exec(c)?.[1];
+      return !!script && fs.readFileSync(script, 'utf8').includes('browser worker');
+    });
+    const denied = (l: string) => (settingsOf(l).permissions as { deny: string[] }).deny;
+
+    const first = launch(true);
+    reloadBotWorkerSessionsForTests();
+    const resumed = guardSessionLaunch('pty-b', `${line} --resume 11111111-2222-3333-4444-555555555555`, deps());
+    for (const l of [first, resumed]) {
+      expect(l).not.toContain('browser_*');
+      expect(l).toContain('mcp__wmux__terminal_send');
+      expect(mcpOf(l)).toMatchObject({ env: { WMUX_BROWSER_WORKER: '1' }, args: ['/opt/wmux/mcp/index.js'] });
+      expect(gateOf(l)).toHaveLength(1);
+      expect(denied(l)).toEqual(expect.arrayContaining(['Bash', 'Read', 'Write', 'WebFetch']));
+    }
+    const other = launch(false);
+    expect(other).toContain('mcp__wmux__browser_*');
+    expect(mcpOf(other).env).toBeUndefined();
+    expect(gateOf(other)).toEqual([]);
+    expect(denied(other)).not.toContain('Bash');
+  });
+
+  it('a worker runs again only in a pane whose record names its task: resumed in a new pane it does, and in one that replaced its dead pane nothing is typed', async () => {
+    const TASK = 'wtask-abc-12345678';
+    const taskOf = (id: string) => { reloadBotWorkerSessionsForTests(); return botWorkerSessionRecord(id, dir)?.taskId; };
+    // As pty:create records it (pty.handler.ts), for the line it creates the pane with.
+    const createPane = (id: string, options: { workspaceId: string; cwd?: string; fanoutTaskOf?: string; initialCommand?: string }) => {
+      const worker = botWorkerForCreate(options, deps({ isBotTaskWorkspace: (ws) => ws === 'ws-task' }));
+      const staged = withBotWorkerMergeGuard(options, worker, deps());
+      noteBotWorkerSession(id, worker!.workspaceId, dir, { ...guardedLaunchOf(staged), ...botWorkerLaunchTask(worker) });
+    };
+
+    // Resume a worker whose pane is gone: FanOutService's own spawn, in a new workspace.
+    const release = beginBotWorkerSpawn('ws-bot', wt, { botId: 'bot-0000beef', taskId: TASK });
+    try {
+      createPane('pty-resumed', { workspaceId: 'ws-new', cwd: wt, fanoutTaskOf: 'ws-bot', initialCommand: RESUME });
+    } finally {
+      release();
+    }
+    expect(taskOf('pty-resumed')).toBe(TASK);
+
+    // A dead pane's replacement is a plain shell of the task's workspace.
+    createPane('pty-replaced', { workspaceId: 'ws-task', cwd: wt });
+    expect(taskOf('pty-replaced')).toBeUndefined();
+    expect(refusalOf(() => guardSessionLaunch('pty-replaced', RESUME, deps()))).toContain('no folder on record');
+    expect(refusalOf(() => guardRefireLine('pty-replaced', LINE, deps()))).toContain('no folder on record');
+    expect(refusalOf(() => guardSessionLaunch('pty-replaced', 'codex resume abc', deps()))).toContain('codex is not started again');
+    // The daemon's launch for the phone refuses it too.
+    expect(typeof guardBotWorkerLaunch('pty-replaced', RESUME, RESUME, dir)).not.toBe('string');
   });
 
   it('the branch is the one the first launch recorded: a HEAD on another branch refuses the resume and the re-fire', () => {
