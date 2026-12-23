@@ -984,6 +984,32 @@ describe('BotRuntime', () => {
     expect(r.runtime.interrupt(id)).toMatchObject({ ok: false, code: 'not_running' });
   });
 
+  it('stop and send now: the waiting owner message runs next, after an earlier one, and only the turn that was shown is stopped', async () => {
+    const r = rig();
+    const id = createBot(r);
+    const first = must(r.runtime.wake(id));
+    await settle();
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+    const a = must(r.runtime.wake(id, { text: 'one' }));
+    clock += 1;
+    const b = must(r.runtime.wake(id, { text: 'two', threadId: `dm:${id}` as never }));
+    await settle();
+    expect(r.runtime.status(id)?.ownerMessages).toEqual([{ ahead: 0 }, { ahead: 1, threadId: `dm:${id}` }]);
+    expect(r.runtime.interrupt(id, first.id)).toMatchObject({ ok: true });
+    // The stopped turn takes no second stop from the window.
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+    await settle(10);
+    expect(r.queue.get(first.id)?.state).toBe('interrupted');
+    expect(r.runtime.currentTurn(id)?.wakeId).toBe(a.id);
+    // A click that arrives late does not stop the owner's own message.
+    expect(r.runtime.interrupt(id, first.id)).toMatchObject({ ok: false, code: 'turn_changed' });
+    expect(r.queue.get(a.id)?.state).toBe('running');
+    expect(r.queue.get(b.id)?.state).toBe('queued');
+    // Paused: stopping would not start the message.
+    r.runtime.park(id);
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+  });
+
   it('a turn past turnTimeoutMs is interrupted and counts as a failed attempt', async () => {
     const timers: Array<{ fn: () => void; ms: number }> = [];
     const store = new BotStore(botsFilePath(dir), { now: () => clock });

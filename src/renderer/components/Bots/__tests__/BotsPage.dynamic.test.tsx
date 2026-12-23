@@ -2818,6 +2818,23 @@ describe('Bots page', () => {
     expect(q('[data-bots-turn-stop]')).toBeNull();
   });
 
+  it('Stop and send now shows where the owner\'s message waits, stops that turn only, and says what goes first', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const waits = (ahead: number) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), threadId: 'general' }, queueDepth: ahead + 1, ownerMessages: [{ threadId: `dm:${LEAD}`, ahead }] } };
+    };
+    waits(1);
+    setFactoryBotPort({ ...port, act: act$ });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    // The turn answers in the room; the message waits in this 1:1.
+    expect(q(`[data-bots-turn="${LEAD}"]`)?.textContent).toContain('earlier ones go first');
+    await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-send-now="${LEAD}"]`)!.click(); });
+    expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('before your message');
+  });
+
   it('a turn shows as working in the conversation it answers in: a 1:1 turn in that 1:1, a room turn in the room', async () => {
     const running = (threadId?: string) => {
       bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), ...(threadId ? { threadId } : {}) }, queueDepth: 0 } };

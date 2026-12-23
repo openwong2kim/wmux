@@ -274,6 +274,8 @@ interface RunningTurn {
   interrupted: boolean;
   /** Cancelled because the factory was switched off. */
   offSwitch: boolean;
+  /** The BotStatus.ownerMessages last told to the window (pushWaiting). */
+  waiting?: string;
   /** Ends the turn's wait on the engine now. */
   stop: () => void;
   stopped: Promise<'stop'>;
@@ -580,6 +582,7 @@ export class BotRuntime {
       ...(sessionId ? { sessionId } : {}),
       ...(run ? { currentTurn: { wakeId: run.item.id, startedAt: run.startedAt, ...(run.item.threadId ? { threadId: run.item.threadId } : {}) } } : {}),
       queueDepth: this.deps.queue.depth(botId),
+      ...this.ownerMessages(profile, run),
       budgetLeft: {
         turnsHour: left.turnsHour,
         turnsDay: left.turnsDay,
@@ -672,6 +675,28 @@ export class BotRuntime {
       if (load.slots) out.slots = { ...load.slots };
     }
     return out;
+  }
+
+  /** BotStatus.ownerMessages of a bot. */
+  private ownerMessages(profile: BotProfile, run: RunningTurn | undefined): Pick<BotStatus, 'ownerMessages'> {
+    if (!run || run.interrupted || isOwnHermesEngine(profile.engine)) return {};
+    if (profile.parked && profile.parked.reason !== 'budget') return {};
+    const waiting = this.deps.queue.upcoming(profile.id)
+      .map((i, ahead) => ({ human: i.reason.kind === 'human', ahead, ...(i.threadId ? { threadId: i.threadId } : {}) }))
+      .filter((i) => i.human)
+      .map(({ human: _, ...m }) => m);
+    return waiting.length > 0 ? { ownerMessages: waiting } : {};
+  }
+
+  /** Tell the window when what waits behind a running turn changed. */
+  private pushWaiting(): void {
+    for (const [botId, run] of this.running) {
+      const profile = this.deps.store.get(botId);
+      const waiting = profile ? JSON.stringify(this.ownerMessages(profile, run)) : '{}';
+      if (waiting === (run.waiting ?? '{}')) continue;
+      run.waiting = waiting;
+      this.pushStatus(botId);
+    }
   }
 
   private pushStatus(botId: string): void {
@@ -779,11 +804,14 @@ export class BotRuntime {
     return { ok: true, status: this.status(botId) as BotStatus };
   }
 
-  /** Stop the running turn. It ends `interrupted` and is not replayed. */
-  interrupt(botId: string): BotActionResult {
+  /** Stop the running turn. It ends `interrupted` and is not replayed.
+   *  `wakeId`: only the turn of that wake (Stop and send now), so a message
+   *  that began to run in the meantime is not the one stopped. */
+  interrupt(botId: string, wakeId?: string): BotActionResult {
     if (!this.deps.store.get(botId)) return notFound(botId);
     const run = this.running.get(botId);
     if (!run) return { ok: false, code: 'not_running', message: `bot ${botId} is not running a turn` };
+    if (wakeId !== undefined && run.item.id !== wakeId) return { ok: false, code: 'turn_changed', message: `bot ${botId} runs another turn now` };
     run.interrupted = true;
     try {
       run.adapter?.interrupt();
@@ -1022,6 +1050,7 @@ export class BotRuntime {
     const now = this.now();
     this.sweepBudgetParks(now);
     this.sweepLimitParks(now);
+    this.pushWaiting();
     // Bots with work, most urgent next item first.
     const ready: Array<{ profile: BotProfile; item: WakeItem }> = [];
     for (const botId of this.deps.queue.botsWithQueued()) {
