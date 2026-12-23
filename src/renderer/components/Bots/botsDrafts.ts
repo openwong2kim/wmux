@@ -15,7 +15,7 @@ export interface FailedPost { key: string; clientPostId: string }
 /** A message that came back: its words, its photos, and its last send. */
 export interface ReturnedMessage { text: string; photos: ChatAttachment[]; post: FailedPost | null }
 
-const drafts = new Map<string, string>();
+const drafts = new Map<string, { text: string; photos: readonly ChatAttachment[] }>();
 const failed = new Map<string, FailedPost>();
 /** Messages whose chat closed while they were sending and that did not go.
  *  Never joined to other words: each comes back alone, to an empty box, so
@@ -26,18 +26,22 @@ const open = new Map<string, () => void>();
 let focusNext: string | null = null;
 
 export function keptDraft(threadId: string): string {
-  return drafts.get(threadId) ?? '';
+  return drafts.get(threadId)?.text ?? '';
+}
+
+export function keptPhotos(threadId: string): ChatAttachment[] {
+  return [...(drafts.get(threadId)?.photos ?? [])];
 }
 
 export function keptFailedPost(threadId: string): FailedPost | null {
   return failed.get(threadId) ?? null;
 }
 
-/** The chat closed with `text` in its box (empty: nothing to keep), and
- *  `post`, its last send when that failed. */
-export function keepDraft(threadId: string, text: string, post: FailedPost | null = null): void {
-  const kept = !!text.trim() && !!dmThreadBot(threadId);
-  if (kept) drafts.set(threadId, text);
+/** The chat closed with `text` and `photos` in its box (neither: nothing to
+ *  keep), and `post`, its last send when that failed. */
+export function keepDraft(threadId: string, text: string, post: FailedPost | null = null, photos: readonly ChatAttachment[] = []): void {
+  const kept = (!!text.trim() || photos.length > 0) && !!dmThreadBot(threadId);
+  if (kept) drafts.set(threadId, { text, photos });
   else drafts.delete(threadId);
   if (kept && post) failed.set(threadId, post);
   else failed.delete(threadId);
@@ -73,7 +77,7 @@ export function takeReturned(threadId: string): ReturnedMessage | null {
  *  there, once; the chat takes focus when it opens. */
 export function startDraft(threadId: string, sentence: string): void {
   const now = keptDraft(threadId);
-  if (!now.includes(sentence.trim())) keepDraft(threadId, now ? `${now.trimEnd()}\n\n${sentence}` : sentence, keptFailedPost(threadId));
+  if (!now.includes(sentence.trim())) keepDraft(threadId, now ? `${now.trimEnd()}\n\n${sentence}` : sentence, keptFailedPost(threadId), keptPhotos(threadId));
   focusNext = threadId;
 }
 

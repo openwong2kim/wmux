@@ -114,7 +114,7 @@ import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './b
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
 import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
-import { dropDraft, keepDraft, keptDraft, keptFailedPost, openDraftBox, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
+import { dropDraft, keepDraft, keptDraft, keptFailedPost, keptPhotos, openDraftBox, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
 import '../Chat/chatMono.css';
 
 const EMPTY_TREE: readonly BotTreeRow[] = [];
@@ -1499,6 +1499,11 @@ function withoutSuggested(text: string, suggested: readonly string[]): string {
   return suggested.reduce((words, s) => words.replace(s, () => ''), text);
 }
 
+/** Words were added to the message `sent` while it was sending. */
+function addedTo(sent: string, now: string): boolean {
+  return !!sent.trim() && now !== sent && now.includes(sent.trim());
+}
+
 function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, t, api, onSent, readOnly, cards = [], prefill, onDraftGone }: {
   conversation: Conversation;
   threadId: ThreadId;
@@ -1527,7 +1532,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   const [error, setError] = useState<string | null>(null);
   // Photos staged for the next message (BotsPhotos.tsx): local paths main
   // copies into the room when the message is sent.
-  const [photos, setPhotos] = useState<ChatAttachment[]>([]);
+  const [photos, setPhotos] = useState<ChatAttachment[]>(() => keptPhotos(threadId));
+  const photosNow = useRef(photos);
+  photosNow.current = photos;
   const failedPost = useRef<FailedPost | null>(keptFailedPost(threadId));
   const textNow = useRef(text);
   const workspaceId = workspaceOverride ?? conversation.workspaceId;
@@ -1558,7 +1565,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   useEffect(() => () => { if (suggestedNow.current.length > 0) draftGone.current?.(false); }, []);
   // A 1:1's typed words wait for the chat to open again (botsDrafts.ts): not
   // a message being sent, nor a suggestion, which is offered again.
-  const sending = useRef<string | null>(null);
+  const sending = useRef<{ text: string; paths: readonly string[] } | null>(null);
   const closed = useRef(false);
   const [cameBack, setCameBack] = useState(0);
   useEffect(() => {
@@ -1571,8 +1578,11 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     return () => {
       closed.current = true;
       closeBox();
-      const left = textNow.current === sending.current ? '' : textNow.current;
-      keepDraft(threadId, withoutSuggested(left, suggestedNow.current), failedPost.current);
+      const out = sending.current;
+      const left = textNow.current === out?.text ? '' : textNow.current;
+      // Photos being sent stay with their message, or with its edited words.
+      const kept = out && !addedTo(out.text, textNow.current) ? photosNow.current.filter((p) => !out.paths.includes(p.path)) : photosNow.current;
+      keepDraft(threadId, withoutSuggested(left, suggestedNow.current), failedPost.current, kept);
     };
   }, [threadId]);
   // A message that did not go after its chat closed comes back, photos
@@ -1640,7 +1650,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     }
     setInFlight(true);
     setError(null);
-    sending.current = submitted;
+    sending.current = { text: submitted, paths };
     const offered = suggestedNow.current;
     let went = false;
     // Main posted it but a bot could not take it: only the same message,
@@ -1666,6 +1676,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
         // The photos this message took leave the draft; one added while it
         // was sending stays for the next message.
         setPhotos((current) => current.filter((p) => !paths.includes(p.path)));
+        if (closed.current && paths.length > 0) keepDraft(threadId, keptDraft(threadId), keptFailedPost(threadId), keptPhotos(threadId).filter((p) => !paths.includes(p.path)));
         onSent(r.card.id, sentFrom(r));
       } else if (r.code === 'attachment' && 'reason' in r) {
         setError(t(`room.attach.${r.reason}`, { count: ROOM_PHOTO_LIMIT }));
@@ -1678,8 +1689,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     } finally {
       sending.current = null;
       // Words added to it while it was sending: kept as edited, not twice.
-      const edited = !!submitted.trim() && textNow.current !== submitted && textNow.current.includes(submitted.trim());
-      if (closed.current && !went && !edited) returnMessage(threadId, { text: posted ? submitted : withoutSuggested(submitted, offered), photos, post: failedPost.current });
+      if (closed.current && !went && !addedTo(submitted, textNow.current)) returnMessage(threadId, { text: posted ? submitted : withoutSuggested(submitted, offered), photos, post: failedPost.current });
       setInFlight(false);
     }
   }, [api, inFlight, refusal, text, photos, workspaceId, threadId, mentions, picks, t, locale, onSent]);

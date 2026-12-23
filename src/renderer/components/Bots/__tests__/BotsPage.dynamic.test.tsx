@@ -2594,12 +2594,30 @@ describe('Bots page', () => {
     await send();
     await act(async () => answer(true));
     expect([input().value, staged()]).toEqual([words, ['shot.png']]);
+    // Left again before it is sent: words, photo and id wait in the box.
+    await act(async () => q('[data-bots-settings]')!.click());
+    await act(async () => q('[data-bot-settings-back]')!.click());
+    expect([input().value, staged()]).toEqual([words, ['shot.png']]);
     await send();
     const calls = vi.mocked(rooms.post).mock.calls.map(([p]) => p);
     expect(calls[2]).toEqual(calls[0]);
     expect(calls[1].clientPostId).not.toBe(calls[0].clientPostId);
     await act(async () => answer(true));
     expect([input().value, staged()]).toEqual(['', []]);
+
+    // Words added while it was sending, then the chat closed: the photo stays
+    // with them when it did not go, and not when it went.
+    for (const went of [false, true]) {
+      await typeText('look');
+      if (went) expect(staged()).toEqual(['shot.png']);
+      else await photo();
+      await send();
+      await typeText('look here');
+      await act(async () => q('[data-bots-settings]')!.click());
+      await act(async () => answer(went));
+      await act(async () => q('[data-bot-settings-back]')!.click());
+      expect([input().value, staged()]).toEqual(['look here', went ? [] : ['shot.png']]);
+    }
   });
 
   it('leaving a settings page with unsaved changes asks first: Keep editing stays, Discard leaves', async () => {
