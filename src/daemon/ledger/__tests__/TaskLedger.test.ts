@@ -20,6 +20,7 @@ import {
   LEDGER_GATE_TAIL_MAX_BYTES,
   type LedgerActor,
   type LedgerStatus,
+  taskSignedIn,
 } from '../../../shared/ledger';
 
 let dir: string;
@@ -396,6 +397,19 @@ describe('TaskLedger — transition matrix', () => {
       await a.register({ id: `wtask-pin-bad-${i}`, taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 'lane', dispatch: { origin: { kind: 'bot', botId: 'b1' }, originPin: bad } });
       expect(a.get(`wtask-pin-bad-${i}`)?.dispatch?.originPin).toBeUndefined();
     }
+  });
+
+  it('a browser task becomes a signed-in one once a sign-in was made, across a reload; no other row does', async () => {
+    const a = open();
+    const row = { taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 'lane' };
+    await a.register({ ...row, id: 'wtask-web', dispatch: { origin: { kind: 'bot', botId: 'b1' }, preset: 'browser', browser: { source: 'bot' } } });
+    await a.register({ ...row, id: 'wtask-code', dispatch: { origin: { kind: 'bot', botId: 'b1' }, preset: 'default' } });
+    const rev = a.get('wtask-web')?.rev;
+    expect(taskSignedIn(a.get('wtask-web')!)).toBe(false);
+    expect([await a.recordBrowserSignIn('wtask-web'), await a.recordBrowserSignIn('wtask-code'), await a.recordBrowserSignIn('nope')]).toEqual([true, false, false]);
+    const web = open().get('wtask-web')!;
+    expect([taskSignedIn(web), web.rev]).toEqual([true, rev]);
+    expect(taskSignedIn(open().get('wtask-code')!)).toBe(false);
   });
 
   it('a row with no pin is pinned once: a recorded pin is never replaced, and survives a reload', async () => {

@@ -810,7 +810,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, Look around (below), Who can ask
+  the commands switch with its log and rules, Look around (below), Browser
+  (whether it may work on websites in its own browser profile: a switch with
+  one 12px `--text-sub` line and one muted 11px line on payments under it, and
+  a secondary Clear browser data, which asks inline and acts at once), Who can ask
   (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
@@ -832,7 +835,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   on what it cannot (start wmux workers, read other chats or rooms,
   schedule wmux routines). The form fields — name, picture, job,
   repository, limits, models and effort, workers run on, the commands
-  switch — are a draft saved by one footer Save (primary) beside Cancel,
+  switch, the browser switch — are a draft saved by one footer Save (primary) beside Cancel,
   both disabled until something changed, with the muted line "Changes apply
   from the bot's next turn." or the refusal in red; Save sends one
   bot.update patch, then the picture, then the commands switch, and a bad

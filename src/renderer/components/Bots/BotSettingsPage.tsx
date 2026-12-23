@@ -43,6 +43,7 @@ import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
 import { botWakesOn, changedFields, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
 import { InlineConfirm } from './InlineConfirm';
 import { BotAskers } from './BotAskers';
+import { BotBrowserRow } from './BotBrowserRow';
 import { AskerGrantConfirm } from './AskerGrantConfirm';
 import { saveConfirm, type SaveConfirm } from './botAskersForm';
 import { botHandles } from '../../../shared/githubMention';
@@ -424,6 +425,9 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 </Row>
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
                 <LookRows botId={bot.id} t={t} />
+                <Row label={t('botsPage.browser.title')} testId="browser">
+                  <BotBrowserRow bot={bot} value={form.browser} onChange={(v) => edit({ browser: v })} t={t} />
+                </Row>
                 <Row label={t('botsPage.askers.title')} testId="askers">
                   <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(bot.id)} />
                 </Row>

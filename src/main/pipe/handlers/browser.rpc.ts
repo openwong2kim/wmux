@@ -9,6 +9,7 @@ import { osToastsAllowed } from '../../notification/osToastGate';
 import { IPC } from '../../../shared/constants';
 import { HelpAlreadyPendingError, HelpRequests } from '../../browser-session/HelpRequests';
 import { paymentPageOf } from '../../browser-session/paymentPage';
+import { noteOwnerActedInTab } from '../../browser-session/BotBrowserState';
 import { runsInPartition } from '../../browser-session/botBrowserSession';
 import type { BrowserWorkerGrant } from '../../../shared/botBrowser';
 import { grantCovers } from '../../browser-session/dangerousActionConsent';
@@ -2731,6 +2732,8 @@ export function registerBrowserRpc(
     const surfaceId = target.surfaceId;
     const timer = setTimeout(() => {
       if (webviewCdpManager.getTarget(surfaceId) || webviewCdpManager.isDiscarded(surfaceId)) return;
+      // The window closed with its pages: a bot's tab comes back with it.
+      if (target.botId && !getWindow()) return;
       agentControl.forget(surfaceId);
     }, AGENT_CONTROL_CLOSE_GRACE_MS);
     timer.unref?.();
@@ -2950,6 +2953,7 @@ export function registerBrowserRpc(
         matched: shaped.matched === true,
       };
     },
+    finished: noteOwnerActedInTab,
     clearHighlight: async (record) => {
       if (record.ref === undefined) return;
       await evaluateForHelp(record, buildHelpUnhighlightExpression(record.ref));

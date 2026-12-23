@@ -28,6 +28,7 @@
 import { botWorkerAgentPromptNote } from '../../shared/codexWorkerGuard';
 import { DEFAULT_BROWSER_CRITERIA, DEFAULT_RESEARCH_CRITERIA } from '../../shared/nonCodeTaskEvidence';
 import { BROWSER_PRESET } from '../../shared/botBrowser';
+import { botBrowserSignedIn } from '../browser-session/BotBrowserState';
 import { ensureSecretHook } from '../git/secretHookHost';
 import { beginBotWorkerSpawn } from '../agents/botWorkerMergeGuard';
 import { mintSecretGrant, revokeSecretGrant } from '../factory/secretGrants';
@@ -2198,7 +2199,7 @@ export class FanOutService {
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),
                 ...(ctx.preset === 'research' ? { criteria: [...DEFAULT_RESEARCH_CRITERIA] } : {}),
-                ...(ctx.preset === BROWSER_PRESET ? { browser: { source: 'bot' as const }, criteria: [...DEFAULT_BROWSER_CRITERIA] } : {}),
+                ...(ctx.preset === BROWSER_PRESET ? { browser: { source: 'bot' as const, ...(botBrowserSignedIn(ctx.requester.botId ?? '') ? { signedIn: true as const } : {}) }, criteria: [...DEFAULT_BROWSER_CRITERIA] } : {}),
                 ...(nestedTree?.root ? { root: nestedTree.root } : {}),
                 ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
                 ...(rowDepth ? { depth: rowDepth } : {}),

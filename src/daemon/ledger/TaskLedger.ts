@@ -1027,6 +1027,21 @@ export class TaskLedger {
     });
   }
 
+  /** A sign-in was made in the browser of a bot's browser task: from now on it
+   *  is a signed-in task (shared/ledger.ts taskSignedIn). Set once, never
+   *  unset. No status change, no rev bump, no transition event. */
+  recordBrowserSignIn(id: string): Promise<boolean> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      if (!entry?.dispatch?.browser) return false;
+      if (entry.dispatch.browser.signedIn) return true;
+      const updated: LedgerEntry = this.redact({ ...entry, dispatch: copyDispatch({ ...entry.dispatch, browser: { ...entry.dispatch.browser, signedIn: true } }) });
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return true;
+    });
+  }
+
   /** A capped connection's call count for a bot task, counted by main's
    *  signed-in gateway (main/connectors/workerGateway.ts), merged in place
    *  (mergeConnectorCalls: never lowered). No status change, no rev bump, no

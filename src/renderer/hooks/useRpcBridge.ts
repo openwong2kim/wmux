@@ -2192,16 +2192,19 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
         // Part A: per-surface agent label so a workspace hosting >1 agent is
         // distinguishable without the buffer-fingerprint workaround (gap 3).
         const agent = store.surfaceAgent[s.ptyId];
+        // A bot's own tab is listed, not where it is: an address can carry a
+        // sign-in, and a page title what is behind one.
+        const botTab = botOfBrowserPartition(s.browserPartition) !== null;
         surfaces.push({
           id: s.id,
           ptyId: s.ptyId,
-          title: s.title,
+          title: botTab ? 'Bot browser' : s.title,
           shell: s.shell,
           foregroundProgram: surfaceForegroundProgram(s, store.surfaceAgent, store),
           cwd: s.cwd || liveCwd,
           gitBranch: liveGitBranch,
           surfaceType: s.surfaceType || 'terminal',
-          browserUrl: s.browserUrl,
+          browserUrl: botTab ? undefined : s.browserUrl,
           paneId: leaf.id,
           // A stashed pane has no active tab ON SCREEN. Reporting its stored
           // activeSurfaceId as `isActive: true` would tell a client that a

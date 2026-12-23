@@ -147,3 +147,19 @@ describe('BrowserAgentControl activity marker', () => {
   });
 });
 
+
+describe('holds kept over a restart', () => {
+  it('a saved hold refuses agents before its page is back, and every change is told', () => {
+    const told: Array<Record<string, string>> = [];
+    const control = new BrowserAgentControl({
+      emit: () => undefined, cancelInFlight: () => undefined,
+      saved: new Map([['bot-tab', 'user']]), onHolds: (holds) => told.push(Object.fromEntries(holds)),
+    });
+    expect(control.refusal('bot-tab', 'browser.click.cdp')?.message).toContain(USER_IN_CONTROL_CODE);
+    control.apply('s1', 'stop');
+    control.apply('bot-tab', 'handBack');
+    control.forget('s1');
+    expect(told).toEqual([{ 'bot-tab': 'user', s1: 'paused' }, { s1: 'paused' }, {}]);
+    expect(control.refusal('bot-tab', 'browser.click.cdp')).toBeNull();
+  });
+});

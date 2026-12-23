@@ -249,7 +249,9 @@ import { WebviewCdpManager } from './browser-session/WebviewCdpManager';
 import { claimCdpPort, dropDebuggingSwitches, probeCdpEndpointWithRetry, releaseCdpPortOnExit } from './browser-session/cdpPort';
 import { clearPrivateBrowserSession, trackPrivateBrowserContents } from './browser-session/privateSession';
 import { browserWorkerAnswer } from './browser-session/botBrowserAccess';
-import { clearBotBrowserData, clearDeletedBotBrowsers, setBotBrowserClearer } from './browser-session/botBrowserSession';
+import { BotBrowserState, noteOwnerActedInTab, setBotBrowserState } from './browser-session/BotBrowserState';
+import { BROWSER_PRESET } from '../shared/botBrowser';
+import { clearBotBrowserData, clearDeletedBotBrowsers, getBotBrowserClearer, setBotBrowserClearer } from './browser-session/botBrowserSession';
 import { BrowserBackendStore } from './browser-session/BrowserBackendStore';
 import { registerBrowserPrivateNetworkIpc } from './ipc/handlers/browserPrivateNetwork.handler';
 import { ChromeLauncherRegistry, closeRelayClients, setRelayAdmission } from './browser-session/ChromeLauncher';
@@ -999,7 +1001,16 @@ webviewCdpManager.setCdpDisabled(!cdpEnabled);
 // "Agent is driving" marker + Stop / Take over for in-app browser tabs. Activity
 // is the surface's automation lease count; Stop and Take over end the leases in
 // flight (their holders learn why on the next renew) and stop a navigation.
+const botBrowserState = new BotBrowserState(app.getPath('userData'));
 const browserAgentControl = new BrowserAgentControl({
+  // A bot's tab the owner paused or took over stays so over a restart.
+  saved: botBrowserState.holds(),
+  // Quitting closes every page, which is not the owner closing the tab.
+  onHolds: (holds) => {
+    if (isQuitting) return;
+    botBrowserState.saveHolds(holds, (id) => webviewCdpManager.botOfTab(id) !== undefined);
+    for (const [id, mode] of holds) if (mode === 'user') noteOwnerActedInTab(id);
+  },
   emit: (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(BROWSER_AGENT_CONTROL_IPC.changed, state);
@@ -1010,6 +1021,15 @@ const browserAgentControl = new BrowserAgentControl({
     webviewCdpManager.stopLoading(surfaceId);
     relayClientTriggers.userHold(surfaceId);
   },
+});
+setBotBrowserState(botBrowserState, (surfaceId) => {
+  const botId = webviewCdpManager.botOfTab(surfaceId);
+  if (!botId) return;
+  botBrowserState.setSignedIn(botId, true);
+  const ledger = getTaskLedger();
+  for (const row of ledger.list({ openOnly: true })) {
+    if (row.dispatch?.preset === BROWSER_PRESET && row.dispatch.origin.botId === botId) void ledger.recordBrowserSignIn(row.id);
+  }
 });
 webviewCdpManager.setLeaseObserver((surfaceId, leases) => browserAgentControl.noteLeases(surfaceId, leases));
 
@@ -2374,7 +2394,10 @@ registerElementShotHandler(() => mainWindow);
 // Private browser tabs: the renderer asks once the last one has closed. The
 // clear waits for the closed tabs' guests to be destroyed (tracked here).
 trackPrivateBrowserContents();
-setBotBrowserClearer((botId) => clearBotBrowserData(botId, (partition) => sendToRenderer(() => mainWindow, 'browser.bot.closeTabs', { partition })),
+setBotBrowserClearer(async (botId) => {
+  await clearBotBrowserData(botId, (partition) => sendToRenderer(() => mainWindow, 'browser.bot.closeTabs', { partition }));
+  botBrowserState.setSignedIn(botId, false);
+},
   (botId) => getBotStore()?.listRemoved().some((b) => b.id === botId) ?? false);
 denyMediaOutsideMainWindow();
 // Settings › Spell check, from session.json before the first window: off
@@ -2394,6 +2417,16 @@ if (sessionManager.readPrStatusEnabled() === false) setPrStatusEnabled(false);
 let settleBotTabs: () => void = () => undefined;
 const botTabsReady = new Promise<void>((resolve) => { settleBotTabs = resolve; });
 ipcMain.handle('browser:bot-tabs-ready', () => botTabsReady);
+ipcMain.handle('browser:clear-bot-data', async (event, botId: unknown): Promise<{ ok: true } | { ok: false; error: string }> => {
+  if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
+  if (typeof botId !== 'string' || !getBotStore()?.get(botId)) return { ok: false, error: 'no such bot' };
+  try {
+    await getBotBrowserClearer()?.(botId);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
 ipcMain.handle('browser:clear-private-session', async () => {
   await clearPrivateBrowserSession();
   return { ok: true };

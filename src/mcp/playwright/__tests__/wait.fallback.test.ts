@@ -20,6 +20,7 @@ const { mockSendRpc, mockLeaseRpc, getPage, getInstance } = vi.hoisted(() => {
   };
 });
 vi.mock('../../wmux-client', () => ({
+  isBrowserWorkerServer: () => process.env.WMUX_BROWSER_WORKER === '1',
   sendRpc: (method: string, ...args: unknown[]) =>
     typeof method === 'string'
     && (method.startsWith('browser.lease.')
@@ -214,6 +215,18 @@ describe('browser_wait RPC fallback', () => {
     const res = await wait({ url: 'https://site.test/**/settings', timeout: 1000 });
     expect(res.isError).toBeUndefined();
     expect(res.content[0].text).toContain('URL matched');
+  });
+
+  it('a browser worker\'s server takes no predicate, and waits for anything else', async () => {
+    vi.stubEnv('WMUX_BROWSER_WORKER', '1');
+    try {
+      mockSendRpc.mockResolvedValue({ value: true });
+      expect((await wait({ fn: 'return true' })).isError).toBe(true);
+      expect(mockSendRpc).not.toHaveBeenCalled();
+      expect((await wait({ selector: '#a' })).isError).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('calls a function-expression predicate instead of testing the function object', async () => {

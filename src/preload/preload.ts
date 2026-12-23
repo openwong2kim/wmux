@@ -1406,6 +1406,9 @@ const electronAPI = {
       ipcRenderer.invoke('browser:clear-private-session'),
     // A bot's own tab waits for main's bot list before its page is made.
     botTabsReady: (): Promise<void> => ipcRenderer.invoke('browser:bot-tabs-ready'),
+    // A bot's own browser profile: close its tabs and remove what it holds.
+    clearBotData: (botId: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('browser:clear-bot-data', botId),
     // #517 backend choice — main owns the persisted value; renderer mirrors it
     getBackend: (): Promise<'builtin' | 'external' | 'chrome'> =>
       ipcRenderer.invoke('browser:get-backend'),

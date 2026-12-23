@@ -165,6 +165,42 @@ describe('BotSettingsPage', () => {
     expect(save().disabled).toBe(true);
   });
 
+  it('the browser switch is part of the draft; clearing its data asks first and acts at once', async () => {
+    const update = vi.fn(async () => ({ ok: true }));
+    const clearBotData = vi.fn(async () => ({ ok: true as const }));
+    vi.stubGlobal('electronAPI', { platform: 'darwin', browser: { clearBotData } });
+    try {
+      await mount(row(), { update });
+      const sw = () => q<HTMLButtonElement>('[data-testid="bot-settings-browser"]')!;
+      expect(sw().getAttribute('aria-checked')).toBe('false');
+      expect(q('[data-bot-browser]')?.textContent).toContain('may not be noticed');
+      await act(async () => sw().click());
+      expect(update).not.toHaveBeenCalled();
+      await act(async () => q<HTMLButtonElement>('[data-testid="bot-settings-save"]')!.click());
+      expect(update).toHaveBeenCalledWith(ID, { browser: { enabled: true, source: 'bot' } });
+
+      await act(async () => q<HTMLButtonElement>('[data-testid="bot-browser-clear"]')!.click());
+      expect(clearBotData).not.toHaveBeenCalled();
+      const confirm = [...host.querySelectorAll<HTMLButtonElement>('[data-bot-browser] button')].filter((b) => b.textContent === 'Clear browser data').pop()!;
+      await act(async () => confirm.click());
+      expect(clearBotData).toHaveBeenCalledWith(ID);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('on Windows the browser switch is off and says so', async () => {
+    vi.stubGlobal('electronAPI', { platform: 'win32' });
+    try {
+      await mount(row({ browser: { enabled: true, source: 'bot' } }), { update: vi.fn(async () => ({ ok: true })) });
+      const sw = q<HTMLButtonElement>('[data-testid="bot-settings-browser"]')!;
+      expect([sw.disabled, sw.getAttribute('aria-checked')]).toEqual([true, 'false']);
+      expect(q('[data-bot-browser]')?.textContent).toContain('Windows');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('refuses a model id main would refuse without asking it, and shows main\'s own refusal in the footer', async () => {
     const update = vi.fn(async () => ({ ok: false, message: 'budget: refused by main' }));
     await mount(row(), { update });

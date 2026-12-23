@@ -24,6 +24,10 @@ export interface BrowserAgentControlDeps {
    */
   cancelInFlight: (surfaceId: string, error: Error) => void;
   lingerMs?: number;
+  /** Holds of an earlier app run, in force from the start. */
+  saved?: ReadonlyMap<string, Exclude<BrowserAgentControlMode, 'agent'>>;
+  /** The tabs held now, after every change. */
+  onHolds?: (holds: ReadonlyMap<string, Exclude<BrowserAgentControlMode, 'agent'>>) => void;
 }
 
 /**
@@ -40,8 +44,9 @@ export interface BrowserAgentControlDeps {
  * the surface, which every agent browser action holds while it runs (the MCP
  * lane's browser.lease.* and main's own leased browser.* handlers).
  *
- * Memory only: an app restart puts every tab back under agent control, a
- * taken-over one included. A closed tab's entry is dropped by `forget`.
+ * An app restart puts every tab back under agent control, a taken-over one
+ * included, except what `saved` brings back: the holds of bots' own tabs
+ * (BotBrowserState.ts). A closed tab's entry is dropped by `forget`.
  */
 export class BrowserAgentControl {
   private readonly modes = new Map<string, Exclude<BrowserAgentControlMode, 'agent'>>();
@@ -54,6 +59,7 @@ export class BrowserAgentControl {
 
   constructor(private readonly deps: BrowserAgentControlDeps) {
     this.lingerMs = deps.lingerMs ?? AGENT_ACTIVITY_LINGER_MS;
+    for (const [id, mode] of deps.saved ?? []) this.modes.set(id, mode);
   }
 
   get(surfaceId: string): BrowserAgentControlState {
@@ -111,6 +117,7 @@ export class BrowserAgentControl {
     if (next === mode) return { changed: false, state: this.get(surfaceId) };
     if (next === 'agent') this.modes.delete(surfaceId);
     else this.modes.set(surfaceId, next);
+    this.deps.onHolds?.(this.modes);
     const code = refusalCodeForMode(next);
     // Stop and Take over end the agent's current action as well as the next ones.
     if (code) this.deps.cancelInFlight(surfaceId, new Error(agentControlCancelMessage(code)));
@@ -126,6 +133,7 @@ export class BrowserAgentControl {
     this.leased.delete(surfaceId);
     const wasActive = this.active.delete(surfaceId);
     const wasHeld = this.modes.delete(surfaceId);
+    if (wasHeld) this.deps.onHolds?.(this.modes);
     if (wasActive || wasHeld) this.emit(surfaceId);
   }
 

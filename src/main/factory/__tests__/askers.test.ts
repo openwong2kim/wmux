@@ -249,7 +249,8 @@ describe('the profile field', () => {
     const store = new BotStore(botsFilePath(dir));
     const a = store.create({ workspaceId: 'ws-1', name: 'Alpha' });
     if (!a.ok) throw new Error('create');
-    expect(a.bot.browser).toBeUndefined();
+    // A new bot may browse, in its own profile; not on Windows yet.
+    expect(a.bot.browser).toEqual({ enabled: process.platform !== 'win32', source: 'bot' });
     const on = { enabled: true, source: 'bot' };
     expect(store.update(a.bot.id, { browser: on })).toMatchObject({ ok: true, bot: { browser: on } });
     for (const browser of [{ enabled: true, source: 'owner_chrome' }, { enabled: true }, 'on']) expect(store.update(a.bot.id, { browser }).ok).toBe(false);

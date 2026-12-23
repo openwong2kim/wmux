@@ -18,6 +18,7 @@ const PROTECTED = { protected: true, epoch: 3, hosts: { mode: 'allowlist', allow
 let policy: unknown = { protected: false };
 
 vi.mock('../../wmux-client', () => ({
+  isBrowserWorkerServer: () => false,
   sendRpc: (method: string, ...args: unknown[]) => {
     if (method === 'browser.lease.acquire') return Promise.resolve({ token: 't', policy });
     if (method.startsWith('browser.lease.') || method === 'browser.lifecycle.get') return Promise.resolve({ token: null });

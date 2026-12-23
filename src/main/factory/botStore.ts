@@ -792,6 +792,8 @@ export class BotStore implements BotDirectoryApi {
       ...(avatar ? { avatar } : {}),
       ...(hue !== undefined ? { hue } : {}),
       enabled: input.enabled ?? true,
+      // A new bot may browse, in its own empty profile (not on Windows yet).
+      browser: { enabled: this.platform !== 'win32', source: 'bot' },
       ...(input.firstRun === true ? { firstRun: true as const } : {}),
       ...(input.fromFile === true && input.enabled === false ? { fromFile: true as const } : {}),
       ...(parseImportedFrom(input.importedFrom) ? { importedFrom: parseImportedFrom(input.importedFrom)! } : {}),

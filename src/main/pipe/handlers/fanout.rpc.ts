@@ -157,6 +157,7 @@ import { botCwd, getBotRuntime } from '../../factory/BotRuntime';
 import { getWmuxDir } from '../../../daemon/config';
 import { RESEARCH_PRESET } from '../../../shared/ledger';
 import { BROWSER_PRESET } from '../../../shared/botBrowser';
+import { botBrowserSignedIn } from '../../browser-session/BotBrowserState';
 import type { BaseGate } from '../../worktask/TaskGateRunner';
 import { repoBaseGate } from '../../factory/verifyPreset';
 
@@ -2035,6 +2036,8 @@ export function registerFanOutRpc(
         if (why) return deny('FAILED_PRECONDITION', why);
         if (connectors) return deny('INVALID_ARGUMENT', 'a browser task takes no connections: it works on websites only');
         if (secretNames?.length) return deny('INVALID_ARGUMENT', 'a browser task takes no stored keys: it has no shell to use one in');
+        // As with a signed-in connection: what it reads is the bot's alone.
+        if (botBrowserSignedIn(bot.botId)) botWakeThread = dmThreadId(bot.botId);
       }
       // Only the research and browser presets run without a worktree (their own table rows).
       if (!worktree && !botResearch) return deny('NOT_AUTHORIZED', 'a bot fans out only into worktrees (worktree:false is refused)');
