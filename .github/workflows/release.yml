@@ -94,7 +94,7 @@ jobs:
       #       </pe-file>
       #     </zip-file>
       #   </artifact-configuration>
-      NATIVE_SIGNING_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG != '' }}
+      NATIVE_SIGNING_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -257,7 +257,7 @@ jobs:
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG }}
+          artifact-configuration-slug: wmux-native
           github-artifact-id: ${{ steps.upload-native-unsigned.outputs.artifact-id }}
           # The artifact configuration's `version`: one line, a JSON string.
           parameters: |
