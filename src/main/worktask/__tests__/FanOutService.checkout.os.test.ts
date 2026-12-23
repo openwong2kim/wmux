@@ -15,7 +15,6 @@ import { setTaskLedgerForTests } from '../../deck/taskLedgerHost';
 import { FanOutGuards, setFanOutGuardsForTests } from '../fanoutGuards';
 import { setSecretGrantSource } from '../../factory/secretGrants';
 import { setSecretUseLog } from '../../factory/vaultLog';
-import { setConnectorStore } from '../../factory/connectorStore';
 import type { Connector } from '../../../shared/botConnector';
 import { ConnectorStore, setConnectorStore } from '../../factory/connectorStore';
 
