@@ -126,6 +126,8 @@ export interface AcpHermesPolicy {
    *  Own mode: the turn did not end within OWN_CANCEL_BOUND_MS and wmux let
    *  its own agent process go (the gateway is never stopped); tell the owner. */
   unsettled(): Promise<void>;
+  /** A turn of this bot ended (its agent waits for the next message). */
+  turnEnded?(): void;
   /** The adapter is gone (unregister from quit). */
   disposed?(adapter: AcpBrainAdapter): void;
   /** Own mode: the bot's turn gate, shared by every adapter the bot gets (a
@@ -893,6 +895,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       yield* this.sendTurn(rawText, sendOpts);
     } finally {
       this.sends -= 1;
+      this.deps.hermes?.turnEnded?.();
     }
   }
 

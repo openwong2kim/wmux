@@ -32,7 +32,6 @@ import {
   defaultHermesHome,
   liveGatewayOf,
   mayBeGateway,
-  type LiveProcess,
   managedHermesEnv,
   probeHermesMcp,
   processInfo,
@@ -44,6 +43,7 @@ import {
   runHermes,
   seedHermesHome,
   type HermesGate,
+  type HermesGatewayState,
   type HermesProbeResult,
   type HermesRun,
   type ProcessInfo,
@@ -71,6 +71,9 @@ const OLD_COPIES_MS = 60 * 60_000;
 const QUIT_STOP_MS = 2_500;
 /** Checks after which a gateway PID that cannot be read or ended holds bots off no more. */
 const UNKNOWN_GATEWAY_TRIES = 3;
+/** How long a gateway may take to exit before it is ended the hard way, as
+ *  Hermes itself waits (hermes_cli/gateway.py _ORPHAN_EXIT_GRACE_SECONDS). */
+const GATEWAY_EXIT_MS = 30_000;
 
 export interface HermesHostDeps {
   wmuxDir: () => string;
@@ -121,8 +124,13 @@ export class HermesHost {
   private optionalRetry: NodeJS.Timeout | undefined;
   /** Adapters disposed while their agent was still exiting. */
   private readonly gone = new Set<AcpBrainAdapter>();
-  /** A gateway PID the last stops could not tell or end. */
-  private unknown = { pid: 0, times: 0 };
+  /** The gateway asked to stop, until its process has exited: its state then
+   *  (the file may go first), when, whether it was signalled, and how many
+   *  checks could not tell or end it. */
+  private leaving: { state: HermesGatewayState; since: number; signalled: boolean; unknown: number } | null = null;
+  /** The PID a stop gave up on: gateway_state.json still names it, and it is
+   *  not asked again. */
+  private givenUp: number | null = null;
   private dueTimer: NodeJS.Timeout | undefined;
   /** The last removeOldCopies: when, and how many installs there were then. */
   private swept = { at: 0, built: 0 };
@@ -172,6 +180,17 @@ export class HermesHost {
 
   private readInstall(exe: string): HermesInstallRead {
     return (this.deps.readInstall ?? ((e) => readHermesInstall(e, realPath(defaultHermesHome()))))(exe);
+  }
+
+  /** A turn of a bot ended. While an install is due its agent is let go and
+   *  the install looked at right then: messages that follow each other at once
+   *  cannot hold it off. */
+  private turnEnded(): void {
+    if (!this.dueTimer || this.stopping) return;
+    clearTimeout(this.dueTimer);
+    this.dueTimer = undefined;
+    for (const a of this.adapters) if (a.agentLive() && !a.agentBusy()) a.releaseAgent();
+    void this.readiness(true);
   }
 
   /** An install is due while a bot is in a turn: look again soon, so it runs
@@ -330,8 +349,11 @@ export class HermesHost {
    *  are let go once none is in a turn. `in-turn` while one is, `stopping`
    *  while the stopped one may still run. */
   async ensureOwnGateway(commit?: string): Promise<'ok' | 'in-turn' | 'stopping'> {
+    // One asked to stop before, also when its state file has gone already.
+    if (this.leaving && this.pidAlive(this.leaving.state.pid) && !(await this.stopGateway())) return 'stopping';
+    if (this.givenUp !== null && !this.pidAlive(this.givenUp)) this.givenUp = null;
     const state = readHermesGatewayState(this.root());
-    if (!state || !this.pidAlive(state.pid)) return 'ok';
+    if (!state || !this.pidAlive(state.pid) || state.pid === this.givenUp) return 'ok';
     // One still running the release before an update is replaced too.
     const old = commit !== undefined && state.codeSha !== undefined && state.codeSha !== commit;
     // So is one started before the optional packages were added, which it
@@ -361,49 +383,56 @@ export class HermesHost {
   }
 
   /** Stop R's gateway: Hermes's own stop (which interrupts live sessions,
-   *  `--yes`), then its PID once gateway_state.json says it is R's. False while
-   *  it may still run, a few times at most. */
-  async stopGateway(stopMs = 15_000): Promise<boolean> {
+   *  `--yes`), then a signal to its PID once it is told to be R's. Each is
+   *  sent once; a later call for the same PID waits on. One that outlasts
+   *  GATEWAY_EXIT_MS from the first request is ended the hard way, never at
+   *  `quit`: until then it may be writing state.db, which every bot of R
+   *  shares. False while it may still run, a few times at most when it cannot
+   *  be told what runs there. */
+  async stopGateway(stopMs = 15_000, quit = false): Promise<boolean> {
     const root = this.root();
-    const before = readHermesGatewayState(root);
-    if (!before || !this.pidAlive(before.pid)) return true;
-    const wait = async (): Promise<void> => {
-      for (let i = 0; i < Math.ceil(stopMs / 3 / 250) && this.pidAlive(before.pid); i++) await new Promise((r) => setTimeout(r, 250));
-    };
-    const exe = this.exe();
-    if (exe && this.stopCommandFits(exe)) {
-      await this.run(exe, ['gateway', 'stop', '--yes'], { env: this.env(), timeoutMs: stopMs });
-      await wait();
+    if (this.leaving && !this.pidAlive(this.leaving.state.pid)) this.leaving = null;
+    if (!this.leaving) {
+      const state = readHermesGatewayState(root);
+      if (!state || !this.pidAlive(state.pid) || state.pid === this.givenUp) return true;
+      this.leaving = { state, since: Date.now(), signalled: false, unknown: 0 };
+      const exe = this.exe();
+      if (exe && this.stopCommandFits(exe)) await this.run(exe, ['gateway', 'stop', '--yes'], { env: this.env(), timeoutMs: stopMs });
     }
-    // Whatever comes of it, the next check stops it again.
-    this.owned.delete(before.pid);
-    if (!this.pidAlive(before.pid)) return true;
-    // The state file may outlive its gateway: signal the PID only while the
-    // live process is still R's gateway.
-    const ours = async (): Promise<boolean> => {
-      const still = readHermesGatewayState(root);
-      live = await (this.deps.processInfo ?? processInfo)(before.pid);
-      return !!still && still.pid === before.pid && isHermesGatewayOf(root, still) && liveGatewayOf(root, live, still, undefined, this.deps.platform);
+    const going = this.leaving;
+    const { pid } = going.state;
+    // Whatever comes of it, the next check asks again.
+    this.owned.delete(pid);
+    const gone = async (): Promise<boolean> => {
+      for (let i = 0; i < Math.ceil(stopMs / 3 / 250) && this.pidAlive(pid); i++) await new Promise((r) => setTimeout(r, 250));
+      if (this.pidAlive(pid)) return false;
+      if (this.leaving === going) this.leaving = null;
+      return true;
     };
-    let live: LiveProcess | null = null;
-    for (const hard of [false, true]) {
-      if (!(await ours())) break;
-      this.log(`[hermes] gateway ${before.pid} did not stop; ${hard ? 'ending' : 'signalling'} it`);
+    if (await gone()) return true;
+    // The PID may be another program's by now: it is signalled only while
+    // the live process is still the gateway that was asked to stop.
+    const live = await (this.deps.processInfo ?? processInfo)(pid);
+    if (isHermesGatewayOf(root, going.state) && liveGatewayOf(root, live, going.state, undefined, this.deps.platform)) {
+      const hard = going.signalled;
+      if (hard && (quit || Date.now() - going.since < GATEWAY_EXIT_MS)) return false;
+      this.log(`[hermes] gateway ${pid} did not stop; ${hard ? 'ending' : 'signalling'} it`);
+      going.signalled = true;
       try {
-        (this.deps.kill ?? defaultKill)(before.pid, hard);
+        (this.deps.kill ?? defaultKill)(pid, hard);
       } catch (err) {
-        this.log(`[hermes] could not signal gateway ${before.pid}: ${String(err)}`);
+        this.log(`[hermes] could not signal gateway ${pid}: ${String(err)}`);
       }
-      await wait();
-      if (!this.pidAlive(before.pid)) return true;
+      if (await gone()) return true;
+      if (!hard) return false;
+    } else if (!mayBeGateway(live, going.state, this.deps.platform)) {
+      going.unknown = UNKNOWN_GATEWAY_TRIES;
     }
-    // Another program may have the PID by now. One that stays unreadable is
-    // taken for that after a few checks: a gateway of R would have stopped.
-    if (mayBeGateway(live, before, this.deps.platform) || liveGatewayOf(root, live, before, undefined, this.deps.platform)) {
-      this.unknown = { pid: before.pid, times: this.unknown.pid === before.pid ? this.unknown.times + 1 : 1 };
-      if (this.unknown.times < UNKNOWN_GATEWAY_TRIES) return false;
-    }
-    this.log(`[hermes] pid ${before.pid} in gateway_state.json is not a Hermes gateway of wmux's home that can be stopped; going on without it`);
+    going.unknown += 1;
+    if (going.unknown < UNKNOWN_GATEWAY_TRIES) return false;
+    this.log(`[hermes] pid ${pid} in gateway_state.json is not a Hermes gateway of wmux's home that can be stopped; going on without it`);
+    this.givenUp = pid;
+    this.leaving = null;
     return true;
   }
 
@@ -443,6 +472,7 @@ export class HermesHost {
         this.log(`[hermes] stopping the gateway for ${binding.botId}'s unsettled turn; live Hermes bots: ${cut.join(', ') || 'none'}`);
         return this.stopGateway().then(() => undefined);
       },
+      turnEnded: () => this.turnEnded(),
       disposed: (adapter) => {
         this.adapters.delete(adapter);
         if (adapter.agentLeaving()) this.gone.add(adapter);
@@ -467,7 +497,7 @@ export class HermesHost {
           new Promise((r) => setTimeout(r, QUIT_SETTLE_MS)),
         ]);
         const state = readHermesGatewayState(this.root());
-        if (state && this.owned.has(state.pid) && this.pidAlive(state.pid)) await this.stopGateway(QUIT_STOP_MS);
+        if (state && this.owned.has(state.pid) && this.pidAlive(state.pid)) await this.stopGateway(QUIT_STOP_MS, true);
       })();
     }
     return this.stopping;
