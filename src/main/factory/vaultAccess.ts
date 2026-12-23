@@ -35,9 +35,10 @@ export function ruleRefusal(rule: SecretRule | null, botId: string | undefined, 
   return null;
 }
 
-/** The refusal as a bot reads it. Only a key that is not stored leads to
- *  secret_request, and never one of `connectionNames`: the others are the
- *  owner's to change. */
+/** The refusal as a bot reads it. A key that is not stored, or is
+ *  another bot's, leads to secret_request (for the latter its card asks the
+ *  owner to allow the bot, with nothing to enter), never one of
+ *  `connectionNames`; the others are the owner's to change. */
 export function secretRefusalText(r: SecretRefusal, connectionNames: readonly string[] = []): string {
   const names = r.names.join(', ');
   const tell = 'tell the owner; do not ask for it with secret_request';
@@ -46,7 +47,7 @@ export function secretRefusalText(r: SecretRefusal, connectionNames: readonly st
   }
   switch (r.code) {
     case 'missing': return `not stored: ${names} (ask the owner with secret_request first, except for a key the owner said they do not have: that one is not asked for again unless the owner brings it up)`;
-    case 'not_yours': return `stored, but the owner has not let you use it: ${names} (${tell})`;
+    case 'not_yours': return `stored, but not for you to use yet: ${names} (ask with secret_request: its card lets the owner allow you, with no new key to enter; if the owner said no, do not ask again unless they bring it up)`;
     case 'ended': return `past the end date the owner set: ${names} (${tell})`;
     case 'unknown_rule': return `kept by a rule this wmux does not know, set by a newer version: ${names} (${tell})`;
     case 'rules_unreadable': return `not given out, because the file of the keys' rules (factory/secret-rules.json) cannot be read: ${names} (${tell})`;

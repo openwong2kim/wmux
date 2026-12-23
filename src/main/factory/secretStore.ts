@@ -302,7 +302,6 @@ export class SecretStore {
       const value = valueOf(record);
       if (value === null) this.log(`${record.name} cannot be decrypted here; enter it again to use it`);
       this.held.set(record.name, { record, value, ...(own ? { rule: own.rule } : {}) });
-      if (this.held.size >= BOT_SECRET_LIMITS.STORED_MAX) break;
     }
     const retired = readable ? (raw as { retired?: unknown }).retired : undefined;
     for (const { record, rule } of ruled.values()) {
@@ -357,9 +356,14 @@ export class SecretStore {
     }
   }
 
+  /** Why keys with rules are not shown, used or saved now, or null. */
+  rulesRefusal(): Extract<SecretSetResult, { ok: false }> | null {
+    return this.rulesUnreadable ? RULES_UNREADABLE : null;
+  }
+
   /** May have had a rule: its value is masked and the rules cannot be read
    *  (a key replaced lately is refused with them). */
-  private ruleLost(name: string): boolean {
+  ruleLost(name: string): boolean {
     return this.rulesUnreadable && this.retired.some((r) => r.name === name);
   }
 
@@ -466,6 +470,10 @@ export class SecretStore {
     // older wmux reads only RETIRED_MAX of.
     if (stored && prior.rule === undefined && [...this.held.values()].filter((h) => h.rule !== undefined).length >= RETIRED_MAX) {
       return { ok: false, code: 'too_many', message: `At most ${RETIRED_MAX} keys can have a rule; delete one or open one to every bot first.` };
+    }
+    // An older wmux reads STORED_MAX of the keys file and drops the rest.
+    if (!stored && prior.rule !== undefined && [...this.held.values()].filter((h) => h.rule === undefined).length >= BOT_SECRET_LIMITS.STORED_MAX) {
+      return { ok: false, code: 'too_many', message: `At most ${BOT_SECRET_LIMITS.STORED_MAX} keys can be every bot's; delete one first.` };
     }
     const next = new Map(this.held);
     const held: Held = { record: prior.record, value: prior.value, ...(stored ? { rule: stored } : {}) };

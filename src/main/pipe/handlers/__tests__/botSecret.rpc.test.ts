@@ -309,8 +309,10 @@ describe('a second bot asks for a key stored for the first', () => {
   beforeEach(() => { store.set('NPM_TOKEN', 'npm_AbCdEf0123456789xyz', { requestedBy: FIRST }); });
 
   it('Allow this bot: it may use the key, both its cards close, one wake, nothing typed', () => {
-    expect(handleSecretList({}, botCtx, deps)).toMatchObject({ secrets: [{ name: 'NPM_TOKEN', usable: false, state: 'not_yours' }] });
+    expect(handleSecretList({}, botCtx, deps)).toMatchObject({ secrets: [{ name: 'NPM_TOKEN', usable: false, state: 'not_yours', why: expect.stringContaining('ask with secret_request') }] });
     const [a, b] = [ask(), ask()];
+    // Told it waits for the owner, not that it can start its worker.
+    expect(a).toMatchObject({ stored: true, usable: false, state: 'not_yours' });
     expect(ownerAllowSecret({ workspaceId: 'ws-1', cardId: a.cardId }, ownerDeps())).toEqual({ ok: true });
     expect([a, b].map((c) => writer.get('ws-1', c.cardId)?.state)).toEqual(['resolved', 'resolved']);
     expect(wakes).toHaveLength(1);
@@ -327,6 +329,21 @@ describe('a second bot asks for a key stored for the first', () => {
     expect(writer.get('ws-1', a.cardId)?.state).toBe('resolved');
     expect((wakes[0].reason as { text: string }).text).toContain('did not let you use the stored key NPM_TOKEN');
     expect(store.list()[0].bots).toEqual([FIRST]);
+  });
+
+  it('while the rules file cannot be read, Settings says so and a card does not tell the bot the owner lacks the key', async () => {
+    const a = ask();
+    fs.writeFileSync(path.join(dir, 'secret-rules.json'), '{');
+    store.load();
+    expect(ownerDeclineSecret({ workspaceId: 'ws-1', cardId: a.cardId }, ownerDeps())).toMatchObject({ ok: false, code: 'store_unreadable' });
+    expect(writer.get('ws-1', a.cardId)?.state).toBe('open');
+    expect(wakes).toEqual([]);
+    const frame = {};
+    const win = { isDestroyed: () => false, webContents: { mainFrame: frame } };
+    const off = registerSecretIpc(() => win as never, ownerDeps());
+    const listed = await ipcHandlers.get(BOT_SECRET_IPC.list)!({ sender: win.webContents, senderFrame: frame }, {});
+    off();
+    expect(listed).toMatchObject({ ok: true, cannotStore: { code: 'store_unreadable', message: expect.stringContaining('secret-rules.json') } });
   });
 
   it('Settings opens it to every bot; an ended key is not shared from a card', () => {

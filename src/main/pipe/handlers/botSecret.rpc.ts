@@ -51,6 +51,7 @@ import {
 } from '../../factory/roomWriter';
 import { SecretStore, electronSecretCrypto, getSecretStore, setSecretStore, type SecretCrypto } from '../../factory/secretStore';
 import { setSecretGrantSource } from '../../factory/secretGrants';
+import { secretRefusalText } from '../../factory/vaultAccess';
 import { SECRET_USES_DIRNAME, SecretUseLog, setSecretUseLog } from '../../factory/vaultLog';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { getConnectorStore, isConnectionKey } from '../../factory/connectorStore';
@@ -191,7 +192,8 @@ export function handleSecretRequest(raw: unknown, ctx: RpcContext | undefined, d
     ...(place.clientPostId ? { clientPostId: place.clientPostId } : {}),
   });
   if (!r.ok) return refusal('invalid', r.message);
-  return { ok: true, cardId: r.card.id, threadId: r.card.threadId, name: p.name, stored: store.has(p.name), ...(r.duplicate ? { duplicate: true } : {}) };
+  const code = store.refusal({ botId: bot.botId, names: [p.name] })?.code;
+  return { ok: true, cardId: r.card.id, threadId: r.card.threadId, name: p.name, stored: store.has(p.name), usable: !code, ...(code && code !== 'missing' ? { state: code } : {}), ...(r.duplicate ? { duplicate: true } : {}) };
 }
 
 /** `botSecret.list`: names and use, never values. */
@@ -208,8 +210,8 @@ export function handleSecretList(_raw: unknown, ctx: RpcContext | undefined, dep
     .map(({ bots, ...e }) => {
       if (caller.kind !== 'bot') return { ...e, ...(bots ? { bots } : {}), usable: store.has(e.name) };
       // Why this bot cannot use one, so it does not ask for a stored key again.
-      const code = store.refusal({ botId: caller.bot.botId, names: [e.name] })?.code;
-      return { ...e, usable: !code, ...(code ? { state: code } : {}) };
+      const refused = store.refusal({ botId: caller.bot.botId, names: [e.name] });
+      return { ...e, usable: !refused, ...(refused ? { state: refused.code, why: secretRefusalText(refused) } : {}) };
     });
   return { ok: true, secrets };
 }
@@ -414,6 +416,9 @@ export function ownerDeclineSecret(raw: unknown, deps: OwnerSecretDeps): { ok: t
   const name = card.refs?.secretName;
   if (!name || card.actor.kind !== 'bot') return { ok: false, code: 'invalid_card', message: 'the card names no key' };
   const connection = (deps.isConnectionKey ?? ((n: string) => isConnectionKey(n)))(name);
+  // Stored or not cannot be told: the bot is not told the owner lacks it.
+  const lost = !connection && store.ruleLost(name) ? store.rulesRefusal() : null;
+  if (lost) return { ok: false, code: lost.code, message: lost.message };
   const botId = card.actor.botId;
   // Stored, but not for this bot: the owner may leave it so.
   const refused = !connection && notYours(store, name, botId);
@@ -583,7 +588,7 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
   ipcMain.handle(BOT_SECRET_IPC.list, guard(() => {
     const store = deps.store();
     if (!store) return { ok: false as const, code: 'not_started', message: 'The key store is not running yet.' };
-    const refusalNow = store.storeRefusal();
+    const refusalNow = store.storeRefusal() ?? store.rulesRefusal();
     const lib = getConnectorStore()?.list() ?? [];
     return {
       ok: true as const,

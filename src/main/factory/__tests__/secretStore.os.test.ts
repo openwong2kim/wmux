@@ -453,6 +453,7 @@ describe('a key\'s rule', () => {
       const b = open();
       expect(code(b, A)).toBe('rules_unreadable');
       expect(b.refusal({ names: ['GH_TOKEN'], botId: B })).toBeNull();
+      expect([b.rulesRefusal()?.code, b.ruleLost('NPM_TOKEN'), b.ruleLost('GH_TOKEN')]).toEqual(['store_unreadable', true, false]);
       expect(b.set('NPM_TOKEN', VALUE)).toMatchObject({ ok: false, code: 'store_unreadable' });
       expect(b.set('NEW_TOKEN', VALUE, { requestedBy: A })).toMatchObject({ ok: false, code: 'store_unreadable' });
       b.markUsed(['GH_TOKEN'], A);
@@ -476,6 +477,20 @@ describe('a key\'s rule', () => {
     expect(s.setRule('NPM_TOKEN', { bots: null }).ok).toBe(false);
     s.set('GH_TOKEN', `${VALUE}-open`, { requestedBy: B });
     expect(rulesOf().items.find((i: { name: string }) => i.name === 'NPM_TOKEN').rule).toEqual({ bots: [A], askFirst: true });
+  });
+
+  it('opening a key never puts more in the keys file than an older wmux reads, and none past that is dropped here', () => {
+    open().set('NPM_TOKEN', VALUE, { requestedBy: A });
+    const old = new OldSecretStore({ file, crypto: fakeCrypto() });
+    old.load();
+    for (let i = 0; i < 64; i += 1) expect(old.set(`K${i}_TOKEN`, `${VALUE}-${i}`).ok).toBe(true);
+    const s = open();
+    expect(s.setRule('NPM_TOKEN', { bots: null })).toMatchObject({ ok: false, code: 'too_many' });
+    s.markUsed(['K0_TOKEN'], A);
+    expect(open().list()).toHaveLength(65);
+    s.delete('K1_TOKEN');
+    expect(s.setRule('NPM_TOKEN', { bots: null }).ok).toBe(true);
+    expect(code(open(), B)).toBeNull();
   });
 
   it('a change that did not reach the disk changes nothing, and a move cut short keeps the rule', () => {
@@ -602,7 +617,7 @@ describe('secret grants', () => {
     const lines = () => fs.readFileSync(path.join(dir, 'factory', 'secret-uses', 'uses.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     const late = mint();
     store.setRule('NPM_TOKEN', { bots: ['bot-0000ffff'] });
-    expect(resolveSecretGrant(late, spawn)).toMatchObject({ ok: false, reason: expect.stringMatching(/has not let you use it: NPM_TOKEN.*do not ask/) });
+    expect(resolveSecretGrant(late, spawn)).toMatchObject({ ok: false, reason: expect.stringMatching(/not for you to use yet: NPM_TOKEN.*lets the owner allow you/) });
     expect(secretNamesRefusal({ botId: me.botId, names: ['NPM_TOKEN'] })?.message).not.toMatch(/not stored/);
     store.setRule('NPM_TOKEN', { bots: null });
     const id = mint();
