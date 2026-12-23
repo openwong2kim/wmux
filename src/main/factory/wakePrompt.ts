@@ -420,7 +420,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
   for (const key of input.deletedKeys ?? []) {
     lines.push(key.connector
       ? `The owner deleted the key ${key.name} of a connection; the connection cannot use it until the owner enters it again in Settings › Bots › Connections (secret_request cannot replace a connection's key). Tell the owner if you still need it.`
-      : `The owner deleted the key ${key.name}; ask with secret_request if you still need it.`);
+      : `The owner deleted the key ${key.name}; ask with secret_request if you still need it, unless the owner said they do not have it.`);
   }
   if (item.threadId) lines.push(`Thread: ${item.threadId} (your room posts in this wake go to this thread unless you name another; this id is for your tools, never for the owner's eyes).`);
   const thread = input.thread;
