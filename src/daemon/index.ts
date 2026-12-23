@@ -11134,6 +11134,9 @@ async function main(): Promise<void> {
     pipeServer.broadcast({ type: 'agent.auth_lost', sessionId: '', data: { works: account } });
     return { ok: true };
   });
+  // The panes still signed out, for an app that started after they were reported.
+  // App only (AGENT_AUTH_METHODS): it names account folders.
+  pipeServer.onRpc('daemon.agentAuth.list', async () => ({ accounts: signedOutPanes.list() }));
   // A re-list nudge for main's HQ approval lane (deck/hqApprovalLane.ts).
   // Subscribed here, not above: that listener runs before `pipeServer` exists.
   // No record field rides along — every subscribed client gets broadcasts.
