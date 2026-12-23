@@ -80,7 +80,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { answerWithoutQuestion, cardMarkNews, cardMarksOf } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -97,7 +97,7 @@ import {
   type HandoffStatus,
   type Party,
 } from '../../shared/handoff';
-import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, groupThreadGroup, parseThreadId, type RoomCard, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, groupThreadGroup, parseThreadId, type CardMarks, type RoomCard, type ThreadId } from '../../shared/room';
 import { GROUP_ROUND_LIMITS } from '../../shared/botGroupProtocol';
 import { humanCardIdOfRun } from './humanMessage';
 import { untrackedGuest, type GuestProvenance, type TaintMark } from './wakeTaint';
@@ -408,6 +408,9 @@ interface RouteSpec {
   /** The provenance of the card it carries (a room mention): read in
    *  place of the running turn's. */
   guestSource?: boolean;
+  /** The marks of the card it carries (a room mention), null for none; absent:
+   *  the sender's live conversation's. */
+  marks?: CardMarks | null;
 }
 
 /** The idempotency key of the message a card's mention sends one bot. */
@@ -683,6 +686,7 @@ export class HandoffRouter {
   summarize(id: string): HandoffWakeSummary | null {
     const h = this.records.get(id);
     if (!h) return null;
+    if (h.to.kind === 'bot') noteWordsShown(h.to.botId, h.marks);
     // A signed-in task's data goes to no conversation without its mark.
     const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? withoutSignedIn(h) : h.payload;
     return {
@@ -810,7 +814,7 @@ export class HandoffRouter {
    * across a retried turn or a restart. The caller has dropped the poster
    * itself; an unknown or disabled bot is refused `no_addressee`.
    */
-  mention(sender: BotBinding, card: Pick<RoomCard, 'id' | 'threadId' | 'title' | 'body' | 'refs' | 'origin'>, botIds: readonly string[]): Array<{ botId: string; result: HandoffResult }> {
+  mention(sender: BotBinding, card: Pick<RoomCard, 'id' | 'threadId' | 'title' | 'body' | 'refs' | 'origin' | 'marks'>, botIds: readonly string[]): Array<{ botId: string; result: HandoffResult }> {
     const refs = sanitizeRefs({ pr: card.refs?.pr, issue: card.refs?.issue, headSha: card.refs?.headSha, taskId: card.refs?.taskId, url: card.refs?.url, messageId: card.id });
     // The owner asked the poster in its own 1:1 and it asked around in
     // General: the bots of its room answer in that 1:1, where the owner is.
@@ -831,12 +835,14 @@ export class HandoffRouter {
         // The card's own provenance (stamped when it was written), not the
         // turn running when it is routed.
         guestSource: card.origin === 'guest',
+        marks: card.marks ?? null,
       }),
     }));
   }
 
   private route(sender: BotBinding, spec: RouteSpec): HandoffResult {
     const { kind } = spec;
+    const marks = spec.marks === undefined ? cardMarksOf(sender.botId) : spec.marks;
     const ports = this.opts.ports();
     const wake = runningWake(ports, sender.botId);
     const prior = this.byClientId(sender.botId, spec.clientHandoffId);
@@ -891,7 +897,7 @@ export class HandoffRouter {
       ...(spec.clientHandoffId ? { clientHandoffId: spec.clientHandoffId } : {}),
       // Said on a refused record too: a refusal wakes its sender
       // (markSent below sets it for a sent one).
-      ...(cardMarksOf(sender.botId) ? { marks: cardMarksOf(sender.botId) } : {}),
+      ...(marks ? { marks } : {}),
       guestSourced: (spec.guestSource ?? this.runningGuest(sender.botId) !== false) || (!!parent && this.guestOf(parent)),
       createdAt: this.now(),
       updatedAt: this.now(),

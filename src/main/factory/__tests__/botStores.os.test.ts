@@ -2,6 +2,7 @@
 // queue (ordering, batching, caps, TTL, R8 restart), budget windows and the
 // factory settings file.
 
+import { pipeProfile } from '../../pipe/handlers/bot.rpc';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -72,6 +73,23 @@ describe('BotStore', () => {
     // A malformed one is dropped on create.
     const bad = s.create({ workspaceId: 'ws-1', name: 'Bad', enabled: false, importedFrom: { app: 'other', key: '/Users/me/.openclaw' } });
     expect(bad.ok && bad.bot.importedFrom).toBeUndefined();
+  });
+
+  it('web search is off until the owner switches it on, and survives a restart', async () => {
+    const s = new BotStore(botsFilePath(dir));
+    const r = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'A' });
+    if (!r.ok) throw new Error(r.message);
+    expect(r.bot.web).toBeUndefined();
+    expect(s.update(r.bot.id, { web: 'yes' })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(s.update(r.bot.id, { web: true })).toMatchObject({ ok: true, bot: { web: true } });
+    await s.flush();
+    const again = new BotStore(botsFilePath(dir));
+    again.load();
+    expect(again.get(r.bot.id)?.web).toBe(true);
+    expect(pipeProfile(again.get(r.bot.id)!, { forBot: true }).web).toBeUndefined();
+    s.update(r.bot.id, { web: false });
+    expect(s.get(r.bot.id)?.web).toBeUndefined();
+    await s.flush();
   });
 
   it('a bot added from a file is created off and turned on only with the confirm, which clears the mark', async () => {

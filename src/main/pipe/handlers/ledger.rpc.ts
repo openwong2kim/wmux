@@ -194,9 +194,11 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
       ...(params.evidence !== undefined ? { evidence: params.evidence } : {}),
     });
     // The row a bot gets back holds what a signed-in task's worker wrote, once
-    // it reported.
+    // it reported; not the words this call wrote itself.
     const row = res.entry;
-    if (ctx?.bot && row && taskSignedIn(row) && (row.summary || row.evidence || row.gate?.tail)) markConversation(ctx.bot.botId, 'signedIn');
+    const wrote = res.ok && res.noop !== true;
+    const reported = (!!row?.summary && !(wrote && text(params.summary))) || (!!row?.evidence && !(wrote && params.evidence !== undefined)) || !!row?.gate?.tail;
+    if (ctx?.bot && row && taskSignedIn(row) && reported) markConversation(ctx.bot.botId, 'signedIn');
     if (!res.ok) {
       refusedOnOwnTask(ledgerOf().get(taskId));
       // A worker that named a task that is not its own is told which one is.
