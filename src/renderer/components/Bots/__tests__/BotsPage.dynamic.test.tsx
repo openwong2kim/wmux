@@ -2812,7 +2812,7 @@ describe('Bots page', () => {
     expect(turn.textContent).toMatch(/0:1[45]/);
     expect(turn.textContent).toContain('2 queued');
     await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-stop="${LEAD}"]`)!.click(); });
-    expect(act$).toHaveBeenCalledWith('interrupt', LEAD);
+    expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
     // With the bots off there is no turn line and no Stop.
     act(() => useStore.setState({ roomStatus: { running: true, enabled: false, hqWorkspaceId: 'hq' } } as never));
     expect(q('[data-bots-turn-stop]')).toBeNull();

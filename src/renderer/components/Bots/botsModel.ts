@@ -382,10 +382,13 @@ export function conversationTurns(conversation: Conversation, bots: readonly Fac
     if (own === `dm:${conversation.row.bot.id}`) return true;
     return r.bot.id === conversation.row.bot.id && (own === undefined || (conversation.lone === true && own === null));
   };
-  const rows = conversation.kind === 'room' ? conversation.bots : [conversation.row, ...bots.filter((r) => r.bot.id !== conversation.row.bot.id)];
+  // A room's own bots, then one outside it the owner answered there.
+  const members = new Set(conversation.kind === 'room' ? conversation.bots.map((r) => r.bot.id) : []);
+  const rows = conversation.kind === 'room' ? [...conversation.bots, ...bots.filter((r) => r.bot.workspaceId === conversation.workspaceId && !members.has(r.bot.id))] : [conversation.row, ...bots.filter((r) => r.bot.id !== conversation.row.bot.id)];
   return rows.filter(running).flatMap((row) => {
     const ahead = row.status?.ownerMessages?.filter((m) => here(row, m.threadId)).at(-1)?.ahead;
     if (ahead !== undefined) return [{ row, ahead }];
+    if (conversation.kind === 'room' && !members.has(row.bot.id)) return [];
     return here(row, row.status?.currentTurn?.threadId) ? [{ row }] : [];
   });
 }

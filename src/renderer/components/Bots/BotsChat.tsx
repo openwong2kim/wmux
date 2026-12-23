@@ -880,10 +880,10 @@ function TurnLine({ row, ahead, t, now, readOnly }: { row: FactoryBotRow; ahead?
   const stop = async (send = false) => {
     setBusy(true);
     try {
-      const port = getFactoryBotPort();
-      const r = send ? await port.act('interrupt', row.bot.id, undefined, wakeId) : await port.act('interrupt', row.bot.id);
-      // The turn ended by itself first: what waited runs already.
-      if (send && (r.code === 'turn_changed' || r.code === 'not_running')) return;
+      // Only the turn shown: one that ended by itself first needs no stop,
+      // and what waited runs already.
+      const r = await getFactoryBotPort().act('interrupt', row.bot.id, undefined, wakeId);
+      if (wakeId && (r.code === 'turn_changed' || r.code === 'not_running')) return;
       const stopped = !send ? 'botsPage.chat.turnStopped' : ahead ? 'botsPage.chat.stoppedEarlierFirst' : 'botsPage.chat.stoppedSending';
       useStore.getState().pushToast({
         message: r.ok ? t(stopped, { name: row.bot.name }) : (r.message || t('botsPage.chat.turnStopFailed', { name: row.bot.name })),

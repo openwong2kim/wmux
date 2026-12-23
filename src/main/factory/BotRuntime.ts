@@ -276,17 +276,19 @@ interface RunningTurn {
   offSwitch: boolean;
   /** The BotStatus.ownerMessages last told to the window (pushWaiting). */
   waiting?: string;
+  /** It started on My Hermes, whatever the profile says since. */
+  own: boolean;
   /** Ends the turn's wait on the engine now. */
   stop: () => void;
   stopped: Promise<'stop'>;
 }
 
-function runningTurn(item: WakeItem, startedAt: number): RunningTurn {
+function runningTurn(item: WakeItem, startedAt: number, own: boolean): RunningTurn {
   let stop = (): void => undefined;
   const stopped = new Promise<'stop'>((resolve) => {
     stop = () => resolve('stop');
   });
-  return { item, startedAt, adapter: null, interrupted: false, offSwitch: false, stop, stopped };
+  return { item, startedAt, adapter: null, interrupted: false, offSwitch: false, own, stop, stopped };
 }
 
 /** What later factory modules plug into the runtime (the roles module's
@@ -500,7 +502,7 @@ export function __resetBotRuntimePortsForTesting(): void {
   ports = {};
 }
 
-export type BotActionResult = { ok: true; status: BotStatus } | { ok: false; code: 'not_found' | 'not_running' | 'running' | 'park_changed'; message: string };
+export type BotActionResult = { ok: true; status: BotStatus } | { ok: false; code: 'not_found' | 'not_running' | 'running' | 'park_changed' | 'turn_changed'; message: string };
 
 export function botCwd(wmuxDir: string, botId: string): string {
   return path.join(wmuxDir, 'factory', 'bots', botId);
@@ -679,7 +681,7 @@ export class BotRuntime {
 
   /** BotStatus.ownerMessages of a bot. */
   private ownerMessages(profile: BotProfile, run: RunningTurn | undefined): Pick<BotStatus, 'ownerMessages'> {
-    if (!run || run.interrupted || isOwnHermesEngine(profile.engine)) return {};
+    if (!run || run.interrupted || run.own || isOwnHermesEngine(profile.engine)) return {};
     if (profile.parked && profile.parked.reason !== 'budget') return {};
     const waiting = this.deps.queue.upcoming(profile.id)
       .map((i, ahead) => ({ human: i.reason.kind === 'human', ahead, ...(i.threadId ? { threadId: i.threadId } : {}) }))
@@ -818,6 +820,8 @@ export class BotRuntime {
     } catch {
       /* best effort */
     }
+    // The window stops offering Stop and send now for it.
+    this.pushWaiting();
     return { ok: true, status: this.status(botId) as BotStatus };
   }
 
@@ -1133,7 +1137,7 @@ export class BotRuntime {
       if (!started) continue;
       if (run) runStarted.set(run, now);
       this.deps.store.mutateUsage(profile.id, (u) => recordTurn(u, now));
-      this.running.set(profile.id, runningTurn(started, now));
+      this.running.set(profile.id, runningTurn(started, now, isOwnHermesEngine(profile.engine)));
       this.pushStatus(profile.id);
       void this.runTurn(profile, started).catch((err) => {
         console.error(`[factory] bot ${profile.id} turn crashed: ${String(err)}`);
@@ -1551,6 +1555,11 @@ export class BotRuntime {
       const photos = this.wakePhotos(profile, item);
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
       const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;
+      // Stopped before anything reached the engine.
+      if (run?.interrupted) {
+        outcome = 'interrupted';
+        return;
+      }
       lookRan = look;
       const result = await this.drive(s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images);
       // A failed turn that reached the model cost as much as a finished one.
