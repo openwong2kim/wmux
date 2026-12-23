@@ -64,7 +64,7 @@ rl.on('line', (line) => {
   if (req.method === 'releaseInput') return send({ id: req.id, ok: true, result: { released: mode !== 'hang-norelease', echo: req.method } });
   if (mode === 'deferring-hang-once') {
     const app = { id: 'c:\\fake\\app.exe', name: 'Fake', pid: 10, path: 'C:\\fake\\app.exe' };
-    const window = { id: 'w-10', appId: app.id, pid: 10, title: 'Fake window', bounds: { x: 0, y: 0, width: 800, height: 600 } };
+    const window = { id: req.params?.window ?? 'w-10', appId: app.id, pid: 10, title: 'Fake window', bounds: { x: 0, y: 0, width: 800, height: 600 } };
     if (req.method === 'resolveTarget') return send({ id: req.id, ok: true, result: { app, window } });
     if (req.method === 'getAppState') {
       return send({ id: req.id, ok: true, result: { snapshotId: `s${req.id}-${process.pid}`, app, window, tree: '0 window', screenshotStatus: { status: 'skipped' } } });
