@@ -574,14 +574,16 @@ export class BotSkillStore {
 
   /** The bot's skills, by name. An approved skill whose files on disk are
    *  not the approved version is `changed`; one unused for a while is
-   *  `stale` (skillIsStale). Never throws. */
+   *  `stale` (skillIsStale); one that holds a stored key's value is
+   *  `holdsKey`. Never throws. */
   list(botId: string): BotSkillView[] {
     if (typeof botId !== 'string' || !BOT_ID_RE.test(botId)) return [];
     const now = this.now();
     return this.names(botId).map((name) => {
       const rec = this.record(botId, name) as SkillMeta;
-      const changed = rec.state === 'approved' && !this.verified(botId, name, rec);
-      return view(rec, changed, now);
+      const loaded = this.verified(botId, name, rec);
+      const row = view(rec, rec.state === 'approved' && !loaded, now);
+      return loaded && storedKeyIn(loaded.files) ? { ...row, holdsKey: true as const } : row;
     });
   }
 

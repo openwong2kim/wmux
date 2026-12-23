@@ -71,6 +71,7 @@ describe('BotSkills', () => {
         skills: [
           { name: 'report', state: 'approved', version: '1.0.0', updatedAt: 1 },
           { name: 'triage', state: 'approved', version: '1.0.0', changed: true, updatedAt: 1 },
+          { name: 'login', state: 'approved', version: '1.0.0', holdsKey: true, updatedAt: 1 },
           { name: 'denied', state: 'archived', updatedAt: 1 },
         ],
       }),
@@ -82,6 +83,8 @@ describe('BotSkills', () => {
     const click = (id: string) => act(async () => { (document.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement).click(); });
     await act(async () => root.render(<BotSkills row={row} t={t} port={port} />));
     expect(host.querySelector('[data-testid="bot-skill-open-denied"]')).toBeNull();
+    // One that holds a stored key says so, on its own row only.
+    expect([...host.querySelectorAll('[data-testid^="bot-skill-holds-key-"]')].map((e) => [e.getAttribute('data-testid'), e.getAttribute('title')])).toEqual([['bot-skill-holds-key-login', 'bots.skills.holdsKeyHint']]);
     await click('bot-skill-open-report');
     expect(document.querySelector('[data-skill-file="SKILL.md"]')?.textContent).toBe(text);
     expect(document.querySelector('[data-skill-file="notes.md"]')?.textContent).toBe('n');
