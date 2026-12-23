@@ -179,6 +179,21 @@ describe('stopAgentTree (the snapshot)', () => {
     }
   });
 
+  it('leaves a gateway that is still starting, known only by its command line', async () => {
+    const GATEWAY: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const JOB: ProcRow = { pid: 21, ppid: 20, start: 'Thu Oct 29 10:00:03 2026' };
+    for (const gateway of ['/h/bin/python3 -m hermes_cli.main --profile default gateway run --quiet --idle-exit', '/h/python3 /h/hermes_cli/main.py gateway run']) {
+      const sent: Array<[number, NodeJS.Signals]> = [];
+      await stopAgentTree(10, {
+        table: async () => [AGENT, TOOL, GATEWAY, JOB],
+        commands: async (pids) => new Map(pids.map((p) => [p, p === 20 ? gateway : 'sh -c "hermes gateway status"'])),
+        signal: (pid, sig) => { sent.push([pid, sig]); },
+        interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
+      });
+      expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10, 11]));
+    }
+  });
+
   it('reads the table and its tree by parent PID', () => {
     const rows = parseProcTable('  10     1 Ss   Thu Oct 29 10:00:00 2026\n  11    10 S    Thu Oct 29 10:00:01 2026\n  13    11 Z+   Thu Oct 29 10:00:02 2026\n  12     1 R    Thu Oct 29 09:00:00 2026\n');
     expect(rows[1]).toEqual({ pid: 11, ppid: 10, start: 'Thu Oct 29 10:00:01 2026' });

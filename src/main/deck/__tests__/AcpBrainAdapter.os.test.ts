@@ -823,6 +823,19 @@ describe('AcpBrainAdapter (My Hermes, own mode)', () => {
     return { adapter, policy, asks };
   };
 
+  it('a message whose agent exits on a resumed session is not sent again: Hermes may still run it', async () => {
+    const h = slowHermes();
+    const { adapter } = ownAdapter(h.spawnFn, {}, undefined, { promptTimeoutMs: 60_000 });
+    adapter.start({ resumeSessionId: 'old' });
+    const turn = collect(adapter.send('hello'));
+    await vi.waitFor(() => expect(h.texts).toEqual(['hello']), { timeout: 5_000 });
+    h.children[0].kill();
+    expect((await turn).at(-1)).toMatchObject({ type: 'error' });
+    expect(h.texts).toEqual(['hello']);
+    expect(h.children).toHaveLength(1);
+    adapter.dispose();
+  });
+
   it('a stop Hermes never answers: past the bound wmux closes only its own agent, tells the owner, and the next message starts a new agent', async () => {
     const h = slowHermes();
     const { adapter, policy, asks } = ownAdapter(h.spawnFn, {}, undefined, { promptTimeoutMs: 60_000, ownCancelBoundMs: 300 });
