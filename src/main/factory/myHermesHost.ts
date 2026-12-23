@@ -32,7 +32,7 @@ import type { AcpBrainAdapter, AcpHermesPolicy } from '../deck/AcpBrainAdapter';
 import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService, type ApprovalService } from './approvals';
 import { runningWakeAttended } from './wakeTaint';
-import { hermesEnv, hermesGatewayStateUnreadable, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
+import { hermesEnv, hermesGatewayStateStale, hermesGatewayStateUnreadable, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
 import { defaultMyHermesDeps, gatewayDirsOf, myHermesProfileDir, myHermesReadiness, myHermesRoot, servedPlatforms, type MyHermesReadinessDeps } from './myHermes';
 import { HERMES_PERMISSION_TIMEOUT_MS } from './hermesHost';
 import { getBotStore } from './botStore';
@@ -162,7 +162,13 @@ export class OwnHermesHost {
   private liveGateways(dirs = gatewayDirsOf(this.readiness().home, this.deps.profile)): HermesGatewayState[] {
     return dirs
       .map((dir) => readHermesGatewayState(dir))
-      .filter((s): s is HermesGatewayState => s !== null && this.pidAlive(s.pid));
+      .filter((s): s is HermesGatewayState => s !== null && !hermesGatewayStateStale(s) && this.pidAlive(s.pid));
+  }
+
+  /** Why a running gateway's own flags keep the bot out, or null. */
+  private flagsRefusal(): string | null {
+    const flags = this.liveGateways().flatMap((g) => gatewayModeFlags(g.argv));
+    return flags.length > 0 ? hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `its running gateway was started with ${flags.slice(0, 3).join(', ')}; stop it and start it without that to use it in wmux.` }) : null;
   }
 
   /** Every start condition, checked right before a spawn: null and the
@@ -174,10 +180,8 @@ export class OwnHermesHost {
     if (!r.ready) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: r.reason === 'updating' ? 'updating' : 'config-mismatch', message: r.message ?? r.reason ?? 'unknown reason' }) };
     const holder = (this.deps.holder ?? defaultHolder)(this.deps.profile, botId);
     if (holder) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `${holder.name} already uses this Hermes profile; one bot can use a Hermes profile at a time.` }) };
-    const flags = this.liveGateways().flatMap((g) => gatewayModeFlags(g.argv));
-    if (flags.length > 0) {
-      return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `its running gateway was started with ${flags.slice(0, 3).join(', ')}; stop it and start it without that to use it in wmux.` }) };
-    }
+    const flags = this.flagsRefusal();
+    if (flags) return { ok: false, message: flags };
     const exe = deps.resolveExe();
     if (!exe) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'not-installed', message: 'Hermes is not installed (no hermes executable found).' }) };
     const dir = this.root();
@@ -191,7 +195,9 @@ export class OwnHermesHost {
       prepare: () => this.prepareSpawn(binding.botId),
       sessionStarted: () => {
         const unreadable = gatewayDirsOf(this.readiness().home, this.deps.profile).find((d) => hermesGatewayStateUnreadable(d));
-        if (unreadable) return hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `wmux could not read ${path.join(unreadable, 'gateway_state.json')}, which says how its gateway runs.` });
+        if (unreadable) return hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `wmux could not read ${path.join(unreadable, 'gateway_state.json')}, which says how its gateway runs. If no gateway of it runs, delete that file.` });
+        const flags = this.flagsRefusal();
+        if (flags) return flags;
         // A state file a gone gateway left behind does not refuse.
         const platforms = this.liveGateways().flatMap((g) => servedPlatforms('', g.platforms)).map((p) => (p.profile ? `${p.platform} (${p.profile})` : p.platform));
         return platforms.length > 0

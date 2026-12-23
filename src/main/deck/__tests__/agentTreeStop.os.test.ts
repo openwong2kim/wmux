@@ -194,6 +194,26 @@ describe('stopAgentTree (the snapshot)', () => {
     }
   });
 
+  it('signals only the agent when the command lines below it cannot be read', async () => {
+    const sent: Array<[number, NodeJS.Signals]> = [];
+    const commands = vi.fn(async () => null);
+    await stopAgentTree(10, { table: async () => [AGENT, TOOL], commands, signal: (pid, sig) => { sent.push([pid, sig]); }, alive: () => false, log: () => undefined, interruptWaitMs: 20, termGraceMs: 20, pollMs: 5 });
+    expect(commands.mock.calls.length).toBeGreaterThan(1);
+    expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10]));
+  });
+
+  it('reads the table again after the command lines: a PID that was reused meanwhile is not signalled', async () => {
+    let reused = false;
+    const sent: number[] = [];
+    await stopAgentTree(10, {
+      table: async () => [AGENT, reused ? { ...TOOL, ppid: 1, start: 'Fri Oct 30 09:00:00 2026' } : TOOL],
+      commands: async (pids) => { reused = true; return new Map(pids.map((p) => [p, 'sleep 60'])); },
+      signal: (pid) => { sent.push(pid); },
+      interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(new Set(sent)).toEqual(new Set([10]));
+  });
+
   it('reads the table and its tree by parent PID', () => {
     const rows = parseProcTable('  10     1 Ss   Thu Oct 29 10:00:00 2026\n  11    10 S    Thu Oct 29 10:00:01 2026\n  13    11 Z+   Thu Oct 29 10:00:02 2026\n  12     1 R    Thu Oct 29 09:00:00 2026\n');
     expect(rows[1]).toEqual({ pid: 11, ppid: 10, start: 'Thu Oct 29 10:00:01 2026' });

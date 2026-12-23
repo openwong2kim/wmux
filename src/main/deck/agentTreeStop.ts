@@ -60,6 +60,8 @@ const TERM_GRACE_MS = 2_000;
 const POLL_MS = 100;
 /** Reads of the table before it counts as unreadable. */
 const TABLE_TRIES = 3;
+/** Rounds of command lines read for processes started meanwhile. */
+const COMMAND_ROUNDS = 5;
 
 function defaultAlive(pid: number): boolean {
   try {
@@ -123,14 +125,18 @@ async function readCommands(pids: readonly number[]): Promise<ReadonlyMap<number
   const native = await readLinuxProcessTable(true);
   if (native) return new Map(native.filter((r) => pids.includes(r.pid)).map((r) => [r.pid, r.args ?? '']));
   return new Promise((resolve) => {
-    execFile('ps', ['-o', 'pid=,command=', '-ww', '-p', pids.join(',')], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024 }, (_err, stdout) => {
+    execFile('ps', ['-o', 'pid=,command=', '-ww', '-p', pids.join(',')], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
       // `ps` exits 1 when one of them is gone; what it printed still holds.
+      if (err && typeof err.code !== 'number') {
+        resolve(null);
+        return;
+      }
       const out = new Map<number, string>();
       for (const line of String(stdout ?? '').split('\n')) {
         const m = /^\s*(\d+)\s+(.*)$/.exec(line);
         if (m) out.set(Number(m[1]), m[2]);
       }
-      resolve(out.size > 0 ? out : null);
+      resolve(out);
     });
   });
 }
@@ -209,13 +215,26 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
     return true;
   };
   /** Before anything but the agent is signalled: a gateway below it is found
-   *  and left out of `tracked`. */
+   *  and left out of `tracked`, which is read again last, since the command
+   *  lines may take seconds. False when either cannot be read. */
+  const checked = new Set<string>();
   const leaveGateways = async (): Promise<boolean> => {
-    const below = tracked.map((r) => r.pid).filter((p) => p !== pid);
-    if (below.length === 0) return true;
-    const before = gateways.size;
-    for (const [p, command] of (await (deps.commands ?? readCommands)(below)) ?? []) if (GATEWAY_COMMAND.test(command)) gateways.add(p);
-    return gateways.size === before || update();
+    for (let round = 0; round < COMMAND_ROUNDS; round++) {
+      const below = tracked.filter((r) => r.pid !== pid && !checked.has(`${r.pid} ${r.start}`));
+      if (below.length === 0) return true;
+      let commands: ReadonlyMap<number, string> | null = null;
+      for (let i = 0; i < TABLE_TRIES && !commands; i++) {
+        if (i > 0) await sleep(poll);
+        commands = await (deps.commands ?? readCommands)(below.map((r) => r.pid));
+      }
+      if (!commands) return false;
+      for (const r of below) {
+        checked.add(`${r.pid} ${r.start}`);
+        if (GATEWAY_COMMAND.test(commands.get(r.pid) ?? '')) gateways.add(r.pid);
+      }
+      if (!(await update())) return false;
+    }
+    return true;
   };
 
   // 1. Hermes's own cleanup first. The table was read just above, with no
