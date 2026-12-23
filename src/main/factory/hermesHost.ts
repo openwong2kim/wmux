@@ -166,8 +166,11 @@ export class HermesHost {
   }
 
   /** An install is due while a bot is in a turn: look again soon, so it runs
-   *  between two turns even when no bot asks then. */
+   *  between two turns even when no bot asks then. Agents that wait for a
+   *  message are let go at every look: their next turn waits for the install,
+   *  so turns that overlap cannot hold it off. */
   private checkAgainSoon(): void {
+    for (const a of this.adapters) if (a.agentLive() && !a.agentBusy()) a.releaseAgent();
     if (this.dueTimer || this.stopping) return;
     this.dueTimer = setTimeout(() => {
       this.dueTimer = undefined;

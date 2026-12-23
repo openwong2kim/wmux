@@ -358,6 +358,13 @@ describe('oldHermesCopies', () => {
     expect(old({ recordHome: root })).toEqual([]);
   });
 
+  it('leaves a copy whose build did not finish for a day, not only an hour', () => {
+    const { envs, old } = setup();
+    write(path.join(envs, copy('b'), '.build-incomplete'), '');
+    expect(old({ now: Date.now() + 2 * 60 * 60_000 })).toEqual([path.join(envs, copy('c'))]);
+    expect(old()).toHaveLength(2);
+  });
+
   it('leaves links alone, and names none behind a linked folder', () => {
     const { root, envs, old } = setup();
     const target = path.join(dir, 'target');

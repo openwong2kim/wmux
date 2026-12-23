@@ -426,7 +426,11 @@ const COPY_BUILD_MS = 60 * 60_000;
  *  facts.json does not name; none when anything is not as expected, or when R
  *  could be the owner's own Hermes home. Left for later: a copy a process
  *  started from in the last day (its lease file), such as a setup tab, and one
- *  made in the last hour, unless it is one of `built`, wmux's own finished ones. */
+ *  made in the last hour, or in the last day when its build never finished,
+ *  unless it is one of `built`, wmux's own finished ones. A lease counts by its
+ *  file's age: whether its lock is still held needs a lock call Node does not
+ *  have, so a copy a process has run on for over a day without a new lease can
+ *  be removed under it. */
 export function oldHermesCopies(root: string, install: HermesInstall, built: ReadonlySet<string> = new Set(), now = Date.now(), ownerHome = defaultHermesHome()): string[] {
   try {
     const home = fs.realpathSync.native(root);
@@ -452,7 +456,7 @@ export function oldHermesCopies(root: string, install: HermesInstall, built: Rea
       if (!COPY_NAME.test(name) || facts.includes(name)) return false;
       const st = fs.lstatSync(full);
       if (!st.isDirectory() || fs.realpathSync.native(full) !== full) return false;
-      return !leased(name) && (built.has(name) || Math.max(st.mtimeMs, st.birthtimeMs) < now - COPY_BUILD_MS);
+      return !leased(name) && (built.has(name) || Math.max(st.mtimeMs, st.birthtimeMs) < now - (fs.existsSync(path.join(full, '.build-incomplete')) ? COPY_LEASE_MS : COPY_BUILD_MS));
     }).map((name) => path.join(dir, name));
   } catch {
     return [];

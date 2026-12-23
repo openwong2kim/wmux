@@ -175,6 +175,24 @@ describe('HermesHost gateway', () => {
     expect(fs.existsSync(copies[0])).toBe(true);
   });
 
+  it('an install that is due lets the agents that wait for a message go at every look, never one in a turn', () => {
+    const h = host() as unknown as { register(x: never): void; checkAgainSoon(): void; stopping: boolean; dueTimer?: NodeJS.Timeout };
+    const agent = (busy: boolean) => {
+      const a = { live: true, busy, agentLive: () => a.live, agentBusy: () => a.busy, releaseAgent: () => { a.live = false; } };
+      h.register(a as never);
+      return a;
+    };
+    const inTurn = agent(true);
+    const idle = agent(false);
+    h.checkAgainSoon();
+    expect([inTurn.live, idle.live]).toEqual([true, false]);
+    // The turn ends and another bot's began: the look after that lets this one go.
+    inTurn.busy = false;
+    h.checkAgainSoon();
+    expect(inTurn.live).toBe(false);
+    clearTimeout(h.dueTimer);
+  });
+
   it('a gateway state file that cannot be read keeps bots out, before the start and after it', async () => {
     const h = host();
     writeGateway(108);
