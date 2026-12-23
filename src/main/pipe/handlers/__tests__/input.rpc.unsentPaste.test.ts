@@ -42,7 +42,9 @@ let turnStartedAt: number | undefined;
  */
 let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; token: string; paste?: UnsentPaste }>; accept: boolean; dropped?: number;
   /** Its answer to a take-back (absent: a daemon without one), and the text each was asked with (undefined: a held one). */
-  takeBack?: 'gone' | 'left' | 'no-box' | 'unknown'; asked?: Array<UnsentPaste | undefined> } | null;
+  takeBack?: 'gone' | 'left' | 'no-box' | 'unknown'; asked?: Array<UnsentPaste | undefined>;
+  /** A take-back takes this long. */
+  erasing?: Promise<void> } | null;
 /** How many of the daemon's next agent-state reads fail (a timeout). */
 let unreadable: number;
 /** How many times the daemon counts each held write (its chunks that landed). */
@@ -88,6 +90,7 @@ function harness() {
       ...(daemonHold.takeBack ? {
         takeBackPaste: async (id: string, _token: string, paste?: UnsentPaste) => {
           (daemonHold!.asked ??= []).push(paste);
+          await daemonHold!.erasing;
           const answer = daemonHold!.takeBack!;
           if (answer === 'gone') daemonHold!.held[id] = false;
           if (answer === 'left') daemonHold!.held[id] = true;
@@ -390,6 +393,27 @@ describe('a paste left unsent in the input box (#3390)', () => {
         stops('pty-a');
         await vi.waitFor(() => expect(written()).toEqual(['\x1b[200~a reply\x1b[201~', '\r']), { timeout: 5_000 });
       }
+    });
+
+    it('a second message on the task that waited for the pane meanwhile stays behind the one taken back', async () => {
+      let erased: () => void = () => undefined;
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', erasing: new Promise((resolve) => { erased = resolve; }) };
+      const wiring = harness();
+      answers = [PROCESS, PROCESS, { tier: 'none', reason: 'not-foreground', pasteShown: true }];
+      const opts = { senderTaskIds: ['t-1'] };
+      const first = wiring.gatedSubmit('pty-a', 'reply A', 'Claude Code', opts);
+      await vi.waitFor(() => expect(daemonHold?.asked).toHaveLength(1), { timeout: 5_000 });
+      const second = wiring.gatedSubmit('pty-a', 'reply B', 'Claude Code', opts);
+      answers = [PROCESS];
+      erased();
+      expect(await first).toMatchObject({ ok: false, takenBack: true, stored: true });
+      expect(await second).toMatchObject({ ok: false, stored: true });
+      expect(written()).toEqual(['\x1b[200~reply A\x1b[201~']);
+      keys['pty-a'] = 0;
+      stops('pty-a');
+      await vi.waitFor(() => expect(written()).toHaveLength(3), { timeout: 5_000 });
+      stops('pty-a');
+      await vi.waitFor(() => expect(written().slice(1)).toEqual(['\x1b[200~reply A\x1b[201~', '\r', '\x1b[200~reply B\x1b[201~', '\r']), { timeout: 5_000 });
     });
 
     it('says when the box may have the only copy: a broadcast or a bot\'s message, not a task, a mention or a notice', async () => {

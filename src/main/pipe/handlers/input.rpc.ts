@@ -1485,7 +1485,9 @@ export async function gatedPasteSubmit(
   const takeBack = async (refusal: GatedSubmitRefusal): Promise<GatedSubmitRefusal> => {
     const own = guard?.takeBackOwn ? await guard.takeBackOwn(pasted) : null;
     // `unknown`: it may still be erasing, so a key of ours would only get in its way.
-    if (own !== null && own !== 'no-box') return { ...refusal, pasted: true, cleared: own === 'gone', pasteShown: true, ...(own === 'gone' ? { takenBack: true as const } : {}) };
+    // Typed again later, a cleared conversation is not cleared again.
+    if (own === 'gone') return withFresh({ ...refusal, pasted: true, cleared: true, pasteShown: true, takenBack: true });
+    if (own !== null && own !== 'no-box') return { ...refusal, pasted: true, cleared: false, pasteShown: true };
     let cleared = false;
     try {
       await write(ptyId, '\x15');
@@ -3156,8 +3158,16 @@ export function registerInputRpc(
     return floor;
   };
 
+  /** A live task message's place among its task's messages for the pane; both are asked with the pane's locks held. */
+  interface TaskOrder {
+    /** An earlier message of the task was stored while this one waited for the pane. */
+    behind: () => boolean;
+    /** The daemon took this message's paste back whole: store it before the next delivery gets the pane. */
+    keep: (refusal: GatedSubmitRefusal) => Promise<boolean>;
+  }
+
   /** The gated delivery itself: every check, the paste and the Enter. */
-  const deliverGated = async (ptyId: string, text: string, agent: string | null | undefined, opts: GatedSubmitOptions | undefined): Promise<GatedSubmitResult> => {
+  const deliverGated = async (ptyId: string, text: string, agent: string | null | undefined, opts: GatedSubmitOptions | undefined, order?: TaskOrder): Promise<GatedSubmitResult> => {
     const senders: DeliverySenders = {
       ...(opts?.senderTaskIds?.length ? { taskIds: opts.senderTaskIds } : {}),
       ...(opts?.senderSendKey ? { sendKey: opts.senderSendKey } : {}),
@@ -3323,6 +3333,7 @@ export function registerInputRpc(
       if (unsentPort && !before) return unreadableHold;
       const held = await heldByUnsentPaste(before);
       if (held) return held;
+      if (order?.behind()) return { ok: false, reason: 'fresh_context_busy', detail: 'delivery: an earlier message on this task waits to be typed again; nothing was written' };
       return { ok: true, keysBefore: typeof before?.keyInputRevision === 'number' ? before.keyInputRevision : undefined };
     };
     // The submit receipt's workspace, from main's mirror only: a renderer
@@ -3365,6 +3376,7 @@ export function registerInputRpc(
         const floor = keysBefore === undefined ? undefined : keysBefore + ownWrites;
         unsentPaste.set(ptyId, { at, keys: await settledKeyRevision(ptyId, floor) });
       }
+      if (!result.ok && order && takenBackToRetry(result) && (await order.keep(result))) return { ...result, stored: true };
       return result;
     };
     /** One log line for every delivery pasted and then not submitted. */
@@ -3514,10 +3526,10 @@ export function registerInputRpc(
   // RETRY_HOLD_MS (set where the entry is submitted).
   const retrying = new Set<string>();
   const liveOn = new Map<string, number>();
-  const deliverLive: typeof deliverGated = async (ptyId, text, agent, opts) => {
+  const deliverLive: typeof deliverGated = async (ptyId, text, agent, opts, order) => {
     liveOn.set(ptyId, (liveOn.get(ptyId) ?? 0) + 1);
     try {
-      return await deliverGated(ptyId, text, agent, opts);
+      return await deliverGated(ptyId, text, agent, opts, order);
     } finally {
       const n = (liveOn.get(ptyId) ?? 1) - 1;
       if (n > 0) liveOn.set(ptyId, n);
@@ -3796,17 +3808,19 @@ export function registerInputRpc(
           stored: true,
         };
       }
-      const result = await deliverLive(ptyId, text, agent, opts);
-      if (result.ok) return result;
+      const result = await deliverLive(ptyId, text, agent, opts, taskId ? {
+        behind: () => pending.heldFor(ptyId, taskId) !== undefined,
+        keep: (refusal) => storeForLater(ptyId, taskId, text, agent, opts, refusal.reason, refusal.freshContextApplied === true, true),
+      } : undefined);
+      if (result.ok || result.stored) return result;
       // Kept: a local task's text the gate could not check, that met a
       // usage-limit hold, that another delivery kept off the pane, or that
       // found the agent's input box not a plain prompt, with nothing pasted.
-      // Or one whose paste the daemon took back whole (takenBackToRetry).
+      // (One whose paste the daemon took back whole was stored under the pane's lock.)
       // Anything a person or a dialog is part of is not, and neither is a
       // pane with no verified agent (agent_unverified).
-      const again = takenBackToRetry(result);
-      const keep = taskId && (again || (!result.pasted && (STORE_ON_REFUSAL.has(result.reason) || result.composerNotPlain === true)));
-      return keep && (await storeForLater(ptyId, taskId, text, agent, opts, result.reason, result.freshContextApplied === true, again))
+      const keep = taskId && !result.pasted && (STORE_ON_REFUSAL.has(result.reason) || result.composerNotPlain === true);
+      return keep && (await storeForLater(ptyId, taskId, text, agent, opts, result.reason, result.freshContextApplied === true))
         ? { ...result, stored: true }
         : result;
     },
