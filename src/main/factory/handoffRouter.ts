@@ -80,6 +80,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
+import { cardMarksOf } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -1219,6 +1220,8 @@ export class HandoffRouter {
       // marked, so the pointer does not tie that thread to this one.
       refs: { handoffId: result.id, threadId: root.threadId, ...(root.opensThread !== true ? { pointer: 'askedIn' as const } : {}) },
       ...(this.guestOf(root) || this.guestOf(result) ? { origin: 'guest' as const } : {}),
+      // The bot's words in the title; a signed-in conversation dispatches nothing.
+      ...(cardMarksOf(root.from.botId, root.createdAt) ? { marks: { botId: root.from.botId, tainted: true as const } } : {}),
     }, ownerCard && ownerCard.threadId === saidIn && ownerCard.kind === 'human' ? { replyTo: ownerCard.id } : undefined);
     // Written once per result: the mark is on the result itself.
     const now = card ? this.records.get(resultId) : null;
@@ -1661,6 +1664,7 @@ export class HandoffRouter {
       refs: { ...(h.payload.refs ?? {}), handoffId: h.id, decisionId: decision.id },
       state: 'open',
       ...(h.intro ? { greeting: true as const } : {}),
+      writtenAt: h.createdAt,
       ...(this.guestOf(h) ? { origin: 'guest' as const } : {}),
     }, replyTo ? { replyTo } : undefined);
     return { decision };
@@ -1895,7 +1899,10 @@ export class HandoffRouter {
     this.closeQuestionCard(h);
     const ws = partyWorkspace(h.from);
     if (ws) {
+      const asked = this.questionCardId(h);
+      const marks = (asked ? this.opts.rooms()?.get(ws, asked)?.marks : undefined) ?? (h.from.kind === 'bot' ? cardMarksOf(h.from.botId, h.createdAt) : undefined);
       this.opts.rooms()?.append({
+        ...(marks ? { marks } : {}),
         workspaceId: ws,
         threadId: h.threadId,
         kind: 'fact',

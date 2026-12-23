@@ -14,6 +14,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
+import { __resetConversationMarksForTesting, conversationMarks, endConversation, markConversation, startConversation } from '../../../factory/conversationMarks';
 import { clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
@@ -871,6 +872,52 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       .toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mentions no other bot') });
     // The same bot without the narrowed token is not confined by this rule.
     expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: true });
+  });
+
+  it('a card keeps its conversation\'s marks, and reading it after a new conversation sets them on the reader', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead');
+    const s = setup([a, b]);
+    const dm = `dm:${a.id}` as ThreadId;
+    const clean = { tainted: false, signedIn: false };
+    const card = (title: string, threadId: ThreadId = dm) => handleRoomPost({ kind: 'status', title, threadId }, asBot(a), s.deps) as Promise<{ ok: true; card: RoomCard }>;
+    const stored = (id: string) => s.writer.get('ws1', id)?.marks;
+    try {
+      startConversation(b.id, clean, { fresh: true });
+      startConversation(a.id, clean, { fresh: true });
+      expect(stored((await card('Before any reading')).card.id)).toBeUndefined();
+      markConversation(a.id, 'tainted');
+      const outside = await card('What the page said', 'general');
+      expect(outside.card).not.toHaveProperty('marks');
+      expect(stored(outside.card.id)).toEqual({ botId: a.id, tainted: true });
+      const plan = await handleRoomPost({ kind: 'proposal', title: 'Outside plan', threadId: dm }, asBot(a), s.deps) as { card: RoomCard };
+      expect(await handleRoomResolve({ workspaceId: 'ws1', cardId: plan.card.id, resolution: 'no' }, OPERATOR, s.deps)).toMatchObject({ ok: true });
+      expect(s.writer.find('ws1', (c) => c.title === 'Resolved: Outside plan')?.marks).toEqual({ botId: a.id, tainted: true });
+      // Another bot reads it as before: its own marks do not change.
+      expect(handleRoomRead({ threadId: 'general' }, asBot(b), s.deps)).toMatchObject({ ok: true, cards: [{ title: 'What the page said' }] });
+      expect(conversationMarks(b.id)).toEqual(clean);
+      // The bot itself, in a new conversation, is marked by reading or finding it.
+      for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'page' }, asBot(a), s.deps)]) {
+        endConversation(a.id);
+        startConversation(a.id, clean, { fresh: true });
+        expect(JSON.stringify(read())).not.toContain('"marks"');
+        expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: false });
+      }
+      // A signed-in task's data marks whoever reads it.
+      markConversation(a.id, 'signedIn');
+      expect(stored((await card('What the sign-in showed')).card.id)).toEqual({ botId: a.id, tainted: true, signedIn: true });
+      s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'Private figures' });
+      expect((handleRoomSearch({ query: 'figures' }, asBot(b), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
+      expect(conversationMarks(b.id)).toEqual({ tainted: true, signedIn: true });
+      // A restart keeps the stamp, and words written before a new conversation but posted later get one.
+      const again = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined });
+      expect(again.get('ws1', outside.card.id)?.marks).toEqual({ botId: a.id, tainted: true });
+      startConversation(a.id, clean, { fresh: true });
+      const late = s.writer.append({ workspaceId: 'ws1', threadId: dm, kind: 'question', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'Asked before', writtenAt: 1 });
+      expect(late?.marks).toEqual({ botId: a.id, tainted: true, signedIn: true });
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('another bot reads none of its 1:1, by thread or by search; it reads its own, and the owner reads both', async () => {

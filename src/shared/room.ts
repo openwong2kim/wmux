@@ -278,6 +278,26 @@ export interface RoomCard {
    *  of its bots in a turn on the owner's message or another bot's mention
    *  there. These cards make up the group's round (GROUP_ROUND_LIMITS). */
   groupTurn?: true;
+  /** Main-written: the marks the bot's conversation held when it wrote the
+   *  card (main/factory/conversationMarks.ts), or those of the bot's card a
+   *  main-written one repeats. Absent: none, or a card from before marks were
+   *  kept, which reads as unmarked. Never set by a room.post param and never
+   *  shown to a bot (cardForBot) or a phone. */
+  marks?: CardMarks;
+}
+
+/** RoomCard.marks: whose conversation, and what it had taken in. */
+export interface CardMarks {
+  botId: string;
+  tainted?: true;
+  signedIn?: true;
+}
+
+/** A card as a bot's tool returns it: without main's marks. Pure. */
+export function cardForBot(card: RoomCard): RoomCard {
+  const out = { ...card };
+  delete out.marks;
+  return out;
 }
 
 /** Where a card stands for a reader polling by sinceSeq with `changes`: its
@@ -418,6 +438,8 @@ export interface RoomSearchHit {
   title: string;
   /** A short one-line excerpt around the first match. */
   snippet: string;
+  /** RoomCard.marks; taken off before a bot gets the hit. */
+  marks?: CardMarks;
 }
 
 export interface RoomSearchResult {

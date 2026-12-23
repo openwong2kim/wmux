@@ -53,10 +53,12 @@ import {
   type RoomSearchHit,
   type ThreadId,
   type ThreadSummary,
+  type CardMarks,
 } from '../../shared/room';
 import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { formatLaneRefusal } from './laneRefusalText';
+import { cardMarksOf } from './conversationMarks';
 import { redactStoredSecrets, redactStoredSecretsDeep } from './secretRedaction';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import type { BotGroup } from '../../shared/botGroup';
@@ -550,6 +552,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   // A guest card that does not say whose it is is not a card of this room.
   if (c.kind === 'guest' && !guest) return null;
   const reactions = sanitizeReactions(c.reactions, (id) => BOT_ID_RE.test(id));
+  const marks = sanitizeCardMarks(c.marks);
   return {
     version: 1,
     id: c.id,
@@ -577,7 +580,15 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(reactions ? { reactions } : {}),
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
+    ...(marks ? { marks } : {}),
   };
+}
+
+/** RoomCard.marks, or undefined. */
+function sanitizeCardMarks(value: unknown): CardMarks | undefined {
+  const v = value && typeof value === 'object' ? (value as Partial<CardMarks>) : {};
+  if (typeof v.botId !== 'string' || !v.botId || (v.tainted !== true && v.signedIn !== true)) return undefined;
+  return { botId: v.botId, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}) };
 }
 
 /** A `guest` card's author (RoomCard.guest), or undefined. */
@@ -640,6 +651,11 @@ export interface RoomCardInput {
   origin?: 'guest' | 'clean';
   /** Bot cards only (RoomCard.groupTurn). */
   groupTurn?: true;
+  /** RoomCard.marks of the bot's card this one repeats. A bot's own card is
+   *  stamped from its conversation. */
+  marks?: CardMarks;
+  /** Bot cards only: when the bot wrote the words, if not now. */
+  writtenAt?: number;
 }
 
 /** A post from a bot or the owner: idempotent by clientPostId, and a replyTo
@@ -883,6 +899,7 @@ export class RoomWriter {
     if (input.kind === 'guest' && !guest) return null;
     // A system card derived from a guest-sourced item passes its origin too.
     const fromGuestTurn = input.origin === 'guest' || (input.origin === undefined && actor.kind === 'bot' && guestSourcedTurn(actor));
+    const marks = input.marks ?? (actor.kind === 'bot' ? cardMarksOf(actor.botId, input.writtenAt) : undefined);
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -909,6 +926,7 @@ export class RoomWriter {
       ...(guest ? { guest } : {}),
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
+      ...(marks ? { marks } : {}),
       ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
       ...(extra?.clientPostId ? { clientPostId: extra.clientPostId } : {}),
     };
@@ -1152,7 +1170,7 @@ export class RoomWriter {
         hasMore = true;
         break;
       }
-      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet });
+      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}) });
     }
     return { hits, nextBefore: hits[hits.length - 1]?.seq ?? 0, hasMore };
   }

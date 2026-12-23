@@ -34,7 +34,7 @@ import type { RpcContext } from '../../../shared/rpc';
 import type { PrLaneFacts, PrReviewRead } from '../../../shared/prReview';
 import type { IssueDetailResult, IssueFilter, IssueSummary } from '../../../shared/issueSurface';
 import type { PrVerdictRecord } from '../../../shared/prVerdict';
-import { ROOM_LIMITS, issueThreadId, prThreadId, type RoomCard, type ThreadId } from '../../../shared/room';
+import { ROOM_LIMITS, cardForBot, issueThreadId, prThreadId, type RoomCard, type ThreadId } from '../../../shared/room';
 import type { FactoryRouter } from '../../factory/factoryHost';
 import type { BotDirectoryApi } from '../../factory/botStore';
 import type { RoomWriter } from '../../factory/roomWriter';
@@ -684,7 +684,7 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
       if (!older || !writer.setState(bot.workspaceId, older.id, 'resolved')) break;
     }
   }
-  return { ok: true, card, threadId: card.threadId, items, ...(r.duplicate ? { duplicate: true } : {}) };
+  return { ok: true, card: cardForBot(card), threadId: card.threadId, items, ...(r.duplicate ? { duplicate: true } : {}) };
 }
 
 export function registerFactoryReadHandlers(router: Pick<FactoryRouter, 'register'>, deps: FactoryReadDeps): void {

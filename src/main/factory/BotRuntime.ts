@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkListener, startConversation, type ConversationMarks } from './conversationMarks';
+import { cardMarkNews, conversationMarks, conversationReset, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkListener, setSavedMarksReader, startConversation, type ConversationMarks } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -553,6 +553,10 @@ export class BotRuntime {
     });
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as NodeJS.Timeout));
     setConversationMarkListener((botId, m) => this.saveMarks(botId, m));
+    setSavedMarksReader((botId) => {
+      const rec = this.deps.sessions.get(botId);
+      return rec ? savedMarks(rec) : null;
+    });
   }
 
   /** A mark set on a bot's own (not a guest's) conversation goes into its
@@ -851,6 +855,7 @@ export class BotRuntime {
     if (this.running.has(botId)) return { ok: false, code: 'running', message: 'stop the turn first' };
     this.endSession(botId);
     this.deps.sessions.delete(botId);
+    conversationReset(botId);
     this.pushStatus(botId);
     return { ok: true, status: this.status(botId) as BotStatus };
   }
@@ -1406,7 +1411,12 @@ export class BotRuntime {
       if (item.threadId && !this.googleWake(item) && r.kind !== 'checkback') {
         // Only a guest-sourced wake sees guest cards in its thread.
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
-        if (tail) thread = { threadId: item.threadId, cards: tail.cards.slice(-WAKE_THREAD_TAIL_CARDS), truncated: tail.truncated, ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
+        // What this conversation has not taken in stays out of it; the owner's
+        // own words stay, without the bot's title they repeat.
+        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c) === null ? [c]
+          : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }] : []));
+        const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length;
+        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
       }
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's
@@ -1889,6 +1899,7 @@ export class BotRuntime {
     }
     for (const botId of [...this.live.keys()]) this.endSession(botId);
     setConversationMarkListener(null);
+    setSavedMarksReader(null);
   }
 }
 

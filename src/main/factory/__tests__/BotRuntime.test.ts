@@ -1184,6 +1184,41 @@ describe('BotRuntime', () => {
     expect(r.adapters[0].prompts[0]).toContain('SAID TO THIS BOT');
   });
 
+  it('a new conversation is not shown what the bot wrote in a marked one, and still is shown the owner\'s words and another bot\'s', async () => {
+    const at = Date.now() - 60_000;
+    let id = '';
+    const card = (n: number, by: 'me' | 'other' | 'owner', marks?: { tainted?: true; signedIn?: true }) => ({
+      version: 1, id: `c${n}`, seq: n, workspaceId: 'ws-1', threadId: 'general', kind: by === 'owner' ? 'fact' : 'status', at, title: `TITLE-${n}`, body: `BODY-${n}`,
+      actor: by === 'owner' ? { kind: 'human' } : { kind: 'bot', workspaceId: 'ws-1', botId: by === 'me' ? id : 'bot-other' },
+      ...(marks ? { marks: { botId: by === 'other' ? 'bot-other' : id, ...marks } } : {}),
+    });
+    const cards = () => [card(1, 'me'), card(2, 'me', { tainted: true }), card(3, 'other', { tainted: true }), card(4, 'other', { tainted: true, signedIn: true }), card(5, 'owner', { tainted: true }), card(6, 'me', { tainted: true, signedIn: true })];
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: cards() as never, truncated: false }) });
+    const r = rig();
+    id = createBot(r);
+    const prompt = async () => { must(r.runtime.wake(id, { threadId: 'general' })); await settle(10); const text = String(r.adapters.at(-1)!.prompts.at(-1)); r.adapters.at(-1)!.end(); await settle(10); return text; };
+    const seen = (text: string) => [1, 2, 3, 4, 5, 6].filter((n) => text.includes(`BODY-${n}`));
+    const first = await prompt();
+    expect(seen(first)).toEqual([1, 3, 5]);
+    expect(first).toContain('3 earlier message(s)');
+    expect(first).not.toContain('TITLE-5');
+    // Being shown another bot's card marks nothing: commands and routines stay as they were.
+    expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+    // Marked by now, it still does not get what came before it started.
+    markConversation(id, 'signedIn');
+    expect(seen(await prompt())).toEqual([1, 3, 4, 5]);
+    // Resumed after a restart, a marked conversation is shown what it wrote.
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    const resumed = String(again.adapters.at(-1)!.prompts.at(-1));
+    expect(seen(resumed)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(resumed).not.toContain('earlier message(s)');
+  });
+
   it('a threaded wake carries the last cards of its thread through the readThreadTail port', async () => {
     const r = rig();
     const id = createBot(r);

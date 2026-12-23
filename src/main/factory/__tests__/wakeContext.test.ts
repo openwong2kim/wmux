@@ -154,6 +154,9 @@ describe('wakeContext', () => {
     const replies = wakeRunReplies(ports(cards), me, room);
     expect(replies.map((r) => [r.name, r.title])).toEqual([['Wmux Reviewer', 'Hello, I review PRs'], ['Wmux 대장', 'I coordinate']]);
     expect(replies[0].body).toHaveLength(600);
+    // One written after reading outside text stays; one with a signed-in task's data does not.
+    const marked = (signedIn: boolean) => [msg, said('bot-0000000b', 'Read a PR', { marks: { botId: 'bot-0000000b', tainted: true, ...(signedIn ? { signedIn: true } : {}) } })];
+    expect([false, true].map((x) => wakeRunReplies(ports(marked(x)), me, room).length)).toEqual([1, 0]);
     // The reply that mentioned this bot is marked for it.
     expect(replies.map((r) => r.toYou ?? false)).toEqual([false, true]);
     expect(wakeRunReplies(ports(cards), me, wake({ kind: 'human', text: 'Hi', source: 'desktop', clientMessageId: 'cp-1' }, 'general'))).toEqual([]);

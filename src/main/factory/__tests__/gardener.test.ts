@@ -174,6 +174,16 @@ describe('gardener — the owner\'s answer to a proposal', () => {
     expect(call.reason.text).toMatch(/```proposal\nAdd a lint rule for missing tests/);
   });
 
+  it('sends a proposal written with a signed-in task\'s data on by its card id only', () => {
+    const r = rig();
+    const marks = { botId: MOA.id, tainted: true as const, signedIn: true as const };
+    r.g.onCardResolved({ workspaceId: 'ws-hq', card: proposal(`${GARDENER_THREAD_PREFIX}unknown-1`, { marks }), resolution: 'yes' });
+    r.g.onCardResolved({ workspaceId: 'ws-hq', card: proposal(`dm:${MOA.id}`, { marks }), resolution: 'yes' });
+    r.g.onCardResolved({ workspaceId: 'ws-hq', card: proposal(`dm:${MOA.id}`, { marks: { botId: MOA.id, tainted: true } }), resolution: 'yes' });
+    const texts = r.wake.mock.calls.map(([w]) => (w as { reason: { text: string } }).reason.text);
+    expect(texts.map((t) => [t.includes('Add a lint rule'), t.includes('Three corrections'), t.includes('c-9')])).toEqual([[false, false, true], [false, false, true], [true, false, true]]);
+  });
+
   it('falls back to the Coordinator workspace\'s maintainer, else the Coordinator itself; says so when neither can take it', () => {
     const r = rig();
     const thread = `${GARDENER_THREAD_PREFIX}unknown-1`;
