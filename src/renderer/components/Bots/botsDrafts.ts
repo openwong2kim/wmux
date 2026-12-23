@@ -6,17 +6,21 @@
 // typed. Only a 1:1's own thread is kept: a group's thread ids are not unique
 // to one chat.
 import { dmThreadBot } from '../../../shared/room';
+import type { ChatAttachment } from '../Chat/chatAttachments';
 
 /** A post main did not take: sent again unchanged (`key`), it carries the
  *  same id, so a message already in the room is not posted twice. */
 export interface FailedPost { key: string; clientPostId: string }
+
+/** A message that came back: its words, its photos, and its last send. */
+export interface ReturnedMessage { text: string; photos: ChatAttachment[]; post: FailedPost | null }
 
 const drafts = new Map<string, string>();
 const failed = new Map<string, FailedPost>();
 /** Messages whose chat closed while they were sending and that did not go.
  *  Never joined to other words: each comes back alone, to an empty box, so
  *  sent again unchanged it is the same message. */
-const returned = new Map<string, Array<{ text: string; post: FailedPost | null }>>();
+const returned = new Map<string, ReturnedMessage[]>();
 /** The open chats, told when a message of theirs came back. */
 const open = new Map<string, () => void>();
 let focusNext: string | null = null;
@@ -51,14 +55,14 @@ export function openDraftBox(threadId: string, cameBack: () => void): () => void
   return () => { if (open.get(threadId) === cameBack) open.delete(threadId); };
 }
 
-export function returnMessage(threadId: string, text: string, post: FailedPost | null): void {
-  if (!text.trim() || !dmThreadBot(threadId)) return;
-  returned.set(threadId, [...(returned.get(threadId) ?? []), { text, post }]);
+export function returnMessage(threadId: string, message: ReturnedMessage): void {
+  if ((!message.text.trim() && message.photos.length === 0) || !dmThreadBot(threadId)) return;
+  returned.set(threadId, [...(returned.get(threadId) ?? []), message]);
   open.get(threadId)?.();
 }
 
 /** The oldest message that came back, handed over once. */
-export function takeReturned(threadId: string): { text: string; post: FailedPost | null } | null {
+export function takeReturned(threadId: string): ReturnedMessage | null {
   const [first, ...rest] = returned.get(threadId) ?? [];
   if (rest.length > 0) returned.set(threadId, rest);
   else returned.delete(threadId);

@@ -1542,17 +1542,19 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       keepDraft(threadId, withoutSuggested(left, suggestedNow.current), failedPost.current);
     };
   }, [threadId]);
-  // A message that did not go after its chat closed comes back once the box is
-  // empty and nothing is being sent, with the line that says it failed.
+  // A message that did not go after its chat closed comes back, photos
+  // included, once the box is empty and nothing is being sent, with the line
+  // that says it failed.
   useEffect(() => {
-    if (textNow.current || inFlight) return;
+    if (textNow.current || photos.length > 0 || inFlight) return;
     const back = takeReturned(threadId);
     if (!back) return;
     failedPost.current = back.post;
     textNow.current = back.text;
     setText(back.text);
+    setPhotos(back.photos);
     setError(t('room.composer.failed'));
-  }, [text, inFlight, cameBack, threadId]);
+  }, [text, photos, inFlight, cameBack, threadId]);
   // The pending approval requests whose cards this conversation shows now,
   // whatever thread a card sits in (a 1:1: this bot's, in any room; a view
   // narrowed to a thread shows that thread's cards and those linking it).
@@ -1643,8 +1645,8 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     } finally {
       sending.current = null;
       // Words added to it while it was sending: kept as edited, not twice.
-      const edited = textNow.current !== submitted && textNow.current.includes(submitted.trim());
-      if (closed.current && !went && !edited) returnMessage(threadId, posted ? submitted : withoutSuggested(submitted, offered), failedPost.current);
+      const edited = !!submitted.trim() && textNow.current !== submitted && textNow.current.includes(submitted.trim());
+      if (closed.current && !went && !edited) returnMessage(threadId, { text: posted ? submitted : withoutSuggested(submitted, offered), photos, post: failedPost.current });
       setInFlight(false);
     }
   }, [api, inFlight, refusal, text, photos, workspaceId, threadId, mentions, picks, t, locale, onSent]);
