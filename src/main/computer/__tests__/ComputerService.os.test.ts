@@ -39,13 +39,13 @@ function fakeHelper(apps: Record<string, { app: AppInfo; window: WindowInfo }>, 
       switch (method) {
         case 'resolveTarget':
           if (!target) throw new ComputerError('app_not_found', 'no such app');
-          return target;
+          return params.window ? { ...target, window: { ...target.window, id: String(params.window) } } : target;
         case 'getAppState': {
           const found = Object.values(apps).find((t) => t.app.id === params.app || `pid:${t.app.pid}` === params.app)!;
           const state: AppState = {
             snapshotId: `s${++snapshotSeq}`,
             app: found.app,
-            window: found.window,
+            window: params.window ? { ...found.window, id: String(params.window) } : found.window,
             ...(params.mode !== 'vision' && { tree }),
             ...(params.mode === 'ax'
               ? { screenshotStatus: { status: 'skipped' } }
@@ -417,7 +417,7 @@ describe('ComputerService', () => {
   it('lets one agent drive at a time until its lock goes idle', async () => {
     const { service, advance } = makeService();
     const a = await service.getAppState(AGENT_A, { app: 'Notepad' });
-    const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
+    const b = await service.getAppState(AGENT_B, { app: 'Notepad', window: 'w-second' });
     await service.control(AGENT_A, { action: 'pressKey', snapshotId: a.snapshotId, key: 'Enter' });
     expect(await codeOf(service.control(AGENT_B, { action: 'pressKey', snapshotId: b.snapshotId, key: 'Enter' }))).toBe('input_busy');
     expect(service.inputHolder()).toBe('agent-a');
@@ -478,7 +478,7 @@ describe('ComputerService', () => {
     const paneB: ComputerAgent = { key: 'claude-code @ ws-1/pty-2', label: 'claude-code in workspace "api"' };
     const a = await service.getAppState(paneA, { app: 'Notepad' });
     // Consent is per session: B is asked for itself.
-    const b = await service.getAppState(paneB, { app: 'Notepad' });
+    const b = await service.getAppState(paneB, { app: 'Notepad', window: 'w-second' });
     expect(consent).toHaveBeenCalledTimes(2);
     expect(consent.mock.calls.map((c) => (c as unknown as [{ agent: ComputerAgent }])[0].agent.key)).toEqual([paneA.key, paneB.key]);
     // Snapshots are per session.
@@ -500,7 +500,7 @@ describe('ComputerService', () => {
     const { snapshotId } = await service.getAppState(paneA, { app: 'Notepad' });
     for (let i = 0; i < 120; i++) await service.control(paneA, { action: 'pressKey', snapshotId, key: 'a' });
     expect(await codeOf(service.control(paneA, { action: 'pressKey', snapshotId, key: 'a' }))).toBe('input_busy');
-    const b = await service.getAppState(paneB, { app: 'Notepad' });
+    const b = await service.getAppState(paneB, { app: 'Notepad', window: 'w-second' });
     // B is not throttled by A's actions (only by A's lock, which has gone idle here).
     (service as unknown as { lease: { clear(): void } }).lease.clear();
     expect(await codeOf(service.control(paneB, { action: 'pressKey', snapshotId: b.snapshotId, key: 'a' }))).toBe('resolved');
@@ -713,6 +713,7 @@ describe('openApp', () => {
     running?: boolean;
     bundleIds?: Record<string, string | null>;
     blockContext?: BlockContext;
+    bringToFront?: 'never';
   } = {}) {
     const calls: Array<{ method: HelperMethod; params: unknown }> = [];
     const opened = opts.opens ?? textEdit;
@@ -743,6 +744,7 @@ describe('openApp', () => {
       stopKey: fakeStopKey(),
       blockContext: () => opts.blockContext ?? {},
       platform: 'darwin',
+      bringToFront: () => opts.bringToFront ?? 'always',
     });
     return { service, calls, consent };
   }
@@ -781,6 +783,32 @@ describe('openApp', () => {
     expect(calls[1].params).toEqual({ app: 'TextEdit' });
     expect(consent).not.toHaveBeenCalled();
     expect(service.inputHolder()).toBe('agent-a');
+  });
+
+  it('launches nothing while the user does not let agents bring windows to the front', async () => {
+    const { service, calls } = openAppService({ bringToFront: 'never' });
+    expect(await codeOf(service.openApp(AGENT_A, { app: 'TextEdit' }))).toBe('front_not_allowed');
+    expect(await dispositionOf(service.openApp(AGENT_A, { app: 'TextEdit' }))).toBe('not_delivered');
+    expect(calls.some((c) => c.method === 'openApp')).toBe(false);
+    expect(service.inputHolder()).toBeNull();
+  });
+
+  it('gives the opened window to the agent, or says who already works in it', async () => {
+    const { service } = openAppService();
+    expect((await service.openApp(AGENT_A, { app: 'TextEdit' })).window).not.toHaveProperty('usedBy');
+    (service as unknown as { lease: { clear(): void } }).lease.clear();
+    expect((await service.openApp(AGENT_B, { app: 'TextEdit' })).window).toMatchObject({ usedBy: 'agent-a' });
+  });
+
+  it('does not launch for a pane that closed while the request waited its turn', async () => {
+    const { service } = openAppService();
+    const helper = (service as unknown as { deps: { createHelper: () => HelperLike } }).deps.createHelper();
+    const request = vi.spyOn(helper, 'request');
+    await service.openApp({ ...AGENT_A, ptyId: 'pty-a' }, { app: 'TextEdit' });
+    const beforeSend = request.mock.calls.find((c) => c[0] === 'openApp')?.[2];
+    expect(() => beforeSend?.()).not.toThrow();
+    service.endPane('pty-a');
+    expect(() => beforeSend?.()).toThrow(/pane of this agent was closed/);
   });
 
   it('uses the hello the helper already gave instead of asking for capabilities', async () => {

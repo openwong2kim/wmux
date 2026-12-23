@@ -213,7 +213,7 @@ export class HelperProcess {
     return this.stderrTail;
   }
 
-  request<M extends HelperMethod>(method: M, params: HelperMethods[M]['params']): Promise<HelperMethods[M]['result']> {
+  request<M extends HelperMethod>(method: M, params: HelperMethods[M]['params'], beforeSend?: () => void): Promise<HelperMethods[M]['result']> {
     const generation = this.abortGeneration;
     let written = false;
     const assertCurrent = () => {
@@ -245,6 +245,7 @@ export class HelperProcess {
       const sent = method === 'releaseInput' && this.heldInput
         ? mergeRelease(this.heldInput, params as ReleaseInputParams)
         : params;
+      beforeSend?.();
       written = true;
       const result = (await this.send(running, method, sent)) as HelperMethods[M]['result'];
       if (method === 'releaseInput' && (result as { released?: unknown })?.released === true) this.markReleased();

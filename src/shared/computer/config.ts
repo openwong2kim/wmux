@@ -66,7 +66,29 @@ export function readComputerUseAllowOtherWmux(configPath: string = computerUseCo
   return readBooleanKey(configPath, 'allowOtherWmux') === true;
 }
 
+/**
+ * When an agent may take the person's front window, pointer and focus:
+ * `always` or `never`. Input that reaches a window in the background is not affected.
+ */
+export const BRING_TO_FRONT_VALUES = ['always', 'never'] as const;
+export type BringToFront = (typeof BRING_TO_FRONT_VALUES)[number];
+
+export function isBringToFront(value: unknown): value is BringToFront {
+  return (BRING_TO_FRONT_VALUES as readonly unknown[]).includes(value);
+}
+
+/** Anything but one of the values reads as the default, `always`. */
+export function readComputerUseBringToFront(configPath: string = computerUseConfigPath()): BringToFront {
+  const value = readKey(configPath, 'bringToFront');
+  return isBringToFront(value) ? value : 'always';
+}
+
 function readBooleanKey(configPath: string, key: 'askPerApp' | 'overlay' | 'allowOtherWmux'): boolean | undefined {
+  const value = readKey(configPath, key);
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function readKey(configPath: string, key: string): unknown {
   let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'), (k, value) =>
@@ -76,8 +98,7 @@ function readBooleanKey(configPath: string, key: 'askPerApp' | 'overlay' | 'allo
     return undefined;
   }
   if (!parsed || typeof parsed !== 'object') return undefined;
-  const value = (parsed as Record<string, unknown>)[key];
-  return typeof value === 'boolean' ? value : undefined;
+  return (parsed as Record<string, unknown>)[key];
 }
 
 /** What Settings › Computer use shows, over IPC. */
@@ -109,6 +130,8 @@ export interface ComputerUseSettingsPayload {
   overlay?: boolean;
   /** Agents may drive other wmux instances; this one stays blocked (opt-in; default off). */
   allowOtherWmux?: boolean;
+  /** When agents may bring windows to the front (default `always`). */
+  bringToFront?: BringToFront;
   /**
    * The helper's OS grants, from its last hello or capabilities read. Absent
    * when the helper could not be asked (off, missing, unsupported).

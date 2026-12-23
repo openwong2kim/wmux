@@ -351,8 +351,11 @@ async function stopTask(
  * is not interrupted — it is the caller's, and it ends by itself with the
  * bot's one line — but its wake is marked stopped all the same, so it
  * launches no further worker.
+ *
+ * `keepRoutines` (Delete bot, which switched the bot off first): its routines
+ * are left as that switch left them.
  */
-export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: string; keepTurn?: boolean; off?: boolean } = {}): Promise<FactoryStopResult> {
+export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: string; keepTurn?: boolean; off?: boolean; keepRoutines?: boolean } = {}): Promise<FactoryStopResult> {
   const log = ports.log ?? ((m: string) => console.warn(m));
   const now = (ports.now ?? Date.now)();
   const off = scope.off === true;
@@ -460,7 +463,7 @@ export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: 
   // is read at the moment of the stop, so work started after it (bots
   // switched on again while it runs) is left alone.
   let routinesPaused: number | undefined;
-  if (ports.pauseRoutines) {
+  if (ports.pauseRoutines && scope.keepRoutines !== true) {
     try {
       routinesPaused = ports.pauseRoutines(scope.botId, rest ? resting : undefined);
     } catch (err) {

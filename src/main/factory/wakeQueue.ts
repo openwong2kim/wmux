@@ -473,6 +473,15 @@ export class WakeQueue implements WakeSinkApi {
     return ready[0] ? copyItem(ready[0]) : null;
   }
 
+  /** What the bot runs next, in order (held and expired items left out). */
+  upcoming(botId: string): WakeItem[] {
+    const now = this.now();
+    return this.items
+      .filter((i) => i.botId === botId && i.state === 'queued' && (i.notBefore === undefined || i.notBefore <= now) && !this.expired(i, now))
+      .sort((a, b) => a.priority - b.priority || a.enqueuedAt - b.enqueuedAt)
+      .map(copyItem);
+  }
+
   /** The earliest `notBefore` among a bot's held items, or null. */
   nextHeldAt(botId: string): number | null {
     const now = this.now();

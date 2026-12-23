@@ -234,7 +234,11 @@ export interface WindowInfo {
    * filesystem path or a shell parse name (`::{GUID}`). Absent when unknown.
    */
   shellLocation?: string;
-  /** Windows only: the owner window's id, for an owned window such as a dialog. */
+  /**
+   * Windows only, for an owned window such as a dialog: the id of the topmost
+   * listed window of the same process that owns it, so a dialog of a dialog
+   * names the main window. Absent when only hidden windows own it.
+   */
   ownerId?: string;
 }
 

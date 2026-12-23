@@ -7,6 +7,7 @@
 // lets every adapter's turn settle, then stops R's gateway.
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { BotBinding } from '../../shared/bot';
 import { HERMES_MCP_FIX_COMMAND, hermesVersionStatus, type HermesReadiness } from '../../shared/hermesEngine';
@@ -15,6 +16,7 @@ import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService } from './approvals';
 import { getWmuxDir } from '../../daemon/config';
 import {
+  HERMES_OPTIONAL_RETRY_MS,
   hermesHasModel,
   hermesConfigGet,
   hermesGate,
@@ -33,6 +35,8 @@ import {
   probeHermesMcp,
   processInfo,
   realPath,
+  hermesGatewayStateUnreadable,
+  oldHermesCopies,
   readHermesGatewayState,
   resolveHermesExecutable,
   runHermes,
@@ -42,7 +46,7 @@ import {
   type HermesRun,
   type ProcessInfo,
 } from './hermesEngine';
-import { readHermesInstall, type HermesInstallRead } from './hermesInstall';
+import { readHermesInstall, type HermesInstall, type HermesInstallRead } from './hermesInstall';
 
 /** How long the owner has to answer a Hermes permission card (Hermes's own
  *  approvals.timeout, 300 s, is the backstop behind it). */
@@ -56,6 +60,12 @@ const READINESS_CACHE_MS = 15_000;
  *  turns get to settle, then how long Hermes's own gateway stop gets before
  *  the gateway's PID is signalled. */
 const QUIT_SETTLE_MS = 4_000;
+/** The next look when the optional packages are due but Hermes is in use. */
+const OPTIONAL_RETRY_BUSY_MS = 60_000;
+/** The next look when an install is due and a bot is in a turn. */
+const INSTALL_DUE_MS = 5_000;
+/** How often old copies of the packages are looked for. */
+const OLD_COPIES_MS = 60 * 60_000;
 const QUIT_STOP_MS = 2_500;
 
 export interface HermesHostDeps {
@@ -93,8 +103,8 @@ function defaultKill(pid: number): void {
 }
 
 export class HermesHost {
-  /** Gateway PIDs of R that wmux saw start after its own spawn, this run. */
-  private readonly owned = new Set<number>();
+  /** Gateway PIDs of R that wmux saw start after its own spawn, this run, and when. */
+  private readonly owned = new Map<number, number>();
   private readonly adapters = new Set<AcpBrainAdapter>();
   private readonly run: HermesRun;
   private readonly preparer: HermesPreparer;
@@ -103,6 +113,10 @@ export class HermesHost {
   private stopping: Promise<void> | null = null;
   private cached: { at: number; value: HermesReadiness } | null = null;
   private inFlight: Promise<HermesReadiness> | null = null;
+  private optionalRetry: NodeJS.Timeout | undefined;
+  private dueTimer: NodeJS.Timeout | undefined;
+  /** The last removeOldCopies: when, and how many installs there were then. */
+  private swept = { at: 0, built: 0 };
 
   constructor(private readonly deps: HermesHostDeps) {
     // Every Hermes process in R starts here (the probe and the bots' agents
@@ -112,7 +126,17 @@ export class HermesHost {
       const unseeded = seedHermesHome(opts.env.HERMES_HOME);
       return unseeded ? { code: 1, stdout: '', stderr: unseeded } : run(exe, args, opts);
     };
-    this.preparer = new HermesPreparer(this.run);
+    this.preparer = new HermesPreparer(this.run, {
+      // An agent that waits for a message would start its next turn without a
+      // check: let go, it comes back through one, on the same session.
+      onStart: () => {
+        for (const a of this.adapters) if (a.agentLive()) a.releaseAgent();
+      },
+      onOptionalFailed: (detail) => {
+        this.log(`[hermes] the optional packages could not be added (${detail}); bots run without them, tried again later`);
+        this.retryOptionalIn(HERMES_OPTIONAL_RETRY_MS);
+      },
+    });
     this.log = deps.log ?? ((l) => console.log(l));
     this.pidAlive = deps.pidAlive ?? defaultPidAlive;
   }
@@ -134,11 +158,40 @@ export class HermesHost {
    *  and R's copy of its dependencies is built (started here when not). */
   private gate(): HermesGate {
     fs.mkdirSync(this.root(), { recursive: true, mode: 0o700 });
-    return hermesGate({ root: this.root(), exe: this.exe(), env: this.env(), preparer: this.preparer, read: (exe) => this.readInstall(exe) });
+    return hermesGate({ root: this.root(), exe: this.exe(), env: this.env(), preparer: this.preparer, mayInstall: ![...this.adapters].some((a) => a.agentLive() && a.agentBusy()), read: (exe) => this.readInstall(exe) });
   }
 
   private readInstall(exe: string): HermesInstallRead {
     return (this.deps.readInstall ?? ((e) => readHermesInstall(e, realPath(defaultHermesHome()))))(exe);
+  }
+
+  /** An install is due while a bot is in a turn: look again soon, so it runs
+   *  between two turns even when no bot asks then. */
+  private checkAgainSoon(): void {
+    if (this.dueTimer || this.stopping) return;
+    this.dueTimer = setTimeout(() => {
+      this.dueTimer = undefined;
+      if (!this.stopping) void this.readiness(true);
+    }, INSTALL_DUE_MS);
+    this.dueTimer.unref?.();
+  }
+
+  /** Try the optional packages again in `ms`: every Hermes that starts
+   *  meanwhile waits for that install, so not while a bot is in a turn, a check
+   *  runs or the owner sets Hermes up. */
+  private retryOptionalIn(ms: number): void {
+    clearTimeout(this.optionalRetry);
+    this.optionalRetry = setTimeout(() => {
+      if (this.stopping) return;
+      const adapters = [...this.adapters];
+      if (this.preparer.busy || this.inFlight || this.cached?.value.reason === 'not-set-up' || adapters.some((a) => a.agentBusy())) {
+        this.retryOptionalIn(OPTIONAL_RETRY_BUSY_MS);
+        return;
+      }
+      this.preparer.retryOptional();
+      void this.readiness(true);
+    }, ms);
+    this.optionalRetry.unref?.();
   }
 
   /** Whether a Hermes bot can run here (writes R's settings when wrong).
@@ -166,9 +219,15 @@ export class HermesHost {
       return { ready: false, reason: 'unknown', message: `Hermes could not be checked (${String(err).slice(0, 200)}).` };
     }
     const exe = this.exe();
+    if (!gate.ok && gate.waiting) this.checkAgainSoon();
     if (!gate.ok || !exe) return gate.ok ? { ready: false, reason: 'not-installed' } : gate.readiness;
-    await this.ensureOwnGateway();
-    return hermesReadiness({
+    const unreadable = this.stateRefusal(gate.install.version);
+    if (unreadable) return unreadable;
+    if (!(await this.ensureOwnGateway(gate.install.commit))) {
+      return { ready: false, reason: 'updating', version: gate.install.version, message: 'Another Hermes bot is finishing its turn on the release before the update.' };
+    }
+    this.removeOldCopies(gate.install);
+    const readiness = await hermesReadiness({
       root: this.root(),
       exe,
       version: gate.install.version,
@@ -184,6 +243,30 @@ export class HermesHost {
         }
       },
     });
+    return gate.optional ? { ...readiness, optional: gate.optional } : readiness;
+  }
+
+  /** Remove the copies of Hermes's dependencies nothing in R uses any more,
+   *  after an install and once an hour: only while no bot's agent and no gateway runs. A
+   *  failure is logged and changes nothing else. */
+  private removeOldCopies(install: HermesInstall): void {
+    if (this.preparer.busy || (this.swept.built === this.preparer.built.size && Date.now() - this.swept.at < OLD_COPIES_MS) || [...this.adapters].some((a) => a.agentLive())) return;
+    const state = readHermesGatewayState(this.root());
+    if (state && this.pidAlive(state.pid)) return;
+    this.swept = { at: Date.now(), built: this.preparer.built.size };
+    for (const dir of oldHermesCopies(this.root(), install, this.preparer.built)) {
+      void fs.promises.rm(dir, { recursive: true, force: true }).then(
+        () => this.log(`[hermes] removed an old copy of Hermes's packages: ${dir}`),
+        (err: unknown) => this.log(`[hermes] could not remove an old copy of Hermes's packages (${dir}): ${String(err)}`),
+      );
+    }
+  }
+
+  /** A gateway state file that is there but cannot be read: nothing says what
+   *  runs in R. */
+  private stateRefusal(version?: string): HermesReadiness | null {
+    if (!hermesGatewayStateUnreadable(this.root())) return null;
+    return { ready: false, reason: 'unknown', ...(version ? { version } : {}), message: `wmux could not read ${path.join(this.root(), 'gateway_state.json')}. Quit wmux, delete that file and start wmux again.` };
   }
 
   /** Why the setup tab may not open yet (the version is not supported, or R
@@ -219,24 +302,37 @@ export class HermesHost {
   /** Record R's running gateway as wmux's (it started after wmux's spawn). */
   markOwned(): void {
     const state = readHermesGatewayState(this.root());
-    if (state && this.pidAlive(state.pid) && isHermesGatewayOf(this.root(), state)) this.owned.add(state.pid);
+    if (state && this.pidAlive(state.pid) && isHermesGatewayOf(this.root(), state) && !this.owned.has(state.pid)) this.owned.set(state.pid, Date.now());
   }
 
   /** Before a Hermes process attaches: a running gateway of R that wmux did
    *  not see start this run, or that a viewer did not auto-start
    *  (`--idle-exit`), is stopped, so the next one starts with wmux's
    *  environment. Not while a bot's agent is attached: that gateway was
-   *  started by wmux's own viewer, and a stop would end its turn. */
-  async ensureOwnGateway(): Promise<void> {
+   *  started by wmux's own viewer, and a stop would end its turn. When it
+   *  still runs another release than `commit` (an update), the attached agents
+   *  are let go once none is in a turn; false while one is. */
+  async ensureOwnGateway(commit?: string): Promise<boolean> {
     const state = readHermesGatewayState(this.root());
-    if (!state || !this.pidAlive(state.pid)) return;
-    if ([...this.adapters].some((a) => a.agentLive())) {
-      this.markOwned();
-      return;
+    if (!state || !this.pidAlive(state.pid)) return true;
+    // One still running the release before an update is replaced too.
+    const old = commit !== undefined && state.codeSha !== undefined && state.codeSha !== commit;
+    // So is one started before the optional packages were added, which it
+    // does not see (they are added while no agent is attached).
+    const partial = (this.owned.get(state.pid) ?? Infinity) < this.preparer.optionalAt;
+    const live = [...this.adapters].filter((a) => a.agentLive());
+    if (live.length > 0) {
+      if (!old) {
+        this.markOwned();
+        return true;
+      }
+      if (live.some((a) => a.agentBusy())) return false;
+      for (const a of live) a.releaseAgent();
     }
-    if (this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return;
-    this.log(`[hermes] restarting a gateway of wmux's Hermes home that wmux did not start (pid ${state.pid})`);
+    if (!old && !partial && this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return true;
+    this.log(`[hermes] restarting a gateway of wmux's Hermes home that ${old ? 'runs another Hermes release' : partial ? 'started before all packages were there' : 'wmux did not start'} (pid ${state.pid})`);
     await this.stopGateway();
+    return true;
   }
 
   /** Whether Hermes's own stop may run: the owner may have updated Hermes
@@ -244,7 +340,8 @@ export class HermesHost {
    *  release's dependencies. Files only, never a build. */
   private stopCommandFits(exe: string): boolean {
     const r = this.readInstall(exe);
-    return r.ok && hermesVersionStatus(r.install.version) === 'ok' && hermesPrepared(realPath(this.root()), r.install);
+    // It would wait for a running install too.
+    return r.ok && !this.preparer.busy && hermesVersionStatus(r.install.version) === 'ok' && hermesPrepared(realPath(this.root()), r.install);
   }
 
   /** Stop R's gateway: Hermes's own stop (which interrupts live sessions,
@@ -291,6 +388,8 @@ export class HermesHost {
       },
       sessionStarted: () => {
         this.markOwned();
+        const unreadable = this.stateRefusal();
+        if (unreadable) return hermesNotReadyMessage(unreadable);
         const state = readHermesGatewayState(this.root());
         const platforms = state ? Object.keys(state.platforms) : [];
         return platforms.length > 0
@@ -326,6 +425,8 @@ export class HermesHost {
    *  interrupts a turn still running). */
   shutdown(): Promise<void> {
     if (!this.stopping) {
+      clearTimeout(this.optionalRetry);
+      clearTimeout(this.dueTimer);
       this.stopping = (async () => {
         await Promise.race([
           Promise.allSettled([...this.adapters].map((a) => a.shutdown())),

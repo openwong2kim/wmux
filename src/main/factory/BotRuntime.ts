@@ -274,17 +274,21 @@ interface RunningTurn {
   interrupted: boolean;
   /** Cancelled because the factory was switched off. */
   offSwitch: boolean;
+  /** The BotStatus.ownerMessages last told to the window (pushWaiting). */
+  waiting?: string;
+  /** It started on My Hermes, whatever the profile says since. */
+  own: boolean;
   /** Ends the turn's wait on the engine now. */
   stop: () => void;
   stopped: Promise<'stop'>;
 }
 
-function runningTurn(item: WakeItem, startedAt: number): RunningTurn {
+function runningTurn(item: WakeItem, startedAt: number, own: boolean): RunningTurn {
   let stop = (): void => undefined;
   const stopped = new Promise<'stop'>((resolve) => {
     stop = () => resolve('stop');
   });
-  return { item, startedAt, adapter: null, interrupted: false, offSwitch: false, stop, stopped };
+  return { item, startedAt, adapter: null, interrupted: false, offSwitch: false, own, stop, stopped };
 }
 
 /** What later factory modules plug into the runtime (the roles module's
@@ -498,7 +502,7 @@ export function __resetBotRuntimePortsForTesting(): void {
   ports = {};
 }
 
-export type BotActionResult = { ok: true; status: BotStatus } | { ok: false; code: 'not_found' | 'not_running' | 'running' | 'park_changed'; message: string };
+export type BotActionResult = { ok: true; status: BotStatus } | { ok: false; code: 'not_found' | 'not_running' | 'running' | 'park_changed' | 'turn_changed'; message: string };
 
 export function botCwd(wmuxDir: string, botId: string): string {
   return path.join(wmuxDir, 'factory', 'bots', botId);
@@ -580,6 +584,7 @@ export class BotRuntime {
       ...(sessionId ? { sessionId } : {}),
       ...(run ? { currentTurn: { wakeId: run.item.id, startedAt: run.startedAt, ...(run.item.threadId ? { threadId: run.item.threadId } : {}) } } : {}),
       queueDepth: this.deps.queue.depth(botId),
+      ...this.ownerMessages(profile, run),
       budgetLeft: {
         turnsHour: left.turnsHour,
         turnsDay: left.turnsDay,
@@ -674,6 +679,28 @@ export class BotRuntime {
     return out;
   }
 
+  /** BotStatus.ownerMessages of a bot. */
+  private ownerMessages(profile: BotProfile, run: RunningTurn | undefined): Pick<BotStatus, 'ownerMessages'> {
+    if (!run || run.interrupted || run.own || isOwnHermesEngine(profile.engine)) return {};
+    if (profile.parked && profile.parked.reason !== 'budget') return {};
+    const waiting = this.deps.queue.upcoming(profile.id)
+      .map((i, ahead) => ({ human: i.reason.kind === 'human', ahead, ...(i.threadId ? { threadId: i.threadId } : {}) }))
+      .filter((i) => i.human)
+      .map(({ human: _, ...m }) => m);
+    return waiting.length > 0 ? { ownerMessages: waiting } : {};
+  }
+
+  /** Tell the window when what waits behind a running turn changed. */
+  private pushWaiting(): void {
+    for (const [botId, run] of this.running) {
+      const profile = this.deps.store.get(botId);
+      const waiting = profile ? JSON.stringify(this.ownerMessages(profile, run)) : '{}';
+      if (waiting === (run.waiting ?? '{}')) continue;
+      run.waiting = waiting;
+      this.pushStatus(botId);
+    }
+  }
+
   private pushStatus(botId: string): void {
     const s = this.status(botId);
     if (!s || !this.deps.onStatus) return;
@@ -755,14 +782,14 @@ export class BotRuntime {
   /** Lift any park; the bot's parked wakes go back to the queue, and every
    *  queued wake of this moment may run even out of turns: the owner chose
    *  to spend them (else a budget park would come straight back).
-   *  `errorAt`: an automatic resume, only of the error park made then; any
-   *  other park, such as a pause the owner made since, stays. */
-  resume(botId: string, errorAt?: number): BotActionResult {
-    if (errorAt !== undefined) {
+   *  `parkedAt`: only of the park made then (a sign-in that landed, Resume
+   *  all); any other, such as a pause the owner made since, stays. */
+  resume(botId: string, parkedAt?: number): BotActionResult {
+    if (parkedAt !== undefined) {
       const bot = this.deps.store.get(botId);
       if (!bot) return notFound(botId);
-      if (!bot.enabled || bot.parked?.reason !== 'error' || bot.parked.at !== errorAt) {
-        return { ok: false, code: 'park_changed', message: `bot ${botId} is no longer stopped by that error` };
+      if (!bot.enabled || bot.parked?.at !== parkedAt) {
+        return { ok: false, code: 'park_changed', message: `bot ${botId} is no longer parked as it was then` };
       }
     }
     const rested = !!this.deps.store.get(botId)?.parked?.byStop;
@@ -779,17 +806,22 @@ export class BotRuntime {
     return { ok: true, status: this.status(botId) as BotStatus };
   }
 
-  /** Stop the running turn. It ends `interrupted` and is not replayed. */
-  interrupt(botId: string): BotActionResult {
+  /** Stop the running turn. It ends `interrupted` and is not replayed.
+   *  `wakeId`: only the turn of that wake (Stop and send now), so a message
+   *  that began to run in the meantime is not the one stopped. */
+  interrupt(botId: string, wakeId?: string): BotActionResult {
     if (!this.deps.store.get(botId)) return notFound(botId);
     const run = this.running.get(botId);
     if (!run) return { ok: false, code: 'not_running', message: `bot ${botId} is not running a turn` };
+    if (wakeId !== undefined && run.item.id !== wakeId) return { ok: false, code: 'turn_changed', message: `bot ${botId} runs another turn now` };
     run.interrupted = true;
     try {
       run.adapter?.interrupt();
     } catch {
       /* best effort */
     }
+    // The window stops offering Stop and send now for it.
+    this.pushWaiting();
     return { ok: true, status: this.status(botId) as BotStatus };
   }
 
@@ -1022,6 +1054,7 @@ export class BotRuntime {
     const now = this.now();
     this.sweepBudgetParks(now);
     this.sweepLimitParks(now);
+    this.pushWaiting();
     // Bots with work, most urgent next item first.
     const ready: Array<{ profile: BotProfile; item: WakeItem }> = [];
     for (const botId of this.deps.queue.botsWithQueued()) {
@@ -1104,7 +1137,7 @@ export class BotRuntime {
       if (!started) continue;
       if (run) runStarted.set(run, now);
       this.deps.store.mutateUsage(profile.id, (u) => recordTurn(u, now));
-      this.running.set(profile.id, runningTurn(started, now));
+      this.running.set(profile.id, runningTurn(started, now, isOwnHermesEngine(profile.engine)));
       this.pushStatus(profile.id);
       void this.runTurn(profile, started).catch((err) => {
         console.error(`[factory] bot ${profile.id} turn crashed: ${String(err)}`);
@@ -1522,6 +1555,11 @@ export class BotRuntime {
       const photos = this.wakePhotos(profile, item);
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
       const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;
+      // Stopped before anything reached the engine.
+      if (run?.interrupted) {
+        outcome = 'interrupted';
+        return;
+      }
       lookRan = look;
       const result = await this.drive(s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images);
       // A failed turn that reached the model cost as much as a finished one.
@@ -1710,12 +1748,13 @@ export class BotRuntime {
     const claude = profile.engine.kind === 'claude-sdk' || profile.engine.kind === 'claude-pty';
     const noRetryCode = classifyEngineError(message, { apiKeyMode, claude });
     // Nor a failed My Hermes turn: it may have run part of the owner's
-    // message with the owner's own tools, so it is never sent again.
+    // message with the owner's own tools, so it is never sent again. Only
+    // while Hermes updates is it safe: nothing has reached Hermes then.
     // A sign-in that ran out does not come back by retrying: the bot parks
     // with its Sign in fix at once, a routine run included.
     const noRetry = subscriptionRefused || noRetryCode === 'api_key_missing' || noRetryCode === 'not_logged_in'
       || noRetryCode === 'hermes_not_ready' || noRetryCode === 'hermes_mcp_missing' || noRetryCode === 'hermes_tools_changed'
-      || (outcome === 'failed' && isOwnHermesEngine(profile.engine));
+      || (outcome === 'failed' && isOwnHermesEngine(profile.engine) && !message.startsWith(HERMES_NOT_YET_LEAD));
     const retryIn = outcome === 'failed' && limitNotice === null && !noRetry ? this.transientRetryDelay(item.id, message) : null;
     const finalAttempt = outcome !== 'failed' || noRetry || item.attempts >= WAKE_LIMITS.MAX_ATTEMPTS;
     // Spent network retries stay counted until the wake ends, so the

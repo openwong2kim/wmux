@@ -2,6 +2,7 @@
 // the global cap, budget refusal, retries and parking, engine refusal,
 // interrupt, timeout, resume across a restart, and R8 on quit.
 
+import type { BotStatus } from '../../../shared/bot';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -102,7 +103,7 @@ interface Rig {
   spawns: BotEngineSpawnInput[];
 }
 
-function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles'] } = {}): Rig {
+function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; onStatus?: BotRuntimeDeps['onStatus']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles'] } = {}): Rig {
   const store = new BotStore(botsFilePath(dir), { now: () => clock });
   const sessions = new BotSessionStore(botSessionsPath(dir));
   let runtime: BotRuntime | null = null;
@@ -126,6 +127,7 @@ function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; loa
     settings: () => settings,
     wmuxDir: dir,
     now: () => clock,
+    ...(opts.onStatus ? { onStatus: opts.onStatus } : {}),
     ...(opts.claudeQuota ? { claudeQuota: opts.claudeQuota } : {}),
     ...(opts.workerLoad ? { workerLoad: opts.workerLoad } : {}),
     ...(opts.claudeAccountName ? { claudeAccountName: opts.claudeAccountName } : {}),
@@ -632,7 +634,7 @@ describe('BotRuntime', () => {
     expect(r.runtime.park(other).ok).toBe(true);
   });
 
-  it('an automatic resume lifts only the error park it names', () => {
+  it('a resume that names a park lifts only that one: an error\'s, or the rest of a Stop', () => {
     const r = rig();
     const id = createBot(r);
     r.store.setParked(id, { reason: 'error', at: 7 });
@@ -643,6 +645,17 @@ describe('BotRuntime', () => {
     r.store.setParked(id, { reason: 'error', at: 7 });
     expect(r.runtime.resume(id, 7).ok).toBe(true);
     expect(r.store.get(id)?.parked).toBeUndefined();
+    // Resume all's: resumed and paused again meanwhile, the pause stays.
+    r.runtime.rest(id, 'all');
+    const restedAt = clock;
+    clock += 1;
+    r.runtime.resume(id);
+    r.runtime.park(id);
+    expect(r.runtime.resume(id, restedAt)).toMatchObject({ ok: false, code: 'park_changed' });
+    expect(r.store.get(id)?.parked).toEqual({ reason: 'human', at: clock });
+    r.runtime.resume(id);
+    r.runtime.rest(id, 'all');
+    expect(r.runtime.resume(id, clock).ok).toBe(true);
   });
 
   it('a bot the owner\'s Stop put to rest stays so through a failing turn, a hand park and a restart, until resumed', async () => {
@@ -971,6 +984,49 @@ describe('BotRuntime', () => {
     expect(r.queue.get(item!.id)?.state).toBe('interrupted');
     expect(r.runtime.status(id)?.presence).not.toBe('running');
     expect(r.runtime.interrupt(id)).toMatchObject({ ok: false, code: 'not_running' });
+  });
+
+  it('stop and send now: the waiting owner message runs next, after an earlier one, and only the turn that was shown is stopped', async () => {
+    const pushed: BotStatus[] = [];
+    const r = rig({ onStatus: (s) => { pushed.push(s); } });
+    const id = createBot(r);
+    const first = must(r.runtime.wake(id));
+    await settle();
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+    const a = must(r.runtime.wake(id, { text: 'one' }));
+    clock += 1;
+    const b = must(r.runtime.wake(id, { text: 'two', threadId: `dm:${id}` as never }));
+    await settle();
+    expect(pushed.at(-1)?.ownerMessages).toHaveLength(2);
+    expect(r.runtime.status(id)?.ownerMessages).toEqual([{ ahead: 0 }, { ahead: 1, threadId: `dm:${id}` }]);
+    pushed.length = 0;
+    expect(r.runtime.interrupt(id, first.id)).toMatchObject({ ok: true });
+    expect(pushed.at(-1)?.ownerMessages).toBeUndefined();
+    expect(pushed).toHaveLength(1);
+    // The stopped turn takes no second stop from the window.
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+    await settle(10);
+    expect(r.queue.get(first.id)?.state).toBe('interrupted');
+    expect(r.runtime.currentTurn(id)?.wakeId).toBe(a.id);
+    // A click that arrives late does not stop the owner's own message.
+    expect(r.runtime.interrupt(id, first.id)).toMatchObject({ ok: false, code: 'turn_changed' });
+    expect(r.queue.get(a.id)?.state).toBe('running');
+    expect(r.queue.get(b.id)?.state).toBe('queued');
+    // Paused: stopping would not start the message.
+    r.runtime.park(id);
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+  });
+
+  it('a My Hermes turn does not offer it, also after the bot moved to Claude while it runs', async () => {
+    const r = rig();
+    const id = createBot(r);
+    must(r.runtime.wake(id));
+    await settle();
+    must(r.runtime.wake(id, { text: 'one' }));
+    await settle();
+    expect(r.runtime.status(id)?.ownerMessages).toHaveLength(1);
+    (r.runtime as unknown as { running: Map<string, { own: boolean }> }).running.get(id)!.own = true;
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
   });
 
   it('a turn past turnTimeoutMs is interrupted and counts as a failed attempt', async () => {
@@ -2057,6 +2113,25 @@ describe('BotRuntime: a bot on My Hermes', () => {
     await settle();
     expect(r.adapters[0].prompts[1]).toBe('hello');
     expect(r.notes).toEqual([]);
+  });
+
+  it('a message sent while Hermes updates waits and is sent once it is done: nothing had reached Hermes', async () => {
+    const r = ownRig();
+    const item = must(r.runtime.wake(r.id, { text: 'hello', threadId: `dm:${r.id}` }));
+    await settle();
+    r.adapters[0].end([{ type: 'error', message: `${HERMES_NOT_YET_LEAD} it is being updated.` }]);
+    await settle();
+    expect(r.store.get(r.id)?.parked).toBeUndefined();
+    expect(r.queue.get(item.id)).toMatchObject({ state: 'queued', attempts: 0, notBefore: clock + TRANSIENT_RETRY_BASE_MS });
+    // An error that only quotes those words may follow a prompt: never sent again.
+    __resetBotRuntimePortsForTesting();
+    const q = ownRig();
+    const quoted = must(q.runtime.wake(q.id, { text: 'again', threadId: `dm:${q.id}` }));
+    await settle();
+    q.adapters[0].end([{ type: 'error', message: `Hermes said: ${HERMES_NOT_YET_LEAD}` }]);
+    await settle();
+    expect(q.store.get(q.id)?.parked).toMatchObject({ reason: 'error' });
+    expect(q.queue.get(quoted.id)?.state).toBe('done');
   });
 
   it('refuses, with a room note and no turn: a message outside its 1:1, an unattended or tainted wake, a room another bot or a guest wrote in, and the Run button', async () => {

@@ -114,7 +114,7 @@ import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './b
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
 import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
-import { keepDraft, keptDraft, restoreDraft, takeDraftFocus } from './botsDrafts';
+import { dropDraft, keepDraft, keptDraft, keptFailedPost, openDraftBox, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
 import '../Chat/chatMono.css';
 
 const EMPTY_TREE: readonly BotTreeRow[] = [];
@@ -865,21 +865,48 @@ function useSecondTick(on: boolean): number {
   return now;
 }
 
+/** How long the buttons of a turn that follows a stopped one take no click:
+ *  the second click of a double click would stop it too. */
+const NEXT_TURN_HOLD_MS = 1_000;
+/** The turn (its wake) last stopped here, per bot, until the hold of the next
+ *  one is over. Not in the line's state: the line goes between two turns. */
+const stoppedTurns = new Map<string, string>();
+
 /** One bot's running turn in the rail: "<bot> working · 0:14", its queue,
  *  and Stop — the turn only, neutral (the profile's Stop also ends its
- *  workers). The outcome is a toast. */
-function TurnLine({ row, t, now, readOnly }: { row: FactoryBotRow; t: T; now?: number; readOnly: boolean }) {
+ *  workers). While the owner's message waits behind it (`ahead`: how many
+ *  wakes run before that one), also Stop and send now. The outcome is a
+ *  toast. */
+function TurnLine({ row, ahead, t, now, readOnly }: { row: FactoryBotRow; ahead?: number; t: T; now?: number; readOnly: boolean }) {
   const [busy, setBusy] = useState(false);
   const started = row.status?.currentTurn?.startedAt;
   const tick = useSecondTick(now === undefined);
   const at = now ?? tick;
   const queued = row.status?.queueDepth ?? 0;
-  const stop = async () => {
+  const wakeId = row.status?.currentTurn?.wakeId;
+  const botId = row.bot.id;
+  const [, setHeldOver] = useState(0);
+  const stoppedWake = stoppedTurns.get(botId);
+  const held = stoppedWake !== undefined && stoppedWake !== wakeId;
+  useEffect(() => {
+    if (!held) return undefined;
+    const id = window.setTimeout(() => {
+      stoppedTurns.delete(botId);
+      setHeldOver((n) => n + 1);
+    }, NEXT_TURN_HOLD_MS);
+    return () => window.clearTimeout(id);
+  }, [held, botId, wakeId]);
+  const stop = async (send = false) => {
+    if (wakeId) stoppedTurns.set(botId, wakeId);
     setBusy(true);
     try {
-      const r = await getFactoryBotPort().act('interrupt', row.bot.id);
+      // Only the turn shown: one that ended by itself first needs no stop,
+      // and what waited runs already.
+      const r = await getFactoryBotPort().act('interrupt', row.bot.id, undefined, wakeId);
+      if (wakeId && (r.code === 'turn_changed' || r.code === 'not_running')) return;
+      const stopped = !send ? 'botsPage.chat.turnStopped' : ahead ? 'botsPage.chat.stoppedEarlierFirst' : 'botsPage.chat.stoppedSending';
       useStore.getState().pushToast({
-        message: r.ok ? t('botsPage.chat.turnStopped', { name: row.bot.name }) : (r.message || t('botsPage.chat.turnStopFailed', { name: row.bot.name })),
+        message: r.ok ? t(stopped, { name: row.bot.name }) : (r.message || t('botsPage.chat.turnStopFailed', { name: row.bot.name })),
         level: r.ok ? 'info' : 'error',
       });
     } catch (err) {
@@ -895,13 +922,19 @@ function TurnLine({ row, t, now, readOnly }: { row: FactoryBotRow; t: T; now?: n
         {t('botsPage.chat.botWorking', { name: row.bot.name })}
         {typeof started === 'number' && <span className="tabular-nums text-[var(--text-muted)]">{` · ${elapsed(at - started)}`}</span>}
         {queued > 0 && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.queued', { count: queued })}`}</span>}
+        {!!ahead && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.earlierFirst')}`}</span>}
       </span>
+      {!readOnly && ahead !== undefined && wakeId && (
+        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy || held} data-bots-turn-send-now={row.bot.id} onClick={() => void stop(true)}>
+          {t('botsPage.chat.stopAndSend')}
+        </Button>
+      )}
       {!readOnly && (
         <Button
           size="sm"
           variant="secondary"
-          className="ml-auto"
-          disabled={busy}
+          className={ahead !== undefined && wakeId ? '' : 'ml-auto'}
+          disabled={busy || held}
           data-bots-turn-stop={row.bot.id}
           aria-label={t('botsPage.chat.stopTurnName', { name: row.bot.name })}
           onClick={() => void stop()}
@@ -1017,7 +1050,7 @@ const RAIL_ROWS_MAX = 3;
  *  card). Nothing at all while nothing works; with the bots off, no turns
  *  and no Stop or Resume. */
 function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOpen }: {
-  turns: readonly FactoryBotRow[];
+  turns: ReturnType<typeof conversationTurns>;
   tasks: readonly BotTaskView[];
   t: T;
   now?: number;
@@ -1034,7 +1067,7 @@ function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOp
   const more = rows.length - shownRows.length;
   return (
     <div className="wmux-bots-rail" data-bots-rail role="group" aria-label={t('botsPage.chat.rail')}>
-      {live.map((row) => <TurnLine key={row.bot.id} row={row} t={t} now={now} readOnly={readOnly} />)}
+      {live.map(({ row, ahead }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} t={t} now={now} readOnly={readOnly} />)}
       {shownRows}
       {(more > 0 || all) && rows.length > RAIL_ROWS_MAX && (
         <button
@@ -1461,6 +1494,11 @@ function workerPanelView(workspaceId: string, workers: readonly BotWorker[], tre
   return { name: displayWorkspaceName(ws?.name ?? '', true), state: null, attention: false };
 }
 
+/** What the owner wrote of `text`: the drafted suggestions left out. */
+function withoutSuggested(text: string, suggested: readonly string[]): string {
+  return suggested.reduce((words, s) => words.replace(s, () => ''), text);
+}
+
 function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, t, api, onSent, readOnly, cards = [], prefill, onDraftGone }: {
   conversation: Conversation;
   threadId: ThreadId;
@@ -1490,7 +1528,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   // Photos staged for the next message (BotsPhotos.tsx): local paths main
   // copies into the room when the message is sent.
   const [photos, setPhotos] = useState<ChatAttachment[]>([]);
-  const failedPost = useRef<{ key: string; clientPostId: string } | null>(null);
+  const failedPost = useRef<FailedPost | null>(keptFailedPost(threadId));
   const textNow = useRef(text);
   const workspaceId = workspaceOverride ?? conversation.workspaceId;
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1522,18 +1560,32 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   // a message being sent, nor a suggestion, which is offered again.
   const sending = useRef<string | null>(null);
   const closed = useRef(false);
+  const [cameBack, setCameBack] = useState(0);
   useEffect(() => {
     closed.current = false;
     if (takeDraftFocus(threadId)) {
       pendingCaret.current = textNow.current.length;
       inputRef.current?.focus();
     }
+    const closeBox = openDraftBox(threadId, () => setCameBack((n) => n + 1));
     return () => {
       closed.current = true;
+      closeBox();
       const left = textNow.current === sending.current ? '' : textNow.current;
-      keepDraft(threadId, suggestedNow.current.reduce((words, s) => words.replace(s, () => ''), left));
+      keepDraft(threadId, withoutSuggested(left, suggestedNow.current), failedPost.current);
     };
   }, [threadId]);
+  // A message that did not go after its chat closed comes back once the box is
+  // empty and nothing is being sent, with the line that says it failed.
+  useEffect(() => {
+    if (textNow.current || inFlight) return;
+    const back = takeReturned(threadId);
+    if (!back) return;
+    failedPost.current = back.post;
+    textNow.current = back.text;
+    setText(back.text);
+    setError(t('room.composer.failed'));
+  }, [text, inFlight, cameBack, threadId]);
   // The pending approval requests whose cards this conversation shows now,
   // whatever thread a card sits in (a 1:1: this bot's, in any room; a view
   // narrowed to a thread shows that thread's cards and those linking it).
@@ -1587,10 +1639,15 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     setInFlight(true);
     setError(null);
     sending.current = submitted;
+    const offered = suggestedNow.current;
     let went = false;
+    // Main posted it but a bot could not take it: only the same message,
+    // whole, is a retry.
+    let posted = false;
     try {
       const r = await bridge.post(params);
       went = r.ok;
+      posted = !r.ok && r.code === 'queue_full';
       failedPost.current = r.ok ? null : { key, clientPostId };
       if (r.ok) {
         if (textNow.current === submitted) {
@@ -1618,7 +1675,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       sending.current = null;
-      if (closed.current && !went) restoreDraft(threadId, submitted);
+      // Words added to it while it was sending: kept as edited, not twice.
+      const edited = textNow.current !== submitted && textNow.current.includes(submitted.trim());
+      if (closed.current && !went && !edited) returnMessage(threadId, posted ? submitted : withoutSuggested(submitted, offered), failedPost.current);
       setInFlight(false);
     }
   }, [api, inFlight, refusal, text, photos, workspaceId, threadId, mentions, picks, t, locale, onSent]);
@@ -2112,7 +2171,7 @@ export function DeleteBot({ row, port, t }: { row: FactoryBotRow; port?: BotAdmi
       noteRemovedBotHues([[row.bot.id, hue]]);
       const r = await remove(row.bot.id, hue);
       if (r.ok) {
-        keepDraft(dmThreadId(row.bot.id), '');
+        dropDraft(dmThreadId(row.bot.id));
         useStore.getState().pushToast({ message: t('botsPage.delete.done', { name: row.bot.name }), level: 'info' });
         void loadRoomActors();
       } else {
