@@ -529,7 +529,7 @@ export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSe
   if (Array.isArray(p.bots) && connection) {
     return { ok: false, code: 'connection_key', message: `${p.name} is a connection's key. Choose its bots on the connection.` };
   }
-  const waiting = connection ? [] : (deps.bots?.() ?? []).filter((b) => notYours(store, name, b.id));
+  const waiting = connection ? [] : (deps.bots?.() ?? []).filter((b) => !['missing', undefined].includes(store.refusal({ botId: b.id, names: [name] })?.code));
   const r = store.setRule(p.name, { ...(p.bots !== undefined ? { bots: p.bots as string[] | null } : {}), ...(p.endsAt !== undefined ? { endsAt: p.endsAt as number | null } : {}) });
   if (!r.ok) return { ok: false, code: r.code, message: r.message };
   const writer = deps.writer();

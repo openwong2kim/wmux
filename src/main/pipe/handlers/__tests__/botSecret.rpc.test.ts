@@ -373,6 +373,10 @@ describe('a second bot asks for a key stored for the first', () => {
     const withBots = { ...ownerDeps(), bots: () => [{ id: FIRST, workspaceId: 'ws-1' }, { id: BOT.botId, workspaceId: 'ws-1' }] };
     expect(ownerSetSecretRule({ name: 'NPM_TOKEN', bots: null }, withBots)).toMatchObject({ ok: true });
     expect([writer.get('ws-1', a.cardId)?.state, wakes.length]).toEqual(['open', 0]);
+    // Turned away by the end date: a later one lets it in, and answers it.
+    store.setRule('NPM_TOKEN', { endsAt: 1 });
+    expect(ownerSetSecretRule({ name: 'NPM_TOKEN', endsAt: null }, withBots)).toMatchObject({ ok: true });
+    expect([writer.get('ws-1', a.cardId)?.state, wakes.length]).toEqual(['resolved', 1]);
   });
 });
 
