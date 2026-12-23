@@ -286,11 +286,16 @@ describe('HermesHost before R is ready', () => {
     const spawn = await host.policyFor({ botId: 'bot-0000000a' } as never).prepare();
     expect(spawn).toMatchObject({ ok: false });
     expect((spawn as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
-    expect(calls[0]).toBe('pm install --extra acp --extra mcp');
+    expect(calls).toEqual(['pm install --extra acp --extra mcp']);
+    finish();
+    // The optional packages follow at once; bots wait for that step too.
+    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 5_000 });
+    expect((await host.readiness(true)).reason).toBe('preparing');
+    expect(calls).toEqual(['pm install --extra acp --extra mcp', ALL]);
     finish();
     await vi.waitFor(() => expect(host.setupBlocked()).toBeNull(), { timeout: 5_000 });
     await host.readiness(true);
-    expect(calls.length).toBeGreaterThan(1);
+    expect(calls.length).toBeGreaterThan(2);
     expect(seeded.every((v) => v === false)).toBe(true);
   });
 
