@@ -181,6 +181,21 @@ describe('stopAgentTree (the snapshot)', () => {
     }
   });
 
+  it('a kept gateway outside the agent\'s tree does not shield what shares its parent', async () => {
+    // Both under the login session's service manager (`systemd --user`).
+    const MANAGER: ProcRow = { pid: 5, ppid: 1, start: 'Thu Oct 29 09:00:00 2026' };
+    const OTHER: ProcRow = { pid: 30, ppid: 5, start: 'Thu Oct 29 09:30:00 2026' };
+    const sent: number[] = [];
+    await stopAgentTree(10, {
+      table: async () => [MANAGER, OTHER, { ...AGENT, ppid: 5 }, TOOL],
+      keep: () => [30],
+      commands: async (pids) => new Map(pids.map((p) => [p, 'sleep 60'])),
+      signal: (pid) => { sent.push(pid); },
+      interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(new Set(sent)).toEqual(new Set([10, 11]));
+  });
+
   it('leaves a gateway that is still starting, known only by its command line', async () => {
     const WRAPPER: ProcRow = { pid: 19, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
     const GATEWAY: ProcRow = { pid: 20, ppid: 19, start: 'Thu Oct 29 10:00:02 2026' };

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -125,6 +125,33 @@ describe('HermesHost gateway', () => {
     writeGateway(104);
     await other.ensureOwnGateway();
     expect(stops()).toBe(5);
+  });
+
+  it('tries the optional packages again when no bot is in a turn, letting waiting agents go first', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = host() as unknown as { register(a: never): void; retryOptionalIn(ms: number): void; readiness: () => Promise<unknown>; preparer: { retryOptional(): void } };
+      const checked = vi.spyOn(h, 'readiness').mockResolvedValue({ ready: true });
+      const retried = vi.spyOn(h.preparer, 'retryOptional');
+      let busy = true;
+      let live = true;
+      h.register({ agentLive: () => live, agentBusy: () => busy, releaseAgent: () => { live = false; } } as never);
+      h.retryOptionalIn(1_000);
+      vi.advanceTimersByTime(1_000);
+      expect([live, retried.mock.calls.length]).toEqual([true, 0]);
+      busy = false;
+      vi.advanceTimersByTime(60_000);
+      expect([live, retried.mock.calls.length, checked.mock.calls.length]).toEqual([false, 1, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a gateway state file that cannot be read keeps bots out, before the start and after it', async () => {
+    const h = host();
+    writeGateway(108);
+    fs.writeFileSync(path.join(hermesRoot(dir), 'gateway_state.json'), '{"pid": 10');
+    expect(h.policyFor({ botId: 'bot-0000000a' } as never).sessionStarted()).toMatch(/gateway_state\.json/);
   });
 
   it('on quit stops only a gateway it started, signalling it when Hermes\'s stop does not', async () => {

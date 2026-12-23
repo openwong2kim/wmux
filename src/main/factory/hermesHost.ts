@@ -7,6 +7,7 @@
 // lets every adapter's turn settle, then stops R's gateway.
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { BotBinding } from '../../shared/bot';
 import { HERMES_MCP_FIX_COMMAND, hermesVersionStatus, type HermesReadiness } from '../../shared/hermesEngine';
@@ -15,6 +16,7 @@ import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService } from './approvals';
 import { getWmuxDir } from '../../daemon/config';
 import {
+  HERMES_OPTIONAL_RETRY_MS,
   hermesHasModel,
   hermesConfigGet,
   hermesGate,
@@ -33,6 +35,7 @@ import {
   probeHermesMcp,
   processInfo,
   realPath,
+  hermesGatewayStateUnreadable,
   readHermesGatewayState,
   resolveHermesExecutable,
   runHermes,
@@ -56,6 +59,8 @@ const READINESS_CACHE_MS = 15_000;
  *  turns get to settle, then how long Hermes's own gateway stop gets before
  *  the gateway's PID is signalled. */
 const QUIT_SETTLE_MS = 4_000;
+/** The next look when the optional packages are due but Hermes is in use. */
+const OPTIONAL_RETRY_BUSY_MS = 60_000;
 const QUIT_STOP_MS = 2_500;
 
 export interface HermesHostDeps {
@@ -103,6 +108,7 @@ export class HermesHost {
   private stopping: Promise<void> | null = null;
   private cached: { at: number; value: HermesReadiness } | null = null;
   private inFlight: Promise<HermesReadiness> | null = null;
+  private optionalRetry: NodeJS.Timeout | undefined;
 
   constructor(private readonly deps: HermesHostDeps) {
     // Every Hermes process in R starts here (the probe and the bots' agents
@@ -112,7 +118,12 @@ export class HermesHost {
       const unseeded = seedHermesHome(opts.env.HERMES_HOME);
       return unseeded ? { code: 1, stdout: '', stderr: unseeded } : run(exe, args, opts);
     };
-    this.preparer = new HermesPreparer(this.run, { log: (l) => this.log(l) });
+    this.preparer = new HermesPreparer(this.run, {
+      onOptionalFailed: (detail) => {
+        this.log(`[hermes] the optional packages could not be added (${detail}); bots run without them, tried again later`);
+        this.retryOptionalIn(HERMES_OPTIONAL_RETRY_MS);
+      },
+    });
     this.log = deps.log ?? ((l) => console.log(l));
     this.pidAlive = deps.pidAlive ?? defaultPidAlive;
   }
@@ -131,15 +142,34 @@ export class HermesHost {
   }
 
   /** Whether R's Hermes may be run at all: the install is one wmux supports
-   *  and R's copy of its dependencies is built (started here when not).
-   *  `idle`: HermesPreparer.ensure. */
-  private gate(idle = false): HermesGate {
+   *  and R's copy of its dependencies is built (started here when not). */
+  private gate(): HermesGate {
     fs.mkdirSync(this.root(), { recursive: true, mode: 0o700 });
-    return hermesGate({ root: this.root(), exe: this.exe(), env: this.env(), preparer: this.preparer, idle, read: (exe) => this.readInstall(exe) });
+    return hermesGate({ root: this.root(), exe: this.exe(), env: this.env(), preparer: this.preparer, read: (exe) => this.readInstall(exe) });
   }
 
   private readInstall(exe: string): HermesInstallRead {
     return (this.deps.readInstall ?? ((e) => readHermesInstall(e, realPath(defaultHermesHome()))))(exe);
+  }
+
+  /** Try the optional packages again in `ms`: every Hermes that starts
+   *  meanwhile waits for that install, so not while a bot is in a turn, a check
+   *  runs or the owner sets Hermes up. Agents that wait for a message are let
+   *  go; the next one starts them again on the same session. */
+  private retryOptionalIn(ms: number): void {
+    clearTimeout(this.optionalRetry);
+    this.optionalRetry = setTimeout(() => {
+      if (this.stopping) return;
+      const adapters = [...this.adapters];
+      if (this.preparer.busy || this.inFlight || this.cached?.value.reason === 'not-set-up' || adapters.some((a) => a.agentBusy())) {
+        this.retryOptionalIn(OPTIONAL_RETRY_BUSY_MS);
+        return;
+      }
+      for (const a of adapters) if (a.agentLive()) a.releaseAgent();
+      this.preparer.retryOptional();
+      void this.readiness(true);
+    }, ms);
+    this.optionalRetry.unref?.();
   }
 
   /** Whether a Hermes bot can run here (writes R's settings when wrong).
@@ -162,13 +192,14 @@ export class HermesHost {
   private async check(): Promise<HermesReadiness> {
     let gate: HermesGate;
     try {
-      // One check runs at a time, and a spawn follows its own at once.
-      gate = this.gate(![...this.adapters].some((a) => a.agentLive()));
+      gate = this.gate();
     } catch (err) {
       return { ready: false, reason: 'unknown', message: `Hermes could not be checked (${String(err).slice(0, 200)}).` };
     }
     const exe = this.exe();
     if (!gate.ok || !exe) return gate.ok ? { ready: false, reason: 'not-installed' } : gate.readiness;
+    const unreadable = this.stateRefusal(gate.install.version);
+    if (unreadable) return unreadable;
     if (!(await this.ensureOwnGateway(gate.install.commit))) {
       return { ready: false, reason: 'updating', version: gate.install.version, message: 'Another Hermes bot is finishing its turn on the release before the update.' };
     }
@@ -189,6 +220,13 @@ export class HermesHost {
       },
     });
     return gate.optional ? { ...readiness, optional: gate.optional } : readiness;
+  }
+
+  /** A gateway state file that is there but cannot be read: nothing says what
+   *  runs in R. */
+  private stateRefusal(version?: string): HermesReadiness | null {
+    if (!hermesGatewayStateUnreadable(this.root())) return null;
+    return { ready: false, reason: 'unknown', ...(version ? { version } : {}), message: `wmux could not read ${path.join(this.root(), 'gateway_state.json')}. Quit wmux, delete that file and start wmux again.` };
   }
 
   /** Why the setup tab may not open yet (the version is not supported, or R
@@ -310,6 +348,8 @@ export class HermesHost {
       },
       sessionStarted: () => {
         this.markOwned();
+        const unreadable = this.stateRefusal();
+        if (unreadable) return hermesNotReadyMessage(unreadable);
         const state = readHermesGatewayState(this.root());
         const platforms = state ? Object.keys(state.platforms) : [];
         return platforms.length > 0
@@ -345,6 +385,7 @@ export class HermesHost {
    *  interrupts a turn still running). */
   shutdown(): Promise<void> {
     if (!this.stopping) {
+      clearTimeout(this.optionalRetry);
       this.stopping = (async () => {
         await Promise.race([
           Promise.allSettled([...this.adapters].map((a) => a.shutdown())),

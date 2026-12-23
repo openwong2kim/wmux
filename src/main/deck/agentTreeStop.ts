@@ -169,18 +169,20 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const log = deps.log ?? ((line: string) => console.warn(line));
   /** Hermes gateways seen below the agent by their command line. */
   const gateways = new Set<number>();
-  // With what the kept process runs under, up to the agent: Hermes 1.0 starts
-  // its gateway through a small process that ends it when stopped.
-  const keepIn = (rows: readonly ProcRow[]): number[] => {
+  /** PIDs left alone from the first time they were seen. */
+  const kept = new Set<number>();
+  // With what the kept process runs under, as far as that is below the agent:
+  // Hermes 1.0 starts its gateway through a small process that ends it when
+  // stopped. `ours`: the agent's tree in `rows`.
+  const keepIn = (rows: readonly ProcRow[], ours: readonly ProcRow[]): number[] => {
     const parentOf = new Map(rows.map((r) => [r.pid, r.ppid]));
-    const out = new Set<number>();
-    for (let p of [...(deps.keep?.() ?? []), ...gateways]) {
-      while (p !== pid && p > 1 && !out.has(p)) {
-        out.add(p);
-        p = parentOf.get(p) ?? 0;
-      }
+    const below = new Set(ours.map((r) => r.pid));
+    for (const p of [...(deps.keep?.() ?? []), ...gateways]) {
+      if (p === pid) continue;
+      kept.add(p);
+      for (let up = parentOf.get(p) ?? 0; up !== pid && below.has(up) && !kept.has(up); up = parentOf.get(up) ?? 0) kept.add(up);
     }
-    return [...out];
+    return [...kept];
   };
   const send = (p: number, sig: NodeJS.Signals): void => {
     try {
@@ -214,7 +216,8 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
 
   const first = await read();
   if (!first) return agentOnly(true, 'before the stop');
-  let tracked = followTree(treeOf(pid, first, keepIn(first)), first, keepIn(first));
+  const whole = treeOf(pid, first);
+  let tracked = followTree(whole, first, keepIn(first, whole));
   // Not in the table (gone, or the PID is no longer the agent's): nothing is signalled.
   const agent = tracked.find((r) => r.pid === pid);
   if (!agent) return;
@@ -223,7 +226,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const update = async (): Promise<boolean> => {
     const rows = await read();
     if (!rows) return false;
-    tracked = followTree(tracked, rows, keepIn(rows));
+    tracked = followTree(tracked, rows, keepIn(rows, followTree(tracked, rows, [])));
     return true;
   };
   /** Before anything but the agent is signalled: a gateway below it is found
