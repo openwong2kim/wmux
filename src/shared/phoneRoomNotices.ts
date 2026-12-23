@@ -150,6 +150,8 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'memory.tidyOff': titled('memory.tidyOff'),
   // The owner deleted a key a bot asked for or last used (botSecret.rpc.ts).
   'secret.deleted': bodied('secret.deleted', { name: 'string' }),
+  // The owner does not have a key a bot asked for (botSecret.rpc.ts).
+  'secret.declined': bodied('secret.declined', { name: 'string' }),
   // A bot on My Hermes: a wake not sent to it, one title per `refusal`
   // (myHermesTurn.ts), and a cancelled turn that did not end in time (myHermesHost.ts).
   'wake.refused': { args: { refusal: 'string' }, titles: OWN_HERMES_REFUSALS.map((r) => `room.notice.wake.refused.${r}`) },

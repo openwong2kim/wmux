@@ -1926,6 +1926,7 @@ export class ApprovalService {
           this.closeCard(moot);
           // As a lapsed card does: the proposal it showed is shelved.
           this.skillDenied(moot);
+          this.tellDecided(moot, `The owner approved the skill ${subject(moot)}, but it was not loaded.`, `${why}. That proposal is no longer waiting.`);
         } else this.log(`[factory] approval ${cur.requestId} kept as approved though its skill did not load`);
         this.changed(cur.workspaceId);
         return refuse('stale', why);

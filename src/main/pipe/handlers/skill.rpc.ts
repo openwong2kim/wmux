@@ -435,6 +435,8 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         return;
       }
       approvalHost = skillApprovalHost(getBotSkillStore, emit);
+      const left = getBotSkillStore()?.shelveLeftovers() ?? 0;
+      if (left > 0) console.log(`[factory] skills: ${left} proposal folder(s) left behind shelved`);
       const shelved = reconcileSkillProposals(getBotSkillStore(), getApprovalService(), emit);
       if (shelved > 0) console.log(`[factory] skills: ${shelved} proposal(s) whose card closed while skills were off shelved`);
       offIpc = registerSkillIpc(deps.getMainWindow, { store: getBotSkillStore, approvals: getApprovalService, emit, noteArchived: noteArchivedInRoom });

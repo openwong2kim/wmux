@@ -591,11 +591,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  resume — even across a rebind — since the transcript lives in that
    *  config dir (#2029). */
   private _conversationAccountId: string | null | undefined = undefined;
-  /** A turn is resolving its account (before any query handle exists). An
-   *  interrupt() landing then has no handle to forward to, so it is recorded
-   *  and the turn ends before spawning. */
-  private _launching = false;
-  private _interruptedWhileLaunching = false;
+  /** Interrupts so far: one that comes before the prompt is sent has no
+   *  handle to stop, so send() compares and does not send it. */
+  private _stops = 0;
   private _resumeUnvalidated = false;
   private _systemPrompt?: string;
   private _fleetContext?: string;
@@ -1129,6 +1127,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       yield { type: 'error', message: 'commander session disposed' };
       return;
     }
+    const stops = this._stops;
     let queryFn: SdkQueryFn;
     try {
       queryFn = this.queryFn ?? (await loadSdkQueryFn());
@@ -1173,7 +1172,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       } catch {
         this._turnExec = false;
       }
-      if (this._disposed) return;
+      if (this._disposed || this._stops !== stops) return;
       // A conversation begun on the other sign-in lives in the other config
       // folder: start a new one rather than resume what claude cannot find.
       // (A saved one of unknown sign-in is tried, and falls back to a fresh
@@ -1211,23 +1210,16 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       // that dies on a quota error. A profile with its own auth token does not
       // sign in with the account, so its quota is not checked. A bot on an
       // API key uses no account (its own config folder, buildEnv).
-      this._launching = true;
-      this._interruptedWhileLaunching = false;
-      let launch: BackgroundLaunch;
-      try {
-        launch = this.bot && this._turnAuth.mode === 'apiKey' ? { kind: 'run', env: {}, accountId: null } : await resolveBackgroundLaunch(this._workspaceId, 'claude', {
-          resuming: !!this._sessionId,
-          conversationAccountId: this._conversationAccountId,
-          checkQuota: !this.profile?.authToken,
-          onMissing: (acc) => console.warn(
-            `[account] orchestrator ws ${this._workspaceId}: bound account "${acc.name}" configDir missing ` +
-            `(${acc.configDir}) — falling back to the default credential.`,
-          ),
-        });
-      } finally {
-        this._launching = false;
-      }
-      if (this._disposed || this._interruptedWhileLaunching) return;
+      const launch: BackgroundLaunch = this.bot && this._turnAuth.mode === 'apiKey' ? { kind: 'run', env: {}, accountId: null } : await resolveBackgroundLaunch(this._workspaceId, 'claude', {
+        resuming: !!this._sessionId,
+        conversationAccountId: this._conversationAccountId,
+        checkQuota: !this.profile?.authToken,
+        onMissing: (acc) => console.warn(
+          `[account] orchestrator ws ${this._workspaceId}: bound account "${acc.name}" configDir missing ` +
+          `(${acc.configDir}) — falling back to the default credential.`,
+        ),
+      });
+      if (this._disposed || this._stops !== stops) return;
       if (launch.kind === 'hold') {
         yield { type: 'error', message: launch.message };
         return;
@@ -1414,7 +1406,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   }
 
   interrupt(): void {
-    if (this._launching) this._interruptedWhileLaunching = true;
+    this._stops++;
     const h = this._active;
     if (h?.interrupt) {
       try {
