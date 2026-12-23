@@ -11,6 +11,8 @@ import {
 } from '../../utils/browserPane';
 import { isPrivateBrowserPartition } from '../../../shared/privateBrowser';
 import { isPrivateSessionReady, privateSessionReady } from '../../utils/privateSessionGate';
+import { botTabsReady, isBotTabsReady } from '../../utils/botTabsGate';
+import { botOfBrowserPartition } from '../../../shared/botBrowser';
 import { formatElementHandoff, parseElementRect, parseInspectedElement, ELEMENT_STYLE_KEYS, HANDOFF_NOTE_MAX, type InspectedElement } from '../../../shared/browserElementHandoff';
 import { findWorkspaceSurfaceById } from '../../utils/paneTraversal';
 import { findLeaf } from '../../../shared/paneUtils';
@@ -120,15 +122,16 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
   const discardedRef = useRef(false);
   // A private tab waits for an in-flight wipe of the private session (the last
   // private tab just closed) before its <webview> mounts — otherwise that wipe
-  // would take this tab's cookies with it. Normal tabs never wait.
+  // would take this tab's cookies with it. A bot's tab waits for main's bot
+  // list. Normal tabs never wait.
   const isPrivate = isPrivateBrowserPartition(partition);
-  const [sessionReady, setSessionReady] = useState(() => !isPrivate || isPrivateSessionReady());
+  const [sessionReady, setSessionReady] = useState(() => (isPrivate ? isPrivateSessionReady() : !botOfBrowserPartition(partition) || isBotTabsReady()));
   useEffect(() => {
     if (sessionReady) return;
     let alive = true;
-    void privateSessionReady().then(() => { if (alive) setSessionReady(true); });
+    void (isPrivate ? privateSessionReady() : botTabsReady()).then(() => { if (alive) setSessionReady(true); });
     return () => { alive = false; };
-  }, [sessionReady]);
+  }, [sessionReady, isPrivate]);
   const [inspecting, setInspecting] = useState(false);
   // The element the user picked with the inspector, waiting to be handed to
   // the pane's agent (or copied), and the note going with it.

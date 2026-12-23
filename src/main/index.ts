@@ -2390,6 +2390,10 @@ if (sessionManager.readPrStatusEnabled() === false) setPrStatusEnabled(false);
   const savedHold = sessionManager.readReviewNudgeHoldMinutes();
   if (savedHold !== null) setReviewNudgeHoldMinutes(savedHold);
 }
+/** Settled once the bot list is read and what deleted bots left is gone. */
+let settleBotTabs: () => void = () => undefined;
+const botTabsReady = new Promise<void>((resolve) => { settleBotTabs = resolve; });
+ipcMain.handle('browser:bot-tabs-ready', () => botTabsReady);
 ipcMain.handle('browser:clear-private-session', async () => {
   await clearPrivateBrowserSession();
   return { ok: true };
@@ -3848,7 +3852,8 @@ app.on('ready', async () => {
   });
   void factoryHost.start()
     .then(() => clearDeletedBotBrowsers(app.getPath('userData'), getBotStore()?.listRemoved() ?? []))
-    .catch((err) => console.warn(`[bot-browser] deleted bots' browser data not checked: ${String(err)}`));
+    .catch((err) => console.warn(`[bot-browser] deleted bots' browser data not checked: ${String(err)}`))
+    .finally(settleBotTabs);
   autoUpdater.start();
   markBoot('ready-end');
   // Log sink is up by now, so the summary line (unlike the early per-mark

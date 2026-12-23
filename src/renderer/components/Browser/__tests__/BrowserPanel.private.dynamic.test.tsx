@@ -13,6 +13,7 @@ import BrowserToolbar, { privateBadgeCompact } from '../BrowserToolbar';
 import { useStore } from '../../../stores';
 import { PRIVATE_BROWSER_PARTITION } from '../../../../shared/privateBrowser';
 import { beginPrivateSessionClear, isPrivateSessionReady } from '../../../utils/privateSessionGate';
+import { __resetBotTabsGateForTesting } from '../../../utils/botTabsGate';
 
 const act = React.act;
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -135,5 +136,38 @@ describe('private badge in a narrow toolbar', () => {
     expect(privateBadgeCompact(0)).toBe(false);
     expect(privateBadgeCompact(519)).toBe(true);
     expect(privateBadgeCompact(520)).toBe(false);
+  });
+});
+
+describe('a bot\'s own tab waits for the bot list', () => {
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const withApi = (botTabsReady: () => Promise<void>) => { (window as unknown as { electronAPI: unknown }).electronAPI = { browser: { botTabsReady } }; };
+  beforeEach(() => { __resetBotTabsGateForTesting(); });
+  afterEach(() => { delete (window as unknown as { electronAPI?: unknown }).electronAPI; });
+
+  it('mounts once main answers, and later ones at once', async () => {
+    let finish!: () => void;
+    withApi(() => new Promise<void>((resolve) => { finish = resolve; }));
+    render(panel('persist:wmux-bot-0000beef'));
+    await settle();
+    expect(webview()).toBeNull();
+    finish();
+    await settle();
+    expect(webview()?.getAttribute('partition')).toBe('persist:wmux-bot-0000beef');
+    act(() => { root.unmount(); });
+    render(panel('persist:wmux-bot-0000cafe'));
+    expect(webview()).not.toBeNull();
+  });
+
+  it('comes back also when main cannot answer; another tab never asks', async () => {
+    const ask = vi.fn(async () => { throw new Error('no handler'); });
+    withApi(ask);
+    render(panel('persist:wmux-default'));
+    expect(webview()).not.toBeNull();
+    expect(ask).not.toHaveBeenCalled();
+    act(() => { root.unmount(); });
+    render(panel('persist:wmux-bot-0000beef'));
+    await settle();
+    expect(webview()).not.toBeNull();
   });
 });
