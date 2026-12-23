@@ -94,7 +94,15 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
  *  ended or taken in more since. */
 export function cardMarksAfter(botId: string, asked: CardMarks | undefined): CardMarks | undefined {
   const now = cardMarksOf(botId);
-  return asked && asked.conversation !== now?.conversation ? asked : now;
+  if (asked && asked.conversation !== now?.conversation) return asked;
+  // Held as signed-in for the wake that asked, and that wake is over.
+  return now && asked?.signedIn ? { ...now, signedIn: true } : now;
+}
+
+/** The owner's answer as a conversation without the question's marks gets it:
+ *  their own words, or which option they picked. */
+export function answerWithoutQuestion(body: string, marks: CardMarks | undefined): string {
+  return marks?.option ? `Option ${marks.option} of that question (room_read shows it).` : body;
 }
 
 /** The mark that reading words with these marks would add to the bot's

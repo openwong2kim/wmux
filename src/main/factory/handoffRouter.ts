@@ -80,7 +80,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { cardMarksOf } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, cardMarksOf } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -683,8 +683,10 @@ export class HandoffRouter {
   summarize(id: string): HandoffWakeSummary | null {
     const h = this.records.get(id);
     if (!h) return null;
+    // A signed-in task's data goes to no conversation without its mark.
+    const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? withoutSignedIn(h) : h.payload;
     return {
-      handoffId: h.id, kind: h.kind, from: this.partyLabel(h.from), title: h.payload.title, body: h.payload.body,
+      handoffId: h.id, kind: h.kind, from: this.partyLabel(h.from), title: words.title, body: words.body,
       ...(h.kind === 'answer' ? { ownerWords: true } : {}),
       ...(h.kind === 'answer' && h.from.kind === 'human' && h.payload.body === DISMISSED_ANSWER ? { dismissed: true as const } : {}),
       ...(h.from.kind === 'bot' ? { fromWorkspaceId: h.from.workspaceId } : {}),
@@ -1447,6 +1449,8 @@ export class HandoffRouter {
     const toWs = partyWorkspace(h.to);
     // A delivery belongs to the addressee's workspace, a refusal to the sender's.
     const workspaceId = kind === 'handoff.received' ? toWs : fromWs ?? toWs;
+    // Any bot may read the fact later; the card has the words (writeFactCards).
+    const words = h.marks?.signedIn ? withoutSignedIn(h) : h.payload;
     const draft: FactDraft = {
       kind,
       at: this.now(),
@@ -1455,7 +1459,7 @@ export class HandoffRouter {
       actor: h.from.kind === 'bot' ? { kind: 'bot', id: h.from.botId } : { kind: h.from.kind === 'human' ? 'human' : 'system' },
       payload: {
         handoffKind: h.kind,
-        title: h.payload.title,
+        title: words.title,
         threadId: h.threadId,
         runId: h.runId,
         depth: h.depth,
@@ -1465,7 +1469,7 @@ export class HandoffRouter {
         ...(fromWs ? { fromWorkspaceId: fromWs } : {}),
         ...(toWs ? { toWorkspaceId: toWs } : {}),
         ...(h.refusal ? { code: h.refusal.code, detail: h.refusal.detail } : {}),
-        ...(h.kind === 'answer' ? { answer: h.payload.body.slice(0, HANDOFF_STORE_LIMITS.ANSWER_MAX) } : {}),
+        ...(h.kind === 'answer' ? { answer: words.body.slice(0, HANDOFF_STORE_LIMITS.ANSWER_MAX) } : {}),
         // A room card's mention: the card says it, so its delivery is no line.
         ...(h.clientHandoffId?.startsWith('mention:') ? { mention: true } : {}),
         // wmux sent it on for a coordinator's relay, in its name.
@@ -1486,7 +1490,7 @@ export class HandoffRouter {
     }
     if (fact) return;
     const rooms = this.opts.rooms();
-    if (rooms) writeFactCards(rooms, { ...draft, id: `local-${kind}-${h.id}`, seq: 0, dedupeKey: '' }, ports.bots, () => h.marks);
+    if (rooms) writeFactCards(rooms, { ...draft, id: `local-${kind}-${h.id}`, seq: 0, dedupeKey: '' }, ports.bots, () => h);
   }
 
   /** The thread of the owner's card a run answers (humanRunId), or null. */
@@ -1983,11 +1987,7 @@ export class HandoffRouter {
 
   private answerFor(ask: Handoff, text: string, dismissed: boolean): Handoff {
     const id = newId('h');
-    // A signed-in task's data goes to no other conversation by itself: the
-    // question and an option of it are named, not repeated.
-    const signedIn = ask.marks?.signedIn === true;
-    const picked = signedIn ? (ask.payload.options ?? []).findIndex((o) => isSameAnswer(text, o)) : -1;
-    const said = picked >= 0 ? `Option ${picked + 1} of that question (room_read shows it).` : text;
+    const picked = dismissed ? -1 : (ask.payload.options ?? []).findIndex((o) => isSameAnswer(text, o));
     return {
       version: 1,
       id,
@@ -2003,19 +2003,25 @@ export class HandoffRouter {
       attribution: { originator: ask.attribution.originator, chain: [...ask.attribution.chain, ask.id].slice(-HANDOFF_STORE_LIMITS.CHAIN_MAX) },
       landing: 'wake',
       payload: {
-        title: signedIn ? 'the question you asked in your 1:1' : ask.payload.title,
-        body: (dismissed ? DISMISSED_ANSWER : said).slice(0, HANDOFF_STORE_LIMITS.ANSWER_MAX),
+        title: ask.payload.title,
+        body: (dismissed ? DISMISSED_ANSWER : text).slice(0, HANDOFF_STORE_LIMITS.ANSWER_MAX),
         ...(ask.payload.refs ? { refs: ask.payload.refs } : {}),
       },
       // As guest-sourced as its question; a question that does not say is
       // treated as one.
       guestSourced: ask.guestSourced !== false,
-      ...(ask.marks ? { marks: ask.marks } : {}),
+      ...(ask.marks ? { marks: { ...ask.marks, ...(picked >= 0 ? { option: picked + 1 } : {}) } } : {}),
       status: 'queued',
       createdAt: this.now(),
       updatedAt: this.now(),
     };
   }
+}
+
+/** A handoff's words without what its signed-in conversation wrote: the
+ *  owner's own answer stays. */
+function withoutSignedIn(h: Handoff): { title: string; body: string } {
+  return { title: 'the question you asked in your 1:1', body: h.kind === 'answer' ? answerWithoutQuestion(h.payload.body, h.marks) : '' };
 }
 
 function invalid(message: string): HandoffResult {

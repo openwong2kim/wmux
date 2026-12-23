@@ -1191,22 +1191,29 @@ describe('BotRuntime', () => {
       actor: by === 'owner' ? { kind: 'human' } : { kind: 'bot', workspaceId: 'ws-1', botId: by === 'me' ? id : 'bot-other' },
       ...(marks ? { marks: { botId: by === 'other' ? 'bot-other' : id, conversation: 'earlier', ...marks } } : {}),
     });
-    const cards = () => [card(1, 'me'), card(2, 'me', { tainted: true }), card(3, 'other', { tainted: true }), card(4, 'other', { tainted: true, signedIn: true }), card(5, 'owner', { tainted: true }), card(6, 'me', { tainted: true, signedIn: true }), card(7, 'me', { tainted: true, ofWake: true })];
+    // The owner's answers to questions of a marked conversation: their own words, and an option of the bot's.
+    const answered = (n: number, option?: number) => ({
+      ...card(n, 'owner', { tainted: true, signedIn: true }), actor: { kind: 'system' }, notice: { code: 'handoff.sent', args: { hop: 'answer', to: 'x', title: `TITLE-${n}` } },
+      marks: { botId: id, conversation: 'earlier', tainted: true, signedIn: true, ...(option ? { option } : {}) },
+    });
+    const cards = () => [card(1, 'me'), card(2, 'me', { tainted: true }), card(3, 'other', { tainted: true }), card(4, 'other', { tainted: true, signedIn: true }), card(5, 'owner', { tainted: true }), card(6, 'me', { tainted: true, signedIn: true }), card(7, 'me', { tainted: true, ofWake: true }), answered(8), answered(9, 2)];
     setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: cards() as never, truncated: false }) });
     const r = rig();
     id = createBot(r);
     const prompt = async () => { must(r.runtime.wake(id, { threadId: 'general' })); await settle(10); const text = String(r.adapters.at(-1)!.prompts.at(-1)); r.adapters.at(-1)!.end(); await settle(10); return text; };
-    const seen = (text: string) => [1, 2, 3, 4, 5, 6, 7].filter((n) => text.includes(`BODY-${n}`));
+    const seen = (text: string) => [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((n) => text.includes(`BODY-${n}`));
     const first = await prompt();
     // 7: a mail or a look around told in the 1:1, which the owner answers.
-    expect(seen(first)).toEqual([1, 3, 5, 7]);
+    expect(seen(first)).toEqual([1, 3, 5, 7, 8]);
+    expect(first).toContain('Option 2 of that question');
+    expect(first).not.toMatch(/TITLE-[89]/);
     expect(first).toContain('3 earlier message(s)');
     expect(first).not.toContain('TITLE-5');
     // Being shown another bot's card marks nothing: commands and routines stay as they were.
     expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
     // Marked by now, it still does not get what came before it started.
     markConversation(id, 'signedIn');
-    expect(seen(await prompt())).toEqual([1, 3, 4, 5, 7]);
+    expect(seen(await prompt())).toEqual([1, 3, 4, 5, 7, 8]);
     // So it is after a restart, and it is shown what it wrote itself.
     const now = conversationId(id);
     expect(r.sessions.get(id)?.conversation).toBe(now);
@@ -1218,7 +1225,7 @@ describe('BotRuntime', () => {
     await settle(10);
     expect(conversationId(id)).toBe(now);
     const resumed = String(again.adapters.at(-1)!.prompts.at(-1));
-    expect(seen(resumed)).toEqual([1, 3, 4, 5, 7]);
+    expect(seen(resumed)).toEqual([1, 3, 4, 5, 7, 8]);
   });
 
   it('a threaded wake carries the last cards of its thread through the readThreadTail port', async () => {

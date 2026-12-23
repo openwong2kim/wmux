@@ -32,7 +32,7 @@ import { atomicReadJSONSync, atomicWriteJSONSync, atomicWriteTextSync } from '..
 import { BOT_ID_RE, normalizeBotJob, type BotProfile } from '../../shared/bot';
 import { isBotSecretName } from '../../shared/botSecret';
 import type { Fact, FactDraft, FactRef } from '../../shared/facts';
-import type { Party } from '../../shared/handoff';
+import type { Handoff, Party } from '../../shared/handoff';
 import type { WakeReason } from '../../shared/wake';
 import {
   GENERAL_THREAD,
@@ -588,7 +588,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
 export function sanitizeCardMarks(value: unknown): CardMarks | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<CardMarks>) : {};
   if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true)) return undefined;
-  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}) };
+  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
 }
 
 /** A `guest` card's author (RoomCard.guest), or undefined. */
@@ -1627,9 +1627,16 @@ export function systemCardForFact(fact: Fact, bots?: BotDirectoryApi): SystemCar
 
 const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'handoff.refused']);
 
-/** Write the system cards of one fact. Never throws. `handoffMarks`: a
- *  handoff's marks (Handoff.marks). */
-export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffMarks?: (handoffId: string) => CardMarks | undefined): RoomCard[] {
+/** Write the system cards of one fact. Never throws. `handoffOf`:
+ *  the handoff a fact names. */
+export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload'> | null | undefined): RoomCard[] {
+  // A handoff's title is its bot's words: the card keeps their marks, and the
+  // words of a signed-in one, which its fact does not carry.
+  const handoff = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffOf?.(fact.ref.handoffId) : undefined;
+  const marks = handoff?.marks;
+  if (handoff && marks?.signedIn) {
+    fact = { ...fact, payload: { ...fact.payload, title: handoff.payload.title, ...(fact.payload?.answer !== undefined ? { answer: handoff.payload.body } : {}) } };
+  }
   let spec: SystemCard | null;
   try {
     spec = systemCardForFact(fact, bots);
@@ -1638,8 +1645,6 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
   }
   if (!spec) return [];
   const guest = guestSourcedFact(fact);
-  // A handoff's title is its bot's words.
-  const marks = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffMarks?.(fact.ref.handoffId) : undefined;
   const out: RoomCard[] = [];
   for (const workspaceId of islandRooms(spec.workspaces, fact.workspaceId)) {
     const card = writer.append({

@@ -296,6 +296,8 @@ export interface CardMarks {
   /** One wake's own conversation (a mail, a mention, a look around), thrown
    *  away with it. */
   ofWake?: true;
+  /** An answer that repeats an option of the question: which one (from 1). */
+  option?: number;
 }
 
 /** A card as a bot's tool returns it: without main's marks. Pure. */

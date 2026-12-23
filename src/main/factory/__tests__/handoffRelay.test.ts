@@ -93,7 +93,7 @@ async function rig(bots: BotProfile[], opts: { slowFlush?: boolean; groups?: Fac
     ...(opts.groups ? { groups: opts.groups } : {}),
   };
   let router: HandoffRouter | null = null;
-  factLog.subscribe((f) => void writeFactCards(rooms, f, directory, (id) => router?.get(id)?.marks));
+  factLog.subscribe((f) => void writeFactCards(rooms, f, directory, (id) => router?.get(id)));
   const taint = new WakeTaint({
     facts: (ids) => facts.filter((f) => ids.includes(f.id)),
     handoff: (id) => router?.get(id) ?? null,

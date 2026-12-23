@@ -14,7 +14,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, markConversation, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, startConversation } from '../../../factory/conversationMarks';
 import { clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
@@ -881,6 +881,8 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     await router.start();
     const deps = { router: () => router, signedIn: () => false };
     const dm = `dm:${a.id}` as ThreadId;
+    const append = s.ports.factLog!.append;
+    s.ports.factLog!.append = (d) => { const f = append(d); if (f) writeFactCards(s.writer, f, s.ports.bots, (id) => router.get(id)); return f; };
     const clean = { tainted: false, signedIn: false };
     const ask = async (title: string, options?: string[]) => (await handleAskPerson({ title, body: '', threadId: dm, ...(options ? { options } : {}) }, asBot(a), deps) as { handoffId: string }).handoffId;
     const cards = (title: string) => s.writer.read('ws1', { guests: true }).cards.filter((c) => c.title.includes(title));
@@ -895,10 +897,21 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(cards('Pay 4411').every((c) => c.marks?.signedIn)).toBe(true);
       startConversation(a.id, clean, { fresh: true });
       expect(await handleHandoffAnswer({ handoffId: secret, answer: 'Pay 82,000' }, OPERATOR, deps)).toMatchObject({ ok: true });
-      const answer = router.list({ workspaceId: 'ws1' }).find((h) => h.kind === 'answer');
-      expect(answer?.payload.title).not.toContain('4411');
-      expect(answer?.payload.body).toBe('Option 1 of that question (room_read shows it).');
-      expect(answer?.marks).toMatchObject({ botId: a.id, signedIn: true });
+      const answer = router.list({ workspaceId: 'ws1' }).find((h) => h.kind === 'answer')!;
+      expect(answer.marks).toMatchObject({ botId: a.id, signedIn: true, option: 1 });
+      // The owner's record keeps the question and their words.
+      const card = cards('Pay 4411').find((c) => c.title.startsWith('Answered'));
+      expect(card).toMatchObject({ body: 'Pay 82,000', marks: { signedIn: true, option: 1 } });
+      // The new conversation gets neither, from the wake or the fact; the one that asked gets both.
+      expect(router.summarize(answer.id)).toMatchObject({ title: 'the question you asked in your 1:1', body: 'Option 1 of that question (room_read shows it).' });
+      expect(JSON.stringify(s.facts)).not.toMatch(/4411|82,000/);
+      startConversation(a.id, { tainted: true, signedIn: true }, { id: answer.marks!.conversation });
+      expect(router.summarize(answer.id)).toMatchObject({ title: 'Pay 4411', body: 'Pay 82,000' });
+      // A question refused for the open ones it would join keeps its words out of its fact too.
+      for (let n = 0; n < 25; n++) await handleAskPerson({ title: `Invoice ${n}`, body: '', threadId: `issue:acme/app#${n + 1}` as ThreadId }, asBot(a), deps);
+      expect(s.facts.some((f) => f.kind === 'handoff.refused')).toBe(true);
+      expect(JSON.stringify(s.facts)).not.toContain('Invoice');
+      expect(s.writer.find('ws1', (c) => c.kind === 'refusal' && c.title.includes('Invoice'))?.marks?.signedIn).toBe(true);
       expect(router.get(plain)?.marks).toBeUndefined();
     } finally {
       __resetConversationMarksForTesting();
@@ -958,6 +971,12 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(cardMarksAfter(a.id, asked)).toEqual(asked);
       startConversation(a.id, clean, { fresh: true });
       expect([cardMarksAfter(a.id, asked), cardMarksAfter(a.id, undefined)]).toEqual([asked, undefined]);
+      // Held as signed-in when it asked, released while it waited: the same conversation, and still marked.
+      markConversation(a.id, 'tainted');
+      holdSignedInForWake(a.id);
+      const held = cardMarksOf(a.id);
+      releaseWakeHold(a.id);
+      expect([cardMarksOf(a.id)?.signedIn, cardMarksAfter(a.id, held)?.signedIn]).toEqual([undefined, true]);
       // An attempt that starts over gets its earlier post back, and its marks.
       const twice = () => handleRoomPost({ kind: 'status', title: 'Said once', threadId: dm, clientPostId: 'k-1' }, asBot(a), s.deps);
       markConversation(a.id, 'signedIn');

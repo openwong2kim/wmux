@@ -5,6 +5,7 @@ import path from 'node:path';
 import { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { registerLedgerRpc } from '../ledger.rpc';
 import type { RpcContext } from '../../../../shared/rpc';
+import { __resetConversationMarksForTesting, conversationMarks, startConversation } from '../../../factory/conversationMarks';
 
 type Handler = (params: Record<string, unknown>, ctx?: RpcContext) => Promise<unknown>;
 
@@ -98,6 +99,29 @@ describe('ledger.update', () => {
     const res = (await call('ledger.update', { senderPtyId: 'pty-task', taskId: 'wtask-1', status: 'input_required', expectedRev: 1, summary: 'x'.repeat(10_000) })) as { ok: boolean; entry: { summary: string } };
     expect(res.ok).toBe(true);
     expect(Buffer.byteLength(res.entry.summary)).toBe(2048);
+  });
+
+  it('a bot that gets a signed-in task\'s row back is marked, on success, a stale rev and an illegal move; another task\'s row marks nothing', async () => {
+    const own = new Map<string, Handler>();
+    registerLedgerRpc({ register: (m: string, h: Handler) => own.set(m, h) } as never, () => null, { getLedger: () => ledger, resolveCallerWorkspace: async () => null, guestWake: () => false });
+    const ctx = { commanderWorkspace: 'ws-brain', bot: { workspaceId: 'ws-brain', botId: 'bot-0000000a', role: 'lead' } } as RpcContext;
+    const add = (id: string, gateway: boolean) => ledger.register({ id, taskWorkspaceId: `ws-${id}`, ownerWorkspaceId: 'ws-brain', title: id, dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, ...(gateway ? { connectors: ['mail'], gatewayConnectors: ['mail'] } : {}) } });
+    await add('wtask-plain', false);
+    await add('wtask-mail', true);
+    const marksAfter = async (params: Record<string, unknown>) => {
+      startConversation('bot-0000000a', { tainted: false, signedIn: false }, { fresh: true });
+      const res = (await (own.get('ledger.update') as Handler)(params, ctx)) as { ok: boolean; entry?: unknown };
+      expect(res.entry).toBeDefined();
+      return [res.ok, conversationMarks('bot-0000000a')?.signedIn];
+    };
+    try {
+      expect(await marksAfter({ taskId: 'wtask-plain', status: 'cancelled', expectedRev: 1 })).toEqual([true, false]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 7 })).toEqual([false, true]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 1 })).toEqual([true, true]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'working', expectedRev: 2 })).toEqual([false, true]);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('validates the wire shape', async () => {
