@@ -14,10 +14,14 @@
 // (hermesEngine.ts `hermesReadiness` writes wmux's own home and starts a
 // probe session; nothing of it is used here):
 // - the profile folder is listed and checked with fs reads only;
-// - the version is read from the pinned install itself
-//   (`~/.hermes/hermes-agent/hermes_cli/__init__.py` `__version__`), the
-//   install `hermesExeOwnedBy` proved the `hermes` on PATH starts;
-// - ACP support is the `acp` package in that install's venv;
+// - the release is read from the install stamp of the pinned install
+//   (hermesInstall.ts readHermesInstall), the install `hermesExeOwnedBy`
+//   proved the `hermes` on PATH starts;
+// - ACP support is the `acp` package in the environment Hermes recorded for
+//   that install (`~/.hermes/installs/<key>/facts.json`);
+// - a named profile is served by the default profile's gateway unless its
+//   config says `gateway.standalone: true`, so the default profile's
+//   messengers and its gateway are checked for it too;
 // - the profile's `config.yaml` is parsed (YAML 1.1, as Hermes's PyYAML
 //   reads it) for the few keys that decide readiness. Where a key is
 //   missing, Hermes's own default applies (hermes_cli/config.py
@@ -47,7 +51,7 @@ import {
 } from '../../shared/hermesEngine';
 import YAML from 'yaml';
 import { hermesHasModel, readHermesGatewayState, resolveHermesExecutable } from './hermesEngine';
-import { parseInstallVersion } from './hermesInstall';
+import { readHermesInstall, type HermesInstallRead } from './hermesInstall';
 
 /** The Hermes root of `home` (the default profile's folder). Pure. */
 export function myHermesRoot(home: string): string {
@@ -206,6 +210,9 @@ export interface MyHermesReadinessDeps {
   /** Whether a PID is alive (default: signal 0). */
   pidAlive?: (pid: number) => boolean;
   ownedBy?: (exe: string, root: string) => boolean;
+  /** The install behind `exe` (default: hermesInstall.ts readHermesInstall). */
+  readInstall?: (exe: string, root: string) => HermesInstallRead;
+  exists?: (file: string) => boolean;
   envNamesOf?: (file: string) => string[];
 }
 
@@ -222,17 +229,50 @@ function readTextFile(file: string): string | null {
   }
 }
 
-/** The install a profile's `hermes` runs (hermesExeOwnedBy pins it). Pure. */
-export function myHermesInstallDir(root: string): string {
-  return path.join(root, 'hermes-agent');
+/** The folder whose gateway serves a named profile besides its own: the
+ *  default profile's, unless the profile runs a gateway of its own
+ *  (`gateway.standalone: true`, hermes_cli/profiles.py
+ *  profile_is_standalone). Null: only its own folder's. Pure. */
+export function sharedGatewayRoot(home: string, profile: string, cfg: Record<string, unknown>): string | null {
+  if (profile === MY_HERMES_DEFAULT_PROFILE || pick(cfg, 'gateway', 'standalone') === true) return null;
+  return myHermesRoot(home);
 }
 
-export { parseInstallVersion };
+/** `sharedGatewayRoot` from the profile's config.yaml (one that cannot be
+ *  read counts as not standalone, as in Hermes). */
+export function readSharedGatewayRoot(home: string, profile: string, readText: (file: string) => string | null = readTextFile): string | null {
+  let cfg: Record<string, unknown> | null = null;
+  try {
+    cfg = parseHermesConfig(readText(path.join(myHermesProfileDir(home, profile), 'config.yaml')) ?? '');
+  } catch {
+    cfg = null;
+  }
+  return sharedGatewayRoot(home, profile, cfg ?? {});
+}
 
-/** Whether the install's venv holds the `acp` package Hermes's ACP adapter
- *  imports: true, false, or null when the venv cannot be read. */
-export function installHasAcp(installDir: string, isDirFn: (p: string) => boolean = isDir): boolean | null {
-  const lib = path.join(installDir, 'venv', 'lib');
+/** The messaging platforms the Hermes home `dir` turns on: its config, and
+ *  the token names in its `.env`. */
+function messengersOf(dir: string, cfg: Record<string, unknown>, envNamesOf: (file: string) => string[]): string[] {
+  const switches = configuredPlatforms(pick(cfg, 'gateway', 'platforms'), pick(cfg, 'platforms'));
+  const fromEnv = envNamesOf(path.join(dir, '.env'))
+    .map((n) => HERMES_MESSENGER_TOKEN_ENV[n])
+    .filter((p): p is string => typeof p === 'string' && !switches.off.includes(p));
+  return [...switches.on, ...fromEnv];
+}
+
+/** Whether the environment Hermes keeps for the install `key` in `root`
+ *  (`installs/<key>/facts.json` packages.venv.environment) holds the `acp`
+ *  package its ACP adapter imports: true, false, or null when the record or
+ *  the environment cannot be read. */
+export function installHasAcp(root: string, key: string, readText: (file: string) => string | null = readTextFile, isDirFn: (p: string) => boolean = isDir): boolean | null {
+  let venv: unknown;
+  try {
+    venv = (JSON.parse(readText(path.join(root, 'installs', key, 'facts.json')) ?? 'null') as { packages?: { venv?: { environment?: unknown } } } | null)?.packages?.venv?.environment;
+  } catch {
+    return null;
+  }
+  if (typeof venv !== 'string' || !path.isAbsolute(venv)) return null;
+  const lib = path.join(venv, 'lib');
   let pythons: string[];
   try {
     pythons = fs.readdirSync(lib).filter((n) => /^python3(\.\d+)?$/.test(n));
@@ -289,14 +329,17 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
       return notReady('foreign-install', `The hermes wmux found (${exe}) is not the one installed in ~/.hermes.`);
     }
     const readText = deps.readText ?? readTextFile;
-    const install = myHermesInstallDir(root);
-    const versionText = readText(path.join(install, 'hermes_cli', '__init__.py'));
-    const version = versionText === null ? null : parseInstallVersion(versionText);
-    if (!version) return notReady('unknown', 'wmux could not read the version of the Hermes installed in ~/.hermes.');
-    const status = hermesVersionStatus(version);
+    const read = (deps.readInstall ?? ((e, r) => readHermesInstall(e, r, {}, { ownHome: true })))(exe, root);
+    const version = read.ok ? read.install.version : read.version;
+    // A release out of range is said first: updating also fixes the rest.
+    const status = version ? hermesVersionStatus(version) : null;
     if (status === 'outdated') return notReady('outdated', `Hermes ${version} is older than ${HERMES_VERSION_MIN}. Update it with \`${HERMES_UPDATE_COMMAND}\`.`, { version });
     if (status === 'unsupported') return notReady('unsupported', `Hermes ${version} is newer than the versions wmux was tested with (below ${HERMES_VERSION_BELOW}).`, { version });
-    const acp = installHasAcp(install, deps.isDir ?? isDir);
+    if (!read.ok) {
+      const reason = read.why === 'unreadable' ? 'no-release' : read.why === 'linked-path' ? 'unknown' : read.why;
+      return notReady(reason, read.message, version ? { version } : {});
+    }
+    const acp = installHasAcp(root, read.install.key, readText, deps.isDir ?? isDir);
     if (acp === null) return notReady('unknown', 'wmux could not read the Hermes install in ~/.hermes.', { version });
     if (!acp) return notReady('acp-missing', 'Hermes\'s ACP support is missing from its install.', { version });
 
@@ -314,8 +357,6 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
     const approvals = pick(cfg, 'approvals', 'mode') ?? 'smart';
     const mcpServers = pick(cfg, 'mcp_servers');
     const allowlist = pick(cfg, 'command_allowlist');
-    const platforms = pick(cfg, 'platforms');
-    const gatewayPlatforms = pick(cfg, 'gateway', 'platforms');
 
     const notices: MyHermesNotice[] = [];
     const mode = hermesApprovalMode(approvals);
@@ -332,18 +373,30 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
     if (wmuxServer) {
       return notReady('wmux-mcp', `This Hermes has an MCP server named ${wmuxServer}, which would give the bot wmux's own tools. Remove it from ${profile === MY_HERMES_DEFAULT_PROFILE ? '~/.hermes' : `~/.hermes/profiles/${profile}`}/config.yaml.`, base);
     }
-    const switches = configuredPlatforms(gatewayPlatforms, platforms);
-    const fromEnv = (deps.envNamesOf ?? readEnvNames)(path.join(dir, '.env'))
-      .map((n) => HERMES_MESSENGER_TOKEN_ENV[n])
-      .filter((p): p is string => typeof p === 'string' && !switches.off.includes(p));
-    const messengers = [...new Set([...switches.on, ...fromEnv])].sort();
-    if (messengers.length > 0) {
-      return notReady('messengers', `This Hermes connects to ${messengers.join(', ')}.`, { ...base, platforms: messengers });
+    const envOf = deps.envNamesOf ?? readEnvNames;
+    const own = [...new Set(messengersOf(dir, cfg, envOf))].sort();
+    if (own.length > 0) return notReady('messengers', `This Hermes connects to ${own.join(', ')}.`, { ...base, platforms: own });
+    const shared = sharedGatewayRoot(deps.home, profile, cfg);
+    if (shared) {
+      // A missing config.yaml turns nothing on; one that cannot be read could.
+      const file = path.join(shared, 'config.yaml');
+      const text = readText(file);
+      let rootCfg: Record<string, unknown> | null = null;
+      try {
+        rootCfg = text === null ? ((deps.exists ?? fs.existsSync)(file) ? null : {}) : parseHermesConfig(text);
+      } catch {
+        rootCfg = null;
+      }
+      if (!rootCfg) return notReady('unknown', 'wmux could not read ~/.hermes/config.yaml, whose gateway serves this profile.', base);
+      const theirs = [...new Set(messengersOf(shared, rootCfg, envOf))].sort();
+      if (theirs.length > 0) return notReady('shared-messengers', `The default profile's gateway serves this profile and connects to ${theirs.join(', ')}.`, { ...base, platforms: theirs });
     }
-    const state = readHermesGatewayState(dir);
-    const live = state ? Object.keys(state.platforms).filter((p) => p !== 'local') : [];
-    if (state && live.length > 0 && (deps.pidAlive ?? defaultPidAlive)(state.pid)) {
-      return notReady('gateway-messengers', `This Hermes's gateway is running ${live.slice(0, 5).join(', ')}.`, { ...base, platforms: live.slice(0, 5).sort() });
+    for (const d of shared ? [dir, shared] : [dir]) {
+      const state = readHermesGatewayState(d);
+      const live = state ? Object.keys(state.platforms).filter((p) => p !== 'local') : [];
+      if (state && live.length > 0 && (deps.pidAlive ?? defaultPidAlive)(state.pid)) {
+        return notReady(d === dir ? 'gateway-messengers' : 'shared-messengers', `The gateway of this Hermes is running ${live.slice(0, 5).join(', ')}.`, { ...base, platforms: live.slice(0, 5).sort() });
+      }
     }
     return { ready: true, ...base };
   } catch (err) {

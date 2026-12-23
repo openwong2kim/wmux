@@ -167,18 +167,6 @@ export function hermesVersionFiles(exe: string, deps: HermesInstallDeps = {}): s
   return [...new Set(out)];
 }
 
-/** The version of the install `exe` runs, read from its files, or null when
- *  no version module is found or none parses. Never runs anything. */
-export function hermesInstallVersion(exe: string, deps: HermesInstallDeps = {}): string | null {
-  const read = deps.readText ?? readText;
-  for (const file of hermesVersionFiles(exe, deps)) {
-    const text = read(file, VERSION_MAX_BYTES);
-    const v = text === null ? null : parseInstallVersion(text);
-    if (v) return v;
-  }
-  return null;
-}
-
 // ── the install a wmux Hermes bot runs ──────────────────────────────────────
 
 export interface HermesInstall {
@@ -262,8 +250,9 @@ export function throughLink(dir: string, deps: { platform?: NodeJS.Platform; rea
 }
 
 /** The install `exe` runs, when a wmux Hermes bot can run on it. `home`:
- *  Hermes's default home here. Never runs anything. */
-export function readHermesInstall(exe: string, home: string, deps: HermesInstallDeps = {}): HermesInstallRead {
+ *  Hermes's default home here. `ownHome`: the bot runs in that home (My
+ *  Hermes), whose own launchers Hermes may rewrite. Never runs anything. */
+export function readHermesInstall(exe: string, home: string, deps: HermesInstallDeps = {}, opts: { ownHome?: boolean } = {}): HermesInstallRead {
   const read = deps.readText ?? readText;
   const real = deps.realpath ?? ((p: string) => fs.realpathSync.native(p));
   const module = hermesVersionFiles(exe, deps).find((f) => read(f, VERSION_MAX_BYTES) !== null);
@@ -303,6 +292,7 @@ export function readHermesInstall(exe: string, home: string, deps: HermesInstall
   // owning_home_root).
   const owned = [path.dirname(checkout), home].some((root) => read(path.join(root, 'installs', key, 'facts.json'), VERSION_MAX_BYTES) !== null);
   if (!owned) return refuse('install-unclear', `The Hermes in ${checkout} has not finished installing its dependencies.`);
+  if (opts.ownHome) return { ok: true, install: { checkout, version, commit, key } };
   // Launchers that name their Python through a link are rewritten too: Hermes
   // compares the spelling (_launchers.py _kept_shared_launcher).
   for (const name of ['hermes', 'hermes.exe', 'hermes.cmd']) {

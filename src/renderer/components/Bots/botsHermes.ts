@@ -11,6 +11,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   HERMES_MCP_FIX_COMMAND,
+  HERMES_STABLE_COMMAND,
+  HERMES_UPDATE_COMMAND,
   HERMES_VERSION_MIN,
   myHermesProfileLabel,
   type HermesNotReadyReason,
@@ -101,7 +103,8 @@ export function bridgeHermesPort(): HermesPort {
 
 const MY_REASONS: ReadonlySet<string> = new Set<MyHermesNotReadyReason>([
   'unsupported-os', 'not-installed', 'foreign-install', 'outdated', 'unsupported', 'profile-missing',
-  'acp-missing', 'no-model', 'approvals-off', 'wmux-mcp', 'messengers', 'gateway-messengers', 'unknown',
+  'acp-missing', 'no-model', 'approvals-off', 'wmux-mcp', 'messengers', 'gateway-messengers', 'shared-messengers',
+  'no-release', 'updating', 'main-branch', 'desktop-app', 'install-unclear', 'unknown',
 ]);
 
 const shortList = (raw: unknown, max: number): string[] =>
@@ -169,6 +172,12 @@ export function myHermesReadinessView(r: MyHermesReadiness, profile = MY_HERMES_
     case 'approvals-off': return { key: 'botsPage.myHermes.approvalsOff', vars: {} };
     case 'wmux-mcp': return { key: 'botsPage.myHermes.wmuxMcp', vars: { file: `${myHermesProfileLabel(profile)}/config.yaml` } };
     case 'messengers': return { key: 'botsPage.myHermes.messengers', vars: { platforms: (r.platforms ?? []).join(', ') || '—' } };
+    case 'shared-messengers': return { key: 'botsPage.myHermes.sharedMessengers', vars: { platforms: (r.platforms ?? []).join(', ') || '—' } };
+    case 'no-release': return { key: 'botsPage.hermes.noRelease', vars: {}, command: HERMES_UPDATE_COMMAND };
+    case 'updating': return { key: 'botsPage.myHermes.updating', vars: {} };
+    case 'main-branch': return { key: 'botsPage.hermes.mainBranch', vars: {}, command: HERMES_STABLE_COMMAND };
+    case 'desktop-app': return { key: 'botsPage.hermes.desktopApp', vars: {} };
+    case 'install-unclear': return { key: 'botsPage.hermes.installUnclear', vars: {}, command: HERMES_UPDATE_COMMAND };
     case 'gateway-messengers': return { key: 'botsPage.myHermes.gatewayMessengers', vars: { platforms: (r.platforms ?? []).join(', ') || '—' } };
     default: return { key: 'botsPage.myHermes.unknown', vars: {} };
   }

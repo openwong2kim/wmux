@@ -32,7 +32,8 @@ vi.mock('node:child_process', async (orig) => {
   };
 });
 
-import { envNames, hermesExeOwnedBy, installHasAcp, listMyHermesProfiles, myHermesReadiness, parseInstallVersion, type MyHermesReadinessDeps } from '../myHermes';
+import { envNames, hermesExeOwnedBy, installHasAcp, listMyHermesProfiles, myHermesReadiness, type MyHermesReadinessDeps } from '../myHermes';
+import { writeHermesInstall } from './hermesInstallFixture';
 
 const WIN = process.platform === 'win32';
 
@@ -48,10 +49,11 @@ afterEach(() => {
 const READY_CONFIG = 'model:\n  default: anthropic/claude-x\napprovals:\n  mode: manual\n';
 
 interface HomeOpts {
-  /** `__version__` of the install; null: no __init__.py. */
+  /** The release in the install stamp; null: no stamp. */
   version?: string | null;
-  /** The venv holds the acp package (default true); null: no venv lib. */
+  /** The recorded environment holds acp (default true); null: it is gone. */
   acp?: boolean | null;
+  stamp?: Record<string, unknown>;
   /** The profile's config.yaml; null: none. */
   config?: string | null;
 }
@@ -60,25 +62,10 @@ interface HomeOpts {
  *  installer's launcher and the default profile's config.yaml. */
 function makeHome(o: HomeOpts = {}): { exe: string; root: string } {
   const root = path.join(home, '.hermes');
-  const install = path.join(root, 'hermes-agent');
-  const venvExe = path.join(install, 'venv', 'bin', 'hermes');
-  fs.mkdirSync(path.dirname(venvExe), { recursive: true });
-  fs.writeFileSync(venvExe, '#!/usr/bin/env python3\n', { mode: 0o755 });
-  const version = o.version === undefined ? '0.22.5' : o.version;
-  if (version !== null) {
-    fs.mkdirSync(path.join(install, 'hermes_cli'), { recursive: true });
-    fs.writeFileSync(path.join(install, 'hermes_cli', '__init__.py'), `"""Hermes CLI."""\n\n__version__ = "${version}"\n__release_date__ = "2026.10.1"\n`);
-  }
-  const acp = o.acp === undefined ? true : o.acp;
-  if (acp !== null) {
-    const site = path.join(install, 'venv', 'lib', 'python3.11', 'site-packages');
-    fs.mkdirSync(acp ? path.join(site, 'acp') : site, { recursive: true });
-  }
+  const exe = path.join(home, '.local', 'bin', 'hermes');
+  writeHermesInstall(root, exe, o);
   const config = o.config === undefined ? READY_CONFIG : o.config;
   if (config !== null) fs.writeFileSync(path.join(root, 'config.yaml'), config);
-  const exe = path.join(home, '.local', 'bin', 'hermes');
-  fs.mkdirSync(path.dirname(exe), { recursive: true });
-  fs.writeFileSync(exe, `#!/usr/bin/env bash\nunset PYTHONPATH\nexec "${venvExe}" "$@"\n`, { mode: 0o755 });
   return { exe, root };
 }
 
@@ -131,7 +118,7 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
     expect(snapshot(home)).toEqual(before);
   });
 
-  it('reads the version from the pinned install\'s hermes_cli/__init__.py; an old one says to update', async () => {
+  it('reads the release from the pinned install\'s stamp; an old one says to update', async () => {
     const r = rig({ version: '0.19.0' });
     expect(await myHermesReadiness('default', r.deps)).toMatchObject({ ready: false, reason: 'outdated', version: '0.19.0', message: expect.stringContaining('`hermes update`') });
     reset();
@@ -139,10 +126,8 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
     expect(procCalls).toEqual([]);
   });
 
-  it('a missing or unreadable version module, install or config.yaml is unknown, never a guess', async () => {
+  it('an unreadable environment or config.yaml is unknown, never a guess', async () => {
     const cases: Array<[HomeOpts, string]> = [
-      [{ version: null }, 'version'],
-      [{ version: 'banana' }, 'version'],
       [{ acp: null }, 'install'],
       [{ config: null }, 'config.yaml'],
       [{ config: 'model: [unclosed\n  - x: : :\n' }, 'config.yaml'],
@@ -152,6 +137,21 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
       reset();
       const res = await myHermesReadiness('default', rig(opts).deps);
       expect(res, JSON.stringify(opts)).toMatchObject({ ready: false, reason: 'unknown', message: expect.stringContaining(what) });
+    }
+    expect(procCalls).toEqual([]);
+  });
+
+  it('an install that does not say its release, or is no finished release, says which', async () => {
+    const cases: Array<[HomeOpts, string]> = [
+      [{ version: null }, 'no-release'],
+      [{ version: 'banana' }, 'no-release'],
+      [{ stamp: { distance: 4 } }, 'main-branch'],
+      [{ stamp: { updateMechanism: 'external' } }, 'desktop-app'],
+      [{ stamp: { commit: 'a'.repeat(40) } }, 'install-unclear'],
+    ];
+    for (const [opts, reason] of cases) {
+      reset();
+      expect(await myHermesReadiness('default', rig(opts).deps), JSON.stringify(opts)).toMatchObject({ ready: false, reason });
     }
     expect(procCalls).toEqual([]);
   });
@@ -230,6 +230,34 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
     // The default profile's own config has no model.
     expect(await myHermesReadiness('default', r.deps)).toMatchObject({ reason: 'no-model' });
   });
+
+  it('a named profile is served by the default profile\'s gateway: its messengers refuse it, unless the profile is standalone', async () => {
+    const dir = path.join(home, '.hermes', 'profiles', 'coder');
+    const named = (config = READY_CONFIG): void => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'config.yaml'), config);
+    };
+    const telegram = `${READY_CONFIG}platforms:\n  telegram:\n    enabled: true\n`;
+    const r = rig({ config: telegram });
+    named();
+    expect(await myHermesReadiness('coder', r.deps)).toMatchObject({ ready: false, reason: 'shared-messengers', platforms: ['telegram'] });
+    named(`${READY_CONFIG}gateway:\n  standalone: true\n`);
+    expect(await myHermesReadiness('coder', r.deps)).toMatchObject({ ready: true });
+    // Only a running gateway shows it: another profile's messenger.
+    reset();
+    const live = rig();
+    named();
+    expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: true });
+    fs.writeFileSync(path.join(live.root, 'gateway_state.json'), JSON.stringify({ pid: 4242, argv: ['hermes', 'gateway', 'run'], platforms: { 'writer:slack': {} } }));
+    expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: false, reason: 'shared-messengers', platforms: ['writer:slack'] });
+    // The default profile's config cannot be read: not guessed. None at all turns nothing on.
+    reset();
+    const odd = rig({ config: 'model: [unclosed\n' });
+    named();
+    expect(await myHermesReadiness('coder', odd.deps)).toMatchObject({ ready: false, reason: 'unknown' });
+    fs.rmSync(path.join(odd.root, 'config.yaml'));
+    expect(await myHermesReadiness('coder', odd.deps)).toMatchObject({ ready: true });
+  });
 });
 
 describe('My Hermes helpers', () => {
@@ -247,24 +275,18 @@ describe('My Hermes helpers', () => {
     const { exe, root } = makeHome();
     expect(hermesExeOwnedBy(exe, root)).toBe(true);
     const link = path.join(home, 'link-hermes');
-    fs.symlinkSync(path.join(root, 'hermes-agent', 'venv', 'bin', 'hermes'), link);
+    fs.symlinkSync(path.join(root, 'hermes-agent', '.hermes', 'bin', 'hermes'), link);
     expect(hermesExeOwnedBy(link, root)).toBe(true);
     const other = path.join(home, 'other');
     fs.writeFileSync(other, '\x7fELF binary');
     expect(hermesExeOwnedBy(other, root)).toBe(false);
   });
 
-  it('parses only a plain __version__ assignment', () => {
-    expect(parseInstallVersion('__version__ = "0.22.5"\n')).toBe('0.22.5');
-    expect(parseInstallVersion("x = 1\n__version__ = '0.23.0-rc1'\n")).toBe('0.23.0-rc1');
-    expect(parseInstallVersion('# __version__ = "9.9.9"\n')).toBeNull();
-    expect(parseInstallVersion('__version__ = get_version()\n')).toBeNull();
-  });
-
-  it('finds the acp package in the venv, and cannot tell without a venv', () => {
+  it('finds the acp package in the recorded environment, and cannot tell without a record', () => {
     const { root } = makeHome();
-    expect(installHasAcp(path.join(root, 'hermes-agent'))).toBe(true);
-    expect(installHasAcp(path.join(home, 'nowhere'))).toBeNull();
+    const key = fs.readdirSync(path.join(root, 'installs'))[0];
+    expect(installHasAcp(root, key)).toBe(true);
+    expect(installHasAcp(root, 'nowhere')).toBeNull();
   });
 
   it('reads .env names only', () => {

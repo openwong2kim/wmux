@@ -32,7 +32,7 @@ import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService, type ApprovalService } from './approvals';
 import { runningWakeAttended } from './wakeTaint';
 import { hermesEnv, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
-import { defaultMyHermesDeps, myHermesProfileDir, myHermesReadiness, type MyHermesReadinessDeps } from './myHermes';
+import { defaultMyHermesDeps, myHermesProfileDir, myHermesReadiness, readSharedGatewayRoot, type MyHermesReadinessDeps } from './myHermes';
 import { HERMES_PERMISSION_TIMEOUT_MS } from './hermesHost';
 import { getBotStore } from './botStore';
 import { noticeBot, type BotNoticePorts } from './botNotices';
@@ -156,10 +156,14 @@ export class OwnHermesHost {
     return myHermesProfileDir(this.readiness().home, this.deps.profile);
   }
 
-  /** The gateway already running for the profile, when one is. */
-  private liveGateway(): HermesGatewayState | null {
-    const state = readHermesGatewayState(this.root());
-    return state && this.pidAlive(state.pid) ? state : null;
+  /** The gateways already running that serve the profile, or may: its own,
+   *  and for a named profile the default profile's. */
+  private liveGateways(): HermesGatewayState[] {
+    const { home } = this.readiness();
+    const shared = readSharedGatewayRoot(home, this.deps.profile);
+    return [this.root(), ...(shared ? [shared] : [])]
+      .map((dir) => readHermesGatewayState(dir))
+      .filter((s): s is HermesGatewayState => s !== null && this.pidAlive(s.pid));
   }
 
   /** Every start condition, checked right before a spawn: null and the
@@ -167,11 +171,11 @@ export class OwnHermesHost {
   async prepareSpawn(botId: string): Promise<{ ok: true; exe: string; env: Record<string, string>; args: string[] } | { ok: false; message: string }> {
     const deps = this.readiness();
     const r = await myHermesReadiness(this.deps.profile, deps);
-    if (!r.ready) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: r.message ?? r.reason ?? 'unknown reason' }) };
+    // An update that is running ends by itself: the wake is tried again.
+    if (!r.ready) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: r.reason === 'updating' ? 'updating' : 'config-mismatch', message: r.message ?? r.reason ?? 'unknown reason' }) };
     const holder = (this.deps.holder ?? defaultHolder)(this.deps.profile, botId);
     if (holder) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `${holder.name} already uses this Hermes profile; one bot can use a Hermes profile at a time.` }) };
-    const gateway = this.liveGateway();
-    const flags = gateway ? gatewayModeFlags(gateway.argv) : [];
+    const flags = this.liveGateways().flatMap((g) => gatewayModeFlags(g.argv));
     if (flags.length > 0) {
       return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `its running gateway was started with ${flags.slice(0, 3).join(', ')}; stop it and start it without that to use it in wmux.` }) };
     }
@@ -188,8 +192,7 @@ export class OwnHermesHost {
       prepare: () => this.prepareSpawn(binding.botId),
       sessionStarted: () => {
         // A state file a gone gateway left behind does not refuse.
-        const state = this.liveGateway();
-        const platforms = state ? Object.keys(state.platforms).filter((p) => p !== 'local') : [];
+        const platforms = this.liveGateways().flatMap((g) => Object.keys(g.platforms)).filter((p) => p !== 'local');
         return platforms.length > 0
           ? hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `its gateway runs messaging platforms (${platforms.slice(0, 3).join(', ')}).` })
           : null;
