@@ -265,6 +265,11 @@ interface LiveSession {
    *  saved, ended after that turn, so a guest's words never enter the
    *  conversation the bot's other (clean) turns continue. */
   ephemeral?: boolean;
+  /** The session id its saved record is under: what it was resumed from, then
+   *  what its last finished turn wrote. Absent: it was never saved, and a
+   *  record of the bot is an older conversation's (the repository or the model
+   *  changed since). */
+  savedAs?: string;
 }
 
 interface RunningTurn {
@@ -417,6 +422,12 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
+/** The marks `rec` holds with `m` added (none taken away). */
+function withMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'> | null, m: ConversationMarks): ConversationMarks {
+  const had = rec ? savedMarks(rec) : m;
+  return { tainted: m.tainted || had.tainted, signedIn: m.signedIn || had.signedIn };
+}
+
 /** Longest the runtime waits at launch for the modules its wake prompts
  *  read from; past it, a module that failed to start holds no bot. */
 export const CONTEXT_WAIT_MS = 60_000;
@@ -543,12 +554,13 @@ export class BotRuntime {
 
   /** A mark set on a bot's own (not a guest's) conversation goes into its
    *  saved session record at once, so a resume after a turn that failed or
-   *  a restart still carries it. */
+   *  a restart still carries it. Only into its own record, and only added:
+   *  a record's marks go when the conversation does. */
   private saveMarks(botId: string, m: ConversationMarks): void {
     const live = this.live.get(botId);
     const rec = this.deps.sessions.get(botId);
-    if (!live || live.ephemeral || !rec) return;
-    this.deps.sessions.set(botId, { ...rec, tainted: m.tainted, signedIn: m.signedIn });
+    if (!live || live.ephemeral || !rec || live.savedAs !== rec.sessionId) return;
+    this.deps.sessions.set(botId, { ...rec, ...withMarks(rec, m) });
   }
 
   // ── status ────────────────────────────────────────────────────────────────
@@ -1354,7 +1366,7 @@ export class BotRuntime {
       systemPrompt: redactStoredSecrets((this.deps.systemPrompt ?? ports.systemPrompt ?? defaultBotSystemPrompt)(profile)),
       ...(saved ? { resumeSessionId: saved.sessionId, ...(saved.accountId !== undefined ? { resumeAccountId: saved.accountId } : {}) } : {}),
     });
-    const live: LiveSession = { adapter: spawned.adapter, engineKey, attached: false, ...(opts.ephemeral ? { ephemeral: true } : {}) };
+    const live: LiveSession = { adapter: spawned.adapter, engineKey, attached: false, ...(opts.ephemeral ? { ephemeral: true } : {}), ...(saved ? { savedAs: saved.sessionId } : {}) };
     this.live.set(profile.id, live);
     // A guest's conversation of its own counts as tainted; a resumed one
     // carries its record's marks (none recorded: unknown).
@@ -1575,7 +1587,10 @@ export class BotRuntime {
         const sessionId = result.sessionId ?? s.live.adapter.sessionId;
         if (sessionId && !s.live.ephemeral) {
           const accountId = s.live.adapter.conversationAccountId;
-          const m = conversationMarks(botId) ?? UNKNOWN_MARKS;
+          const before = this.deps.sessions.get(botId);
+          const own = before && before.sessionId === s.live.savedAs ? before : null;
+          const m = withMarks(own, conversationMarks(botId) ?? UNKNOWN_MARKS);
+          s.live.savedAs = sessionId;
           this.deps.sessions.set(botId, { sessionId, ...(accountId !== undefined ? { accountId } : {}), repoPath: profile.repo?.repoPath ?? null, model: modelPin(profile), tainted: m.tainted, signedIn: m.signedIn, updatedAt: this.now() });
         }
         // A reply to the owner the bot wrote as plain text instead of a
