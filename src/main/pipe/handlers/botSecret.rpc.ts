@@ -499,11 +499,13 @@ function settleAllowed(writer: RoomWriter, deps: OwnerSecretDeps, card: RoomCard
   );
 }
 
-/** After a rule change: each open request for `name` whose bot may use it
- *  now is answered as by Allow, one wake a bot. Best effort: the rule is
- *  stored, and a card left open can still be answered. */
-function settleRequestsNowAllowed(store: SecretStore, writer: RoomWriter, deps: OwnerSecretDeps, name: string): void {
-  for (const bot of deps.bots?.() ?? []) {
+/** After a rule change: the open requests for `name` of the bots it had
+ *  turned away (`waiting`) and lets in now are answered as by Allow, one
+ *  wake a bot. A bot that could use the key already asks for a new value:
+ *  its request stays. Best effort: the rule is stored, and a card left open
+ *  can still be answered. */
+function settleRequestsNowAllowed(store: SecretStore, writer: RoomWriter, deps: OwnerSecretDeps, name: string, waiting: ReturnType<NonNullable<OwnerSecretDeps['bots']>>): void {
+  for (const bot of waiting) {
     if (store.refusal({ botId: bot.id, names: [name] }) !== null) continue;
     const card = writer.ownerCards(bot.workspaceId, (c) => c.kind === 'secret_request' && c.state === 'open'
       && c.actor.kind === 'bot' && c.actor.botId === bot.id && c.refs?.secretName === name).cards[0];
@@ -522,15 +524,18 @@ export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSe
   if (typeof p.name !== 'string') return { ok: false, code: 'invalid', message: 'name is required' };
   if (p.bots !== undefined && p.bots !== null && !Array.isArray(p.bots)) return { ok: false, code: 'invalid', message: 'bots is a list, or null for every bot' };
   if (p.endsAt !== undefined && p.endsAt !== null && typeof p.endsAt !== 'number') return { ok: false, code: 'invalid', message: 'endsAt is a time, or null for none' };
-  if (Array.isArray(p.bots) && (deps.isConnectionKey ?? ((n: string) => isConnectionKey(n)))(p.name)) {
+  const name = p.name;
+  const connection = (deps.isConnectionKey ?? ((n: string) => isConnectionKey(n)))(name);
+  if (Array.isArray(p.bots) && connection) {
     return { ok: false, code: 'connection_key', message: `${p.name} is a connection's key. Choose its bots on the connection.` };
   }
+  const waiting = connection ? [] : (deps.bots?.() ?? []).filter((b) => notYours(store, name, b.id));
   const r = store.setRule(p.name, { ...(p.bots !== undefined ? { bots: p.bots as string[] | null } : {}), ...(p.endsAt !== undefined ? { endsAt: p.endsAt as number | null } : {}) });
   if (!r.ok) return { ok: false, code: r.code, message: r.message };
   const writer = deps.writer();
   if (writer) {
     try {
-      settleRequestsNowAllowed(store, writer, deps, p.name);
+      settleRequestsNowAllowed(store, writer, deps, name, waiting);
     } catch (err) {
       console.warn('[factory] secrets: requests for a key now allowed were not answered', err instanceof Error ? err.message : '');
     }

@@ -366,6 +366,14 @@ describe('a second bot asks for a key stored for the first', () => {
     expect(state()).toEqual(['resolved', 'resolved', 'open']);
     expect(wakes.map((w) => [w.botId, (w.reason as { text: string }).text])).toEqual([[BOT.botId, expect.stringContaining('lets you use the stored key NPM_TOKEN')]]);
   });
+
+  it('opening it for another bot leaves the request of a bot that could use it already: it asks for a new value', () => {
+    store.setRule('NPM_TOKEN', { bots: [FIRST, BOT.botId] });
+    const a = ask();
+    const withBots = { ...ownerDeps(), bots: () => [{ id: FIRST, workspaceId: 'ws-1' }, { id: BOT.botId, workspaceId: 'ws-1' }] };
+    expect(ownerSetSecretRule({ name: 'NPM_TOKEN', bots: null }, withBots)).toMatchObject({ ok: true });
+    expect([writer.get('ws-1', a.cardId)?.state, wakes.length]).toEqual(['open', 0]);
+  });
 });
 
 describe('login_request', () => {
