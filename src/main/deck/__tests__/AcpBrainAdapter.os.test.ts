@@ -694,6 +694,30 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     adapter.dispose();
   });
 
+  it('an agent let go between turns is started again on the same session; one in a turn is not let go', async () => {
+    let hold = false;
+    const agent = hermesAgent({ onPrompt: (c, id) => {
+      if (hold) return 'hold';
+      c.emitLine({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+      return undefined;
+    } });
+    const adapter = new AcpBrainAdapter({ spawnSpec: SPEC, newSessionSettleMs: 0, hermesToolsRetryMs: 0, workspaceId: 'ws-1', mcpBundlePath: null, spawnFn: agent.spawnFn, hermes: hermesPolicy().policy });
+    adapter.start({});
+    await collect(adapter.send('one'));
+    adapter.releaseAgent();
+    expect(agent.children[0].killed).toBe(true);
+    expect((await collect(adapter.send('two'))).at(-1)).toMatchObject({ type: 'turn-end', sessionId: 'h-1' });
+    expect(agent.children[1].sent.some((x) => x.msg.method === 'session/load')).toBe(true);
+    hold = true;
+    const turn = collect(adapter.send('three'));
+    await vi.waitFor(() => expect(agent.prompts()).toBe(3), { timeout: 5_000 });
+    adapter.releaseAgent();
+    expect(agent.children[1].killed).toBe(false);
+    adapter.interrupt();
+    await turn;
+    adapter.dispose();
+  });
+
   it('a new session whose agent goes away before its first prompt still gets the system prompt', async () => {
     const bad = 'Available tools (1):\n  terminal: terminal\n';
     const agent = hermesAgent({ toolsOf: () => {

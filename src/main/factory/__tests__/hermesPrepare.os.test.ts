@@ -156,6 +156,10 @@ describe('seedHermesHome', () => {
     const text = fs.readFileSync(file(), 'utf8');
     expect(text).toContain('# mine');
     expect(parse(text)).toEqual({ model: { default: 'm1' }, auth: { adopt_external_logins: false, other: 1 }, security: { allow_lazy_installs: false } });
+    // A section left without its keys.
+    fs.writeFileSync(file(), 'auth:\n  adopt_external_logins: false\nsecurity:\nmodel: m1\n');
+    expect(seedHermesHome(dir)).toBeNull();
+    expect(parse(fs.readFileSync(file(), 'utf8'))).toEqual({ auth: { adopt_external_logins: false }, security: { allow_lazy_installs: false }, model: 'm1' });
     for (const bad of ['a: [1', '- a\n- b\n', 'auth: yes please\n']) {
       fs.writeFileSync(file(), bad);
       expect(seedHermesHome(dir)).toMatch(/config\.yaml/);
@@ -273,7 +277,12 @@ describe('HermesHost before R is ready', () => {
     const plugin = path.join(hermesRoot(wmuxDir), 'plugins', 'x', 'plugin.yaml');
     write(plugin, '');
     expect(await hostOf(install({ stamp: { baseVersion: '1.0.8' } })).readiness()).toMatchObject({ reason: 'plugins', version: '1.0.8', place: path.join(hermesRoot(wmuxDir), 'plugins') });
-    fs.rmSync(path.join(hermesRoot(wmuxDir), 'plugins'), { recursive: true });
+    // What Finder leaves behind is no plugin.
+    fs.rmSync(path.join(hermesRoot(wmuxDir), 'plugins', 'x'), { recursive: true });
+    write(path.join(hermesRoot(wmuxDir), 'plugins', '.DS_Store'), '');
+    run.mockImplementationOnce(() => new Promise(() => undefined));
+    expect(await hostOf(install({ stamp: { baseVersion: '1.0.8' } })).readiness()).toMatchObject({ reason: 'preparing' });
+    run.mockClear();
     write(path.join(hermesRoot(wmuxDir), 'config.yaml'), 'a: [1');
     const host = hostOf(install());
     expect(await host.readiness()).toMatchObject({ reason: 'unknown' });

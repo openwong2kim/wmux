@@ -164,16 +164,20 @@ function readEnvNames(file: string): string[] {
 const truthy = (v: unknown): boolean => v === true || v === 1 || (typeof v === 'string' && /^(true|yes|on|1)$/i.test(v.trim()));
 const falsy = (v: unknown): boolean => v === false || v === 0 || (typeof v === 'string' && /^(false|no|off|0)$/i.test(v.trim()));
 
+/** Platforms nobody can write to a bot through: `local` is the terminal,
+ *  `push` sends notifications to the owner's paired phone (Hermes
+ *  gateway/config.py PLATFORMS_WITHOUT_MESSAGING_INGRESS). */
+const NOT_MESSENGERS: ReadonlySet<string> = new Set(['local', 'push']);
+
 /** The platforms a Hermes `platforms` block turns on (`<name>.enabled`), and
- *  the ones it turns off explicitly. `local` is the terminal, not a
- *  messenger. Pure. */
+ *  the ones it turns off explicitly, without NOT_MESSENGERS. Pure. */
 export function configuredPlatforms(...blocks: unknown[]): { on: string[]; off: string[] } {
   const on = new Set<string>();
   const off = new Set<string>();
   for (const block of blocks) {
     if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
     for (const [name, cfg] of Object.entries(block as Record<string, unknown>)) {
-      if (name === 'local' || !cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+      if (NOT_MESSENGERS.has(name) || !cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
       const enabled = (cfg as Record<string, unknown>).enabled;
       if (truthy(enabled)) on.add(name);
       else if (falsy(enabled)) off.add(name);
@@ -263,14 +267,14 @@ export interface ServedPlatform { profile: string; platform: string }
 /** The messaging platforms in a gateway's state, with the profile each one
  *  belongs to: a gateway that serves several names the others in the key
  *  (`<profile>:<platform>`, gateway/status.py). `owner`: the profile whose
- *  folder the state is in. `local` is the terminal, not a messenger. Pure. */
+ *  folder the state is in. NOT_MESSENGERS are left out. Pure. */
 export function servedPlatforms(owner: string, platforms: Record<string, unknown>): ServedPlatform[] {
   return Object.keys(platforms)
     .map((key) => {
       const at = key.indexOf(':');
       return at < 0 ? { profile: owner, platform: key } : { profile: key.slice(0, at), platform: key.slice(at + 1) };
     })
-    .filter((p) => p.platform !== 'local');
+    .filter((p) => !NOT_MESSENGERS.has(p.platform));
 }
 
 /** The messaging platforms the Hermes home `dir` turns on: its config, and

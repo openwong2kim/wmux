@@ -1309,6 +1309,17 @@ export class AcpBrainAdapter implements BrainAdapter {
     return !!this.child && this.child.exitCode === null && !this.child.killed;
   }
 
+  /** Whether the agent is answering something now. */
+  agentBusy(): boolean {
+    return this.agentLive() && (this.promptInFlight !== null || this.pending.size > 0);
+  }
+
+  /** Managed Hermes: end an agent that is not busy. The next turn starts one
+   *  and loads the same session. */
+  releaseAgent(): void {
+    if (!this.own() && !this.agentBusy()) this.killChildTree();
+  }
+
   /** Hermes: dispose and wait until the turn settled and the agent is gone
    *  (app quit awaits it). Resolves at once for a generic agent. */
   shutdown(): Promise<void> {

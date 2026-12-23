@@ -96,12 +96,27 @@ describe('HermesHost gateway', () => {
     await h.ensureOwnGateway('c2');
     expect(stops()).toBe(3);
 
+    // Bots attached to one on the release before: waited for while one is in a turn, then let go.
+    const updated = host();
+    let busy = true;
+    const released: string[] = [];
+    const bot = (name: string, inTurn: () => boolean) => updated.register({ agentLive: () => !released.includes(name), agentBusy: inTurn, releaseAgent: () => { released.push(name); } } as never);
+    bot('a', () => busy);
+    bot('b', () => false);
+    writeGateway(106);
+    fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ ...state, pid: 106, code_sha: 'c1' }));
+    expect(await updated.ensureOwnGateway('c2')).toBe(false);
+    expect([stops(), released]).toEqual([3, []]);
+    busy = false;
+    expect(await updated.ensureOwnGateway('c2')).toBe(true);
+    expect([stops(), released]).toEqual([4, ['a', 'b']]);
+
     // A bot's agent attached: its gateway is in use and kept.
     const other = host();
     other.register({ agentLive: () => true } as never);
     writeGateway(104);
     await other.ensureOwnGateway();
-    expect(stops()).toBe(3);
+    expect(stops()).toBe(4);
   });
 
   it('on quit stops only a gateway it started, signalling it when Hermes\'s stop does not', async () => {

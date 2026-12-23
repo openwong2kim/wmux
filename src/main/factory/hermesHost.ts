@@ -167,7 +167,9 @@ export class HermesHost {
     }
     const exe = this.exe();
     if (!gate.ok || !exe) return gate.ok ? { ready: false, reason: 'not-installed' } : gate.readiness;
-    await this.ensureOwnGateway(gate.install.commit);
+    if (!(await this.ensureOwnGateway(gate.install.commit))) {
+      return { ready: false, reason: 'updating', version: gate.install.version, message: 'Another Hermes bot is finishing its turn on the release before the update.' };
+    }
     return hermesReadiness({
       root: this.root(),
       exe,
@@ -226,19 +228,27 @@ export class HermesHost {
    *  not see start this run, or that a viewer did not auto-start
    *  (`--idle-exit`), is stopped, so the next one starts with wmux's
    *  environment. Not while a bot's agent is attached: that gateway was
-   *  started by wmux's own viewer, and a stop would end its turn. */
-  async ensureOwnGateway(commit?: string): Promise<void> {
+   *  started by wmux's own viewer, and a stop would end its turn. When it
+   *  still runs another release than `commit` (an update), the attached agents
+   *  are let go once none is in a turn; false while one is. */
+  async ensureOwnGateway(commit?: string): Promise<boolean> {
     const state = readHermesGatewayState(this.root());
-    if (!state || !this.pidAlive(state.pid)) return;
-    if ([...this.adapters].some((a) => a.agentLive())) {
-      this.markOwned();
-      return;
-    }
+    if (!state || !this.pidAlive(state.pid)) return true;
     // One still running the release before an update is replaced too.
     const old = commit !== undefined && state.codeSha !== undefined && state.codeSha !== commit;
-    if (!old && this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return;
+    const live = [...this.adapters].filter((a) => a.agentLive());
+    if (live.length > 0) {
+      if (!old) {
+        this.markOwned();
+        return true;
+      }
+      if (live.some((a) => a.agentBusy())) return false;
+      for (const a of live) a.releaseAgent();
+    }
+    if (!old && this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return true;
     this.log(`[hermes] restarting a gateway of wmux's Hermes home that ${old ? 'runs another Hermes release' : 'wmux did not start'} (pid ${state.pid})`);
     await this.stopGateway();
+    return true;
   }
 
   /** Whether Hermes's own stop may run: the owner may have updated Hermes

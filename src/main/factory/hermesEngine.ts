@@ -49,7 +49,7 @@ import {
 } from '../../shared/hermesEngine';
 import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from './engineError';
 import { readHermesInstall, type HermesInstall, type HermesInstallRead } from './hermesInstall';
-import { parseDocument, isMap } from 'yaml';
+import { parseDocument, isMap, isScalar } from 'yaml';
 
 /** wmux's Hermes home for this data dir. */
 export function hermesRoot(wmuxDir: string): string {
@@ -156,7 +156,13 @@ export function seedHermesHome(root: string): string | null {
     if (doc.errors.length > 0 || (!empty && !isMap(doc.contents))) return `wmux could not read ${file}; fix it or remove it.`;
     const missing = SEED.filter((key) => empty || doc.getIn(key) !== false);
     if (missing.length === 0) return null;
-    for (const key of missing) doc.setIn(key, false);
+    for (const [section, key] of missing) {
+      const at: unknown = empty ? undefined : doc.get(section, true);
+      if (isMap(at) || at === undefined) doc.setIn([section, key], false);
+      // A bare `security:` line holds null.
+      else if (isScalar(at) && at.value === null) doc.set(section, doc.createNode({ [key]: false }));
+      else return `wmux could not read ${file}; fix it or remove it.`;
+    }
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, doc.toString(), { mode: 0o600 });
     fs.renameSync(tmp, file);
@@ -407,10 +413,13 @@ export class HermesPreparer {
   }
 }
 
-/** Whether `dir` is empty or missing. */
+/** What a file manager leaves in a folder it showed. */
+const FOLDER_NOTES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini']);
+
+/** Whether `dir` is empty (but for FOLDER_NOTES) or missing. */
 function isEmptyDir(dir: string): boolean {
   try {
-    return fs.readdirSync(dir).length === 0;
+    return fs.readdirSync(dir).every((n) => FOLDER_NOTES.has(n.toLowerCase()));
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT';
   }
