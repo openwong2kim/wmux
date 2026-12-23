@@ -10,8 +10,11 @@ vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on
 import type { BotBinding, BotProfile } from '../../../../shared/bot';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem } from '../../../../shared/wake';
-import { RoutineStore, routinesPath } from '../../../factory/routines';
-import { onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
+import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath } from '../../../factory/routines';
+import { setRoomWriter } from '../../../factory/roomWriter';
+import { setBotStore, type BotStore } from '../../../factory/botStore';
+import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
+import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
 
 const A = 'bot-0000000a';
@@ -438,5 +441,82 @@ describe('the owner\'s controls for any bot\'s routines', () => {
     // A bot's own pause it still lifts itself.
     await reloaded.call('routine.pause', { routineId: id, paused: true }, asBot(A));
     expect(await reloaded.call('routine.pause', { routineId: id, paused: false }, asBot(A))).toMatchObject({ ok: true, routine: { state: 'active' } });
+  });
+});
+
+describe('createRoutineModule across an app restart', () => {
+  const settings = (enabled: boolean) => ({ get: () => ({ enabled }) }) as unknown as FactorySettingsStore;
+  const bots = () => setBotStore({ get: (id: string) => profile(id) } as unknown as BotStore);
+  const HOUR = 60 * 60_000;
+  /** Routines on disk, the module started, then `act`; everything let go after. */
+  async function withModule(routines: Array<Record<string, unknown>>, act: (state: (id: string) => string | undefined) => void | Promise<void>): Promise<void> {
+    fs.mkdirSync(path.dirname(routinesPath(dir)), { recursive: true });
+    fs.writeFileSync(routinesPath(dir), JSON.stringify({ version: 1, routines: routines.map((r) => ({
+      botId: A, workspaceId: 'ws-1', title: 'Check PRs', prompt: 'Look.', schedule: { kind: 'interval', everyMs: HOUR }, state: 'active', createdAt: 1, updatedAt: 1, ...r,
+    })) }));
+    vi.useFakeTimers();
+    const mod = createRoutineModule({ wmuxDir: () => dir, getMainWindow: () => null });
+    try {
+      mod.start();
+      await act((id) => getRoutineStore()?.get(id)?.state);
+      vi.useRealTimers();
+      await getRoutineStore()?.flush();
+    } finally {
+      vi.useRealTimers();
+      mod.dispose();
+      setBotStore(null);
+      setFactorySettingsStore(null);
+      setRoomWriter(null);
+    }
+  }
+
+  it('started before the settings are loaded and stopped after they go, it pauses nothing, and brings back routines an earlier start left off', async () => {
+    const off = { state: 'paused', paused: { reason: 'off', at: 1 } };
+    await withModule([{ id: 'r-kept00001', nextDueAt: Date.now() + HOUR }, { id: 'r-stuck0001', ...off }], (state) => {
+      const states = () => [state('r-kept00001'), state('r-stuck0001')];
+      expect(states()).toEqual(['active', 'paused']);
+      // The bots module loads: the bots, then the settings.
+      bots();
+      setFactorySettingsStore(settings(true));
+      vi.advanceTimersByTime(TICK_MIN_MS);
+      expect(states()).toEqual(['active', 'active']);
+      // The owner's switch still pauses them, and lifts them.
+      setFactorySettingsStore(settings(false));
+      expect(states()).toEqual(['paused', 'paused']);
+      setFactorySettingsStore(settings(true));
+      // On quit the bots module lets the settings go first.
+      setBotStore(null);
+      setFactorySettingsStore(null);
+      expect(states()).toEqual(['active', 'active']);
+    });
+  });
+
+  it('a slot that comes due before the settings are there, or while the app quits, is not skipped', async () => {
+    const once = { id: 'r-once00001', schedule: { kind: 'once', at: Date.now() + 1_000 }, nextDueAt: Date.now() + 1_000 };
+    await withModule([once], (state) => {
+      vi.advanceTimersByTime(5_000);
+      expect(state('r-once00001')).toBe('active');
+    });
+    await withModule([{ ...once, schedule: { kind: 'once', at: Date.now() + 1_000 }, nextDueAt: Date.now() + 1_000 }], (state) => {
+      bots();
+      setFactorySettingsStore(settings(true));
+      setBotStore(null);
+      setFactorySettingsStore(null);
+      vi.advanceTimersByTime(5_000);
+      expect(state('r-once00001')).toBe('active');
+    });
+  });
+
+  it('a one-time routine left off past its time says so in its room, which is up by then', async () => {
+    const append = vi.fn(() => null);
+    await withModule([{ id: 'r-once00002', schedule: { kind: 'once', at: 5 }, state: 'paused', paused: { reason: 'off', at: 2 } }], (state) => {
+      bots();
+      setFactorySettingsStore(settings(true));
+      // The rooms module starts after the bots module.
+      setRoomWriter({ append } as never);
+      vi.advanceTimersByTime(TICK_MIN_MS);
+      expect(state('r-once00002')).toBe('done');
+      expect(append.mock.calls.map((c) => (c as unknown as [{ title: string }])[0].title)).toEqual(['Routine missed: Check PRs']);
+    });
   });
 });
