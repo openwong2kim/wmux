@@ -91,7 +91,7 @@ import { loadWholeThread } from './useBots';
 import { loadRoomActors } from '../../hooks/useRoomSync';
 import { useShallow } from 'zustand/react/shallow';
 import type { BotTaskView, FactoryTaskApplyResult } from '../../../shared/botTask';
-import { stopBotSummary, useWorkerStopUnfinished, type BotsStopPort } from './botsStop';
+import { restConfirmText, stopBotSummary, useWorkerStopUnfinished, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import BotsWorkerPanel from './BotsWorkerPanel';
 import BotsWorkPanel, { useHeldItems } from './BotsWorkPanel';
@@ -106,6 +106,7 @@ import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/r
 import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
+import { useBotRoutines } from '../Schedules/BotRoutines';
 import BotsWorkflowCard from './BotsWorkflowCard';
 import type { WorkflowView } from '../../../shared/botWorkflow';
 import { BotParkedLine } from './BotToday';
@@ -1999,6 +2000,11 @@ export function StopBot({ row, port, t }: { row: FactoryBotRow; port: BotsStopPo
   const [confirming, setConfirming] = useState(false);
   const [confirmingNew, setConfirmingNew] = useState(false);
   const [busy, setBusy] = useState(false);
+  const readRoutines = useBotRoutines();
+  const routines = readRoutines?.failed ? undefined : readRoutines?.routines;
+  // A bot that is off has nothing to rest from.
+  const rests = row.bot.enabled;
+  const stopLabel = t(rests ? 'botsPage.stop.rest' : 'botsPage.stop.bot');
   const stopBot = port.stopBot;
   const newConversation = port.newConversation;
   if (!stopBot && !newConversation) return null;
@@ -2037,8 +2043,8 @@ export function StopBot({ row, port, t }: { row: FactoryBotRow; port: BotsStopPo
     <div data-bots-stop-bot={row.bot.id}>
       {confirming && stopBot ? (
         <InlineConfirm
-          text={t('botsPage.stop.botConfirm', { name: row.bot.name })}
-          confirmLabel={t('botsPage.stop.bot')}
+          text={rests ? restConfirmText(row.bot.name, [row.bot.id], routines, t) : t('botsPage.stop.botConfirm', { name: row.bot.name })}
+          confirmLabel={stopLabel}
           cancelLabel={t('room.hq.cancel')}
           busy={busy}
           onConfirm={() => void run()}
@@ -2058,7 +2064,7 @@ export function StopBot({ row, port, t }: { row: FactoryBotRow; port: BotsStopPo
       ) : (
         <div className="flex items-center gap-2">
           {newConversation && <Button size="sm" variant="secondary" data-testid="bots-new-conversation" onClick={() => setConfirmingNew(true)}>{t('botsPage.newConversation')}</Button>}
-          {stopBot && <Button size="sm" variant="destructive" data-testid="bots-stop-bot" onClick={() => setConfirming(true)}>{t('botsPage.stop.bot')}</Button>}
+          {stopBot && <Button size="sm" variant="destructive" data-testid="bots-stop-bot" onClick={() => setConfirming(true)}>{stopLabel}</Button>}
         </div>
       )}
     </div>
@@ -3040,9 +3046,15 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       </button>
                     </div>
                   ))}
-                  {b.workflows.map(({ workflow }) => (
+                  {b.workflows.map(({ workflow, conversationId }) => (
                     <div key={workflow.id} className="wmux-bots-needs-workflow" data-bots-needs-workflow={workflow.id}>
                       <BotsWorkflowCard workflow={workflow} t={t} onCancel={cancelWorkflow} />
+                      {/* A group's is not in the bot's own chat. */}
+                      {conversationId !== b.conversation.id && (
+                        <button type="button" data-bots-needs-where={conversationId} onClick={() => onOpen(conversationId)} title={fullTime(workflow.createdAt)} className={`wmux-bots-needs-where ${FOCUS_RING}`}>
+                          {t('botsPage.needsYou.savedIn', { where: titleOf(conversationId), time: clockTime(workflow.createdAt) })}
+                        </button>
+                      )}
                     </div>
                   ))}
                   {b.workers.map((r) => (

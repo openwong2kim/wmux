@@ -29,8 +29,9 @@
 // - an interval routine's slot is skipped when it, or the moment it would
 //   fire, falls inside the routine's quiet hours. Daily and one-time routines
 //   run at the time chosen for them;
-// - stopping a bot (stop_my_work, Stop all, Stop bot) pauses its routines
-//   until it or the owner resumes them; parking it, switching it off or
+// - the owner's Stop (Stop all, Stop bot) pauses a bot's routines until the
+//   owner resumes the bot from its rest; stop_my_work, or a stop from turning
+//   the bots off, until it or the owner resumes each; parking it, switching it off or
 //   switching "Run bots" off pauses them too, and lifting that resumes them.
 //   A resumed routine counts from the moment it resumes, with no catch-up;
 // - creating, changing, pausing or resuming one posts a `routine` card in the
@@ -229,9 +230,9 @@ function parseStored(raw: unknown): StoredRoutine | null {
   if (r.state !== 'active' && r.state !== 'paused' && r.state !== 'done') return null;
   for (const k of ['createdAt', 'updatedAt'] as const) if (!Number.isSafeInteger(r[k])) return null;
   const threadId = r.threadId === undefined ? undefined : parseThreadId(r.threadId) ?? undefined;
-  const p = r.paused as { reason?: unknown; at?: unknown } | undefined;
+  const p = r.paused as { reason?: unknown; at?: unknown; stays?: unknown } | undefined;
   const paused = r.state === 'paused' && p && PAUSE_REASONS.includes(p.reason as RoutinePauseReason) && Number.isSafeInteger(p.at)
-    ? { reason: p.reason as RoutinePauseReason, at: p.at as number }
+    ? { reason: p.reason as RoutinePauseReason, at: p.at as number, ...(p.reason === 'stop' && p.stays === true ? { stays: true as const } : {}) }
     : r.state === 'paused' ? { reason: 'owner' as const, at: r.updatedAt as number } : undefined;
   const d = r.done as { reason?: unknown; at?: unknown } | undefined;
   const done = r.state === 'done' && d && DONE_REASONS.includes(d.reason as RoutineDoneReason) && Number.isSafeInteger(d.at)
@@ -680,10 +681,10 @@ export class RoutineStore {
     return { ok: true, routine: publicCopy(r) };
   }
 
-  private pauseOne(r: StoredRoutine, reason: RoutinePauseReason): void {
+  private pauseOne(r: StoredRoutine, reason: RoutinePauseReason, stays = false): void {
     const now = this.now();
     r.state = 'paused';
-    r.paused = { reason, at: now };
+    r.paused = { reason, at: now, ...(reason === 'stop' && stays ? { stays: true as const } : {}) };
     r.updatedAt = now;
     delete r.nextDueAt;
     this.dropQueued(r);
@@ -735,14 +736,18 @@ export class RoutineStore {
   }
 
   /** Pause every active routine of one bot (or of every bot) for `reason`.
-   *  A stop also takes over a park or off-switch pause, so lifting those
-   *  later does not resume what the owner stopped. A stop posts one card per
-   *  routine; a park or an off switch none. Returns how many it paused. */
-  pauseFor(botId: string | undefined, reason: 'stop' | 'park' | 'off'): number {
-    const takesOver = (r: StoredRoutine): boolean => reason === 'stop' && r.state === 'paused' && (r.paused?.reason === 'park' || r.paused?.reason === 'off');
+   *  `resting`: the bots the owner's Stop put to rest: their Resume brings
+   *  these back, and one a park or an off switch paused keeps its own reason.
+   *  Any other stop (of a bot that is off, stop_my_work, bots turned off)
+   *  `stays`, and also takes over a park or off-switch pause, so lifting those later does not
+   *  resume it. A stop
+   *  posts one card per routine; a park or an off switch none. Returns how
+   *  many it paused. */
+  pauseFor(botId: string | undefined, reason: 'stop' | 'park' | 'off', resting?: ReadonlySet<string>): number {
+    const takesOver = (r: StoredRoutine): boolean => reason === 'stop' && !resting?.has(r.botId) && r.state === 'paused' && (r.paused?.reason === 'park' || r.paused?.reason === 'off');
     const hit = this.routines.filter((r) => (r.state === 'active' || takesOver(r)) && (botId === undefined || r.botId === botId));
     for (const r of hit) {
-      this.pauseOne(r, reason);
+      this.pauseOne(r, reason, !resting?.has(r.botId));
       if (reason === 'stop') this.card(r, { kind: 'system' }, 'Routine paused (stopped)');
     }
     // A one-time routine that fired with its wake still waiting is stopped too.
@@ -751,11 +756,13 @@ export class RoutineStore {
     return hit.length;
   }
 
-  /** Resume what `reason` paused: a lifted park or off switch. Every bot's
+  /** Resume what `reason` paused: a lifted park or off switch, or the
+   *  owner's Stop when they resume the bot from its rest (`stop`: not one that
+   *  `stays`; one an older build's stop paused comes back too). Every bot's
    *  (botId undefined) resumes only the bots that are on. */
-  resumeFor(botId: string | undefined, reason: 'park' | 'off'): number {
+  resumeFor(botId: string | undefined, reason: 'park' | 'off' | 'stop'): number {
     const on = (id: string): boolean => botId !== undefined || this.botOf(id)?.enabled === true;
-    const hit = this.routines.filter((r) => r.state === 'paused' && r.paused?.reason === reason && (botId === undefined || r.botId === botId) && on(r.botId));
+    const hit = this.routines.filter((r) => r.state === 'paused' && r.paused?.reason === reason && !r.paused.stays && (botId === undefined || r.botId === botId) && on(r.botId));
     for (const r of hit) this.resumeOne(r);
     if (hit.length > 0) this.changed(hit.map((r) => r.botId));
     return hit.length;

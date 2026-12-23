@@ -39,7 +39,7 @@ const watching = new Map<string, ReturnType<typeof setInterval>>();
 
 /** Resume the bot once readiness answers ready, if it is still parked as it
  *  was (`at`): not one the owner paused, turned off or resumed meanwhile. */
-export function resumeOnceSignedIn(botId: string, at: number, engine: EnginePort = bridgeEnginePort(), port: Pick<FactoryBotPort, 'list' | 'act'> = getFactoryBotPort()): void {
+export function resumeOnceSignedIn(botId: string, at: number, engine: EnginePort = bridgeEnginePort(), port: Pick<FactoryBotPort, 'act'> = getFactoryBotPort()): void {
   const ask = engine.readiness;
   if (!ask) return;
   const stop = () => {
@@ -56,10 +56,10 @@ export function resumeOnceSignedIn(botId: string, at: number, engine: EnginePort
     void (async () => {
       if (!(await ask()).ready || watching.get(botId) !== timer) return;
       landedAt = Date.now();
-      const bot = (await port.list()).find((r) => r.bot.id === botId)?.bot;
-      const waits = bot?.enabled && bot.parked?.reason === 'error' && bot.parked.at === at;
-      // A resume that did not go through is asked again at the next tick.
-      if (!waits || (await port.act('resume', botId)).ok) stop();
+      // Main lifts only that park; one that did not go through is asked again
+      // at the next tick, one that changed meanwhile is not.
+      const r = await port.act('resume', botId, at);
+      if (watching.get(botId) === timer && (r.ok || r.code === 'park_changed' || r.code === 'not_found')) stop();
     })().catch(() => undefined).finally(() => { asking = false; });
   }, RECHECK_MS);
   watching.set(botId, timer);

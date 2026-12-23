@@ -1687,8 +1687,9 @@ const electronAPI = {
         if (botEventSubscribers.size === 0) ipcRenderer.removeListener(BOT_EVENT, onBotEventPush);
       };
     },
-    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string) =>
-      factoryBotCall(`bot.${action}`, { botId }),
+    // `errorAt`: resume only the error park made then (an automatic resume).
+    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, errorAt?: number) =>
+      factoryBotCall(`bot.${action}`, { botId, ...(errorAt !== undefined ? { errorAt } : {}) }),
     updateBot: (botId: string, patch: Record<string, unknown>) =>
       factoryBotCall('bot.update', { botId, patch }),
     // Remove a bot: its work is stopped, its routines go, its history stays
@@ -1814,12 +1815,12 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_TASK_FOLDERS_USAGE) as Promise<import('../shared/botTask').FactoryTaskFolderUsage | null>,
     cleanTaskFolders: () =>
       ipcRenderer.invoke(IPC.FACTORY_TASK_FOLDERS_CLEAN) as Promise<import('../shared/botTask').FactoryTaskFolderCleanResult>,
-    // Every bot's routines, read-only (routine.list as the operator).
+    // Every bot's routines, read-only (routine.list as the operator). Rejects
+    // when they could not be read: that is not an empty list.
     listRoutines: async (): Promise<import('../shared/botRoutine').BotRoutine[]> => {
       const resp = (await ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.list', {})) as { ok?: unknown; result?: { ok?: unknown; routines?: unknown } } | null;
-      return resp?.ok === true && resp.result?.ok === true && Array.isArray(resp.result.routines)
-        ? (resp.result.routines as import('../shared/botRoutine').BotRoutine[])
-        : [];
+      if (resp?.ok !== true || resp.result?.ok !== true || !Array.isArray(resp.result.routines)) throw new Error('the routines could not be read');
+      return resp.result.routines as import('../shared/botRoutine').BotRoutine[];
     },
     // The owner's controls for one routine of a bot (routine.ownerPause /
     // ownerRun / ownerRemove as the operator): the result, or why not.

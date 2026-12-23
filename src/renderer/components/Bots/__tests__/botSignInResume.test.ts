@@ -17,10 +17,10 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('resumeOnceSignedIn', () => {
-  const run = async (now: BotProfile['parked']) => {
+  const run = async (result: { ok: boolean; code?: string }) => {
     let answer = OUT;
-    const act = vi.fn(async () => ({ ok: true }));
-    resumeOnceSignedIn(ID, 5, { readiness: async () => answer }, { list: async () => [row(now)], act });
+    const act = vi.fn(async () => result);
+    resumeOnceSignedIn(ID, 5, { readiness: async () => answer }, { act });
     await vi.advanceTimersByTimeAsync(9_000);
     expect(act).not.toHaveBeenCalled();
     answer = { ready: true };
@@ -29,20 +29,36 @@ describe('resumeOnceSignedIn', () => {
   };
 
   it('resumes the bot once, when the sign-in lands', async () => {
-    const act = await run({ reason: 'error', at: 5 });
+    const act = await run({ ok: true });
     expect(act).toHaveBeenCalledTimes(1);
-    expect(act).toHaveBeenCalledWith('resume', ID);
+    // Only the park it was started for.
+    expect(act).toHaveBeenCalledWith('resume', ID, 5);
   });
 
-  it('leaves a bot the owner paused, or stopped again, meanwhile', async () => {
-    expect(await run({ reason: 'human', at: 6 })).not.toHaveBeenCalled();
-    expect(await run({ reason: 'error', at: 6 })).not.toHaveBeenCalled();
+  it('asks once when the park changed meanwhile (the owner paused it): main refused', async () => {
+    expect(await run({ ok: false, code: 'park_changed' })).toHaveBeenCalledTimes(1);
+  });
+
+  it('an older watcher\'s late answer never stops its replacement', async () => {
+    let answerFirst: (r: { ok: boolean }) => void = () => undefined;
+    const act = vi.fn(async () => ({ ok: true })).mockImplementationOnce(() => new Promise((r) => { answerFirst = r; }));
+    let ready = true;
+    const engine = { readiness: async () => (ready ? { ready: true } : OUT) };
+    resumeOnceSignedIn(ID, 5, engine, { act });
+    await vi.advanceTimersByTimeAsync(3_000);
+    ready = false;
+    resumeOnceSignedIn(ID, 9, engine, { act });
+    answerFirst({ ok: true });
+    await vi.advanceTimersByTimeAsync(3_000);
+    ready = true;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(act.mock.calls.at(-1)).toEqual(['resume', ID, 9]);
   });
 
   it('asks again when the resume did not go through; another bot stopped before then needs only Resume', async () => {
     vi.setSystemTime(1_000_000);
     const act = vi.fn(async () => ({ ok: true })).mockResolvedValueOnce({ ok: false });
-    resumeOnceSignedIn(ID, 5, { readiness: async () => ({ ready: true }) }, { list: async () => [row({ reason: 'error', at: 5 })], act });
+    resumeOnceSignedIn(ID, 5, { readiness: async () => ({ ready: true }) }, { act });
     await vi.advanceTimersByTimeAsync(9_000);
     expect(act).toHaveBeenCalledTimes(2);
     expect(signedInSince(row({ reason: 'error', at: 900_000 }))).toBe(true);
@@ -52,7 +68,7 @@ describe('resumeOnceSignedIn', () => {
 
   it('gives up after ten minutes', async () => {
     const readiness = vi.fn(async () => OUT);
-    resumeOnceSignedIn(ID, 5, { readiness }, { list: async () => [], act: vi.fn() });
+    resumeOnceSignedIn(ID, 5, { readiness }, { act: vi.fn() });
     await vi.advanceTimersByTimeAsync(11 * 60_000);
     const asked = readiness.mock.calls.length;
     await vi.advanceTimersByTimeAsync(60_000);
