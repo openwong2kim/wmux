@@ -731,7 +731,7 @@ export async function clickWithApproach(
 async function rpcClick(
   ref: string,
   scope: BrowserTargetScope,
-  _double?: boolean,
+  double?: boolean,
   smart = false,
 ): Promise<'touch' | 'mouse'> {
   // Use CDP click: first get element coordinates via JS, then dispatch mouse events.
@@ -768,14 +768,20 @@ async function rpcClick(
   // The handler decides between a tap and a press — it is the side that knows
   // whether a device preset with a touchscreen is on this WebContents — and
   // names which one it sent.
-  let res: { dispatch?: string } | undefined;
+  let res: { dispatch?: string; clickCount?: number } | undefined;
   try {
-    res = await sendForTarget<{ dispatch?: string }>('browser.click.cdp', scope, target, { selector: target.selector });
+    res = await sendForTarget<{ dispatch?: string; clickCount?: number }>('browser.click.cdp', scope, target, {
+      selector: target.selector,
+      ...(double && { clickCount: 2 }),
+    });
   } catch (err) {
     if (smart && /Element not found/.test(err instanceof Error ? err.message : String(err))) {
       throw taggedFailure('ref_not_found', `smartRef=${ref} is stale — the element it named is no longer in the page. ${SMART_RESNAPSHOT}`);
     }
     throw err;
+  }
+  if (double && res?.clickCount !== 2) {
+    throw new Error('The element was clicked once, not twice: this wmux app does not send double clicks. Restart wmux to finish its update.');
   }
   return res?.dispatch === 'touch' ? 'touch' : 'mouse';
 }
@@ -1652,6 +1658,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           tool: 'browser_click',
           page: null,
           ...(smartRef !== undefined ? { selector: smartRefSelector(smartRef) } : { ref: resolvedRef }),
+          ...(double && { args: { double: true } }),
         });
         const named = smartRef !== undefined ? `smartRef=${smartRef}` : `ref=${resolvedRef}`;
         return withEffectTrailer(

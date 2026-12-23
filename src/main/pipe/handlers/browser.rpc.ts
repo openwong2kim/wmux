@@ -923,6 +923,17 @@ async function elementCenter(
   return result.result?.value ?? null;
 }
 
+/** Why `selector` has no point to press: not on the page, or there but not shown. */
+async function noPointError(wc: WebContents, selector: string): Promise<Error> {
+  const there = await wc.debugger.sendCommand('Runtime.evaluate', {
+    expression: `!!document.querySelector(${JSON.stringify(selector)})`,
+    returnByValue: true,
+  }).catch(() => null) as { result?: { value?: unknown } } | null;
+  return new Error(there?.result?.value === true
+    ? `${selector} is on the page but not shown (it has no size). Open what holds it first, a menu or a search button for example, then take a new snapshot.`
+    : `Element not found: ${selector}`);
+}
+
 /**
  * Is (x, y) still on `selector`, or on something inside it?
  *
@@ -961,14 +972,14 @@ async function approachElement(
   method: string,
 ): Promise<Point> {
   let point = await elementCenter(wc, selector);
-  if (!point) throw new Error(`Element not found: ${selector}`);
+  if (!point) throw await noPointError(wc, selector);
   await movePointerTo(wc, webContentsId, point.x, point.y);
 
   if (await pointIsOnTarget(wc, selector, point)) return point;
 
   // Moved mid-approach: recompute once and walk the rest of the way.
   const again = await elementCenter(wc, selector);
-  if (!again) throw new Error(`Element not found: ${selector}`);
+  if (!again) throw await noPointError(wc, selector);
   await movePointerTo(wc, webContentsId, again.x, again.y);
   point = again;
 
@@ -1247,7 +1258,7 @@ async function touchTargetPoint(
   method: string,
 ): Promise<Point> {
   const point = await elementCenter(wc, selector);
-  if (!point) throw new Error(`Element not found: ${selector}`);
+  if (!point) throw await noPointError(wc, selector);
   if (await pointIsOnTarget(wc, selector, point)) return point;
   throw new Error(
     `${method}: ${selector} is not the element at (${Math.round(point.x)}, ${Math.round(point.y)}) ` +
@@ -1299,6 +1310,7 @@ interface FramesReadRequest {
   frames: Array<{ frameId: string; loaderId: string; prior: RefDescriptor[] }>;
   seed: number;
   filter?: 'interactive';
+  q?: string;
   /** UTF-8 bytes of listing text after which no further frame is read. */
   budget?: number;
 }
@@ -1321,11 +1333,14 @@ function framesReadParams(params: Record<string, unknown>): FramesReadRequest {
   if (!isCount(params['seed'])) throw bad('"seed" must be a non-negative integer');
   const filter = params['filter'];
   if (filter !== undefined && filter !== 'interactive') throw bad('"filter" must be "interactive" when given');
+  const q = params['q'];
+  if (q !== undefined && !isBoundedText(q)) throw bad('"q" must be a short text when given');
   const budget = params['budget'];
   if (budget !== undefined && !(isCount(budget) && budget > 0)) throw bad('"budget" must be a positive integer when given');
   return {
     seed: params['seed'],
     ...(filter ? { filter } : {}),
+    ...(q ? { q } : {}),
     ...(budget !== undefined ? { budget } : {}),
     frames: frames.map((raw: unknown) => {
       if (raw === null || typeof raw !== 'object') throw bad('each frame is {frameId, loaderId, prior?}');
@@ -1383,6 +1398,7 @@ async function readFrameListings(
     // then, and a listing that only starts after it touches nothing.
     const expression = buildDomSnapshotExpression(undefined, {
       ...(req.filter ? { filter: req.filter } : {}),
+      ...(req.q ? { q: req.q } : {}),
       frame: { seed, prior: f.prior, notAfter: deadline },
       withEntries: true,
     });
@@ -4847,7 +4863,8 @@ export function registerBrowserRpc(
   /**
    * browser.evaluate
    * Execute JavaScript in the webview and return the result.
-   * params: { expression: string, surfaceId?: string }
+   * params: { expression: string, surfaceId?: string, timeoutMs?: number }
+   * `timeoutMs` ends a script that runs longer, and it is not run a second time.
    */
   registerLeased('browser.evaluate', async (params, scope) => {
     const expression = typeof params['expression'] === 'string' ? params['expression'] : '';
@@ -4866,6 +4883,9 @@ export function registerBrowserRpc(
     const frame = frameParam(params);
     if (frame) return evaluateInFrame(cdpSendOf(wc), frameWorldsOf(wc), frame.frameId, expression, frame.loaderId);
 
+    const timeoutMs = params['timeoutMs'];
+    const timeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? Math.min(timeoutMs, 60_000) : undefined;
+
     // Use CDP Runtime.evaluate for reliable execution (executeJavaScript can fail silently)
     try {
       const cdpResult = await wc.debugger.sendCommand('Runtime.evaluate', {
@@ -4873,6 +4893,7 @@ export function registerBrowserRpc(
         returnByValue: true,
         awaitPromise: true,
         userGesture: true,
+        ...(timeout !== undefined && { timeout }),
       }) as { result: { value?: unknown; description?: string; type: string }; exceptionDetails?: { text: string; exception?: { description?: string } } };
 
       if (cdpResult.exceptionDetails) {
@@ -4884,6 +4905,7 @@ export function registerBrowserRpc(
 
       return { value: cdpResult.result?.value ?? null };
     } catch (err) {
+      if (timeout !== undefined) throw new Error(`evaluate failed: ${err instanceof Error ? err.message : String(err)}`);
       // Fallback to executeJavaScript
       try {
         const result = await wc.executeJavaScript(expression);
@@ -5081,7 +5103,9 @@ export function registerBrowserRpc(
 
     // Under a touchscreen preset this is a tap, not a press, and a tap has no
     // pointer to walk to the target first.
-    const touch = touchPresetActive(wc);
+    // A touchscreen has no double click, so one is pressed with the mouse.
+    const presses = params['clickCount'] === 2 ? 2 : 1;
+    const touch = presses === 1 && touchPresetActive(wc);
 
     const frame = frameParam(params);
     if (frame && !selector) throw new Error('browser.click.cdp: "frameId" needs a "selector"');
@@ -5118,16 +5142,18 @@ export function registerBrowserRpc(
       }
     }
 
-    await sendInput(wc, 'Input.dispatchMouseEvent', {
-      // `buttons` is the bitmask of what is held DURING the event; a press with
-      // buttons:0 says the left button is down and simultaneously not down.
-      type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1,
-    });
-    await sendInput(wc, 'Input.dispatchMouseEvent', {
-      type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1,
-    });
+    for (let clickCount = 1; clickCount <= presses; clickCount++) {
+      await sendInput(wc, 'Input.dispatchMouseEvent', {
+        // `buttons` is the bitmask of what is held DURING the event; a press with
+        // buttons:0 says the left button is down and simultaneously not down.
+        type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount,
+      });
+      await sendInput(wc, 'Input.dispatchMouseEvent', {
+        type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount,
+      });
+    }
 
-    return { ok: true, x, y, dispatch: 'mouse' };
+    return { ok: true, x, y, dispatch: 'mouse', clickCount: presses };
   });
 
   /**
