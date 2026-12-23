@@ -86,7 +86,9 @@ function hasNestedQuantifier(source: string): boolean {
       if (start === undefined) continue;
       const after = source[i + 1];
       if (after !== '*' && after !== '+' && after !== '{') continue;
-      if (/(?:^|[^\\])[*+{|]/.test(source.slice(start + 1, i))) return true;
+      // Escapes and classes are one character each here; the `?` of `(?:` is no quantifier.
+      const inner = source.slice(start + 1, i).replace(/\\./g, 'x').replace(/\[[^\]]*\]/g, 'x');
+      if (/[*+{|]|[^(]\?/.test(inner)) return true;
     }
   }
   return false;

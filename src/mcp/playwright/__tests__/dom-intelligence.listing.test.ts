@@ -4,7 +4,7 @@
 // an open list's items, what is not shown, and what did not fit.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildDomSnapshotExpression, getSmartSnapshotViaEval, LISTED_ELEMENT_CAP, readDomSnapshotPayload } from '../dom-intelligence';
+import { buildDomSnapshotExpression, clearElementCache, getSmartSnapshotViaEval, LISTED_ELEMENT_CAP, readDomSnapshotPayload, resolveSmartRefLocator } from '../dom-intelligence';
 import { clearRefDescriptors, nextRefFor, priorRefDescriptors, recordRefGeneration } from '../refDescriptors';
 import { queryPattern } from '../queryPattern';
 
@@ -198,8 +198,8 @@ describe('q', () => {
   });
 
   it('reads a pattern that repeats alternatives as plain text, and says so', () => {
-    for (const q of ['/(\\w|\\d)+!/', '/(a+)+/']) expect(queryPattern(q)).toMatchObject({ literal: q.toLowerCase(), note: expect.stringContaining('read as literal text') });
-    expect(queryPattern('/(a|b)c?/').regex).toBeDefined();
+    for (const q of ['/(\\w|\\d)+!/', '/(a+)+/', '/(\\w?\\w)+!/', '/((?:ab)?c)+/']) expect(queryPattern(q)).toMatchObject({ literal: q.toLowerCase(), note: expect.stringContaining('read as literal text') });
+    for (const q of ['/(a|b)c?/', '/(?:ab)+c/', '/(\\?x)+/', '/([+|?]x)+/']) expect(queryPattern(q).regex, q).toBeDefined();
   });
 
   it('takes a pattern, and says when nothing matches', () => {
@@ -247,5 +247,40 @@ describe('an element keeps its number whatever else is left out', () => {
     step();
     expect([refOf('out'), await smartOf()]).toEqual(before);
     expect(refOf('in')).not.toBe(before[0]);
+  });
+});
+
+describe('a number the latest listing does not hold', () => {
+  const EDITS = '<div id="menu"><button id="in">Edit</button></div><button id="out">Edit</button><button id="one">Save</button>';
+  // The page a click resolves on: its count is the document's own.
+  const page = { url: () => 'https://p.test/', locator: (sel: string) => ({ sel, count: async () => document.querySelectorAll(sel).length }) } as never;
+
+  it('is not taken for its look-alike when its element is only hidden', async () => {
+    clearElementCache();
+    document.body.innerHTML = EDITS;
+    const held = (await smart()).elements[0];
+    expect(held.name).toBe('Edit');
+    document.getElementById('menu')?.setAttribute('data-hidden', '');
+    expect((await smart()).elements.filter((e) => e.name === 'Edit')).toHaveLength(1);
+    await expect(resolveSmartRefLocator(page, held.ref)).rejects.toThrow(/stale|not found/);
+  });
+});
+
+describe('a pattern stopped half way', () => {
+  it('leaves the numbers of the listing before it in place', () => {
+    document.body.innerHTML = '<h2>Files</h2><button id="a">One</button><button id="b">Two</button>';
+    list();
+    const refs = () => ['a', 'b'].map((id) => document.getElementById(id)?.getAttribute('data-wmux-ref'));
+    expect(refs()).toEqual(['0', '1']);
+    for (const stopAt of ['Two', 'Files']) {
+      const real = RegExp.prototype.test;
+      const spy = vi.spyOn(RegExp.prototype, 'test').mockImplementation(function (this: RegExp, t: string) {
+        if (this.source === 'T|F' && t.includes(stopAt)) throw new Error('Execution was terminated');
+        return real.call(this, t);
+      });
+      expect(() => list({ q: '/T|F/' })).toThrow('terminated');
+      spy.mockRestore();
+      expect(refs(), stopAt).toEqual(['0', '1']);
+    }
   });
 });

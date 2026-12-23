@@ -30,6 +30,8 @@ export interface RefDescriptor {
   name: string;
   /** Position among that snapshot's elements sharing this role+name. */
   kindIndex: number;
+  /** How many the page had of this role and name, when the listing counted. */
+  kindTotal?: number;
 }
 
 /** Anything a descriptor can be computed from. */
@@ -164,16 +166,18 @@ export const STABLE_REF_ASSIGNMENT_JS = String(assignStableRefs);
  * is to survive a listing that grew or shrank around the element. That makes
  * the rule deliberately strict in the other direction: several same-role,
  * same-name candidates are ambiguous and resolve to nothing, so two identical
- * siblings can never be told apart by a coin flip.
+ * siblings can never be told apart by a coin flip. That holds for a look-alike
+ * the listing left out too, then or now (`kindTotal`).
  */
 export function uniqueDescriptorMatch<T extends DescribableElement>(
-  descriptor: { role: string; name: string },
+  descriptor: { role: string; name: string; kindTotal?: number },
   candidates: readonly T[],
 ): T | null {
+  if ((descriptor.kindTotal ?? 1) > 1) return null;
   const matches = candidates.filter(
     (candidate) => candidate.role === descriptor.role && candidate.name === descriptor.name,
   );
-  return matches.length === 1 ? matches[0] : null;
+  return matches.length === 1 && (matches[0].kindTotal ?? 1) === 1 ? matches[0] : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,7 +279,10 @@ export function recordRefGeneration(
     const counted = counts.get(key) ?? 0;
     counts.set(key, counted + 1);
     const kindIndex = element.kindIndex ?? counted;
-    return { ref: element.ref, role: element.role, name: element.name, kindIndex };
+    return {
+      ref: element.ref, role: element.role, name: element.name, kindIndex,
+      ...(element.kindTotal !== undefined && { kindTotal: element.kindTotal }),
+    };
   });
   history.generations.push(generation);
   while (history.generations.length > DESCRIPTOR_GENERATIONS) history.generations.shift();

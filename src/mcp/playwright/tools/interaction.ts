@@ -1,3 +1,4 @@
+import { labelPress, type LabelPoint } from '../../../shared/labelPress';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
@@ -588,7 +589,7 @@ interface ApproachTarget {
   click(options?: { position?: { x: number; y: number }; trial?: boolean }): Promise<void>;
   dblclick(options?: { position?: { x: number; y: number } }): Promise<void>;
   scrollIntoViewIfNeeded?(): Promise<void>;
-  evaluate?(fn: (node: Element) => void): Promise<unknown>;
+  evaluate?(fn: (node: Element) => unknown): Promise<unknown>;
 }
 
 interface ApproachPage {
@@ -630,10 +631,12 @@ export async function clickWithApproach(
   tap?: (point: { x: number; y: number }) => Promise<void>,
   popup?: Pick<PopupWatch, 'arm' | 'fired'>,
 ): Promise<'touch' | 'mouse'> {
+  // A label with a link in it: a point beside the link, for every press below.
+  let beside: { position: { x: number; y: number } } | undefined;
   const plainClick = async (): Promise<'mouse'> => {
     popup?.arm();
-    if (double) await el.dblclick();
-    else await el.click();
+    if (double) await el.dblclick(beside);
+    else await el.click(beside);
     return 'mouse';
   };
 
@@ -645,14 +648,19 @@ export async function clickWithApproach(
     await el.scrollIntoViewIfNeeded().catch(() => undefined);
   }
 
+  const at = (await el.evaluate?.(labelPress as (node: Element) => unknown).catch(() => undefined)) as LabelPoint | null | undefined;
+  if (at === null) throw new Error('This label is a link or button from end to end, so pressing it would not tick its box. Click the link itself, or the box another way.');
+  if (typeof at?.dx === 'number') beside = { position: { x: at.dx, y: at.dy } };
+
   const box = await el.boundingBox().catch(() => null);
   if (!box || box.width <= 0 || box.height <= 0) {
     return plainClick();
   }
 
   // A small control has no room for a meaningful offset — aim at the centre.
-  const target =
-    box.width < MIN_OFFSET_SIZE_PX || box.height < MIN_OFFSET_SIZE_PX
+  const target = beside
+    ? { x: box.x + beside.position.x, y: box.y + beside.position.y }
+    : box.width < MIN_OFFSET_SIZE_PX || box.height < MIN_OFFSET_SIZE_PX
       ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       : clickPointInBox(box);
 

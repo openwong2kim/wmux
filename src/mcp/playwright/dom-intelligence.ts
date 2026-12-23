@@ -290,7 +290,6 @@ export function buildDomSnapshotExpression(
     // A read that runs after the caller stopped waiting must not stamp refs
     // nobody will be told about.
     if (frameNotAfter !== null && Date.now() > frameNotAfter) return null;
-    document.querySelectorAll('[data-wmux-ref]').forEach(el => el.removeAttribute('data-wmux-ref'));
     ${LISTED_ELEMENTS_JS}
     const query = ${JSON.stringify(query && { regex: query.regex ?? null, literal: query.literal })};
     const queryRe = query && query.regex ? new RegExp(query.regex.source, query.regex.flags) : null;
@@ -337,6 +336,10 @@ export function buildDomSnapshotExpression(
         || '').substring(0, 120),
     ).filter((d) => d.target && (!query || matchesQuery(wordsOf(d.el))));
     const interactives = capListed(listable);
+    const headings = interactiveOnly ? [] : [...root.querySelectorAll('h1,h2,h3')].filter((h) => matchesQuery(pageText(h.textContent)));
+    // Only now, with everything matched: a pattern stopped before this leaves
+    // the numbers the caller holds where they are.
+    document.querySelectorAll('[data-wmux-ref]').forEach(el => el.removeAttribute('data-wmux-ref'));
     // Hover triggers (hoverSurfaces.ts phase 1). This lane has no a11y tree to
     // annotate, so the marker goes on the listing line instead. Its own try:
     // the scan is an annotation, and a stylesheet that behaves unexpectedly
@@ -355,9 +358,7 @@ export function buildDomSnapshotExpression(
     const url = location.href;
     const lines = frameSeed === null ? ['Page: ' + title, 'URL: ' + url, ''] : [];
     if (rootSel) lines.push('Scope: ' + rootSel, '');
-    if (!interactiveOnly) root.querySelectorAll('h1,h2,h3').forEach(h => {
-      if (matchesQuery(pageText(h.textContent))) lines.push(h.tagName + ': ' + pageText(h.textContent, 80));
-    });
+    for (const h of headings) lines.push(h.tagName + ': ' + pageText(h.textContent, 80));
     if (frameSeed === null) lines.push('', 'Interactive elements (use ref number for click/fill/type):');
     interactives.forEach((d, i) => {
       let desc = '  [ref=' + refs[i] + '] ' + lineOf(d);
@@ -454,6 +455,8 @@ export interface IndexedElement {
    * selector that already names one element.
    */
   sameNameIndex: number;
+  /** How many the page had of this role and name, listed or not (RPC lane). */
+  kindTotal?: number;
   /** How many elements the snapshot listed with this role+name. */
   sameNameTotal: number;
   /**
@@ -1246,10 +1249,10 @@ export async function getSmartSnapshotViaEval(
     const listed = capListed(listable);
     // 1-based — matches getSmartSnapshot / getLocatorByRef.
     const assigned = assignStableRefs(${JSON.stringify(prior)}, ${JSON.stringify(seedNext)}, listed);
-    const elements = listed.map(({ el, target, role, name, kindIndex }, i) => {
+    const elements = listed.map(({ el, target, role, name, kindIndex, kindTotal }, i) => {
       const ref = assigned.refs[i];
       target.setAttribute(attr, String(ref));
-      const out = { ref, role, name, kindIndex };
+      const out = { ref, role, name, kindIndex, kindTotal };
       // el.value is the plaintext for EVERY input type, password included —
       // this path has no a11y tree doing the masking for it (redact.ts).
       const val = el.value;
@@ -1271,7 +1274,7 @@ export async function getSmartSnapshotViaEval(
     title?: string;
     content?: string;
     omitted?: number;
-    elements?: Array<{ ref: number; role: string; name: string; kindIndex?: number; value?: string; description?: string }>;
+    elements?: Array<{ ref: number; role: string; name: string; kindIndex?: number; kindTotal?: number; value?: string; description?: string }>;
   } | null;
 
   const elements: IndexedElement[] = (raw?.elements ?? []).map((e) => ({
@@ -1280,6 +1283,7 @@ export async function getSmartSnapshotViaEval(
     name: e.name,
     ...(e.value !== undefined && { value: e.value }),
     ...(e.description !== undefined && { description: e.description }),
+    ...(e.kindTotal !== undefined && { kindTotal: e.kindTotal }),
     locator: smartRefSelector(e.ref),
     // No named-ancestor pass on the RPC lane, and none is needed: this lane
     // records no ref axis (smartRefAxisEntry returns null for its locator).

@@ -167,6 +167,7 @@ import {
   type UploadPathRefusal,
 } from '../../../shared/browserUpload';
 import { withDeadline } from '../../pty/portWatch';
+import { LABEL_PRESS_JS } from '../../../shared/labelPress';
 
 type GetWindow = () => BrowserWindow | null;
 
@@ -904,6 +905,8 @@ function setPointerPosition(wc: WebContents, webContentsId: number, point: Point
  * The viewport coordinates of `selector`'s centre, scrolled into view first,
  * or null when the element is absent or has no area. A zero-size rect would
  * otherwise send a click to a point that belongs to whatever is behind it.
+ * A label with a link in it gives a point beside the link; when it has none, its
+ * centre, which pointIsOnTarget then refuses.
  */
 async function elementCenter(
   wc: WebContents,
@@ -916,7 +919,8 @@ async function elementCenter(
       el.scrollIntoView({ block: 'center', behavior: 'instant' });
       const r = el.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) return null;
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      const at = (${LABEL_PRESS_JS})(el);
+      return at ? { x: at.x, y: at.y } : { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     })()`,
     returnByValue: true,
   }) as { result: { value: Point | null } };
@@ -935,7 +939,8 @@ async function noPointError(wc: WebContents, selector: string): Promise<Error> {
 }
 
 /**
- * Is (x, y) still on `selector`, or on something inside it?
+ * Is (x, y) still on `selector`, or on something inside it (for a label, not a
+ * link or button in it)?
  *
  * Moving the pointer takes time, and anything the page does in that window —
  * a sticky header settling, a lazy image reflowing the column — can slide the
@@ -952,7 +957,7 @@ async function pointIsOnTarget(
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return false;
       const hit = document.elementFromPoint(${point.x}, ${point.y});
-      return !!hit && (hit === el || el.contains(hit));
+      return (${LABEL_PRESS_JS})(el, hit);
     })()`,
     returnByValue: true,
   }) as { result: { value: boolean } };

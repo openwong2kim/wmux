@@ -30,7 +30,8 @@ const mockWebContents = {
         }
         // pointIsOnTarget asks whether the point still hits the element;
         // elementCenter asks where the element is.
-        if (expression.includes('elementFromPoint')) return { result: { value: true } };
+        // Is the point on it? (Finding the point scrolls first.)
+        if (expression.includes('elementFromPoint') && !expression.includes('scrollIntoView')) return { result: { value: true } };
         return { result: { value: { x: 120, y: 240 } } };
       }
       return {};
