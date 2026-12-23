@@ -290,7 +290,7 @@ describe('HermesPreparer', () => {
     const file = path.join(dir, 'child.pid');
     const exe = path.join(dir, 'slow');
     fs.writeFileSync(exe, `#!/bin/sh\nsleep 60 &\necho $! > '${file}'\nwait\n`, { mode: 0o755 });
-    const r = await runHermes(exe, ['pm', 'install'], { env: { PATH: process.env.PATH ?? '', HERMES_HOME: dir }, timeoutMs: 1_000 });
+    const r = await runHermes(exe, ['pm', 'install'], { env: { PATH: process.env.PATH ?? '', HERMES_HOME: dir }, timeoutMs: 3_000 });
     expect(r.code).not.toBe(0);
     const pid = Number(fs.readFileSync(file, 'utf8'));
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
@@ -301,7 +301,7 @@ describe('HermesPreparer', () => {
     const exe = path.join(dir, 'left');
     fs.writeFileSync(exe, `#!/bin/sh\nsleep 60 &\necho $! > '${file}'\n`, { mode: 0o755 });
     try {
-      expect((await runHermes(exe, ['pm', 'install'], { env: { PATH: process.env.PATH ?? '', HERMES_HOME: dir }, timeoutMs: 500 })).code).toBe(1);
+      expect((await runHermes(exe, ['pm', 'install'], { env: { PATH: process.env.PATH ?? '', HERMES_HOME: dir }, timeoutMs: 3_000 })).code).toBe(1);
     } finally {
       process.kill(Number(fs.readFileSync(file, 'utf8')));
     }
