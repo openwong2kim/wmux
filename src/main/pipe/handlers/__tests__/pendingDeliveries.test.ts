@@ -365,6 +365,24 @@ describe('PendingDeliveries', () => {
     expect(h.logs.at(-1)).toContain(`: refused (input_mode, pasted and taken back ${PENDING_TAKEN_BACK_MAX} times);`);
   });
 
+  it('says whether a text would be typed again: room to store it, and a last try is not', async () => {
+    const h = harness({ result: { ok: false, reason: 'gate_unavailable', detail: 'x', pasted: true, cleared: true, takenBack: true } });
+    const e = h.entry('t0');
+    h.queue.store(e);
+    for (let i = 1; i < PENDING_PER_PANE_CAP; i++) h.queue.store(h.entry(`t${i}`));
+    // Full: another task has no place, one already there gives up its oldest, the same text keeps its own.
+    expect(h.queue.hasRoom('pty-1', 'new', 'x')).toBe(false);
+    expect(h.queue.hasRoom('pty-1', 't0', 'x')).toBe(true);
+    expect(h.queue.hasRoom('pty-1', 't0', e.text)).toBe(true);
+    expect(h.queue.hasRoom('pty-2', 'new', 'x')).toBe(true);
+    for (let i = 1; i < PENDING_TAKEN_BACK_MAX; i++) {
+      expect(h.queue.mayTypeAgain(e)).toBe(true);
+      await h.queue.retry('pty-1');
+    }
+    expect(h.queue.isKept(e)).toBe(true);
+    expect(h.queue.mayTypeAgain(e)).toBe(false);
+  });
+
   it('never twice: a person typing, another agent or the delivery\'s own check ends it, taken back or not; so does one Ctrl+U without proof', async () => {
     for (const result of [
       { ok: false, reason: 'user_typing', detail: 'x', pasted: true, cleared: true, takenBack: true },

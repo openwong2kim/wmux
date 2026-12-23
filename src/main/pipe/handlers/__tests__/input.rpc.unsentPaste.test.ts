@@ -9,6 +9,7 @@ import { RpcRouter } from '../../RpcRouter';
 import { registerInputRpc } from '../input.rpc';
 import { shownOf, type DeliveryPresence, type UnsentPaste } from '../../../../shared/deliveryPresence';
 import { companyHireNotice } from '../../../../shared/company';
+import { PENDING_PER_PANE_CAP, PENDING_TEXT_MAX } from '../../../../shared/heldDelivery';
 import type { BrowserWindow } from 'electron';
 import type { PTYManager } from '../../../pty/PTYManager';
 import { sendToRenderer } from '../_bridge';
@@ -438,6 +439,52 @@ describe('a paste left unsent in the input box (#3390)', () => {
         stops('pty-a');
         await vi.waitFor(() => expect(written()).toEqual(['\x1b[200~a reply\x1b[201~', '\r']), { timeout: 5_000 });
       }
+    });
+
+    it('a gate still undecided at the Enter: text nobody would type again stays in the box, and the daemon is not asked', async () => {
+      const SHOWN: DeliveryPresence = { ...PROCESS, pasteShown: true } as DeliveryPresence;
+      const fill = Array.from({ length: PENDING_PER_PANE_CAP }, (_, i) => `t-other-${i}`);
+      for (const [name, text, opts, full] of [
+        ['a broadcast', 'please rebase', undefined, false],
+        ['a hand-off', 'please rebase', { waitQuiet: true, expectAgent: 'Claude Code', deadlineAt: clock + 60_000 }, false],
+        ['too long to store', 'x'.repeat(PENDING_TEXT_MAX + 1), { senderTaskIds: ['t-1'] }, false],
+        ['no room to store it', 'a reply', { senderTaskIds: ['t-1'] }, true],
+      ] as const) {
+        keys = {};
+        writes = [];
+        daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone' };
+        const wiring = harness();
+        if (full) {
+          // Every place on the pane is another task's, stored while the gate could not be checked.
+          screens = [null];
+          answers = [PROCESS];
+          for (const id of fill) expect(await wiring.gatedSubmit('pty-a', `text ${id}`, 'Claude Code', { senderTaskIds: [id] }), id).toMatchObject({ stored: true });
+          writes = [];
+        }
+        screens = [FREE, null];
+        answers = [PROCESS, PROCESS, SHOWN];
+        const res = await wiring.gatedSubmit('pty-a', text, 'Claude Code', opts as never);
+        expect(res, name).toMatchObject({ ok: false, reason: 'gate_unavailable', pasted: true });
+        expect(res, name).not.toHaveProperty('takenBack');
+        expect(daemonHold.asked, name).toBeUndefined();
+        expect(writes.some((w) => w.data.includes('\x15')), name).toBe(false);
+        // Left there, the daemon holds the pane as before.
+        expect(daemonHold.reports, name).toHaveLength(1);
+      }
+    });
+
+    it('a stored message whose retry meets an undecided gate is taken back and stays stored', async () => {
+      const SHOWN: DeliveryPresence = { ...PROCESS, pasteShown: true } as DeliveryPresence;
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone' };
+      const wiring = harness();
+      screens = [null];
+      expect(await wiring.gatedSubmit('pty-a', 'a reply', 'Claude Code', { senderTaskIds: ['t-1'] })).toMatchObject({ stored: true });
+      expect(writes).toEqual([]);
+      screens = [FREE, null];
+      answers = [PROCESS, PROCESS, SHOWN];
+      await wiring.retryPendingDeliveries('pty-a');
+      expect(daemonHold.asked).toHaveLength(1);
+      expect(wiring.heldCounts()).toMatchObject([{ taskId: 't-1', count: 1 }]);
     });
 
     it('a second message on the task that waited for the pane meanwhile stays behind the one taken back', async () => {

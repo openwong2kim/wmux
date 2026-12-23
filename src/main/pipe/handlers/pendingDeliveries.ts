@@ -282,7 +282,7 @@ export class PendingDeliveries {
   /** The entries `entry` takes the place of under the caps, or null when it
    *  does not fit: at each cap the storing task gives up its own oldest entry
    *  there; with none of its own, it is not kept (never another sender's). */
-  private room(entry: PendingDelivery): Set<PendingDelivery> | null {
+  private room(entry: Pick<PendingDelivery, 'taskId' | 'ptyId'>): Set<PendingDelivery> | null {
     const own = this.entries.filter((e) => e.taskId === entry.taskId);
     const ownOnPane = own.filter((e) => e.ptyId === entry.ptyId);
     const onPane = this.entries.filter((e) => e.ptyId === entry.ptyId);
@@ -623,6 +623,16 @@ export class PendingDeliveries {
   /** Is `entry` still kept (not typed, dropped or withdrawn)? */
   isKept(entry: PendingDelivery): boolean {
     return this.entries.includes(entry);
+  }
+
+  /** Would `entry` still be typed again after one more paste taken back? */
+  mayTypeAgain(entry: PendingDelivery): boolean {
+    return this.isKept(entry) && (entry.takenBack ?? 0) + 1 < PENDING_TAKEN_BACK_MAX;
+  }
+
+  /** Would store() take this text now? */
+  hasRoom(ptyId: string, taskId: string, text: string): boolean {
+    return this.entries.some((e) => e.taskId === taskId && e.ptyId === ptyId && e.text === text) || this.room({ ptyId, taskId }) !== null;
   }
 
   /** The oldest delivery stored for `taskId` on the pane, if any. */

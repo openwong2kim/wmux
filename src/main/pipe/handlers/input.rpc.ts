@@ -1235,6 +1235,8 @@ export interface DeliveryGuard {
   notePasted?: (pasted: string) => void;
   /** The daemon's take-back of this delivery's own paste, every row of it (DaemonClient.takeBackPaste). */
   takeBackOwn?: (pasted: string) => Promise<TakeBackAnswer>;
+  /** This text is, or can now be, stored and typed again. Anything else may be nowhere but in the box. */
+  canTypeAgain?: () => boolean;
 }
 
 /** DaemonClient.takeBackPaste's answer; null: an older daemon, or no daemon. */
@@ -1512,9 +1514,11 @@ export async function gatedPasteSubmit(
   const enterCheck: DeliveryCheck = { phase: 'enter', ...shownOf(pasted) };
   // Still undecided: that is no proof the composer holds only our paste, so
   // main clears nothing on it. The daemon's take-back brings its own proof (the
-  // agent's box shows exactly this text, no key since), and is asked for it.
-  // An approval or a usage hold: nothing is typed.
-  if (atEnter?.reason === 'gate_unavailable' && guard?.takeBackOwn && (await verifyAgent?.(enterCheck))?.pasteShown
+  // agent's box shows exactly this text, no key since), and is asked for it
+  // when the message is then typed again; a hand-off, a broadcast or a text
+  // too long to store stays in the box. An approval or a usage hold: nothing
+  // is typed.
+  if (atEnter?.reason === 'gate_unavailable' && guard?.takeBackOwn && guard.canTypeAgain?.() && (await verifyAgent?.(enterCheck))?.pasteShown
     && (await guard.takeBackOwn(pasted)) === 'gone') return takenOut(atEnter);
   // Still refused: the text stays where it is.
   if (atEnter) return { ...atEnter, pasted: true };
@@ -3165,12 +3169,14 @@ export function registerInputRpc(
     return floor;
   };
 
-  /** A live task message's place among its task's messages for the pane; both are asked with the pane's locks held. */
+  /** A storable task message's place among its task's messages for the pane; asked with the pane's locks held. */
   interface TaskOrder {
-    /** An earlier message of the task was stored while this one waited for the pane. */
-    behind: () => boolean;
-    /** The daemon took this message's paste back whole: store it before the next delivery gets the pane. */
-    keep: (refusal: GatedSubmitRefusal) => Promise<boolean>;
+    /** It is typed again if its paste is taken back now: it is stored, or there is room to store it. */
+    canKeep: () => boolean;
+    /** A live message only: an earlier one of the task was stored while this one waited for the pane. */
+    behind?: () => boolean;
+    /** A live message only: the daemon took its paste back whole, so store it before the next delivery gets the pane. */
+    keep?: (refusal: GatedSubmitRefusal) => Promise<boolean>;
   }
 
   /** The gated delivery itself: every check, the paste and the Enter. */
@@ -3274,6 +3280,7 @@ export function registerInputRpc(
     guard = {
       ...(guard ?? { beforePaste: plainBeforePaste, beforeEnter: plainBeforeEnter, leaveOnEnterRefusal: true }),
       verifyAgent: checkAgent,
+      canTypeAgain: () => order?.canKeep() === true,
       notePasted: (pasted) => { ownPaste = unsentPasteOf(pasted); },
       takeBackOwn: async (pasted) => {
         const answer = (await unsentPort?.takeBack(unsentPasteOf(pasted))) ?? null;
@@ -3340,7 +3347,7 @@ export function registerInputRpc(
       if (unsentPort && !before) return unreadableHold;
       const held = await heldByUnsentPaste(before);
       if (held) return held;
-      if (order?.behind()) return { ok: false, reason: 'fresh_context_busy', detail: 'delivery: an earlier message on this task waits to be typed again; nothing was written' };
+      if (order?.behind?.()) return { ok: false, reason: 'fresh_context_busy', detail: 'delivery: an earlier message on this task waits to be typed again; nothing was written' };
       return { ok: true, keysBefore: typeof before?.keyInputRevision === 'number' ? before.keyInputRevision : undefined };
     };
     // The submit receipt's workspace, from main's mirror only: a renderer
@@ -3383,7 +3390,11 @@ export function registerInputRpc(
         const floor = keysBefore === undefined ? undefined : keysBefore + ownWrites;
         unsentPaste.set(ptyId, { at, keys: await settledKeyRevision(ptyId, floor) });
       }
-      if (!result.ok && order && takenBackToRetry(result) && (await order.keep(result))) return { ...result, stored: true };
+      if (!result.ok && order?.keep && takenBackToRetry(result)) {
+        if (await order.keep(result)) return { ...result, stored: true };
+        // The sender is told: refused, taken back and not stored. The text stays readable in its task.
+        logLine(`[delivery] pane ${JSON.stringify(ptyId)}: the message taken back out of the input box could not be stored; it is not typed again, and its sender is told`);
+      }
       return result;
     };
     /** One log line for every delivery pasted and then not submitted. */
@@ -3543,13 +3554,13 @@ export function registerInputRpc(
       else liveOn.delete(ptyId);
     }
   };
-  const deliverRetry: typeof deliverGated = async (ptyId, text, agent, opts) => {
+  const deliverRetry: typeof deliverGated = async (ptyId, text, agent, opts, order) => {
     if (retrying.has(ptyId) || liveOn.has(ptyId)) {
       return { ok: false, reason: 'fresh_context_busy', detail: 'delivery: another delivery is running on this pane; nothing was written' };
     }
     retrying.add(ptyId);
     try {
-      return await deliverGated(ptyId, text, agent, opts);
+      return await deliverGated(ptyId, text, agent, opts, order);
     } finally {
       retrying.delete(ptyId);
     }
@@ -3691,7 +3702,7 @@ export function registerInputRpc(
           expectIncarnation: entry.incarnationId,
           deadlineAt,
           guardKey,
-        });
+        }, { canKeep: () => pending.mayTypeAgain(entry) });
         return !result.ok && result.reason === 'guard_refused' && unreadAtPaste
           ? { ...result, reason: 'gate_unavailable', detail: 'delivery: the task could not be read right before the paste; nothing was written' }
           : result;
@@ -3816,6 +3827,7 @@ export function registerInputRpc(
         };
       }
       const result = await deliverLive(ptyId, text, agent, opts, taskId ? {
+        canKeep: () => pending.hasRoom(ptyId, taskId, text),
         behind: () => pending.heldFor(ptyId, taskId) !== undefined,
         keep: (refusal) => storeForLater(ptyId, taskId, text, agent, opts, refusal.reason, refusal.freshContextApplied === true, true),
       } : undefined);
