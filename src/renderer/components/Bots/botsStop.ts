@@ -2,7 +2,8 @@
 //
 // Three verbs main owns: stop every bot (each running turn interrupted, every
 // bot worker stopped, every queued gate cancelled), stop one bot (its turn
-// and its workers) and stop one task's worker (its task cancelled, the bot's
+// and its workers) — both leave the bots resting until the owner resumes
+// them, their routines quiet until then — and stop one task's worker (its task cancelled, the bot's
 // turn and other work left alone). They reach the page through the factory
 // bot port when it carries them, else through the preload's `factory`
 // bridge —
@@ -18,10 +19,11 @@
 //
 // All are optional: a build without one shows no control for it.
 import { useSyncExternalStore } from 'react';
-import { getFactoryBotPort, type FactoryBotPort } from '../Room/factoryPorts';
+import type { BotRoutine } from '../../../shared/botRoutine';
+import { getFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../Room/factoryPorts';
 
-export interface StopAllResult { ok: boolean; botsInterrupted: number; workersStopped: number; gatesCancelled: number; message?: string }
-export interface StopBotResult { ok: boolean; workersStopped: number; message?: string }
+export interface StopAllResult { ok: boolean; botsInterrupted: number; workersStopped: number; gatesCancelled: number; botsRested?: number; message?: string }
+export interface StopBotResult { ok: boolean; workersStopped: number; botsRested?: number; message?: string }
 export interface StopTaskResult { ok: boolean; workersStopped: number; tasksCancelled?: number; code?: string; message?: string }
 export interface NewConversationResult { ok: boolean; code?: string; message?: string }
 
@@ -63,8 +65,43 @@ function failedWith(line: string, message: string | undefined): string {
   return [line, message?.trim()].filter(Boolean).join(' ');
 }
 
+/** What Stop and rest asks before it stops one bot (`name`) or every bot
+ *  (null): what stops, and how many routines go quiet and come back with
+ *  Resume (one a park or an older build's stop already quieted too).
+ *  `routines` undefined: not read (yet), so it says so without a count. Pure. */
+export function restConfirmText(name: string | null, botIds: readonly string[], routines: readonly BotRoutine[] | undefined, t: T): string {
+  const quiet = routines?.filter((r) => botIds.includes(r.botId) && (r.state === 'active' || (r.state === 'paused' && (r.paused?.reason === 'park' || (r.paused?.reason === 'stop' && !r.paused.stays))))).length;
+  return [
+    name === null ? t('botsPage.stop.allRestConfirm') : t('botsPage.stop.restConfirm', { name }),
+    quiet === undefined ? t('botsPage.stop.routinesUnread') : quiet === 0 ? '' : quiet === 1 ? t('botsPage.stop.routinesOne') : t('botsPage.stop.routines', { count: quiet }),
+  ].filter(Boolean).join(' ');
+}
+
+/** The bots Stop all put to rest and the owner has not resumed: the page
+ *  menu's Resume all is for them. Pure. */
+export function restingByStopAll(rows: readonly FactoryBotRow[]): FactoryBotRow[] {
+  return rows.filter((r) => r.bot.enabled && r.bot.parked?.byStop === 'all');
+}
+
+/** Resume every bot Stop all put to rest: one toast with how many came
+ *  back, and one per refusal. */
+export async function resumeAllBots(rows: readonly FactoryBotRow[], act: FactoryBotPort['act'], t: T, sink: ToastSink): Promise<void> {
+  let resumed = 0;
+  for (const { bot } of restingByStopAll(rows)) {
+    try {
+      const r = await act('resume', bot.id);
+      if (r.ok) resumed++;
+      else sink.pushToast({ message: t('room.bot.actionFailed', { name: bot.name, reason: r.message ?? '' }), level: 'error' });
+    } catch (err) {
+      sink.pushToast({ message: t('room.bot.actionFailed', { name: bot.name, reason: err instanceof Error ? err.message : String(err) }), level: 'error' });
+    }
+  }
+  if (resumed > 0) sink.pushToast({ message: t('botsPage.stop.resumedAll', { count: resumed }), level: 'info' });
+}
+
 /** What a stop did, in the owner's words: only the counts that are not
- *  zero, or that nothing was running. Pure. */
+ *  zero, or that nothing was running; then that the bots rest, when main
+ *  put any to rest (not while the bots are off). Pure. */
 export function stopAllSummary(r: StopAllResult, t: T): string {
   if (!r.ok) return failedWith(t('botsPage.stop.failed'), r.message);
   const parts = [
@@ -72,15 +109,17 @@ export function stopAllSummary(r: StopAllResult, t: T): string {
     r.workersStopped > 0 ? t('botsPage.stop.workersStopped', { count: r.workersStopped }) : '',
     r.gatesCancelled > 0 ? t('botsPage.stop.gatesCancelled', { count: r.gatesCancelled }) : '',
   ].filter(Boolean);
-  return parts.length > 0 ? t('botsPage.stop.done', { what: parts.join(', ') }) : t('botsPage.stop.nothing');
+  const line = parts.length > 0 ? t('botsPage.stop.done', { what: parts.join(', ') }) : t('botsPage.stop.nothing');
+  return r.botsRested ? `${line}${/[.。]$/.test(line) ? '' : '.'} ${t('botsPage.stop.allRest')}` : line;
 }
 
 /** One bot's stop, in the owner's words. Pure. */
 export function stopBotSummary(name: string, r: StopBotResult, t: T): string {
   if (!r.ok) return failedWith(t('botsPage.stop.failed'), r.message);
-  return r.workersStopped > 0
+  const line = r.workersStopped > 0
     ? t('botsPage.stop.botStoppedWorkers', { name, count: r.workersStopped })
     : t('botsPage.stop.botStopped', { name });
+  return r.botsRested ? `${line} ${t('botsPage.stop.botRests')}` : line;
 }
 
 /** One worker's stop (named by its task's title), in the owner's words:

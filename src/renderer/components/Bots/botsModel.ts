@@ -664,8 +664,8 @@ export function buildBots(input: BotsInput): BotsModel {
     const counted = new Set([...askedTasks, ...held.flatMap((w) => (w.taskId ? [w.taskId] : []))]);
     const flowAt = (w: WorkflowView): string | undefined => (!groupThreadGroup(w.threadId) ? ownId
       : rooms.find((r) => r.workspaceId === w.workspaceId && r.threadId === w.threadId && r.bots.some((b) => b.bot.id === row.bot.id))?.id);
-    const blocked = resting ? [] : workflowsWaitingOnOwner(input.workflows ?? [])
-      .filter((w) => w.botId === row.bot.id && w.workspaceId === row.bot.workspaceId && !counted.has(w.steps.find((s) => s.state === 'blocked')?.taskId ?? ''))
+    const blocked = resting ? [] : workflowsWaitingOnOwner((input.workflows ?? []).filter((w) => w.botId === row.bot.id && w.workspaceId === row.bot.workspaceId))
+      .filter((w) => !counted.has(w.steps.find((s) => s.state === 'blocked')?.taskId ?? ''))
       .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
       .flatMap((workflow) => {
         const conversationId = flowAt(workflow);

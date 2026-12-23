@@ -576,7 +576,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   workers button (an icon and the count) right of it that opens the bot's worker tree as a
   popover, so a worker is reached without going back to the list.
 - **List:** the 16px title with Search, `⋯` (the page menu: Stop all
-  bots, when main offers it) and `+` (a menu: Add bot — the Settings add
+  bots, when main offers it, which rests every bot the same way, and Resume
+  all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
   form in a dialog; the bot it adds is selected — Add team — the same
   dialog with only the workspace and the repository (Add team, below) — and
   New group chat) as 28px icon buttons, in every state
@@ -763,7 +764,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   with its files (a file opens in the side panel beside the home) and
   one 11px muted "Asked in <conversation> · <clock>" under it that opens
   that conversation (the card's thread beside it), its blocked workflows as
-  their own cards with Cancel, and, first of all, the bot itself when an
+  their own cards with Cancel (one saved in a group with a link to it), and, first of all, the bot itself when an
   error stopped it: the chat's stopped line (Stopped line, below) in one
   needs-you-hairline row, with its button; then its workers
   waiting on it, one needs-you-hairline row each (the needs-you dot, the
@@ -873,12 +874,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   with no confirm; New conversation a neutral secondary that asks in place ("Start a new
   conversation with <name>? It forgets this conversation; its open cards
   and queued work stay."), its result a toast, mid-turn saying to stop the
-  turn first; Stop — the bot's turn and its workers — a destructive
-  secondary that asks in place, the solid red only on its final confirm,
+  turn first; **Stop and rest** (owner-approved plan 2026-12-23) — the
+  bot's turn and its workers stop, and it takes no new turn until the owner
+  resumes it — a destructive
+  secondary that asks in place, naming what stops and how many routines go
+  quiet until then ("Stop Lead and let it rest? … 2 routines go quiet until
+  then."); Resume brings those routines back at their next slot, with no
+  catch-up run, never one the owner, the bot itself or an off switch
+  paused (a stop from before this plan reads as the owner's) — the solid red only on its final confirm,
   never a window dialog; under it Delete bot, the same, its confirm saying
   what happens: its messages stay, its running workers stop, its routines
   go. A stop's result is a toast naming what stopped (counts at zero left
-  out).
+  out) and that the bot rests until it is resumed.
 - **Skills (2026-10-16):** a bot writes its own skills — procedures, not
   facts — and the owner approves each one. On its settings page, under
   Memory & skills, a Skills row lists them one line each: the name, then muted
@@ -3246,6 +3253,7 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
 | 2026-12-22 | Owner decision (Bots UI, asked for the type size, how much text pours out, line spacing and where the bubbles sit): a bot's messages are text on the page with no bubble, across the column, its avatar at the run's start; the owner's stay bubbles on the right at 75% at most. Message text 15px/1.6 (was 14px/1.45), paragraphs 10px apart (6px), runs 18px apart (12px), the composer 15px/1.5. A bot message past 900 characters or 14 lines folds to 12 lines at most with Show more, when that hides more than a line. Replaces the 2026-10-14 bot bubbles and "in full (no Show more)" | Long bot replies filled the screen in small, tight type inside 78%-wide bubbles; text on the page reads like a document, the larger leading suits Korean and English alike, and the fold keeps one reply from burying the rest of the chat |
 | 2026-12-23 | Owner-approved plan: the Bots first run follows how bots sign in. With Bots set to a Claude API key, a usable saved key is enough and no Claude sign-in is asked for; with no usable key the panel says so in one line and offers Open settings (Settings › Bots), and Start waits. Subscription mode is unchanged. Amends Bots › First run | A person who had saved an API key was still told to log in to Claude and could not start a bot that would have run |
 | 2026-12-23 | Owner-approved plan (Bots, a stopped bot recovers from its chat): a bot an error stopped until the owner brings it back, and a blocked workflow waiting on the owner, count as things waiting (the bot's row, its folder, the rail badge and the Needs you home). A parked bot's 1:1 says why above the composer with one button (its fix, else Resume); resting by the owner or until a time it says so muted. |
+| 2026-12-23 | Owner-approved plan (one meaning for Stop): Stop for one bot becomes Stop and rest, and Stop all does the same for every bot, with Resume all in the page menu. This reverses the 2026-10-15 rule that routines a stop paused stay paused: resuming the bot from that rest brings them back at their next slot. A bot's own stop_my_work and turning the bots off keep that rule. |
 
 ### Desktop conversation view
 

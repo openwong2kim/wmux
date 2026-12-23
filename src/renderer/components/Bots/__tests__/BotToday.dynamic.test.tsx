@@ -155,6 +155,19 @@ describe('BotParkedLine', () => {
     expect(q('button')?.textContent).toBe('Log in to Claude');
   });
 
+  it('an install page that did not open keeps Install', async () => {
+    const openExternal = vi.fn(async () => { throw new Error('no browser'); });
+    vi.stubGlobal('electronAPI', { shell: { openExternal } });
+    (window as unknown as { electronAPI: unknown }).electronAPI = { shell: { openExternal } };
+    line(row({ parked: { reason: 'error', at: 30 } }, { presence: 'parked', lastError: { message: 'raw', at: 30, code: 'not_installed' } }));
+    await act(async () => { q('button')!.click(); });
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(q('button')?.textContent).toBe('Install Claude Code');
+    openExternal.mockImplementation(async () => undefined as never);
+    await act(async () => { q('button')!.click(); });
+    expect(q('button')?.textContent).toBe('Resume');
+  });
+
   it('resting until a time is muted, with Resume; not parked or off draws nothing', () => {
     line(row({ parked: { reason: 'error', at: 1, until: Date.now() + 60_000 } }, { presence: 'parked' }));
     expect(q('[data-bots-parked-line] span')?.className).toContain('--text-muted');

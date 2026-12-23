@@ -1104,7 +1104,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
         gates: getSharedTaskGateRunner,
         stopWorker: (entry, opts) => stopTaskWorker(entry, daemon, taskWorkspacePtys, { ...opts, sessionRecordOf: (id) => botWorkerSessionRecord(id) }),
         isOff: () => !settings().enabled,
-        pauseRoutines: (botId) => getRoutineStore()?.pauseFor(botId, 'stop') ?? 0,
+        pauseRoutines: (botId, resting) => getRoutineStore()?.pauseFor(botId, 'stop', resting) ?? 0,
         blockWorkflows: (botId) => getBotWorkflowStore()?.blockFor(botId) ?? Promise.resolve(0),
         stopResumed: async (botId) => {
           const p = getWorkerResumePorts();
