@@ -58,7 +58,8 @@ export function bridgeClaudeAuthPort(): ClaudeAuthPort {
 export function claudeKeyCheckText(r: ClaudeKeyCheckView, t: T): { text: string; tone: 'muted' | 'danger' } {
   if (r.ok) return { text: t('settings.factory.claudeAuth.checkOk'), tone: 'muted' };
   const status = r.status ?? '—';
-  switch (r.code) {
+  // A 403 may not be about the key, and is saved (factory.handler.ts setKey).
+  switch (r.status === 403 ? 'error' : r.code) {
     case 'invalid_key': return { text: t('settings.factory.claudeAuth.checkInvalid', { status }), tone: 'danger' };
     case 'network': return { text: t('settings.factory.claudeAuth.checkNetwork'), tone: 'danger' };
     case 'no_key': return { text: t('settings.factory.claudeAuth.checkNoKey'), tone: 'danger' };

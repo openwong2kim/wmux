@@ -5,7 +5,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FirstBotEngine, applyClaudeKey } from '../FirstBotEngine';
-import type { ClaudeAuthPort, ClaudeKeyCheckView } from '../../Settings/ClaudeAuthSection';
+import { claudeKeyCheckText, type ClaudeAuthPort, type ClaudeKeyCheckView } from '../../Settings/ClaudeAuthSection';
 import type { FactorySettingsView } from '../../Room/factoryPorts';
 import { resetAgentSetupForTests } from '../../../utils/agentSetupRuns';
 
@@ -59,6 +59,14 @@ describe('applyClaudeKey', () => {
     const { auth, settings } = ports({ check: { ok: false, code: 'network' } });
     expect(await applyClaudeKey(KEY, auth, settings, t)).toEqual({ text: 'botsPage.onboarding.keyUnchecked', tone: 'muted' });
     expect(settings.set).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 403, which a proxy gives too, does not say the key was refused, here or in Settings', async () => {
+    const forbidden = { ok: false as const, code: 'invalid_key', status: 403 };
+    const { auth, settings } = ports({ check: forbidden });
+    expect(await applyClaudeKey(KEY, auth, settings, t)).toEqual({ text: 'botsPage.onboarding.keyUnchecked', tone: 'muted' });
+    expect(claudeKeyCheckText(forbidden, t).text).toBe('settings.factory.claudeAuth.checkError');
+    expect(claudeKeyCheckText({ ...forbidden, status: 401 }, t).text).toBe('settings.factory.claudeAuth.checkInvalid');
   });
 
   it('a switch that returns null or throws keeps the key and names the mode bots really run on', async () => {
