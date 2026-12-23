@@ -1078,7 +1078,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   component: a plan's Approve — the primary — Edit and Decline, a
   proposal's Approve / Decline) under the title and the body (owner
   decision 2026-12-22: what a yes does is read before the answers; an Edit
-  hides the body while it is open). A plan names each
+  hides the body while it is open). A key request takes Enter key (the
+  primary) and, while no such key is stored, **I don't have this key**
+  (secondary, also in the dialog): it acts at once, closes the bot's open
+  requests for that key, and one notice in the chat says the bot is to
+  go on without it. A connection's key has no Enter key; one muted-sub line says to
+  enter it in Settings › Bots › Connections, and the one button is Close
+  request, stored or not. The dialog says what the key is
+  and what it is for first, the environment variable's name after them. A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a
   message sent from here; once the bot has taken the message up it stays
@@ -1163,7 +1170,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   working · 0:14" (the elapsed time in tabular figures, ticking each
   second), its queue ("2 queued") when it has one, and **Stop** — a neutral
   secondary that interrupts the turn only (the settings page's Stop also ends the
-  bot's workers); the outcome is a toast. The workers themselves are rows
+  bot's workers); the outcome is a toast. While a message of the owner's
+  waits behind the turn, the line also shows in the conversation it was
+  written in, with **Stop and send now** before Stop, a neutral secondary:
+  the turn ends and the queue goes on, oldest first ("earlier ones go first"
+  when something waits before the message). Waiting stays the default. Not on
+  My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
   tasks the list cannot show — waiting for an agent slot, or done and
   resumable with their pane cleared — one 28px row each with Resume; three

@@ -44,6 +44,12 @@ export const BOT_SECRET_IPC = {
   list: 'factory:secret:list',
   /** Store one value from the modal ({name, value, requestCardId?}). */
   set: 'factory:secret:set',
+  /** Whether one name is stored and whether it is a connection's key
+   *  ({name}), for a request card: never reads the system keychain. */
+  state: 'factory:secret:state',
+  /** The owner does not have the key an open `secret_request` card asks for
+   *  ({workspaceId, cardId}): nothing is stored, the card closes. */
+  decline: 'factory:secret:decline',
   /** Delete one stored secret by name. */
   delete: 'factory:secret:delete',
   /** Open a login flow for a `login_request` card. */
