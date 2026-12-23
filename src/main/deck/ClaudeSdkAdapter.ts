@@ -591,9 +591,6 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  resume — even across a rebind — since the transcript lives in that
    *  config dir (#2029). */
   private _conversationAccountId: string | null | undefined = undefined;
-  /** A turn is resolving its account (before any query handle exists). An
-   *  interrupt() landing then has no handle to forward to, so it is recorded
-   *  and the turn ends before spawning. */
   /** Interrupts so far: one that comes before the prompt is sent has no
    *  handle to stop, so send() compares and does not send it. */
   private _stops = 0;

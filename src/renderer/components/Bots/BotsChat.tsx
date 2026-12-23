@@ -865,6 +865,13 @@ function useSecondTick(on: boolean): number {
   return now;
 }
 
+/** How long the buttons of a turn that follows a stopped one take no click:
+ *  the second click of a double click would stop it too. */
+const NEXT_TURN_HOLD_MS = 1_000;
+/** The turn (its wake) last stopped here, per bot, until the hold of the next
+ *  one is over. Not in the line's state: the line goes between two turns. */
+const stoppedTurns = new Map<string, string>();
+
 /** One bot's running turn in the rail: "<bot> working · 0:14", its queue,
  *  and Stop — the turn only, neutral (the profile's Stop also ends its
  *  workers). While the owner's message waits behind it (`ahead`: how many
@@ -877,7 +884,20 @@ function TurnLine({ row, ahead, t, now, readOnly }: { row: FactoryBotRow; ahead?
   const at = now ?? tick;
   const queued = row.status?.queueDepth ?? 0;
   const wakeId = row.status?.currentTurn?.wakeId;
+  const botId = row.bot.id;
+  const [, setHeldOver] = useState(0);
+  const stoppedWake = stoppedTurns.get(botId);
+  const held = stoppedWake !== undefined && stoppedWake !== wakeId;
+  useEffect(() => {
+    if (!held) return undefined;
+    const id = window.setTimeout(() => {
+      stoppedTurns.delete(botId);
+      setHeldOver((n) => n + 1);
+    }, NEXT_TURN_HOLD_MS);
+    return () => window.clearTimeout(id);
+  }, [held, botId, wakeId]);
   const stop = async (send = false) => {
+    if (wakeId) stoppedTurns.set(botId, wakeId);
     setBusy(true);
     try {
       // Only the turn shown: one that ended by itself first needs no stop,
@@ -905,7 +925,7 @@ function TurnLine({ row, ahead, t, now, readOnly }: { row: FactoryBotRow; ahead?
         {!!ahead && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.earlierFirst')}`}</span>}
       </span>
       {!readOnly && ahead !== undefined && wakeId && (
-        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy} data-bots-turn-send-now={row.bot.id} onClick={() => void stop(true)}>
+        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy || held} data-bots-turn-send-now={row.bot.id} onClick={() => void stop(true)}>
           {t('botsPage.chat.stopAndSend')}
         </Button>
       )}
@@ -914,7 +934,7 @@ function TurnLine({ row, ahead, t, now, readOnly }: { row: FactoryBotRow; ahead?
           size="sm"
           variant="secondary"
           className={ahead !== undefined && wakeId ? '' : 'ml-auto'}
-          disabled={busy}
+          disabled={busy || held}
           data-bots-turn-stop={row.bot.id}
           aria-label={t('botsPage.chat.stopTurnName', { name: row.bot.name })}
           onClick={() => void stop()}
