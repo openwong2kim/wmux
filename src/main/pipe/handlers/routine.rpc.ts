@@ -62,12 +62,12 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } fr
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted } from '../../factory/conversationMarks';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
-import { RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
+import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
 import { getBotDirectory } from '../../factory/botStore';
 import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
 import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo } from '../../factory/roomWriter';
-import { getFactorySettings, onFactorySettingsChanged } from '../../factory/factorySettings';
+import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
@@ -378,16 +378,34 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         onBotLifecycle: (botId, event) => onBotLifecycle(getRoutineStore(), botId, event),
         pauseRefusedRoutine: (botId, routineId) => getRoutineStore()?.pauseRefused(botId, routineId) ?? false,
       });
+      // This module may start before the bots module loads the settings, and
+      // is disposed after it lets them go: no settings is not "bots off", and
+      // the timer runs only while they are there, so a slot that comes due
+      // without them is caught up later instead of skipped for want of a bot.
+      let started = false;
+      let firstResume: ReturnType<typeof setTimeout> | null = null;
       const syncSwitch = () => {
-        if (getFactorySettings().enabled) store.resumeFor(undefined, 'off');
-        else store.pauseFor(undefined, 'off');
+        if (firstResume) clearTimeout(firstResume);
+        firstResume = null;
+        if (!getFactorySettingsStore()) {
+          if (started) store.dispose();
+          started = false;
+          return;
+        }
+        const starting = !started;
+        started = true;
+        if (starting) store.start();
+        if (!getFactorySettings().enabled) store.pauseFor(undefined, 'off');
+        // At the start the rooms are not up yet, and a one-time routine whose
+        // time passed says so in its bot's room: resume at the first tick.
+        else if (starting) firstResume = setTimeout(() => { store.resumeFor(undefined, 'off'); }, TICK_MIN_MS);
+        else store.resumeFor(undefined, 'off');
       };
       syncSwitch();
       const offSwitch = onFactorySettingsChanged(syncSwitch);
       // A routine wake the queue dropped by its own rule gets its card.
       const offDropped = onWakeDropped((item) => getRoutineStore()?.couldNotStart(item));
-      off = () => { offSwitch(); offDropped(); };
-      store.start();
+      off = () => { offSwitch(); offDropped(); if (firstResume) clearTimeout(firstResume); };
     },
     dispose() {
       off?.();

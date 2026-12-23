@@ -21,6 +21,7 @@
 // The CLI opens the browser itself; the tab stays for the owner to read or
 // close. One at a time. The renderer polls readiness to see the sign-in land.
 
+import { agentLoginCommand } from '../../shared/agentInstall';
 import type { FactoryEngineReadiness } from '../../shared/factoryEngine';
 import { probeClaudeExecutable, type ClaudeProbeDeps } from './claudeProbe';
 import type { BotClaudeAuth } from './claudeApiKey';
@@ -31,8 +32,7 @@ export interface EngineReadinessDeps {
   /** How a bot's turn signs in now (resolveBotClaudeAuth): only the mode is
    *  read, never the key. */
   claudeAuth: () => Pick<BotClaudeAuth, 'mode'>;
-  /** loadClaudeCredential's outcome, without the credential. Asked only when
-   *  bots run on the subscription. */
+  /** loadClaudeCredential's outcome, without the credential. */
   credential: () => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
   /** Optional: override the version probe (tests). Absent: live probe. */
   probe?: (exe: string) => Promise<{ ok: true; version: string } | { ok: false; detail: string }>;
@@ -65,13 +65,17 @@ export async function engineReadiness(deps: EngineReadinessDeps): Promise<Factor
       ...(wslClaudeDistro ? { wslClaudeDistro } : {}),
     };
   }
+  let claudeSignedOut = false;
   try {
     const { mode } = deps.claudeAuth();
     if (mode === 'refused') {
       return { ready: false, reason: 'claude-key-missing', message: 'Bots are set to a Claude API key, but no usable key is saved on this computer.' };
     }
-    const r = mode === 'apiKey' ? { ok: true as const } : await deps.credential();
-    if (!r.ok) {
+    const r = await deps.credential();
+    if (mode === 'apiKey') {
+      // Only the workers need the sign-in then: said, never in the way.
+      claudeSignedOut = !r.ok && r.reason === 'not-found';
+    } else if (!r.ok) {
       if (r.reason === 'not-found') {
         return { ready: false, reason: 'claude-not-logged-in', message: 'Claude Code is not signed in.' };
       }
@@ -98,7 +102,7 @@ export async function engineReadiness(deps: EngineReadinessDeps): Promise<Factor
       message: `Claude is installed but could not run (${redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 200)}).`,
     };
   }
-  return { ready: true };
+  return { ready: true, ...(claudeSignedOut ? { claudeSignedOut } : {}) };
 }
 
 export const CLAUDE_LOGIN_COMMAND = 'claude auth login';
@@ -115,25 +119,31 @@ export function botClaudeConfigDir(env: NodeJS.ProcessEnv = process.env): string
  *  `configDir` (quoted for that shell, as account.handler.ts quotes an
  *  account's), or cleared when there is none. `shell` is the shell the tab
  *  runs (Windows: the native one main picked; elsewhere undefined = the
- *  user's POSIX shell). Pure. */
-export function claudeLoginLine(platform: NodeJS.Platform, shell: string | undefined, configDir?: string): string | null {
+ *  user's POSIX shell). `executable`: the claude the bots run, by its full
+ *  path, since a new install's folder may not be on the shell's PATH yet; an
+ *  npm script or a path the shell cannot quote stays `claude`. Pure. */
+export function claudeLoginLine(platform: NodeJS.Platform, shell: string | undefined, configDir?: string, executable?: string | null): string | null {
+  const exe = executable && !/\.(c|m)?js$/i.test(executable) && !/[\r\n\0]/.test(executable) ? executable : null;
   if (platform === 'win32') {
     const base = (shell ?? '').split(/[\\/]/).pop()?.toLowerCase() ?? '';
     if (base.startsWith('cmd')) {
       // cmd cannot quote `"` or `%` inside `set "…"`: such a folder is not typed.
       if (configDir && /["%\r\n]/.test(configDir)) return null;
-      return `set "CLAUDE_CONFIG_DIR=${configDir ?? ''}" & ${CLAUDE_LOGIN_COMMAND}`;
+      const cmd = exe && !/["%\r\n]/.test(exe) ? `"${exe}" auth login` : CLAUDE_LOGIN_COMMAND;
+      return `set "CLAUDE_CONFIG_DIR=${configDir ?? ''}" & ${cmd}`;
     }
     if (base.startsWith('pwsh') || base.startsWith('powershell') || base === '') {
+      const cmd = exe ? `${agentLoginCommand(exe, 'powershell')} auth login` : CLAUDE_LOGIN_COMMAND;
       return configDir
-        ? (/[\r\n\0]/.test(configDir) ? null : `$env:CLAUDE_CONFIG_DIR='${configDir.replace(/['\u2018\u2019\u201a\u201b]/g, (q) => q + q)}'; ${CLAUDE_LOGIN_COMMAND}`)
-        : `$env:CLAUDE_CONFIG_DIR=$null; ${CLAUDE_LOGIN_COMMAND}`;
+        ? (/[\r\n\0]/.test(configDir) ? null : `$env:CLAUDE_CONFIG_DIR='${configDir.replace(/['\u2018\u2019\u201a\u201b]/g, (q) => q + q)}'; ${cmd}`)
+        : `$env:CLAUDE_CONFIG_DIR=$null; ${cmd}`;
     }
   }
   if (configDir && /[\r\n\0]/.test(configDir)) return null;
+  const cmd = exe ? `${agentLoginCommand(exe, 'user')} auth login` : CLAUDE_LOGIN_COMMAND;
   return configDir
-    ? `CLAUDE_CONFIG_DIR='${configDir.replace(/'/g, `'\\''`)}' ${CLAUDE_LOGIN_COMMAND}`
-    : `env -u CLAUDE_CONFIG_DIR ${CLAUDE_LOGIN_COMMAND}`;
+    ? `CLAUDE_CONFIG_DIR='${configDir.replace(/'/g, `'\\''`)}' ${cmd}`
+    : `env -u CLAUDE_CONFIG_DIR ${cmd}`;
 }
 
 export interface EngineLoginDeps {
@@ -145,6 +155,8 @@ export interface EngineLoginDeps {
    *  Linux claude whose sign-in this app does not read. */
   windowsShell: () => string;
   platform: NodeJS.Platform;
+  /** The claude the bots run (resolveClaudeExecutable); absent: `claude`. */
+  claudeExecutable?: () => string | null;
   /** The folder to sign in to (botClaudeConfigDir); undefined = default. */
   configDir?: string;
 }
@@ -160,7 +172,7 @@ export function startEngineLogin(deps: EngineLoginDeps): Promise<void> {
 
 async function open(deps: EngineLoginDeps): Promise<void> {
   const shell = deps.platform === 'win32' ? deps.windowsShell() : undefined;
-  const line = claudeLoginLine(deps.platform, shell, deps.configDir);
+  const line = claudeLoginLine(deps.platform, shell, deps.configDir, deps.claudeExecutable?.());
   if (line === null) throw new Error(`wmux cannot type the sign-in for the Claude folder ${deps.configDir ?? ''} in this shell. Run \`claude auth login\` with CLAUDE_CONFIG_DIR set to it.`);
   let r: Awaited<ReturnType<EngineLoginDeps['openTab']>>;
   try {

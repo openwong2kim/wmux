@@ -1506,7 +1506,16 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   one line and offers Log in to Claude (and Check again); Start waits until
   it can. With Bots set to a Claude API key (Settings › Bots) no sign-in is
   asked for: a usable saved key is enough, and without one the line says so
-  and offers Open settings, which opens Settings › Bots. A build that cannot tell never blocks Start. On Windows, when
+  over the key field, with Open settings (Settings › Bots) second. Beside Log
+  in to Claude, Use an API key opens the same password field in the panel: the
+  key is saved, checked, then bots switch to it; one line says the usage is
+  billed to it and that workers still use this computer's Claude Code
+  sign-in, so with that signed out Log in to Claude stays as a link. A saved
+  key is offered by its last four characters; with no encrypted storage the
+  field is off and says why. With Claude Code missing the panel holds the
+  first-run wizard's install card for Claude (the exact line, a confirm step,
+  a visible terminal tab). The install and the sign-in open their tab in
+  Workspaces under a notice with Back to Bots, and the typed name is kept. A build that cannot tell never blocks Start. On Windows, when
   Claude Code is not installed but the WSL distro wmux opens finds a
   `claude`, one muted line under that panel says it was found in WSL
   (<distro>) and that Bots need the Windows version. With WSL as the

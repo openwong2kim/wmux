@@ -18,3 +18,15 @@ export function rememberBotsConversation(conversationId: string): void {
 export function selectBotConversationOnOpen(botId: string): void {
   lastSelected = botConversationId(botId);
 }
+
+let firstName = '';
+
+/** The name typed for the first bot, kept while the owner is away installing
+ *  Claude Code or signing in. */
+export function firstBotName(): string {
+  return firstName;
+}
+
+export function rememberFirstBotName(name: string): void {
+  firstName = name;
+}
