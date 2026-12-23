@@ -206,11 +206,7 @@ function ruleOrNone(rule: SecretRule): SecretRule | undefined {
 }
 
 const RULES_UNREADABLE: Extract<SecretSetResult, { ok: false }> = {
-  ok: false, code: 'store_unreadable', message: `The file of the keys' rules cannot be read, so nothing is saved over it. Fix or remove factory/${RULES_FILENAME}.`,
-};
-
-const RULES_UNREADABLE_LOCKED: Extract<SecretSetResult, { ok: false }> = {
-  ok: false, code: 'store_unreadable', message: `The file of the keys' rules cannot be read, so nothing is saved over it. While all keys are locked, factory/${RULES_FILENAME} is where they are kept: removing it deletes them all. Restore the file instead.`,
+  ok: false, code: 'store_unreadable', message: `The file of the keys' rules cannot be read, so nothing is saved over it. factory/${RULES_FILENAME} may hold your keys: removing it deletes them. Restore it instead.`,
 };
 
 export class SecretStore {
@@ -398,8 +394,7 @@ export class SecretStore {
 
   /** Why keys with rules are not shown, used or saved now, or null. */
   rulesRefusal(): Extract<SecretSetResult, { ok: false }> | null {
-    if (!this.rulesUnreadable) return null;
-    return this.lockedAt !== null ? RULES_UNREADABLE_LOCKED : RULES_UNREADABLE;
+    return this.rulesUnreadable ? RULES_UNREADABLE : null;
   }
 
   /** May have had a rule: its value is masked and the rules cannot be read
@@ -454,7 +449,7 @@ export class SecretStore {
         ...(endsAt !== undefined && endsAt > this.now() ? { endsAt } : {}),
       });
     }
-    if (this.ruleLost(name) || (rule !== undefined && this.rulesUnreadable)) return this.rulesRefusal() ?? RULES_UNREADABLE;
+    if (this.ruleLost(name) || (rule !== undefined && this.rulesUnreadable)) return RULES_UNREADABLE;
     if (!prior && this.held.size >= BOT_SECRET_LIMITS.STORED_MAX) {
       return { ok: false, code: 'too_many', message: `At most ${BOT_SECRET_LIMITS.STORED_MAX} keys are kept; delete one first.` };
     }
@@ -500,8 +495,7 @@ export class SecretStore {
     if (!this.loaded || !prior) return { ok: false, code: 'not_loaded', message: `${name} is not stored.` };
     const refusal = this.storeRefusal();
     if (refusal) return refusal;
-    const unread = this.rulesRefusal();
-    if (unread) return unread;
+    if (this.rulesUnreadable) return RULES_UNREADABLE;
     const known = prior.rule === undefined ? {} : parseSecretRule(prior.rule);
     if (!known) return { ok: false, code: 'store_unreadable', message: `${name} has a rule from a newer wmux. Update wmux to change it.` };
     const bots = patch.bots === undefined ? known.bots : patch.bots ?? undefined;

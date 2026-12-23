@@ -3373,6 +3373,7 @@ export const pl = {
   'settings.factory.keysLock': "Zablokuj wszystkie klucze",
   'settings.factory.keysLockDesc': "Gdy to jest włączone, żaden klucz ani logowanie połączenia nie jest wydawane.",
   'settings.factory.keysLockScope': "Nie obejmuje to klucza API Claude ani zapisanych kont.",
+  'settings.factory.keysRulesUnreadable': "Nie można odczytać pliku reguł kluczy (factory/secret-rules.json), więc nic nie jest w nim nadpisywane. Może zawierać Twoje klucze: usunięcie go je skasuje. Zamiast tego przywróć ten plik.",
   'settings.factory.keysLockUnsaved': "Nie udało się zapisać blokady, więc zniknie po ponownym uruchomieniu wmux.",
   'settings.factory.keysHeld': "Workery, które już mają klucz: co najmniej {count}. Blokada nie może im go odebrać.",
   'settings.factory.keysStop': "Zatrzymaj je",

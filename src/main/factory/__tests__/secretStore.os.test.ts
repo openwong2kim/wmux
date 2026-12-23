@@ -524,7 +524,7 @@ describe('a key\'s rule', () => {
     fs.writeFileSync(rules, '{');
     const broken = open();
     expect(broken.lock(true)).toEqual({ ok: true, saved: true });
-    expect(broken.rulesRefusal()?.message).toMatch(/removing it deletes them all/);
+    expect(broken.rulesRefusal()?.message).toMatch(/removing it deletes them/);
     fs.writeFileSync(rules, good);
     const back = open();
     expect([code(back, A), back.refusal({ names: ['GH_TOKEN'] })?.code]).toEqual(['locked', 'locked']);
@@ -670,11 +670,11 @@ describe('a key\'s rule', () => {
     const s = open();
     s.set('NPM_TOKEN', 'abcdefghijklmnop', { requestedBy: A });
     s.set('PASS_TOKEN', 'one two three four', { requestedBy: A });
-    const titles = ['use abcdefgh\nijklmnop now', 'use one two\n three four now'].map((title) => {
+    const titles = ['use abcdefgh\nijklmnop now', 'use abcdefgh  \r\n\t  ijklmnop now', 'use one two\n three four now'].map((title) => {
       s.release({ names: ['NPM_TOKEN'], botId: A }, { actor: 'bot', purpose: 'worker', taskId: 'wtask-1', title });
       return JSON.parse(usesText().trim().split('\n').at(-1) as string).title;
     });
-    expect(titles).toEqual(['use [secret:NPM_TOKEN] now', 'use [secret:PASS_TOKEN] now']);
+    expect(titles).toEqual(['use [secret:NPM_TOKEN] now', 'use [secret:NPM_TOKEN] now', 'use [secret:PASS_TOKEN] now']);
   });
 
   it('no line, no value: a full disk, a line cut short or a failed sync refuses, leaves whole lines, and asks for no new key', () => {

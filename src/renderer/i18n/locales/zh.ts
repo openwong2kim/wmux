@@ -3547,6 +3547,7 @@ export const zh = {
   'settings.factory.keysLock': "锁定所有密钥",
   'settings.factory.keysLockDesc': "开启期间，不会提供任何密钥或连接登录。",
   'settings.factory.keysLockScope': "不包括 Claude API 密钥和已保存的账户。",
+  'settings.factory.keysRulesUnreadable': "无法读取密钥规则文件（factory/secret-rules.json），因此不会覆盖它。其中可能保存着您的密钥，删除该文件会一并删除密钥。请改为恢复该文件。",
   'settings.factory.keysLockUnsaved': "锁定未能保存，wmux 重启后会失效。",
   'settings.factory.keysHeld': "已持有密钥的工作进程：至少 {count} 个。锁定无法收回它们手中的密钥。",
   'settings.factory.keysStop': "停止它们",

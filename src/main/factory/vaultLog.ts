@@ -58,9 +58,11 @@ export class SecretUseLog {
    *  may be given out. */
   record(use: SecretUse): string | null {
     const id = randomBytes(6).toString('hex');
-    // Stored values are masked before the white space is joined (a value
-    // wrapped over two lines) and after (one that has spaces of its own).
-    const title = use.title ? redactSecrets(redactStoredSecrets(redactStoredSecrets(use.title).replace(/\s+/g, ' ').trim())).slice(0, SECRET_USES_LIMITS.TITLE_MAX) : '';
+    // Stored values are masked as the title has them (also wrapped over two
+    // lines), without the indent of a wrapped line, and with the white space
+    // joined (a value that has spaces of its own).
+    const unindented = redactStoredSecrets(use.title ?? '').replace(/\s*[\r\n\u2028\u2029]\s*/g, '\n');
+    const title = use.title ? redactSecrets(redactStoredSecrets(redactStoredSecrets(unindented).replace(/\s+/g, ' ').trim())).slice(0, SECRET_USES_LIMITS.TITLE_MAX) : '';
     return this.write({
       v: 1, id, at: this.now(), actor: use.actor, purpose: use.purpose,
       ...(use.botId ? { botId: use.botId } : {}), ...(use.taskId ? { taskId: use.taskId } : {}), ...(title ? { title } : {}),

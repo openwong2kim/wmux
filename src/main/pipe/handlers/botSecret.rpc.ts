@@ -633,7 +633,8 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
   ipcMain.handle(BOT_SECRET_IPC.list, guard(() => {
     const store = deps.store();
     if (!store) return { ok: false as const, code: 'not_started', message: 'The key store is not running yet.' };
-    const refusalNow = store.storeRefusal() ?? store.rulesRefusal();
+    const rulesLost = store.rulesRefusal();
+    const refusalNow = store.storeRefusal() ?? (rulesLost ? { ...rulesLost, code: 'rules_unreadable' } : null);
     const lib = getConnectorStore()?.list() ?? [];
     return {
       ok: true as const,

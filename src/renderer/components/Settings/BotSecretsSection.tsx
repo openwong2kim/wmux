@@ -64,7 +64,7 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
       setLocked(r.locked ?? null);
       // Never left asking behind a row that went away.
       if (!r.locked?.holders) setStopping(false);
-      setCannotStore(r.cannotStore ? (r.cannotStore.code === 'basic_text' ? t('botSecret.noKeyring') : r.cannotStore.code === 'store_unreadable' ? r.cannotStore.message : t('botSecret.noEncryption')) : null);
+      setCannotStore(r.cannotStore ? (r.cannotStore.code === 'basic_text' ? t('botSecret.noKeyring') : r.cannotStore.code === 'rules_unreadable' ? t('settings.factory.keysRulesUnreadable') : r.cannotStore.code === 'store_unreadable' ? r.cannotStore.message : t('botSecret.noEncryption')) : null);
     }, () => undefined);
   }, [port, t]);
 

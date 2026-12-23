@@ -2815,6 +2815,7 @@ export const ko = {
   'settings.factory.keysLock': "모든 키 잠그기",
   'settings.factory.keysLockDesc': "켜져 있는 동안 키와 연결 로그인을 아무 데도 내주지 않습니다.",
   'settings.factory.keysLockScope': "Claude API 키와 저장된 계정에는 적용되지 않습니다.",
+  'settings.factory.keysRulesUnreadable': "키 규칙 파일(factory/secret-rules.json)을 읽을 수 없어 덮어쓰지 않습니다. 이 파일에 키가 들어 있을 수 있어 지우면 키도 삭제됩니다. 지우지 말고 파일을 복원하세요.",
   'settings.factory.keysLockUnsaved': "잠금을 저장하지 못해 wmux를 다시 시작하면 풀립니다.",
   'settings.factory.keysHeld': "이미 키를 가진 워커: 최소 {count}개. 잠가도 이 워커가 가진 키는 회수할 수 없습니다.",
   'settings.factory.keysStop': "워커 중지",

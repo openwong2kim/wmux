@@ -3428,6 +3428,7 @@ export const en = {
   'settings.factory.keysLock': "Lock all keys",
   'settings.factory.keysLockDesc': "While this is on, no key or connection sign-in is given out.",
   'settings.factory.keysLockScope': "This does not cover the Claude API key or your saved accounts.",
+  'settings.factory.keysRulesUnreadable': "The file of the keys' rules (factory/secret-rules.json) cannot be read, so nothing is saved over it. It may hold your keys: removing it deletes them. Restore it instead.",
   'settings.factory.keysLockUnsaved': "The lock could not be saved, so it ends when wmux restarts.",
   'settings.factory.keysHeld': "Workers that already hold a key: at least {count}. The lock cannot take a key back from them.",
   'settings.factory.keysStop': "Stop them",
