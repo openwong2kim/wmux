@@ -86,17 +86,16 @@ public class BackgroundTests
         { "frame or scroll bar", Normal, LeftClick, Win32Edit with { InClientArea = false }, BackgroundRefusal.NonClientArea },
         { "popup at the point", Normal, LeftClick, Win32Edit with { PopupAtPoint = true }, BackgroundRefusal.PopupAtPoint },
         { "WPF", Normal, LeftClick, new("HwndWrapper[App;;abc]", true), BackgroundRefusal.UnsupportedFramework },
-        { "XAML island", Normal, LeftClick, new("Microsoft.UI.Content.DesktopChildSiteBridge", true), BackgroundRefusal.UnsupportedFramework },
+        { "XAML island", Normal, LeftClick, new("Microsoft.UI.Content.DesktopChildSiteBridge", true), BackgroundRefusal.UnknownFramework },
         { "menu", Normal, LeftClick, new("#32768", true), BackgroundRefusal.UnsupportedFramework },
-        { "Qt", Normal, LeftClick, new("Qt5152QWindowIcon", true), BackgroundRefusal.UnsupportedFramework },
-        { "Flutter", Normal, LeftClick, new("FLUTTERVIEW", true), BackgroundRefusal.UnsupportedFramework },
-        { "Java", Normal, LeftClick, new("SunAwtCanvas", true), BackgroundRefusal.UnsupportedFramework },
+        { "Flutter", Normal, LeftClick, new("FLUTTERVIEW", true), BackgroundRefusal.UnknownFramework },
+        { "Java", Normal, LeftClick, new("SunAwtCanvas", true), BackgroundRefusal.UnknownFramework },
         { "no focused control", Normal, new(InputAction.PressKey), null, BackgroundRefusal.NoFocusedControl },
         { "focus outside the target", Normal, new(InputAction.Type), Win32Edit with { InTargetProcess = false }, BackgroundRefusal.NoFocusedControl },
         { "Chromium keys with no field", Normal, new(InputAction.Type), Chromium, BackgroundRefusal.ChromiumNeedsClick },
         { "Chromium pressKey", Normal, new(InputAction.PressKey), Chromium, BackgroundRefusal.ChromiumNeedsClick },
         { "Chromium frame pressKey", Normal, new(InputAction.PressKey), new("Chrome_WidgetWin_1", true, TextControl: true), BackgroundRefusal.ChromiumNeedsClick },
-        { "unmeasured focused window", Normal, new(InputAction.Type), new("Qt5QWindowIcon", true, TextControl: true), BackgroundRefusal.UnsupportedFramework },
+        { "unmeasured focused window", Normal, new(InputAction.Type), new("SunAwtCanvas", true, TextControl: true), BackgroundRefusal.UnknownFramework },
         { "focused control is not text", Normal, new(InputAction.Type), new("Edit", true, TextControl: false), BackgroundRefusal.NotATextControl },
         { "not text wins over unread secrecy", Normal, new(InputAction.PressKey), new("Edit", true, TextControl: false, Secret: true), BackgroundRefusal.NotATextControl },
         { "focused password field", Normal, new(InputAction.PressKey), Win32Edit with { Secret = true }, BackgroundRefusal.SecretField },
@@ -742,6 +741,8 @@ public class BackgroundTests
     [InlineData("HwndWrapper[x;;y]", false)]
     [InlineData("Windows.UI.Core.CoreWindow", false)]
     [InlineData("Qt5152QWindowIcon", false)]
+    [InlineData("AfxFrameOrView140su", false)]
+    [InlineData("WindowsForms10.EDIT.app.0.2360855_r3_ad1", false)]
     [InlineData("SunAwtFrame", false)]
     [InlineData("FLUTTERVIEW", false)]
     [InlineData("SDL_app", false)]
@@ -750,6 +751,147 @@ public class BackgroundTests
     public void PostedInputIsLimitedToMeasuredAndStandardWindows(string className, bool accepts)
     {
         Assert.Equal(accepts, Background.AcceptsPostedInput(className));
+    }
+
+    private const string Mfc = "AfxFrameOrView140su", Qt = "Qt6121QWindowIcon", WinForms = "WindowsForms10.Window.8.app.0.2360855_r3_ad1", Unknown = "ProbeOwnDrawing";
+    private static readonly BackgroundRequest CtrlS = new(InputAction.Hotkey, Modifiers: 1, CtrlShiftOnly: true, Toolkits: true);
+    private static readonly BackgroundRequest ToolkitClick = LeftClick with { Toolkits = true };
+
+    [Theory]
+    [InlineData("Qt5152QWindowIcon", true)]
+    [InlineData("Qt5QWindowIcon", true)]
+    [InlineData("QtSomething", false)]
+    [InlineData(Mfc, true)]
+    [InlineData("AfxWnd140su", true)]
+    [InlineData("AfxMDIFrame140su", true)]
+    [InlineData("Afx:00007FF6A1B20000:8:0000000000010003", true)]
+    [InlineData("AfxControlBar140su", false)]
+    [InlineData("Afx:ToolBar:7ff6a1b20000:8:10003:10", false)]
+    [InlineData("Afx:RibbonBar:7ff6a1b20000:8:10003:10", false)]
+    [InlineData("Afx:DockPane:7ff6a1b20000:8:10003:10", false)]
+    [InlineData(WinForms, true)]
+    [InlineData("WindowsForms10.EDIT.app.0.2360855_r3_ad1", true)]
+    [InlineData("WindowsForms10.SysListView32.app.0.2360855_r3_ad1", false)]
+    [InlineData("#32770", true)]
+    [InlineData("Static", true)]
+    public void ToolkitWindowsTakePostedInputOnlyWhereItIsAllowed(string className, bool accepts)
+    {
+        Assert.Equal(accepts, Background.AcceptsPostedInput(className, toolkits: true));
+        Assert.False(Background.AcceptsPostedInput(className));
+        // Without it nothing changes: every action on such a window is refused, so it gets real input.
+        var window = new Receiver(className, InTargetProcess: true, TextControl: true, Uncovered: true);
+        foreach (var request in new[] { LeftClick, LeftClick with { ClickCount = 2 }, new(InputAction.Scroll), new(InputAction.PressKey), CtrlS with { Toolkits = false } })
+        {
+            Assert.True(Background.Plan(Normal, request, window).Refused);
+        }
+    }
+
+    [Theory]
+    [InlineData(Mfc)]
+    [InlineData(Qt)]
+    [InlineData(WinForms)]
+    [InlineData("#32770")]
+    [InlineData("Static")]
+    public void ARightClickOnAToolkitWindowIsPostedOnlyWhenTheAgentAsks(string className)
+    {
+        var window = new Receiver(className, InTargetProcess: true, Uncovered: true);
+        var right = ToolkitClick with { Button = 1 };
+        Assert.Equal(BackgroundRefusal.MenuAtPointer, Background.Plan(Normal, right, window).Refusal);
+        Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, right with { TryUnknown = true }, window).Refusal);
+        Assert.Contains("tryBackground: true", Background.Describe(BackgroundRefusal.MenuAtPointer));
+    }
+
+    [Theory]
+    [InlineData(Mfc)]
+    [InlineData(Qt)]
+    public void MfcAndQtWindowsTakeLeftClicksTheWheelKeysAndShortcuts(string className)
+    {
+        var window = new Receiver(className, InTargetProcess: true);
+        foreach (var request in new[] { ToolkitClick, ToolkitClick with { ClickCount = 2 }, new(InputAction.Scroll, Toolkits: true), new(InputAction.Type, HasField: true, Text: "a", Toolkits: true), new(InputAction.Type, Text: "a", Toolkits: true), new(InputAction.PressKey, Toolkits: true), CtrlS })
+        {
+            Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, request, window).Refusal);
+        }
+        Assert.Equal(BackgroundRefusal.SecretField, Background.Plan(Normal, new(InputAction.Type, Text: "a", Toolkits: true), window with { Secret = true }).Refusal);
+        Assert.Equal(BackgroundRefusal.Chord, Background.Plan(Normal, CtrlS with { CtrlShiftOnly = false }, window).Refusal);
+    }
+
+    [Fact]
+    public void AWinFormsWindowTakesAPostedClickOnlyWhereNothingCoversIt()
+    {
+        var covered = new Receiver(WinForms, InTargetProcess: true);
+        foreach (var click in new[] { ToolkitClick, ToolkitClick with { ClickCount = 2 } })
+        {
+            Assert.Equal(BackgroundRefusal.CoveredWinForms, Background.Plan(Normal, click, covered).Refusal);
+            Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, click, covered with { Uncovered = true }).Refusal);
+        }
+        foreach (var request in new[] { new(InputAction.Scroll, Toolkits: true), new(InputAction.PressKey, Toolkits: true), CtrlS })
+        {
+            Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, request, covered).Refusal);
+        }
+    }
+
+    [Fact]
+    public void AWinFormsTextBoxTakesKeysAndShortcutsButNoPassword()
+    {
+        var box = new Receiver("WindowsForms10.EDIT.app.0.2360855_r3_ad1", InTargetProcess: true, TextControl: true);
+        Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, CtrlS, box).Refusal);
+        Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, new(InputAction.Type, HasField: true, Text: "a", Toolkits: true), box).Refusal);
+        Assert.Equal(BackgroundRefusal.SecretField, Background.Plan(Normal, CtrlS, box with { Secret = true }).Refusal);
+        Assert.Equal(BackgroundRefusal.Chord, Background.Plan(Normal, CtrlS with { Toolkits = false }, box).Refusal);
+    }
+
+    [Theory]
+    [InlineData("#32770", BackgroundRefusal.None)]
+    [InlineData("Static", BackgroundRefusal.WheelUnsupported)]
+    public void ADialogTakesClicksButNoKeys(string className, BackgroundRefusal wheel)
+    {
+        var window = new Receiver(className, InTargetProcess: true);
+        foreach (var click in new[] { ToolkitClick, ToolkitClick with { ClickCount = 2 } })
+        {
+            Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, click, window).Refusal);
+        }
+        Assert.Equal(wheel, Background.Plan(Normal, new(InputAction.Scroll, Toolkits: true), window).Refusal);
+        foreach (var keys in new[] { new(InputAction.Type, HasField: true, Text: "a", Toolkits: true), new(InputAction.PressKey, Toolkits: true), CtrlS })
+        {
+            Assert.True(Background.Plan(Normal, keys, window).Refused);
+        }
+    }
+
+    [Fact]
+    public void AnUnknownWindowIsPostedToOnlyWhenTheAgentAsks()
+    {
+        var window = new Receiver(Unknown, InTargetProcess: true);
+        foreach (var request in new[] { LeftClick, LeftClick with { ClickCount = 2 }, new(InputAction.Scroll), new(InputAction.PressKey) })
+        {
+            Assert.Equal(BackgroundRefusal.UnknownFramework, Background.Plan(Normal, request, window).Refusal);
+            Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, request with { TryUnknown = true }, window).Refusal);
+        }
+        Assert.Equal(BackgroundRefusal.Chord, Background.Plan(Normal, CtrlS, window).Refusal);
+        Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, CtrlS with { TryUnknown = true }, window).Refusal);
+        // Main finds the way out by this name.
+        Assert.Contains("tryBackground", Background.Describe(BackgroundRefusal.UnknownFramework));
+    }
+
+    [Theory]
+    [InlineData("Button")]
+    [InlineData("ComboBox")]
+    [InlineData("SysListView32")]
+    [InlineData("#32768")]
+    [InlineData("HwndWrapper[App;;abc]")]
+    [InlineData("WindowsForms10.SysListView32.app.0.2360855_r3_ad1")]
+    [InlineData("WindowsForms10.BUTTON.app.0.2360855_r3_ad1")]
+    public void WindowsOwnControlsAndWpfAreNotTriedEither(string className)
+    {
+        Assert.Equal(BackgroundRefusal.UnsupportedFramework, Background.Plan(Normal, LeftClick with { TryUnknown = true }, new Receiver(className, InTargetProcess: true)).Refusal);
+    }
+
+    [Theory]
+    [InlineData("Edit")]
+    [InlineData("RichEditD2DPT")]
+    [InlineData(Background.ChromiumWidgetClass)]
+    public void AShortcutIsNeverPostedToAWindowItWasNotMeasuredWith(string className)
+    {
+        Assert.Equal(BackgroundRefusal.Chord, Background.Plan(Normal, CtrlS with { TryUnknown = true }, new Receiver(className, InTargetProcess: true, TextControl: true)).Refusal);
     }
 
     public static TheoryData<BackgroundRefusal> PrePostRefusals => new()

@@ -231,7 +231,8 @@ section); that result says `delivery: "foreground"`. A posted one says
   and the plain edit control: `Chrome_RenderWidgetHostHWND` and
   `Chrome_WidgetWin_*` (Chrome, Edge, Electron), `RichEditD2DPT`
   (Notepad), the `RichEdit` family (`RichEdit20W`, `RICHEDIT50W`) and
-  `Edit` (class names compare case-insensitively). UIA reports a plain
+  `Edit` (class names compare case-insensitively), and, where the next bullet
+  allows it, the windows of the toolkits there. UIA reports a plain
   `Edit`'s keyboard focus only while its window is in front, so for it the
   focus checks below also accept its own thread's focused window
   (`GetGUIThreadInfo`) being that `Edit`, re-read right before the keys; it
@@ -239,9 +240,67 @@ section); that result says `delivery: "foreground"`. A posted one says
   (unreadable counts as one). Everything else gets
   real input: buttons, list boxes, list and tree views act on a click
   through `GetMessagePos` (the user's real cursor), a combo box dropdown
-  takes mouse capture, and WPF, UWP / WinUI / XAML islands, Qt, Java,
+  takes mouse capture, and WPF, UWP / WinUI / XAML islands, Java,
   Flutter, SDL, games reading raw input or custom controls could drop
   posted input without a trace.
+- **Toolkit windows (MFC, Qt, WinForms, dialogs).** They get
+  posted input only when the user never lets agents bring windows to the
+  front (main sends `neverFront`), or when the agent asks with
+  `tryBackground`; otherwise real input, as before. Whether a handler reads
+  the real pointer depends on the program, not on its toolkit, and where
+  real input is allowed it is the sure way. They draw their own content, so
+  they were measured by what the app itself logged.
+  - MFC (frames, views and a program's own windows: `AfxFrameOrView*`,
+    `AfxMDIFrame*`, `AfxWnd*`, `Afx:<address>:*`) and Qt
+    (`Qt<version>QWindow*`): left clicks, single to triple, the wheel, keys,
+    and shortcuts of Ctrl and Shift. Not MFC's control bars, toolbars and
+    ribbons (`Afx:ToolBar:*` and the like), which were not measured.
+  - A dialog (`#32770`, also the class of a program that is one dialog) and
+    a `Static` in it: left clicks, and on the dialog the wheel. No keys: a dialog
+    takes them for its controls.
+  - WinForms (`WindowsForms10.Window.*`): keys, shortcuts and the wheel; a
+    `TextBox` (`WindowsForms10.EDIT.*`) is treated as a plain `Edit`, and takes
+    shortcuts too. A left
+    click only where nothing covers the point: WinForms raises Click and
+    DoubleClick only when `WindowFromPoint` finds its window there.
+  - A right click on any of these only with `tryBackground`: many programs
+    open their menu at the real pointer, over the user's work.
+  - After a click on a field of an MFC or Qt window the text is typed even
+    if UIA does not confirm the focus (these report it only in front); the
+    field must be enabled and focusable and still be at the point, and its
+    value is read back. Where it already has text, End is posted first. A
+    WinForms `TextBox` gets the selection back that it had before the click.
+  - A thread in the background mostly reports no focused window. Keys
+    without an index then go to the window that took the agent's last posted
+    click (within two minutes, and only while no real input or accessibility
+    call went to the target since), or to a Qt window as a whole; a
+    shortcut also to a WinForms form itself. Otherwise the real way.
+  - A double click is posted with 30 ms between the clicks: Qt finds it by
+    its own clock.
+- **Shortcuts in the background.** Only posted, a shortcut types its letter:
+  the app asks its key state for Ctrl and finds it up. So the helper joins
+  the target thread's input (`AttachThreadInput`), holds the modifiers in
+  that thread's key state (`SetKeyboardState`), posts the keys, waits until
+  the target has asked for that many messages, and puts the state back and
+  detaches whatever happens. It does not do this when the target shares its
+  input with the front window (the person's own keys would be held too), or
+  does not answer within 300 ms; those go the real way. A target that does not
+  answer for 2 s, or that the person brings to the front meanwhile, ends as an
+  error that says the letter may have been typed. An app that answers from
+  inside another wait cannot be told apart, so every result says to check.
+  A helper killed during the hold (0.1 to 2 s) cannot put the state back;
+  whether that app then sees Ctrl held until its next real key was not
+  measured.
+- **`tryBackground`.** Nobody can tell from outside whether an unmeasured
+  window reads the message or the real mouse. One that calls `GetCursorPos`
+  acts at the user's pointer: a measured test app did that on a double
+  click. So the agent has to ask for it, for one action, and the result is
+  `unverified` with a note to check a screenshot. Without the field such a
+  window gets real input, or `front_not_allowed` naming the field. Windows'
+  own controls (also WinForms' ones), menus and WPF, known not to take posted
+  clicks, are not tried.
+  A handler in an MFC, Qt or WinForms program can read the real pointer as
+  well, so the result of a click there says what to check.
 - **Per action.** Checked first, before any window state is read: what the
   action asks for.
   - `click`: a single left click with no modifiers, after the UIA ladder
@@ -252,7 +311,8 @@ section); that result says `delivery: "foreground"`. A posted one says
     A right click and a double or triple left click (with or without an
     index; an index goes straight to them, no ladder) are posted only to a
     Chromium or Electron window (`Chrome_RenderWidgetHostHWND`,
-    `Chrome_WidgetWin_*`; Core `Background.ClickNeedsChromium`), as Windows
+    `Chrome_WidgetWin_*`; Core `Background.ClickNeedsChromium`) or, where
+    allowed, a toolkit window (above), as Windows
     sends a real one: `WM_RBUTTONDOWN` and `WM_RBUTTONUP`; for a double click
     a down, an up, `WM_LBUTTONDBLCLK` and an up; a triple click adds a
     third down and up. Any other window goes the real way: common controls
@@ -292,8 +352,8 @@ section); that result says `delivery: "foreground"`. A posted one says
     focus (to the next field of a page, or through a dialog) so the rest
     would land where no check was made. Only one trailing newline is
     posted: a trailing `\n` (backslash, n) types Enter in the same action.
-  - `hotkey` with modifiers: always the real way (a chord cannot be
-    posted).
+  - `hotkey` with Ctrl or Shift: in the background to a toolkit window where that
+    is allowed (above), otherwise the real way. With Alt or the Windows key: always the real way.
   - `scroll` up or down: one `WM_MOUSEWHEEL` per notch (`WHEEL_DELTA`,
     the point in screen coordinates, no key or button state), posted to the
     window a click at the point would hit, with the same receiver checks as
@@ -502,8 +562,11 @@ action that needs more answers `front_not_allowed`):
 | Chrome, Edge, Electron | click, right click, double and triple click, `type` with an element index | scroll, `type` without an index, `pressKey`, `setValue` on a covered window |
 | Plain edit fields (`Edit`, `RichEdit20W`, `RICHEDIT50W`) | click, `type`, `pressKey`, scroll up and down in a multiline one | right and double click, `setValue` on a covered window |
 | Notepad | click, `type`, `pressKey` | scroll, right and double click, `setValue` on a covered window |
-| Other apps (WPF, WinUI, Qt, Java, common controls) | a button, link, menu item, check box or radio button that offers a default press | everything else |
-| All of them | | shortcuts with a modifier, clicks with a modifier, the middle button, sideways scroll, text with a Tab, a window that is minimized, hidden or on another virtual desktop |
+| MFC, Qt | left clicks, single to triple, `type`, `pressKey`, scroll up and down, shortcuts of Ctrl and Shift; keys without an index after a click in the window (Qt: at any time); a right click with `tryBackground` | `setValue` on a covered window; toolbars and ribbons of MFC |
+| A dialog, and a program that is one | left clicks, scroll up and down; a right click with `tryBackground` | keys to the dialog itself (its fields take them) |
+| WinForms | `type`, `pressKey`, shortcuts of Ctrl and Shift, scroll up and down; left clicks where nothing covers the point (a right click there with `tryBackground`); a button, link, check box or radio button by its default press | other clicks on a covered window, `setValue` on one |
+| Other apps (WPF, WinUI, Java, common controls) | a button, link, menu item, check box or radio button that offers a default press; with `tryBackground`, all but WPF and common controls may work | everything else |
+| All of them | | shortcuts with Alt or the Windows key (elsewhere than above, any modifier), clicks with a modifier, the middle button, sideways scroll, text with a Tab, a window that is minimized, hidden or on another virtual desktop |
 
 A target that is itself the front window also takes `setValue` and the whole
 click ladder. Office was not measured.

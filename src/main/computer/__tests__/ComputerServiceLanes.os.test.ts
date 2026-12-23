@@ -174,7 +174,7 @@ async function withinDeadline<T>(p: Promise<T>, ms = 5_000): Promise<T> {
  * it to a Chromium window), a right click on macOS.
  */
 const HELPER_OSES: Array<{ os: HelperHello['os']; fg: (snapshotId: string) => ControlParams; realClick: (snapshotId: string) => ControlParams & { button: 'middle' | 'right' } }> = [
-  { os: 'win32', fg: (snapshotId) => ({ action: 'hotkey', snapshotId, keys: ['ctrl', 's'] }), realClick: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'middle' }) },
+  { os: 'win32', fg: (snapshotId) => ({ action: 'hotkey', snapshotId, keys: ['alt', 's'] }), realClick: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'middle' }) },
   { os: 'darwin', fg: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'right' }), realClick: (snapshotId) => ({ action: 'click', snapshotId, index: 0, button: 'right' }) },
 ];
 
@@ -677,6 +677,20 @@ describe.each(HELPER_OSES)('Settings › Bring windows to the front ($os helper)
     expect(controlCalls.map((c) => c.params.foreground)).toEqual(['refuse', 'refuse']);
   });
 
+  it('never: names tryBackground when only the kind of window is unknown, and passes it on', async () => {
+    const { service, controlCalls, pending, done, snapshotId } = await setUp('never');
+    const first = track(service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a' }));
+    await settle();
+    oldest(pending).reject(new ComputerError('needs_foreground', 'this needs real input (a reason; tryBackground: true tries it); nothing was sent', 'not_delivered'));
+    await settle();
+    expect(first.error).toMatchObject({ ...refused, message: expect.stringMatching(/Nothing was sent: a reason; tryBackground: true tries it$/) });
+    const second = service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a', tryBackground: true });
+    await settle();
+    done(oldest(pending));
+    await second;
+    expect(controlCalls.map((c) => c.params.tryBackground)).toEqual([undefined, true]);
+  });
+
   it('asks again when the request\'s turn has come, for real input only', async () => {
     const setting = { value: 'always' as 'always' | 'never' };
     const { service, helper, pending, done } = makeService(true, os, { bringToFront: () => setting.value });
@@ -707,10 +721,13 @@ describe.each(HELPER_OSES)('Settings › Bring windows to the front ($os helper)
     const [, params, beforeSend] = request.mock.calls[0];
     beforeSend?.();
     expect(params).toMatchObject({ foreground: 'refuse', keepFront: true });
+    expect(params).not.toHaveProperty('neverFront');
     setting.value = 'never'; // changed while the request waits
     beforeSend?.();
     expect(params).toMatchObject({ foreground: 'refuse', key: 'a' });
     expect(params).not.toHaveProperty('keepFront');
+    // Only then may the Windows helper post to toolkit windows.
+    expect((params as { neverFront?: boolean }).neverFront).toBe(os === 'win32' ? true : undefined);
     done(oldest(pending));
     await posted;
   });

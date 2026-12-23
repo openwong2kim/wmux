@@ -384,6 +384,17 @@ export type ForegroundMode = 'allow' | 'refuse';
 export const FOREGROUND_MODES: readonly ForegroundMode[] = ['allow', 'refuse'];
 
 /*
+ * `tryBackground` on an input method but setValue (optional, default false;
+ * Windows): post to a window class nobody measured. Such a program may act
+ * where the user's real pointer is, so the agent has to ask for it, and the
+ * result is unverified with a note. Window classes known not to take posted
+ * input are not tried.
+ *
+ * `neverFront` on the same methods (set by main when the user never lets
+ * agents bring windows to the front): the helper also posts to MFC, Qt and
+ * WinForms windows and dialogs, which mostly work that way. Without it they
+ * get real input, as a handler of theirs may read the real pointer.
+ *
  * `keepFront` on an input method (optional, default false): after real input
  * or an accessibility call that brought the target window to the front, the
  * Windows helper gives the front back to the window that had it, which closes
@@ -440,7 +451,7 @@ export interface HelperMethods {
       clickCount: number;
       modifiers: Modifier[];
       foreground?: ForegroundMode;
-      keepFront?: boolean;
+      keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean;
       marker?: AgentMarker;
     };
     result: ActionResult;
@@ -450,17 +461,17 @@ export interface HelperMethods {
     result: ActionResult;
   };
   type: {
-    params: { snapshotId: string; target: ControlTarget; index?: number; text: string; foreground?: ForegroundMode; keepFront?: boolean; marker?: AgentMarker };
+    params: { snapshotId: string; target: ControlTarget; index?: number; text: string; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; marker?: AgentMarker };
     result: ActionResult;
   };
   /** `key` is canonical (normalizeKey); never a modifier on its own. */
   pressKey: {
-    params: { snapshotId: string; target: ControlTarget; key: Key; repeat: number; foreground?: ForegroundMode; keepFront?: boolean; marker?: AgentMarker };
+    params: { snapshotId: string; target: ControlTarget; key: Key; repeat: number; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; marker?: AgentMarker };
     result: ActionResult;
   };
   /** Modifiers down in MODIFIERS order, `key` down/up, modifiers up in reverse. */
   hotkey: {
-    params: { snapshotId: string; target: ControlTarget; modifiers: Modifier[]; key: Key; foreground?: ForegroundMode; keepFront?: boolean; marker?: AgentMarker };
+    params: { snapshotId: string; target: ControlTarget; modifiers: Modifier[]; key: Key; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; marker?: AgentMarker };
     result: ActionResult;
   };
   scroll: {
@@ -472,7 +483,7 @@ export interface HelperMethods {
       direction: ScrollDirection;
       amount: number;
       foreground?: ForegroundMode;
-      keepFront?: boolean;
+      keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean;
       marker?: AgentMarker;
     };
     result: ActionResult;
