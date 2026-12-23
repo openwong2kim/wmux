@@ -256,6 +256,10 @@ export interface GatedSubmitRefusal {
   /** With `pasted`: whether the pasted text was cleared again (best effort:
    *  one Ctrl+U, which empties an agent's composer or a shell's line). */
   cleared?: boolean;
+  /** With `cleared`: the daemon took the text back itself and read the box
+   *  empty, with no other key since the paste. The text was not submitted, so
+   *  typing it again cannot deliver it twice. */
+  takenBack?: true;
   /** Main kept the text to type when the pane can take it (input.rpc
    *  pendingDeliveries): the refusal was not about a person or a dialog. */
   stored?: true;

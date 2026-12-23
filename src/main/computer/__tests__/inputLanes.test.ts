@@ -43,6 +43,18 @@ describe('ForegroundLease', () => {
     expect(lease.label(20_000 + INPUT_LOCK_IDLE_MS + 1)).toBe('agent D');
   });
 
+  it('a request that sent nothing holds nobody up, and does not extend an earlier hold', () => {
+    const lease = new ForegroundLease();
+    const a = { key: 'a', label: 'agent A' };
+    const b = { key: 'b', label: 'agent B' };
+    lease.touch(lease.take(a, 0), 1_000, true);
+    expect(lease.label(1_000)).toBeNull();
+    lease.touch(lease.take(b, 1_000), 1_000);
+    lease.touch(lease.take(b, 14_000), 14_000, true);
+    expect(() => lease.take(a, 1_000 + INPUT_LOCK_IDLE_MS)).toThrow(/agent B/);
+    lease.take(a, 1_000 + INPUT_LOCK_IDLE_MS + 1);
+  });
+
   it('a touch after a stop cleared the lease, or by another agent, changes nothing', () => {
     const lease = new ForegroundLease();
     const a = { key: 'a', label: 'agent A' };

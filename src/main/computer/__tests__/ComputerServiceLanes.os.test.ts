@@ -6,7 +6,7 @@
 
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComputerError } from '../../../shared/computer/errors';
+import { ComputerError, formatComputerError } from '../../../shared/computer/errors';
 import { trackedTempDir } from '../../../test-utils/trackedTempDir';
 import { HelperProcess } from '../HelperProcess';
 import { COMPUTER_PROTOCOL_VERSION, SNAPSHOT_TTL_MS, type ActionResult, type AppInfo, type AppState, type HelperHello, type HelperMethod, type WindowInfo } from '../../../shared/computer/protocol';
@@ -16,6 +16,7 @@ import {
   ComputerService,
   INPUT_LOCK_IDLE_MS,
   type ComputerAgent,
+  type ComputerServiceDeps,
   type ControlParams,
   type HelperLike,
 } from '../ComputerService';
@@ -107,7 +108,7 @@ function controllableHelper(defer: boolean | undefined, os: HelperHello['os']) {
   return { helper, pending, controlCalls, done, needsForeground };
 }
 
-function makeService(defer: boolean | undefined, os: HelperHello['os'] = 'win32') {
+function makeService(defer: boolean | undefined, os: HelperHello['os'] = 'win32', front: Pick<ComputerServiceDeps, 'bringToFront'> = {}) {
   let now = 1_000_000;
   const stopKey = { held: true };
   const h = controllableHelper(defer, os);
@@ -120,6 +121,7 @@ function makeService(defer: boolean | undefined, os: HelperHello['os'] = 'win32'
     blockContext: () => ({ selfPids: new Set([1]) }),
     now: () => now,
     platform: os,
+    ...front,
   });
   return { service, ...h, stopKey, advance: (ms: number) => { now += ms; } };
 }
@@ -527,8 +529,96 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
     expect(err.code).toBe('internal');
     expect(err.disposition).toBe(expected);
     expect(controlCalls).toHaveLength(1);
-    // The lease's idle time started when the send settled; it is not stuck busy.
-    expect(service.inputHolder()).toBe('agent A');
+    // Not stuck busy: its idle time started when the send settled, or it is
+    // free at once when nothing was sent.
+    expect(service.inputHolder()).toBe(expected === 'not_delivered' ? null : 'agent A');
+  });
+});
+
+describe.each(HELPER_OSES)('Settings › Bring windows to the front ($os helper)', ({ os, fg }) => {
+  async function setUp(bringToFront: 'always' | 'never') {
+    const made = makeService(true, os, { bringToFront: () => bringToFront });
+    const { snapshotId } = await made.service.getAppState(AGENT_A, { app: 'Notepad' });
+    return { ...made, snapshotId };
+  }
+  const refused = { code: 'front_not_allowed', disposition: 'not_delivered' };
+
+  it('never: refuses input that needs the front before it reaches the helper, and says what to do', async () => {
+    const { service, controlCalls, snapshotId } = await setUp('never');
+    const err = await service.control(AGENT_A, fg(snapshotId)).catch((e: unknown) => e as ComputerError);
+    expect(err).toMatchObject(refused);
+    expect(controlCalls).toEqual([]);
+    const { code, message, disposition } = err as ComputerError;
+    const told = formatComputerError({ code, message, disposition });
+    expect(told).toContain('does not let agents bring windows to the front');
+    expect(told).toContain('Go on with steps that do not need');
+    expect(told).toContain('Settings › Computer use › Bring windows to the front');
+  });
+
+  it('never: background input goes on, and a needs_foreground answer is not sent again', async () => {
+    const { service, pending, controlCalls, done, needsForeground, snapshotId } = await setUp('never');
+    const posted = service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a' });
+    await settle();
+    done(oldest(pending));
+    expect(await posted).toMatchObject({ disposition: 'delivered_unverified' });
+    const upgrade = track(service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'b' }));
+    await settle();
+    needsForeground(oldest(pending));
+    await settle();
+    expect(upgrade.error).toMatchObject(refused);
+    expect(controlCalls.map((c) => c.params.foreground)).toEqual(['refuse', 'refuse']);
+  });
+
+  it('asks again when the request\'s turn has come, for real input only', async () => {
+    const setting = { value: 'always' as 'always' | 'never' };
+    const { service, helper, pending, done } = makeService(true, os, { bringToFront: () => setting.value });
+    const { snapshotId } = await service.getAppState(AGENT_A, { app: 'Notepad' });
+    const request = vi.spyOn(helper, 'request');
+    const chord = service.control(AGENT_A, fg(snapshotId));
+    await settle();
+    const beforeSend = request.mock.calls[0][2];
+    expect(() => beforeSend?.()).not.toThrow();
+    setting.value = 'never';
+    expect(() => beforeSend?.()).toThrow(/does not let agents bring windows/);
+    done(oldest(pending), 'foreground');
+    await chord;
+    const posted = service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a' });
+    await settle();
+    expect(() => request.mock.calls[1][2]?.()).not.toThrow();
+    done(oldest(pending));
+    await posted;
+  });
+
+  it('drops keepFront under never, by the setting at the request\'s turn', async () => {
+    const setting = { value: 'always' as 'always' | 'never' };
+    const { service, helper, pending, done } = makeService(true, os, { bringToFront: () => setting.value });
+    const { snapshotId } = await service.getAppState(AGENT_A, { app: 'Notepad' });
+    const request = vi.spyOn(helper, 'request');
+    const posted = service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a', keepFront: true });
+    await settle();
+    const [, params, beforeSend] = request.mock.calls[0];
+    beforeSend?.();
+    expect(params).toMatchObject({ foreground: 'refuse', keepFront: true });
+    setting.value = 'never'; // changed while the request waits
+    beforeSend?.();
+    expect(params).toMatchObject({ foreground: 'refuse', key: 'a' });
+    expect(params).not.toHaveProperty('keepFront');
+    done(oldest(pending));
+    await posted;
+  });
+
+  it('a refusal, and a step the helper stopped before sending, leave the front free for another agent', async () => {
+    const { service, pending, done, snapshotId } = await setUp('always');
+    const b = await service.getAppState(AGENT_B, { app: 'Paint' });
+    const stopped = track(service.control(AGENT_A, fg(snapshotId)));
+    await settle();
+    oldest(pending).reject(new ComputerError('user_input_active', 'the user is typing', 'not_delivered'));
+    await settle();
+    expect(stopped.error).toMatchObject({ code: 'user_input_active' });
+    const other = service.control(AGENT_B, fg(b.snapshotId));
+    await settle();
+    done(oldest(pending), 'foreground');
+    await other;
   });
 });
 

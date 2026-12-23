@@ -5,6 +5,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { RpcRouter } from '../RpcRouter';
 import { WORKER_FENCE_REFUSED_RPC } from '../../../shared/botWorkerGuard';
+import { ALL_RPC_METHODS } from '../../../shared/rpc';
+import { mintBotToken, revokeCommanderToken } from '../../deck/commanderTrust';
 
 let router: RpcRouter;
 let reached: string[];
@@ -69,5 +71,59 @@ describe('the worker fence gate', () => {
     expect((await call('pane.split', { callerPtyId: 'pty-other' })).ok).toBe(false);
     router.setFencedWorkerPty(undefined);
     expect((await call('pane.split', { callerPtyId: FENCED })).ok).toBe(true);
+  });
+});
+
+describe('the browser is not a bot worker\'s', () => {
+  const WORKER = 'pty-bot-worker';
+  const BROWSER = ALL_RPC_METHODS.filter((m) => m.startsWith('browser.'));
+  const refused = (m: string) => `${m}: not available to a bot's worker`;
+
+  beforeEach(() => {
+    router.setBotWorkerPty((pty) => pty === WORKER);
+    for (const m of BROWSER) {
+      router.register(m as never, async () => {
+        reached.push(m);
+        return { ok: true };
+      });
+    }
+  });
+
+  it('refuses every browser method to a bot\'s worker, fenced or not, by its envelope or its sender', async () => {
+    expect(BROWSER.length).toBeGreaterThan(40);
+    for (const m of BROWSER) {
+      expect(await call(m, { callerPtyId: WORKER }), m).toMatchObject({ ok: false, error: refused(m) });
+      expect(await call(m, {}, { senderPtyId: WORKER }), m).toMatchObject({ ok: false, error: refused(m) });
+    }
+    expect(reached).toEqual([]);
+    // Its other calls go on as before.
+    expect((await call('a2a.task.send', { callerPtyId: WORKER })).ok).toBe(true);
+  });
+
+  it('leaves the owner\'s own panes and ordinary fan-out workers as they were', async () => {
+    for (const m of BROWSER) expect((await call(m, { callerPtyId: 'pty-owner-agent' })).ok, m).toBe(true);
+    expect((await call('browser.navigate')).ok).toBe(true);
+    expect(reached).toEqual([...BROWSER, 'browser.navigate']);
+    router.setBotWorkerPty(() => { throw new Error('not read'); });
+    expect((await call('browser.navigate', { callerPtyId: 'pty-owner-agent' })).ok).toBe(true);
+  });
+
+  it('leaves the owner\'s window and the phone\'s browser stream as they were (main calls as the operator)', async () => {
+    for (const m of ['browser.evaluate', 'browser.screenshot', 'browser.click.cdp', 'browser.type.cdp', 'browser.press.cdp', 'browser.navigate', 'browser.emulate', 'browser.tabs']) {
+      const res = await router.dispatch({ id: m, method: m as never, params: { workspaceId: 'ws-task' } }, { operator: true });
+      expect(res.ok, m).toBe(true);
+    }
+  });
+
+  it('leaves a bot\'s own turn to the bot gate, whose answer does not change', async () => {
+    const token = mintBotToken({ workspaceId: 'ws-1', botId: 'bot-0000beef', role: 'lead' });
+    try {
+      const withCheck = await call('browser.navigate', { commanderToken: token });
+      router.setBotWorkerPty(undefined);
+      expect(withCheck).toEqual(await call('browser.navigate', { commanderToken: token }));
+      expect(JSON.stringify(withCheck)).not.toContain('a bot\'s worker');
+    } finally {
+      revokeCommanderToken(token);
+    }
   });
 });

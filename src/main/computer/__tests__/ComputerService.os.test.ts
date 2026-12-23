@@ -713,6 +713,7 @@ describe('openApp', () => {
     running?: boolean;
     bundleIds?: Record<string, string | null>;
     blockContext?: BlockContext;
+    bringToFront?: 'never';
   } = {}) {
     const calls: Array<{ method: HelperMethod; params: unknown }> = [];
     const opened = opts.opens ?? textEdit;
@@ -743,6 +744,7 @@ describe('openApp', () => {
       stopKey: fakeStopKey(),
       blockContext: () => opts.blockContext ?? {},
       platform: 'darwin',
+      bringToFront: () => opts.bringToFront ?? 'always',
     });
     return { service, calls, consent };
   }
@@ -781,6 +783,14 @@ describe('openApp', () => {
     expect(calls[1].params).toEqual({ app: 'TextEdit' });
     expect(consent).not.toHaveBeenCalled();
     expect(service.inputHolder()).toBe('agent-a');
+  });
+
+  it('launches nothing while the user does not let agents bring windows to the front', async () => {
+    const { service, calls } = openAppService({ bringToFront: 'never' });
+    expect(await codeOf(service.openApp(AGENT_A, { app: 'TextEdit' }))).toBe('front_not_allowed');
+    expect(await dispositionOf(service.openApp(AGENT_A, { app: 'TextEdit' }))).toBe('not_delivered');
+    expect(calls.some((c) => c.method === 'openApp')).toBe(false);
+    expect(service.inputHolder()).toBeNull();
   });
 
   it('uses the hello the helper already gave instead of asking for capabilities', async () => {

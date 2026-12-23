@@ -228,6 +228,26 @@ snapshot is the v1.1 token saver.
   is typing, then answers `user_input_active`
   (`not_delivered`; main passes it on as is, with no lease waiting).
   Details: `docs/computer-use-windows.md`, Giving the front back.
+- **Bring windows to the front (Settings › Computer use).** `bringToFront` in
+  `computer-use.json` says when real input may take the person's front
+  window, pointer and focus: `always` (the default) or `never`. Main asks it
+  before it takes the lease (`ComputerService.underLease`) and again when the
+  request's turn in the helper's queue has come, right before it is written,
+  so a change counts for what is still waiting. It
+  covers the actions that need real input up front, the upgrade after
+  `needs_foreground`, `openApp`, and every input action of a helper without
+  `deferForeground`. It never waits: the agent gets `front_not_allowed`
+  (`not_delivered`) at once, with what it can do instead. Background input
+  is not affected; the tables of what that reaches are in
+  `docs/computer-use-windows.md` and `docs/computer-use-macos.md` (Without
+  the front).
+  - Under `never`, `keepFront` is dropped, also by the setting at the
+    request's turn.
+  - What it does not cover: an app that comes forward by itself after
+    background input. The helpers put the front back, but on Windows not
+    while the target has a menu open or when the action opened a new window
+    (`ForegroundReturn.Decide`). Nor does it cover an app an agent starts
+    from its own terminal.
 - **`setValue` is in v1.** It bypasses the IME, so it is the right path for
   Korean and other composed text.
 - **`type`.** Short text goes through `SendInput` with `KEYEVENTF_UNICODE`
@@ -324,7 +344,8 @@ snapshot is the v1.1 token saver.
     window) is held by one agent session at a time. It stays busy from the
     moment it is taken until that real-input request settles (result,
     error or timeout), however long it waits in the helper's queue, and
-    only then counts 15 s of idle time. Another agent gets `input_busy` at
+    only then counts 15 s of idle time; a request that sent nothing
+    (`not_delivered`) starts none. Another agent gets `input_busy` at
     once, `not_delivered`; the lease never waits.
   - Pid lanes: every input action with a target app (every snapshot
     action) takes that app's slot first, one action at a time per pid, in
@@ -408,11 +429,12 @@ The error codes live in `src/shared/computer/errors.ts`. Each code carries
 `target_elevated`, `input_busy`, `shortcut_blocked`, `stop_key_unavailable`, `aborted`, `timeout`,
 `screenshot_failed`, `helper_unavailable`, `helper_incompatible`,
 `turned_off`, `shutting_down`, `unsupported_platform`, `invalid_argument`,
-`internal`.
+`front_not_allowed`, `internal`.
 
 `turned_off` (the person switched computer use off) and `shutting_down` (wmux
 is quitting or restarting its helper) are main-only, like `shortcut_blocked`;
-helpers never send them. `helper_unavailable` is kept for a helper that is
+helpers never send them. `front_not_allowed` (Settings › Bring windows to the front) is main-only too.
+`helper_unavailable` is kept for a helper that is
 missing, damaged or failed to start, which is the case that needs a reinstall.
 
 Errors are classified by stable identifiers (HRESULTs, AXError values), never

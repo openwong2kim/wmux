@@ -11,7 +11,7 @@ import { dmThreadId } from '../../../../shared/room';
 import type { SkillArchiveResult } from '../../../../shared/botSkill';
 import { useStore } from '../../../stores';
 import { BotSkills, type BotSkillPort } from '../BotSkills';
-import { __resetDraftsForTesting, keepDraft, keptDraft, restoreDraft, startDraft, takeDraftFocus } from '../botsDrafts';
+import { __resetDraftsForTesting, keepDraft, keptDraft, startDraft, takeDraftFocus } from '../botsDrafts';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -111,8 +111,6 @@ describe('BotSkills', () => {
     expect(keptDraft(dm)).toBe('half a thought\n\nLearn this: ');
     expect(takeDraftFocus(dm)).toBe(true);
     expect(takeDraftFocus(dm)).toBe(false);
-    restoreDraft(dm, 'not sent');
-    expect(keptDraft(dm)).toBe('not sent\n\nhalf a thought\n\nLearn this: ');
     // Only a 1:1's own thread is kept.
     keepDraft('general', 'x');
     expect(keptDraft('general')).toBe('');
