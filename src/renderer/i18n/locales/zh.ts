@@ -2565,7 +2565,7 @@ export const zh = {
   'settings.computerUseOnWithoutHelperNote': '电脑操控已开启，但此版本没有辅助程序：代理仍能看到该工具，但每次调用都会失败。请暂时将其关闭。',
   'settings.computerUseSaveFailed': '无法保存设置：{error}',
   'settings.computerUseFront': '将窗口置于前台',
-  'settings.computerUseFrontDesc': '有些步骤只有在应用位于前台时才能完成，例如键盘快捷键或在 Windows 的 Chrome 中滚动。从不：代理会跳过这些步骤并告诉您。其他操作都在后台进行。',
+  'settings.computerUseFrontDesc': '从不：代理只在您的窗口后面工作，并告诉您哪些事没能完成。有些步骤需要应用位于前台，例如键盘快捷键或在 Windows 的 Chrome 中滚动。',
   'settings.computerUseFrontAlways': '随时',
   'settings.computerUseFrontNever': '从不',
   'settings.computerUseOverlay': '显示代理光标和光环',

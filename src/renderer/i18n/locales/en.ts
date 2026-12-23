@@ -2422,7 +2422,7 @@ export const en = {
   'settings.computerUseOnWithoutHelperNote': 'Computer use is on, but this build has no helper: agents still see the tool and every call fails. Turn it off for now.',
   'settings.computerUseSaveFailed': 'Could not save the setting: {error}',
   'settings.computerUseFront': 'Bring windows to the front',
-  'settings.computerUseFrontDesc': 'Some steps work only with the app in front of you, such as keyboard shortcuts or scrolling in Chrome on Windows. Never: agents skip those steps and tell you. Everything else stays in the background.',
+  'settings.computerUseFrontDesc': 'Never: agents work behind your windows and tell you what they could not do. Some steps need the app in front of you, such as keyboard shortcuts, or scrolling in Chrome on Windows.',
   'settings.computerUseFrontAlways': 'Any time',
   'settings.computerUseFrontNever': 'Never',
   'settings.computerUseOverlay': 'Show agent cursor and halo',

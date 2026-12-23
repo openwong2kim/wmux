@@ -2367,7 +2367,7 @@ export const pl = {
   'settings.computerUseOnWithoutHelperNote': 'Sterowanie komputerem jest włączone, ale ta wersja nie ma programu pomocniczego: agenci nadal widzą to narzędzie, a każde wywołanie kończy się błędem. Na razie je wyłącz.',
   'settings.computerUseSaveFailed': 'Nie udało się zapisać ustawienia: {error}',
   'settings.computerUseFront': 'Przenoszenie okien na wierzch',
-  'settings.computerUseFrontDesc': 'Niektóre kroki działają tylko, gdy aplikacja jest na wierzchu, np. skróty klawiszowe lub przewijanie w Chrome w systemie Windows. Nigdy: agenci pomijają te kroki i mówią Ci o tym. Cała reszta odbywa się w tle.',
+  'settings.computerUseFrontDesc': 'Nigdy: agenci pracują za Twoimi oknami i mówią Ci, czego nie mogli zrobić. Niektóre kroki wymagają aplikacji na wierzchu, np. skróty klawiszowe lub przewijanie w Chrome w systemie Windows.',
   'settings.computerUseFrontAlways': 'Zawsze',
   'settings.computerUseFrontNever': 'Nigdy',
   'settings.computerUseOverlay': 'Pokazuj kursor agenta i obwódkę',
