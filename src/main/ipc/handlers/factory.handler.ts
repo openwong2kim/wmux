@@ -308,6 +308,7 @@ function defaultEngineLoginDeps(getWindow: () => BrowserWindow | null): Omit<Eng
     openTab: async (shell, initialCommand) =>
       (await sendToRenderer(getWindow, 'surface.new', { ...(shell ? { shell } : {}), initialCommand, signIn: true }, { timeoutMs: 15_000 })) as { ptyId?: unknown; error?: unknown } | null,
     windowsShell: () => new ShellDetector().getDefault(),
+    claudeExecutable: resolveClaudeExecutable,
   };
 }
 
