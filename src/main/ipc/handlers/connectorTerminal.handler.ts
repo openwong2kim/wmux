@@ -39,15 +39,27 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       const oauth = typeof source === 'function' ? await source() : source;
       const { createTerminalGateway } = await import('../../connectors/terminalGateway');
       const fingerprint = JSON.stringify(selected);
+      // One line for the lease; every request then asks the rules again.
+      const signedInAt = oauth.status(id).status;
+      const signedIn = signedInAt === 'authorized' || signedInAt === 'expired';
+      const keys = selected.secrets.length || signedIn
+        ? getSecretStore()?.release(
+          { names: [], connectionNames: selected.secrets.map((s) => s.secret) },
+          { actor: 'owner', purpose: 'terminal', ...(signedIn ? { signIns: [selected.name] } : {}) },
+        )
+        : { ok: true as const, again: (): Record<string, string> => ({}) };
+      if (!keys?.ok) return { ok: false };
       const headers = async () => {
         if (JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint) throw new Error('Connection changed');
-        const values = selected.secrets.length ? getSecretStore()?.values(selected.secrets.map((s) => s.secret)) : { ok: true as const, env: {} as Record<string, string> };
-        if (!values?.ok) throw new Error('Missing key');
+        const env = keys.again();
+        if (!env) throw new Error('Key refused');
         const result = { ...selected.remote?.headers };
-        for (const key of selected.secrets) if (key.as === 'header') result[key.header] = key.scheme === 'bearer' ? `Bearer ${values.env[key.secret]}` : values.env[key.secret];
+        for (const key of selected.secrets) if (key.as === 'header') result[key.header] = key.scheme === 'bearer' ? `Bearer ${env[key.secret]}` : env[key.secret];
         const status = oauth.status(id).status;
         if (status === 'authorizing' || status === 'confirm') throw new Error('Authorization pending');
         if (status === 'authorized' || status === 'expired') {
+          // A sign-in finished since the lease opened is not in its line.
+          if (!signedIn) throw new Error('Signed in since');
           const token = await oauth.accessToken(id);
           if (token) result.Authorization = `Bearer ${token}`;
         }

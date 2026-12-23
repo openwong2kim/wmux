@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import type { Connector } from '../../../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../../../shared/connectorCheck';
-const mocks = vi.hoisted(() => ({ handle: vi.fn(), remove: vi.fn(), get: vi.fn(), values: vi.fn(), check: vi.fn() }));
+const mocks = vi.hoisted(() => ({ handle: vi.fn(), remove: vi.fn(), get: vi.fn(), release: vi.fn(), refusal: vi.fn(), revision: vi.fn(), check: vi.fn() }));
 vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle, removeHandler: mocks.remove } }));
 vi.mock('../../../factory/connectorStore', () => ({ getConnectorStore: () => ({ get: mocks.get }) }));
-vi.mock('../../../factory/secretStore', () => ({ getSecretStore: () => ({ values: mocks.values }) }));
+vi.mock('../../../factory/secretStore', () => ({ getSecretStore: () => ({ release: mocks.release, refusal: mocks.refusal, revision: mocks.revision }) }));
 vi.mock('../../../connectors/checkConnector', () => ({ checkConnector: mocks.check }));
 import { registerConnectorCheckHandlers } from '../connectorCheck.handler';
 const connector: Connector = { id: 'con-00000001', name: 'example', transport: 'http', remote: { url: 'https://example.com/mcp', headers: {} }, secrets: [{ secret: 'TEST_KEY', as: 'header', header: 'Authorization', scheme: 'bearer' }], tools: { mode: 'all', blocked: [] }, scope: { kind: 'all' }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 };
@@ -16,7 +16,7 @@ function setup(oauth?: ConnectorOAuth) {
   const contents = { mainFrame: frame };
   const win = { isDestroyed: () => false, webContents: contents } as unknown as BrowserWindow;
   mocks.get.mockReturnValue(connector);
-  mocks.values.mockReturnValue({ ok: true, env: { TEST_KEY: 'local-test-only' } });
+  mocks.release.mockReturnValue({ ok: true, env: { TEST_KEY: 'local-test-only' } }); mocks.refusal.mockReturnValue(null); mocks.revision.mockReturnValue('one');
   mocks.check.mockResolvedValue({ status: 'ready', toolCount: 1, checkedAt: 1 });
   cleanup = registerConnectorCheckHandlers(() => win, oauth);
   const invoke = mocks.handle.mock.calls.at(-1)?.[1] as (event: unknown, id: unknown) => Promise<ConnectorCheckResult>;
@@ -28,7 +28,7 @@ describe('connector check IPC boundary', () => {
     const { invoke, event } = setup();
     expect(await invoke({ ...event, senderFrame: {} }, connector.id)).toEqual({ status: 'unavailable' });
     expect(await invoke({ ...event, sender: {} }, connector.id)).toEqual({ status: 'unavailable' });
-    expect(mocks.values).not.toHaveBeenCalled(); expect(mocks.check).not.toHaveBeenCalled();
+    expect(mocks.release).not.toHaveBeenCalled(); expect(mocks.check).not.toHaveBeenCalled();
   });
   it('resolves credentials main-side and never returns them', async () => {
     const { invoke, event } = setup();
@@ -37,8 +37,20 @@ describe('connector check IPC boundary', () => {
     expect(JSON.stringify(r)).not.toContain('local-test-only');
   });
   it('refuses missing keys without contacting the server', async () => {
-    const { invoke, event } = setup(); mocks.values.mockReturnValue({ ok: false, missing: ['TEST_KEY'] });
+    const { invoke, event } = setup(); mocks.refusal.mockReturnValue({ code: 'missing', names: ['TEST_KEY'] });
     expect(await invoke(event, connector.id)).toEqual({ status: 'missing-key' }); expect(mocks.check).not.toHaveBeenCalled();
+  });
+  it('one use is recorded per check, with the sign-in it uses; one that cannot be, or an ended key, contacts nobody and says so', async () => {
+    const oauth = { status: () => ({ status: 'authorized' }), revision: () => 0, accessToken: async () => 'token' } as unknown as ConnectorOAuth;
+    const { invoke, event } = setup(oauth);
+    await invoke(event, connector.id);
+    expect(mocks.release.mock.calls).toEqual([[{ names: [], connectionNames: ['TEST_KEY'] }, { actor: 'owner', purpose: 'connection_check', signIns: ['example'] }]]);
+    mocks.check.mockClear();
+    mocks.release.mockReturnValue({ ok: false, refusal: { code: 'log_unwritable', names: ['TEST_KEY'] } });
+    expect(await invoke(event, connector.id)).toEqual({ status: 'not-recorded' });
+    mocks.refusal.mockReturnValue({ code: 'ended', names: ['TEST_KEY'] });
+    expect(await invoke(event, connector.id)).toEqual({ status: 'key-ended' });
+    expect(mocks.check).not.toHaveBeenCalled();
   });
   it('deduplicates checks and invalidates success after configuration removal', async () => {
     const { invoke, event } = setup();
@@ -52,7 +64,7 @@ describe('connector check IPC boundary', () => {
   it('invalidates a late result after credential rotation', async () => {
     const { invoke, event } = setup();
     mocks.check.mockImplementation(async () => {
-      mocks.values.mockReturnValue({ ok: true, env: { TEST_KEY: 'replacement' } });
+      mocks.revision.mockReturnValue('two');
       return { status: 'ready', toolCount: 0, checkedAt: 1 };
     });
     expect(await invoke(event, connector.id)).toEqual({ status: 'changed' });

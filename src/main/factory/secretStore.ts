@@ -14,6 +14,17 @@
 // (secretRedaction.ts). Nothing here returns a value to a caller outside
 // main: `list()` is names and use only.
 //
+// A key with a rule (vaultAccess.ts: which bots, until when) is not in
+// `secrets`. Its record, ciphertext and rule are in `secret-rules.json`
+// beside this file, `{version:1, items:[{...record, rule}]}`, and its
+// ciphertext alone is among `retired` here: a wmux from before the rules
+// reads the same version 1 file, masks the value and never hands it out.
+// That older wmux drops a retired value after 30 days, so its `at` is kept
+// fresh; the key itself is never lost by it.
+//
+// `release` is the one way a value leaves: it checks the rules, writes the
+// use to the log (vaultLog.ts), then gives the values.
+//
 // Storing is refused when encryption is unavailable or, on Linux, when the
 // safeStorage backend is `basic_text` (a hard-coded key, not a keychain):
 // the owner is told why, and nothing is written.
@@ -24,8 +35,11 @@ import { safeStorage } from 'electron';
 import { BOT_SECRET_LIMITS, isBotSecretName, type BotSecretEntry } from '../../shared/botSecret';
 import { CONNECTOR_ID_RE } from '../../shared/botConnector';
 import { isRedactableSecretValue, secretForms, setRedactedSecrets } from './secretRedaction';
+import { parseSecretRule, RULE_BOTS_MAX, ruleRefusal, type SecretRefusal, type SecretRefusalCode, type SecretRule } from './vaultAccess';
+import { SECRET_USES_DIRNAME, SecretUseLog, type SecretUse } from './vaultLog';
 
 export const SECRETS_FILE_VERSION = 1 as const;
+const RULES_FILE_VERSION = 1 as const;
 
 /** Why the store cannot encrypt, or 'ok'. */
 export type SecretCryptoState = 'ok' | 'unavailable' | 'basic_text';
@@ -66,6 +80,9 @@ interface StoredSecret {
 
 interface Held {
   record: StoredSecret;
+  /** As stored, so a rule a newer wmux set is written back whole. Absent:
+   *  every bot's, with no end. */
+  rule?: unknown;
   /** null: the ciphertext could not be decrypted on this machine/user. */
   value: string | null;
 }
@@ -82,7 +99,22 @@ export interface SecretStoreOptions {
   log?: (msg: string) => void;
   /** Told after every change (the BOT_EVENT `secrets-changed` push). */
   onChange?: () => void;
+  /** Where each use is recorded (default: `secret-uses/` beside `file`). */
+  uses?: SecretUseLog;
 }
+
+/** What is asked for: plain keys by name for `botId`, and keys of the
+ *  connections in play (their connection says which bots). No `botId`: the
+ *  owner's own use. */
+export interface SecretAsk { names: readonly string[]; connectionNames?: readonly string[]; botId?: string }
+
+export type SecretRelease =
+  | { ok: true; env: Record<string, string>; useId: string; /** The values as they are now under the same rules, with no new line in the log: for a lease that asks on every request. Null: refused now. */ again: () => Record<string, string> | null }
+  | { ok: false; refusal: SecretRefusal };
+
+const RULES_FILENAME = 'secret-rules.json';
+/** A restricted key's masking entry is written again when it is older. */
+const REFRESH_MS = 24 * 3600_000;
 
 const BOT_ID_MAX = 128;
 /** Replaced or deleted values still redacted (workers started before may hold them). */
@@ -108,6 +140,8 @@ interface Deleted { name: string; at: number; bots: string[]; connector?: true }
 /** Deleted keys remembered for the bots' wakes (only ones a bot used), the
  *  oldest dropped first. */
 const DELETED_MAX = 32;
+/** Bots remembered per deleted key. */
+const DELETED_BOTS_MAX = 8;
 
 /** A deleted key as a bot's wake reads it. */
 export interface DeletedKey { name: string; connector?: true }
@@ -115,7 +149,7 @@ export interface DeletedKey { name: string; connector?: true }
 function isStoredDeleted(raw: unknown): raw is Deleted {
   if (!raw || typeof raw !== 'object') return false;
   const r = raw as Record<string, unknown>;
-  return isBotSecretName(r.name) && typeof r.at === 'number' && Array.isArray(r.bots) && r.bots.length > 0 && r.bots.length <= 8
+  return isBotSecretName(r.name) && typeof r.at === 'number' && Array.isArray(r.bots) && r.bots.length > 0 && r.bots.length <= DELETED_BOTS_MAX
     && r.bots.every((b) => typeof b === 'string' && b.length > 0 && b.length <= BOT_ID_MAX)
     && (r.connector === undefined || r.connector === true);
 }
@@ -143,7 +177,8 @@ function cleanRecord(r: StoredSecret): StoredSecret {
   };
 }
 
-function entryOf(r: StoredSecret): BotSecretEntry {
+function entryOf({ record: r, rule }: Pick<Held, 'record' | 'rule'>): BotSecretEntry {
+  const known = rule === undefined ? null : parseSecretRule(rule);
   return {
     name: r.name,
     ...(r.label ? { label: r.label } : {}),
@@ -152,8 +187,18 @@ function entryOf(r: StoredSecret): BotSecretEntry {
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     ...(r.lastUsed ? { lastUsed: { ...r.lastUsed } } : {}),
+    ...(known ?? {}),
   };
 }
+
+/** A rule with nothing in it is no rule. */
+function ruleOrNone(rule: SecretRule): SecretRule | undefined {
+  return rule.bots !== undefined || rule.endsAt !== undefined ? rule : undefined;
+}
+
+const RULES_UNREADABLE: Extract<SecretSetResult, { ok: false }> = {
+  ok: false, code: 'store_unreadable', message: `The file of the keys' rules cannot be read, so nothing is saved over it. Fix or remove factory/${RULES_FILENAME}.`,
+};
 
 export class SecretStore {
   private held = new Map<string, Held>();
@@ -165,11 +210,18 @@ export class SecretStore {
   private deleted: Deleted[] = [];
   /** The file exists but could not be read: nothing is written over it. */
   private unreadable = false;
+  /** The rules file exists but could not be read: it is not written over,
+   *  and every name that may have had a rule is refused. */
+  private rulesUnreadable = false;
+  private readonly rulesFile: string;
+  private readonly uses: SecretUseLog;
   private readonly now: () => number;
   private readonly log: (msg: string) => void;
 
   constructor(private readonly opts: SecretStoreOptions) {
     this.now = opts.now ?? Date.now;
+    this.rulesFile = path.join(path.dirname(opts.file), RULES_FILENAME);
+    this.uses = opts.uses ?? new SecretUseLog(path.join(path.dirname(opts.file), SECRET_USES_DIRNAME), this.now);
     this.log = opts.log ?? ((m) => console.warn(`[factory] secrets: ${m}`));
   }
 
@@ -178,6 +230,10 @@ export class SecretStore {
     if (this.unreadable) {
       return { ok: false, code: 'store_unreadable', message: 'The saved keys file cannot be read, so nothing is saved over it. Fix or remove factory/secrets.json.' };
     }
+    return this.cryptoRefusal();
+  }
+
+  private cryptoRefusal(): Extract<SecretSetResult, { ok: false }> | null {
     let state: SecretCryptoState;
     try {
       state = this.opts.crypto.state();
@@ -201,6 +257,7 @@ export class SecretStore {
     this.retired = [];
     this.deleted = [];
     this.unreadable = false;
+    this.rulesUnreadable = false;
     let raw: unknown = null;
     let exists = true;
     try {
@@ -215,40 +272,59 @@ export class SecretStore {
       this.unreadable = true;
       this.log(`${path.basename(this.opts.file)} is unreadable or of another version; no secrets are loaded and none are saved until it is fixed`);
     }
+    let rewrite = false;
     const list = readable ? (raw as { secrets: unknown[] }).secrets : [];
     // Asked only once there is a value to decrypt: on macOS the first
     // safeStorage call goes to the keychain and blocks the main thread while
     // it answers, so a store with nothing in it never touches it at startup.
     let decryptable: boolean | undefined;
-    const canDecrypt = () => (decryptable ??= this.storeRefusal() === null);
+    const canDecrypt = () => (decryptable ??= (readable || !exists) && this.cryptoRefusal() === null);
+    const valueOf = (r: { cipher: string }): string | null => {
+      if (!canDecrypt()) return null;
+      try {
+        return this.opts.crypto.decrypt(Buffer.from(r.cipher, 'base64'));
+      } catch {
+        return null;
+      }
+    };
+    const ruled = this.readRules();
     for (const item of Array.isArray(list) ? list : []) {
       if (!isStored(item) || this.held.has(item.name)) continue;
-      const record = cleanRecord(item);
-      let value: string | null = null;
-      if (canDecrypt()) {
-        try {
-          value = this.opts.crypto.decrypt(Buffer.from(record.cipher, 'base64'));
-        } catch {
-          value = null;
-        }
+      let record = cleanRecord(item);
+      // In both files (an older wmux stored the name again, or a move was cut
+      // short): the rule stays, with the value stored last.
+      const own = ruled.get(record.name);
+      if (own) {
+        if (own.record.updatedAt >= record.updatedAt) record = own.record;
+        ruled.delete(record.name);
+        rewrite = true;
       }
+      const value = valueOf(record);
       if (value === null) this.log(`${record.name} cannot be decrypted here; enter it again to use it`);
-      this.held.set(record.name, { record, value });
+      this.held.set(record.name, { record, value, ...(own ? { rule: own.rule } : {}) });
       if (this.held.size >= BOT_SECRET_LIMITS.STORED_MAX) break;
     }
     const retired = readable ? (raw as { retired?: unknown }).retired : undefined;
-    const since = this.now() - RETIRED_KEEP_MS;
-    for (const item of Array.isArray(retired) ? retired.slice(-RETIRED_MAX) : []) {
-      if (!isStoredRetired(item) || item.at < since) continue;
-      let value: string | null = null;
-      if (canDecrypt()) {
-        try {
-          value = this.opts.crypto.decrypt(Buffer.from(item.cipher, 'base64'));
-        } catch {
-          value = null;
-        }
-      }
-      this.retired.push({ name: item.name, value, cipher: item.cipher, at: item.at });
+    for (const { record, rule } of ruled.values()) {
+      const value = valueOf(record);
+      if (value === null) this.log(`${record.name} cannot be decrypted here; enter it again to use it`);
+      this.held.set(record.name, { record, value, rule });
+    }
+    const now = this.now();
+    const masked = new Map((Array.isArray(retired) ? retired : []).filter(isStoredRetired).map((r) => [r.cipher, r.at]));
+    const ownCiphers = new Set<string>();
+    for (const h of this.held.values()) {
+      if (h.rule === undefined) continue;
+      ownCiphers.add(h.record.cipher);
+      const at = masked.get(h.record.cipher);
+      if (at === undefined || now - at > REFRESH_MS) rewrite = true;
+    }
+    const since = now - RETIRED_KEEP_MS;
+    const rest = (Array.isArray(retired) ? retired : []).filter(isStoredRetired).filter((r) => !ownCiphers.has(r.cipher));
+    // While the rules cannot be read, an entry may be a restricted key's.
+    for (const item of this.rulesUnreadable ? rest : rest.slice(-RETIRED_MAX)) {
+      if (item.at < since && !this.rulesUnreadable) continue;
+      this.retired.push({ name: item.name, value: valueOf(item), cipher: item.cipher, at: item.at });
     }
     const deleted = readable ? (raw as { deleted?: unknown }).deleted : undefined;
     for (const item of Array.isArray(deleted) ? deleted.slice(-DELETED_MAX) : []) {
@@ -257,6 +333,34 @@ export class SecretStore {
     }
     this.loaded = true;
     this.publish(false);
+    if (rewrite && !this.unreadable) this.persist(this.held);
+  }
+
+  /** The restricted keys of the rules file, by name. */
+  private readRules(): Map<string, { record: StoredSecret; rule: unknown }> {
+    const out = new Map<string, { record: StoredSecret; rule: unknown }>();
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.rulesFile, 'utf8')) as { version?: unknown; items?: unknown } | null;
+      const items = raw && typeof raw === 'object' && raw.version === RULES_FILE_VERSION && Array.isArray(raw.items) ? raw.items : null;
+      if (!items) throw new Error('not a rules file');
+      for (const item of items) {
+        const rule = (item as { rule?: unknown } | null)?.rule;
+        if (!isStored(item) || rule === undefined || rule === null || out.has(item.name)) throw new Error('not a rules entry');
+        out.set(item.name, { record: cleanRecord(item), rule });
+      }
+      return out;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return new Map();
+      this.rulesUnreadable = true;
+      this.log(`${RULES_FILENAME} is unreadable or of another version; the keys it restricts are not given out until it is fixed`);
+      return new Map();
+    }
+  }
+
+  /** May have had a rule: its value is masked and the rules cannot be read
+   *  (a key replaced lately is refused with them). */
+  private ruleLost(name: string): boolean {
+    return this.rulesUnreadable && this.retired.some((r) => r.name === name);
   }
 
   get isLoaded(): boolean {
@@ -265,7 +369,7 @@ export class SecretStore {
 
   /** Names and use, never values; oldest first. */
   list(): BotSecretEntry[] {
-    return [...this.held.values()].map((h) => entryOf(h.record)).sort((a, b) => a.createdAt - b.createdAt);
+    return [...this.held.values()].map(entryOf).sort((a, b) => a.createdAt - b.createdAt);
   }
 
   /** Entered for a connection (its record names one). */
@@ -291,6 +395,20 @@ export class SecretStore {
     const refusal = this.storeRefusal();
     if (refusal) return refusal;
     const prior = this.held.get(name);
+    // A new key is for the bot that asked. One that is stored keeps its rule,
+    // and the bot whose card it was entered on may use it too; a value
+    // entered after the end date starts without one.
+    const asker = meta.connectorId ? undefined : meta.requestedBy;
+    let rule = prior ? prior.rule : asker ? { bots: [asker] } : undefined;
+    const known = prior && rule !== undefined ? parseSecretRule(rule) : null;
+    if (known) {
+      const { endsAt, bots } = known;
+      rule = ruleOrNone({
+        ...(bots ? { bots: asker ? [...new Set([...bots, asker])].slice(-RULE_BOTS_MAX) : bots } : {}),
+        ...(endsAt !== undefined && endsAt > this.now() ? { endsAt } : {}),
+      });
+    }
+    if (this.ruleLost(name) || (rule !== undefined && this.rulesUnreadable)) return RULES_UNREADABLE;
     if (!prior && this.held.size >= BOT_SECRET_LIMITS.STORED_MAX) {
       return { ok: false, code: 'too_many', message: `At most ${BOT_SECRET_LIMITS.STORED_MAX} keys are kept; delete one first.` };
     }
@@ -309,14 +427,15 @@ export class SecretStore {
       name,
       cipher,
       ...(label ? { label } : {}),
-      ...(meta.requestedBy ? { requestedBy: meta.requestedBy } : prior?.record.requestedBy ? { requestedBy: prior.record.requestedBy } : {}),
+      ...(prior?.record.requestedBy ? { requestedBy: prior.record.requestedBy } : meta.requestedBy ? { requestedBy: meta.requestedBy } : {}),
       ...(meta.connectorId ? { connectorId: meta.connectorId } : prior?.record.connectorId ? { connectorId: prior.record.connectorId } : {}),
       createdAt: prior?.record.createdAt ?? at,
       updatedAt: at,
       ...(prior?.record.lastUsed ? { lastUsed: prior.record.lastUsed } : {}),
     });
     const next = new Map(this.held);
-    next.set(name, { record, value });
+    const held: Held = { record, value, ...(rule !== undefined ? { rule } : {}) };
+    next.set(name, held);
     const retired = prior && prior.value !== value ? this.retiring(name, prior.value, prior.record.cipher) : this.retired;
     // Stored again: no longer a deleted key.
     const deleted = this.deleted.filter((d) => d.name !== name);
@@ -325,12 +444,41 @@ export class SecretStore {
     this.deleted = deleted;
     this.held = next;
     this.publish(true);
-    return { ok: true, entry: entryOf(record) };
+    return { ok: true, entry: entryOf(held) };
+  }
+
+  /** Change a stored key's rule: null takes a part of it away (`bots: null`,
+   *  every bot; `endsAt: null`, no end), an absent part stays. */
+  setRule(name: string, patch: { bots?: readonly string[] | null; endsAt?: number | null }): SecretSetResult {
+    const prior = this.held.get(name);
+    if (!this.loaded || !prior) return { ok: false, code: 'not_loaded', message: `${name} is not stored.` };
+    const refusal = this.storeRefusal();
+    if (refusal) return refusal;
+    if (this.rulesUnreadable) return RULES_UNREADABLE;
+    const known = prior.rule === undefined ? {} : parseSecretRule(prior.rule);
+    if (!known) return { ok: false, code: 'store_unreadable', message: `${name} has a rule from a newer wmux. Update wmux to change it.` };
+    const bots = patch.bots === undefined ? known.bots : patch.bots ?? undefined;
+    const endsAt = patch.endsAt === undefined ? known.endsAt : patch.endsAt ?? undefined;
+    const rule = parseSecretRule({ ...(bots ? { bots: [...new Set(bots)] } : {}), ...(endsAt !== undefined ? { endsAt } : {}) });
+    if (!rule) return { ok: false, code: 'invalid_value', message: `A key takes at most ${RULE_BOTS_MAX} bots and a real end date.` };
+    const stored = ruleOrNone(rule);
+    // Each restricted key needs its masking entry in the keys file, which an
+    // older wmux reads only RETIRED_MAX of.
+    if (stored && prior.rule === undefined && [...this.held.values()].filter((h) => h.rule !== undefined).length >= RETIRED_MAX) {
+      return { ok: false, code: 'too_many', message: `At most ${RETIRED_MAX} keys can have a rule; delete one or open one to every bot first.` };
+    }
+    const next = new Map(this.held);
+    const held: Held = { record: prior.record, value: prior.value, ...(stored ? { rule: stored } : {}) };
+    next.set(name, held);
+    if (!this.persist(next)) return { ok: false, code: 'write_failed', message: 'The change could not be written to disk.' };
+    this.held = next;
+    this.publish(true);
+    return { ok: true, entry: entryOf(held) };
   }
 
   /** Delete one secret. False when it was not stored or the write failed. */
   delete(name: string): boolean {
-    if (!this.loaded || this.unreadable || !this.held.has(name)) return false;
+    if (!this.loaded || this.unreadable || !this.held.has(name) || this.ruleLost(name)) return false;
     const prior = this.held.get(name);
     const next = new Map(this.held);
     next.delete(name);
@@ -353,8 +501,9 @@ export class SecretStore {
   /** The bots that asked for or last used `name`: whom its deletion is told
    *  to. Empty when it is not stored. */
   botsOf(name: string): string[] {
-    const r = this.held.get(name)?.record;
-    return [...new Set([r?.requestedBy, r?.lastUsed?.botId].filter((b): b is string => !!b))];
+    const h = this.held.get(name);
+    const rule = h?.rule === undefined ? null : parseSecretRule(h.rule);
+    return [...new Set([h?.record.requestedBy, h?.record.lastUsed?.botId, ...(rule?.bots ?? [])].filter((b): b is string => !!b))].slice(0, DELETED_BOTS_MAX);
   }
 
   /** The keys the owner deleted that `botId` asked for or last used, oldest
@@ -363,16 +512,58 @@ export class SecretStore {
     return this.deleted.filter((d) => d.bots.includes(botId)).map((d) => ({ name: d.name, ...(d.connector ? { connector: true as const } : {}) }));
   }
 
-  /** The values of `names` (for a worker spawn), or the names missing. */
-  values(names: readonly string[]): { ok: true; env: Record<string, string> } | { ok: false; missing: string[] } {
-    const env: Record<string, string> = {};
-    const missing: string[] = [];
-    for (const n of names) {
-      const v = this.held.get(n)?.value;
-      if (v == null) missing.push(n);
-      else env[n] = v;
-    }
-    return missing.length > 0 ? { ok: false, missing } : { ok: true, env };
+  /** Why the keys are not given out now, or null: the rules alone, no value
+   *  read and nothing recorded. */
+  refusal(ask: SecretAsk): SecretRefusal | null {
+    const at = this.now();
+    const why = new Map<SecretRefusalCode, string[]>();
+    const check = (names: readonly string[], botId: string | undefined): void => {
+      for (const n of names) {
+        const h = this.held.get(n);
+        const code: SecretRefusalCode | null = this.ruleLost(n) ? 'rules_unreadable'
+          : h?.value == null ? 'missing'
+            : h.rule === undefined ? null : ruleRefusal(parseSecretRule(h.rule), botId, at);
+        if (code) why.set(code, [...(why.get(code) ?? []), n]);
+      }
+    };
+    check(ask.names, ask.botId);
+    check(ask.connectionNames ?? [], undefined);
+    // Missing last: a request for a new key is no way past the others.
+    const order: SecretRefusalCode[] = ['rules_unreadable', 'unknown_rule', 'ended', 'not_yours', 'missing'];
+    const code = order.find((c) => why.has(c));
+    return code ? { code, names: why.get(code)! } : null;
+  }
+
+  /** `refusal`, and whether a use could be recorded now: asked before
+   *  anything is prepared. */
+  readyRefusal(ask: SecretAsk): SecretRefusal | null {
+    return this.refusal(ask) ?? (this.uses.writable() ? null : { code: 'log_unwritable', names: [...ask.names, ...(ask.connectionNames ?? [])] });
+  }
+
+  /** Give the keys out: the rules again, then the use on disk, then the
+   *  values. */
+  release(ask: SecretAsk, use: Pick<SecretUse, 'actor' | 'purpose' | 'taskId' | 'title' | 'signIns'>): SecretRelease {
+    const refused = this.refusal(ask);
+    if (refused) return { ok: false, refusal: refused };
+    const items = [...ask.names, ...(ask.connectionNames ?? [])];
+    const useId = this.uses.record({ ...use, ...(ask.botId ? { botId: ask.botId } : {}), items });
+    if (useId === null) return { ok: false, refusal: { code: 'log_unwritable', names: items } };
+    return { ok: true, env: this.values(items), useId, again: () => (this.refusal(ask) ? null : this.values(items)) };
+  }
+
+  /** The launch the use `useId` was for reported a failure. Best effort. */
+  launchFailed(useId: string): void {
+    this.uses.launchFailed(useId);
+  }
+
+  /** Changes when any of the keys is replaced or removed; holds no value. */
+  revision(names: readonly string[]): string {
+    return names.map((n) => this.held.get(n)?.record.cipher ?? '').join(' ');
+  }
+
+  /** The values of `names`, each checked by `refusal`. */
+  private values(names: readonly string[]): Record<string, string> {
+    return Object.fromEntries(names.map((n) => [n, this.held.get(n)!.value!]));
   }
 
   /** Record that a bot's worker received `names`. Best effort. */
@@ -397,8 +588,8 @@ export class SecretStore {
   private retiring(name: string, value: string | null, cipher: string): Retired[] {
     const since = this.now() - RETIRED_KEEP_MS;
     const same = (r: Retired) => r.cipher === cipher || (value !== null && r.value === value);
-    const next = [...this.retired.filter((r) => !same(r) && r.at >= since), { name, value, cipher, at: this.now() }];
-    return next.slice(-RETIRED_MAX);
+    const next = [...this.retired.filter((r) => !same(r) && (r.at >= since || this.rulesUnreadable)), { name, value, cipher, at: this.now() }];
+    return this.rulesUnreadable ? next : next.slice(-RETIRED_MAX);
   }
 
   private publish(changed: boolean): void {
@@ -413,18 +604,36 @@ export class SecretStore {
     }
   }
 
+  /** Write both files. The rules file goes first, still holding what `map`
+   *  no longer restricts, and is cut down last: stopped at any point, a key
+   *  in both files keeps its rule. False: what is in memory still stands. */
   private persist(map: ReadonlyMap<string, Held>, retired: readonly Retired[] = this.retired, deleted: readonly Deleted[] = this.deleted): boolean {
-    const file = this.opts.file;
-    const body = `${JSON.stringify({
+    const restricted = [...map.values()].filter((h) => h.rule !== undefined);
+    const before = [...this.held.values()].filter((h) => h.rule !== undefined);
+    const leaving = before.filter((h) => map.get(h.record.name)?.rule === undefined);
+    const rules = (list: readonly Held[]) => ({ version: RULES_FILE_VERSION, items: list.map((h) => ({ ...h.record, rule: h.rule })) });
+    const at = this.now();
+    // The restricted ones last: an older wmux keeps the newest of the list.
+    const masked = [...retired.map((r) => ({ name: r.name, cipher: r.cipher, at: r.at })), ...restricted.map((h) => ({ name: h.record.name, cipher: h.record.cipher, at }))];
+    if (restricted.length > 0 && !this.write(this.rulesFile, rules([...restricted, ...leaving]))) return false;
+    const written = this.write(this.opts.file, {
       version: SECRETS_FILE_VERSION,
-      secrets: [...map.values()].map((h) => h.record),
-      ...(retired.length > 0 ? { retired: retired.map((r) => ({ name: r.name, cipher: r.cipher, at: r.at })) } : {}),
+      secrets: [...map.values()].filter((h) => h.rule === undefined).map((h) => h.record),
+      ...(masked.length > 0 ? { retired: masked } : {}),
       ...(deleted.length > 0 ? { deleted: deleted.map((d) => ({ name: d.name, at: d.at, bots: d.bots, ...(d.connector ? { connector: true } : {}) })) } : {}),
-    })}\n`;
+    });
+    if (!written) {
+      if (restricted.length > 0) this.write(this.rulesFile, rules(before));
+      return false;
+    }
+    return leaving.length === 0 || this.write(this.rulesFile, rules(restricted));
+  }
+
+  private write(file: string, content: unknown): boolean {
     const tmp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(tmp, body, { encoding: 'utf8', mode: 0o600 });
+      fs.writeFileSync(tmp, `${JSON.stringify(content)}\n`, { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmp, file);
       try {
         fs.chmodSync(file, 0o600);

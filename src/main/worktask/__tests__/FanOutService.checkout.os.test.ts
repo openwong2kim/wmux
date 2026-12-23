@@ -300,11 +300,23 @@ describe('FanOutService — detached checkout + dispatch record', () => {
       // Not a name a grant can carry: no grant, so no launch.
       secretNames: ['not a valid name!'],
     });
-    expect(res.tasks[0]).toMatchObject({ ok: false, error: 'not launched: a secret it names is not stored any more' });
+    expect(res.tasks[0]).toMatchObject({ ok: false, error: 'not launched: the keys it names are not a valid list' });
     expect(r.spawn).not.toHaveBeenCalled();
     expect(r.worktrees.removeWorktree).toHaveBeenCalledWith('/repo', 'h', expect.any(String), undefined, { force: true });
     expect(res.tasks[0].preservedWorktree).toBeUndefined();
     expect(ledger.get(res.tasks[0].taskId!)).toMatchObject({ status: 'cancelled' });
+  });
+
+  it('a key that is not given out ends the launch with the true reason, before any pane', async () => {
+    const r = rig();
+    setSecretGrantSource(() => ({ readyRefusal: () => ({ code: 'ended', names: ['API_KEY'] }) }) as never);
+    try {
+      const res = await r.svc.start({ ...base, checkout: { sha: SHA, detached: true }, secretNames: ['API_KEY'] });
+      expect(res.tasks[0]).toMatchObject({ ok: false, error: expect.stringMatching(/^not launched: past the end date the owner set: API_KEY/) });
+    } finally {
+      setSecretGrantSource(null);
+    }
+    expect(r.spawn).not.toHaveBeenCalled();
   });
 
   it('a slot granted to a task whose launch is then refused is given back', async () => {
@@ -340,7 +352,7 @@ describe('FanOutService — detached checkout + dispatch record', () => {
     const r = rig();
     const release = vi.fn();
     const hold = vi.fn();
-    setSecretGrantSource(() => ({ values: () => { throw new Error('key store failed'); } }) as never);
+    setSecretGrantSource(() => ({ readyRefusal: () => { throw new Error('key store failed'); } }) as never);
     try {
       await r.svc.start({
         ...base,

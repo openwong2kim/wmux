@@ -1,0 +1,56 @@
+// ─── Who may use a stored key, and until when ──────────────────────────────
+//
+// The rules of one stored key (secretStore.ts), and the words for why it is
+// not given out. A key with no rule is every bot's, with no end. Pure.
+
+import { BOT_ID_RE } from '../../shared/bot';
+
+/** `bots`: only these bots (an empty list: none). `endsAt` (ms): not used
+ *  from then on; setting the computer's clock back revives it (accepted). */
+export interface SecretRule { bots?: string[]; endsAt?: number }
+
+export const RULE_BOTS_MAX = 64;
+
+/** A stored rule, or null when it holds anything this version does not know:
+ *  a rule a newer wmux set is refused, never read as no rule. */
+export function parseSecretRule(raw: unknown): SecretRule | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (Object.keys(r).some((k) => k !== 'bots' && k !== 'endsAt')) return null;
+  if (r.bots !== undefined && !(Array.isArray(r.bots) && r.bots.length <= RULE_BOTS_MAX && r.bots.every((b) => typeof b === 'string' && BOT_ID_RE.test(b)))) return null;
+  if (r.endsAt !== undefined && !(typeof r.endsAt === 'number' && Number.isSafeInteger(r.endsAt) && r.endsAt > 0)) return null;
+  return { ...(r.bots !== undefined ? { bots: [...(r.bots as string[])] } : {}), ...(r.endsAt !== undefined ? { endsAt: r.endsAt as number } : {}) };
+}
+
+export type SecretRefusalCode = 'missing' | 'not_yours' | 'ended' | 'rules_unreadable' | 'unknown_rule' | 'log_unwritable' | 'not_running';
+
+export interface SecretRefusal { code: SecretRefusalCode; names: string[] }
+
+/** Why `rule` keeps a key from `botId` now (undefined: the owner's own use,
+ *  or a connection's key, whose connection says which bots), or null. */
+export function ruleRefusal(rule: SecretRule | null, botId: string | undefined, now: number): 'unknown_rule' | 'ended' | 'not_yours' | null {
+  if (rule === null) return 'unknown_rule';
+  if (rule.endsAt !== undefined && now >= rule.endsAt) return 'ended';
+  if (botId !== undefined && rule.bots !== undefined && !rule.bots.includes(botId)) return 'not_yours';
+  return null;
+}
+
+/** The refusal as a bot reads it. Only a key that is not stored leads to
+ *  secret_request, and never one of `connectionNames`: the others are the
+ *  owner's to change. */
+export function secretRefusalText(r: SecretRefusal, connectionNames: readonly string[] = []): string {
+  const names = r.names.join(', ');
+  const tell = 'tell the owner; do not ask for it with secret_request';
+  if (r.code === 'missing' && r.names.some((n) => connectionNames.includes(n))) {
+    return `not stored: ${names} (a connection's key: ask the owner to add it in Settings › Bots › Connections)`;
+  }
+  switch (r.code) {
+    case 'missing': return `not stored: ${names} (ask the owner with secret_request first, except for a key the owner said they do not have: that one is not asked for again unless the owner brings it up)`;
+    case 'not_yours': return `stored, but the owner has not let you use it: ${names} (${tell})`;
+    case 'ended': return `past the end date the owner set: ${names} (${tell})`;
+    case 'unknown_rule': return `kept by a rule this wmux does not know, set by a newer version: ${names} (${tell})`;
+    case 'rules_unreadable': return `not given out, because the file of the keys' rules (factory/secret-rules.json) cannot be read: ${names} (${tell})`;
+    case 'log_unwritable': return `not given out, because the record of their use (factory/secret-uses) cannot be written, for example on a full disk: ${names} (${tell})`;
+    case 'not_running': return 'the key store is not running';
+  }
+}

@@ -50,6 +50,12 @@ export const BOT_SECRET_IPC = {
   /** The owner does not have the key an open `secret_request` card asks for
    *  ({workspaceId, cardId}): nothing is stored, the card closes. */
   decline: 'factory:secret:decline',
+  /** Let the bot of an open `secret_request` card use the stored key it
+   *  asks for ({workspaceId, cardId}): nothing is typed, the card closes. */
+  allow: 'factory:secret:allow',
+  /** Which bots may use a stored key, and until when ({name, bots?, endsAt?};
+   *  null takes that part of the rule away). */
+  rule: 'factory:secret:rule',
   /** Delete one stored secret by name. */
   delete: 'factory:secret:delete',
   /** Open a login flow for a `login_request` card. */
@@ -132,6 +138,10 @@ export interface BotSecretEntry {
   updatedAt: number;
   /** The last worker grant that carried it. */
   lastUsed?: { botId: string; at: number };
+  /** Only these bots may use it (absent: every bot). */
+  bots?: string[];
+  /** Not used from then on (ms). */
+  endsAt?: number;
 }
 
 export type LoginService = 'github' | 'claude' | 'website';

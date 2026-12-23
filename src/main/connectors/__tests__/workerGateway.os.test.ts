@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import type { SecretUse } from '../../factory/vaultLog';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +90,7 @@ async function rig(opts: { platform?: NodeJS.Platform; token?: string | null; ex
   const oauth = fakeOAuth(opts.token === undefined ? VENDOR_TOKEN : opts.token);
   const notice = vi.fn();
   const redact = vi.fn();
+  const recordUse = vi.fn((_use: SecretUse) => true);
   const registry = new WorkerGatewayRegistry({
     oauth: () => oauth,
     connector: () => connector,
@@ -97,11 +99,12 @@ async function rig(opts: { platform?: NodeJS.Platform; token?: string | null; ex
     botMayRun: () => true,
     notice,
     redact,
+    recordUse,
     platform: opts.platform ?? 'darwin',
     ...opts.deps,
   });
   cleanups.push(() => registry.dispose());
-  return { up, oauth, notice, redact, registry, setConnector: (c: Connector | null) => { connector = c; }, connector: () => connector };
+  return { up, oauth, notice, redact, recordUse, registry, setConnector: (c: Connector | null) => { connector = c; }, connector: () => connector };
 }
 
 async function clientFor(url: string, token: string) {
@@ -405,13 +408,21 @@ describe('WorkerGatewayRegistry', () => {
     await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [{ ...r.connector()!, updatedAt: 2 }] })).rejects.toThrow(/changed/);
   });
 
+  it('records one use per lease, and opens none when it cannot', async () => {
+    const r = await rig();
+    await r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [r.connector()!] });
+    expect(r.recordUse.mock.calls).toEqual([[{ actor: 'bot', purpose: 'worker_connection', botId: 'bot-00000001', taskId: 'wtask-1', signIns: ['notion'] }]]);
+    r.recordUse.mockReturnValue(false);
+    await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-2', connectors: [r.connector()!] })).rejects.toThrow(/record of its use/);
+  });
+
   it('stops the first-list clock only for a list that passed every authorization check', async () => {
     const up = await upstream();
     const connector = connectorAt(up.url);
     const cleared: unknown[] = [];
     const registry = new WorkerGatewayRegistry({
       oauth: () => fakeOAuth(), connector: () => connector, forBot: () => [connector], taskOpen: () => true, botMayRun: () => true,
-      platform: 'darwin', redact: () => undefined,
+      platform: 'darwin', redact: () => undefined, recordUse: () => true,
       setTimer: (_fn, ms) => `timer-${ms}`, clearTimer: (h) => { cleared.push(h); },
     });
     cleanups.push(() => registry.dispose());
@@ -479,7 +490,10 @@ describe('accepting a task with signed-in connections', () => {
   it('needs a sign-in that refreshes now, read-only tools as the service marks them, and the command sandbox', async () => {
     const sandboxOk = async () => ({ ok: true as const });
     const readOnly = vi.fn(async () => ({ status: 'ready' as const, toolCount: 2, toolNames: ['read_page', 'delete_page'], readOnlyToolNames: ['read_page'], checkedAt: 1 }));
-    const base = { connectors: [c], sandbox: sandboxOk, listTools: readOnly };
+    const base = { connectors: [c], sandbox: sandboxOk, listTools: readOnly, recordUse: () => true };
+    // Recorded before the sign-in is used; not recorded, not used.
+    expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(), recordUse: () => false })).toMatch(/record of its use/);
+    expect(readOnly).not.toHaveBeenCalled();
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth() })).toBeNull();
     expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` });
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(null) })).toMatch(/sign in again/);

@@ -6,6 +6,7 @@
 // module's imports stay free of the event bus and the pane status handler.
 
 import { getConnectorStore, onConnectorLibraryChanged } from './connectorStore';
+import { recordSignInUse } from './vaultLog';
 import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, createWorkerCallWriter, installWorkerGateway, isTaskEnded, workerGatewayOAuth } from '../connectors/workerGateway';
 import { checkConnector } from '../connectors/checkConnector';
 import { probeBotExecSupport } from './botExecSandbox';
@@ -683,6 +684,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
                 oauth: workerGatewayOAuth(),
                 sandbox: () => probeBotExecSupport(resolveClaudeExecutable()),
                 listTools: (c, headers) => checkConnector(c, headers),
+                recordUse: (c) => recordSignInUse({ actor: 'bot', purpose: 'tool_list', botId: input.botId, taskId: input.taskId, signIns: [c.name] }),
               });
             if (refusal) return { ok: false as const, message: refusal };
           }

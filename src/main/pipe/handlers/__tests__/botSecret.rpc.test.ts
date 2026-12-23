@@ -22,10 +22,12 @@ import {
   handleSecretList,
   handleSecretRequest,
   loginPageUrl,
+  ownerAllowSecret,
   ownerDeclineSecret,
   ownerDeleteSecret,
   ownerLogin,
   ownerSetSecret,
+  ownerSetSecretRule,
   postSecretDeletedCard,
   registerSecretIpc,
 } from '../botSecret.rpc';
@@ -297,6 +299,43 @@ describe('the owner does not have the key', () => {
     expect(ownerDeclineSecret(card(id), deps)).toMatchObject({ ok: false, code: 'not_saved' });
     expect(wakes).toEqual([]);
     expect(writer.read('ws-1', {}).cards.filter((c) => c.kind === 'fact')).toEqual([]);
+  });
+});
+
+describe('a second bot asks for a key stored for the first', () => {
+  const FIRST = 'bot-0000ffff';
+  const ask = () => handleSecretRequest({ name: 'NPM_TOKEN', label: 'npm token', why: 'to publish', clientRequestId: `r-${Math.random().toString(36).slice(2)}` }, botCtx, deps) as { cardId: string };
+  const ownerDeps = () => ({ store: () => store, writer: () => writer, ports: () => ({ wakes: { enqueue: (w: WakeEnqueueInput) => { wakes.push(w); return null; } } }) }) as unknown as Parameters<typeof ownerAllowSecret>[1];
+  beforeEach(() => { store.set('NPM_TOKEN', 'npm_AbCdEf0123456789xyz', { requestedBy: FIRST }); });
+
+  it('Allow this bot: it may use the key, both its cards close, one wake, nothing typed', () => {
+    expect(handleSecretList({}, botCtx, deps)).toMatchObject({ secrets: [{ name: 'NPM_TOKEN', usable: false, state: 'not_yours' }] });
+    const [a, b] = [ask(), ask()];
+    expect(ownerAllowSecret({ workspaceId: 'ws-1', cardId: a.cardId }, ownerDeps())).toEqual({ ok: true });
+    expect([a, b].map((c) => writer.get('ws-1', c.cardId)?.state)).toEqual(['resolved', 'resolved']);
+    expect(wakes).toHaveLength(1);
+    expect((wakes[0].reason as { text: string }).text).toContain('lets you use the stored key NPM_TOKEN');
+    expect(store.list()[0].bots).toEqual([FIRST, BOT.botId]);
+    const listed = handleSecretList({}, botCtx, deps) as { secrets: Array<Record<string, unknown>> };
+    expect(listed.secrets[0]).toMatchObject({ usable: true });
+    expect(listed.secrets[0]).not.toHaveProperty('bots');
+  });
+
+  it('Don\'t allow: the card closes, the bot is told, and the key stays the first bot\'s', () => {
+    const a = ask();
+    expect(ownerDeclineSecret({ workspaceId: 'ws-1', cardId: a.cardId }, ownerDeps())).toEqual({ ok: true });
+    expect(writer.get('ws-1', a.cardId)?.state).toBe('resolved');
+    expect((wakes[0].reason as { text: string }).text).toContain('did not let you use the stored key NPM_TOKEN');
+    expect(store.list()[0].bots).toEqual([FIRST]);
+  });
+
+  it('Settings opens it to every bot; an ended key is not shared from a card', () => {
+    const a = ask();
+    expect(ownerSetSecretRule({ name: 'NPM_TOKEN', endsAt: 1 }, ownerDeps())).toMatchObject({ ok: true });
+    expect(ownerAllowSecret({ workspaceId: 'ws-1', cardId: a.cardId }, ownerDeps())).toMatchObject({ ok: false, code: 'not_stored' });
+    expect(ownerSetSecretRule({ name: 'NPM_TOKEN', bots: 'all' }, ownerDeps())).toMatchObject({ ok: false });
+    expect(ownerSetSecretRule({ name: 'NPM_TOKEN', bots: null, endsAt: null }, ownerDeps())).toMatchObject({ ok: true });
+    expect(store.refusal({ names: ['NPM_TOKEN'], botId: BOT.botId })).toBeNull();
   });
 });
 

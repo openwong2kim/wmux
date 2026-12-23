@@ -1996,14 +1996,15 @@ export class FanOutService {
     const connectorKeys = [...new Set(connectors.flatMap((c) => c.secrets.map((s) => s.secret)))];
     if ((ctx.secretNames && ctx.secretNames.length > 0) || connectorKeys.length > 0) {
       const botId = ctx.requester?.kind === 'bot' ? ctx.requester.botId : undefined;
-      secretGrant = botId
-        ? mintSecretGrant({ botId, taskId, ownerWorkspaceId: ctx.verifiedWorkspaceId, cwd, names: ctx.secretNames ?? [], connectionNames: connectorKeys })
-        : null;
-      if (!secretGrant) {
+      const minted = botId
+        ? mintSecretGrant({ botId, taskId, ownerWorkspaceId: ctx.verifiedWorkspaceId, cwd, names: ctx.secretNames ?? [], connectionNames: connectorKeys, title: ctx.title })
+        : { ok: false as const, reason: 'only a bot\'s worker gets keys' };
+      if (minted.ok) secretGrant = minted.id;
+      else {
         launches.released(taskId, gen);
         releaseSlot();
         discardTempDir();
-        const error = 'not launched: a secret it names is not stored any more';
+        const error = `not launched: ${minted.reason}`;
         const rolledBack = await this.rollbackUnlessPrepared(plan, ctx, preparedByCard);
         await this.compensate(taskId, ctx.verifiedWorkspaceId, plan, { title: ctx.title, reason: error, outcome: rolledBack.outcome });
         return { ...base, error, ...(rolledBack.removed ? {} : preserved) };
@@ -2028,6 +2029,7 @@ export class FanOutService {
       ...firstRunEnv,
     };
     let workspaceId: string;
+    let launchFailed = true;
     // The renderer resolves the final launcher (a role binding may make it agy)
     // and asks main to pre-trust this folder for agy; main agrees only while
     // this spawn is in flight (main/agents/agyTrust). Siblings that are gone are
@@ -2069,6 +2071,7 @@ export class FanOutService {
         return { ...base, error, ...preserved };
       }
       workspaceId = spawned.workspaceId;
+      launchFailed = false;
       // ptyId는 옵셔널(핸드셰이크가 싣지 못하면 부재) — §3 onExhausted 토스트 매핑용.
       if (spawned.ptyId) base.ptyId = spawned.ptyId;
       // 렌더러가 role 바인딩으로 커맨드를 바꿨다면 재발사 재료도 그 버전이어야
@@ -2088,7 +2091,7 @@ export class FanOutService {
       releaseAgyTrust();
       releaseBotSpawn();
       // Used by pty:create, or void now (a spawn that never reached it).
-      revokeSecretGrant(secretGrant);
+      revokeSecretGrant(secretGrant, launchFailed);
     }
     base.workspaceId = workspaceId;
     handOverTempDir(workspaceId);
@@ -2562,10 +2565,11 @@ export class FanOutService {
     // A resume is refused for a guest-sourced wake (workerResume.rpc.ts).
     const origin: FanoutOrigin = { kind: 'bot', botId: input.botId, tainted: input.tainted || connectors.length > 0, guest: false, ...(gatewayConnectors.length > 0 ? { gatewayConnectors: [...gatewayConnectors] } : {}) };
     const keys = [...new Set(connectors.flatMap((c) => c.secrets.map((s) => s.secret)))];
-    const secretGrant = keys.length > 0
-      ? mintSecretGrant({ botId: input.botId, taskId: input.taskId, ownerWorkspaceId: input.ownerWorkspaceId, cwd: input.cwd, names: [], connectionNames: keys })
+    const minted = keys.length > 0
+      ? mintSecretGrant({ botId: input.botId, taskId: input.taskId, ownerWorkspaceId: input.ownerWorkspaceId, cwd: input.cwd, names: [], connectionNames: keys, title: input.title, resume: true })
       : null;
-    if (keys.length > 0 && !secretGrant) return { error: 'a connection\'s key is not stored any more' };
+    if (minted && !minted.ok) return { error: minted.reason };
+    const secretGrant = minted?.ok ? minted.id : null;
     // A respawn is a new launch of the task: its generation goes up, on disk
     // before the spawn (factory/workerSlots.ts).
     const launches = this.launches ?? getWorkerSlots();
@@ -2598,6 +2602,7 @@ export class FanOutService {
     }
     const releaseBotSpawn = beginBotWorkerSpawn(input.ownerWorkspaceId, input.cwd, { botId: input.botId, taskId: input.taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}) });
     let spawned: Awaited<ReturnType<FanOutRendererPort['spawnWorkspace']>>;
+    let launchFailed = true;
     try {
       spawned = await this.renderer.spawnWorkspace({
         name: `wtask: ${input.title.slice(0, 32)}`,
@@ -2610,12 +2615,13 @@ export class FanOutService {
         fanoutLaunch: { taskId: input.taskId, gen },
         workerPermissionMode: input.workerPermissionMode,
       });
+      launchFailed = 'error' in spawned;
     } catch (err) {
       launches.released(input.taskId, gen);
       return { error: `renderer spawn threw: ${(err as Error).message}` };
     } finally {
       releaseBotSpawn();
-      revokeSecretGrant(secretGrant);
+      revokeSecretGrant(secretGrant, launchFailed);
     }
     if ('error' in spawned) {
       launches.released(input.taskId, gen);

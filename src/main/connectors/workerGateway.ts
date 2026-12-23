@@ -49,6 +49,7 @@ import type { BotNoticeInput } from '../factory/botNotices';
 import { createTerminalGateway } from './terminalGateway';
 import type { ConnectorOAuth } from './connectorOAuth';
 import { setRedactedConnectorLeases } from '../factory/secretRedaction';
+import { recordSignInUse, SIGN_IN_USE_UNRECORDED } from '../factory/vaultLog';
 
 export const WORKER_GATEWAY_LIMITS = {
   /** Leases open at once: the factory's worker cap (3) times the most
@@ -166,6 +167,9 @@ export interface GatewayReadyInput {
   sandbox: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** The service's own tool list now, with the token (checkConnector.ts). */
   listTools: (c: Connector, headers: Record<string, string>) => Promise<ConnectorCheckResult>;
+  /** Record that the sign-in is used to list the tools (vaultLog.ts), before
+   *  it is: false keeps it from being used. */
+  recordUse: (c: Connector) => boolean;
 }
 
 /** Why the signed-in connections cannot be used now, or null: each is
@@ -184,6 +188,7 @@ export async function gatewayReadyRefusal(input: GatewayReadyInput): Promise<str
       token = undefined;
     }
     if (!token) return `${c.name} needs the owner to sign in again: ask them to sign in to it in Plugins › Connectors`;
+    if (!input.recordUse(c)) return `the sign-in of ${c.name} is not used, because ${SIGN_IN_USE_UNRECORDED}`;
     let listed: ConnectorCheckResult;
     try {
       listed = await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` });
@@ -221,6 +226,9 @@ export interface WorkerGatewayDeps {
   /** A capped connection's count changed: a call was forwarded, the first
    *  call past the limit was refused, or a raised limit cleared that. */
   onCalls?: (count: WorkerCallCount) => void;
+  /** Record a lease in the log of keys' use before it opens (default
+   *  recordSignInUse): false opens none. */
+  recordUse?: typeof recordSignInUse;
   /** Tell the task's bot its worker lost a connection. */
   notice?: (n: { botId: string; taskId: string; connectorName: string; reason: GatewayCloseReason }) => void;
   platform?: NodeJS.Platform;
@@ -377,6 +385,10 @@ export class WorkerGatewayRegistry {
     };
     // A sign-in that cannot be refreshed now is refused before anything starts.
     await headers();
+    // One line per lease, however many requests it then serves.
+    if (!(this.deps.recordUse ?? recordSignInUse)({ actor: 'bot', purpose: 'worker_connection', botId, taskId, signIns: [c.name] })) {
+      throw new Error(`the sign-in of ${c.name} is not used, because ${SIGN_IN_USE_UNRECORDED}`);
+    }
     const gateway = await (this.deps.gateway ?? createTerminalGateway)({
       getConnector: () => this.deps.connector(c.id) ?? undefined,
       headers,

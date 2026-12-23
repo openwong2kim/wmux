@@ -47,13 +47,14 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
   const [cannotStore, setCannotStore] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const load = useCallback(() => {
     if (!port.available) return;
     port.list().then((r) => {
       if (!r?.ok) return;
       setRows(r.secrets);
-      setCannotStore(r.cannotStore ? (r.cannotStore.code === 'basic_text' ? t('botSecret.noKeyring') : t('botSecret.noEncryption')) : null);
+      setCannotStore(r.cannotStore ? (r.cannotStore.code === 'basic_text' ? t('botSecret.noKeyring') : r.cannotStore.code === 'store_unreadable' ? r.cannotStore.message : t('botSecret.noEncryption')) : null);
     }, () => undefined);
   }, [port, t]);
 
@@ -76,9 +77,23 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
     }
   };
 
+  const openToAll = async (name: string) => {
+    setBusy(true);
+    try {
+      const r = await port.rule({ name, bots: null });
+      setFailed(r.ok ? null : r.message);
+    } catch (err) {
+      setFailed(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+      load();
+    }
+  };
+
   return (
     <SettingsSection id="factorykeys" title={t('settings.factory.keys')} description={t('settings.factory.keysDesc')} data-testid="factory-keys">
       {cannotStore && <SettingNote tone="warning">{cannotStore}</SettingNote>}
+      {failed && <SettingNote tone="warning">{failed}</SettingNote>}
       {rows.length === 0 && <SettingNote>{t('settings.factory.keysEmpty')}</SettingNote>}
       {rows.map((row) => (
         <div key={row.name} className="settings-row" data-factory-key={row.name}>
@@ -92,7 +107,17 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
                   ? t('settings.factory.keyUsed', { bot: botName(row.lastUsed.botId), when: formatCardTime(row.lastUsed.at, now) })
                   : t('settings.factory.keyNeverUsed')}
             </span>
+            {row.bots && (
+              <span className="text-[11px] text-[var(--text-sub)]" data-testid={`factory-key-bots-${row.name}`}>
+                {row.bots.length > 0 ? t('settings.factory.keyBots', { bots: row.bots.map(botName).join(', ') }) : t('settings.factory.keyNoBots')}
+              </span>
+            )}
           </div>
+          {row.bots && confirming !== row.name && (
+            <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-open-${row.name}`} aria-label={t('settings.factory.keyOpenNamed', { name: row.name })} onClick={() => void openToAll(row.name)}>
+              {t('settings.factory.keyOpen')}
+            </Button>
+          )}
           {confirming === row.name ? (
             <InlineConfirm
               text={t('settings.factory.keyDeleteConfirm', { name: row.name })}
