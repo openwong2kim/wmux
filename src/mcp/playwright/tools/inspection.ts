@@ -9,7 +9,7 @@ import { isProtectedScope, protectedRefusal } from '../protectedPane';
 import { bypassRefusal, codePreview, consentHostOf, requestBrowserConsent, scopedPageUrl } from '../consent';
 import {
   DOM_LISTING_PROBE_HOVER_NOTE,
-  DOM_LISTING_Q_NOTE,
+  domListingQueryNote,
   generateScopedSnapshot,
   generateSnapshot,
   browserScopeKey,
@@ -19,6 +19,7 @@ import {
   resolveRef,
 } from '../snapshot';
 import { buildDomSnapshotExpression, readDomSnapshotPayload } from '../dom-intelligence';
+import { Q_LISTING_TIMEOUT_MS } from '../queryPattern';
 import { nextRefFor, priorRefDescriptors, recordRefGeneration, reserveRefs } from '../refDescriptors';
 import { readRpcFrames, type RpcFrameAnswer, type RpcFrameInfo, type RpcFrameRef } from '../rpcFrames';
 import { pageEvaluator, rpcEvaluator } from '../page-eval';
@@ -581,7 +582,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
             // within the subtree, so refs resolve via the data-attr locator —
             // mark any live Page's a11y refMap stale so resolveRef cannot use it.
             scopeRoute = '|dom';
-            const evaluate = page ? pageEvaluator(page) : rpcEvaluator(scope);
+            const evaluate = page ? pageEvaluator(page) : rpcEvaluator(scope, q ? Q_LISTING_TIMEOUT_MS : undefined);
             // Stable numbering (#1355): an element still in the subtree keeps
             // the number the previous listing gave it, so opening a dropdown no
             // longer renumbers every ref the agent is holding.
@@ -589,6 +590,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
             const payload = readDomSnapshotPayload(await evaluate(
               buildDomSnapshotExpression(selector, {
                 ...(filter && { filter }),
+                ...(q && { q }),
                 stable: { prior: priorRefDescriptors(domKey, 0), nextRef: nextRefFor(domKey, 0) },
                 withEntries: true,
               }),
@@ -612,9 +614,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
             if (format === 'aria') {
               text = `(note: aria format unavailable for this selector — the a11y tree could not be scoped, returning the DOM interactive listing)\n${text}`;
             }
-            // The DOM listing has no tree to prune, so `q` cannot be honored
-            // here. Say so rather than return a full listing that looks filtered.
-            if (q) text = `${DOM_LISTING_Q_NOTE}\n${text}`;
+            if (q) text = `${domListingQueryNote(q)}\n${text}`;
             // Nor can the probe: it needs remote handles and a CDP Input lane.
             // The triggers are still marked — the phase-1 scan is in the listing
             // expression — so the note says which half of the flag was served.
@@ -645,9 +645,11 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
           const result = await sendScopedBrowserRpc<{ value: unknown }>('browser.evaluate', scope, {
             expression: buildDomSnapshotExpression(undefined, {
               ...(filter && { filter }),
+              ...(q && { q }),
               stable: { prior: priorRefDescriptors(domKey, 0), nextRef: nextRefFor(domKey, 0) },
               withEntries: true,
             }),
+            ...(q && { timeoutMs: Q_LISTING_TIMEOUT_MS }),
           });
           const payload = readDomSnapshotPayload(result.value);
           // Same URL redaction as the scoped DOM listing above.
@@ -674,6 +676,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
                 seed,
                 budget,
                 ...(filter && { filter }),
+                ...(q && { q }),
               }),
           });
           if (frames.text) text += redactPasswordParams(frames.text);
@@ -682,7 +685,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
           if (format === 'aria') {
             text = `(note: aria format unavailable — no live page, returning the DOM interactive listing)\n${text}`;
           }
-          if (q) text = `${DOM_LISTING_Q_NOTE}\n${text}`;
+          if (q) text = `${domListingQueryNote(q)}\n${text}`;
           if (probeHover) text = `${DOM_LISTING_PROBE_HOVER_NOTE}\n${text}`;
         }
 
