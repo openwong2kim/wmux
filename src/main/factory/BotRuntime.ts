@@ -755,14 +755,14 @@ export class BotRuntime {
   /** Lift any park; the bot's parked wakes go back to the queue, and every
    *  queued wake of this moment may run even out of turns: the owner chose
    *  to spend them (else a budget park would come straight back).
-   *  `errorAt`: an automatic resume, only of the error park made then; any
-   *  other park, such as a pause the owner made since, stays. */
-  resume(botId: string, errorAt?: number): BotActionResult {
-    if (errorAt !== undefined) {
+   *  `parkedAt`: only of the park made then (a sign-in that landed, Resume
+   *  all); any other, such as a pause the owner made since, stays. */
+  resume(botId: string, parkedAt?: number): BotActionResult {
+    if (parkedAt !== undefined) {
       const bot = this.deps.store.get(botId);
       if (!bot) return notFound(botId);
-      if (!bot.enabled || bot.parked?.reason !== 'error' || bot.parked.at !== errorAt) {
-        return { ok: false, code: 'park_changed', message: `bot ${botId} is no longer stopped by that error` };
+      if (!bot.enabled || bot.parked?.at !== parkedAt) {
+        return { ok: false, code: 'park_changed', message: `bot ${botId} is no longer parked as it was then` };
       }
     }
     const rested = !!this.deps.store.get(botId)?.parked?.byStop;
