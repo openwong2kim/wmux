@@ -402,12 +402,13 @@ internal static unsafe class Uia
     /// Whether a click at the screen point (physical pixels) lands on `el` or
     /// inside it, by the page's own approximate hit test (Core
     /// Background.HitPathReaches) over the raw view, from the outermost
-    /// Document above the element. It reads only the accessibility tree, so
+    /// Document above the element, or, with `window`, from that window's own
+    /// element (a program has no Document). It reads only the accessibility tree, so
     /// it works on a window other windows cover, where UIA ElementFromPoint
-    /// would find the covering window. Null when there is no Document above
+    /// would find the covering window. Null when there is no such root above
     /// the element or a read failed: that proves nothing.
     /// </summary>
-    public static bool? PageHitReaches(IUIAutomationElement* el, double x, double y)
+    public static bool? PageHitReaches(IUIAutomationElement* el, double x, double y, HWND window = default)
     {
         const int MaxChildrenPerLevel = 2000, MaxChildReads = 4000;
         var owned = new List<nint>();
@@ -421,7 +422,7 @@ internal static unsafe class Uia
             for (int depth = 0; depth < 64; depth++)
             {
                 var e = (IUIAutomationElement*)current;
-                if ((int)e->CurrentControlType == DocumentControlType) root = current;
+                if (window == HWND.Null ? (int)e->CurrentControlType == DocumentControlType : e->CurrentNativeWindowHandle == window) root = current;
                 var parent = RawWalker->GetParentElement(e);
                 if (parent == null) break;
                 current = (nint)parent;
