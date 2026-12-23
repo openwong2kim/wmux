@@ -80,7 +80,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { answerWithoutQuestion, cardMarkNews, cardMarksOf } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -683,6 +683,7 @@ export class HandoffRouter {
   summarize(id: string): HandoffWakeSummary | null {
     const h = this.records.get(id);
     if (!h) return null;
+    if (h.to.kind === 'bot') noteWordsShown(h.to.botId, h.marks);
     // A signed-in task's data goes to no conversation without its mark.
     const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? withoutSignedIn(h) : h.payload;
     return {

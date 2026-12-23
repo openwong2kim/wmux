@@ -9,7 +9,7 @@
 // when the attempt ends; its PreToolUse hook and canUseTool both ask it.
 
 import { GUEST_TURN_SURFACE_REFUSAL, LOOK_TURN_SURFACE_REFUSAL } from '../../shared/botSurface';
-import { conversationSignedIn, markConversationSaved, signedInRefusal } from './conversationMarks';
+import { conversationMaybeSignedIn, markConversationSaved, signedInRefusal } from './conversationMarks';
 import { redactStoredSecrets } from './secretRedaction';
 import { guestGateProvenance, lookGate } from './wakeTaint';
 
@@ -17,6 +17,7 @@ export const BOT_WEB_SEARCH_TOOL = 'WebSearch';
 
 export const BOT_WEB_LIMITS = {
   SEARCHES_PER_TURN: 8,
+  /** Characters of the query and the domains together. */
   QUERY_MAX: 400,
   /** Domains a search may be limited to, and one's length. */
   DOMAINS_MAX: 20,
@@ -41,12 +42,18 @@ export interface BotWebGateDeps {
   mark?: (botId: string) => Promise<void>;
 }
 
+/** A host name with a dot: labels of at most 63 letters, digits and hyphens. */
+const HOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
 function domains(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length > BOT_WEB_LIMITS.DOMAINS_MAX) return null;
-  return raw.every((d) => typeof d === 'string' && /^[a-z0-9.-]+$/i.test(d) && d.length <= BOT_WEB_LIMITS.DOMAIN_MAX) ? (raw as string[]) : null;
+  return raw.every((d) => typeof d === 'string' && d.length <= BOT_WEB_LIMITS.DOMAIN_MAX && HOST_NAME.test(d)) ? (raw as string[]) : null;
 }
 
-/** The search as it may go out, or why not. Pure but for the secrets matched. */
+/** The search as it may go out, or why not. Pure but for the secrets matched:
+ *  a best effort that finds a stored value as it is written, in one part or
+ *  over the parts of one search; not one that is encoded, reworded or spread
+ *  over several searches. */
 export function checkWebSearchInput(raw: unknown): BotWebDecision {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const query = typeof r.query === 'string' ? r.query.trim() : '';
@@ -59,7 +66,9 @@ export function checkWebSearchInput(raw: unknown): BotWebDecision {
     if (!list) return { ok: false, reason: `${key} is a list of at most ${BOT_WEB_LIMITS.DOMAINS_MAX} host names` };
     input[key] = list;
   }
-  for (const text of [query, ...((input.allowed_domains as string[]) ?? []), ...((input.blocked_domains as string[]) ?? [])]) {
+  const parts = [query, ...((input.allowed_domains as string[]) ?? []), ...((input.blocked_domains as string[]) ?? [])];
+  if (parts.join('').length > BOT_WEB_LIMITS.QUERY_MAX) return { ok: false, reason: `a query and its domains are at most ${BOT_WEB_LIMITS.QUERY_MAX} characters together` };
+  for (const text of [...parts, parts.join(''), parts.join(' ')]) {
     if (redactStoredSecrets(text) !== text) return { ok: false, reason: 'the search holds a stored secret' };
   }
   return { ok: true, input };
@@ -92,8 +101,8 @@ export class BotWebGate {
       on = false;
     }
     if (!on) return 'the owner switched web search off for this bot';
-    // Unknown reads as signed in.
-    if (conversationSignedIn(this.botId)) return signedInRefusal('search the web', this.botId);
+    // Unknown reads as signed in, also after the wake that could not be told.
+    if (conversationMaybeSignedIn(this.botId)) return signedInRefusal('search the web', this.botId);
     return null;
   }
 

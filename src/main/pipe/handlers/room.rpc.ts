@@ -31,7 +31,7 @@
 import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
-import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, signedInRefusal } from '../../factory/conversationMarks';
+import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, noteWordsShown, signedInRefusal } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -692,6 +692,7 @@ function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, cards: T[]
   for (const c of cards) {
     const news = cardMarkNews(botId, c.marks);
     if (news) markConversation(botId, news);
+    noteWordsShown(botId, c.marks);
   }
   return cards;
 }

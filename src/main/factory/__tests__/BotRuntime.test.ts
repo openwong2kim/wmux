@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -1096,6 +1096,8 @@ describe('BotRuntime', () => {
     r.adapters[0].end();
     await settle(10);
     expect(r.queue.get(first!.id)?.state).toBe('done');
+    // Its record is written with the mark when the turn ends.
+    expect(r.sessions.get(id)?.tainted).toBe(true);
     r.runtime.newConversation(id);
     r.sessions.set(id, { sessionId: 'sess-1', tainted: false, signedIn: false, repoPath: null, model: null, updatedAt: clock });
     r.runtime.wake(id);
@@ -1209,6 +1211,35 @@ describe('BotRuntime', () => {
     await settle();
     expect(r.adapters[0].prompts[0]).not.toContain('THE OWNER SAID THIS TO A');
     expect(r.adapters[0].prompts[0]).toContain('SAID TO THIS BOT');
+  });
+
+  it('a conversation shown a mail\'s card with a signed-in task\'s data searches nothing, also after a restart, and is marked with nothing else', async () => {
+    let id = '';
+    let shown = false;
+    const mail = () => ({ version: 1, id: 'm1', seq: 1, workspaceId: 'ws-1', threadId: 'general', kind: 'status', at: 1, title: 'A mail came in', actor: { kind: 'bot', workspaceId: 'ws-1', botId: id }, marks: { botId: id, conversation: 'mail', tainted: true, signedIn: true, ofWake: true } });
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: shown ? [mail() as never] : [], truncated: false }) });
+    const r = rig();
+    id = createBot(r);
+    const turn = async () => { must(r.runtime.wake(id, { threadId: 'general' })); await settle(10); const maybe = conversationMaybeSignedIn(id); r.adapters.at(-1)!.end(); await settle(10); return maybe; };
+    expect(await turn()).toBe(false);
+    shown = true;
+    expect(await turn()).toBe(true);
+    expect(r.adapters.at(-1)!.prompts.at(-1)).toContain('A mail came in');
+    expect(r.sessions.get(id)).toMatchObject({ tainted: false, signedIn: false, maybeSignedIn: true });
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    shown = false;
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    expect([conversationMaybeSignedIn(id), conversationSignedIn(id)]).toEqual([true, false]);
+    again.adapters.at(-1)!.end();
+    await settle(10);
+    expect(again.runtime.newConversation(id).ok).toBe(true);
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    expect(conversationMaybeSignedIn(id)).toBe(false);
   });
 
   it('a new conversation is not shown what the bot wrote in a marked one, and still is shown the owner\'s words and another bot\'s', async () => {

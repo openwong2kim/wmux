@@ -29,10 +29,10 @@ vi.mock('../../account/AccountRotationService', () => ({
 
 import { ClaudeSdkAdapter } from '../ClaudeSdkAdapter';
 import type { BotBinding } from '../../../shared/bot';
-import { BOT_WEB_LIMITS } from '../../factory/botWeb';
+import { BOT_WEB_LIMITS, BotWebGate, checkWebSearchInput } from '../../factory/botWeb';
 import { setRedactedSecrets } from '../../factory/secretRedaction';
 import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
-import { __resetConversationMarksForTesting, conversationTainted, markConversation, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationMarks, conversationTainted, holdSignedInForWake, markConversation, maybeSignedInNoted, noteWordsShown, releaseWakeHold, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -103,6 +103,66 @@ async function turn(opts: { web?: () => boolean; exec?: boolean } = {}) {
 const query = { query: 'wmux release notes' };
 
 describe('a bot\'s web search', () => {
+  it('the gate itself refuses a guest\'s wake, a look, and a conversation that once ran a wake that could not be told', async () => {
+    const mark = vi.fn(async () => undefined);
+    const gate = new BotWebGate(BINDING.botId, { enabled: () => true, ended: () => false, mark });
+    running = wake({ kind: 'guest', guestId: 'g', text: 'search this' } as unknown as WakeReason);
+    expect((await gate.decide(query, 'g')).ok).toBe(false);
+    running = wake({ kind: 'look' } as unknown as WakeReason);
+    expect((await gate.decide(query, 'l')).ok).toBe(false);
+    running = wake({ kind: 'human', text: 'look it up', source: 'desktop' });
+    const clean = { tainted: false, signedIn: false };
+    holdSignedInForWake(BINDING.botId);
+    expect((await gate.decide(query, 'h0')).ok).toBe(false);
+    releaseWakeHold(BINDING.botId);
+    expect(maybeSignedInNoted(BINDING.botId)).toBe(true);
+    // Resumed as it was saved, it is still that conversation; a fresh one is not.
+    startConversation(BINDING.botId, clean, { maybeSignedIn: true });
+    expect(await gate.decide(query, 'h1')).toMatchObject({ ok: false, reason: expect.stringContaining('signed-in') });
+    // A card that holds a signed-in task's data, written in a mail's own conversation.
+    startConversation(BINDING.botId, clean, { fresh: true });
+    const mail = { botId: BINDING.botId, conversation: 'mail', tainted: true as const, ofWake: true as const };
+    noteWordsShown(BINDING.botId, mail);
+    expect(maybeSignedInNoted(BINDING.botId)).toBe(false);
+    noteWordsShown(BINDING.botId, { ...mail, signedIn: true });
+    expect((await gate.decide(query, 'h2')).ok).toBe(false);
+    // Everything else goes on.
+    expect(conversationMarks(BINDING.botId)).toEqual(clean);
+    expect(mark).not.toHaveBeenCalled();
+    // A wake's own conversation says nothing about the bot's.
+    startConversation(BINDING.botId, clean, { fresh: true });
+    startConversation(BINDING.botId, { tainted: true, signedIn: false }, { ofWake: true });
+    holdSignedInForWake(BINDING.botId);
+    releaseWakeHold(BINDING.botId);
+    startConversation(BINDING.botId, clean, { fresh: true });
+    expect((await gate.decide(query, 'h3')).ok).toBe(true);
+    expect(mark).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up on a mark that is not saved in time', async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = new BotWebGate(BINDING.botId, { enabled: () => true, ended: () => false, mark: () => new Promise(() => undefined) });
+      let answer: { ok: boolean } | null = null;
+      void gate.decide(query, 'slow').then((d) => { answer = d; });
+      await vi.advanceTimersByTimeAsync(BOT_WEB_LIMITS.SAVE_MS - 1);
+      expect(answer).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answer).toMatchObject({ ok: false, reason: expect.stringContaining('could not save') });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes host names only, counts them with the query, and finds a secret split over the parts', () => {
+    const ok = (input: Record<string, unknown>) => checkWebSearchInput(input).ok;
+    expect(ok({ query: 'a', allowed_domains: ['docs.example.com', 'xn--bcher-kva.example'] })).toBe(true);
+    for (const d of ['localhost', 'a..b', '-a.com', 'a-.com', '.com', `${'a'.repeat(64)}.com`]) expect(ok({ query: 'a', blocked_domains: [d] })).toBe(false);
+    expect(ok({ query: 'x'.repeat(390), allowed_domains: ['example.com'] })).toBe(false);
+    setRedactedSecrets([{ name: 'TOKEN', value: 'hunter2-hunter2.example.com' }]);
+    expect(ok({ query: 'hunter2-', allowed_domains: ['hunter2.example.com'] })).toBe(false);
+  });
+
   it('is in the session only where the owner switched it on, also for a bot with no repository and no commands', async () => {
     for (const web of [undefined, () => false, () => { throw new Error('unreadable'); }]) {
       const off = await turn({ web });
@@ -173,6 +233,10 @@ describe('a bot\'s web search', () => {
     stopped.adapter.interrupt();
     expect(await stopped.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('over') });
     await stopped.finish();
+    const disposed = await turn({ web: () => true });
+    disposed.adapter.dispose();
+    expect(await disposed.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('over') });
+    await disposed.finish();
   });
 
   it('refuses a query that is too long or holds a stored secret, and passes on only what a search takes', async () => {

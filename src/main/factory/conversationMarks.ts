@@ -52,6 +52,9 @@ const heldForWake = new Set<string>();
  *  (thrown away with it). */
 const ids = new Map<string, string>();
 const ofWake = new Set<string>();
+/** Bots whose own conversation ran such a wake, or was shown a card of one
+ *  (noteMaybeSignedIn): read by the web gate only (conversationMaybeSignedIn). */
+const maybeSignedIn = new Set<string>();
 let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
@@ -64,12 +67,17 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  conversation still has in it what it read before. `other`: a resumed one
  *  that is not the one the bot had last, so what that record holds is not
  *  what this conversation read. `id`: a resumed one's (conversationId).
- *  `ofWake`: one wake's own, thrown away with it. */
-export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean } = {}): void {
+ *  `ofWake`: one wake's own, thrown away with it. `maybeSignedIn`: as saved
+ *  with a resumed one. */
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; maybeSignedIn?: boolean } = {}): void {
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
   ids.set(botId, opts.id ?? randomUUID());
   if (opts.ofWake) ofWake.add(botId);
   else ofWake.delete(botId);
+  if (!opts.ofWake) {
+    maybeSignedIn.delete(botId);
+    if (opts.maybeSignedIn) maybeSignedIn.add(botId);
+  }
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
 }
@@ -133,9 +141,42 @@ export function endConversation(botId: string): void {
 /** The bot's running wake may carry a signed-in task's data but cannot be
  *  told (wakeTaint.ts wakeSignedIn 'unknown'): its conversation reads as
  *  signed-in until the wake ends (releaseWakeHold). The saved marks, and
- *  conversationMarks, do not change. */
+ *  conversationMarks, do not change; the bot's own conversation stays unknown
+ *  to conversationMaybeSignedIn. */
 export function holdSignedInForWake(botId: string): void {
-  if (marks.has(botId)) heldForWake.add(botId);
+  if (!marks.has(botId)) return;
+  heldForWake.add(botId);
+  noteMaybeSignedIn(botId);
+}
+
+/** The bot's own conversation may hold a signed-in task's data: it searches
+ *  nothing from now on (botWeb.ts), and everything else goes on. Saved with
+ *  it. */
+function noteMaybeSignedIn(botId: string): void {
+  const m = marks.get(botId);
+  if (!m || ofWake.has(botId) || maybeSignedIn.has(botId)) return;
+  maybeSignedIn.add(botId);
+  tellListener(botId, m);
+}
+
+/** The bot was shown words with these marks. What it wrote of a signed-in
+ *  task's data in a wake's own conversation marks nothing (cardMarkNews). */
+export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
+  if (s?.ofWake && s.signedIn && s.botId === botId) noteMaybeSignedIn(botId);
+}
+
+/** Whether noteMaybeSignedIn holds for the live conversation, for its saved
+ *  record. */
+export function maybeSignedInNoted(botId: string): boolean {
+  return !ofWake.has(botId) && maybeSignedIn.has(botId);
+}
+
+function tellListener(botId: string, m: ConversationMarks): void {
+  try {
+    listener?.(botId, { ...m });
+  } catch (err) {
+    console.warn(`[factory] conversation mark of ${botId} not saved: ${String(err)}`);
+  }
 }
 
 /** The wake that held the mark ended. */
@@ -154,11 +195,7 @@ export function markConversation(botId: string, mark: keyof ConversationMarks, o
   if (!m || m[mark]) return;
   m[mark] = true;
   if (mark === 'signedIn') m.tainted = true;
-  try {
-    listener?.(botId, { ...m });
-  } catch (err) {
-    console.warn(`[factory] conversation mark of ${botId} not saved: ${String(err)}`);
-  }
+  tellListener(botId, m);
 }
 
 /** Set one mark and resolve once the saved conversation carries it on disk;
@@ -182,6 +219,12 @@ export function conversationMarks(botId: string): ConversationMarks | null {
  *  its turn, which always has one). */
 export function conversationSignedIn(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.signedIn !== false;
+}
+
+/** conversationSignedIn, or an earlier wake of this conversation could not be
+ *  told clean of a signed-in task's data: for what leaves this computer. */
+export function conversationMaybeSignedIn(botId: string): boolean {
+  return maybeSignedIn.has(botId) || conversationSignedIn(botId);
 }
 
 /** Whether the bot's running wake holds its conversation as signed-in
@@ -229,5 +272,6 @@ export function __resetConversationMarksForTesting(): void {
   heldForWake.clear();
   ids.clear();
   ofWake.clear();
+  maybeSignedIn.clear();
   listener = null;
 }
