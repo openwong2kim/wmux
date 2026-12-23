@@ -583,6 +583,12 @@ export function hermesGatewayStateUnreadable(root: string): boolean {
   }
 }
 
+/** Whether `state` was written before this computer last started: its gateway
+ *  is gone, whatever has its PID now. */
+export function hermesGatewayStateStale(state: Pick<HermesGatewayState, 'writtenAt'>, bootedAt = Date.now() - os.uptime() * 1000): boolean {
+  return state.writtenAt < bootedAt - 60_000;
+}
+
 const samePath = (a: string, b: string): boolean => {
   try {
     return fs.realpathSync(a) === fs.realpathSync(b);

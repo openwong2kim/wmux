@@ -1034,7 +1034,7 @@ export class AcpBrainAdapter implements BrainAdapter {
           const message = response.error.message ?? 'ACP prompt failed';
           // Own mode: a prompt that failed may still run in the owner's
           // gateway, whose turn outlives the agent; it is never sent again.
-          // A session that is gone already fails in session/load.
+          // One Hermes no longer has is refused instead (below).
           if (resumingUnvalidated && !producedContent && attempt === 0 && !own) {
             // Dead persisted session (possibly reported as a successful
             // empty load): drop it and retry once on a fresh session.
@@ -1066,6 +1066,14 @@ export class AcpBrainAdapter implements BrainAdapter {
           }
           yield { type: 'error', message };
           return;
+        }
+        // Hermes loads a session it no longer has without an error, and refuses
+        // its prompt before anything ran: a new session gets the message.
+        if (own && resumingUnvalidated && !producedContent && attempt === 0 && response.result?.stopReason === 'refusal') {
+          this._sessionId = null;
+          this._sessionAttached = false;
+          this._resumeUnvalidated = false;
+          continue;
         }
         // A completed turn validates whatever session it ran on, and consumes
         // the one-shot bootstrap context (it is now part of the transcript).
