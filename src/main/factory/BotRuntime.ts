@@ -1585,7 +1585,7 @@ export class BotRuntime {
       // provenance runs there; its marks are never saved). A wake that
       // cannot be told runs as signed-in, held for this wake only.
       if (signedIn === true) markConversation(botId, 'signedIn');
-      else if (signedIn === 'unknown') holdSignedInForWake(botId);
+      else if (signedIn === 'unknown') holdSignedInForWake(botId, !ephemeral);
       // My Hermes is not shown photos: the adapter says one was sent.
       const photos = this.wakePhotos(profile, item);
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;

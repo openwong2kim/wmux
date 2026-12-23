@@ -1096,6 +1096,8 @@ describe('BotRuntime', () => {
     r.adapters[0].end();
     await settle(10);
     expect(r.queue.get(first!.id)?.state).toBe('done');
+    // Its record is written with the mark when the turn ends.
+    expect(r.sessions.get(id)?.tainted).toBe(true);
     r.runtime.newConversation(id);
     r.sessions.set(id, { sessionId: 'sess-1', tainted: false, signedIn: false, repoPath: null, model: null, updatedAt: clock });
     r.runtime.wake(id);

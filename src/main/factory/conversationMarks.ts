@@ -45,6 +45,9 @@ const marks = new Map<string, ConversationMarks>();
 /** Bots whose running wake cannot be told clean of a signed-in task's data:
  *  read as signed-in for that wake only, never saved (holdSignedInForWake). */
 const heldForWake = new Set<string>();
+/** Bots whose own conversation ran such a wake: kept until a fresh one starts,
+ *  read by the web gate only (conversationMaybeSignedIn), never saved. */
+const maybeSignedIn = new Set<string>();
 let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
@@ -59,6 +62,7 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  what this conversation read. */
 export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean } = {}): void {
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
+  if (opts.fresh) maybeSignedIn.delete(botId);
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
 }
@@ -72,9 +76,12 @@ export function endConversation(botId: string): void {
 /** The bot's running wake may carry a signed-in task's data but cannot be
  *  told (wakeTaint.ts wakeSignedIn 'unknown'): its conversation reads as
  *  signed-in until the wake ends (releaseWakeHold). The saved marks, and
- *  conversationMarks, do not change. */
-export function holdSignedInForWake(botId: string): void {
-  if (marks.has(botId)) heldForWake.add(botId);
+ *  conversationMarks, do not change. `own`: it runs in the bot's own
+ *  conversation, which stays unknown to conversationMaybeSignedIn. */
+export function holdSignedInForWake(botId: string, own = true): void {
+  if (!marks.has(botId)) return;
+  heldForWake.add(botId);
+  if (own) maybeSignedIn.add(botId);
 }
 
 /** The wake that held the mark ended. */
@@ -123,6 +130,12 @@ export function conversationSignedIn(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.signedIn !== false;
 }
 
+/** conversationSignedIn, or an earlier wake of this conversation could not be
+ *  told clean of a signed-in task's data: for what leaves this computer. */
+export function conversationMaybeSignedIn(botId: string): boolean {
+  return maybeSignedIn.has(botId) || conversationSignedIn(botId);
+}
+
 /** Whether the bot's running wake holds its conversation as signed-in
  *  (holdSignedInForWake): the wake may carry a signed-in task's data. */
 export function signedInHeldForWake(botId: string): boolean {
@@ -166,5 +179,6 @@ export function __resetConversationMarksForTesting(): void {
   saver = null;
   marks.clear();
   heldForWake.clear();
+  maybeSignedIn.clear();
   listener = null;
 }
