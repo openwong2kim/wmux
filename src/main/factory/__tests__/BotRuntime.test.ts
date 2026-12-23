@@ -632,7 +632,7 @@ describe('BotRuntime', () => {
     expect(r.runtime.park(other).ok).toBe(true);
   });
 
-  it('an automatic resume lifts only the error park it names', () => {
+  it('a resume that names a park lifts only that one: an error\'s, or the rest of a Stop', () => {
     const r = rig();
     const id = createBot(r);
     r.store.setParked(id, { reason: 'error', at: 7 });
@@ -643,6 +643,17 @@ describe('BotRuntime', () => {
     r.store.setParked(id, { reason: 'error', at: 7 });
     expect(r.runtime.resume(id, 7).ok).toBe(true);
     expect(r.store.get(id)?.parked).toBeUndefined();
+    // Resume all's: resumed and paused again meanwhile, the pause stays.
+    r.runtime.rest(id, 'all');
+    const restedAt = clock;
+    clock += 1;
+    r.runtime.resume(id);
+    r.runtime.park(id);
+    expect(r.runtime.resume(id, restedAt)).toMatchObject({ ok: false, code: 'park_changed' });
+    expect(r.store.get(id)?.parked).toEqual({ reason: 'human', at: clock });
+    r.runtime.resume(id);
+    r.runtime.rest(id, 'all');
+    expect(r.runtime.resume(id, clock).ok).toBe(true);
   });
 
   it('a bot the owner\'s Stop put to rest stays so through a failing turn, a hand park and a restart, until resumed', async () => {

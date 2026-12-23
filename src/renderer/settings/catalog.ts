@@ -249,6 +249,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'computerusehelper', tab: 'computer-use', labelKey: 'settings.computerUseHelper', descKey: 'settings.computerUseHelperDesc', synonyms: 'computer use helper native uia accessibility screen recording permissions reset access tcc 헬퍼 권한 화면 기록' },
   { id: 'computerusestop', tab: 'computer-use', labelKey: 'settings.computerUseStopKey', descKey: 'settings.computerUseStopKeyDesc', synonyms: 'computer use stop abort kill emergency hotkey 정지 중단' },
   { id: 'computeruseask', tab: 'computer-use', labelKey: 'settings.computerUseConsent', descKey: 'settings.computerUseConsentDesc', synonyms: 'computer use consent ask each app prompt permission 앱마다 묻기 동의' },
+  { id: 'computerusefront', tab: 'computer-use', labelKey: 'settings.computerUseFront', descKey: 'settings.computerUseFrontDesc', synonyms: 'computer use bring window front foreground focus interrupt disturb background 창 앞으로 방해' },
   { id: 'computeruseoverlay', tab: 'computer-use', labelKey: 'settings.computerUseOverlay', descKey: 'settings.computerUseOverlayDesc', synonyms: 'computer use agent cursor halo overlay highlight 테두리' },
   { id: 'computeruseotherwmux', tab: 'computer-use', labelKey: 'settings.computerUseOtherWmux', descKey: 'settings.computerUseOtherWmuxDesc', synonyms: 'computer use other wmux instance profile dev build self control test 다른 wmux 자기 제어 프로필' },
   { id: 'siteguides', tab: 'browser', labelKey: 'settings.siteGuides', descKey: 'settings.siteGuidesDesc', synonyms: 'browser site guides notes chrome agent' },

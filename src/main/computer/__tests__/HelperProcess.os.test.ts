@@ -270,6 +270,20 @@ describe('HelperProcess', () => {
     expect(requests()).toEqual(['click', 'releaseInput']);
   });
 
+  it('asks beforeSend at the request\'s turn in the queue, and never sends one it refuses', async () => {
+    const { helper, requests } = makeHelper('ok');
+    let allowed = true;
+    const first = helper.request('listApps', {});
+    const queued = helper.request('type', { snapshotId: 's', target: TARGET, text: 'x' }, () => {
+      if (!allowed) throw new ComputerError('front_not_allowed', 'not now');
+    });
+    allowed = false; // changed while it waits
+    await first;
+    await expect(queued).rejects.toMatchObject({ code: 'front_not_allowed', disposition: 'not_delivered' });
+    await helper.request('listApps', {});
+    expect(requests()).toEqual(['listApps', 'listApps']);
+  });
+
   it('decodes a multibyte character split across stdout chunks', async () => {
     const { helper } = makeHelper('split-utf8');
     const { apps } = await helper.request('listApps', {});

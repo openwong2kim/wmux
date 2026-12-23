@@ -30,6 +30,9 @@ internal sealed record WindowEntry(HWND Hwnd, uint Pid, string Title, string Cla
 {
     public string Id => Win.WindowId(Hwnd);
 
+    /// <summary>The topmost listed window that owns this one (Core Ownership.TopOwner), or Null.</summary>
+    public HWND TopOwner { get; init; }
+
     public JsonObject Json(AppEntry app, string? shellLocation = null)
     {
         var o = new JsonObject
@@ -43,7 +46,7 @@ internal sealed record WindowEntry(HWND Hwnd, uint Pid, string Title, string Cla
             // (CabinetWClass) apart from other windows of the same exe.
             ["className"] = ClassName,
         };
-        if (Owner != HWND.Null) o["ownerId"] = Win.WindowId(Owner);
+        if (TopOwner != HWND.Null) o["ownerId"] = Win.WindowId(TopOwner);
         if (shellLocation != null) o["shellLocation"] = shellLocation;
         if (Focused) o["focused"] = true;
         if (Minimized) o["minimized"] = true;
@@ -71,6 +74,14 @@ internal static unsafe class Apps
             if (bounds.IsEmpty && !minimized) continue;
             list.Add(new WindowEntry(hwnd, pid, Win.Title(hwnd), Win.ClassName(hwnd), bounds,
                 hwnd == foreground, minimized, PInvoke.GetWindow(hwnd, GET_WINDOW_CMD.GW_OWNER)));
+        }
+        var pids = list.ToDictionary(w => (nint)w.Hwnd.Value, w => w.Pid);
+        for (int i = 0; i < list.Count; i++)
+        {
+            var w = list[i];
+            if (w.Owner == HWND.Null) continue;
+            nint top = Ownership.TopOwner((nint)w.Hwnd.Value, Win.OwnerOf, h => pids.TryGetValue(h, out var pid) && pid == w.Pid);
+            list[i] = w with { TopOwner = new HWND(top) };
         }
         return list;
     }

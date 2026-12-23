@@ -9,6 +9,7 @@ import { RpcRouter } from '../../RpcRouter';
 import { registerInputRpc } from '../input.rpc';
 import { shownOf, type DeliveryPresence, type UnsentPaste } from '../../../../shared/deliveryPresence';
 import { companyHireNotice } from '../../../../shared/company';
+import { PENDING_PER_PANE_CAP, PENDING_TEXT_MAX } from '../../../../shared/heldDelivery';
 import type { BrowserWindow } from 'electron';
 import type { PTYManager } from '../../../pty/PTYManager';
 import { sendToRenderer } from '../_bridge';
@@ -16,6 +17,7 @@ import { sendToRenderer } from '../_bridge';
 vi.mock('../_bridge', () => ({ sendToRenderer: vi.fn() }));
 
 const FREE = '⏺ Done.\n\n──────────\n❯ ';
+const DIALOG = 'Do you want to proceed?\n\n❯ 1. Yes\n  2. No\n\nEsc to cancel';
 const PROCESS: DeliveryPresence = { tier: 'process', slug: 'claude', input: 'full', bracketedPaste: true };
 /** At the Enter: the box does not show this paste (Claude collapsed or scrolled it), so it is left there. */
 const NOT_SHOWN: DeliveryPresence = { tier: 'none', reason: 'composer-busy', pasteShown: false };
@@ -33,6 +35,10 @@ let lagReads: Record<string, number>;
 /** How many reads each write to a pane stays uncounted for. */
 let lagAfterWrite: Record<string, number>;
 let logs: string[];
+/** The agent the daemon names in the pane. */
+let paneAgent: string;
+/** What the gate reads of the screen, the last one kept (null: unreadable); empty: a free pane. */
+let screens: Array<string | null>;
 /** The daemon reports no input count (an older daemon). */
 let noCount: boolean;
 let turnStartedAt: number | undefined;
@@ -42,7 +48,9 @@ let turnStartedAt: number | undefined;
  */
 let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; token: string; paste?: UnsentPaste }>; accept: boolean; dropped?: number;
   /** Its answer to a take-back (absent: a daemon without one), and the text each was asked with (undefined: a held one). */
-  takeBack?: 'gone' | 'left' | 'no-box' | 'unknown'; asked?: Array<UnsentPaste | undefined> } | null;
+  takeBack?: 'gone' | 'left' | 'no-box' | 'unknown'; asked?: Array<UnsentPaste | undefined>;
+  /** A take-back takes this long. */
+  erasing?: Promise<void> } | null;
 /** How many of the daemon's next agent-state reads fail (a timeout). */
 let unreadable: number;
 /** How many times the daemon counts each held write (its chunks that landed). */
@@ -72,7 +80,7 @@ function harness() {
       if (lag) lagReads[id] -= 1;
       const count = writes.filter((w) => w.id === id).length * (daemonHold ? heldChunks : 1) + (keys[id] ?? 0) - lag;
       return {
-        agentName: 'Claude Code', agentStatus: 'waiting', agentVerified: true, incarnationId: 'inc-1',
+        agentName: paneAgent, agentStatus: 'waiting', agentVerified: true, incarnationId: 'inc-1',
         inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: 60_000,
         ...(noCount ? {} : { keyInputRevision: count }),
         ...(daemonHold ? { unsentPasteHeld: daemonHold.held[id] ?? false } : {}),
@@ -88,6 +96,7 @@ function harness() {
       ...(daemonHold.takeBack ? {
         takeBackPaste: async (id: string, _token: string, paste?: UnsentPaste) => {
           (daemonHold!.asked ??= []).push(paste);
+          await daemonHold!.erasing;
           const answer = daemonHold!.takeBack!;
           if (answer === 'gone') daemonHold!.held[id] = false;
           if (answer === 'left') daemonHold!.held[id] = true;
@@ -121,7 +130,10 @@ function harness() {
         onPresence(check.phase);
         return answers.length > 1 ? answers.shift() : answers[0];
       },
-      readScreenText: async () => FREE,
+      readScreenText: async () => {
+        const text = screens.length > 1 ? screens.shift() : screens[0];
+        return text === undefined ? FREE : text;
+      },
       readTurnStartedAt: () => turnStartedAt,
       sleep: async (ms: number) => {
         clock += ms;
@@ -169,6 +181,8 @@ beforeEach(() => {
   lagReads = {};
   lagAfterWrite = {};
   logs = [];
+  screens = [];
+  paneAgent = 'Claude Code';
   noCount = false;
   daemonHold = null;
   unreadable = 0;
@@ -368,6 +382,178 @@ describe('a paste left unsent in the input box (#3390)', () => {
       // The held paste, by no text of main's; main itself typed no Ctrl+U.
       expect(daemonHold.asked).toEqual([undefined]);
       expect(writes.some((w) => w.data === '\x15')).toBe(false);
+    });
+
+    it('a task\'s message the daemon took back whole is stored and typed later; one it did not, or no task\'s, is not', async () => {
+      const SHOWN: DeliveryPresence = { tier: 'none', reason: 'not-foreground', pasteShown: true };
+      for (const [takeBack, opts, stored] of [
+        ['gone', { senderTaskIds: ['t-1'] }, true], ['gone', undefined, false],
+        ['left', { senderTaskIds: ['t-1'] }, false], ['unknown', { senderTaskIds: ['t-1'] }, false], ['no-box', { senderTaskIds: ['t-1'] }, false],
+      ] as const) {
+        writes = [];
+        daemonHold = { held: {}, reports: [], accept: true, takeBack };
+        const wiring = harness();
+        answers = [PROCESS, PROCESS, SHOWN];
+        const res = await wiring.gatedSubmit('pty-a', 'a reply', 'Claude Code', opts as never);
+        expect(res, takeBack).toMatchObject({ ok: false, pasted: true });
+        expect((res as { stored?: true }).stored === true, takeBack).toBe(stored);
+        if (!stored) continue;
+        answers = [PROCESS];
+        writes = [];
+        keys['pty-a'] = 0;
+        stops('pty-a');
+        await vi.waitFor(() => expect(written()).toEqual(['\x1b[200~a reply\x1b[201~', '\r']), { timeout: 5_000 });
+      }
+    });
+
+    it('a gate still undecided at the Enter: taken back whole on the daemon\'s proof and typed later; anything less stays as it was', async () => {
+      const SHOWN: DeliveryPresence = { ...PROCESS, pasteShown: true } as DeliveryPresence;
+      const opts = { senderTaskIds: ['t-1'] };
+      for (const [takeBack, atEnter, screen, reason, asked] of [
+        ['gone', SHOWN, null, 'gate_unavailable', 1],
+        ['left', SHOWN, null, 'gate_unavailable', 1],
+        ['no-box', SHOWN, null, 'gate_unavailable', 1],
+        // The daemon does not find it in the agent's box: not asked to erase.
+        ['gone', NOT_SHOWN, null, 'gate_unavailable', 0],
+        // A dialog on the screen: no key at all.
+        ['gone', SHOWN, DIALOG, 'approval_pending', 0],
+      ] as const) {
+        const name = `${takeBack} ${reason} ${asked}`;
+        writes = [];
+        keys = {};
+        screens = [FREE, screen];
+        daemonHold = { held: {}, reports: [], accept: true, takeBack };
+        const wiring = harness();
+        answers = [PROCESS, PROCESS, atEnter];
+        const gone = takeBack === 'gone' && asked === 1;
+        const res = await wiring.gatedSubmit('pty-a', 'a reply', 'Claude Code', opts);
+        expect(res, name).toMatchObject({ ok: false, reason, pasted: true, ...(gone ? { cleared: true, takenBack: true, stored: true } : {}) });
+        if (!gone) expect(res, name).not.toHaveProperty('stored');
+        expect(daemonHold.asked ?? [], name).toHaveLength(asked);
+        expect(writes.map((w) => w.data), name).toEqual(['\x1b[200~a reply\x1b[201~']);
+        if (takeBack === 'left') expect(daemonHold.held['pty-a']).toBe(true);
+        // Left where it is, nothing taken back: the daemon is told, as before.
+        expect(daemonHold.reports, name).toHaveLength(takeBack === 'no-box' || asked === 0 ? 1 : 0);
+        if (!gone) continue;
+        screens = [];
+        answers = [PROCESS];
+        writes = [];
+        keys = {};
+        stops('pty-a');
+        await vi.waitFor(() => expect(written()).toEqual(['\x1b[200~a reply\x1b[201~', '\r']), { timeout: 5_000 });
+      }
+    });
+
+    it('a gate still undecided at the Enter: text nobody would type again stays in the box, and the daemon is not asked', async () => {
+      const SHOWN: DeliveryPresence = { ...PROCESS, pasteShown: true } as DeliveryPresence;
+      const fill = Array.from({ length: PENDING_PER_PANE_CAP }, (_, i) => `t-other-${i}`);
+      for (const [name, text, opts, full] of [
+        ['a broadcast', 'please rebase', undefined, false],
+        ['a hand-off', 'please rebase', { waitQuiet: true, expectAgent: 'Claude Code', deadlineAt: clock + 60_000 }, false],
+        ['too long to store', 'x'.repeat(PENDING_TEXT_MAX + 1), { senderTaskIds: ['t-1'] }, false],
+        ['no room to store it', 'a reply', { senderTaskIds: ['t-1'] }, true],
+      ] as const) {
+        keys = {};
+        writes = [];
+        daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone' };
+        const wiring = harness();
+        if (full) {
+          // Every place on the pane is another task's, stored while the gate could not be checked.
+          screens = [null];
+          answers = [PROCESS];
+          for (const id of fill) expect(await wiring.gatedSubmit('pty-a', `text ${id}`, 'Claude Code', { senderTaskIds: [id] }), id).toMatchObject({ stored: true });
+          writes = [];
+        }
+        screens = [FREE, null];
+        answers = [PROCESS, PROCESS, SHOWN];
+        const res = await wiring.gatedSubmit('pty-a', text, 'Claude Code', opts as never);
+        expect(res, name).toMatchObject({ ok: false, reason: 'gate_unavailable', pasted: true });
+        expect(res, name).not.toHaveProperty('takenBack');
+        expect(daemonHold.asked, name).toBeUndefined();
+        expect(writes.some((w) => w.data.includes('\x15')), name).toBe(false);
+        // Left there, the daemon holds the pane as before.
+        expect(daemonHold.reports, name).toHaveLength(1);
+      }
+    });
+
+    it('a stored message whose retry meets an undecided gate is taken back and stays stored', async () => {
+      const SHOWN: DeliveryPresence = { ...PROCESS, pasteShown: true } as DeliveryPresence;
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone' };
+      const wiring = harness();
+      screens = [null];
+      expect(await wiring.gatedSubmit('pty-a', 'a reply', 'Claude Code', { senderTaskIds: ['t-1'] })).toMatchObject({ stored: true });
+      expect(writes).toEqual([]);
+      screens = [FREE, null];
+      answers = [PROCESS, PROCESS, SHOWN];
+      await wiring.retryPendingDeliveries('pty-a');
+      expect(daemonHold.asked).toHaveLength(1);
+      expect(wiring.heldCounts()).toMatchObject([{ taskId: 't-1', count: 1 }]);
+    });
+
+    it('a second message on the task that waited for the pane meanwhile stays behind the one taken back', async () => {
+      let erased: () => void = () => undefined;
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', erasing: new Promise((resolve) => { erased = resolve; }) };
+      const wiring = harness();
+      answers = [PROCESS, PROCESS, { tier: 'none', reason: 'not-foreground', pasteShown: true }];
+      const opts = { senderTaskIds: ['t-1'] };
+      const first = wiring.gatedSubmit('pty-a', 'reply A', 'Claude Code', opts);
+      await vi.waitFor(() => expect(daemonHold?.asked).toHaveLength(1), { timeout: 5_000 });
+      const second = wiring.gatedSubmit('pty-a', 'reply B', 'Claude Code', opts);
+      answers = [PROCESS];
+      erased();
+      expect(await first).toMatchObject({ ok: false, takenBack: true, stored: true });
+      expect(await second).toMatchObject({ ok: false, stored: true });
+      expect(written()).toEqual(['\x1b[200~reply A\x1b[201~']);
+      keys['pty-a'] = 0;
+      stops('pty-a');
+      await vi.waitFor(() => expect(written()).toHaveLength(3), { timeout: 5_000 });
+      stops('pty-a');
+      await vi.waitFor(() => expect(written().slice(1)).toEqual(['\x1b[200~reply A\x1b[201~', '\r', '\x1b[200~reply B\x1b[201~', '\r']), { timeout: 5_000 });
+    });
+
+    it('an agent replaced while the text was taken back: the message is not kept for the new one', async () => {
+      for (const [name, change] of [
+        ['its process ended', (w: ReturnType<typeof harness>) => w.agentEnded('pty-a')],
+        ['another agent is there', () => { paneAgent = 'Codex CLI'; }],
+        ['nothing changed', () => undefined],
+      ] as const) {
+        paneAgent = 'Claude Code';
+        keys = {};
+        writes = [];
+        logs = [];
+        let erased: () => void = () => undefined;
+        daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', erasing: new Promise((resolve) => { erased = resolve; }) };
+        const wiring = harness();
+        answers = [PROCESS, PROCESS, { tier: 'none', reason: 'not-foreground', pasteShown: true }];
+        const sent = wiring.gatedSubmit('pty-a', 'a reply', 'Claude Code', { senderTaskIds: ['t-1'] });
+        await vi.waitFor(() => expect(daemonHold?.asked).toHaveLength(1), { timeout: 5_000 });
+        change(wiring);
+        erased();
+        const res = await sent;
+        expect(res, name).toMatchObject({ ok: false, takenBack: true });
+        const kept = name === 'nothing changed';
+        expect((res as { stored?: true }).stored === true, name).toBe(kept);
+        expect(wiring.heldCounts(), name).toHaveLength(kept ? 1 : 0);
+        expect(logs.some((line) => line.includes('could not be stored')), name).toBe(!kept);
+      }
+    });
+
+    it('a message too long to store does not overtake the one taken back either', async () => {
+      let erased: () => void = () => undefined;
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', erasing: new Promise((resolve) => { erased = resolve; }) };
+      const wiring = harness();
+      answers = [PROCESS, PROCESS, { tier: 'none', reason: 'not-foreground', pasteShown: true }];
+      const opts = { senderTaskIds: ['t-1'] };
+      const first = wiring.gatedSubmit('pty-a', 'reply A', 'Claude Code', opts);
+      await vi.waitFor(() => expect(daemonHold?.asked).toHaveLength(1), { timeout: 5_000 });
+      const second = wiring.gatedSubmit('pty-a', 'x'.repeat(PENDING_TEXT_MAX + 1), 'Claude Code', opts);
+      answers = [PROCESS];
+      erased();
+      expect(await first).toMatchObject({ stored: true });
+      const late = await second;
+      expect(late).toMatchObject({ ok: false, detail: expect.stringMatching(/an earlier message on this task/) });
+      expect(late).not.toHaveProperty('stored');
+      expect(written()).toEqual(['\x1b[200~reply A\x1b[201~']);
     });
 
     it('says when the box may have the only copy: a broadcast or a bot\'s message, not a task, a mention or a notice', async () => {

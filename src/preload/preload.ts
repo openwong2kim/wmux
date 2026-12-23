@@ -690,7 +690,7 @@ const electronAPI = {
   // whether this build has the native helper for this OS.
   computerUse: {
     get: () => ipcRenderer.invoke(IPC.COMPUTER_USE_GET) as Promise<ComputerUseSettingsPayload>,
-    set: (patch: { enabled?: boolean; askPerApp?: boolean; overlay?: boolean; allowOtherWmux?: boolean }) =>
+    set: (patch: { enabled?: boolean; askPerApp?: boolean; overlay?: boolean; allowOtherWmux?: boolean; bringToFront?: 'always' | 'never' }) =>
       ipcRenderer.invoke(IPC.COMPUTER_USE_SET, patch) as Promise<ComputerUseSettingsPayload>,
     // macOS: Request access, Reset access, Show helper in Finder.
     permissions: (op: 'request' | 'reset' | 'reveal') =>
@@ -1687,9 +1687,9 @@ const electronAPI = {
         if (botEventSubscribers.size === 0) ipcRenderer.removeListener(BOT_EVENT, onBotEventPush);
       };
     },
-    // `errorAt`: resume only the error park made then (an automatic resume).
-    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, errorAt?: number) =>
-      factoryBotCall(`bot.${action}`, { botId, ...(errorAt !== undefined ? { errorAt } : {}) }),
+    // `parkedAt`: resume only the park made then.
+    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, parkedAt?: number) =>
+      factoryBotCall(`bot.${action}`, { botId, ...(parkedAt !== undefined ? { parkedAt } : {}) }),
     updateBot: (botId: string, patch: Record<string, unknown>) =>
       factoryBotCall('bot.update', { botId, patch }),
     // Remove a bot: its work is stopped, its routines go, its history stays
@@ -1765,7 +1765,7 @@ const electronAPI = {
     claudeAuth: {
       status: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_AUTH_STATUS) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeyStatus | null>,
       setKey: (key: string) =>
-        ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_SET, { key }) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeySetResult | { ok: false; code: string; message: string }>,
+        ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_SET, { key }) as Promise<{ ok: true; status: import('../main/factory/claudeApiKey').ClaudeApiKeyStatus; checked: import('../main/factory/claudeApiKey').ClaudeApiKeyCheck } | { ok: false; code: string; status?: number; message: string }>,
       removeKey: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_REMOVE) as Promise<{ ok: boolean; status?: import('../main/factory/claudeApiKey').ClaudeApiKeyStatus }>,
       check: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_CHECK) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeyCheck | { ok: false; code: string; message: string }>,
     },
