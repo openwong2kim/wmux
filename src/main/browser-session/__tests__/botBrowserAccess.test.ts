@@ -51,6 +51,15 @@ describe('browserWorkerAnswer', () => {
     }
   });
 
+  it('asks for a fresh claim only when there is none, never for a claim that is another pane\'s', () => {
+    for (const claim of [undefined, { kind: 'stale' as const }]) {
+      for (const taskOf of [deps().taskOf, () => undefined]) {
+        expect(refusal(browserWorkerAnswer(call({ claim }), deps({ taskOf })))).toContain('workspace claim is no longer valid');
+      }
+    }
+    expect(refusal(browserWorkerAnswer(call({ claim: { kind: 'bound', workspaceId: 'ws-other', ptyId: PTY } }), deps()))).toContain('Do not retry');
+  });
+
   it('with an unreadable pane record the browser worker is refused and the owner\'s agents go on', () => {
     for (const taskOf of [() => undefined, () => { throw new Error('unreadable'); }]) {
       expect(refusal(browserWorkerAnswer(call(), deps({ taskOf })))).toContain('could not identify');

@@ -520,6 +520,18 @@ export class WebviewCdpManager {
     return [...this.guestState].filter(([, gs]) => gs.discarded && gs.botId === botId && gs.workspaceId === workspaceId).pop()?.[0];
   }
 
+  /** A sleeping tab that was closed: nothing is left to wake. Whose it was
+   *  stays known, as for a tab closed while awake. */
+  forget(surfaceId: string): void {
+    const gs = this.guestState.get(surfaceId);
+    if (gs) gs.discarded = false;
+  }
+
+  /** The workspace a known tab was last registered in, asleep or not. */
+  workspaceOfTab(surfaceId: string): string | undefined {
+    return (this.sessions.get(surfaceId) ?? this.guestState.get(surfaceId))?.workspaceId;
+  }
+
   /** The bot whose own profile a known tab uses, asleep or not. */
   botOfTab(surfaceId: string): string | undefined {
     return (this.sessions.get(surfaceId) ?? this.guestState.get(surfaceId))?.botId;

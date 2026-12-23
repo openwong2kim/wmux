@@ -76,6 +76,8 @@ describe('WebviewCdpManager', () => {
     expect(manager.isDiscarded('bots')).toBe(true);
     expect([manager.botOfTab('bots'), manager.sleepingBotTab('bot-0000beef', 'ws-1'), manager.sleepingBotTab('bot-0000beef', 'ws-2')]).toEqual(['bot-0000beef', 'bots', undefined]);
     expect(await manager.ensureAwake(undefined, 'ws-1')).toBeNull();
+    manager.forget('bots');
+    expect([manager.isDiscarded('bots'), manager.sleepingBotTab('bot-0000beef', 'ws-1'), manager.botOfTab('bots'), manager.workspaceOfTab('bots')]).toEqual([false, undefined, 'bot-0000beef', 'ws-1']);
     vi.mocked(webContents.fromId).mockImplementation(() => mockWebContents as never);
   });
 

@@ -60,6 +60,7 @@ import { en } from '../i18n/locales/en';
 import {
   closeBrowserTabInWorkspace,
   closeBrowserTabsOfPartition,
+  isBotTabOutOfReach,
   decideBrowserClose,
   handleBrowserTabsRpc,
 } from '../utils/browserTabs';
@@ -3450,6 +3451,7 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     }
 
     if (decision.kind === 'bySurface') {
+      if (isBotTabOutOfReach(store.workspaces, params)) return { error: 'browser.close: no browser surface found' };
       // Scoped, workspace-exact close through the same helper browser.tabs uses,
       // so a foreign or missing id fails identically and the last-surface pane
       // cascade (#143) is preserved.
@@ -3498,6 +3500,7 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
       return { error: `browser.navigate: blocked URL scheme in "${url}"` };
     }
     const surfaceId = typeof params.surfaceId === 'string' ? params.surfaceId : undefined;
+    if (isBotTabOutOfReach(store.workspaces, params)) return { error: `browser: surface ${surfaceId} not found or not a browser` };
     return handleBrowserNavigate(store, url, surfaceId);
   }
 
@@ -4756,7 +4759,8 @@ function findActiveBrowserWebview(
   const leaves = getLeafPanes(ws.rootPane);
   for (const leaf of leaves) {
     const activeSurface = leaf.surfaces.find((s) => s.id === leaf.activeSurfaceId);
-    if (activeSurface?.surfaceType === 'browser') {
+    // Never a bot's own tab: only a call that names one may reach it.
+    if (activeSurface?.surfaceType === 'browser' && !botOfBrowserPartition(activeSurface.browserPartition)) {
       // The Pane component renders a webview with data-surface-id attribute.
       // Escape surfaceId to prevent CSS selector injection
       const safeSurfaceId = CSS.escape(activeSurface.id);

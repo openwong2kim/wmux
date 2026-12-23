@@ -2374,7 +2374,8 @@ registerElementShotHandler(() => mainWindow);
 // Private browser tabs: the renderer asks once the last one has closed. The
 // clear waits for the closed tabs' guests to be destroyed (tracked here).
 trackPrivateBrowserContents();
-setBotBrowserClearer((botId) => clearBotBrowserData(botId, (partition) => sendToRenderer(() => mainWindow, 'browser.bot.closeTabs', { partition })));
+setBotBrowserClearer((botId) => clearBotBrowserData(botId, (partition) => sendToRenderer(() => mainWindow, 'browser.bot.closeTabs', { partition })),
+  (botId) => getBotStore()?.listRemoved().some((b) => b.id === botId) ?? false);
 denyMediaOutsideMainWindow();
 // Settings › Spell check, from session.json before the first window: off
 // means no session's spellchecker starts (no dictionary download).

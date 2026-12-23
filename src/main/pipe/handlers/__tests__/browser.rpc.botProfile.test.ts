@@ -5,8 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import { RpcRouter } from '../../RpcRouter';
 import { registerBrowserRpc } from '../browser.rpc';
+import { validateResolvedNavigationUrl } from '../../../security/navigationPolicy';
 import { paneClaimOn } from './claimedCaller';
 import { browserWorkerAnswer } from '../../../browser-session/botBrowserAccess';
+import { BROWSER_WORKER_REFUSED_RPC, BROWSER_WORKER_RPC } from '../../../../shared/botBrowser';
 
 const { sessions, contents, sendToRendererMock } = vi.hoisted(() => {
   const made = new Map<string, unknown>();
@@ -41,6 +43,7 @@ interface Tab { surfaceId: string; webContentsId: number; targetId: string; work
 let tabs: Tab[];
 let asleep: Tab[];
 let backend: string;
+let held: string[];
 let router: RpcRouter;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a partial manager
 let cdp: any;
@@ -60,15 +63,18 @@ beforeEach(() => {
   sendToRendererMock.mockImplementation(async () => ({ ok: true }));
   backend = 'builtin';
   asleep = [];
+  held = [];
   tabs = [tab('own', 1, own), tab('owners', 2, 'persist:wmux-default'), tab('others', 3, `persist:wmux-${OTHER}`)];
-  const find = (surfaceId?: string) => (surfaceId ? tabs.find((t) => t.surfaceId === surfaceId) : tabs[tabs.length - 1]) ?? null;
+  const find = (surfaceId?: string) => (surfaceId ? tabs.find((t) => t.surfaceId === surfaceId) : tabs.filter((t) => !t.botId).pop()) ?? null;
   cdp = {
     getTarget: vi.fn(find),
     waitForTarget: vi.fn(async (id: string) => { const t = find(id); if (!t) throw new Error('timeout'); return t; }),
     isDiscarded: (id: string) => asleep.some((t) => t.surfaceId === id),
     ensureAwake: vi.fn(async (id?: string) => { const t = asleep.find((x) => x.surfaceId === id) ?? null; if (t) tabs.push(t); return t; }),
     botOfTab: (id: string) => [...tabs, ...asleep].find((t) => t.surfaceId === id)?.botId,
+    workspaceOfTab: (id: string) => [...tabs, ...asleep].find((t) => t.surfaceId === id)?.workspaceId,
     sleepingBotTab: (botId: string) => asleep.filter((t) => t.botId === botId).pop()?.surfaceId,
+    forget: vi.fn((id: string) => { asleep = asleep.filter((t) => t.surfaceId !== id); }),
     listTargets: () => tabs,
     getCdpPort: () => 18800,
     setCaptureCleanup: vi.fn(),
@@ -82,7 +88,12 @@ beforeEach(() => {
     row: () => ({ taskWorkspaceId: WS, status: 'working', dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'browser' } }),
     bot: () => ({ browser: { enabled: true, source: 'bot' } }),
   }));
-  registerBrowserRpc(router, () => null as unknown as BrowserWindow, cdp as never, { get: () => backend } as never);
+  registerBrowserRpc(router, () => null as unknown as BrowserWindow, cdp as never, { get: () => backend } as never,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+      refusal: (id: string) => (held.includes(id) ? new Error(`${id} is held`) : null),
+      forget: vi.fn(),
+      list: () => held.map((surfaceId) => ({ surfaceId, mode: 'user' })),
+    } as never);
 });
 
 const send = (pty: string, method: string, params: Record<string, unknown> = {}) =>
@@ -176,5 +187,102 @@ describe('a browser worker\'s tabs', () => {
         : { ok: true, action: 'new', tab: { surfaceId: 'new', url: '' } }));
     expect(result(await send(OWNER, 'browser.open', { url: 'https://example.com', openerKey: 'k-owner' }))).toMatchObject({ surfaceId: 'new' });
     expect(sendToRendererMock.mock.calls.pop()).toMatchObject([expect.anything(), 'browser.tabs', { action: 'new', partition: 'persist:wmux-default' }]);
+  });
+
+  it('every method it has either needs no tab, or never lands on another one', async () => {
+    tabs = tabs.filter((t) => t.surfaceId !== 'own');
+    const noTab = ['browser.open', 'browser.tabs', 'browser.surface.adopt', 'browser.navigationPolicy.get', 'browser.cdp.info', 'browser.lease.renew', 'browser.lease.release', 'browser.help.status', 'browser.help.cancel'];
+    for (const method of BROWSER_WORKER_RPC) {
+      if (noTab.includes(method)) continue;
+      const res = await send(WORKER, method, { expression: '1', url: 'https://example.com', selector: '#a', key: 'a', text: 'a' });
+      if (method === 'browser.lease.acquire') expect(result(res)).toEqual({ token: null });
+      else if (method === 'browser.lifecycle.get') expect(result(res)).toEqual({ entries: [] });
+      else expect(error(res), method).toContain('BROWSER_NO_TARGET');
+    }
+    for (const id of [2, 3]) expect(contents.get(id)?.debugger.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for a sleeping tab that was closed', async () => {
+    tabs = tabs.filter((t) => t.surfaceId !== 'own');
+    asleep = [tab('own-asleep', 11, own), tab('own-closed', 12, own)];
+    sendToRendererMock.mockImplementation(async (_w: unknown, method: string) => (method === 'surface.list' ? [{ id: 'own-asleep' }] : { ok: true }));
+    expect(result(await send(WORKER, 'browser.evaluate', { expression: '1' }))).toMatchObject({ value: 'own-asleep' });
+    expect(cdp.ensureAwake.mock.calls.map((c: unknown[]) => c[0])).toEqual(['own-asleep']);
+    asleep = [tab('own-closed', 12, own)];
+    expect(error(await send(WORKER, 'browser.evaluate', { expression: '1', surfaceId: 'own-closed' }))).toContain('closed or still loading');
+    expect(cdp.ensureAwake).toHaveBeenCalledTimes(1);
+    // The bot's tab in another task's workspace is left as it is.
+    asleep = [{ ...tab('own-elsewhere', 13, own), workspaceId: 'ws-2' }];
+    cdp.forget.mockClear();
+    expect(error(await send(WORKER, 'browser.evaluate', { expression: '1', surfaceId: 'own-elsewhere' }))).toContain('BROWSER_NOT_OWNED');
+    expect(cdp.forget).not.toHaveBeenCalled();
+  });
+});
+
+describe('a bot\'s tab, for everyone else', () => {
+  const operator = (method: string, params: Record<string, unknown>) =>
+    router.dispatch({ id: method, method: method as never, params: { workspaceId: WS, ...params } } as never, { operator: true });
+
+  it('is refused to another agent in every method that names it, awake or asleep', async () => {
+    asleep = [tab('own-asleep', 11, own)];
+    // Named by no tab: a token, or a setting.
+    const methods = [...BROWSER_WORKER_RPC, ...BROWSER_WORKER_REFUSED_RPC].filter((m) => m !== 'browser.tabs');
+    for (const surfaceId of ['own', 'own-asleep']) {
+      for (const method of methods) {
+        const res = await send(OWNER, method, { surfaceId, expression: '1', url: 'https://example.com', action: 'get' });
+        // One main does not register here answers as an unknown method.
+        if (error(res).includes('Unknown method')) continue;
+        expect(error(res), `${method} ${surfaceId}`).toContain('BROWSER_NOT_OWNED');
+      }
+      for (const action of ['select', 'close']) {
+        expect(result(await send(OWNER, 'browser.tabs', { action, surfaceId }))).toMatchObject({ ok: false, error: { code: 'BROWSER_TABS_SCOPE_REFUSED' } });
+      }
+    }
+    expect(sendToRendererMock).not.toHaveBeenCalled();
+    expect(cdp.ensureAwake).not.toHaveBeenCalled();
+  });
+
+  it('gives no target for a tab found to be a bot\'s only once it loaded', async () => {
+    const late = tab('late', 21, own);
+    cdp.waitForTarget = vi.fn(async () => { tabs.push(late); return late; });
+    expect(result(await send(OWNER, 'browser.cdp.target', { surfaceId: 'late' }))).toEqual({ error: 'timeout waiting for webview CDP target' });
+    tabs = tabs.filter((t) => t !== late);
+    expect(result(await operator('browser.cdp.target', { surfaceId: 'late' }))).toMatchObject({ surfaceId: 'late' });
+  });
+
+  it('is not in another agent\'s list; the owner sees and reaches it', async () => {
+    sendToRendererMock.mockImplementation(async (_w: unknown, _m: string, p: { action?: string }) =>
+      (p.action === 'list' ? { ok: true, action: 'list', tabs: [{ surfaceId: 'owners', url: '' }, { surfaceId: 'own', url: '', botId: BOT }] } : { ok: true, action: p.action, tab: { surfaceId: 'own', url: '' } }));
+    const ids = (res: unknown) => (result(res).tabs as Array<{ surfaceId: string }>).map((t) => t.surfaceId);
+    expect(ids(await send(OWNER, 'browser.tabs', { action: 'list' }))).toEqual(['owners']);
+    expect(ids(await operator('browser.tabs', { action: 'list' }))).toEqual(['owners', 'own']);
+    expect(result(await operator('browser.evaluate', { surfaceId: 'own', expression: '1' }))).toMatchObject({ value: 'own' });
+    await operator('browser.tabs', { action: 'select', surfaceId: 'own' });
+    expect(sendToRendererMock.mock.calls.at(-1)?.[2]).toMatchObject({ action: 'select', botTabs: 'any' });
+  });
+
+  it('is told to the window as out of reach while main does not know it yet', async () => {
+    await send(OWNER, 'browser.close', { surfaceId: 'loading' });
+    expect(sendToRendererMock.mock.calls.at(-1)?.slice(1)).toEqual(['browser.close', { surfaceId: 'loading', workspaceId: WS }]);
+    await send(WORKER, 'browser.close', { surfaceId: 'own' });
+    expect(sendToRendererMock.mock.calls.at(-1)?.[2]).toMatchObject({ surfaceId: 'own', botTabs: BOT });
+    sendToRendererMock.mockImplementation(async () => ({ ok: true, action: 'list', tabs: [{ surfaceId: 'loading', url: '', botId: BOT }, { surfaceId: 'fresh', url: '' }] }));
+    expect(error(await send(OWNER, 'browser.surface.adopt', { surfaceId: 'loading', openerKey: 'k' }))).toContain('BROWSER_NOT_OWNED');
+    expect(result(await send(OWNER, 'browser.surface.adopt', { surfaceId: 'fresh', openerKey: 'k' }))).toEqual({ ok: true, owner: 'mine' });
+  });
+
+  it('is not navigated when it finishes loading while the address is checked', async () => {
+    const late = tab('late', 21, own);
+    vi.mocked(validateResolvedNavigationUrl).mockImplementationOnce(async () => { tabs.push(late); return { valid: true } as never; });
+    expect(error(await send(OWNER, 'browser.navigate', { surfaceId: 'late', url: 'https://example.com' }))).toContain('BROWSER_NOT_OWNED');
+    expect(contents.get(21)?.debugger.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('taken over by the owner, does not stop another agent closing its own unnamed one', async () => {
+    held = ['own'];
+    sendToRendererMock.mockImplementation(async (_w: unknown, method: string) => (method === 'surface.list' ? [{ id: 'own', surfaceType: 'browser' }, { id: 'owners', surfaceType: 'browser' }] : { ok: true }));
+    expect(result(await send(OWNER, 'browser.close'))).toMatchObject({ ok: true });
+    held = ['owners'];
+    expect(error(await send(OWNER, 'browser.close'))).toContain('held');
   });
 });

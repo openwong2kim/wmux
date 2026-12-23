@@ -34,6 +34,8 @@ export interface BrowserTabsRendererParams {
   surfaceId?: unknown;
   url?: unknown;
   partition?: unknown;
+  /** Main's word on whose bot tabs the caller may reach (isBotTabOutOfReach). */
+  botTabs?: unknown;
 }
 
 interface BrowserTabTarget {
@@ -124,6 +126,22 @@ export function closeBrowserTabInWorkspace(
     state.closePane(target.pane.id, target.workspace.id);
   }
   return closed;
+}
+
+/** Whether `surfaceId` is a tab of a bot's own profile that this call may not
+ *  reach: main says whose it may (`botTabs`: a bot's id, or 'any' for the
+ *  owner). Main checks the tabs it knows; one still loading only shows here. */
+export function isBotTabOutOfReach(workspaces: Workspace[], params: { surfaceId?: unknown; botTabs?: unknown }): boolean {
+  if (typeof params.surfaceId !== 'string' || params.botTabs === 'any') return false;
+  for (const workspace of workspaces) {
+    for (const pane of getWorkspaceLeafPanes(workspace)) {
+      const surface = pane.surfaces.find((s) => s.id === params.surfaceId);
+      if (!surface) continue;
+      const botId = botOfBrowserPartition(surface.browserPartition);
+      return botId !== null && botId !== params.botTabs;
+    }
+  }
+  return false;
 }
 
 /** Close every tab of `partition`, in every workspace, stashed panes included:
@@ -233,6 +251,7 @@ export function handleBrowserTabsRpc(
   if (!workspaceId) return workspaceUnavailable();
 
   const state = deps.getState();
+  if (action !== 'list' && action !== 'new' && isBotTabOutOfReach(state.workspaces, params)) return tabNotFound();
   if (!state.workspaces.some((workspace) => workspace.id === workspaceId)) {
     return workspaceUnavailable();
   }

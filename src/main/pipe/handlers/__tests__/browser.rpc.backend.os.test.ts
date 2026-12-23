@@ -73,6 +73,7 @@ type Backend = 'builtin' | 'external' | 'chrome';
 interface Harness {
   router: RpcRouter;
   cdp: {
+    botOfTab: () => undefined,
     getTarget: ReturnType<typeof vi.fn>;
     ensureAwake: ReturnType<typeof vi.fn>;
     listTargets: ReturnType<typeof vi.fn>;
@@ -92,6 +93,7 @@ function register(opts: { backend?: Backend; hasTarget?: boolean; withStore?: bo
   const hasTarget = opts.hasTarget ?? false;
   const router = dispatchAsClaimedCaller(new RpcRouter());
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn(() => (hasTarget ? TARGET : null)),
     listTargets: vi.fn(() => (hasTarget ? [TARGET] : [])),
     getCdpPort: vi.fn(() => 18800),

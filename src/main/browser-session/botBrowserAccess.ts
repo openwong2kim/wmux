@@ -35,7 +35,11 @@ export interface BrowserWorkerDeps {
 /** Null: not a bot worker's call; it goes on as before. */
 export function browserWorkerAnswer(call: BrowserWorkerCall, deps: BrowserWorkerDeps): BrowserWorkerAnswer | null {
   const refuse = (why: string): BrowserWorkerAnswer => ({ refuse: `${call.method}: BROWSER_SCOPE_REFUSED: ${why}` });
-  const unknown = refuse('wmux could not identify this browser worker\'s pane. Do not retry; report it in your task');
+  // No live claim (the app restarted since): in the words the MCP server walks
+  // again on and runs the call once more (src/mcp/index.ts isClaimRefusal).
+  const unknown = call.claim?.kind !== 'bound'
+    ? refuse('this browser worker\'s workspace claim is no longer valid')
+    : refuse('wmux could not identify this browser worker\'s pane. Do not retry; report it in your task');
   let tasks: string[];
   try {
     tasks = call.ptys.map((p) => deps.taskOf(p)).filter((t): t is string => t !== undefined);

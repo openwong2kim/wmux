@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { sessions, all } = vi.hoisted(() => ({ sessions: new Map<string, unknown>(), all: [] as unknown[] }));
+const { sessions, all, fromPartition } = vi.hoisted(() => {
+  const made = new Map<string, unknown>();
+  return { sessions: made, all: [] as unknown[], fromPartition: vi.fn((p: string) => made.get(p)) };
+});
 vi.mock('electron', () => ({
-  app: { on: vi.fn(), isReady: () => false },
-  session: { fromPartition: (p: string) => sessions.get(p) },
+  app: { on: vi.fn(), isReady: () => false, getPath: () => '/nonexistent-wmux-test' },
+  session: { fromPartition },
   webContents: { getAllWebContents: () => all },
 }));
 
@@ -95,6 +98,34 @@ describe('a bot\'s browser session', () => {
     // The clear waits for the closed page to be gone.
     expect(order.slice(0, 2)).toEqual(['page', 'gone']);
     expect(order).toHaveLength(5);
+  });
+
+  it('makes no profile to clear for a bot that never browsed, and still closes a tab left of it', async () => {
+    const closeTabs = vi.fn(async () => undefined);
+    fromPartition.mockClear();
+    await clearBotBrowserData('bot-00000099', closeTabs);
+    expect(closeTabs).toHaveBeenCalledWith('persist:wmux-bot-00000099');
+    expect(fromPartition).not.toHaveBeenCalled();
+  });
+
+  it('a restored tab of a deleted bot never opens its profile again, and closes', () => {
+    const cleared: string[] = [];
+    setBotBrowserClearer(async (id) => { cleared.push(id); }, (id) => id === 'bot-00000077');
+    try {
+      fromPartition.mockClear();
+      expect(guardBotBrowserPartition('persist:wmux-bot-00000077')).toBe(false);
+      expect(fromPartition).not.toHaveBeenCalled();
+      expect(cleared).toEqual(['bot-00000077']);
+      expect([PARTITION, 'persist:wmux-default', undefined].map(guardBotBrowserPartition)).toEqual([true, true, true]);
+    } finally {
+      setBotBrowserClearer(null);
+    }
+  });
+
+  it('the window asks before it makes a page, and makes none when refused', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'window', 'createWindow.ts'), 'utf8');
+    const handler = src.slice(src.indexOf("'will-attach-webview'"), src.indexOf("'will-navigate'"));
+    expect(handler).toMatch(/if \(!guardBotBrowserPartition\(params\.partition\)\) \{\s*event\.preventDefault\(\);\s*return;/);
   });
 
   it('at start, removes what bots recorded as deleted left, and no other bot\'s', async () => {

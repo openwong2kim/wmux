@@ -763,9 +763,11 @@ export class BotStore implements BotDirectoryApi {
     const recipe = input.recipe === undefined ? undefined : botRecipe(input.recipe);
     if (input.recipe !== undefined && !recipe) return refuse('invalid_argument', 'recipe must be one of the bot recipes');
     if (recipe && recipe.template !== template) return refuse('invalid_argument', `the recipe ${recipe.id} makes a ${recipe.template} bot`);
+    // Not a removed bot's either: its browser profile may still be going.
+    const used = (x: string): boolean => this.bots.has(x) || this.removed.some((r) => r.id === x);
     let id = this.newId();
-    for (let i = 0; this.bots.has(id) && i < 8; i++) id = this.newId();
-    if (!BOT_ID_RE.test(id) || this.bots.has(id)) return refuse('invalid_argument', 'could not mint a bot id');
+    for (let i = 0; used(id) && i < 8; i++) id = this.newId();
+    if (!BOT_ID_RE.test(id) || used(id)) return refuse('invalid_argument', 'could not mint a bot id');
     const now = this.now();
     // The first slot free among the workspace's live bots, in the spread
     // order; a removed bot's slot is free again.
