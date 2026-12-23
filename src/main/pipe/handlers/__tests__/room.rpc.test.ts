@@ -918,6 +918,27 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     }
   });
 
+  it('a mention carries the marks of its card, not of the conversation running when it is routed', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead', { enabled: false });
+    const s = setup([a, b]);
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
+    await router.start();
+    const post = (title: string) => s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title })!;
+    const mentioned = (card: RoomCard) => router.get((router.mention({ workspaceId: 'ws1', botId: a.id, role: 'lead' }, card, [b.id])[0].result as { handoffId: string }).handoffId);
+    try {
+      startConversation(a.id, { tainted: true, signedIn: false }, { fresh: true });
+      const marked = post('What the page said');
+      startConversation(a.id, { tainted: false, signedIn: false }, { fresh: true });
+      const plain = post('Good morning');
+      expect(mentioned(marked)?.marks).toEqual(marked.marks);
+      markConversation(a.id, 'tainted');
+      expect(mentioned(plain)?.marks).toBeUndefined();
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('a card keeps its conversation\'s marks, and reading it after a new conversation sets them on the reader', async () => {
     const a = bot('ws1', 'lead');
     const b = bot('ws1', 'lead');
