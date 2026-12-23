@@ -6,21 +6,28 @@
 // approval card, approved with an update waiting, changed on disk since
 // approval (so not loaded), archived — and every one
 // not archived has Archive. Approving and denying happen on the card, where
-// the change is shown; the profile only lists and archives. An approved
+// the change is shown; the profile lists, shows a skill's text (its name
+// opens it) and archives. Teach a skill opens the bot's chat with a starting
+// sentence in the composer, for the owner to finish and send. An approved
 // skill also says when the bot last read it; a stale one (unused for 30
 // days) carries a Stale tag and sorts first, so the owner can archive it.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FOCUS_RING } from '../focusRing';
+import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
+import Button from '../ui/Button';
+import { useStore } from '../../stores';
+import { isOwnHermesEngine } from '../../../shared/bot';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { timeAgo } from '../../utils/timeAgo';
-import type { BotSkillView, SkillArchiveRequest, SkillArchiveResult, SkillListResult } from '../../../shared/botSkill';
+import type { BotSkillView, SkillArchiveRequest, SkillArchiveResult, SkillListResult, SkillText, SkillViewRequest, SkillViewResult } from '../../../shared/botSkill';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
 export interface BotSkillPort {
   readonly available: boolean;
   list(botId: string): Promise<SkillListResult>;
+  view(req: SkillViewRequest): Promise<SkillViewResult>;
   archive(req: SkillArchiveRequest): Promise<SkillArchiveResult>;
 }
 
@@ -32,6 +39,7 @@ function bridgePort(): BotSkillPort {
   return {
     available: !!b?.list && !!b.archive,
     list: (botId) => b?.list?.(botId) ?? Promise.resolve(UNAVAILABLE),
+    view: (req) => b?.view?.(req) ?? Promise.resolve(UNAVAILABLE),
     archive: (req) => b?.archive?.(req) ?? Promise.resolve(UNAVAILABLE),
   };
 }
@@ -89,6 +97,65 @@ export function sortSkillsForProfile(skills: readonly BotSkillView[]): BotSkillV
   return [...stale, ...skills.filter((s) => !s.stale)];
 }
 
+/** One version's files as plain text, exactly as written. */
+function SkillFilesText({ title, text, testId }: { title: string; text: SkillText; testId: string }): React.ReactElement {
+  return (
+    <section data-testid={testId} className="flex flex-col gap-2">
+      <h3 className="m-0 text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{title}</h3>
+      {[{ name: 'SKILL.md', content: text.content }, ...text.references].map((f) => (
+        <div key={f.name} className="flex flex-col gap-1">
+          <span className="text-[11px] text-[var(--text-muted)]">{f.name}</span>
+          <pre data-skill-file={f.name} className="m-0 select-text whitespace-pre-wrap break-words rounded-[8px] bg-[var(--selection-subtle)] px-3 py-2 font-mono text-[12px] leading-normal text-[var(--text-main)]">{f.content}</pre>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** What one skill says: the approved text and, when an update waits, the
+ *  proposed one. Read when it opens and again on every bot event. */
+function BotSkillDialog({ botId, name, port: p, t, onClose }: { botId: string; name: string; port: BotSkillPort; t: T; onClose: () => void }): React.ReactElement {
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const [res, setRes] = useState<SkillViewResult | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      p.view({ botId, name }).then((r) => { if (live) setRes(r); }, () => { if (live) setRes({ ok: false, error: t('bots.skills.viewFailed') }); });
+    };
+    read();
+    const off = getFactoryBotPort().subscribe(read);
+    return () => {
+      live = false;
+      off();
+    };
+    // `t` changes identity each render of the page; only the skill matters.
+  }, [p, botId, name]);
+  const s = res?.ok ? res.skill : null;
+  const note = 'm-0 text-[12px] text-[var(--text-sub)]';
+  return (
+    <Dialog width={640} onClose={onClose} initialFocusRef={doneRef} data-testid="bot-skill-dialog">
+      <DialogHeader title={name} description={s ? s.description ?? s.proposed?.description : undefined} />
+      <DialogBody>
+        {res && !res.ok && <p role="alert" className="m-0 text-[12px] text-[var(--accent-red)]">{res.error}</p>}
+        {res?.ok && s && (
+          <>
+            {s.state === 'archived' && <p className={note}>{t('bots.skills.viewArchived')}</p>}
+            {s.version !== undefined && (res.approved
+              ? <SkillFilesText testId="bot-skill-approved" title={t('bots.skills.viewApproved', { version: s.version })} text={res.approved} />
+              : <p data-testid="bot-skill-changed" className={note}>{t('bots.skills.viewChanged')}</p>)}
+            {s.proposed && (res.proposed
+              ? <SkillFilesText testId="bot-skill-proposed" title={t('bots.skills.viewProposed', { version: s.proposed.version })} text={res.proposed} />
+              : <p data-testid="bot-skill-proposed-changed" className={note}>{t('bots.skills.viewProposedChanged')}</p>)}
+          </>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        <Button ref={doneRef} size="md" variant="primary" data-testid="bot-skill-done" onClick={onClose}>{t('bots.memoryHistory.done')}</Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
 export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: FactoryBotRow; t: T; port?: BotSkillPort }): React.ReactElement | null {
   const botId = row.bot.id;
   const skills = useBotSkills(botId, p);
@@ -97,6 +164,7 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
   // (the ref holds it between a click and the next render).
   const [busy, setBusy] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const [open, setOpen] = useState<string | null>(null);
   if (!p.available) return null;
   const archive = (name: string) => {
     if (inFlight.current) return;
@@ -120,8 +188,11 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
             const usage = skillUsageText(s, t);
             return (
               <li key={s.name} data-bot-skill={s.name} data-skill-state={s.state} data-skill-stale={s.stale ? '' : undefined} className="flex items-center gap-2">
-                <span className={`min-w-0 flex-1 truncate ${s.state === 'approved' && !s.changed ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`} title={s.description ?? s.proposed?.description}>
-                  {s.name}
+                <span className={`min-w-0 flex-1 truncate py-0.5 ${s.state === 'approved' && !s.changed ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`} title={s.description ?? s.proposed?.description}>
+                  {/* A new skill the owner denied has no text left to show. */}
+                  {s.version !== undefined || s.proposed
+                    ? <button type="button" data-testid={`bot-skill-open-${s.name}`} aria-haspopup="dialog" onClick={() => setOpen(s.name)} className={`rounded-[4px] hover:underline ${FOCUS_RING}`}>{s.name}</button>
+                    : s.name}
                   <span className="text-[var(--text-muted)]">{` · ${skillStateText(s, t)}${usage ? ` · ${usage}` : ''}`}</span>
                 </span>
                 {s.stale && (
@@ -139,6 +210,19 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
           })}
         </ul>
         {error && <p className="mt-1 text-[var(--accent-red)]">{error}</p>}
+        {/* A bot on the owner's own Hermes has no wmux skills to propose. */}
+        {!isOwnHermesEngine(row.bot.engine) && (
+          <button
+            type="button"
+            data-testid="bot-skill-teach"
+            title={t('bots.skills.teachHint')}
+            onClick={() => useStore.getState().openBotFromInbox({ botId, draft: t('bots.skills.teachStart') })}
+            className={`mt-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}
+          >
+            {t('bots.skills.teach')}
+          </button>
+        )}
+        {open && <BotSkillDialog key={open} botId={botId} name={open} port={p} t={t} onClose={() => setOpen(null)} />}
       </div>
     </div>
   );

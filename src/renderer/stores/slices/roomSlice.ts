@@ -120,6 +120,9 @@ export interface BotsOpenAsk {
   thread?: { workspaceId: string; threadId: ThreadId };
   /** A work item to open in the bot's Work panel. */
   workItem?: number;
+  /** A sentence to start in the chat's composer, never sent by itself
+   *  (Bots/botsDrafts.ts). */
+  draft?: string;
   nonce: number;
 }
 

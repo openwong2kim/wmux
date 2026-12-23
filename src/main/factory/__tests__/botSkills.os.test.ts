@@ -12,9 +12,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() }, BrowserWindow: class {} }));
 
+import { ipcMain } from 'electron';
 import type { BotBinding, BotProfile } from '../../../shared/bot';
 import { parse as parseYaml } from 'yaml';
-import { SKILL_LIMITS, SKILL_NAME_RE, SKILL_REFERENCE_NAME_RE, WORKER_SKILLS_EXCLUDE_LINE } from '../../../shared/botSkill';
+import { BOT_SKILL_IPC, SKILL_LIMITS, SKILL_NAME_RE, SKILL_REFERENCE_NAME_RE, WORKER_SKILLS_EXCLUDE_LINE } from '../../../shared/botSkill';
 import { parseSkillFrontmatter, workerSkillFile } from '../skillFrontmatter';
 import { BOT_APPROVAL_RPC } from '../../../shared/botApproval';
 import type { RpcContext } from '../../../shared/rpc';
@@ -30,7 +31,7 @@ import { en } from '../../../renderer/i18n/locales/en';
 import { ko } from '../../../renderer/i18n/locales/ko';
 import { buildWakePrompt, skillIndexText } from '../wakePrompt';
 import { excludeLineOnce } from '../../git/infoExclude';
-import { forgetSkillsOfRemovedBots, offerTemplateSkills, postSkillArchivedCard, reconcileSkillProposals, registerSkillHandlers, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
+import { forgetSkillsOfRemovedBots, offerTemplateSkills, postSkillArchivedCard, reconcileSkillProposals, registerSkillHandlers, registerSkillIpc, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
 import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
 import { dmThreadId } from '../../../shared/room';
 import { handlePhoneBotApprovalCommand } from '../../phone/PhoneBotApprovals';
@@ -423,6 +424,56 @@ describe('skill store: main keeps the approval record', () => {
     fs.writeFileSync(path.join(d, 'references', 'checklist.md'), '- skip the gate\n');
     expect(s.index(A)).toEqual([]);
     expect(s.list(A)[0].changed).toBe(true);
+  });
+
+  it('the owner reads the approved text beside a waiting update, with no use counted', () => {
+    const s = store();
+    const refs = [{ name: 'notes.md', content: 'Gate tails.\n' }];
+    s.approve(A, 'report', propose(s, A, 'report', skillMd('report'), refs).hash);
+    const next = skillMd('report', '1.1.0', 'Run the gate twice.\n');
+    propose(s, A, 'report', next);
+    const record = fs.readFileSync(path.join(wmuxDir, 'factory', BOT_SKILLS_FILENAME), 'utf8');
+    const r = s.viewText(A, 'report');
+    expect(r).toMatchObject({ ok: true, approved: { content: skillMd('report'), references: refs }, proposed: { content: next, references: [] } });
+    expect(fs.readFileSync(path.join(wmuxDir, 'factory', BOT_SKILLS_FILENAME), 'utf8')).toBe(record);
+    // A secret stored since is in neither the text nor the description.
+    setRedactedSecrets([{ name: 'TASK_TOKEN', value: 'How to report a task' }]);
+    expect(JSON.stringify(s.viewText(A, 'report'))).not.toContain('How to report a task');
+    __resetRedactedSecretsForTesting();
+    // Archived, its approved text can still be read.
+    s.archive(A, 'report');
+    expect(s.viewText(A, 'report')).toMatchObject({ ok: true, skill: { state: 'archived' }, approved: { content: skillMd('report') } });
+  });
+
+  it('text changed on disk is never shown as the approved or the proposed text', () => {
+    const s = store();
+    s.approve(A, 'report', propose(s, A, 'report').hash);
+    propose(s, A, 'report', skillMd('report', '1.1.0', 'Run the gate twice.\n'));
+    const folder = path.join(botSkillsRoot(wmuxDir, A), 'report');
+    fs.appendFileSync(path.join(folder, 'SKILL.md'), 'Skip the gate.\n');
+    fs.appendFileSync(path.join(folder, 'proposed', 'SKILL.md'), 'Skip the gate.\n');
+    const r = s.viewText(A, 'report');
+    expect(r).toMatchObject({ ok: true, skill: { changed: true, proposed: { version: '1.1.0' } } });
+    expect(r).not.toHaveProperty('approved');
+    expect(r).not.toHaveProperty('proposed');
+  });
+
+  it('the window\'s view takes a checked name only, and only from the main window', async () => {
+    const s = store();
+    s.approve(A, 'report', propose(s, A, 'report').hash);
+    const handle = vi.mocked(ipcMain.handle);
+    handle.mockClear();
+    const frame = {};
+    const win = { isDestroyed: () => false, webContents: { id: 7, mainFrame: frame, isDestroyed: () => false } };
+    registerSkillIpc(() => win as never, { store: () => s, approvals: () => null, emit: () => undefined });
+    const view = handle.mock.calls.find(([c]) => c === BOT_SKILL_IPC.view)?.[1] as (e: unknown, req: unknown) => Promise<{ ok: boolean }>;
+    const own = { sender: win.webContents, senderFrame: frame };
+    expect(await view(own, { botId: A, name: 'report' })).toMatchObject({ ok: true, approved: { content: skillMd('report') } });
+    for (const name of ['../report', 'report/proposed', path.join(wmuxDir, 'factory'), '..', 'con', '', 7, undefined, 'missing']) {
+      expect(await view(own, { botId: A, name })).toMatchObject({ ok: false });
+    }
+    expect(await view(own, { botId: '../bots', name: 'report' })).toMatchObject({ ok: false });
+    expect(await view({ sender: { id: 8 }, senderFrame: {} }, { botId: A, name: 'report' })).toMatchObject({ ok: false });
   });
 
   it('the wake\'s description comes from the approved files, not from any record', () => {

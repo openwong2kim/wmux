@@ -52,6 +52,9 @@ export const BOT_SKILL_IPC = {
   list: 'factory:skill:list',
   /** Archive one skill (SkillArchiveRequest → SkillArchiveResult). */
   archive: 'factory:skill:archive',
+  /** One skill's text, for the owner to read (SkillViewRequest →
+   *  SkillViewResult). Not a use: only `skill_read` counts. */
+  view: 'factory:skill:view',
 } as const;
 
 export const SKILL_LIMITS = {
@@ -149,6 +152,15 @@ export interface SkillListRequest { botId: string; }
 export type SkillListResult = { ok: true; skills: BotSkillView[] } | { ok: false; error: string };
 export interface SkillArchiveRequest { botId: string; name: string; }
 export type SkillArchiveResult = { ok: true; skill: BotSkillView } | { ok: false; error: string };
+
+export interface SkillViewRequest { botId: string; name: string; }
+/** One version's text: the whole SKILL.md and its reference files. */
+export interface SkillText { content: string; references: SkillReferenceInput[]; }
+/** `approved`: the text the owner approved, absent when the files on disk are
+ *  no longer that version (main keeps its hash, not a copy). `proposed`: the
+ *  text on the open approval card, absent when none waits or its files are
+ *  not the ones on the card. */
+export type SkillViewResult = { ok: true; skill: BotSkillView; approved?: SkillText; proposed?: SkillText } | { ok: false; error: string };
 
 /** An approved skill neither approved nor used for this long is stale. */
 export const SKILL_STALE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
