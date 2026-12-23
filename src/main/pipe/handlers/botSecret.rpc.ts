@@ -652,7 +652,7 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
     if (typeof on !== 'boolean') return { ok: false as const, code: 'invalid', message: 'on is true or false' };
     return store.lock(on);
   }));
-  ipcMain.handle(BOT_SECRET_IPC.stopHolders, guard(() => deps.stopHolders?.() ?? { ok: false as const, code: 'not_started', message: 'The bots are not running yet.' }));
+  ipcMain.handle(BOT_SECRET_IPC.stopHolders, guard(async () => (await deps.stopHolders?.()) ?? { ok: false as const, code: 'not_started', message: 'The bots are not running yet.' }));
   ipcMain.handle(BOT_SECRET_IPC.set, guard((req) => ownerSetSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.state, guard((req) => {
     const store = deps.store();
