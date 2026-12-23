@@ -823,6 +823,71 @@ describe('AcpBrainAdapter (My Hermes, own mode)', () => {
     return { adapter, policy, asks };
   };
 
+  it('a message whose agent exits on a resumed session is not sent again: Hermes may still run it', async () => {
+    const h = slowHermes();
+    const { adapter } = ownAdapter(h.spawnFn, {}, undefined, { promptTimeoutMs: 60_000 });
+    adapter.start({ resumeSessionId: 'old' });
+    const turn = collect(adapter.send('hello'));
+    await vi.waitFor(() => expect(h.texts).toEqual(['hello']), { timeout: 5_000 });
+    h.children[0].kill();
+    expect((await turn).at(-1)).toMatchObject({ type: 'error' });
+    expect(h.texts).toEqual(['hello']);
+    expect(h.children).toHaveLength(1);
+    adapter.dispose();
+  });
+
+  it('a saved session Hermes no longer has is refused before anything ran: the message goes to a new one, once', async () => {
+    const prompts: string[] = [];
+    const spawnFn = () => new FakeChild((c, msg) => {
+      const id = msg.id as number;
+      const params = msg.params as Record<string, unknown>;
+      switch (msg.method) {
+        case 'initialize': c.emitLine({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } }); return;
+        case 'session/new': c.emitLine({ jsonrpc: '2.0', id, result: { sessionId: 'h-2' } }); return;
+        case 'session/load': c.emitLine({ jsonrpc: '2.0', id, result: {} }); return;
+        case 'session/prompt': {
+          const text = (params.prompt as Array<{ text: string }>)[0].text;
+          if (text === '/tools') c.emitLine({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: HERMES_TOOLS_OK } } } });
+          else prompts.push(params.sessionId as string);
+          c.emitLine({ jsonrpc: '2.0', id, result: { stopReason: params.sessionId === 'old' ? 'refusal' : 'end_turn' } });
+        }
+      }
+    }) as unknown as ChildProcessWithoutNullStreams;
+    const { adapter } = ownAdapter(spawnFn);
+    adapter.start({ resumeSessionId: 'old' });
+    expect((await collect(adapter.send('hello'))).at(-1)).toMatchObject({ type: 'turn-end', sessionId: 'h-2' });
+    expect(prompts).toEqual(['old', 'h-2']);
+    adapter.dispose();
+  });
+
+  it('a session that went away after it was loaded: the message is not sent again, and the next one starts a new session', async () => {
+    const prompts: string[] = [];
+    const spawnFn = () => new FakeChild((c, msg) => {
+      const id = msg.id as number;
+      const params = msg.params as Record<string, unknown>;
+      switch (msg.method) {
+        case 'initialize': c.emitLine({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } }); return;
+        case 'session/new': c.emitLine({ jsonrpc: '2.0', id, result: { sessionId: 'h-2' } }); return;
+        case 'session/load': c.emitLine({ jsonrpc: '2.0', id, result: {} }); return;
+        case 'session/prompt': {
+          const text = (params.prompt as Array<{ text: string }>)[0].text;
+          if (text === '/tools') c.emitLine({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: HERMES_TOOLS_OK } } } });
+          else prompts.push(params.sessionId as string);
+          c.emitLine(params.sessionId === 'old'
+            ? { jsonrpc: '2.0', id, error: { code: -32603, message: 'Internal error', data: { details: 'not_found' } } }
+            : { jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+        }
+      }
+    }) as unknown as ChildProcessWithoutNullStreams;
+    const { adapter } = ownAdapter(spawnFn);
+    adapter.start({ resumeSessionId: 'old' });
+    expect((await collect(adapter.send('one'))).at(-1)).toMatchObject({ type: 'error' });
+    expect(prompts).toEqual(['old']);
+    expect((await collect(adapter.send('two'))).at(-1)).toMatchObject({ type: 'turn-end', sessionId: 'h-2' });
+    expect(prompts).toEqual(['old', 'h-2']);
+    adapter.dispose();
+  });
+
   it('a stop Hermes never answers: past the bound wmux closes only its own agent, tells the owner, and the next message starts a new agent', async () => {
     const h = slowHermes();
     const { adapter, policy, asks } = ownAdapter(h.spawnFn, {}, undefined, { promptTimeoutMs: 60_000, ownCancelBoundMs: 300 });

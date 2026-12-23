@@ -123,6 +123,19 @@ export type MyHermesNotReadyReason =
   | 'messengers'
   /** The profile's gateway is running messaging platforms now. */
   | 'gateway-messengers'
+  /** The gateway's state file cannot be read (`file`). */
+  | 'gateway-state'
+  /** The default profile's gateway, which serves this profile, connects to
+   *  messaging platforms. */
+  | 'shared-messengers'
+  /** That gateway connects to messaging platforms for another profile. */
+  | 'other-messengers'
+  /** As in HermesNotReadyReason: what is wrong with the install. */
+  | 'no-release'
+  | 'updating'
+  | 'main-branch'
+  | 'desktop-app'
+  | 'install-unclear'
   | 'unknown';
 
 /** What the owner should know but that does not stop the bot. */
@@ -138,7 +151,10 @@ export interface MyHermesReadiness {
   ready: boolean;
   reason?: MyHermesNotReadyReason;
   version?: string;
-  /** Messaging platforms found on (`messengers`, `gateway-messengers`). */
+  /** The file it is about (`gateway-state`), as the owner writes it. */
+  file?: string;
+  /** Messaging platforms found on (`messengers`, `gateway-messengers`,
+   *  `shared-messengers`; with the profile's name in `other-messengers`). */
   platforms?: string[];
   /** A short, credential-free detail for the owner (English). */
   message?: string;

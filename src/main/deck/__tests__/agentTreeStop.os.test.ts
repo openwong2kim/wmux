@@ -163,6 +163,82 @@ describe('stopAgentTree (the snapshot)', () => {
     expect(sent).toEqual([[10, 'SIGINT']]);
   });
 
+  it('leaves the gateway the agent started, and what runs below it, also when it is known only later', async () => {
+    const GATEWAY: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const JOB: ProcRow = { pid: 21, ppid: 20, start: 'Thu Oct 29 10:00:03 2026' };
+    for (const knownAt of [0, 2]) {
+      let asked = 0;
+      const sent: Array<[number, NodeJS.Signals]> = [];
+      await stopAgentTree(10, {
+        table: async () => [AGENT, TOOL, GATEWAY, JOB],
+        keep: () => (asked++ >= knownAt ? [20] : []),
+        signal: (pid, sig) => { sent.push([pid, sig]); },
+        interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
+      });
+      expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10, 11]));
+    }
+  });
+
+  it('leaves a gateway that is still starting, known only by its command line', async () => {
+    const GATEWAY: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const JOB: ProcRow = { pid: 21, ppid: 20, start: 'Thu Oct 29 10:00:03 2026' };
+    for (const gateway of ['/h/bin/python3 -m hermes_cli.main --profile default gateway run --quiet --idle-exit', '/h/python3 /h/hermes_cli/main.py gateway run']) {
+      const sent: Array<[number, NodeJS.Signals]> = [];
+      await stopAgentTree(10, {
+        table: async () => [AGENT, TOOL, GATEWAY, JOB],
+        commands: async (pids) => new Map(pids.map((p) => [p, p === 20 ? gateway : 'sh -c "hermes gateway status"'])),
+        signal: (pid, sig) => { sent.push([pid, sig]); },
+        interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
+      });
+      expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10, 11]));
+    }
+  });
+
+  it('signals only the agent when the command lines below it cannot be read', async () => {
+    const sent: Array<[number, NodeJS.Signals]> = [];
+    const commands = vi.fn(async () => null);
+    await stopAgentTree(10, { table: async () => [AGENT, TOOL], commands, signal: (pid, sig) => { sent.push([pid, sig]); }, alive: () => false, log: () => undefined, interruptWaitMs: 20, termGraceMs: 20, pollMs: 5 });
+    expect(commands.mock.calls.length).toBeGreaterThan(1);
+    expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10]));
+  });
+
+  it('leaves a process that turned into a gateway after its first look', async () => {
+    const NEXT: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const sent: Array<[number, NodeJS.Signals]> = [];
+    let looks = 0;
+    await stopAgentTree(10, {
+      table: async () => [AGENT, TOOL, NEXT],
+      commands: async (pids) => { looks++; return new Map(pids.map((p) => [p, p === 20 && looks > 1 ? 'python3 -m hermes_cli.main gateway run' : 'hermes -p coder acp'])); },
+      signal: (pid, sig) => { sent.push([pid, sig]); },
+      interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(sent.filter(([, sig]) => sig === 'SIGKILL').map(([pid]) => pid).sort()).toEqual([10, 11]);
+  });
+
+  it('signals nothing when the agent went away while the command lines could not be read', async () => {
+    let gone = false;
+    const sent: Array<[number, NodeJS.Signals]> = [];
+    await stopAgentTree(10, {
+      table: async () => (gone ? [TOOL] : [AGENT, TOOL]),
+      commands: async () => { gone = true; return null; },
+      signal: (pid, sig) => { sent.push([pid, sig]); },
+      alive: () => true, log: () => undefined, interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(sent).toEqual([[10, 'SIGINT']]);
+  });
+
+  it('reads the table again after the command lines: a PID that was reused meanwhile is not signalled', async () => {
+    let reused = false;
+    const sent: number[] = [];
+    await stopAgentTree(10, {
+      table: async () => [AGENT, reused ? { ...TOOL, ppid: 1, start: 'Fri Oct 30 09:00:00 2026' } : TOOL],
+      commands: async (pids) => { reused = true; return new Map(pids.map((p) => [p, 'sleep 60'])); },
+      signal: (pid) => { sent.push(pid); },
+      interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(new Set(sent)).toEqual(new Set([10]));
+  });
+
   it('reads the table and its tree by parent PID', () => {
     const rows = parseProcTable('  10     1 Ss   Thu Oct 29 10:00:00 2026\n  11    10 S    Thu Oct 29 10:00:01 2026\n  13    11 Z+   Thu Oct 29 10:00:02 2026\n  12     1 R    Thu Oct 29 09:00:00 2026\n');
     expect(rows[1]).toEqual({ pid: 11, ppid: 10, start: 'Thu Oct 29 10:00:01 2026' });
