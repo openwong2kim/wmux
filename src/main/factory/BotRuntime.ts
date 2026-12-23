@@ -521,6 +521,9 @@ export function botCwd(wmuxDir: string, botId: string): string {
 
 export class BotRuntime {
   private readonly live = new Map<string, LiveSession>();
+  /** Each bot's own conversation that ended last, by its saved session id
+   *  (undefined: it was never saved). */
+  private readonly lastOwn = new Map<string, string | undefined>();
   private readonly running = new Map<string, RunningTurn>();
   private readonly lastError = new Map<string, { message: string; at: number; code?: EngineErrorCode; account?: string }>();
   private readonly now: () => number;
@@ -1022,6 +1025,7 @@ export class BotRuntime {
     const live = this.live.get(botId);
     if (!live) return;
     this.live.delete(botId);
+    if (!live.ephemeral) this.lastOwn.set(botId, live.savedAs);
     endConversation(botId);
     try {
       live.adapter.dispose();
@@ -1370,7 +1374,10 @@ export class BotRuntime {
     this.live.set(profile.id, live);
     // A guest's conversation of its own counts as tainted; a resumed one
     // carries its record's marks (none recorded: unknown).
-    startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS, { fresh: !opts.ephemeral && !saved });
+    startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS, {
+      fresh: !opts.ephemeral && !saved,
+      other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
+    });
     return { ok: true, live };
   }
 

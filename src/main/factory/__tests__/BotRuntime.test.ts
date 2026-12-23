@@ -19,6 +19,7 @@ import { persisterWritesSettled } from '../versionedFile';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettings';
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
+import { getHandReads } from '../handGrants';
 import { __resetConversationMarksForTesting, conversationMarks, conversationSignedIn, markConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
@@ -1064,16 +1065,18 @@ describe('BotRuntime', () => {
     const at = (repoPath: string) => { expect(r.store.update(id, { repo: { repoKey: `github.com/a/${path.basename(repoPath)}`, repoPath } }).ok).toBe(true); r.runtime.profileChanged(id); };
     const turn = async (end: () => void) => { const item = must(r.runtime.wake(id)); await settle(); end(); await settle(10); return r.queue.get(item.id)?.state; };
     at('/repo/x');
+    getHandReads();
     // A signed-in read in the conversation on x.
     expect(await turn(() => { markConversation(id, 'signedIn'); r.adapters.at(-1)!.end([{ type: 'turn-end', sessionId: 'sess-x' }]); })).toBe('done');
     expect(r.sessions.get(id)).toMatchObject({ sessionId: 'sess-x', tainted: true, signedIn: true });
-    // On y a new, clean conversation: its first turn takes in outside text and is stopped.
+    // On y a new, clean conversation: its first turn reads a pane handed to it and is stopped.
     at('/repo/y');
-    expect(await turn(() => { expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false }); markConversation(id, 'tainted'); r.runtime.interrupt(id); })).toBe('interrupted');
+    expect(await turn(() => { expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false }); getHandReads().note(id, 'pane-y', { handed: true, taintedNow: false }); markConversation(id, 'tainted', { handRead: true }); r.runtime.interrupt(id); })).toBe('interrupted');
     expect(r.sessions.get(id)).toMatchObject({ sessionId: 'sess-x', tainted: true, signedIn: true });
-    // Back on x it is the same conversation, with its marks.
+    // Back on x it is the same conversation, with its marks. What it read by hand is not what the one on y read.
     at('/repo/x');
-    expect(await turn(() => { expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: true }); r.adapters.at(-1)!.end([{ type: 'turn-end', sessionId: 'sess-x' }]); })).toBe('done');
+    expect(getHandReads().onlyHandedMarks(id)).toBe(true);
+    expect(await turn(() => { expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: true }); expect(getHandReads().onlyHandedMarks(id)).toBe(false); expect(getHandReads().mayDrive(id, 'pane-y', false).ok).toBe(false); r.adapters.at(-1)!.end([{ type: 'turn-end', sessionId: 'sess-x' }]); })).toBe('done');
     // One that finishes on y is saved with its own marks only.
     at('/repo/y');
     expect(await turn(() => { r.adapters.at(-1)!.end([{ type: 'turn-end', sessionId: 'sess-y' }]); })).toBe('done');
