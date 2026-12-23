@@ -62,6 +62,10 @@ const READINESS_CACHE_MS = 15_000;
 const QUIT_SETTLE_MS = 4_000;
 /** The next look when the optional packages are due but Hermes is in use. */
 const OPTIONAL_RETRY_BUSY_MS = 60_000;
+/** The next look when an install is due and a bot is in a turn. */
+const INSTALL_DUE_MS = 5_000;
+/** How often old copies of the packages are looked for. */
+const OLD_COPIES_MS = 60 * 60_000;
 const QUIT_STOP_MS = 2_500;
 
 export interface HermesHostDeps {
@@ -110,9 +114,9 @@ export class HermesHost {
   private cached: { at: number; value: HermesReadiness } | null = null;
   private inFlight: Promise<HermesReadiness> | null = null;
   private optionalRetry: NodeJS.Timeout | undefined;
-  /** HermesPreparer.ended at the last removeOldCopies (-1: none yet). */
-  private sweptAt = -1;
-  private readonly startedAt = Date.now();
+  private dueTimer: NodeJS.Timeout | undefined;
+  /** The last removeOldCopies: when, and how many installs there were then. */
+  private swept = { at: 0, built: 0 };
 
   constructor(private readonly deps: HermesHostDeps) {
     // Every Hermes process in R starts here (the probe and the bots' agents
@@ -123,6 +127,11 @@ export class HermesHost {
       return unseeded ? { code: 1, stdout: '', stderr: unseeded } : run(exe, args, opts);
     };
     this.preparer = new HermesPreparer(this.run, {
+      // An agent that waits for a message would start its next turn without a
+      // check: let go, it comes back through one, on the same session.
+      onStart: () => {
+        for (const a of this.adapters) if (a.agentLive()) a.releaseAgent();
+      },
       onOptionalFailed: (detail) => {
         this.log(`[hermes] the optional packages could not be added (${detail}); bots run without them, tried again later`);
         this.retryOptionalIn(HERMES_OPTIONAL_RETRY_MS);
@@ -156,10 +165,20 @@ export class HermesHost {
     return (this.deps.readInstall ?? ((e) => readHermesInstall(e, realPath(defaultHermesHome()))))(exe);
   }
 
+  /** An install is due while a bot is in a turn: look again soon, so it runs
+   *  between two turns even when no bot asks then. */
+  private checkAgainSoon(): void {
+    if (this.dueTimer || this.stopping) return;
+    this.dueTimer = setTimeout(() => {
+      this.dueTimer = undefined;
+      if (!this.stopping) void this.readiness(true);
+    }, INSTALL_DUE_MS);
+    this.dueTimer.unref?.();
+  }
+
   /** Try the optional packages again in `ms`: every Hermes that starts
    *  meanwhile waits for that install, so not while a bot is in a turn, a check
-   *  runs or the owner sets Hermes up. Agents that wait for a message are let
-   *  go; the next one starts them again on the same session. */
+   *  runs or the owner sets Hermes up. */
   private retryOptionalIn(ms: number): void {
     clearTimeout(this.optionalRetry);
     this.optionalRetry = setTimeout(() => {
@@ -169,7 +188,6 @@ export class HermesHost {
         this.retryOptionalIn(OPTIONAL_RETRY_BUSY_MS);
         return;
       }
-      for (const a of adapters) if (a.agentLive()) a.releaseAgent();
       this.preparer.retryOptional();
       void this.readiness(true);
     }, ms);
@@ -201,6 +219,7 @@ export class HermesHost {
       return { ready: false, reason: 'unknown', message: `Hermes could not be checked (${String(err).slice(0, 200)}).` };
     }
     const exe = this.exe();
+    if (!gate.ok && gate.waiting) this.checkAgainSoon();
     if (!gate.ok || !exe) return gate.ok ? { ready: false, reason: 'not-installed' } : gate.readiness;
     const unreadable = this.stateRefusal(gate.install.version);
     if (unreadable) return unreadable;
@@ -228,14 +247,14 @@ export class HermesHost {
   }
 
   /** Remove the copies of Hermes's dependencies nothing in R uses any more,
-   *  once per install: only while no bot's agent and no gateway runs. A
+   *  after an install and once an hour: only while no bot's agent and no gateway runs. A
    *  failure is logged and changes nothing else. */
   private removeOldCopies(install: HermesInstall): void {
-    if (this.preparer.busy || this.sweptAt === this.preparer.ended || [...this.adapters].some((a) => a.agentLive())) return;
+    if (this.preparer.busy || (this.swept.built === this.preparer.built.size && Date.now() - this.swept.at < OLD_COPIES_MS) || [...this.adapters].some((a) => a.agentLive())) return;
     const state = readHermesGatewayState(this.root());
     if (state && this.pidAlive(state.pid)) return;
-    this.sweptAt = this.preparer.ended;
-    for (const dir of oldHermesCopies(this.root(), install, this.startedAt)) {
+    this.swept = { at: Date.now(), built: this.preparer.built.size };
+    for (const dir of oldHermesCopies(this.root(), install, this.preparer.built)) {
       void fs.promises.rm(dir, { recursive: true, force: true }).then(
         () => this.log(`[hermes] removed an old copy of Hermes's packages: ${dir}`),
         (err: unknown) => this.log(`[hermes] could not remove an old copy of Hermes's packages (${dir}): ${String(err)}`),
@@ -407,6 +426,7 @@ export class HermesHost {
   shutdown(): Promise<void> {
     if (!this.stopping) {
       clearTimeout(this.optionalRetry);
+      clearTimeout(this.dueTimer);
       this.stopping = (async () => {
         await Promise.race([
           Promise.allSettled([...this.adapters].map((a) => a.shutdown())),

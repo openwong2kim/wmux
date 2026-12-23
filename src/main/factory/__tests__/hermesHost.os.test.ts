@@ -142,13 +142,16 @@ describe('HermesHost gateway', () => {
       expect([live, retried.mock.calls.length]).toEqual([true, 0]);
       busy = false;
       vi.advanceTimersByTime(60_000);
-      expect([live, retried.mock.calls.length, checked.mock.calls.length]).toEqual([false, 1, 1]);
+      expect([retried.mock.calls.length, checked.mock.calls.length]).toEqual([1, 1]);
+      // The install itself lets the waiting agents go.
+      (h as unknown as { preparer: { opts: { onStart: () => void } } }).preparer.opts.onStart();
+      expect(live).toBe(false);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('removes old copies of Hermes\'s packages only while no agent and no gateway runs, once per install', async () => {
+  it('removes old copies of Hermes\'s packages only while no agent and no gateway runs', async () => {
     const h = host() as unknown as { register(x: never): void; removeOldCopies(i: unknown): void };
     writeGateway(109);
     const state = path.join(hermesRoot(dir), 'installs', INSTALL.key);
@@ -156,6 +159,7 @@ describe('HermesHost gateway', () => {
     const make = () => copies.forEach((c) => fs.mkdirSync(path.join(c, 'venv'), { recursive: true }));
     make();
     fs.writeFileSync(path.join(state, 'facts.json'), JSON.stringify({ packages: { venv: { environment: path.join(copies[0], 'venv') } } }));
+    (h as unknown as { preparer: { built: Set<string> } }).preparer.built.add('b'.repeat(32));
     let live = true;
     h.register({ agentLive: () => live, agentBusy: () => false } as never);
     alive.delete(109);

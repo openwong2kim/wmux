@@ -230,14 +230,16 @@ describe('HermesPreparer', () => {
 
   it('a new release whose optional package cannot be downloaded still gets what every bot needs', async () => {
     const file = path.join(dir, 'installs', inst.key, 'facts.json');
-    const recorded = { packages: { venv: { environment: '/x', extras: ['acp', 'mcp', 'anthropic'] } } };
+    const venv = path.join(path.dirname(file), 'environments', 'a'.repeat(32), 'venv');
+    write(path.join(venv, 'x'), '');
+    const recorded = { packages: { venv: { environment: venv, extras: ['acp', 'mcp', 'anthropic'] } } };
     write(file, JSON.stringify(recorded));
     let online = false;
     // Hermes adds the recorded extras to each install.
     const run = vi.fn<HermesRun>(async (_exe, args) => {
       const had = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as typeof recorded).packages.venv.extras : [];
       if (!online || [...had, ...args].includes('anthropic')) return { code: 1, stdout: '', stderr: 'no such package' };
-      write(file, JSON.stringify({ packages: { venv: { environment: '/x', extras: ['acp', 'mcp'] } } }));
+      write(file, JSON.stringify({ packages: { venv: { environment: venv, extras: ['acp', 'mcp'] } } }));
       return ok;
     });
     let now = 1;
@@ -251,7 +253,23 @@ describe('HermesPreparer', () => {
     now += HERMES_PREPARE_RETRY_MS + 1;
     await (ask() as { done: Promise<void> }).done;
     expect(ask()).toEqual({ state: 'ready', optional: 'failed' });
-    expect(fs.readdirSync(path.dirname(file))).toEqual(['facts.json']);
+    expect(fs.readdirSync(path.dirname(file)).sort()).toEqual(['environments', 'facts.json']);
+  });
+
+  it('puts back a record a cut-off run set aside, also over a broken one', async () => {
+    const file = path.join(dir, 'installs', inst.key, 'facts.json');
+    const venv = path.join(path.dirname(file), 'environments', 'a'.repeat(32), 'venv');
+    write(path.join(venv, 'x'), '');
+    const recorded = JSON.stringify({ packages: { venv: { environment: venv, extras: ['acp', 'mcp', 'anthropic'] } } });
+    write(`${file}.wmux-aside`, recorded);
+    write(file, '{');
+    // Another install holds Hermes's lock past the limit: the record is not touched.
+    let now = 1;
+    const seen: string[] = [];
+    const run: HermesRun = async () => { seen.push(fs.readFileSync(file, 'utf8')); now += 60 * 60_000; return { code: 1, stdout: '', stderr: 'another Hermes process is installing dependencies' }; };
+    await (new HermesPreparer(run, { now: () => now, sleep: async () => undefined }).ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
+    expect(seen).toEqual([recorded]);
+    expect(fs.existsSync(`${file}.wmux-aside`)).toBe(false);
   });
 
   it('starts no install while a bot is in a turn', () => {
@@ -315,7 +333,9 @@ describe('oldHermesCopies', () => {
     const envs = path.join(root, 'installs', KEY, 'environments');
     for (const n of ['a', 'b', 'c']) write(path.join(envs, copy(n), 'venv', 'x'), '');
     write(path.join(root, 'installs', KEY, 'facts.json'), over.facts ?? JSON.stringify({ packages: { venv: { environment: over.environment ?? path.join(envs, copy('a'), 'venv') } } }));
-    return { root, envs, old: (since = Date.now() + 60_000, owner = path.join(dir, 'owner')) => oldHermesCopies(root, { key: KEY } as HermesInstall, since, owner) };
+    // The tests' copies are new: read a day later, unless said otherwise.
+    const LATER = Date.now() + 25 * 60 * 60_000;
+    return { root, envs, old: (o: { now?: number; owner?: string; built?: string[]; recordHome?: string } = {}) => oldHermesCopies(root, { key: KEY, recordHome: o.recordHome } as HermesInstall, new Set(o.built), o.now ?? LATER, o.owner ?? path.join(dir, 'owner')) };
   };
   const KEY = '0123456789abcdef';
 
@@ -333,8 +353,9 @@ describe('oldHermesCopies', () => {
     write(path.join(dir, 'else', 'venv', 'x'), '');
     expect(setup({ environment: path.join(dir, 'else', 'venv') }).old()).toEqual([]);
     const { root, old } = setup();
-    expect(old(undefined, root)).toEqual([]);
-    expect(old(undefined, path.dirname(root))).toEqual([]);
+    expect(old({ owner: root })).toEqual([]);
+    expect(old({ owner: path.dirname(root) })).toEqual([]);
+    expect(old({ recordHome: root })).toEqual([]);
   });
 
   it('leaves links alone, and names none behind a linked folder', () => {
@@ -348,12 +369,19 @@ describe('oldHermesCopies', () => {
     expect(old()).toEqual([]);
   });
 
-  it('leaves a copy a process started from in this run', () => {
+  it('leaves a copy a process started from in the last day, one just made by another install, and one facts.json names elsewhere', () => {
     const { root, envs, old } = setup();
+    expect(old({ now: Date.now() })).toEqual([]);
+    // wmux's own finished one goes at once.
+    expect(old({ now: Date.now(), built: [copy('b')] })).toEqual([path.join(envs, copy('b'))]);
     write(path.join(root, 'installs', KEY, 'leases', 'environments', copy('b'), 'l'), '');
     write(path.join(envs, copy('c'), '.leases', 'l'), '');
-    expect(old(Date.now() - 60_000)).toEqual([]);
-    expect(old()).toHaveLength(2);
+    const hours = (n: number): number => Date.now() + n * 60 * 60_000;
+    expect(old({ now: hours(2) })).toEqual([]);
+    expect(old({ now: hours(25) })).toHaveLength(2);
+    const facts = path.join(root, 'installs', KEY, 'facts.json');
+    fs.writeFileSync(facts, JSON.stringify({ ...JSON.parse(fs.readFileSync(facts, 'utf8')), previous: copy('b') }));
+    expect(old()).toEqual([path.join(envs, copy('c'))]);
   });
 });
 

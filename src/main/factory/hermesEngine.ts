@@ -364,6 +364,9 @@ export const HERMES_OPTIONAL_RETRY_MS = 30 * 60_000;
  *  downloaded is kept for the next try. */
 export const HERMES_OPTIONAL_TIMEOUT_MS = 5 * 60_000;
 const PREPARED_FILE = '.wmux-prepared.json';
+const HERMES_INSTALL_BUSY = /another Hermes process is installing|update is still running/i;
+/** A failure that is not a package's: another install, or the time limit. */
+const PREPARE_NOT_A_PACKAGE = new RegExp(`${HERMES_INSTALL_BUSY.source}|^not done after`, 'i');
 
 const factsFile = (root: string, install: HermesInstall): string => path.join(root, 'installs', install.key, 'facts.json');
 
@@ -391,7 +394,7 @@ function selectedCopy(root: string, install: HermesInstall): string | null {
     const venv = (JSON.parse(fs.readFileSync(factsFile(root, install), 'utf8')) as { packages?: { venv?: { environment?: unknown } } }).packages?.venv;
     if (typeof venv?.environment !== 'string') return null;
     const rel = path.relative(fs.realpathSync.native(path.join(root, 'installs', install.key, 'environments')), fs.realpathSync.native(venv.environment)).split(path.sep);
-    return COPY_NAME.test(rel[0]) ? rel[0] : null;
+    return COPY_NAME.test(rel[0]) && fs.statSync(venv.environment).isDirectory() ? rel[0] : null;
   } catch {
     return null;
   }
@@ -410,34 +413,46 @@ function recordedExtras(facts: string): string[] {
   }
 }
 
-/** The copies of Hermes's dependencies in R that facts.json does not select:
- *  every `hermes pm install` builds a new one, and Hermes removes old ones
- *  only in steps wmux does not run. For when no Hermes process of R runs.
- *  Only real folders directly under R's own `installs/<key>/environments`;
- *  none when anything about them is not as expected, or when R could be the
- *  owner's own home. A copy a process started from since `since` (its lease
- *  file) is left for later: a setup tab may still run on it. */
-export function oldHermesCopies(root: string, install: HermesInstall, since: number, ownerHome = defaultHermesHome()): string[] {
+/** How long after a process last started from a copy, and after a copy was
+ *  made, it may still be in use or being built. Hermes's own cleanup waits a
+ *  day as well (runtime_state.py collect_generations). */
+const COPY_LEASE_MS = 24 * 60 * 60_000;
+const COPY_BUILD_MS = 60 * 60_000;
+
+/** The copies of Hermes's dependencies in R that nothing uses any more: every
+ *  `hermes pm install` builds a new one, and Hermes removes old ones only in
+ *  steps wmux does not run. For when no agent and no gateway of R runs. Only
+ *  real folders directly under R's own `installs/<key>/environments` that
+ *  facts.json does not name; none when anything is not as expected, or when R
+ *  could be the owner's own Hermes home. Left for later: a copy a process
+ *  started from in the last day (its lease file), such as a setup tab, and one
+ *  made in the last hour, unless it is one of `built`, wmux's own finished ones. */
+export function oldHermesCopies(root: string, install: HermesInstall, built: ReadonlySet<string> = new Set(), now = Date.now(), ownerHome = defaultHermesHome()): string[] {
   try {
     const home = fs.realpathSync.native(root);
-    const owner = realPath(ownerHome);
-    if (home === owner || home.startsWith(owner + path.sep) || !/^[0-9a-f]{16}$/.test(install.key)) return [];
+    for (const owner of [ownerHome, install.recordHome].filter(Boolean).map(realPath)) if (home === owner || home.startsWith(owner + path.sep)) return [];
+    if (!/^[0-9a-f]{16}$/.test(install.key)) return [];
     const state = path.join(home, 'installs', install.key);
     const dir = path.join(state, 'environments');
     // No link on the way there.
-    if (fs.realpathSync.native(dir) !== dir) return [];
-    const selected = selectedCopy(home, install);
-    if (!selected || !fs.lstatSync(path.join(dir, selected)).isDirectory()) return [];
-    const leased = (name: string): boolean => [path.join(state, 'leases', 'environments', name), path.join(dir, name, '.leases')].some((d) => {
+    if (fs.realpathSync.native(dir) !== dir || !selectedCopy(home, install)) return [];
+    const facts = fs.readFileSync(factsFile(home, install), 'utf8');
+    const entries = (d: string): string[] => {
       try {
-        return fs.readdirSync(d).some((f) => fs.statSync(path.join(d, f)).mtimeMs >= since);
+        return fs.readdirSync(d);
       } catch (err) {
-        return (err as NodeJS.ErrnoException).code !== 'ENOENT';
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw err;
       }
-    });
-    return fs.readdirSync(dir).filter((name) => {
+    };
+    const leased = (name: string): boolean => [path.join(state, 'leases', 'environments', name), path.join(dir, name, '.leases')]
+      .some((d) => entries(d).some((f) => (fs.lstatSync(path.join(d, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) > now - COPY_LEASE_MS));
+    return entries(dir).filter((name) => {
       const full = path.join(dir, name);
-      return COPY_NAME.test(name) && name !== selected && fs.lstatSync(full).isDirectory() && fs.realpathSync.native(full) === full && !leased(name);
+      if (!COPY_NAME.test(name) || facts.includes(name)) return false;
+      const st = fs.lstatSync(full);
+      if (!st.isDirectory() || fs.realpathSync.native(full) !== full) return false;
+      return !leased(name) && (built.has(name) || Math.max(st.mtimeMs, st.birthtimeMs) < now - COPY_BUILD_MS);
     }).map((name) => path.join(dir, name));
   } catch {
     return [];
@@ -469,10 +484,11 @@ export class HermesPreparer {
   /** When the optional packages were added in this run (ms; 0: they were not):
    *  a gateway started before does not see them. */
   optionalAt = 0;
-  /** Installs that ended in this run. */
-  ended = 0;
+  /** The copies installed in this run (their folders' names). */
+  readonly built = new Set<string>();
 
-  constructor(private readonly run: HermesRun, private readonly opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; onOptionalFailed?: (detail: string) => void } = {}) {}
+  constructor(private readonly run: HermesRun, private readonly opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; /** An install starts: every Hermes that starts now waits for it. */
+    onStart?: () => void; onOptionalFailed?: (detail: string) => void } = {}) {}
 
   /** Whether an install runs now. */
   get busy(): boolean {
@@ -499,9 +515,9 @@ export class HermesPreparer {
       return { state: 'failed', detail: this.failure.detail, retryInMs: this.failure.until - this.now() };
     }
     if (!mayInstall) return { state: 'waiting' };
+    this.opts.onStart?.();
     const done = this.steps(root, install, exe, env, has !== null).finally(() => {
       this.building = null;
-      this.ended += 1;
     });
     this.building = done;
     return { state: 'preparing', done };
@@ -526,20 +542,25 @@ export class HermesPreparer {
   private async needed(root: string, install: HermesInstall, exe: string, env: Record<string, string>): Promise<string | null> {
     const facts = factsFile(root, install);
     const aside = `${facts}.wmux-aside`;
+    // The record as it was, unless an install (this one, or the owner's) has
+    // written one since that names a finished copy.
+    const putBack = (): void => {
+      if (!fs.existsSync(aside)) return;
+      if (selectedCopy(root, install)) fs.rmSync(aside, { force: true });
+      else fs.renameSync(aside, facts);
+    };
     const run = (): Promise<string | null> => this.build(root, install, exe, env, HERMES_EXTRAS_NEEDED, HERMES_PREPARE_TIMEOUT_MS);
     try {
       // Set aside by a run that was cut short.
-      if (fs.existsSync(aside)) {
-        if (fs.existsSync(facts)) fs.rmSync(aside, { force: true });
-        else fs.renameSync(aside, facts);
-      }
+      putBack();
       const detail = await run();
-      if (detail === null || !recordedExtras(facts).some((e) => HERMES_EXTRAS_OPTIONAL.includes(e))) return detail;
+      if (detail === null || PREPARE_NOT_A_PACKAGE.test(detail) || !recordedExtras(facts).some((e) => HERMES_EXTRAS_OPTIONAL.includes(e))) return detail;
       fs.renameSync(facts, aside);
-      const again = await run();
-      if (again === null) fs.rmSync(aside, { force: true });
-      else fs.renameSync(aside, facts);
-      return again;
+      try {
+        return await run();
+      } finally {
+        putBack();
+      }
     } catch (err) {
       return `could not set facts.json aside (${(err as NodeJS.ErrnoException)?.code ?? 'error'})`;
     }
@@ -555,6 +576,8 @@ export class HermesPreparer {
       if (r.code === 0 && fs.existsSync(factsFile(root, install))) {
         try {
           fs.writeFileSync(path.join(root, PREPARED_FILE), `${JSON.stringify({ checkout: install.checkout, commit: install.commit, extras: extras.join(' ') })}\n`, { mode: 0o600 });
+          const name = selectedCopy(root, install);
+          if (name) this.built.add(name);
           return null;
         } catch (err) {
           return `could not write ${PREPARED_FILE} (${(err as NodeJS.ErrnoException)?.code ?? 'error'})`;
@@ -562,7 +585,7 @@ export class HermesPreparer {
       }
       const out = `${r.stdout}\n${r.stderr}`;
       // Another Hermes process is at it (pm/install.py, hermes_cli/venv_sync.py): not a failure.
-      if (/another Hermes process is installing|update is still running/i.test(out) && this.now() - start < limitMs) {
+      if (HERMES_INSTALL_BUSY.test(out) && this.now() - start < limitMs) {
         await sleep(PREPARE_BUSY_RETRY_MS);
         continue;
       }
@@ -587,7 +610,8 @@ function isEmptyDir(dir: string): boolean {
  *  passes first; only the build itself runs Hermes. */
 export type HermesGate =
   | { ok: true; install: HermesInstall; optional?: 'failed' }
-  | { ok: false; readiness: HermesReadiness };
+  /** `waiting`: an install is due, and a bot is in a turn. */
+  | { ok: false; readiness: HermesReadiness; waiting?: true };
 
 export function hermesGate(deps: {
   root: string;
@@ -619,7 +643,7 @@ export function hermesGate(deps: {
   const plugins = path.join(deps.root, 'plugins');
   if (!isEmptyDir(plugins)) return no({ ...notReady('plugins', `wmux's Hermes home holds plugins in ${plugins}.`, version), place: plugins });
   const prep = deps.preparer.ensure(realPath(deps.root), r.install, deps.exe, deps.env, deps.mayInstall);
-  if (prep.state === 'waiting') return no(notReady('updating', 'Another Hermes bot is finishing its turn before wmux prepares its copy of Hermes.', version));
+  if (prep.state === 'waiting') return { ...no(notReady('updating', 'Another Hermes bot is finishing its turn before wmux prepares its copy of Hermes.', version)), waiting: true } as HermesGate;
   if (prep.state === 'preparing') {
     return no({ ...notReady('preparing', `wmux is preparing its own copy of what Hermes needs in ${deps.root}.`, version), place: deps.root });
   }
