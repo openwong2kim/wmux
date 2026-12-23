@@ -35,6 +35,8 @@ let lagReads: Record<string, number>;
 /** How many reads each write to a pane stays uncounted for. */
 let lagAfterWrite: Record<string, number>;
 let logs: string[];
+/** The agent the daemon names in the pane. */
+let paneAgent: string;
 /** What the gate reads of the screen, the last one kept (null: unreadable); empty: a free pane. */
 let screens: Array<string | null>;
 /** The daemon reports no input count (an older daemon). */
@@ -78,7 +80,7 @@ function harness() {
       if (lag) lagReads[id] -= 1;
       const count = writes.filter((w) => w.id === id).length * (daemonHold ? heldChunks : 1) + (keys[id] ?? 0) - lag;
       return {
-        agentName: 'Claude Code', agentStatus: 'waiting', agentVerified: true, incarnationId: 'inc-1',
+        agentName: paneAgent, agentStatus: 'waiting', agentVerified: true, incarnationId: 'inc-1',
         inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: 60_000,
         ...(noCount ? {} : { keyInputRevision: count }),
         ...(daemonHold ? { unsentPasteHeld: daemonHold.held[id] ?? false } : {}),
@@ -180,6 +182,7 @@ beforeEach(() => {
   lagAfterWrite = {};
   logs = [];
   screens = [];
+  paneAgent = 'Claude Code';
   noCount = false;
   daemonHold = null;
   unreadable = 0;
@@ -506,6 +509,51 @@ describe('a paste left unsent in the input box (#3390)', () => {
       await vi.waitFor(() => expect(written()).toHaveLength(3), { timeout: 5_000 });
       stops('pty-a');
       await vi.waitFor(() => expect(written().slice(1)).toEqual(['\x1b[200~reply A\x1b[201~', '\r', '\x1b[200~reply B\x1b[201~', '\r']), { timeout: 5_000 });
+    });
+
+    it('an agent replaced while the text was taken back: the message is not kept for the new one', async () => {
+      for (const [name, change] of [
+        ['its process ended', (w: ReturnType<typeof harness>) => w.agentEnded('pty-a')],
+        ['another agent is there', () => { paneAgent = 'Codex CLI'; }],
+        ['nothing changed', () => undefined],
+      ] as const) {
+        paneAgent = 'Claude Code';
+        keys = {};
+        writes = [];
+        logs = [];
+        let erased: () => void = () => undefined;
+        daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', erasing: new Promise((resolve) => { erased = resolve; }) };
+        const wiring = harness();
+        answers = [PROCESS, PROCESS, { tier: 'none', reason: 'not-foreground', pasteShown: true }];
+        const sent = wiring.gatedSubmit('pty-a', 'a reply', 'Claude Code', { senderTaskIds: ['t-1'] });
+        await vi.waitFor(() => expect(daemonHold?.asked).toHaveLength(1), { timeout: 5_000 });
+        change(wiring);
+        erased();
+        const res = await sent;
+        expect(res, name).toMatchObject({ ok: false, takenBack: true });
+        const kept = name === 'nothing changed';
+        expect((res as { stored?: true }).stored === true, name).toBe(kept);
+        expect(wiring.heldCounts(), name).toHaveLength(kept ? 1 : 0);
+        expect(logs.some((line) => line.includes('could not be stored')), name).toBe(!kept);
+      }
+    });
+
+    it('a message too long to store does not overtake the one taken back either', async () => {
+      let erased: () => void = () => undefined;
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', erasing: new Promise((resolve) => { erased = resolve; }) };
+      const wiring = harness();
+      answers = [PROCESS, PROCESS, { tier: 'none', reason: 'not-foreground', pasteShown: true }];
+      const opts = { senderTaskIds: ['t-1'] };
+      const first = wiring.gatedSubmit('pty-a', 'reply A', 'Claude Code', opts);
+      await vi.waitFor(() => expect(daemonHold?.asked).toHaveLength(1), { timeout: 5_000 });
+      const second = wiring.gatedSubmit('pty-a', 'x'.repeat(PENDING_TEXT_MAX + 1), 'Claude Code', opts);
+      answers = [PROCESS];
+      erased();
+      expect(await first).toMatchObject({ stored: true });
+      const late = await second;
+      expect(late).toMatchObject({ ok: false, detail: expect.stringMatching(/an earlier message on this task/) });
+      expect(late).not.toHaveProperty('stored');
+      expect(written()).toEqual(['\x1b[200~reply A\x1b[201~']);
     });
 
     it('says when the box may have the only copy: a broadcast or a bot\'s message, not a task, a mention or a notice', async () => {
