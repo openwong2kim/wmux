@@ -667,10 +667,14 @@ describe('BotRuntime', () => {
     r.runtime.park(id);
     expect(r.runtime.rest(id, 'all')).toBe(true);
     expect(r.store.get(id)?.parked?.byStop).toBe('bot');
+    // Turned off while it rests, it still rests: its Resume brings its routines back.
+    r.store.update(id, { enabled: false });
+    expect(r.runtime.rest(id, 'all')).toBe(true);
+    r.store.update(id, { enabled: true });
     r.runtime.resume(id);
     // A bot that is off is not put to rest.
     r.store.update(id, { enabled: false });
-    r.runtime.rest(id, 'bot');
+    expect(r.runtime.rest(id, 'bot')).toBe(false);
     expect(r.store.get(id)?.parked).toBeUndefined();
   });
 

@@ -2760,6 +2760,7 @@ export const zh = {
   'botsPage.stop.botRests': "它会休息到你恢复它为止。",
   'botsPage.stop.routinesOne': "1 个例行任务也会暂停到那时。",
   'botsPage.stop.routines': "{count} 个例行任务也会暂停到那时。",
+  'botsPage.stop.routinesUnread': "如有例行任务，也会暂停到那时。",
   'botsPage.stop.allRest': "机器人会休息到你恢复它们为止。",
   'botsPage.stop.resumeAll': "全部恢复",
   'botsPage.stop.resumedAll': "已恢复 {count} 个机器人。",

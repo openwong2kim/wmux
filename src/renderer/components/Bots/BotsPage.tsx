@@ -996,7 +996,8 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   }, [settingsPort, askConsent]);
   const enginePort = useMemo(() => engine ?? bridgeEnginePort(), [engine]);
   const [confirmStopAll, setConfirmStopAll] = useState(false);
-  const routines = useBotRoutines()?.routines;
+  const readRoutines = useBotRoutines();
+  const routines = readRoutines?.failed ? undefined : readRoutines?.routines;
   const [stopping, setStopping] = useState(false);
   const stopAll = async () => {
     if (!stopPort.stopAll) return;

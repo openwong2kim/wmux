@@ -326,6 +326,21 @@ describe('RoutineStore', () => {
     expect(again.tick()).toEqual([]);
   });
 
+  it('Stop all takes over the off pause of a bot that is off, not put to rest: turned on, its routine stays paused', () => {
+    const r = rig();
+    const on = set(r, A);
+    const off = set(r, B);
+    if (!on.ok || !off.ok) throw new Error('create');
+    onBotLifecycle(r.store, B, 'disabled');
+    expect(r.store.pauseFor(undefined, 'stop', new Set([A]))).toBe(2);
+    expect(r.store.get(off.routine.id)).toMatchObject({ state: 'paused', paused: { reason: 'stop', stays: true } });
+    onBotLifecycle(r.store, B, 'enabled');
+    expect(r.store.get(off.routine.id)?.state).toBe('paused');
+    // The one put to rest comes back with its Resume.
+    onBotLifecycle(r.store, A, 'resumed_rest');
+    expect(r.store.get(on.routine.id)?.state).toBe('active');
+  });
+
   it('a plain Resume leaves a stopped routine paused', () => {
     const r = rig();
     const a = set(r, A);

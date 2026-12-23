@@ -62,7 +62,9 @@ describe('Stop and rest', () => {
     const list = [routine('a', 'active'), routine('a', 'paused', 'park'), routine('a', 'paused', 'owner'), routine('a', 'paused', 'stop'), routine('a', 'done'), routine('b', 'active')];
     expect(restConfirmText('Lead', ['a'], list, t)).toBe('botsPage.stop.restConfirm{"name":"Lead"} botsPage.stop.routines{"count":3}');
     expect(restConfirmText(null, ['b'], list, t)).toBe('botsPage.stop.allRestConfirm botsPage.stop.routinesOne');
-    expect(restConfirmText('Lead', ['a'], undefined, t)).toBe('botsPage.stop.restConfirm{"name":"Lead"}');
+    expect(restConfirmText('Lead', ['a'], [], t)).toBe('botsPage.stop.restConfirm{"name":"Lead"}');
+    // Not read yet, or not readable: never looks like none.
+    expect(restConfirmText('Lead', ['a'], undefined, t)).toBe('botsPage.stop.restConfirm{"name":"Lead"} botsPage.stop.routinesUnread');
   });
 
   it('Resume all resumes only the bots Stop all put to rest, and names a refusal', async () => {

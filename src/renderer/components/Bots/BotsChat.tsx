@@ -2000,7 +2000,8 @@ export function StopBot({ row, port, t }: { row: FactoryBotRow; port: BotsStopPo
   const [confirming, setConfirming] = useState(false);
   const [confirmingNew, setConfirmingNew] = useState(false);
   const [busy, setBusy] = useState(false);
-  const routines = useBotRoutines()?.routines;
+  const readRoutines = useBotRoutines();
+  const routines = readRoutines?.failed ? undefined : readRoutines?.routines;
   // A bot that is off has nothing to rest from.
   const rests = row.bot.enabled;
   const stopLabel = t(rests ? 'botsPage.stop.rest' : 'botsPage.stop.bot');

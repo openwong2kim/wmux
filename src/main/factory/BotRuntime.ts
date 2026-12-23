@@ -738,14 +738,14 @@ export class BotRuntime {
   }
 
   /** The owner's Stop (factoryStop.ts): the bot rests, taking no new turn,
-   *  until resumed. True: it rests now. A bot that is off is left alone; one
-   *  resting by an earlier stop keeps that one, and one the owner had paused
-   *  is not Resume all's to wake. The stop pauses its routines and ends its
-   *  pane hand-offs itself, so no lifecycle is told. */
+   *  until resumed. True: it rests now. One resting by an earlier stop keeps
+   *  that one, also while it is off; any other that is off is left alone. One
+   *  the owner had paused is not Resume all's to wake. The stop pauses its
+   *  routines and ends its pane hand-offs itself, so no lifecycle is told. */
   rest(botId: string, by: 'bot' | 'all'): boolean {
     const bot = this.deps.store.get(botId);
+    if (bot?.parked?.byStop) return true;
     if (!bot?.enabled) return false;
-    if (bot.parked?.byStop) return true;
     this.deps.store.setParked(botId, { reason: 'human', at: this.now(), byStop: bot.parked?.reason === 'human' ? 'bot' : by });
     this.pushStatus(botId);
     return true;

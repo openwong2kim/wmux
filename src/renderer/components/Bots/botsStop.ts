@@ -67,12 +67,13 @@ function failedWith(line: string, message: string | undefined): string {
 
 /** What Stop and rest asks before it stops one bot (`name`) or every bot
  *  (null): what stops, and how many routines go quiet and come back with
- *  Resume (one a park or an older build's stop already quieted too). Pure. */
+ *  Resume (one a park or an older build's stop already quieted too).
+ *  `routines` undefined: not read (yet), so it says so without a count. Pure. */
 export function restConfirmText(name: string | null, botIds: readonly string[], routines: readonly BotRoutine[] | undefined, t: T): string {
-  const quiet = (routines ?? []).filter((r) => botIds.includes(r.botId) && (r.state === 'active' || (r.state === 'paused' && (r.paused?.reason === 'park' || (r.paused?.reason === 'stop' && !r.paused.stays))))).length;
+  const quiet = routines?.filter((r) => botIds.includes(r.botId) && (r.state === 'active' || (r.state === 'paused' && (r.paused?.reason === 'park' || (r.paused?.reason === 'stop' && !r.paused.stays))))).length;
   return [
     name === null ? t('botsPage.stop.allRestConfirm') : t('botsPage.stop.restConfirm', { name }),
-    quiet === 0 ? '' : quiet === 1 ? t('botsPage.stop.routinesOne') : t('botsPage.stop.routines', { count: quiet }),
+    quiet === undefined ? t('botsPage.stop.routinesUnread') : quiet === 0 ? '' : quiet === 1 ? t('botsPage.stop.routinesOne') : t('botsPage.stop.routines', { count: quiet }),
   ].filter(Boolean).join(' ');
 }
 

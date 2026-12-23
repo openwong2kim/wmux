@@ -736,15 +736,15 @@ export class RoutineStore {
   }
 
   /** Pause every active routine of one bot (or of every bot) for `reason`.
-   *  `resting`: the owner's Stop, and the bots it put to rest: their Resume
-   *  brings these back, and one a park or an off switch paused keeps its own
-   *  reason. Any other stop (stop_my_work, bots turned off) `stays`, and also
-   *  takes over a park or off-switch pause, so lifting those later does not
+   *  `resting`: the bots the owner's Stop put to rest: their Resume brings
+   *  these back, and one a park or an off switch paused keeps its own reason.
+   *  Any other stop (of a bot that is off, stop_my_work, bots turned off)
+   *  `stays`, and also takes over a park or off-switch pause, so lifting those later does not
    *  resume it. A stop
    *  posts one card per routine; a park or an off switch none. Returns how
    *  many it paused. */
   pauseFor(botId: string | undefined, reason: 'stop' | 'park' | 'off', resting?: ReadonlySet<string>): number {
-    const takesOver = (r: StoredRoutine): boolean => reason === 'stop' && !resting && r.state === 'paused' && (r.paused?.reason === 'park' || r.paused?.reason === 'off');
+    const takesOver = (r: StoredRoutine): boolean => reason === 'stop' && !resting?.has(r.botId) && r.state === 'paused' && (r.paused?.reason === 'park' || r.paused?.reason === 'off');
     const hit = this.routines.filter((r) => (r.state === 'active' || takesOver(r)) && (botId === undefined || r.botId === botId));
     for (const r of hit) {
       this.pauseOne(r, reason, !resting?.has(r.botId));
