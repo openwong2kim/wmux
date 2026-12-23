@@ -72,6 +72,12 @@ export class SecretUseLog {
     this.write({ v: 1, id, at: this.now(), outcome: 'launch_failed' });
   }
 
+  /** The task's worker starts in a new pane, its old one gone: what that one
+   *  was given is held no longer. Best effort. */
+  paneReplaced(taskId: string): void {
+    if (this.tasksGivenKeys().has(taskId)) this.write({ v: 1, id: randomBytes(6).toString('hex'), at: this.now(), taskId, outcome: 'pane_replaced' });
+  }
+
   /** Whether a line can be written now (as much as the longest one is
    *  written and taken back): asked before a task is prepared, so that a
    *  refusal leaves no task folder behind. */
@@ -99,6 +105,9 @@ export class SecretUseLog {
         }
         if (typeof l.id !== 'string') continue;
         if (l.outcome === 'launch_failed') uses.delete(l.id);
+        else if (l.outcome === 'pane_replaced') {
+          for (const [id, task] of uses) if (task === l.taskId) uses.delete(id);
+        }
         else if ((l.purpose === 'worker' || l.purpose === 'resume') && typeof l.taskId === 'string' && Array.isArray(l.items) && l.items.length > 0) uses.set(l.id, l.taskId);
       }
     }

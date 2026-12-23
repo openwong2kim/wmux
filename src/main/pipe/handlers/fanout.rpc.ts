@@ -2279,7 +2279,7 @@ export function registerFanOutRpc(
         connectors: gatewayConnectors,
         oauth: (deps.gatewayOAuth ?? workerGatewayOAuth)(),
         sandbox: deps.gatewaySandbox ?? (() => probeBotExecSupport(resolveClaudeExecutable())),
-        listTools: deps.gatewayListTools ?? ((c, headers) => checkConnector(c, headers)),
+        listTools: deps.gatewayListTools ?? ((c, headers, signal) => checkConnector(c, headers, signal)),
         recordUse: (c) => recordSignInUse({ actor: 'bot', purpose: 'tool_list', ...(bot ? { botId: bot.botId } : {}), signIns: [c.name] }),
       });
       if (notReady) {

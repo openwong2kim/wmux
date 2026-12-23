@@ -25,7 +25,9 @@
 // Lock all (`lock`) is `locked: {at}` in `secret-rules.json`. While it is on
 // every key is kept there as one with a rule is (`rule: {}` when it has
 // none), so an older wmux gives none of them out either. (Past RETIRED_MAX
-// keys that older one masks only the newest; it still gives none out.)
+// keys that older one masks only the newest; it still gives none out.) A
+// copy of `locked` in `secrets.json` keeps the lock when the rules file is
+// lost or cannot be read; a rules file that can be read decides alone.
 //
 // `release` is the one way a value leaves: it checks the rules, writes the
 // use to the log (vaultLog.ts), then gives the values.
@@ -223,6 +225,9 @@ export class SecretStore {
   private lockedAt: number | null = null;
   /** The lock is on disk (false: it lasts until this run ends). */
   private lockSaved = false;
+  /** A write that failed may have left the lock on disk all the same: an
+   *  unlock then has to be written too. */
+  private lockMayBeOnDisk = false;
   private lockGeneration = 0;
   private readonly rulesFile: string;
   private readonly uses: SecretUseLog;
@@ -298,9 +303,11 @@ export class SecretStore {
         return null;
       }
     };
-    const { items: ruled, lockedAt } = this.readRules();
+    const { items: ruled, lock } = this.readRules();
+    const copy = readable ? (raw as { locked?: { at?: unknown } | null }).locked?.at : undefined;
+    const lockedAt = lock !== undefined ? lock : typeof copy === 'number' ? copy : null;
     this.lockedAt = lockedAt;
-    this.lockSaved = lockedAt !== null;
+    this.lockSaved = this.lockMayBeOnDisk = lockedAt !== null;
     setVaultLocked(lockedAt !== null);
     // A key kept there only by the lock has no rule of its own.
     const ruleOf = (rule: unknown): unknown => (lockedAt !== null && rule && typeof rule === 'object' && Object.keys(rule).length === 0 ? undefined : rule);
@@ -315,7 +322,7 @@ export class SecretStore {
         if (own.record.updatedAt >= record.updatedAt) record = own.record;
         ruled.delete(record.name);
         rewrite = true;
-      } else if (lockedAt !== null) rewrite = true;
+      } else if (lockedAt !== null && !this.rulesUnreadable) rewrite = true;
       const value = valueOf(record);
       if (value === null) this.log(`${record.name} cannot be decrypted here; enter it again to use it`);
       this.held.set(record.name, { record, value, ...(own ? withRule(own.rule) : {}) });
@@ -353,13 +360,14 @@ export class SecretStore {
   }
 
   /** Kept in the rules file, not in the keys file: it has a rule, or all
-   *  keys are locked. */
+   *  keys are locked (never moved there while that file cannot be read). */
   private apart(h: Held, lockedAt = this.lockedAt): boolean {
-    return h.rule !== undefined || lockedAt !== null;
+    return h.rule !== undefined || (lockedAt !== null && !this.rulesUnreadable);
   }
 
-  /** The keys of the rules file, by name, and the owner's lock. */
-  private readRules(): { items: Map<string, { record: StoredSecret; rule: unknown }>; lockedAt: number | null } {
+  /** The keys of the rules file, by name, and the owner's lock as it says
+   *  (undefined: there is no such file, or it cannot be read). */
+  private readRules(): { items: Map<string, { record: StoredSecret; rule: unknown }>; lock: number | null | undefined } {
     const out = new Map<string, { record: StoredSecret; rule: unknown }>();
     try {
       const raw = JSON.parse(fs.readFileSync(this.rulesFile, 'utf8')) as { version?: unknown; items?: unknown; locked?: unknown } | null;
@@ -372,12 +380,12 @@ export class SecretStore {
       }
       const at = raw?.locked === undefined ? null : (raw.locked as { at?: unknown } | null)?.at;
       if (at !== null && typeof at !== 'number') throw new Error('not a lock');
-      return { items: out, lockedAt: at };
+      return { items: out, lock: at };
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { items: new Map(), lockedAt: null };
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { items: new Map(), lock: undefined };
       this.rulesUnreadable = true;
       this.log(`${RULES_FILENAME} is unreadable or of another version; the keys it restricts are not given out until it is fixed`);
-      return { items: new Map(), lockedAt: null };
+      return { items: new Map(), lock: undefined };
     }
   }
 
@@ -520,16 +528,15 @@ export class SecretStore {
    *  is refused when it cannot be written: it would come back. */
   lock(on: boolean): { ok: true; saved: boolean } | Extract<SecretSetResult, { ok: false }> {
     if (!this.loaded) return { ok: false, code: 'not_loaded', message: 'The key store is not running yet.' };
-    const canSave = !this.unreadable && !this.rulesUnreadable;
     if (on) {
       if (this.lockedAt === null) {
         this.lockedAt = this.now();
         this.lockGeneration += 1;
         setVaultLocked(true);
       }
-      if (!this.lockSaved && canSave) this.persist(this.held, this.retired, this.deleted, this.lockedAt, null);
+      if (!this.lockSaved && !this.unreadable) this.persist(this.held);
     } else if (this.lockedAt !== null) {
-      if (this.lockSaved && !(canSave && this.persist(this.held, this.retired, this.deleted, null))) {
+      if (this.lockMayBeOnDisk && (this.unreadable || !this.persist(this.held, this.retired, this.deleted, null))) {
         return { ok: false, code: 'write_failed', message: 'The keys stay locked: the change could not be written to disk.' };
       }
       this.lockedAt = null;
@@ -680,10 +687,9 @@ export class SecretStore {
    *  no longer keeps there (and a lock that is being taken off), and is cut
    *  down last: stopped at any point, a key in both files keeps its rule and
    *  a lock holds. False: what is in memory still stands. */
-  private persist(map: ReadonlyMap<string, Held>, retired: readonly Retired[] = this.retired, deleted: readonly Deleted[] = this.deleted, lock: number | null = this.lockedAt, was: number | null = this.lockedAt): boolean {
-    // A rules file that cannot be read is not written over: a lock then
-    // holds in memory alone.
-    const [lockedAt, before] = this.rulesUnreadable ? [null, null] : [lock, was];
+  private persist(map: ReadonlyMap<string, Held>, retired: readonly Retired[] = this.retired, deleted: readonly Deleted[] = this.deleted, lockedAt: number | null = this.lockedAt): boolean {
+    // What is on disk now: a lock this run could not write is not.
+    const before = this.lockMayBeOnDisk ? this.lockedAt : null;
     const apart = [...map.values()].filter((h) => this.apart(h, lockedAt));
     const prior = [...this.held.values()].filter((h) => this.apart(h, before));
     const leaving = prior.filter((h) => {
@@ -694,20 +700,23 @@ export class SecretStore {
     const at = this.now();
     // The ones kept apart last: an older wmux keeps the newest of the list.
     const masked = [...retired.map((r) => ({ name: r.name, cipher: r.cipher, at: r.at })), ...apart.map((h) => ({ name: h.record.name, cipher: h.record.cipher, at }))];
-    const first = apart.length > 0 || lockedAt !== null;
+    // A rules file that cannot be read is not written over.
+    const first = !this.rulesUnreadable && (apart.length > 0 || lockedAt !== null);
     if (first && !this.write(this.rulesFile, rules([...apart, ...leaving], lockedAt ?? before))) return false;
+    if (lockedAt !== null) this.lockMayBeOnDisk = true;
     const written = this.write(this.opts.file, {
       version: SECRETS_FILE_VERSION,
       secrets: [...map.values()].filter((h) => !this.apart(h, lockedAt)).map((h) => h.record),
+      ...(lockedAt !== null ? { locked: { at: lockedAt } } : {}),
       ...(masked.length > 0 ? { retired: masked } : {}),
       ...(deleted.length > 0 ? { deleted: deleted.map((d) => ({ name: d.name, at: d.at, bots: d.bots, ...(d.connector ? { connector: true } : {}) })) } : {}),
     });
     if (!written) {
-      if (first) this.write(this.rulesFile, rules(prior, before));
+      if ((!first || this.write(this.rulesFile, rules(prior, before))) && before === null) this.lockMayBeOnDisk = false;
       return false;
     }
-    if ((leaving.length > 0 || (lockedAt === null && before !== null)) && !this.write(this.rulesFile, rules(apart, lockedAt))) return false;
-    this.lockSaved = lockedAt !== null;
+    if (!this.rulesUnreadable && (leaving.length > 0 || (lockedAt === null && before !== null)) && !this.write(this.rulesFile, rules(apart, lockedAt))) return false;
+    this.lockSaved = this.lockMayBeOnDisk = lockedAt !== null;
     return true;
   }
 

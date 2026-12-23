@@ -33,6 +33,7 @@ import {
 import { isBotSecretName } from '../../../shared/botSecret';
 import { SecretStore as OldSecretStore } from './fixtures/secretStore.v4.20.0';
 import { SECRET_USES_LIMITS, SecretUseLog } from '../vaultLog';
+import { isVaultLocked } from '../vaultLock';
 import { beginBotWorkerSpawn, botWorkerForCreate } from '../../agents/botWorkerMergeGuard';
 
 const VALUE = 'npm_AbCdEf0123456789xyz';
@@ -492,12 +493,42 @@ describe('a key\'s rule', () => {
     again.set('NPM_TOKEN', VALUE);
     fs.writeFileSync(path.join(dir, 'factory', 'secret-rules.json'), '{');
     const broken = open();
-    expect(broken.lock(true)).toEqual({ ok: true, saved: false });
-    expect(code(broken, A)).toBe('locked');
+    expect(broken.lock(true)).toEqual({ ok: true, saved: true });
     broken.markUsed(['NPM_TOKEN'], A);
     expect(fs.readFileSync(path.join(dir, 'factory', 'secret-rules.json'), 'utf8')).toBe('{');
+    expect(code(open(), A)).toBe('locked');
     expect(broken.lock(false)).toMatchObject({ ok: true });
-    expect(code(broken, A)).toBeNull();
+    expect([code(broken, A), code(open(), A)]).toEqual([null, null]);
+  });
+
+  it('the lock outlives a rules file that is lost or broken, for sign-ins too', () => {
+    const rules = path.join(dir, 'factory', 'secret-rules.json');
+    for (const lose of [() => fs.rmSync(rules), () => fs.writeFileSync(rules, '{')]) {
+      const s = open();
+      s.lock(true);
+      lose();
+      const back = open();
+      expect([back.locked?.saved, back.refusal({ names: [] })?.code, isVaultLocked()]).toEqual([true, 'locked', true]);
+      expect(back.lock(false)).toMatchObject({ ok: true });
+      expect([open().locked, isVaultLocked()]).toEqual([null, false]);
+      fs.rmSync(rules, { force: true });
+    }
+  });
+
+  it('a lock that could not be saved is written by no later rollback, and never comes back once unlocked', () => {
+    const s = open();
+    s.set('NPM_TOKEN', VALUE);
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (String(to) === file) throw new Error('EPERM'); rename(from, to); });
+    try {
+      expect(s.lock(true)).toEqual({ ok: true, saved: false });
+      expect(s.set('GH_TOKEN', `${VALUE}-open`)).toMatchObject({ ok: false });
+      expect(open().locked).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(s.lock(false)).toMatchObject({ ok: true });
+    expect([open().locked, code(open(), A)]).toEqual([null, null]);
   });
 
   it('stopped at any point, a lock and an unlock leave the keys refused or as they were, never half given out', () => {

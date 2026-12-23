@@ -231,9 +231,16 @@ describe('OwnerRequestAnswers', () => {
     await click('factory-keys-stop-confirm');
     await flush();
     expect(container.querySelector('[data-testid="factory-keys-stopped"]')?.textContent).toBe('settings.factory.keysStoppedSome:{"stopped":2,"left":1}');
+    // Asking, then unlocked and locked again: it does not ask by itself.
+    await click('factory-keys-stop');
     await click('factory-keys-lock');
     await flush();
-    expect(asked).toEqual([true, false]);
+    await click('factory-keys-lock');
+    await flush();
+    expect(container.querySelector('[data-testid="factory-keys-stop-confirm"]')).toBeNull();
+    await click('factory-keys-lock');
+    await flush();
+    expect(asked).toEqual([true, false, true, false]);
     expect(container.querySelector('[data-testid="factory-keys-stopped"]')).toBeNull();
   });
 });

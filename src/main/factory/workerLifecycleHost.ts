@@ -6,7 +6,9 @@
 // module's imports stay free of the event bus and the pane status handler.
 
 import { getConnectorStore, onConnectorLibraryChanged } from './connectorStore';
-import { recordSignInUse } from './vaultLog';
+import { getSecretUseLog, recordSignInUse } from './vaultLog';
+import { KEYS_LOCKED } from './vaultAccess';
+import { isVaultLocked } from './vaultLock';
 import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, createWorkerCallWriter, installWorkerGateway, isTaskEnded, workerGatewayOAuth } from '../connectors/workerGateway';
 import { checkConnector } from '../connectors/checkConnector';
 import { probeBotExecSupport } from './botExecSandbox';
@@ -683,7 +685,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
                 connectors: gateway,
                 oauth: workerGatewayOAuth(),
                 sandbox: () => probeBotExecSupport(resolveClaudeExecutable()),
-                listTools: (c, headers) => checkConnector(c, headers),
+                listTools: (c, headers, signal) => checkConnector(c, headers, signal),
                 recordUse: (c) => recordSignInUse({ actor: 'bot', purpose: 'tool_list', botId: input.botId, taskId: input.taskId, signIns: [c.name] }),
               });
             if (refusal) return { ok: false as const, message: refusal };
@@ -722,6 +724,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       taskTainted: (taskId) => ledger.get(taskId)?.dispatch?.origin.tainted !== false,
       // A task with signed-in connections starts again only in a new pane.
       gatewayTask: (taskId) => gatewayNames(taskId).length > 0,
+      keysLocked: (taskId) => (isVaultLocked() && getSecretUseLog()?.tasksGivenKeys().has(taskId) ? `the worker's terminal still holds a key, and ${KEYS_LOCKED}` : null),
       senderConversationTainted: (botId) => conversationMarks(botId)?.tainted !== false,
       senderSignedIn: conversationSignedIn,
       senderTainted: runningWakeTainted,

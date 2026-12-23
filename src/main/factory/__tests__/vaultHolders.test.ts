@@ -23,6 +23,12 @@ describe('the workers that already hold keys', () => {
     log.record({ actor: 'owner', purpose: 'connection_check', items: ['API_KEY'] });
     fs.appendFileSync(path.join(dir, 'uses.jsonl'), '{"half');
     expect([...log.tasksGivenKeys()]).toEqual(['wtask-a', 'wtask-b']);
+    // Its worker started again in a new pane, without the key.
+    use('wtask-again', 'worker');
+    log.paneReplaced('wtask-again');
+    log.paneReplaced('wtask-never');
+    expect([...log.tasksGivenKeys()]).toEqual(['wtask-a', 'wtask-b']);
+    expect(fs.readFileSync(path.join(dir, 'uses.jsonl'), 'utf8')).not.toContain('wtask-never');
     const deps = { given: () => log.tasksGivenKeys(), stopPorts: () => null };
     expect(keyHolders({ ...deps, running: () => new Set(['wtask-b', 'wtask-other']) })).toEqual(['wtask-b']);
     // Not known what runs: the open tasks.

@@ -7,13 +7,15 @@
 // newest files only.
 
 import { getFactoryStopPorts, isOpenBotTask, stopFactoryTask, type FactoryStopPorts } from './factoryStop';
+import { getWorkspaceMirror } from '../workspace/WorkspaceMirror';
 import { getSecretUseLog } from './vaultLog';
 import { liveHolders } from './workerHolders';
 import type { KeyHoldersStopped } from '../../shared/botSecret';
 
 export interface KeyHolderDeps {
   given: () => ReadonlySet<string>;
-  /** The tasks whose worker may still run; null: not known. */
+  /** The tasks whose worker may still run, or whose terminal is still open;
+   *  null: not known. */
   running: () => ReadonlySet<string> | null;
   stopPorts: () => FactoryStopPorts | null;
 }
@@ -23,7 +25,9 @@ const defaults: KeyHolderDeps = {
   running: () => {
     try {
       const h = liveHolders();
-      return h && new Set(h.holders.filter((x) => !x.workerGone).map((x) => x.taskId));
+      const panes = new Set((getWorkspaceMirror().getEntries() ?? []).filter((e) => (e.ptyIds?.length ?? 0) > 0).map((e) => e.id));
+      // An idle terminal of a stopped worker still holds what it was given.
+      return h && new Set(h.holders.filter((x) => !x.workerGone || (!!x.workspaceId && panes.has(x.workspaceId))).map((x) => x.taskId));
     } catch {
       return null;
     }

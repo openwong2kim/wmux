@@ -62,6 +62,8 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
       if (!r?.ok) return;
       setRows(r.secrets);
       setLocked(r.locked ?? null);
+      // Never left asking behind a row that went away.
+      if (!r.locked?.holders) setStopping(false);
       setCannotStore(r.cannotStore ? (r.cannotStore.code === 'basic_text' ? t('botSecret.noKeyring') : r.cannotStore.code === 'store_unreadable' ? r.cannotStore.message : t('botSecret.noEncryption')) : null);
     }, () => undefined);
   }, [port, t]);
@@ -88,6 +90,7 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
   const lock = async (on: boolean) => {
     setBusy(true);
     setStopped(null);
+    setStopping(false);
     try {
       const r = await port.lock(on);
       setFailed(r.ok ? null : r.message);

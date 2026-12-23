@@ -50,6 +50,7 @@ import { createTerminalGateway } from './terminalGateway';
 import type { ConnectorOAuth } from './connectorOAuth';
 import { setRedactedConnectorLeases } from '../factory/secretRedaction';
 import { recordSignInUse, signInNotUsed } from '../factory/vaultLog';
+import { KEYS_LOCKED } from '../factory/vaultAccess';
 import { isVaultLocked, onVaultLocked } from '../factory/vaultLock';
 
 export const WORKER_GATEWAY_LIMITS = {
@@ -167,7 +168,7 @@ export interface GatewayReadyInput {
    *  probeBotExecSupport). */
   sandbox: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** The service's own tool list now, with the token (checkConnector.ts). */
-  listTools: (c: Connector, headers: Record<string, string>) => Promise<ConnectorCheckResult>;
+  listTools: (c: Connector, headers: Record<string, string>, signal: AbortSignal) => Promise<ConnectorCheckResult>;
   /** Record that the sign-in is used to list the tools (vaultLog.ts), before
    *  it is: false keeps it from being used. */
   recordUse: (c: Connector) => boolean;
@@ -192,11 +193,17 @@ export async function gatewayReadyRefusal(input: GatewayReadyInput): Promise<str
     if (!token) return `${c.name} needs the owner to sign in again: ask them to sign in to it in Plugins › Connectors`;
     if (!input.recordUse(c)) return `the sign-in of ${c.name} is not used, because ${signInNotUsed()}`;
     let listed: ConnectorCheckResult;
+    // Lock all ends the listing under way.
+    const listing = new AbortController();
+    const offLock = onVaultLocked(() => listing.abort());
     try {
-      listed = await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` });
+      listed = await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` }, listing.signal);
     } catch {
       listed = { status: 'failed' };
+    } finally {
+      offLock();
     }
+    if (listing.signal.aborted) return `the sign-in of ${c.name} is not used, because ${KEYS_LOCKED}`;
     if (listed.status !== 'ready') return `the tools of ${c.name} could not be listed now (${listed.status}); try again later`;
     const readOnly = new Set(listed.readOnlyToolNames ?? []);
     const writes = c.tools.mode === 'listed' ? c.tools.allowed.filter((t) => !readOnly.has(t)) : ['(all tools)'];

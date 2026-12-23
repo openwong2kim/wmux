@@ -2606,6 +2606,7 @@ export class FanOutService {
       revokeSecretGrant(secretGrant);
       return { error: (err as Error).message };
     }
+    getSecretUseLog()?.paneReplaced(input.taskId);
     const releaseBotSpawn = beginBotWorkerSpawn(input.ownerWorkspaceId, input.cwd, { botId: input.botId, taskId: input.taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}) });
     let spawned: Awaited<ReturnType<FanOutRendererPort['spawnWorkspace']>>;
     let launchFailed = true;

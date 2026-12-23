@@ -433,6 +433,12 @@ describe('WorkerGatewayRegistry', () => {
     expect(token).not.toHaveBeenCalled();
   });
 
+  it('Lock all ends a tool listing under way', async () => {
+    const r = await rig();
+    const listTools = vi.fn((_c: unknown, _h: unknown, signal: AbortSignal) => new Promise<never>((_ok, no) => { signal.addEventListener('abort', () => no(new Error('aborted'))); setVaultLocked(true); setVaultLocked(false); }));
+    expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth: r.oauth, sandbox: async () => ({ ok: true }), listTools, recordUse: () => true })).toMatch(/locked all keys/);
+  });
+
   it('Lock all closes the running app\'s leases, and their tasks\' bots are told why', async () => {
     const up = await upstream();
     const connector = connectorAt(up.url);
@@ -530,7 +536,7 @@ describe('accepting a task with signed-in connections', () => {
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(), recordUse: () => false })).toMatch(/record of its use/);
     expect(readOnly).not.toHaveBeenCalled();
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth() })).toBeNull();
-    expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` });
+    expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` }, expect.any(AbortSignal));
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(null) })).toMatch(/sign in again/);
     expect(await gatewayReadyRefusal({ ...base, oauth: { ...fakeOAuth(), awaitingConsent: () => true } })).toMatch(/waiting/);
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(), sandbox: async () => ({ ok: false, reason: 'macOS sandbox-exec is missing' }) })).toMatch(/sandbox-exec/);
