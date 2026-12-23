@@ -192,11 +192,6 @@ describe.skipIf(WIN)('OwnHermesHost.prepareSpawn', () => {
     // A gateway that started with such a flag after the check before the spawn.
     serving({ argv: ['hermes', 'gateway', 'run', '--yolo'] });
     expect(coder.policyFor(BINDING).sessionStarted()).toMatch(/--yolo/);
-    // Written before the computer last started: that gateway is gone, whatever has its PID.
-    serving({ argv: ['hermes', 'gateway', 'run', '--yolo'] });
-    const old = Date.now() / 1000 - os.uptime() - 3_600;
-    fs.utimesSync(path.join(root, 'gateway_state.json'), old, old);
-    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: true });
     // Whether it still serves the profile or not, stopping the bot's agent leaves it running.
     serving({ served_profiles: ['default'], platforms: { telegram: {} } });
     expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: true });

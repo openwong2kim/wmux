@@ -45,12 +45,13 @@ import {
   HERMES_VERSION_BELOW,
   HERMES_VERSION_MIN,
   hermesVersionStatus,
+  myHermesProfileLabel,
   type MyHermesNotice,
   type MyHermesNotReadyReason,
   type MyHermesReadiness,
 } from '../../shared/hermesEngine';
 import YAML from 'yaml';
-import { hermesGatewayStateStale, hermesGatewayStateUnreadable, hermesHasModel, readHermesGatewayState, resolveHermesExecutable } from './hermesEngine';
+import { hermesGatewayStateUnreadable, hermesHasModel, readHermesGatewayState, resolveHermesExecutable } from './hermesEngine';
 import { readHermesInstall, type HermesInstallRead } from './hermesInstall';
 
 /** The Hermes root of `home` (the default profile's folder). Pure. */
@@ -259,11 +260,7 @@ export function gatewayDirsOf(home: string, profile: string, readText: (file: st
   if (profile === MY_HERMES_DEFAULT_PROFILE) return [own];
   const root = myHermesRoot(home);
   const standalone = isStandaloneProfile(profile, readProfileConfig(home, profile, readText, exists) ?? {});
-  const served = (): boolean => {
-    if (hermesGatewayStateUnreadable(root)) return true;
-    const state = readHermesGatewayState(root);
-    return !!state?.servedProfiles?.includes(profile) && !hermesGatewayStateStale(state);
-  };
+  const served = (): boolean => hermesGatewayStateUnreadable(root) || !!readHermesGatewayState(root)?.servedProfiles?.includes(profile);
   return standalone && !served() ? [own] : [own, root];
 }
 
@@ -429,9 +426,9 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
       if (found.length > 0) return refuseShared(found, 'connects to');
     }
     for (const d of gatewayDirsOf(deps.home, profile, readText, exists)) {
-      if (hermesGatewayStateUnreadable(d)) return notReady('unknown', `wmux could not read ${path.join(d, 'gateway_state.json')}, which says how the gateway of this Hermes runs. If no gateway of it runs, delete that file.`, base);
+      if (hermesGatewayStateUnreadable(d)) return notReady('gateway-state', `wmux could not read ${path.join(d, 'gateway_state.json')}, which says how the gateway of this Hermes runs. If no gateway of it runs, delete that file.`, { ...base, file: `${d === root ? '~/.hermes' : myHermesProfileLabel(profile)}/gateway_state.json` });
       const state = readHermesGatewayState(d);
-      if (!state || hermesGatewayStateStale(state) || !(deps.pidAlive ?? defaultPidAlive)(state.pid)) continue;
+      if (!state || !(deps.pidAlive ?? defaultPidAlive)(state.pid)) continue;
       const live = servedPlatforms(d === root ? MY_HERMES_DEFAULT_PROFILE : profile, state.platforms);
       const mine = [...new Set(live.filter((p) => p.profile === profile).map((p) => p.platform))].sort().slice(0, 5);
       if (mine.length > 0) return notReady('gateway-messengers', `This Hermes's gateway is running ${mine.join(', ')}.`, { ...base, platforms: mine });

@@ -192,7 +192,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   /** No table: the agent alone, SIGTERM then SIGKILL, and only while it was
    *  last seen alive (it is wmux's own child, not yet reaped). */
   const agentOnly = async (agentSeen: boolean, when: string): Promise<void> => {
-    log(`[acp-brain] the process table could not be read ${when}; stopping only the agent (pid ${pid}), so a command it started may be left running`);
+    log(`[acp-brain] the processes could not be read ${when}; stopping only the agent (pid ${pid}), so a command it started may be left running`);
     if (!agentSeen || !alive(pid)) return;
     send(pid, 'SIGTERM');
     const until = Date.now() + termGraceMs;
@@ -217,10 +217,11 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   /** Before anything but the agent is signalled: a gateway below it is found
    *  and left out of `tracked`, which is read again last, since the command
    *  lines may take seconds. False when either cannot be read. */
-  const checked = new Set<string>();
   const leaveGateways = async (): Promise<boolean> => {
     for (let round = 0; round < COMMAND_ROUNDS; round++) {
-      const below = tracked.filter((r) => r.pid !== pid && !checked.has(`${r.pid} ${r.start}`));
+      // All of them each time: a process keeps its PID and start time when it
+      // turns into a gateway (exec).
+      const below = tracked.filter((r) => r.pid !== pid);
       if (below.length === 0) return true;
       let commands: ReadonlyMap<number, string> | null = null;
       for (let i = 0; i < TABLE_TRIES && !commands; i++) {
@@ -228,11 +229,10 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
         commands = await (deps.commands ?? readCommands)(below.map((r) => r.pid));
       }
       if (!commands) return false;
-      for (const r of below) {
-        checked.add(`${r.pid} ${r.start}`);
-        if (GATEWAY_COMMAND.test(commands.get(r.pid) ?? '')) gateways.add(r.pid);
-      }
+      for (const r of below) if (GATEWAY_COMMAND.test(commands.get(r.pid) ?? '')) gateways.add(r.pid);
       if (!(await update())) return false;
+      const read = new Set(below.map((r) => `${r.pid} ${r.start}`));
+      if (tracked.every((r) => r.pid === pid || read.has(`${r.pid} ${r.start}`))) return true;
     }
     return true;
   };
@@ -250,7 +250,9 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   // 2. What is left, with whatever it started meanwhile.
   {
     const seen = agentLive();
-    if (!(await update()) || !(await leaveGateways())) return agentOnly(seen, 'before SIGTERM');
+    if (!(await update())) return agentOnly(seen, 'before SIGTERM');
+    // The command lines may have taken seconds: whether the agent is there is read again.
+    if (!(await leaveGateways())) return agentOnly((await update()) && agentLive(), 'before SIGTERM');
   }
   if (tracked.length === 0) return;
   for (const r of tracked) send(r.pid, 'SIGTERM');
@@ -262,7 +264,9 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   }
   {
     const seen = agentLive();
-    if (!(await update()) || !(await leaveGateways())) return agentOnly(seen, 'before SIGKILL');
+    if (!(await update())) return agentOnly(seen, 'before SIGKILL');
+    // The command lines may have taken seconds: whether the agent is there is read again.
+    if (!(await leaveGateways())) return agentOnly((await update()) && agentLive(), 'before SIGKILL');
   }
   for (const r of tracked) send(r.pid, 'SIGKILL');
 }

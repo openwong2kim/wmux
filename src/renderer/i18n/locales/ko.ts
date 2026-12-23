@@ -6693,6 +6693,7 @@ export const ko = {
   'botsPage.myHermes.wmuxMcp': "내 Hermes 설정에 wmux MCP 서버가 있어요. 예전 wmux 항목은 봇에게 운영자 수준 도구를 주니 {file}에서 지우세요.",
   'botsPage.myHermes.messengers': "이 Hermes는 {platforms}에 연결돼요. wmux에서 쓰려면 설정에서 끄세요.",
   'botsPage.myHermes.gatewayMessengers': "이 Hermes의 게이트웨이가 {platforms}을(를) 실행 중이에요. wmux에서 쓰려면 게이트웨이를 멈추거나 끄세요.",
+  'botsPage.myHermes.gatewayState': "{file} 파일을 읽을 수 없어서 이 Hermes의 게이트웨이 상태를 알 수 없어요. 실행 중인 Hermes 게이트웨이가 없다면 그 파일을 지우고 다시 확인하세요.",
   'botsPage.myHermes.sharedMessengers': "기본 Hermes 프로필의 게이트웨이가 이 프로필도 맡고 있는데, {platforms}에 연결돼요. 그쪽에서 연결을 끄거나, 이 프로필 설정에 gateway.standalone: true를 넣어 게이트웨이를 따로 쓰세요.",
   'botsPage.myHermes.otherMessengers': "Hermes 게이트웨이 하나가 여러 프로필을 함께 맡고 있는데, {platforms}에 연결돼요. 괄호 안 프로필에서 연결을 끄거나, 그 프로필 설정에 gateway.standalone: true를 넣어 게이트웨이를 따로 쓰세요.",
   'botsPage.myHermes.updating': "Hermes를 업데이트하고 있어요. 끝나면 다시 확인하세요.",

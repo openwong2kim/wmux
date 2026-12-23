@@ -6224,6 +6224,7 @@ export const zh = {
   'botsPage.myHermes.wmuxMcp': "你的 Hermes 配置中有 wmux MCP 服务器。旧的 wmux 条目会给机器人操作员级工具；请从 {file} 中删除它。",
   'botsPage.myHermes.messengers': "此 Hermes 连接到 {platforms}；要在 wmux 中使用，请在其配置中关闭它们。",
   'botsPage.myHermes.gatewayMessengers': "此 Hermes 的网关正在运行 {platforms}；要在 wmux 中使用，请停止网关或关闭它们。",
+  'botsPage.myHermes.gatewayState': "wmux 无法读取 {file}，因此不知道这个 Hermes 的网关如何运行。如果没有正在运行的 Hermes 网关，请删除该文件后重新检查。",
   'botsPage.myHermes.sharedMessengers': "默认 Hermes 配置的网关也为这个配置服务，并且连接到 {platforms}。请在那边关闭这些连接，或让这个配置使用自己的网关（在它的配置中设置 gateway.standalone: true）。",
   'botsPage.myHermes.otherMessengers': "一个 Hermes 网关同时为你的多个配置服务，并且连接到 {platforms}。请在括号中的配置里关闭连接，或让那个配置使用自己的网关（在它的配置中设置 gateway.standalone: true）。",
   'botsPage.myHermes.updating': "你的 Hermes 正在更新。完成后再检查一次。",

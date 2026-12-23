@@ -123,6 +123,8 @@ export type MyHermesNotReadyReason =
   | 'messengers'
   /** The profile's gateway is running messaging platforms now. */
   | 'gateway-messengers'
+  /** The gateway's state file cannot be read (`file`). */
+  | 'gateway-state'
   /** The default profile's gateway, which serves this profile, connects to
    *  messaging platforms. */
   | 'shared-messengers'
@@ -149,6 +151,8 @@ export interface MyHermesReadiness {
   ready: boolean;
   reason?: MyHermesNotReadyReason;
   version?: string;
+  /** The file it is about (`gateway-state`), as the owner writes it. */
+  file?: string;
   /** Messaging platforms found on (`messengers`, `gateway-messengers`,
    *  `shared-messengers`; with the profile's name in `other-messengers`). */
   platforms?: string[];

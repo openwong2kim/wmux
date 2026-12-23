@@ -202,6 +202,31 @@ describe('stopAgentTree (the snapshot)', () => {
     expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10]));
   });
 
+  it('leaves a process that turned into a gateway after its first look', async () => {
+    const NEXT: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const sent: Array<[number, NodeJS.Signals]> = [];
+    let looks = 0;
+    await stopAgentTree(10, {
+      table: async () => [AGENT, TOOL, NEXT],
+      commands: async (pids) => { looks++; return new Map(pids.map((p) => [p, p === 20 && looks > 1 ? 'python3 -m hermes_cli.main gateway run' : 'hermes -p coder acp'])); },
+      signal: (pid, sig) => { sent.push([pid, sig]); },
+      interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(sent.filter(([, sig]) => sig === 'SIGKILL').map(([pid]) => pid).sort()).toEqual([10, 11]);
+  });
+
+  it('signals nothing when the agent went away while the command lines could not be read', async () => {
+    let gone = false;
+    const sent: Array<[number, NodeJS.Signals]> = [];
+    await stopAgentTree(10, {
+      table: async () => (gone ? [TOOL] : [AGENT, TOOL]),
+      commands: async () => { gone = true; return null; },
+      signal: (pid, sig) => { sent.push([pid, sig]); },
+      alive: () => true, log: () => undefined, interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(sent).toEqual([[10, 'SIGINT']]);
+  });
+
   it('reads the table again after the command lines: a PID that was reused meanwhile is not signalled', async () => {
     let reused = false;
     const sent: number[] = [];

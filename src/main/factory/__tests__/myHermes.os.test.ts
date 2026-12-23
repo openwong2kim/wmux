@@ -270,7 +270,14 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
     for (const p of ['coder', 'default']) expect(await myHermesReadiness(p, live.deps), p).toMatchObject({ ready: false, reason: 'other-messengers', platforms: ['slack (writer)'] });
     fs.writeFileSync(path.join(live.root, 'gateway_state.json'), JSON.stringify({ pid: 4242, argv: ['hermes', 'gateway', 'run'], platforms: { local: {}, 'coder:local': {} } }));
     expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: true });
+    // A state file that cannot be read names itself, for the profile it belongs to.
+    fs.writeFileSync(path.join(live.root, 'gateway_state.json'), '{"pid": 42');
+    expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: false, reason: 'gateway-state', file: '~/.hermes/gateway_state.json' });
     fs.rmSync(path.join(live.root, 'gateway_state.json'));
+    const ownState = path.join(live.root, 'profiles', 'coder', 'gateway_state.json');
+    fs.writeFileSync(ownState, '');
+    expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: false, reason: 'gateway-state', file: '~/.hermes/profiles/coder/gateway_state.json' });
+    fs.rmSync(ownState);
     // The same messenger is seen before that gateway runs, unless its profile is standalone.
     const writer = path.join(home, '.hermes', 'profiles', 'writer');
     fs.mkdirSync(writer, { recursive: true });

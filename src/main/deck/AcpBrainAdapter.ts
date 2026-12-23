@@ -1043,6 +1043,13 @@ export class AcpBrainAdapter implements BrainAdapter {
             this._resumeUnvalidated = false;
             continue;
           }
+          // The session went away after it was loaded: nothing is sent again,
+          // and the next message starts a new one.
+          if (own && /\bnot_found\b/.test(JSON.stringify(response.error))) {
+            this._sessionId = null;
+            this._sessionAttached = false;
+            this._resumeUnvalidated = false;
+          }
           // A timed-out prompt means the agent-side turn may STILL be
           // running: cancel it and kill the process tree so it cannot keep
           // burning model budget as a zombie — the next turn respawns
