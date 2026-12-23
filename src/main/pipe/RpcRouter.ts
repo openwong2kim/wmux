@@ -25,6 +25,7 @@ import type { HostedScopeAuditInput } from '../audit/shadowRejectionLog';
 import { lookupWorkspaceClaim } from '../workspace/workspaceClaimTrust';
 import { isIdentityRunPty } from '../automation/runIdentity';
 import { WORKER_FENCE_REFUSED_RPC } from '../../shared/botWorkerGuard';
+import type { BrowserWorkerAnswer, BrowserWorkerCall } from '../browser-session/botBrowserAccess';
 import { redactStoredSecrets, redactStoredSecretsDeep } from '../factory/secretRedaction';
 
 // Handlers receive a per-request context as an optional second argument.
@@ -167,7 +168,7 @@ export class RpcRouter {
   private hostedScopeSink: HostedScopeSink | undefined;
   private readonly botRefusalListeners = new Set<BotRefusalListener>();
   private fencedWorkerPty: ((ptyId: string) => boolean) | undefined;
-  private botWorkerPty: ((ptyId: string) => boolean) | undefined;
+  private browserWorkerCheck: ((call: BrowserWorkerCall) => BrowserWorkerAnswer | null) | undefined;
   /**
    * Phase 2.2 pre-commit 6: enforcement mode. Default is `shadow` so a
    * router that was never explicitly set up (unit tests, transitional
@@ -272,12 +273,12 @@ export class RpcRouter {
   }
 
   /**
-   * Whether a pane runs a bot's worker (botWorkerMergeGuard.ts
-   * isBotWorkerLaunchSession). Wired by main/index.ts; unset, no call is
-   * refused for it.
+   * What a bot worker's `browser.*` call gets (browser-session/
+   * botBrowserAccess.ts browserWorkerAnswer). Wired by main/index.ts; unset,
+   * no call is refused for it.
    */
-  setBotWorkerPty(check: ((ptyId: string) => boolean) | undefined): void {
-    this.botWorkerPty = check;
+  setBrowserWorkerCheck(check: ((call: BrowserWorkerCall) => BrowserWorkerAnswer | null) | undefined): void {
+    this.browserWorkerCheck = check;
   }
 
   /**
@@ -641,18 +642,17 @@ export class RpcRouter {
       }
     }
 
-    // A bot's worker does not use the browser (shared/workerLaunch.ts leaves
-    // the tools out of its launch); main answers its calls the same way. A
-    // check that throws names no worker: every other pane goes on.
-    const botWorkerPty = this.botWorkerPty;
-    if (!firstParty && ctx.operator !== true && botWorkerPty && request.method.startsWith('browser.')) {
-      let worker = false;
-      try {
-        worker = namedPtys.some((p) => botWorkerPty(p));
-      } catch {
-        worker = false;
-      }
-      if (worker) return { id: request.id, ok: false, error: `${request.method}: not available to a bot's worker` };
+    // A bot's worker gets the browser only as main decides it, per call
+    // (browser-session/botBrowserAccess.ts). Every other pane goes on.
+    if (!firstParty && ctx.operator !== true && this.browserWorkerCheck && request.method.startsWith('browser.')) {
+      const answer = this.browserWorkerCheck({
+        method: request.method,
+        ptys: namedPtys,
+        claim: ctx.workspaceClaim,
+        marked: request.browserWorker === true,
+      });
+      if (answer && 'refuse' in answer) return { id: request.id, ok: false, error: answer.refuse };
+      if (answer) ctx.browserWorker = answer.grant;
     }
 
     // Spec §2.2: external-wire requests without `clientName` are recorded as

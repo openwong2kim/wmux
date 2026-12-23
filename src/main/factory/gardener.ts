@@ -288,7 +288,9 @@ export class Gardener {
         this.ports.note?.(ev.workspaceId, card.threadId, 'No bot to take this proposal', 'Switch the proposing bot back on, then approve the proposal again.');
         return 'no_maintainer';
       }
-      const proposal = `${card.title}\n\n${card.body ?? ''}`.trim();
+      // A signed-in task's data goes to no conversation by itself: room_read
+      // marks the one that reads it.
+      const proposal = card.marks?.signedIn ? `Read it with room_read: card ${card.id}.` : `${card.title}\n\n${card.body ?? ''}`.trim();
       this.ports.wake({
         botId: m.id,
         workspaceId: m.workspaceId,
@@ -315,7 +317,7 @@ export class Gardener {
       reason: {
         kind: 'human',
         source: 'desktop',
-        text: `I ${kind === 'approve' ? 'approved' : 'answered'} your proposal "${card.title}" (card ${card.id}): ${ev.resolution.trim()}`,
+        text: `I ${kind === 'approve' ? 'approved' : 'answered'} your proposal ${card.marks?.signedIn ? '' : `"${card.title}" `}(card ${card.id}): ${ev.resolution.trim()}`,
       },
     });
     return 'moa';

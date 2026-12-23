@@ -42,7 +42,8 @@ type ToolHandler = (args: Record<string, unknown>) => Promise<ToolResult>;
 
 const tools = new Map<string, ToolHandler>();
 const server = { tool: (name: string, _d: string, _s: unknown, h: ToolHandler) => tools.set(name, h) } as never;
-const deps = { resolveWorkspaceId: vi.fn(async () => 'ws-test'), actionRing: new ActionRing() } as never;
+const ring = new ActionRing();
+const deps = { resolveWorkspaceId: vi.fn(async () => 'ws-test'), actionRing: ring } as never;
 registerInspectionTools(server, deps);
 registerInteractionTools(server, deps);
 registerExtractionTools(server, deps);
@@ -94,6 +95,18 @@ describe('browser_click({ smartRef }) on the RPC lane', () => {
     const res = await tool('browser_click')({ smartRef: del });
     expect(res.isError).toBeFalsy();
     expect(clicked).toEqual(['delete']);
+  });
+
+  it('records a double click as one, so a replay double-clicks too', async () => {
+    document.body.innerHTML = PAGE;
+    const del = smartRefOf(textOf(await tool('browser_smart_snapshot')({})), 'Delete');
+    const main = mockSendRpc.getMockImplementation();
+    mockSendRpc.mockImplementation(async (method: string, params: Record<string, unknown> = {}) =>
+      (method === 'browser.click.cdp' ? { ok: true, clickCount: params.clickCount } : main?.(method, params)));
+    ring.clear();
+    await tool('browser_click')({ smartRef: del, double: true });
+    await tool('browser_click')({ smartRef: del });
+    expect(ring.all().map((a) => a.step.args?.double)).toEqual([true, undefined]);
   });
 
   it('presses the right element on a page that already carries smart-ref tags', async () => {

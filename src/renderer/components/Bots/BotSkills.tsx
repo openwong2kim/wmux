@@ -195,6 +195,11 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
                     : s.name}
                   <span className="text-[var(--text-muted)]">{` · ${skillStateText(s, t)}${usage ? ` · ${usage}` : ''}`}</span>
                 </span>
+                {s.holdsKey && (
+                  <span data-testid={`bot-skill-holds-key-${s.name}`} className="shrink-0 rounded-[var(--chip-radius)] bg-[var(--selection)] px-1.5 text-[11px] text-[var(--text-sub)]" title={t('bots.skills.holdsKeyHint')}>
+                    {t('bots.skills.holdsKey')}
+                  </span>
+                )}
                 {s.stale && (
                   <span className="shrink-0 rounded-[var(--chip-radius)] bg-[var(--selection)] px-1.5 text-[11px] text-[var(--text-sub)]" title={t('bots.skills.staleHint')}>
                     {t('bots.skills.stale')}

@@ -126,6 +126,8 @@ export interface AcpHermesPolicy {
    *  Own mode: the turn did not end within OWN_CANCEL_BOUND_MS and wmux let
    *  its own agent process go (the gateway is never stopped); tell the owner. */
   unsettled(): Promise<void>;
+  /** A turn of this bot ended (its agent waits for the next message). */
+  turnEnded?(): void;
   /** The adapter is gone (unregister from quit). */
   disposed?(adapter: AcpBrainAdapter): void;
   /** Own mode: the bot's turn gate, shared by every adapter the bot gets (a
@@ -229,6 +231,8 @@ export class AcpBrainAdapter implements BrainAdapter {
   /** Stops so far: one that lands while a turn is still being prepared keeps
    *  its prompt from being sent. */
   private stops = 0;
+  /** Agents killChildTree() ended, until they have exited (agentLeaving). */
+  private readonly leaving = new Set<ChildProcessWithoutNullStreams>();
   /** Turns on now, from the start of their send to its end. */
   private sends = 0;
   /** A disk-seeded resume id is unvalidated until a prompt succeeds against
@@ -891,6 +895,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       yield* this.sendTurn(rawText, sendOpts);
     } finally {
       this.sends -= 1;
+      this.deps.hermes?.turnEnded?.();
     }
   }
 
@@ -1148,6 +1153,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     if (this.deps.hermes) this.rejectPendingPermission();
     const child = this.child;
     this.child = null;
+    if (child) this.leaving.add(child);
     // Own mode: the detached child's exit no longer ends its turns (the exit
     // handler ignores a child that is not current), so they end here: else
     // the bot would wait for that turn forever.
@@ -1336,6 +1342,12 @@ export class AcpBrainAdapter implements BrainAdapter {
    *  gateway). */
   agentLive(): boolean {
     return !!this.child && this.child.exitCode === null && !this.child.killed;
+  }
+
+  /** Whether an agent that was let go has not exited yet. */
+  agentLeaving(): boolean {
+    for (const c of this.leaving) if (c.exitCode !== null || c.signalCode !== null || !c.pid) this.leaving.delete(c);
+    return this.leaving.size > 0;
   }
 
   /** Whether a turn is on, from before its agent starts to its end, or the

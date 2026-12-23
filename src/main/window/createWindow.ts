@@ -1,4 +1,5 @@
 import { spellcheckEnabled } from '../spellcheckSetting';
+import { guardBotBrowserPartition } from '../browser-session/botBrowserSession';
 import { app, BrowserWindow, nativeTheme, powerMonitor, screen, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
@@ -376,7 +377,7 @@ export function createWindow(
   }
 
   // Harden webview security: strip preload, enforce contextIsolation
-  mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
+  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
     delete webPreferences.preload;
     delete (webPreferences as Record<string, unknown>)['preloadURL'];
     webPreferences.nodeIntegration = false;
@@ -386,6 +387,10 @@ export function createWindow(
     (webPreferences as Record<string, unknown>)['webSecurity'] = true;
     // Settings › Spell check, for the built-in browser's pages too.
     webPreferences.spellcheck = spellcheckEnabled();
+    if (!guardBotBrowserPartition(params.partition)) {
+      event.preventDefault();
+      return;
+    }
     // A previewed HTML page (main/preview/previewHtml.ts) is untrusted: it may
     // not spam alert()/confirm() modals over the app.
     if (typeof params.partition === 'string' && params.partition.startsWith('preview-html')) {

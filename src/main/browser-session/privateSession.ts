@@ -30,6 +30,10 @@ export interface ClearPrivateSessionDeps {
   liveCount: () => number;
   waitMs?: number;
   pollMs?: number;
+  /** Ends the guests still alive after the wait; the clear then waits once more. */
+  closeRemaining?: () => void;
+  /** Starts a failure's log line; default: the private session's. */
+  label?: string;
   warn?: (message: string, error: unknown) => void;
 }
 
@@ -48,9 +52,16 @@ export async function clearPrivateSession(deps: ClearPrivateSessionDeps): Promis
   const waitMs = deps.waitMs ?? LIVE_WAIT_MS;
   const pollMs = deps.pollMs ?? LIVE_POLL_MS;
   const warn = deps.warn ?? ((message: string, error: unknown) => console.warn(message, error));
-  const deadline = Date.now() + waitMs;
-  while (deps.liveCount() > 0 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  const settle = async () => {
+    const deadline = Date.now() + waitMs;
+    while (deps.liveCount() > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  };
+  await settle();
+  if (deps.closeRemaining && deps.liveCount() > 0) {
+    deps.closeRemaining();
+    await settle();
   }
   const parts = ['storage', 'cache', 'auth cache'] as const;
   const results = await Promise.allSettled([
@@ -60,7 +71,7 @@ export async function clearPrivateSession(deps: ClearPrivateSessionDeps): Promis
   ]);
   results.forEach((result, i) => {
     if (result.status === 'rejected') {
-      warn(`[private-browser] clearing the private session's ${parts[i]} failed:`, result.reason);
+      warn(`${deps.label ?? "[private-browser] clearing the private session's"} ${parts[i]} failed:`, result.reason);
     }
   });
 }

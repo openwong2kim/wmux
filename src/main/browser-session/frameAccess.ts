@@ -11,6 +11,8 @@
 // stable prefix (FRAME_GONE / FRAME_NAVIGATED), so a ref from an old document
 // cannot act on the new one.
 
+import { LABEL_PRESS_JS } from '../../shared/labelPress';
+
 export type CdpSend = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
 /** Deepest frame level read below the top document. */
@@ -282,7 +284,8 @@ export class FrameTarget {
     return new FrameTarget(send, frameId, found.contextId, found.objectId, objectGroup);
   }
 
-  /** The middle of the element's first visible quad, or null when it has no area. */
+  /** The middle of the element's first visible quad, or null when it has no
+   *  area. For a label with a link in it, a point beside the link if it has one. */
   async point(): Promise<Point | null> {
     const reply = (await this.send('DOM.getContentQuads', { objectId: this.objectId }).catch(() => null)) as
       | { quads?: number[][] }
@@ -293,7 +296,20 @@ export class FrameTarget {
       const ys = [quad[1], quad[3], quad[5], quad[7]];
       const area = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
       if (area <= 0) continue;
-      return { x: xs.reduce((a, b) => a + b) / 4, y: ys.reduce((a, b) => a + b) / 4 };
+      const middle = { x: xs.reduce((a, b) => a + b) / 4, y: ys.reduce((a, b) => a + b) / 4 };
+      // From the same box's corner in the frame to the point: hits() refuses a wrong one.
+      const beside = ((await this.send('Runtime.callFunctionOn', {
+        objectId: this.objectId,
+        functionDeclaration: `function () {
+          const at = (${LABEL_PRESS_JS})(this);
+          const box = [...this.getClientRects()].find((r) => r.width > 0 && r.height > 0);
+          return at && box ? { x: at.x - box.left, y: at.y - box.top } : null;
+        }`,
+        returnByValue: true,
+      }).catch(() => null)) as EvalReply | null)?.result?.value as Point | null | undefined;
+      return typeof beside?.x === 'number' && typeof beside.y === 'number'
+        ? { x: Math.min(...xs) + beside.x, y: Math.min(...ys) + beside.y }
+        : middle;
     }
     return null;
   }
@@ -323,7 +339,7 @@ export class FrameTarget {
     if (!hitObject) return false;
     const reply = (await this.send('Runtime.callFunctionOn', {
       objectId: this.objectId,
-      functionDeclaration: 'function (h) { for (let n = h; n; n = n.parentNode || n.host) if (n === this) return true; return false; }',
+      functionDeclaration: `function (h) { return (${LABEL_PRESS_JS})(this, h); }`,
       arguments: [{ objectId: hitObject }],
       returnByValue: true,
     }).catch(() => null)) as EvalReply | null;

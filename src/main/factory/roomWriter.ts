@@ -32,7 +32,7 @@ import { atomicReadJSONSync, atomicWriteJSONSync, atomicWriteTextSync } from '..
 import { BOT_ID_RE, normalizeBotJob, type BotProfile } from '../../shared/bot';
 import { isBotSecretName } from '../../shared/botSecret';
 import type { Fact, FactDraft, FactRef } from '../../shared/facts';
-import type { Party } from '../../shared/handoff';
+import type { Handoff, Party } from '../../shared/handoff';
 import type { WakeReason } from '../../shared/wake';
 import {
   GENERAL_THREAD,
@@ -53,10 +53,12 @@ import {
   type RoomSearchHit,
   type ThreadId,
   type ThreadSummary,
+  type CardMarks,
 } from '../../shared/room';
 import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { formatLaneRefusal } from './laneRefusalText';
+import { cardMarksOf } from './conversationMarks';
 import { redactStoredSecrets, redactStoredSecretsDeep } from './secretRedaction';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import type { BotGroup } from '../../shared/botGroup';
@@ -550,6 +552,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   // A guest card that does not say whose it is is not a card of this room.
   if (c.kind === 'guest' && !guest) return null;
   const reactions = sanitizeReactions(c.reactions, (id) => BOT_ID_RE.test(id));
+  const marks = sanitizeCardMarks(c.marks);
   return {
     version: 1,
     id: c.id,
@@ -577,7 +580,15 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(reactions ? { reactions } : {}),
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
+    ...(marks ? { marks } : {}),
   };
+}
+
+/** RoomCard.marks, or undefined. */
+export function sanitizeCardMarks(value: unknown): CardMarks | undefined {
+  const v = value && typeof value === 'object' ? (value as Partial<CardMarks>) : {};
+  if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true)) return undefined;
+  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
 }
 
 /** A `guest` card's author (RoomCard.guest), or undefined. */
@@ -640,6 +651,9 @@ export interface RoomCardInput {
   origin?: 'guest' | 'clean';
   /** Bot cards only (RoomCard.groupTurn). */
   groupTurn?: true;
+  /** RoomCard.marks of the bot's words this card repeats, or null when they
+   *  had none. Absent on a bot's card: its live conversation's. */
+  marks?: CardMarks | null;
 }
 
 /** A post from a bot or the owner: idempotent by clientPostId, and a replyTo
@@ -883,6 +897,7 @@ export class RoomWriter {
     if (input.kind === 'guest' && !guest) return null;
     // A system card derived from a guest-sourced item passes its origin too.
     const fromGuestTurn = input.origin === 'guest' || (input.origin === undefined && actor.kind === 'bot' && guestSourcedTurn(actor));
+    const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -909,6 +924,7 @@ export class RoomWriter {
       ...(guest ? { guest } : {}),
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
+      ...(marks ? { marks } : {}),
       ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
       ...(extra?.clientPostId ? { clientPostId: extra.clientPostId } : {}),
     };
@@ -1152,7 +1168,7 @@ export class RoomWriter {
         hasMore = true;
         break;
       }
-      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet });
+      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}) });
     }
     return { hits, nextBefore: hits[hits.length - 1]?.seq ?? 0, hasMore };
   }
@@ -1609,8 +1625,18 @@ export function systemCardForFact(fact: Fact, bots?: BotDirectoryApi): SystemCar
   }
 }
 
-/** Write the system cards of one fact. Never throws. */
-export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi): RoomCard[] {
+const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'handoff.refused']);
+
+/** Write the system cards of one fact. Never throws. `handoffOf`:
+ *  the handoff a fact names. */
+export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload'> | null | undefined): RoomCard[] {
+  // A handoff's title is its bot's words: the card keeps their marks, and the
+  // words of a signed-in one, which its fact does not carry.
+  const handoff = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffOf?.(fact.ref.handoffId) : undefined;
+  const marks = handoff?.marks;
+  if (handoff && marks?.signedIn) {
+    fact = { ...fact, payload: { ...fact.payload, title: handoff.payload.title, ...(fact.payload?.answer !== undefined ? { answer: handoff.payload.body } : {}) } };
+  }
   let spec: SystemCard | null;
   try {
     spec = systemCardForFact(fact, bots);
@@ -1632,6 +1658,7 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
       ...(spec.closes ? { closes: true as const } : {}),
       ...(spec.notice ? { notice: spec.notice } : {}),
       ...(guest ? { origin: 'guest' as const } : {}),
+      ...(marks ? { marks } : {}),
       at: fact.at,
     });
     if (card) out.push(card);

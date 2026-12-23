@@ -739,6 +739,8 @@ describe('TaskLedger — dispatch', () => {
     await ledger.register({ id: 'wtask-y', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin, connectors: ['notion'], gatewayConnectors: ['linear'] } });
     expect(ledger.get('wtask-g')?.dispatch).toMatchObject({ connectors: ['notion'], gatewayConnectors: ['notion'] });
     expect(ledger.get('wtask-y')?.dispatch).not.toHaveProperty('gatewayConnectors');
+    await ledger.register({ id: 'wtask-b', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin, preset: 'browser', browser: { source: 'bot', signedIn: true } } });
+    expect(ledger.get('wtask-b')?.dispatch).toMatchObject({ preset: 'browser', browser: { source: 'bot', signedIn: true } });
     expect(open().get('wtask-g')?.dispatch?.gatewayConnectors).toEqual(['notion']);
   });
 });

@@ -138,6 +138,15 @@ export function parseSkillFrontmatter(content: string): { ok: true; frontmatter:
   };
 }
 
+/** Whether the description reads in the front matter as it loads: its one
+ *  `description:` line there holds it, with no escapes. A line of the body,
+ *  or one inside another field's text, does not stand in for it. Pure. */
+export function descriptionReadsAsWritten(content: string, description: string): boolean {
+  const m = CLAUDE_CODE_FRONTMATTER_RE.exec(content.charCodeAt(0) === 0xfeff ? content.slice(1) : content);
+  const lines = (m?.[1] ?? '').split(/\r?\n/).filter((l) => l.startsWith('description:'));
+  return lines.length === 1 && lines[0].includes(description);
+}
+
 /** One value as a YAML double-quoted scalar: a JSON string (every JSON
  *  escape is a YAML one), with the last dash of each `---` written as a
  *  YAML unicode escape, so the front matter never holds a `---` that would

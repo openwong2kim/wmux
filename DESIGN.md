@@ -900,7 +900,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   yet"); one approved and unused for 30 days carries a neutral **Stale**
   tag (`--selection`, `--chip-radius`, 11px; no colour — it still loads,
   its tooltip says so) and stale ones sort first, longest unused first, so
-  the owner can archive them. A skill's name is a button (underlined on
+  the owner can archive them. One whose text holds the value of a key stored
+  since carries the same neutral tag, **Holds a stored key**: it still loads,
+  and its tooltip says to have the bot use the key by its name. A skill's name is a button (underlined on
   hover): it opens a Dialog (640px, Done) with the text as plain text, never
   formatted, each file under its name in 11px muted (SKILL.md, then its
   references) in a mono block on `--selection-subtle`: the approved version,
@@ -923,7 +925,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   <version>?" or "Update the skill …", its body the bot's one line, what
   Approve and Deny do, then the change as a `diff` code block (removed
   lines `- `, added `+ `), always whole: a proposal whose change would not
-  fit the card is refused to the bot, never cut.
+  fit the card is refused to the bot, never cut. In a conversation that has
+  read outside text, only a new skill the owner's own message asked for gets
+  a card: it starts with why it is asked and the owner's message, then shows
+  SKILL.md and each reference whole in fences of their own.
 - **Memory (2026-10-21):** under Skills, a Memory row shows what the bot
   keeps for its later sessions in two lists: its own notes, and About you
   (the owner's profile, shared by every bot). Each list's muted title

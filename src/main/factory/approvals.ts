@@ -109,7 +109,7 @@ import type { Fact, FactDraft } from '../../shared/facts';
 import type { MergeEffect } from '../../shared/moaDecision';
 import type { PrLaneFacts } from '../../shared/prReview';
 import type { RpcContext } from '../../shared/rpc';
-import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, issueThreadId, parseThreadId, prThreadId, type RoomCard, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, issueThreadId, type CardMarks, parseThreadId, prThreadId, type RoomCard, type ThreadId } from '../../shared/room';
 import { secretValueKind } from '../../shared/secretGuard';
 import type { FactoryRouter } from './factoryHost';
 import { factFromMergeEffect } from './factIngest';
@@ -119,6 +119,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
+import { cardMarkNews, cardMarksAfter, cardMarksOf } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -174,6 +175,8 @@ export interface StoredApproval extends ApprovalRequest {
    *  decision are told in a guest-sourced notice. Absent (a request stored
    *  before it was recorded): as its taint says. */
   guest?: boolean;
+  /** The marks of the conversation it was asked in (conversationMarks.ts). */
+  marks?: CardMarks;
   /** An act: its bot text and target without the marker (one request per
    *  content while it waits; a reused clientRequestId must carry the same). */
   contentKey?: string;
@@ -192,6 +195,7 @@ export function approvalView(r: StoredApproval): ApprovalView {
   delete view.repoPath;
   delete view.clientRequestId;
   delete view.guest;
+  delete view.marks;
   delete view.contentKey;
   delete view.draftWait;
   // What the owner reads: sentences, never the raw codes.
@@ -210,15 +214,27 @@ export function approvalView(r: StoredApproval): ApprovalView {
   };
 }
 
+/** StoredApproval.marks of a request `botId` asks; `asked`: cardMarksOf before
+ *  a wait. */
+function storedMarks(botId: string, asked?: CardMarks): Pick<StoredApproval, 'marks'> {
+  const marks = cardMarksAfter(botId, asked);
+  return marks ? { marks } : {};
+}
+
 /** What a bot reads back of a request: a request not known clean of a
  *  guest's words keeps its state but not its words, unless the reading
  *  wake is itself guest-sourced. */
 export const GUEST_REASON_HIDDEN = '(asked in a turn that came from an external guest; not shown here)';
 
-export function botApprovalView(r: StoredApproval, readerGuest: boolean): ApprovalView {
+/** The same for one written in a conversation whose marks the reading one
+ *  lacks (conversationMarks.ts cardMarkNews). */
+export const EARLIER_REASON_HIDDEN = '(asked in an earlier conversation; its card in the room holds the words)';
+
+export function botApprovalView(r: StoredApproval, readerGuest: boolean, earlier = false): ApprovalView {
   const view = approvalView(r);
-  if (readerGuest || guestOfRecord(r.guest, r.tainted) === false) return view;
-  const hidden: ApprovalView = { ...view, reason: GUEST_REASON_HIDDEN };
+  const guest = !readerGuest && guestOfRecord(r.guest, r.tainted) !== false;
+  if (!guest && !earlier) return view;
+  const hidden: ApprovalView = { ...view, reason: guest ? GUEST_REASON_HIDDEN : EARLIER_REASON_HIDDEN };
   delete hidden.skill;
   delete hidden.ownerProfile;
   delete hidden.routine;
@@ -353,6 +369,8 @@ export interface ApprovalRoutineHost {
  *  text (proposeOwnerAsked). */
 export type OwnerAsk =
   | { action: 'routine'; routine: ApprovalRoutine }
+  /** A new skill (never an update): its content hash and its files, whole. */
+  | { action: 'skill'; skill: { name: string; hash: string; version: string }; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> } }
   | { action: 'bot_memory' | 'owner_profile'; change: MemoryChange };
 
 /** What `proposeSkill` takes (the store has written the proposal). */
@@ -619,6 +637,18 @@ export function ownerAskedLines(excerpt: string): string[] {
     '',
     'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
     ...textBlock(excerpt),
+  ];
+}
+
+/** An owner-asked skill card's lines after the owner-asked ones: what
+ *  Approve does, then every file of the skill, each whole in a fence of its
+ *  own. Pure. */
+export function ownerAskedSkillLines(files: { content: string; references: ReadonlyArray<{ name: string; content: string }> }): string[] {
+  return [
+    '',
+    'Approve to load this skill in the bot\'s wakes and its workers; Deny archives it.',
+    ...[{ name: 'SKILL.md', content: files.content }, ...files.references.map((r) => ({ name: `references/${r.name}`, content: r.content }))]
+      .flatMap((f) => ['', `${f.name}:`, ...textBlock(f.content)]),
   ];
 }
 
@@ -935,6 +965,7 @@ export class ApprovalService {
 
     const wake = this.ports.runningWake(bot.botId);
     if (!wake) return refuse('not_running', 'a bot asks for approval only during a wake');
+    const asked = cardMarksOf(bot.botId);
     const readerGuest = wake.guest === true;
     let profile: BotProfile | null = null;
     try {
@@ -963,7 +994,7 @@ export class ApprovalService {
     // One request per (bot, key): a retried turn gets the first one back.
     const clientRequestId = typeof raw.clientRequestId === 'string' ? raw.clientRequestId : this.nextOrdinal(bot.botId, wake);
     const prior = [...this.requests.values()].find((r) => r.botId === bot.botId && r.clientRequestId === clientRequestId);
-    if (prior) return { ok: true, request: botApprovalView(prior, readerGuest), duplicate: true };
+    if (prior) return { ok: true, request: this.viewFor(bot, prior, readerGuest), duplicate: true };
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending');
     if (open.length >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open.length} requests already wait for the owner`);
 
@@ -981,7 +1012,7 @@ export class ApprovalService {
       // The same head already asked about and not settled: that request.
       const same = [...this.requests.values()].find((r) => r.action === 'merge' && r.repoKey === repoKey && r.prNumber === prNumber && r.headSha === headSha
         && (r.state === 'pending' || r.state === 'approved'));
-      if (same) return { ok: true, request: botApprovalView(same, readerGuest), duplicate: true };
+      if (same) return { ok: true, request: this.viewFor(bot, same, readerGuest), duplicate: true };
       const login = await this.ports.ghLogin({ key: repoKey, path: repoPath }).catch(() => null);
       if (!login) return refuse('read_failed', `the ${isGitlabRepoKey(repoKey) ? 'glab' : 'gh'} login could not be read`);
       ghLogin = login.toLowerCase();
@@ -994,7 +1025,7 @@ export class ApprovalService {
     // A request stored while this one read GitHub (a retry, another bot).
     const again = [...this.requests.values()].find((r) => (r.botId === bot.botId && r.clientRequestId === clientRequestId)
       || (headSha !== undefined && r.action === 'merge' && r.repoKey === repoKey && r.prNumber === prNumber && r.headSha === headSha && (r.state === 'pending' || r.state === 'approved')));
-    if (again) return { ok: true, request: botApprovalView(again, readerGuest), duplicate: true };
+    if (again) return { ok: true, request: this.viewFor(bot, again, readerGuest), duplicate: true };
     const openNow = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (openNow >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${openNow} requests already wait for the owner`);
 
@@ -1021,6 +1052,7 @@ export class ApprovalService {
       // it asked.
       tainted: wake.tainted || still.tainted || guestSourcedWake(wake) || guestSourcedWake(still),
       guest: guestSourcedWake(wake) || guestSourcedWake(still),
+      ...storedMarks(bot.botId, asked),
       state: 'pending',
       clientRequestId,
       createdAt: at,
@@ -1089,6 +1121,7 @@ export class ApprovalService {
     }
     const contentKey = actContentKey([act, repoKey, prNumber ?? null, issueNumber ?? null, title, body, act === 'issue_close' ? stateReason : null,
       ...(act === 'release' ? [tagName, targetSha ?? null, notes, prerelease ?? null] : [])]);
+    const asked = cardMarksOf(bot.botId);
     const readerGuest = wake.guest === true;
 
     // One request per (bot, key), and one per content while it waits.
@@ -1097,11 +1130,11 @@ export class ApprovalService {
       const prior = [...this.requests.values()].find((r) => r.botId === bot.botId && r.clientRequestId === clientRequestId);
       if (prior) {
         return prior.action === act && prior.contentKey === contentKey
-          ? { ok: true, request: botApprovalView(prior, readerGuest), duplicate: true }
+          ? { ok: true, request: this.viewFor(bot, prior, readerGuest), duplicate: true }
           : refuse('invalid', 'clientRequestId was used for another request; send a new one');
       }
       const same = [...this.requests.values()].find((r) => r.repoKey === repoKey && r.contentKey === contentKey && (r.state === 'pending' || r.state === 'approved'));
-      return same ? { ok: true, request: botApprovalView(same, readerGuest), duplicate: true } : null;
+      return same ? { ok: true, request: this.viewFor(bot, same, readerGuest), duplicate: true } : null;
     };
     const first = duplicate();
     if (first) return first;
@@ -1205,6 +1238,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || still.tainted,
       guest: false,
+      ...storedMarks(bot.botId, asked),
       state: 'pending',
       clientRequestId,
       createdAt: at,
@@ -1259,6 +1293,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: `skill:${input.name}:${input.hash}`,
       createdAt: at,
@@ -1426,6 +1461,7 @@ export class ApprovalService {
       reason: 'Hermes wants to run a command it flags as needing your approval.',
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: `native:${wake.wakeId}:${at}`,
       createdAt: at,
@@ -1500,6 +1536,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: key,
       createdAt: at,
@@ -1518,14 +1555,14 @@ export class ApprovalService {
   }
 
   /** What the owner asked the bot for in a conversation that took in
-   *  outside text (routine_set, memory_update): one card-only request, asked
+   *  outside text (routine_set, memory_update, skill_propose): one card-only request, asked
    *  in the wake that runs on the owner's card (`proof`), whose card shows
    *  that message and the whole change. One per action and owner message:
    *  the same change again while it waits is that request, another one, or
    *  any once the owner answered, is refused. The caller has
    *  refused a guest's wake, a tainted wake and a signed-in conversation. */
   proposeOwnerAsked(bot: BotBinding, ask: OwnerAsk, proof: OwnerCardProof): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
-    const tool = ask.action === 'routine' ? 'routine_set' : 'memory_update';
+    const tool = ask.action === 'routine' ? 'routine_set' : ask.action === 'skill' ? 'skill_propose' : 'memory_update';
     const wake = this.ports.runningWake(bot.botId);
     if (!wake || wake.wakeId !== proof.wakeId) return refuse('not_running', `${tool}: the turn the owner's message started has ended`);
     if (guestSourcedWake(wake)) return refuse('not_now', `${tool}: ${GUEST_TURN_STARTS_NO_WORKERS}`);
@@ -1537,14 +1574,15 @@ export class ApprovalService {
     }
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
     // A replace or remove shows the entry it changes too.
-    const texts = ask.action === 'routine' ? [ask.routine.title, ask.routine.prompt] : [ask.change.text ?? '', ask.change.old ?? ''];
+    const texts = ask.action === 'routine' ? [ask.routine.title, ask.routine.prompt]
+      : ask.action === 'skill' ? [ask.files.content, ...ask.files.references.map((r) => r.content)] : [ask.change.text ?? '', ask.change.old ?? ''];
     for (const t of texts) {
       const problem = ownerAskedTextProblem(t);
       if (problem) return refuse('invalid', `${tool}: this cannot go on the owner's card as it is: ${problem}`);
     }
     // The owner's words on the card are held to the same: shown as stored.
     if (ownerAskedTextProblem(proof.excerpt)) return refuse('invalid', `${tool}: the owner's message cannot be quoted on a card as it is; tell the owner what you would save`);
-    const payload = ask.action === 'routine' ? ask.routine : ask.change;
+    const payload = ask.action === 'routine' ? ask.routine : ask.action === 'skill' ? ask.skill : ask.change;
     const contentKey = createHash('sha256').update(JSON.stringify([ask.action, payload])).digest('hex').slice(0, 32);
     // One per action and owner message, whichever wake runs on it, so
     // outside text cannot fill the owner's inbox.
@@ -1559,13 +1597,15 @@ export class ApprovalService {
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
     const reason = ask.action === 'routine' ? 'Set up this routine you asked for.'
+      : ask.action === 'skill' ? 'Learn this skill, as you asked.'
       : ask.action === 'bot_memory' ? 'Keep this in my notes, as you asked.'
         : 'Remember this about you, for every bot.';
     const lines = [
       ...ownerAskedLines(proof.excerpt),
       ...(ask.action === 'routine'
         ? routineCardLines(ask.routine, { botId: bot.botId, botName: profile.name || 'the bot', now: this.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-        : ownerProfileCardLines(ask.change, ask.action === 'bot_memory' ? 'This bot reads its notes when its session starts.' : undefined)),
+        : ask.action === 'skill' ? ownerAskedSkillLines(ask.files)
+          : ownerProfileCardLines(ask.change, ask.action === 'bot_memory' ? 'This bot reads its notes when its session starts.' : undefined)),
     ];
     // Measured as posted, and never cut: the owner reads all of what they
     // approve.
@@ -1578,7 +1618,7 @@ export class ApprovalService {
       action: ask.action,
       repoKey: '',
       repoPath: '',
-      ...(ask.action === 'routine' ? { routine: { ...ask.routine } } : ask.action === 'bot_memory' ? { botMemory: { ...ask.change } } : { ownerProfile: { ...ask.change } }),
+      ...(ask.action === 'routine' ? { routine: { ...ask.routine } } : ask.action === 'skill' ? { skill: { ...ask.skill, update: false } } : ask.action === 'bot_memory' ? { botMemory: { ...ask.change } } : { ownerProfile: { ...ask.change } }),
       ownerCardId: proof.cardId,
       botId: bot.botId,
       workspaceId: bot.workspaceId,
@@ -1586,6 +1626,7 @@ export class ApprovalService {
       reason,
       tainted: true,
       guest: false,
+      ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId,
       contentKey,
@@ -1650,11 +1691,16 @@ export class ApprovalService {
   }
 
   /** A pending request whose subject went away (a skill proposal replaced
-   *  or archived): it expires, its card closes, nobody is told. */
-  withdraw(requestId: string): boolean {
+   *  or archived): it expires, its card closes, nobody is told.
+   *  `unwritten`: what it would approve could not be written, so its key is
+   *  given up and the same ask may be made again. */
+  withdraw(requestId: string, opts: { unwritten?: boolean } = {}): boolean {
     const r = this.requests.get(requestId);
     if (!r || r.state !== 'pending') return false;
-    const next: StoredApproval = { ...r, state: 'expired', updatedAt: this.now() };
+    const next: StoredApproval = {
+      ...r, state: 'expired', updatedAt: this.now(),
+      ...(opts.unwritten ? { clientRequestId: `unwritten:${r.requestId}` } : {}),
+    };
     if (!this.put(next)) return false;
     this.closeCard(next);
     this.answerNativeTool(next, false);
@@ -1723,6 +1769,11 @@ export class ApprovalService {
     return `wake:${wake.wakeId}:a${n}`;
   }
 
+  /** A request as this bot reads it back. */
+  private viewFor(bot: BotBinding, r: StoredApproval, readerGuest: boolean): ApprovalView {
+    return botApprovalView(r, readerGuest, cardMarkNews(bot.botId, r.marks) !== null);
+  }
+
   /** `botApproval.list`: the caller's own requests, newest first. */
   listFor(bot: BotBinding, raw: Record<string, unknown>): { ok: true; requests: ApprovalView[] } | Refusal {
     const states = raw.state;
@@ -1741,7 +1792,7 @@ export class ApprovalService {
       .filter((r) => r.botId === bot.botId && r.action !== 'native_tool' && (!want || want.includes(r.state)))
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, limit)
-      .map((r) => botApprovalView(r, readerGuest));
+      .map((r) => this.viewFor(bot, r, readerGuest));
     return { ok: true, requests: rows };
   }
 
@@ -2671,6 +2722,7 @@ export class ApprovalService {
       state: 'open',
       ...(replyTo ? { replyTo } : {}),
       clientPostId: `approval:${r.requestId}`,
+      marks: r.marks ?? null,
       ...(wake && guestSourcedWake(wake) ? { origin: 'guest' as const } : {}),
     });
     return res.ok ? res.card : null;

@@ -139,4 +139,15 @@ describe('useRpcBridge close-path workspace routing', () => {
     expect(block).toMatch(/handleBrowserTabsRpc\(params/);
     expect(block).toMatch(/getState:\s*\(\)\s*=>\s*useStore\.getState\(\)/);
   });
+
+  it('never picks a bot\'s own tab unnamed, and asks before it reaches a named one', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'useRpcBridge.ts'), 'utf-8');
+    const close = src.slice(src.indexOf("if (method === 'browser.close')"), src.indexOf("if (method === 'browser.navigate')"));
+    expect(close).toContain("s.surfaceType === 'browser' && !botOfBrowserPartition(s.browserPartition)");
+    expect(close.indexOf('isBotTabOutOfReach(')).toBeGreaterThan(0);
+    expect(close.indexOf('isBotTabOutOfReach(')).toBeLessThan(close.indexOf('closeBrowserTabInWorkspace('));
+    const navigate = src.slice(src.indexOf("if (method === 'browser.navigate')"));
+    expect(navigate.indexOf('isBotTabOutOfReach(')).toBeLessThan(navigate.indexOf('handleBrowserNavigate(store, url, surfaceId)'));
+    expect(src).toContain("activeSurface?.surfaceType === 'browser' && !botOfBrowserPartition(activeSurface.browserPartition)");
+  });
 });

@@ -624,6 +624,15 @@ describe('skill store: main keeps the approval record', () => {
     }
   });
 
+  it('an approved skill that holds a key stored since goes on loading, and its row says so', () => {
+    const s = store();
+    for (const [name, body] of [['login', 'Use abcdefgh to sign in.'], ['report', 'Run the gate.']]) s.approve(A, name, propose(s, A, name, skillMd(name, '1.0.0', body)).hash);
+    expect(s.list(A).some((v) => v.holdsKey)).toBe(false);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(s.list(A).map((v) => [v.name, v.holdsKey])).toEqual([['login', true], ['report', undefined]]);
+    expect(s.approved(A).map((v) => v.name)).toEqual(['login', 'report']);
+  });
+
   it('the text of the file and its description are checked apart: a value across the two is none', () => {
     const s = store();
     const p = propose(s, A, 'split', `${skillMd('split').replace(/^description:.*$/m, 'description: efgh for the owner')}\nabcd`);

@@ -248,6 +248,8 @@ import { identitySummary, notePeerReadCheck, setBrokerIdentitySource, setBrokerS
 import { WebviewCdpManager } from './browser-session/WebviewCdpManager';
 import { claimCdpPort, dropDebuggingSwitches, probeCdpEndpointWithRetry, releaseCdpPortOnExit } from './browser-session/cdpPort';
 import { clearPrivateBrowserSession, trackPrivateBrowserContents } from './browser-session/privateSession';
+import { browserWorkerAnswer } from './browser-session/botBrowserAccess';
+import { clearBotBrowserData, clearDeletedBotBrowsers, setBotBrowserClearer } from './browser-session/botBrowserSession';
 import { BrowserBackendStore } from './browser-session/BrowserBackendStore';
 import { registerBrowserPrivateNetworkIpc } from './ipc/handlers/browserPrivateNetwork.handler';
 import { ChromeLauncherRegistry, closeRelayClients, setRelayAdmission } from './browser-session/ChromeLauncher';
@@ -355,7 +357,7 @@ import { broadcastSettledIdle } from './notification/turnSettle';
 import { readOrchRole } from '../shared/orchestratorRole';
 import { selfCheckPeerPid } from '../shared/peerPid';
 import { initLogSink, isBrokenPipeError, logLine, stdioErrorsConsumed } from './util/logSink';
-import { isBotWorkerLaunchSession, isFencedBotWorkerSession } from './agents/botWorkerMergeGuard';
+import { botWorkerTaskOf, isFencedBotWorkerSession } from './agents/botWorkerMergeGuard';
 import { startScreenReaderMonitor } from './screenReaderService';
 
 markBoot('imports-done');
@@ -2219,7 +2221,11 @@ const legacyTrafficCounter = new LegacyTrafficCounter({
 });
 rpcRouter.setLegacyTrafficCounter(legacyTrafficCounter);
 rpcRouter.setFencedWorkerPty((ptyId) => isFencedBotWorkerSession(ptyId));
-rpcRouter.setBotWorkerPty((ptyId) => isBotWorkerLaunchSession(ptyId));
+rpcRouter.setBrowserWorkerCheck((call) => browserWorkerAnswer(call, {
+  taskOf: (ptyId) => botWorkerTaskOf(ptyId),
+  row: (taskId) => getTaskLedger().get(taskId),
+  bot: (botId) => getBotStore()?.get(botId) ?? null,
+}));
 
 // Phase 2.2 pre-commit 6: enforcement mode + approval queue.
 // (`isDevEnvironment` / `enforcementMode` are resolved above, before the RPC
@@ -2368,6 +2374,8 @@ registerElementShotHandler(() => mainWindow);
 // Private browser tabs: the renderer asks once the last one has closed. The
 // clear waits for the closed tabs' guests to be destroyed (tracked here).
 trackPrivateBrowserContents();
+setBotBrowserClearer((botId) => clearBotBrowserData(botId, (partition) => sendToRenderer(() => mainWindow, 'browser.bot.closeTabs', { partition })),
+  (botId) => getBotStore()?.listRemoved().some((b) => b.id === botId) ?? false);
 denyMediaOutsideMainWindow();
 // Settings › Spell check, from session.json before the first window: off
 // means no session's spellchecker starts (no dictionary download).
@@ -3838,7 +3846,9 @@ app.on('ready', async () => {
     notePeerReadCheck(verdict);
     if (verdict) console.log(`[peer-pid] main: ${verdict}`);
   });
-  void factoryHost.start();
+  void factoryHost.start()
+    .then(() => clearDeletedBotBrowsers(app.getPath('userData'), getBotStore()?.listRemoved() ?? []))
+    .catch((err) => console.warn(`[bot-browser] deleted bots' browser data not checked: ${String(err)}`));
   autoUpdater.start();
   markBoot('ready-end');
   // Log sink is up by now, so the summary line (unlike the early per-mark

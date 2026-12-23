@@ -279,6 +279,8 @@ export function hermesReadinessView(r: HermesReadiness): HermesReadinessView {
 /** How often the profile asks again while Hermes is not ready (the fix
  *  happens outside the app). */
 const POLL_MS = 4_000;
+/** While Hermes is ready and only the optional packages are missing. */
+const POLL_OPTIONAL_MS = 60_000;
 
 /** Hermes's readiness while `active`: asked when it turns on, when the window
  *  comes back, and every few seconds until ready. null: not answered yet (or
@@ -313,11 +315,11 @@ export function useHermesReadiness(ask: HermesPort['readiness'], active: boolean
       window.removeEventListener('focus', onFocus);
     };
   }, [active, run]);
-  const ready = readiness?.ready === true;
+  const every = readiness?.ready !== true ? POLL_MS : readiness.optional ? POLL_OPTIONAL_MS : 0;
   useEffect(() => {
-    if (!active || ready || !ask) return undefined;
-    const timer = window.setInterval(() => run(false), POLL_MS);
+    if (!active || every === 0 || !ask) return undefined;
+    const timer = window.setInterval(() => run(false), every);
     return () => window.clearInterval(timer);
-  }, [active, ready, ask, run]);
+  }, [active, every, ask, run]);
   return { readiness, checking, recheck };
 }

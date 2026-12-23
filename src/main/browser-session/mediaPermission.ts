@@ -19,6 +19,9 @@ type PermissionSession = Pick<Session, 'setPermissionRequestHandler' | 'setPermi
 const MEDIA = new Set(['media', 'display-capture']);
 const MEDIA_AND_NOTIFICATIONS = new Set(['media', 'display-capture', 'notifications']);
 const NOTIFICATIONS = new Set(['notifications']);
+/** What a bot's own browser profile refuses: media as above, the clipboard's
+ *  content, location, notifications, and opening another app. */
+const BOT_BROWSER = new Set(['media', 'display-capture', 'clipboard-read', 'deprecated-sync-clipboard-read', 'geolocation', 'geolocation-approximate', 'notifications', 'openExternal']);
 
 function refuse(ses: PermissionSession, refused: ReadonlySet<string>): void {
   ses.setPermissionRequestHandler((_wc, permission, callback) => callback(!refused.has(permission)));
@@ -35,6 +38,11 @@ function guardDefaultSession(ses: PermissionSession): void {
  *  toasts are not allowed; allow everything else. */
 export function denyMediaPermissions(ses: PermissionSession): void {
   refuse(ses, osToastsAllowed() ? MEDIA : MEDIA_AND_NOTIFICATIONS);
+}
+
+/** Refuse BOT_BROWSER on a bot's own browser profile (botBrowserSession.ts). */
+export function denyBotBrowserPermissions(ses: PermissionSession): void {
+  refuse(ses, BOT_BROWSER);
 }
 
 /** Every session created from now on, except the default one, refuses media.

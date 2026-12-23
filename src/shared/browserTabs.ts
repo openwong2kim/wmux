@@ -37,6 +37,8 @@ export interface BrowserTabDescriptor {
   /** True on a private tab: in-memory session, wiped when the last private tab
    *  closes, never restored after a restart. Absent on a normal tab. */
   private?: boolean;
+  /** The bot whose own browser profile the tab uses. Absent on other tabs. */
+  botId?: string;
   /**
    * Whether the CALLING connection opened this surface, as main recorded it.
    * Absent when nobody claims it: restored after a restart, opened by a
