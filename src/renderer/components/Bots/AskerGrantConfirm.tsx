@@ -41,7 +41,7 @@ export async function readAskerGrantCounts(
   // failed is not none: it throws, and the confirm takes no Allow.
   if (secrets.available && !(keys && keys.ok)) throw new Error('stored keys could not be read');
   if (connectors.available && !(lib && lib.ok)) throw new Error('connections could not be read');
-  const storedKeys = keys && keys.ok ? keys.secrets.filter((s) => !s.bots || s.bots.includes(botId)).length : 0;
+  const storedKeys = keys && keys.ok ? keys.secrets.filter((s) => (!s.bots || s.bots.includes(botId)) && (s.endsAt === undefined || Date.now() < s.endsAt)).length : 0;
   const keyConnections = lib && lib.ok
     ? profileConnections(lib.connectors, botId).filter(({ c, on }) => on && c.secrets.length > 0 && !isSignInService(c)).length
     : 0;

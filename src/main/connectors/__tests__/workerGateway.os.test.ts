@@ -492,7 +492,11 @@ describe('accepting a task with signed-in connections', () => {
     const readOnly = vi.fn(async () => ({ status: 'ready' as const, toolCount: 2, toolNames: ['read_page', 'delete_page'], readOnlyToolNames: ['read_page'], checkedAt: 1 }));
     const base = { connectors: [c], sandbox: sandboxOk, listTools: readOnly, recordUse: () => true };
     // Recorded before the sign-in is used; not recorded, not used.
-    expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(), recordUse: () => false })).toMatch(/record of its use/);
+    // Not recorded: the sign-in is not even refreshed.
+    const unread = fakeOAuth();
+    const accessToken = vi.spyOn(unread, 'accessToken');
+    expect(await gatewayReadyRefusal({ ...base, oauth: unread, recordUse: () => false })).toMatch(/record of its use/);
+    expect(accessToken).not.toHaveBeenCalled();
     expect(readOnly).not.toHaveBeenCalled();
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth() })).toBeNull();
     expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` });

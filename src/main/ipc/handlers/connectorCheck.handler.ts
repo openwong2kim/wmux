@@ -55,7 +55,9 @@ export function registerConnectorCheckHandlers(getWindow: () => BrowserWindow | 
       // rotated key. This check has no persistent effects on the library.
       if (controller.signal.aborted || authRevision !== oauth?.revision(id) || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint
         || getSecretStore()?.revision(secretNames) !== revision) return { status: 'changed' };
-      return result;
+      // A key may have ended, or lost its use here, while the check ran.
+      const late = secretNames.length ? getSecretStore()?.refusal(ask) : null;
+      return late ? refused(late.code) : result;
     } catch { return { status: 'failed' }; }
     finally { active.delete(id); }
   }));

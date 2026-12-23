@@ -181,6 +181,8 @@ export async function gatewayReadyRefusal(input: GatewayReadyInput): Promise<str
   if (!input.oauth) return 'signed-in connections are not running';
   for (const c of input.connectors) {
     if (input.oauth.awaitingConsent(c.id)) return `the sign-in of ${c.name} is waiting for the owner; ask them to finish it in Plugins › Connectors`;
+    // Recorded first: reading the token may already refresh the sign-in.
+    if (!input.recordUse(c)) return `the sign-in of ${c.name} is not used, because ${SIGN_IN_USE_UNRECORDED}`;
     let token: string | undefined;
     try {
       token = await input.oauth.accessToken(c.id);
@@ -188,7 +190,6 @@ export async function gatewayReadyRefusal(input: GatewayReadyInput): Promise<str
       token = undefined;
     }
     if (!token) return `${c.name} needs the owner to sign in again: ask them to sign in to it in Plugins › Connectors`;
-    if (!input.recordUse(c)) return `the sign-in of ${c.name} is not used, because ${SIGN_IN_USE_UNRECORDED}`;
     let listed: ConnectorCheckResult;
     try {
       listed = await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` });
@@ -383,12 +384,13 @@ export class WorkerGatewayRegistry {
       if (!token) throw new Error('Sign in required');
       return { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` };
     };
-    // A sign-in that cannot be refreshed now is refused before anything starts.
-    await headers();
-    // One line per lease, however many requests it then serves.
+    // One line per lease, however many requests it then serves; before
+    // the first read of the token, which may refresh the sign-in.
     if (!(this.deps.recordUse ?? recordSignInUse)({ actor: 'bot', purpose: 'worker_connection', botId, taskId, signIns: [c.name] })) {
       throw new Error(`the sign-in of ${c.name} is not used, because ${SIGN_IN_USE_UNRECORDED}`);
     }
+    // A sign-in that cannot be refreshed now is refused before anything starts.
+    await headers();
     const gateway = await (this.deps.gateway ?? createTerminalGateway)({
       getConnector: () => this.deps.connector(c.id) ?? undefined,
       headers,

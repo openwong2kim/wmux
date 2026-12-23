@@ -317,6 +317,7 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [halfAllowed, setHalfAllowed] = useState(false);
   const port = getBotSecretPort();
   const key = useAskedKey(card, port);
   if (!isOwnerRequestCard(card)) return null;
@@ -332,6 +333,8 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
   const allow = async (): Promise<string | null> => {
     try {
       const r = await port.allow({ workspaceId: card.workspaceId, cardId: card.id });
+      // Allowed, but the card is still open: Allow stays, to close it.
+      setHalfAllowed(!r.ok && r.code === 'not_saved');
       return r.ok ? null : r.message;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
@@ -342,15 +345,15 @@ export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): Reac
     setError(await answer());
     setBusy(false);
   };
-  const share = secret && !key.connection && key.notAllowed;
-  const canDecline = secret && (key.connection || share || key.stored === false);
+  const share = secret && !key.connection && (key.notAllowed || halfAllowed);
+  const canDecline = secret && (key.connection || key.notAllowed || key.stored === false);
   return (
     <div data-card-answers={card.kind} className="mt-1.5 flex flex-wrap items-center gap-1.5">
       {secret && key.connection
         ? <p data-testid="secret-request-connection" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.connectionKey')}</p>
         : share ? (
           <>
-            <p data-testid="secret-request-not-allowed" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.notAllowed')}</p>
+            {key.notAllowed && <p data-testid="secret-request-not-allowed" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.notAllowed')}</p>}
             <Button size="sm" variant="primary" disabled={busy} data-testid="secret-request-allow" onClick={() => void answerOnCard(allow)}>{t('botSecret.allow')}</Button>
           </>
         ) : (
