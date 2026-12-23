@@ -114,7 +114,7 @@ import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './b
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
 import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
-import { keepDraft, keptDraft, restoreDraft, takeDraftFocus } from './botsDrafts';
+import { dropDraft, keepDraft, keptDraft, keptFailedPost, openDraftBox, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
 import '../Chat/chatMono.css';
 
 const EMPTY_TREE: readonly BotTreeRow[] = [];
@@ -1461,6 +1461,11 @@ function workerPanelView(workspaceId: string, workers: readonly BotWorker[], tre
   return { name: displayWorkspaceName(ws?.name ?? '', true), state: null, attention: false };
 }
 
+/** What the owner wrote of `text`: the drafted suggestions left out. */
+function withoutSuggested(text: string, suggested: readonly string[]): string {
+  return suggested.reduce((words, s) => words.replace(s, () => ''), text);
+}
+
 function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, bots, placeholder, t, api, onSent, readOnly, cards = [], prefill, onDraftGone }: {
   conversation: Conversation;
   threadId: ThreadId;
@@ -1490,7 +1495,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   // Photos staged for the next message (BotsPhotos.tsx): local paths main
   // copies into the room when the message is sent.
   const [photos, setPhotos] = useState<ChatAttachment[]>([]);
-  const failedPost = useRef<{ key: string; clientPostId: string } | null>(null);
+  const failedPost = useRef<FailedPost | null>(keptFailedPost(threadId));
   const textNow = useRef(text);
   const workspaceId = workspaceOverride ?? conversation.workspaceId;
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1522,18 +1527,32 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   // a message being sent, nor a suggestion, which is offered again.
   const sending = useRef<string | null>(null);
   const closed = useRef(false);
+  const [cameBack, setCameBack] = useState(0);
   useEffect(() => {
     closed.current = false;
     if (takeDraftFocus(threadId)) {
       pendingCaret.current = textNow.current.length;
       inputRef.current?.focus();
     }
+    const closeBox = openDraftBox(threadId, () => setCameBack((n) => n + 1));
     return () => {
       closed.current = true;
+      closeBox();
       const left = textNow.current === sending.current ? '' : textNow.current;
-      keepDraft(threadId, suggestedNow.current.reduce((words, s) => words.replace(s, () => ''), left));
+      keepDraft(threadId, withoutSuggested(left, suggestedNow.current), failedPost.current);
     };
   }, [threadId]);
+  // A message that did not go after its chat closed comes back once the box is
+  // empty and nothing is being sent, with the line that says it failed.
+  useEffect(() => {
+    if (textNow.current || inFlight) return;
+    const back = takeReturned(threadId);
+    if (!back) return;
+    failedPost.current = back.post;
+    textNow.current = back.text;
+    setText(back.text);
+    setError(t('room.composer.failed'));
+  }, [text, inFlight, cameBack, threadId]);
   // The pending approval requests whose cards this conversation shows now,
   // whatever thread a card sits in (a 1:1: this bot's, in any room; a view
   // narrowed to a thread shows that thread's cards and those linking it).
@@ -1587,10 +1606,15 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     setInFlight(true);
     setError(null);
     sending.current = submitted;
+    const offered = suggestedNow.current;
     let went = false;
+    // Main posted it but a bot could not take it: only the same message,
+    // whole, is a retry.
+    let posted = false;
     try {
       const r = await bridge.post(params);
       went = r.ok;
+      posted = !r.ok && r.code === 'queue_full';
       failedPost.current = r.ok ? null : { key, clientPostId };
       if (r.ok) {
         if (textNow.current === submitted) {
@@ -1618,7 +1642,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       sending.current = null;
-      if (closed.current && !went) restoreDraft(threadId, submitted);
+      // Words added to it while it was sending: kept as edited, not twice.
+      const edited = textNow.current !== submitted && textNow.current.includes(submitted.trim());
+      if (closed.current && !went && !edited) returnMessage(threadId, posted ? submitted : withoutSuggested(submitted, offered), failedPost.current);
       setInFlight(false);
     }
   }, [api, inFlight, refusal, text, photos, workspaceId, threadId, mentions, picks, t, locale, onSent]);
@@ -2112,7 +2138,7 @@ export function DeleteBot({ row, port, t }: { row: FactoryBotRow; port?: BotAdmi
       noteRemovedBotHues([[row.bot.id, hue]]);
       const r = await remove(row.bot.id, hue);
       if (r.ok) {
-        keepDraft(dmThreadId(row.bot.id), '');
+        dropDraft(dmThreadId(row.bot.id));
         useStore.getState().pushToast({ message: t('botsPage.delete.done', { name: row.bot.name }), level: 'info' });
         void loadRoomActors();
       } else {
