@@ -136,7 +136,8 @@ async function readCommands(pids: readonly number[]): Promise<ReadonlyMap<number
         const m = /^\s*(\d+)\s+(.*)$/.exec(line);
         if (m) out.set(Number(m[1]), m[2]);
       }
-      resolve(out);
+      // Nothing printed: `ps` failed, or all of them are gone; the next read of the table tells.
+      resolve(out.size > 0 ? out : null);
     });
   });
 }
@@ -169,7 +170,21 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const log = deps.log ?? ((line: string) => console.warn(line));
   /** Hermes gateways seen below the agent by their command line. */
   const gateways = new Set<number>();
-  const keep = (): readonly number[] => [...(deps.keep?.() ?? []), ...gateways].filter((p) => p !== pid);
+  /** PIDs left alone from the first time they were seen. */
+  const kept = new Set<number>();
+  // With what the kept process runs under, as far as that is below the agent:
+  // Hermes 1.0 starts its gateway through a small process that ends it when
+  // stopped. `ours`: the agent's tree in `rows`.
+  const keepIn = (rows: readonly ProcRow[], ours: readonly ProcRow[]): number[] => {
+    const parentOf = new Map(rows.map((r) => [r.pid, r.ppid]));
+    const below = new Set(ours.map((r) => r.pid));
+    for (const p of [...(deps.keep?.() ?? []), ...gateways]) {
+      if (p === pid) continue;
+      kept.add(p);
+      for (let up = parentOf.get(p) ?? 0; up !== pid && below.has(up) && !kept.has(up); up = parentOf.get(up) ?? 0) kept.add(up);
+    }
+    return [...kept];
+  };
   const send = (p: number, sig: NodeJS.Signals): void => {
     try {
       signal(p, sig);
@@ -202,7 +217,8 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
 
   const first = await read();
   if (!first) return agentOnly(true, 'before the stop');
-  let tracked = followTree(treeOf(pid, first, keep()), first, keep());
+  const whole = treeOf(pid, first);
+  let tracked = followTree(whole, first, keepIn(first, whole));
   // Not in the table (gone, or the PID is no longer the agent's): nothing is signalled.
   const agent = tracked.find((r) => r.pid === pid);
   if (!agent) return;
@@ -211,13 +227,14 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const update = async (): Promise<boolean> => {
     const rows = await read();
     if (!rows) return false;
-    tracked = followTree(tracked, rows, keep());
+    tracked = followTree(tracked, rows, keepIn(rows, followTree(tracked, rows, [])));
     return true;
   };
   /** Before anything but the agent is signalled: a gateway below it is found
    *  and left out of `tracked`, which is read again last, since the command
    *  lines may take seconds. False when either cannot be read. */
   const leaveGateways = async (): Promise<boolean> => {
+    let known = false;
     for (let round = 0; round < COMMAND_ROUNDS; round++) {
       // All of them each time: a process keeps its PID and start time when it
       // turns into a gateway (exec).
@@ -228,13 +245,18 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
         if (i > 0) await sleep(poll);
         commands = await (deps.commands ?? readCommands)(below.map((r) => r.pid));
       }
-      if (!commands) return false;
+      if (!commands) return (await update()) && !tracked.some((r) => r.pid !== pid);
       for (const r of below) if (GATEWAY_COMMAND.test(commands.get(r.pid) ?? '')) gateways.add(r.pid);
       if (!(await update())) return false;
-      const read = new Set(below.map((r) => `${r.pid} ${r.start}`));
-      if (tracked.every((r) => r.pid === pid || read.has(`${r.pid} ${r.start}`))) return true;
+      // One that still runs and was not in the answer may be a gateway.
+      const read = new Set(below.filter((r) => commands.has(r.pid)).map((r) => `${r.pid} ${r.start}`));
+      const asked = new Set(below.map((r) => `${r.pid} ${r.start}`));
+      const open = tracked.filter((r) => r.pid !== pid && !read.has(`${r.pid} ${r.start}`));
+      if (open.length === 0) return true;
+      known = !open.some((r) => asked.has(`${r.pid} ${r.start}`));
+      if (!known) await sleep(poll);
     }
-    return true;
+    return known;
   };
 
   // 1. Hermes's own cleanup first. The table was read just above, with no

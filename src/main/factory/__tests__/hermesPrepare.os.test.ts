@@ -9,8 +9,8 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { HermesHost } from '../hermesHost';
 import { HERMES_NOT_YET_LEAD } from '../engineError';
-import { launcherPython, readHermesInstall, throughLink } from '../hermesInstall';
-import { HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, seedHermesHome, type HermesRun } from '../hermesEngine';
+import { launcherPython, readHermesInstall, throughLink, type HermesInstall } from '../hermesInstall';
+import { HERMES_EXTRAS_OPTIONAL, HERMES_OPTIONAL_TIMEOUT_MS, HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, oldHermesCopies, runHermes, seedHermesHome, type HermesRun } from '../hermesEngine';
 
 const COMMIT = 'bf0203a794a07aac3ff764972ab9087baa4e4f4e';
 // What the official installer wrote for the v0.22.5 release.
@@ -146,12 +146,20 @@ describe('seedHermesHome', () => {
   const file = () => path.join(dir, 'config.yaml');
   it('writes the setting, keeps the rest of a file, and refuses one it cannot read', () => {
     expect(seedHermesHome(dir)).toBeNull();
-    expect(parse(fs.readFileSync(file(), 'utf8'))).toEqual({ auth: { adopt_external_logins: false } });
+    expect(parse(fs.readFileSync(file(), 'utf8'))).toEqual({ auth: { adopt_external_logins: false }, security: { allow_lazy_installs: false } });
+    // A home seeded before the second setting gets it too.
+    fs.writeFileSync(file(), 'auth:\n  adopt_external_logins: false\n');
+    expect(seedHermesHome(dir)).toBeNull();
+    expect(parse(fs.readFileSync(file(), 'utf8')).security).toEqual({ allow_lazy_installs: false });
     fs.writeFileSync(file(), '# mine\nmodel:\n  default: m1\nauth:\n  adopt_external_logins: true\n  other: 1\n');
     expect(seedHermesHome(dir)).toBeNull();
     const text = fs.readFileSync(file(), 'utf8');
     expect(text).toContain('# mine');
-    expect(parse(text)).toEqual({ model: { default: 'm1' }, auth: { adopt_external_logins: false, other: 1 } });
+    expect(parse(text)).toEqual({ model: { default: 'm1' }, auth: { adopt_external_logins: false, other: 1 }, security: { allow_lazy_installs: false } });
+    // A section left without its keys.
+    fs.writeFileSync(file(), 'auth:\n  adopt_external_logins: false\nsecurity:\nmodel: m1\n');
+    expect(seedHermesHome(dir)).toBeNull();
+    expect(parse(fs.readFileSync(file(), 'utf8'))).toEqual({ auth: { adopt_external_logins: false }, security: { allow_lazy_installs: false }, model: 'm1' });
     for (const bad of ['a: [1', '- a\n- b\n', 'auth: yes please\n']) {
       fs.writeFileSync(file(), bad);
       expect(seedHermesHome(dir)).toMatch(/config\.yaml/);
@@ -160,23 +168,143 @@ describe('seedHermesHome', () => {
   });
 });
 
+const ALL = `pm install ${['acp', 'mcp', ...HERMES_EXTRAS_OPTIONAL].map((e) => `--extra ${e}`).join(' ')}`;
+
 describe('HermesPreparer', () => {
   const inst = { checkout: '/c', version: '0.22.5', commit: COMMIT, key: 'k', recordHome: '/' };
   const facts = (): void => write(path.join(dir, 'installs', 'k', 'facts.json'), '{}');
   const ok = { code: 0, stdout: '', stderr: '' };
 
-  it('builds once, in one process, and again only when the commit changes', async () => {
+  it('installs what every bot needs, then the optional packages, once, and again only when the commit changes', async () => {
     const run = vi.fn<HermesRun>(async () => { facts(); return ok; });
     const p = new HermesPreparer(run);
     const first = p.ensure(dir, inst, 'hermes', {});
     expect(first.state).toBe('preparing');
     expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('preparing');
     await (first as { done: Promise<void> }).done;
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run.mock.calls[0][1]).toEqual(['pm', 'install', '--extra', 'acp', '--extra', 'mcp']);
+    expect(run.mock.calls.map(([, args]) => args.join(' '))).toEqual(['pm install --extra acp --extra mcp', ALL]);
     expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('ready');
     expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {}).state).toBe('ready');
     expect(p.ensure(dir, { ...inst, commit: 'c'.repeat(40) }, 'hermes', {}).state).toBe('preparing');
+  });
+
+  it('when only the optional packages fail bots run without them, and they are tried again only when told', async () => {
+    let online = false;
+    const run = vi.fn<HermesRun>(async (_exe, args) => {
+      if (args.includes('anthropic') && !online) return { code: 1, stdout: '', stderr: 'no network' };
+      facts();
+      return ok;
+    });
+    const failed = vi.fn();
+    const p = new HermesPreparer(run, { sleep: async () => undefined, onOptionalFailed: failed });
+    const ask = () => p.ensure(dir, inst, 'hermes', {});
+    await (ask() as { done: Promise<void> }).done;
+    expect(ask()).toEqual({ state: 'ready', optional: 'failed' });
+    expect(failed).toHaveBeenCalledWith('no network');
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1][2].timeoutMs).toBe(HERMES_OPTIONAL_TIMEOUT_MS);
+    expect(p.optionalAt).toBe(0);
+    online = true;
+    p.retryOptional();
+    const again = ask();
+    expect(again.state).toBe('preparing');
+    expect(p.busy).toBe(true);
+    await (again as { done: Promise<void> }).done;
+    expect(ask()).toEqual({ state: 'ready' });
+    expect(run.mock.calls.slice(2).map(([, args]) => args.join(' '))).toEqual([ALL]);
+    expect(p.optionalAt).toBeGreaterThan(0);
+    // Kept over a restart.
+    expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {})).toEqual({ state: 'ready' });
+  });
+
+  it('a step cut short by a quit is finished on the next start, before any bot', async () => {
+    const run = vi.fn<HermesRun>(async () => { facts(); return ok; });
+    facts();
+    fs.writeFileSync(path.join(dir, '.wmux-prepared.json'), JSON.stringify({ checkout: inst.checkout, commit: inst.commit, extras: 'acp mcp' }));
+    const p = new HermesPreparer(run);
+    const first = p.ensure(dir, inst, 'hermes', {});
+    expect(first.state).toBe('preparing');
+    await (first as { done: Promise<void> }).done;
+    expect(run.mock.calls.map(([, args]) => args.join(' '))).toEqual([ALL]);
+  });
+
+  it('a new release whose optional package cannot be downloaded still gets what every bot needs', async () => {
+    const file = path.join(dir, 'installs', inst.key, 'facts.json');
+    const venv = path.join(path.dirname(file), 'environments', 'a'.repeat(32), 'venv');
+    write(path.join(venv, 'x'), '');
+    const recorded = { packages: { venv: { environment: venv, extras: ['acp', 'mcp', 'anthropic'] } } };
+    write(file, JSON.stringify(recorded));
+    let online = false;
+    // Hermes adds the recorded extras to each install.
+    const run = vi.fn<HermesRun>(async (_exe, args) => {
+      const had = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as typeof recorded).packages.venv.extras : [];
+      if (!online || [...had, ...args].includes('anthropic')) return { code: 1, stdout: '', stderr: 'no such package' };
+      write(file, JSON.stringify({ packages: { venv: { environment: venv, extras: ['acp', 'mcp'] } } }));
+      return ok;
+    });
+    let now = 1;
+    const p = new HermesPreparer(run, { now: () => now, sleep: async () => undefined });
+    const ask = () => p.ensure(dir, inst, 'hermes', {});
+    // Nothing can be downloaded: the record is back as it was.
+    await (ask() as { done: Promise<void> }).done;
+    expect(ask()).toMatchObject({ state: 'failed' });
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(recorded);
+    online = true;
+    now += HERMES_PREPARE_RETRY_MS + 1;
+    await (ask() as { done: Promise<void> }).done;
+    expect(ask()).toEqual({ state: 'ready', optional: 'failed' });
+    expect(fs.readdirSync(path.dirname(file)).sort()).toEqual(['environments', 'facts.json']);
+  });
+
+  it('puts back a record a cut-off run set aside, also over a broken one', async () => {
+    const file = path.join(dir, 'installs', inst.key, 'facts.json');
+    const venv = path.join(path.dirname(file), 'environments', 'a'.repeat(32), 'venv');
+    write(path.join(venv, 'x'), '');
+    const recorded = JSON.stringify({ packages: { venv: { environment: venv, extras: ['acp', 'mcp', 'anthropic'] } } });
+    write(`${file}.wmux-aside`, recorded);
+    write(file, '{');
+    // Another install holds Hermes's lock past the limit: the record is not touched.
+    let now = 1;
+    const seen: string[] = [];
+    const run: HermesRun = async () => { seen.push(fs.readFileSync(file, 'utf8')); now += 60 * 60_000; return { code: 1, stdout: '', stderr: 'another Hermes process is installing dependencies' }; };
+    await (new HermesPreparer(run, { now: () => now, sleep: async () => undefined }).ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
+    expect(seen).toEqual([recorded]);
+    expect(fs.existsSync(`${file}.wmux-aside`)).toBe(false);
+  });
+
+  it('starts no install while a bot is in a turn', () => {
+    const run = vi.fn<HermesRun>(async () => ok);
+    expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {}, false)).toEqual({ state: 'waiting' });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('a copy whose marker does not name what every bot needs is built from the start', async () => {
+    const run = vi.fn<HermesRun>(async () => { facts(); return ok; });
+    facts();
+    fs.writeFileSync(path.join(dir, '.wmux-prepared.json'), JSON.stringify({ checkout: inst.checkout, commit: inst.commit }));
+    await (new HermesPreparer(run).ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
+    expect(run.mock.calls.map(([, args]) => args.join(' '))).toEqual(['pm install --extra acp --extra mcp', ALL]);
+  });
+
+  it.skipIf(process.platform === 'win32')('an install over its limit is stopped with the processes it started', async () => {
+    const file = path.join(dir, 'child.pid');
+    const exe = path.join(dir, 'slow');
+    fs.writeFileSync(exe, `#!/bin/sh\nsleep 60 &\necho $! > '${file}'\nwait\n`, { mode: 0o755 });
+    const r = await runHermes(exe, ['pm', 'install'], { env: { PATH: process.env.PATH ?? '', HERMES_HOME: dir }, timeoutMs: 1_000 });
+    expect(r.code).not.toBe(0);
+    const pid = Number(fs.readFileSync(file, 'utf8'));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
+  });
+
+  it.skipIf(process.platform === 'win32')('an install that is gone while something else holds its output still ends at the limit', async () => {
+    const file = path.join(dir, 'holder.pid');
+    const exe = path.join(dir, 'left');
+    fs.writeFileSync(exe, `#!/bin/sh\nsleep 60 &\necho $! > '${file}'\n`, { mode: 0o755 });
+    try {
+      expect((await runHermes(exe, ['pm', 'install'], { env: { PATH: process.env.PATH ?? '', HERMES_HOME: dir }, timeoutMs: 500 })).code).toBe(1);
+    } finally {
+      process.kill(Number(fs.readFileSync(file, 'utf8')));
+    }
   });
 
   it('a build another Hermes process holds is waited for; one that fails is tried again only after a while', async () => {
@@ -195,6 +323,65 @@ describe('HermesPreparer', () => {
     const p = new HermesPreparer(async () => ok);
     await (p.ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
     expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('failed');
+  });
+});
+
+describe('oldHermesCopies', () => {
+  const copy = (n: string): string => n.repeat(32);
+  const setup = (over: { environment?: string; facts?: string } = {}) => {
+    const root = path.join(fs.realpathSync.native(dir), 'r');
+    const envs = path.join(root, 'installs', KEY, 'environments');
+    for (const n of ['a', 'b', 'c']) write(path.join(envs, copy(n), 'venv', 'x'), '');
+    write(path.join(root, 'installs', KEY, 'facts.json'), over.facts ?? JSON.stringify({ packages: { venv: { environment: over.environment ?? path.join(envs, copy('a'), 'venv') } } }));
+    // The tests' copies are new: read a day later, unless said otherwise.
+    const LATER = Date.now() + 25 * 60 * 60_000;
+    return { root, envs, old: (o: { now?: number; owner?: string; built?: string[]; recordHome?: string } = {}) => oldHermesCopies(root, { key: KEY, recordHome: o.recordHome } as HermesInstall, new Set(o.built), o.now ?? LATER, o.owner ?? path.join(dir, 'owner')) };
+  };
+  const KEY = '0123456789abcdef';
+
+  it('names every copy but the selected one, and nothing else in the folder', () => {
+    const { envs, old } = setup();
+    write(path.join(envs, 'notes', 'x'), '');
+    write(path.join(envs, 'd'.repeat(32)), 'a file');
+    expect(old().sort()).toEqual([path.join(envs, copy('b')), path.join(envs, copy('c'))]);
+  });
+
+  it('names none when facts.json cannot be read, selects a missing copy or one elsewhere, or R is the owner\'s home', () => {
+    expect(setup({ facts: '{' }).old()).toEqual([]);
+    expect(setup({ facts: '{}' }).old()).toEqual([]);
+    expect(setup({ environment: path.join(dir, 'r', 'installs', KEY, 'environments', copy('e'), 'venv') }).old()).toEqual([]);
+    write(path.join(dir, 'else', 'venv', 'x'), '');
+    expect(setup({ environment: path.join(dir, 'else', 'venv') }).old()).toEqual([]);
+    const { root, old } = setup();
+    expect(old({ owner: root })).toEqual([]);
+    expect(old({ owner: path.dirname(root) })).toEqual([]);
+    expect(old({ recordHome: root })).toEqual([]);
+  });
+
+  it('leaves links alone, and names none behind a linked folder', () => {
+    const { root, envs, old } = setup();
+    const target = path.join(dir, 'target');
+    write(path.join(target, 'x'), '');
+    fs.symlinkSync(target, path.join(envs, 'f'.repeat(32)), 'junction');
+    expect(old()).toHaveLength(2);
+    fs.renameSync(envs, path.join(root, 'moved'));
+    fs.symlinkSync(path.join(root, 'moved'), envs, 'junction');
+    expect(old()).toEqual([]);
+  });
+
+  it('leaves a copy a process started from in the last day, one just made by another install, and one facts.json names elsewhere', () => {
+    const { root, envs, old } = setup();
+    expect(old({ now: Date.now() })).toEqual([]);
+    // wmux's own finished one goes at once.
+    expect(old({ now: Date.now(), built: [copy('b')] })).toEqual([path.join(envs, copy('b'))]);
+    write(path.join(root, 'installs', KEY, 'leases', 'environments', copy('b'), 'l'), '');
+    write(path.join(envs, copy('c'), '.leases', 'l'), '');
+    const hours = (n: number): number => Date.now() + n * 60 * 60_000;
+    expect(old({ now: hours(2) })).toEqual([]);
+    expect(old({ now: hours(25) })).toHaveLength(2);
+    const facts = path.join(root, 'installs', KEY, 'facts.json');
+    fs.writeFileSync(facts, JSON.stringify({ ...JSON.parse(fs.readFileSync(facts, 'utf8')), previous: copy('b') }));
+    expect(old()).toEqual([path.join(envs, copy('c'))]);
   });
 });
 
@@ -228,9 +415,14 @@ describe('HermesHost before R is ready', () => {
     expect((spawn as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
     expect(calls).toEqual(['pm install --extra acp --extra mcp']);
     finish();
+    // The optional packages follow at once; bots wait for that step too.
+    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 5_000 });
+    expect((await host.readiness(true)).reason).toBe('preparing');
+    expect(calls).toEqual(['pm install --extra acp --extra mcp', ALL]);
+    finish();
     await vi.waitFor(() => expect(host.setupBlocked()).toBeNull(), { timeout: 5_000 });
     await host.readiness(true);
-    expect(calls.length).toBeGreaterThan(1);
+    expect(calls.length).toBeGreaterThan(2);
     expect(seeded.every((v) => v === false)).toBe(true);
   });
 
@@ -249,7 +441,8 @@ describe('HermesHost before R is ready', () => {
     const run = vi.fn<HermesRun>(async () => ({ code: 0, stdout: '', stderr: '' }));
     const wmuxDir = path.join(dir, 'data');
     const hostOf = (exe: string) => new HermesHost({ wmuxDir: () => wmuxDir, resolveExe: () => exe, readInstall: read, run, log: () => undefined });
-    expect(await hostOf(install({ stamp: { baseVersion: '0.23.0' } })).readiness()).toMatchObject({ reason: 'unsupported', version: '0.23.0' });
+    expect(await hostOf(install({ stamp: { baseVersion: '1.1.0' } })).readiness()).toMatchObject({ reason: 'unsupported', version: '1.1.0' });
+    expect(await hostOf(install({ stamp: { baseVersion: '1.0.5' } })).readiness()).toMatchObject({ reason: 'outdated', message: expect.stringContaining('1.0.6') });
     expect(await hostOf(install({ stamp: { baseVersion: '0.21.9' } })).readiness()).toMatchObject({ reason: 'outdated' });
     // No stamp: told to update; a release from before it says its version in the module.
     fs.rmSync(path.join(dir, 'home', '.hermes', 'hermes-agent', 'install-stamp.json'));
@@ -258,6 +451,15 @@ describe('HermesHost before R is ready', () => {
     write(path.join(dir, 'home', '.hermes', 'hermes-agent', 'hermes_cli', '__init__.py'), '__version__ = "0.19.0"\n');
     expect(await hostOf(old).readiness()).toMatchObject({ reason: 'outdated', version: '0.19.0' });
     expect(await hostOf(install({ stamp: { distance: 3 } })).readiness()).toMatchObject({ reason: 'main-branch', command: 'hermes update --set-channel stable; hermes update' });
+    const plugin = path.join(hermesRoot(wmuxDir), 'plugins', 'x', 'plugin.yaml');
+    write(plugin, '');
+    expect(await hostOf(install({ stamp: { baseVersion: '1.0.8' } })).readiness()).toMatchObject({ reason: 'plugins', version: '1.0.8', place: path.join(hermesRoot(wmuxDir), 'plugins') });
+    // What Finder leaves behind is no plugin.
+    fs.rmSync(path.join(hermesRoot(wmuxDir), 'plugins', 'x'), { recursive: true });
+    write(path.join(hermesRoot(wmuxDir), 'plugins', '.DS_Store'), '');
+    run.mockImplementationOnce(() => new Promise(() => undefined));
+    expect(await hostOf(install({ stamp: { baseVersion: '1.0.8' } })).readiness()).toMatchObject({ reason: 'preparing' });
+    run.mockClear();
     write(path.join(hermesRoot(wmuxDir), 'config.yaml'), 'a: [1');
     const host = hostOf(install());
     expect(await host.readiness()).toMatchObject({ reason: 'unknown' });

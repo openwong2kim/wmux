@@ -122,7 +122,9 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
     const r = rig({ version: '0.19.0' });
     expect(await myHermesReadiness('default', r.deps)).toMatchObject({ ready: false, reason: 'outdated', version: '0.19.0', message: expect.stringContaining('`hermes update`') });
     reset();
-    expect(await myHermesReadiness('default', rig({ version: '0.23.1' }).deps)).toMatchObject({ reason: 'unsupported', version: '0.23.1' });
+    expect(await myHermesReadiness('default', rig({ version: '1.1.0' }).deps)).toMatchObject({ reason: 'unsupported', version: '1.1.0' });
+    reset();
+    expect(await myHermesReadiness('default', rig({ version: '1.0.8' }).deps)).toMatchObject({ ready: true, version: '1.0.8' });
     expect(procCalls).toEqual([]);
   });
 
@@ -222,6 +224,10 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
     fs.writeFileSync(path.join(home, '.hermes', 'gateway_state.json'), JSON.stringify({ pid: 4242, argv: ['hermes', 'gateway', 'run'], hermes_home: path.join(home, '.hermes'), platforms: { telegram: {} } }));
     expect(await myHermesReadiness('default', live.deps)).toMatchObject({ ready: false, reason: 'gateway-messengers', platforms: ['telegram'] });
     expect(await myHermesReadiness('default', { ...live.deps, pidAlive: () => false })).toMatchObject({ ready: true });
+    // Notifications to the owner's phone are no messenger, on now or in the config.
+    fs.writeFileSync(path.join(home, '.hermes', 'gateway_state.json'), JSON.stringify({ pid: 4242, argv: ['hermes', 'gateway', 'run'], platforms: { push: {} } }));
+    fs.appendFileSync(path.join(home, '.hermes', 'config.yaml'), 'platforms:\n  push:\n    enabled: true\n');
+    expect(await myHermesReadiness('default', live.deps)).toMatchObject({ ready: true });
   });
 
   it('a hermes from another install, a missing profile, Windows, and not installed', async () => {

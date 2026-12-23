@@ -43,7 +43,7 @@ import {
   HERMES_MESSENGER_TOKEN_ENV,
   HERMES_UPDATE_COMMAND,
   HERMES_VERSION_BELOW,
-  HERMES_VERSION_MIN,
+  hermesUpdateTo,
   hermesVersionStatus,
   myHermesProfileLabel,
   type MyHermesNotice,
@@ -165,16 +165,20 @@ function readEnvNames(file: string): string[] {
 const truthy = (v: unknown): boolean => v === true || v === 1 || (typeof v === 'string' && /^(true|yes|on|1)$/i.test(v.trim()));
 const falsy = (v: unknown): boolean => v === false || v === 0 || (typeof v === 'string' && /^(false|no|off|0)$/i.test(v.trim()));
 
+/** Platforms nobody can write to a bot through: `local` is the terminal,
+ *  `push` sends notifications to the owner's paired phone (Hermes
+ *  gateway/config.py PLATFORMS_WITHOUT_MESSAGING_INGRESS). */
+const NOT_MESSENGERS: ReadonlySet<string> = new Set(['local', 'push']);
+
 /** The platforms a Hermes `platforms` block turns on (`<name>.enabled`), and
- *  the ones it turns off explicitly. `local` is the terminal, not a
- *  messenger. Pure. */
+ *  the ones it turns off explicitly, without NOT_MESSENGERS. Pure. */
 export function configuredPlatforms(...blocks: unknown[]): { on: string[]; off: string[] } {
   const on = new Set<string>();
   const off = new Set<string>();
   for (const block of blocks) {
     if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
     for (const [name, cfg] of Object.entries(block as Record<string, unknown>)) {
-      if (name === 'local' || !cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+      if (NOT_MESSENGERS.has(name) || !cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
       const enabled = (cfg as Record<string, unknown>).enabled;
       if (truthy(enabled)) on.add(name);
       else if (falsy(enabled)) off.add(name);
@@ -266,17 +270,31 @@ export function gatewayDirsOf(home: string, profile: string, readText: (file: st
 
 export interface ServedPlatform { profile: string; platform: string }
 
+/** Gateway launch flags that change what a bot attached to it may do. */
+const GATEWAY_MODE_FLAGS = new Set(['yolo', 'safe_mode', 'ignore_user_config']);
+
+/** The flags of `argv` that refuse an attach (`--yolo`, `--safe-mode`,
+ *  `ignore_user_config` in any spelling). Pure. */
+export function gatewayModeFlags(argv: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const arg of argv) {
+    const name = arg.replace(/^-+/, '').split('=', 1)[0].replace(/-/g, '_').toLowerCase();
+    if (GATEWAY_MODE_FLAGS.has(name) || /ignore[_-]user[_-]config/i.test(arg)) out.push(arg);
+  }
+  return out;
+}
+
 /** The messaging platforms in a gateway's state, with the profile each one
  *  belongs to: a gateway that serves several names the others in the key
  *  (`<profile>:<platform>`, gateway/status.py). `owner`: the profile whose
- *  folder the state is in. `local` is the terminal, not a messenger. Pure. */
+ *  folder the state is in. NOT_MESSENGERS are left out. Pure. */
 export function servedPlatforms(owner: string, platforms: Record<string, unknown>): ServedPlatform[] {
   return Object.keys(platforms)
     .map((key) => {
       const at = key.indexOf(':');
       return at < 0 ? { profile: owner, platform: key } : { profile: key.slice(0, at), platform: key.slice(at + 1) };
     })
-    .filter((p) => p.platform !== 'local');
+    .filter((p) => !NOT_MESSENGERS.has(p.platform));
 }
 
 /** The messaging platforms the Hermes home `dir` turns on: its config, and
@@ -364,7 +382,7 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
     if (!read.ok && read.why === 'desktop-app') return notReady('desktop-app', read.message, version ? { version } : {});
     // A release out of range is said first: updating also fixes the rest.
     const status = version ? hermesVersionStatus(version) : null;
-    if (status === 'outdated') return notReady('outdated', `Hermes ${version} is older than ${HERMES_VERSION_MIN}. Update it with \`${HERMES_UPDATE_COMMAND}\`.`, { version });
+    if (status === 'outdated') return notReady('outdated', `Hermes ${version} is older than ${hermesUpdateTo(version as string)}. Update it with \`${HERMES_UPDATE_COMMAND}\`.`, { version });
     if (status === 'unsupported') return notReady('unsupported', `Hermes ${version} is newer than the versions wmux was tested with (below ${HERMES_VERSION_BELOW}).`, { version });
     if (!read.ok) {
       const reason = read.why === 'unreadable' ? 'no-release' : read.why === 'linked-path' ? 'unknown' : read.why;
@@ -430,6 +448,11 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
       const state = readHermesGatewayState(d);
       if (!state || !(deps.pidAlive ?? defaultPidAlive)(state.pid)) continue;
       const live = servedPlatforms(d === root ? MY_HERMES_DEFAULT_PROFILE : profile, state.platforms);
+      if (d === root && isStandaloneProfile(profile, cfg)) {
+        // It reads its profiles' configs about every 30 s.
+        if (live.length > 0 || gatewayModeFlags(state.argv).length > 0) return notReady('gateway-switching', 'The default profile\'s gateway still serves this profile: it has not picked up gateway.standalone yet.', base);
+        continue;
+      }
       const mine = [...new Set(live.filter((p) => p.profile === profile).map((p) => p.platform))].sort().slice(0, 5);
       if (mine.length > 0) return notReady('gateway-messengers', `This Hermes's gateway is running ${mine.join(', ')}.`, { ...base, platforms: mine });
       if (live.length > 0) return refuseShared(live, 'is running');

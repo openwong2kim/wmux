@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HermesHost } from '../hermesHost';
+import { deliberateSleep } from '../../../test-utils/waitFor';
 import { hermesRoot, type HermesRun } from '../hermesEngine';
 
 // The gateway of wmux's Hermes home: a gateway wmux did not see start is
@@ -39,11 +40,11 @@ describe('HermesHost gateway', () => {
     // R holds the dependencies of INSTALL.
     fs.mkdirSync(path.join(root, 'installs', INSTALL.key), { recursive: true });
     fs.writeFileSync(path.join(root, 'installs', INSTALL.key, 'facts.json'), '{}');
-    fs.writeFileSync(path.join(root, '.wmux-prepared.json'), JSON.stringify({ checkout: INSTALL.checkout, commit: prepared }));
+    fs.writeFileSync(path.join(root, '.wmux-prepared.json'), JSON.stringify({ checkout: INSTALL.checkout, commit: prepared, extras: 'acp mcp' }));
     fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid, argv, hermes_home: root, platforms: {}, ...(startTime ? { start_time: startTime } : {}) }));
     alive.add(pid);
   };
-  const INSTALL = { checkout: '/opt/hermes', commit: 'c1', key: 'k', recordHome: '/opt' };
+  const INSTALL = { checkout: '/opt/hermes', commit: 'c1', key: '0123456789abcdef', recordHome: '/opt' };
   const host = (opts: { platform?: NodeJS.Platform; createdAt?: number } = {}): HermesHost => {
     const run: HermesRun = async (_exe, args) => {
       calls.push(args);
@@ -85,12 +86,100 @@ describe('HermesHost gateway', () => {
     await h.ensureOwnGateway();
     expect(stops()).toBe(2);
 
+    // One wmux started, still on the release before an update: replaced once no bot uses it.
+    writeGateway(105);
+    const root = hermesRoot(dir);
+    const state = JSON.parse(fs.readFileSync(path.join(root, 'gateway_state.json'), 'utf8')) as object;
+    fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ ...state, code_sha: 'c1' }));
+    h.markOwned();
+    await h.ensureOwnGateway('c1');
+    expect(stops()).toBe(2);
+    await h.ensureOwnGateway('c2');
+    expect(stops()).toBe(3);
+
+    // Bots attached to one on the release before: waited for while one is in a turn, then let go.
+    const updated = host();
+    let busy = true;
+    const released: string[] = [];
+    const bot = (name: string, inTurn: () => boolean) => updated.register({ agentLive: () => !released.includes(name), agentBusy: inTurn, releaseAgent: () => { released.push(name); } } as never);
+    bot('a', () => busy);
+    bot('b', () => false);
+    writeGateway(106);
+    fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ ...state, pid: 106, code_sha: 'c1' }));
+    expect(await updated.ensureOwnGateway('c2')).toBe(false);
+    expect([stops(), released]).toEqual([3, []]);
+    busy = false;
+    expect(await updated.ensureOwnGateway('c2')).toBe(true);
+    expect([stops(), released]).toEqual([4, ['a', 'b']]);
+
+    // One started before the optional packages were added is replaced too.
+    const added = host();
+    writeGateway(107);
+    added.markOwned();
+    (added as unknown as { preparer: { optionalAt: number } }).preparer.optionalAt = Date.now() + 1_000;
+    await added.ensureOwnGateway();
+    expect(stops()).toBe(5);
+
     // A bot's agent attached: its gateway is in use and kept.
     const other = host();
     other.register({ agentLive: () => true } as never);
     writeGateway(104);
     await other.ensureOwnGateway();
-    expect(stops()).toBe(2);
+    expect(stops()).toBe(5);
+  });
+
+  it('tries the optional packages again when no bot is in a turn, letting waiting agents go first', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = host() as unknown as { register(a: never): void; retryOptionalIn(ms: number): void; readiness: () => Promise<unknown>; preparer: { retryOptional(): void } };
+      const checked = vi.spyOn(h, 'readiness').mockResolvedValue({ ready: true });
+      const retried = vi.spyOn(h.preparer, 'retryOptional');
+      let busy = true;
+      let live = true;
+      h.register({ agentLive: () => live, agentBusy: () => busy, releaseAgent: () => { live = false; } } as never);
+      h.retryOptionalIn(1_000);
+      vi.advanceTimersByTime(1_000);
+      expect([live, retried.mock.calls.length]).toEqual([true, 0]);
+      busy = false;
+      vi.advanceTimersByTime(60_000);
+      expect([retried.mock.calls.length, checked.mock.calls.length]).toEqual([1, 1]);
+      // The install itself lets the waiting agents go.
+      (h as unknown as { preparer: { opts: { onStart: () => void } } }).preparer.opts.onStart();
+      expect(live).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('removes old copies of Hermes\'s packages only while no agent and no gateway runs', async () => {
+    const h = host() as unknown as { register(x: never): void; removeOldCopies(i: unknown): void };
+    writeGateway(109);
+    const state = path.join(hermesRoot(dir), 'installs', INSTALL.key);
+    const copies = ['a', 'b'].map((n) => path.join(state, 'environments', n.repeat(32)));
+    const make = () => copies.forEach((c) => fs.mkdirSync(path.join(c, 'venv'), { recursive: true }));
+    make();
+    fs.writeFileSync(path.join(state, 'facts.json'), JSON.stringify({ packages: { venv: { environment: path.join(copies[0], 'venv') } } }));
+    (h as unknown as { preparer: { built: Set<string> } }).preparer.built.add('b'.repeat(32));
+    let live = true;
+    h.register({ agentLive: () => live, agentBusy: () => false } as never);
+    alive.delete(109);
+    h.removeOldCopies(INSTALL);
+    live = false;
+    alive.add(109);
+    h.removeOldCopies(INSTALL);
+    await deliberateSleep(100, 'a negative check: nothing is removed');
+    expect(copies.map((c) => fs.existsSync(c))).toEqual([true, true]);
+    alive.delete(109);
+    h.removeOldCopies(INSTALL);
+    await vi.waitFor(() => expect(fs.existsSync(copies[1])).toBe(false), { timeout: 5_000 });
+    expect(fs.existsSync(copies[0])).toBe(true);
+  });
+
+  it('a gateway state file that cannot be read keeps bots out, before the start and after it', async () => {
+    const h = host();
+    writeGateway(108);
+    fs.writeFileSync(path.join(hermesRoot(dir), 'gateway_state.json'), '{"pid": 10');
+    expect(h.policyFor({ botId: 'bot-0000000a' } as never).sessionStarted()).toMatch(/gateway_state\.json/);
   });
 
   it('on quit stops only a gateway it started, signalling it when Hermes\'s stop does not', async () => {
@@ -118,7 +207,7 @@ describe('HermesHost gateway', () => {
 
   it('after Hermes was updated under a live bot, signals its gateway and runs no Hermes command', async () => {
     // To a release wmux does not support, then to one whose dependencies R lacks.
-    version = '0.23.0';
+    version = '1.1.0';
     writeGateway(211);
     const newer = host();
     newer.markOwned();
