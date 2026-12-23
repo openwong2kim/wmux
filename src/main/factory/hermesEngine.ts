@@ -346,6 +346,9 @@ const PREPARE_BUSY_RETRY_MS = 15_000;
 export const HERMES_PREPARE_RETRY_MS = 5 * 60_000;
 /** After the optional packages failed: bots run without them meanwhile. */
 export const HERMES_OPTIONAL_RETRY_MS = 30 * 60_000;
+/** The optional step is cut off here: every Hermes that starts meanwhile
+ *  waits for it. What it downloaded is kept for the next try. */
+export const HERMES_OPTIONAL_TIMEOUT_MS = 5 * 60_000;
 const PREPARED_FILE = '.wmux-prepared.json';
 
 const factsFile = (root: string, install: HermesInstall): string => path.join(root, 'installs', install.key, 'facts.json');
@@ -366,7 +369,8 @@ export function hermesPrepared(root: string, install: HermesInstall): boolean {
   return preparedExtras(root, install) !== null;
 }
 
-/** The optional packages (HERMES_EXTRAS_OPTIONAL) in R: absent when there. */
+/** The optional packages (HERMES_EXTRAS_OPTIONAL) in R: absent when there,
+ *  or when they are only due (startOptional). */
 export type HermesOptionalExtras = NonNullable<HermesReadiness['optional']>;
 
 export type HermesPreparation =
@@ -378,7 +382,8 @@ interface Build { commit: string; done: Promise<void> }
 interface BuildFailure { commit: string; detail: string; until: number }
 
 /** Builds R's copy of Hermes's dependencies: first what every bot needs, then
- *  the optional packages, while bots already run. One process at a time, not
+ *  the optional packages, when the host says so (startOptional), while running
+ *  bots go on. One process at a time, not
  *  waited on by readiness. A build cut short (wmux quit) is asked for again on
  *  the next start; Hermes's own lock makes that one wait for the first. */
 export class HermesPreparer {
@@ -392,6 +397,11 @@ export class HermesPreparer {
 
   constructor(private readonly run: HermesRun, private readonly opts: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {}) {}
 
+  /** Whether an install runs now. */
+  get busy(): boolean {
+    return this.building !== null || this.optionalBuilding !== null;
+  }
+
   private now(): number {
     return (this.opts.now ?? Date.now)();
   }
@@ -400,7 +410,7 @@ export class HermesPreparer {
     if (this.building) return { state: 'preparing', done: this.building.done };
     const has = preparedExtras(root, install);
     if (has) {
-      const optional = this.ensureOptional(root, install, exe, env, has);
+      const optional = this.optionalState(install, has);
       return { state: 'ready', ...(optional ? { optional } : {}) };
     }
     const now = this.now();
@@ -419,28 +429,37 @@ export class HermesPreparer {
     return { state: 'preparing', done };
   }
 
-  private ensureOptional(root: string, install: HermesInstall, exe: string, env: Record<string, string>, has: readonly string[]): HermesOptionalExtras | null {
-    if (HERMES_EXTRAS_OPTIONAL.every((e) => has.includes(e))) return null;
+  private optionalState(install: HermesInstall, has: readonly string[]): HermesOptionalExtras | null {
     if (this.optionalBuilding) return 'building';
-    if (this.optionalFailure && this.optionalFailure.commit === install.commit && this.optionalFailure.until > this.now()) return 'failed';
+    if (HERMES_EXTRAS_OPTIONAL.every((e) => has.includes(e))) return null;
+    return this.optionalFailure && this.optionalFailure.commit === install.commit && this.optionalFailure.until > this.now() ? 'failed' : null;
+  }
+
+  /** Add the optional packages, when they are due: whether that runs now.
+   *  Every Hermes process that starts meanwhile waits for it (its install
+   *  lock), so this is for when none is about to. */
+  startOptional(root: string, install: HermesInstall, exe: string, env: Record<string, string>): boolean {
+    const has = preparedExtras(root, install);
+    if (this.optionalBuilding) return true;
+    if (this.building || !has || HERMES_EXTRAS_OPTIONAL.every((e) => has.includes(e)) || this.optionalState(install, has)) return false;
     const done = (async () => {
-      const detail = await this.build(root, install, exe, env, [...HERMES_EXTRAS_NEEDED, ...HERMES_EXTRAS_OPTIONAL]);
+      const detail = await this.build(root, install, exe, env, [...HERMES_EXTRAS_NEEDED, ...HERMES_EXTRAS_OPTIONAL], HERMES_OPTIONAL_TIMEOUT_MS);
       this.optionalFailure = detail === null ? null : { commit: install.commit, detail, until: this.now() + HERMES_OPTIONAL_RETRY_MS };
       if (detail === null) this.optionalAt = this.now();
     })().finally(() => {
       this.optionalBuilding = null;
     });
     this.optionalBuilding = { commit: install.commit, done };
-    return 'building';
+    return true;
   }
 
   /** One `hermes pm install` of `extras`, noted in PREPARED_FILE: null, or why
    *  it failed. */
-  private async build(root: string, install: HermesInstall, exe: string, env: Record<string, string>, extras: readonly string[]): Promise<string | null> {
+  private async build(root: string, install: HermesInstall, exe: string, env: Record<string, string>, extras: readonly string[], limitMs = HERMES_PREPARE_TIMEOUT_MS): Promise<string | null> {
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const start = this.now();
     for (;;) {
-      const r = await this.run(exe, prepareArgs(extras), { env, timeoutMs: HERMES_PREPARE_TIMEOUT_MS });
+      const r = await this.run(exe, prepareArgs(extras), { env, timeoutMs: limitMs });
       if (r.code === 0 && fs.existsSync(factsFile(root, install))) {
         try {
           fs.writeFileSync(path.join(root, PREPARED_FILE), `${JSON.stringify({ checkout: install.checkout, commit: install.commit, extras: extras.join(' ') })}\n`, { mode: 0o600 });
@@ -451,7 +470,7 @@ export class HermesPreparer {
       }
       const out = `${r.stdout}\n${r.stderr}`;
       // Another Hermes process is at it (pm/install.py, hermes_cli/venv_sync.py): not a failure.
-      if (/another Hermes process is installing|update is still running/i.test(out) && this.now() - start < HERMES_PREPARE_TIMEOUT_MS) {
+      if (/another Hermes process is installing|update is still running/i.test(out) && this.now() - start < limitMs) {
         await sleep(PREPARE_BUSY_RETRY_MS);
         continue;
       }

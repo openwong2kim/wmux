@@ -58,6 +58,8 @@ const READINESS_CACHE_MS = 15_000;
 const QUIT_SETTLE_MS = 4_000;
 const QUIT_STOP_MS = 2_500;
 
+const ADDING_PACKAGES = 'wmux is adding the packages some model providers need to its copy of Hermes. This takes a few minutes at most.';
+
 export interface HermesHostDeps {
   wmuxDir: () => string;
   resolveExe?: () => string | null;
@@ -103,6 +105,8 @@ export class HermesHost {
   private stopping: Promise<void> | null = null;
   private cached: { at: number; value: HermesReadiness } | null = null;
   private inFlight: Promise<HermesReadiness> | null = null;
+  /** The last full answer, for the install at `commit`. */
+  private answer: { commit: string; value: HermesReadiness } | null = null;
 
   constructor(private readonly deps: HermesHostDeps) {
     // Every Hermes process in R starts here (the probe and the bots' agents
@@ -141,9 +145,22 @@ export class HermesHost {
     return (this.deps.readInstall ?? ((e) => readHermesInstall(e, realPath(defaultHermesHome()))))(exe);
   }
 
-  /** Whether a Hermes bot can run here (writes R's settings when wrong).
-   *  `fresh`: never the cached answer (a spawn). */
+  /** Whether a Hermes bot can run here (writes R's settings when wrong), for
+   *  the owner's screens. `fresh`: never the cached answer. */
   async readiness(fresh = false): Promise<HermesReadiness> {
+    const r = await this.ask(fresh);
+    return (r.ready || r.reason === 'not-set-up') && !r.optional && this.addOptional() ? { ...r, optional: 'building' } : r;
+  }
+
+  /** Add the optional packages when they are due: whether that runs now. Not
+   *  before a bot's spawn, which would wait for it. */
+  private addOptional(): boolean {
+    const exe = this.exe();
+    const install = exe ? this.readInstall(exe) : null;
+    return !!exe && !!install?.ok && this.preparer.startOptional(realPath(this.root()), install.install, exe, this.env());
+  }
+
+  private async ask(fresh: boolean): Promise<HermesReadiness> {
     if (!fresh && this.cached && Date.now() - this.cached.at < READINESS_CACHE_MS) return this.cached.value;
     // One check at a time: a spawn and the profile's poll share it.
     if (!this.inFlight) {
@@ -167,6 +184,12 @@ export class HermesHost {
     }
     const exe = this.exe();
     if (!gate.ok || !exe) return gate.ok ? { ready: false, reason: 'not-installed' } : gate.readiness;
+    // Any Hermes command would wait for that step to end: the answer from
+    // before it holds.
+    if (gate.optional === 'building') {
+      return this.answer?.commit === gate.install.commit ? { ...this.answer.value, optional: 'building' }
+        : { ready: false, reason: 'updating', version: gate.install.version, message: ADDING_PACKAGES, optional: 'building' };
+    }
     if (!(await this.ensureOwnGateway(gate.install.commit))) {
       return { ready: false, reason: 'updating', version: gate.install.version, message: 'Another Hermes bot is finishing its turn on the release before the update.' };
     }
@@ -186,6 +209,7 @@ export class HermesHost {
         }
       },
     });
+    this.answer = { commit: gate.install.commit, value: readiness };
     return gate.optional ? { ...readiness, optional: gate.optional } : readiness;
   }
 
@@ -193,7 +217,8 @@ export class HermesHost {
    *  is being prepared), or null. */
   setupBlocked(): string | null {
     const gate = this.gate();
-    return gate.ok || gate.readiness.reason === 'not-installed' ? null : gate.readiness.message ?? 'Hermes is not ready.';
+    if (gate.ok) return gate.optional === 'building' ? ADDING_PACKAGES : null;
+    return gate.readiness.reason === 'not-installed' ? null : gate.readiness.message ?? 'Hermes is not ready.';
   }
 
   /** The setup tab's line for `shell`, or null (no hermes, or a path that
@@ -210,7 +235,8 @@ export class HermesHost {
     const exe = this.exe();
     if (!exe) return false;
     try {
-      if (!this.gate().ok) return false;
+      const gate = this.gate();
+      if (!gate.ok || gate.optional === 'building') return false;
       return hermesHasModel(await hermesConfigGet(this.run, exe, this.env(), 'model'));
     } catch {
       return false;
@@ -260,7 +286,8 @@ export class HermesHost {
    *  release's dependencies. Files only, never a build. */
   private stopCommandFits(exe: string): boolean {
     const r = this.readInstall(exe);
-    return r.ok && hermesVersionStatus(r.install.version) === 'ok' && hermesPrepared(realPath(this.root()), r.install);
+    // It would wait for a running install too.
+    return r.ok && !this.preparer.busy && hermesVersionStatus(r.install.version) === 'ok' && hermesPrepared(realPath(this.root()), r.install);
   }
 
   /** Stop R's gateway: Hermes's own stop (which interrupts live sessions,
@@ -299,7 +326,8 @@ export class HermesHost {
   policyFor(binding: BotBinding): AcpHermesPolicy {
     return {
       prepare: async () => {
-        const r = await this.readiness(true);
+        const r = await this.ask(true);
+        if (r.optional === 'building') return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'updating', message: ADDING_PACKAGES }) };
         if (!r.ready) return { ok: false, message: hermesNotReadyMessage(r) };
         const exe = this.exe();
         if (!exe) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'not-installed', message: 'Hermes is not installed (no hermes executable found).' }) };
@@ -309,6 +337,8 @@ export class HermesHost {
         this.markOwned();
         const state = readHermesGatewayState(this.root());
         const platforms = state ? Object.keys(state.platforms) : [];
+        // This bot's agent runs: now is the time for the packages it did without.
+        if (platforms.length === 0) this.addOptional();
         return platforms.length > 0
           ? hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `its gateway runs messaging platforms (${platforms.slice(0, 3).join(', ')}).` })
           : null;
