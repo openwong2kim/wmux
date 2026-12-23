@@ -225,6 +225,7 @@ describe('OwnerRequestAnswers', () => {
     expect(container.querySelector('[data-testid="factory-keys-holders"]')).toBeNull();
     await click('factory-keys-lock');
     await flush();
+    expect(container.textContent).toContain('settings.factory.keysLockScope');
     expect(container.textContent).toContain('settings.factory.keysLockUnsaved');
     expect(container.querySelector('[data-testid="factory-keys-holders"]')?.textContent).toContain('settings.factory.keysHeld:{"count":3}');
     await click('factory-keys-stop');
