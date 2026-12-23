@@ -2,6 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() } }));
 vi.mock('../../notification/dispatchNotification', () => ({ dispatchNotification: vi.fn() }));
+// The status funnel, reduced to what it records and sends.
+const statuses = vi.hoisted(() => ({ last: new Map<string, string>(), sent: [] as unknown[] }));
+vi.mock('../../ipc/handlers/metadata.handler', () => ({
+  getLastBroadcastAgentStatus: (ptyId: string) => statuses.last.get(ptyId),
+  broadcastMetadataUpdate: (_win: unknown, payload: { ptyId: string; agentStatus: string }) => {
+    statuses.last.set(payload.ptyId, payload.agentStatus);
+    statuses.sent.push(payload);
+  },
+}));
 
 import { EventEmitter } from 'node:events';
 import { AuthLostBoard, answerLoginState, loginProbeEnv, noteWslHomeAuth, registerAgentAuthHandlers } from '../agentAuthLost';
@@ -136,17 +145,26 @@ describe('the panes still signed out when the app starts', () => {
   /** The app on a fresh board, its question to the daemon out until `answer`. */
   const start = () => {
     vi.mocked(dispatchNotification).mockClear();
+    vi.mocked(ipcMain.handle).mockClear();
+    statuses.last.clear();
+    statuses.sent.length = 0;
     const send = vi.fn();
     const win = { isDestroyed: () => false, webContents: { send } } as unknown as import('electron').BrowserWindow;
     let answer: (accounts: SignedOutAccount[]) => void = () => undefined;
     const listSignedOutAccounts = vi.fn(() => new Promise<SignedOutAccount[]>((resolve) => { answer = resolve; }));
-    const client = Object.assign(new EventEmitter(), { listSignedOutAccounts });
+    // What the daemon says of each pane; anything not named here is idle.
+    const states: Record<string, string> = {};
+    const getAgentState = vi.fn(async (id: string) => ({ agentStatus: states[id] ?? 'idle', agentName: 'Claude Code' }));
+    const client = Object.assign(new EventEmitter(), { listSignedOutAccounts, getAgentState });
     const board = new AuthLostBoard();
     const cleanup = registerAgentAuthHandlers(client as unknown as DaemonClient, () => win, { board });
+    const mount = vi.mocked(ipcMain.handle).mock.calls.find(([channel]) => channel === IPC.AGENT_AUTH_LOST_LIST)?.[1];
     send.mockClear();
     return {
-      client, board, send, cleanup, listSignedOutAccounts,
-      answer: async (accounts: SignedOutAccount[]) => { answer(accounts); for (let i = 0; i < 5; i++) await Promise.resolve(); },
+      client, board, send, cleanup, listSignedOutAccounts, getAgentState, states,
+      /** The window asks for the list, as it does when it mounts. */
+      mount: () => mount?.({} as Electron.IpcMainInvokeEvent),
+      answer: async (accounts: SignedOutAccount[]) => { answer(accounts); for (let i = 0; i < 10; i++) await Promise.resolve(); },
     };
   };
 
@@ -179,6 +197,47 @@ describe('the panes still signed out when the app starts', () => {
     await answer([work, other]);
     expect(board.list().map((e) => [e.key, e.ptyIds])).toEqual([['claude:/acc/work', ['pty-9', 'pty-2']]]);
     expect(dispatchNotification).toHaveBeenCalledTimes(1); // the live loss, not the restored one
+    cleanup();
+  });
+
+  const mark = (ptyId: string) => ({ ptyId, agentStatus: 'error', agentName: 'Claude Code' });
+
+  it('get their failed turn\'s error mark back, again when the window mounts, and nothing but an error', async () => {
+    const { states, answer, mount, cleanup } = start();
+    Object.assign(states, { 'pty-1': 'error', 'pty-2': 'complete' }); // pty-3 only started signed out
+    await answer([work, other]);
+    expect(statuses.sent).toEqual([mark('pty-1')]);
+    mount();
+    expect(statuses.sent).toEqual([mark('pty-1'), mark('pty-1')]);
+    expect(dispatchNotification).not.toHaveBeenCalled();
+    cleanup();
+  });
+
+  it('a live status is never overwritten by the restored mark', async () => {
+    const { states, answer, mount, cleanup } = start();
+    Object.assign(states, { 'pty-1': 'error', 'pty-2': 'error' });
+    statuses.last.set('pty-1', 'running'); // before the answer
+    await answer([work]);
+    expect(statuses.sent).toEqual([mark('pty-2')]);
+    statuses.last.set('pty-2', 'running'); // before the window mounts
+    mount();
+    expect(statuses.sent).toEqual([mark('pty-2')]);
+    cleanup();
+  });
+
+  it('an account that works again or a pane that closes takes the mark with it', async () => {
+    const { client, states, getAgentState, answer, mount, cleanup } = start();
+    Object.assign(states, { 'pty-1': 'error', 'pty-2': 'error', 'pty-3': 'error' });
+    // Codex works again while its pane's state is being read.
+    getAgentState.mockImplementation(async (id) => {
+      if (id === 'pty-3') client.emit('agent:authLost', { sessionId: '', works: { agent: 'codex', configDir: null } });
+      return { agentStatus: 'error', agentName: 'Claude Code' };
+    });
+    await answer([work, other]);
+    expect(statuses.sent).toEqual([mark('pty-1'), mark('pty-2')]);
+    client.emit('session:died', { sessionId: 'pty-1' });
+    mount();
+    expect(statuses.sent).toEqual([mark('pty-1'), mark('pty-2'), mark('pty-2')]);
     cleanup();
   });
 
