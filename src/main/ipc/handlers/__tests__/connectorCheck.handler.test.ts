@@ -50,6 +50,10 @@ describe('connector check IPC boundary', () => {
     expect(await invoke(event, connector.id)).toEqual({ status: 'not-recorded' });
     mocks.refusal.mockReturnValue({ code: 'ended', names: ['TEST_KEY'] });
     expect(await invoke(event, connector.id)).toEqual({ status: 'key-ended' });
+    for (const [code, status] of [['unknown_rule', 'key-rule-unknown'], ['rules_unreadable', 'key-rules-unreadable']]) {
+      mocks.refusal.mockReturnValue({ code, names: ['TEST_KEY'] });
+      expect(await invoke(event, connector.id)).toEqual({ status });
+    }
     expect(mocks.check).not.toHaveBeenCalled();
   });
   it('deduplicates checks and invalidates success after configuration removal', async () => {

@@ -23,6 +23,14 @@ it('launches only into the selected destination without copying a command', asyn
   expect(launch).toHaveBeenCalledWith('con-12345678', 'claude', 'daemon-a');
   expect(host.textContent).toContain(en['connectors.access.started']);
 });
+it('says why a key kept it from starting', async () => {
+  const targets = async () => ({ workspaces: [{ id: 'ws-a', name: 'Work' }], panes: [{ id: 'pane-a', workspaceId: 'ws-a', ptyIds: ['daemon-a'] }] });
+  vi.stubGlobal('electronAPI', { connectorTerminal: { launch: async () => ({ ok: false, reason: 'key-ended' }), targets } });
+  await mount(true);
+  await act(async () => { const select = host.querySelector('select')!; select.value = 'daemon-a'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => host.querySelector('button')!.click());
+  expect(host.querySelector('[role="status"]')!.textContent).toBe(en['connectors.check.key-ended']);
+});
 it('does not start a connection whose access is disabled', async () => {
   const launch = vi.fn();
   vi.stubGlobal('electronAPI', { connectorTerminal: { launch, targets: async () => null } });

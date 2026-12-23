@@ -362,9 +362,10 @@ export class SecretStore {
   }
 
   /** May have had a rule: its value is masked and the rules cannot be read
-   *  (a key replaced lately is refused with them). */
+   *  (a key replaced lately is refused with them; a connection's key in the
+   *  keys file is not, as its connection says which bots). */
   ruleLost(name: string): boolean {
-    return this.rulesUnreadable && this.retired.some((r) => r.name === name);
+    return this.rulesUnreadable && !this.isConnectorKey(name) && this.retired.some((r) => r.name === name);
   }
 
   get isLoaded(): boolean {
@@ -641,7 +642,15 @@ export class SecretStore {
     const tmp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(tmp, `${JSON.stringify(content)}\n`, { encoding: 'utf8', mode: 0o600 });
+      // Synced before it takes the file's name: a power cut leaves the old
+      // file or the whole new one, never an empty one.
+      const fd = fs.openSync(tmp, 'wx', 0o600);
+      try {
+        fs.writeFileSync(fd, `${JSON.stringify(content)}\n`, 'utf8');
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
       fs.renameSync(tmp, file);
       try {
         fs.chmodSync(file, 0o600);

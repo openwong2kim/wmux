@@ -50,8 +50,8 @@ it.skipIf(process.platform === 'win32')('refuses disabled connections, empty per
   expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false });
   mocks.get.mockReturnValue({ ...connector, tools: { mode: 'listed', allowed: [] } });
   expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false });
-  mocks.get.mockReturnValue(connector); mocks.release.mockReturnValue({ ok: false });
-  expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false });
+  mocks.get.mockReturnValue(connector); mocks.release.mockReturnValue({ ok: false, refusal: { code: 'log_unwritable', names: ['API_KEY'] } });
+  expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false, reason: 'not-recorded' });
   expect(mocks.gateway).not.toHaveBeenCalled();
 });
 it.skipIf(process.platform === 'win32')('expires an unused launch after two minutes', async () => {

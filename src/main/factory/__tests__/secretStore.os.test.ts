@@ -571,6 +571,50 @@ describe('a key\'s rule', () => {
     expect(fs.statSync(newest).size).toBeGreaterThan(SECRET_USES_LIMITS.FILE_MAX_BYTES);
   });
 
+  it('a move cut short leaves a gap the next one fills, and no older file is lost to it', () => {
+    const d = path.join(dir, 'uses');
+    fs.mkdirSync(d);
+    const at = (n: number) => path.join(d, n === 0 ? 'uses.jsonl' : `uses.${n}.jsonl`);
+    for (let n = 0; n < SECRET_USES_LIMITS.FILES; n += 1) fs.writeFileSync(at(n), n === 0 ? `${'x'.repeat(SECRET_USES_LIMITS.FILE_MAX_BYTES - 1)}\n` : `file ${n}\n`);
+    let busy = true;
+    const uses = new SecretUseLog(d, Date.now, { ...fs, renameSync: (from: fs.PathLike, to: fs.PathLike) => {
+      if (busy && from === at(0)) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      fs.renameSync(from, to);
+    } }, () => undefined);
+    const record = () => expect(uses.record({ actor: 'owner', purpose: 'terminal' })).toBeTruthy();
+    for (let i = 0; i < 4; i += 1) record();
+    // Only the oldest went, once.
+    expect([2, 3, 4].map((n) => fs.readFileSync(at(n), 'utf8'))).toEqual(['file 1\n', 'file 2\n', 'file 3\n']);
+    busy = false;
+    record();
+    expect(fs.statSync(at(1)).size).toBeGreaterThan(SECRET_USES_LIMITS.FILE_MAX_BYTES);
+    expect([2, 3, 4].map((n) => fs.readFileSync(at(n), 'utf8'))).toEqual(['file 1\n', 'file 2\n', 'file 3\n']);
+  });
+
+  it('both files are synced before they take their names', () => {
+    const s = open();
+    const order: string[] = [];
+    const [sync, rename] = [fs.fsyncSync, fs.renameSync];
+    const spies = [
+      vi.spyOn(fs, 'fsyncSync').mockImplementation((fd) => { order.push(`sync ${fs.fstatSync(fd).size > 0}`); sync(fd); }),
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { order.push(path.basename(String(to))); rename(from, to); }),
+    ];
+    try {
+      s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(order).toEqual(['sync true', 'secret-rules.json', 'sync true', path.basename(file)]);
+  });
+
+  it('while the rules cannot be read, a connection\'s key replaced lately still works', () => {
+    const s = open();
+    s.set('API_KEY', `${VALUE}-one`, { connectorId: 'con-0000000a' });
+    s.set('API_KEY', `${VALUE}-two`, { connectorId: 'con-0000000a' });
+    fs.writeFileSync(path.join(dir, 'factory', 'secret-rules.json'), '{');
+    expect(open().refusal({ names: [], connectionNames: ['API_KEY'] })).toBeNull();
+  });
+
   it('only the store reads a stored value: no other file calls for one', () => {
     const root = path.join(process.cwd(), 'src');
     const hits: string[] = [];

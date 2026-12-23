@@ -30,6 +30,7 @@ import { DEFAULT_RESEARCH_CRITERIA } from '../../shared/nonCodeTaskEvidence';
 import { ensureSecretHook } from '../git/secretHookHost';
 import { beginBotWorkerSpawn } from '../agents/botWorkerMergeGuard';
 import { mintSecretGrant, revokeSecretGrant } from '../factory/secretGrants';
+import { getSecretUseLog, SIGN_IN_USE_UNRECORDED } from '../factory/vaultLog';
 import { connectorsStillForBot } from '../factory/connectorStore';
 import { allowAgyTrustFor } from '../agents/agyTrust';
 import * as fs from 'node:fs';
@@ -1994,9 +1995,13 @@ export class FanOutService {
       }
     }
     const connectorKeys = [...new Set(connectors.flatMap((c) => c.secrets.map((s) => s.secret)))];
-    if ((ctx.secretNames && ctx.secretNames.length > 0) || connectorKeys.length > 0) {
+    const withKeys = (ctx.secretNames && ctx.secretNames.length > 0) || connectorKeys.length > 0;
+    if (withKeys || gatewayConnectors.length > 0) {
       const botId = ctx.requester?.kind === 'bot' ? ctx.requester.botId : undefined;
-      const minted = botId
+      // Sign-ins alone take no grant, but their use must be recordable too.
+      const minted = !withKeys
+        ? getSecretUseLog()?.writable() ? { ok: true as const, id: null } : { ok: false as const, reason: SIGN_IN_USE_UNRECORDED }
+        : botId
         ? mintSecretGrant({ botId, taskId, ownerWorkspaceId: ctx.verifiedWorkspaceId, cwd, names: ctx.secretNames ?? [], connectionNames: connectorKeys, title: ctx.title })
         : { ok: false as const, reason: 'only a bot\'s worker gets keys' };
       if (minted.ok) secretGrant = minted.id;

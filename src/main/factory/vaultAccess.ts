@@ -4,6 +4,7 @@
 // not given out. A key with no rule is every bot's, with no end. Pure.
 
 import { BOT_ID_RE } from '../../shared/bot';
+import type { ConnectorKeyRefusal } from '../../shared/connectorCheck';
 
 /** `bots`: only these bots (an empty list: none). `endsAt` (ms): not used
  *  from then on; setting the computer's clock back revives it (accepted). */
@@ -33,6 +34,18 @@ export function ruleRefusal(rule: SecretRule | null, botId: string | undefined, 
   if (rule.endsAt !== undefined && now >= rule.endsAt) return 'ended';
   if (botId !== undefined && rule.bots !== undefined && !rule.bots.includes(botId)) return 'not_yours';
   return null;
+}
+
+/** The refusal as a connection's page shows it (never `not_yours`: its
+ *  keys are asked for with no bot). */
+export function connectorKeyRefusal(code: SecretRefusalCode): ConnectorKeyRefusal {
+  switch (code) {
+    case 'ended': return 'key-ended';
+    case 'unknown_rule': return 'key-rule-unknown';
+    case 'rules_unreadable': return 'key-rules-unreadable';
+    case 'log_unwritable': return 'not-recorded';
+    default: return 'missing-key';
+  }
 }
 
 /** The refusal as a bot reads it. A key that is not stored, or is

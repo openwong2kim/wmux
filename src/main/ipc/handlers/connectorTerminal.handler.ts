@@ -3,6 +3,7 @@ import { getWmuxDir } from '../../../daemon/config';
 import { createTerminalLaunch } from '../../connectors/terminalLaunch';
 import { agentRow } from '../../../shared/agentIdentity';
 import { ipcMain, type BrowserWindow } from 'electron';
+import { connectorKeyRefusal } from '../../factory/vaultAccess';
 import { CONNECTOR_TERMINAL_IPC, type ConnectorTerminalResult } from '../../../shared/connectorTerminal';
 import { CONNECTOR_ID_RE } from '../../../shared/botConnector';
 import { getConnectorStore, onConnectorLibraryChanged } from '../../factory/connectorStore';
@@ -48,7 +49,8 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
           { actor: 'owner', purpose: 'terminal', ...(signedIn ? { signIns: [selected.name] } : {}) },
         )
         : { ok: true as const, again: (): Record<string, string> => ({}) };
-      if (!keys?.ok) return { ok: false };
+      if (!keys) return { ok: false, reason: 'missing-key' };
+      if (!keys.ok) return { ok: false, reason: connectorKeyRefusal(keys.refusal.code) };
       const headers = async () => {
         if (JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint) throw new Error('Connection changed');
         const env = keys.again();

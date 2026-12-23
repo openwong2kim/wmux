@@ -14,6 +14,9 @@ import { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import { setTaskLedgerForTests } from '../../deck/taskLedgerHost';
 import { FanOutGuards, setFanOutGuardsForTests } from '../fanoutGuards';
 import { setSecretGrantSource } from '../../factory/secretGrants';
+import { setSecretUseLog } from '../../factory/vaultLog';
+import { setConnectorStore } from '../../factory/connectorStore';
+import type { Connector } from '../../../shared/botConnector';
 import { ConnectorStore, setConnectorStore } from '../../factory/connectorStore';
 
 const SHA = 'b'.repeat(40);
@@ -317,6 +320,24 @@ describe('FanOutService — detached checkout + dispatch record', () => {
       setSecretGrantSource(null);
     }
     expect(r.spawn).not.toHaveBeenCalled();
+  });
+
+  it('a task with a sign-in alone is not launched while its use cannot be recorded', async () => {
+    const gmail = { id: 'con-0000000a', name: 'gmail', transport: 'http', remote: { url: 'https://mcp.example.com', headers: {} }, secrets: [], tools: { mode: 'all' }, scope: { kind: 'all' }, offFor: [], enabled: true, createdAt: 0, updatedAt: 0 } as unknown as Connector;
+    setConnectorStore({ get: () => gmail, forBot: () => [gmail], list: () => [gmail] } as never);
+    const r = rig();
+    const start = (key: string) => r.svc.start({ ...base, idempotencyKey: key, checkout: { sha: SHA, detached: true }, connectors: [gmail], gatewayConnectors: ['gmail'] });
+    try {
+      setSecretUseLog({ writable: () => false } as never);
+      expect((await start('k-full')).tasks[0]).toMatchObject({ ok: false, error: expect.stringMatching(/^not launched: the record of its use .* cannot be written/) });
+      expect(r.spawn).not.toHaveBeenCalled();
+      setSecretUseLog({ writable: () => true } as never);
+      await start('k-room');
+      expect(r.spawn).toHaveBeenCalledTimes(1);
+    } finally {
+      setSecretUseLog(null);
+      setConnectorStore(null);
+    }
   });
 
   it('a slot granted to a task whose launch is then refused is given back', async () => {

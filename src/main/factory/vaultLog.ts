@@ -42,7 +42,7 @@ export interface SecretUse {
   signIns?: readonly string[];
 }
 
-type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync'>;
+type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync' | 'lstatSync'>;
 
 export class SecretUseLog {
   constructor(
@@ -129,8 +129,22 @@ export class SecretUseLog {
     return this.io.openSync(this.file(0), fs.constants.O_RDWR | fs.constants.O_CREAT, 0o600);
   }
 
+  private exists(n: number): boolean {
+    try {
+      this.io.lstatSync(this.file(n));
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException)?.code !== 'ENOENT';
+    }
+  }
+
+  /** Move each file one number up, into the lowest free number: a move cut
+   *  short leaves a gap, and the next one fills it without moving (and
+   *  losing) the older files again. */
   private rotate(): void {
-    for (let n = SECRET_USES_LIMITS.FILES - 2; n >= 0; n -= 1) {
+    let free = 1;
+    while (free < SECRET_USES_LIMITS.FILES - 1 && this.exists(free)) free += 1;
+    for (let n = free - 1; n >= 0; n -= 1) {
       try {
         this.io.renameSync(this.file(n), this.file(n + 1));
       } catch (err) {

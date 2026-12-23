@@ -4,7 +4,7 @@ import { CONNECTOR_CHECK_IPC, type ConnectorCheckResult } from '../../../shared/
 import { CONNECTOR_ID_RE } from '../../../shared/botConnector';
 import { getConnectorStore } from '../../factory/connectorStore';
 import { getSecretStore } from '../../factory/secretStore';
-import type { SecretRefusalCode } from '../../factory/vaultAccess';
+import { connectorKeyRefusal, type SecretRefusalCode } from '../../factory/vaultAccess';
 import { isMainWindowSender } from '../mainWindowSender';
 import { wrapHandler } from '../wrapHandler';
 
@@ -20,7 +20,7 @@ export function registerConnectorCheckHandlers(getWindow: () => BrowserWindow | 
     const secretNames = connector.secrets.map((s) => s.secret);
     const store = getSecretStore();
     const ask = { names: [], connectionNames: secretNames };
-    const refused = (code: SecretRefusalCode): ConnectorCheckResult => ({ status: code === 'missing' || code === 'not_running' ? 'missing-key' : code === 'log_unwritable' ? 'not-recorded' : 'key-ended' });
+    const refused = (code: SecretRefusalCode): ConnectorCheckResult => ({ status: connectorKeyRefusal(code) });
     if (secretNames.length) {
       const refusal = store ? store.refusal(ask) : { code: 'not_running' as const };
       if (refusal) return refused(refusal.code);

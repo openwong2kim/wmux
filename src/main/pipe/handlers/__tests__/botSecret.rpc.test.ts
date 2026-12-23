@@ -354,6 +354,18 @@ describe('a second bot asks for a key stored for the first', () => {
     expect(ownerSetSecretRule({ name: 'NPM_TOKEN', bots: null, endsAt: null }, ownerDeps())).toMatchObject({ ok: true });
     expect(store.refusal({ names: ['NPM_TOKEN'], botId: BOT.botId })).toBeNull();
   });
+
+  it('opening it to every bot answers the requests waiting for it, one wake a bot; a rule that still keeps a bot out does not', () => {
+    const [a, b] = [ask(), ask()];
+    const other = handleSecretRequest({ name: 'GH_TOKEN', label: 'gh token', why: 'to push', clientRequestId: 'r-gh' }, botCtx, deps) as { cardId: string };
+    const state = () => [a, b, other].map((c) => writer.get('ws-1', c.cardId)?.state);
+    const withBots = { ...ownerDeps(), bots: () => [{ id: FIRST, workspaceId: 'ws-1' }, { id: BOT.botId, workspaceId: 'ws-1' }] };
+    expect(ownerSetSecretRule({ name: 'NPM_TOKEN', endsAt: Date.now() + 60_000 }, withBots)).toMatchObject({ ok: true });
+    expect([state(), wakes.length]).toEqual([['open', 'open', 'open'], 0]);
+    expect(ownerSetSecretRule({ name: 'NPM_TOKEN', bots: null }, withBots)).toMatchObject({ ok: true });
+    expect(state()).toEqual(['resolved', 'resolved', 'open']);
+    expect(wakes.map((w) => [w.botId, (w.reason as { text: string }).text])).toEqual([[BOT.botId, expect.stringContaining('lets you use the stored key NPM_TOKEN')]]);
+  });
 });
 
 describe('login_request', () => {

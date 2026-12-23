@@ -89,6 +89,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/bot.rpc.ts#registerBotRpcHandlers': { kind: 'guest-skip', why: 'bot.list: a bot lists only its side of the boundary' },
   'src/main/pipe/handlers/botSecret.rpc.ts#handleSecretList': { kind: 'not-bots', why: 'the secret store' },
   'src/main/pipe/handlers/botSecret.rpc.ts#ownerAllowSecret': { kind: 'not-bots', why: 'the secret store' },
+  'src/main/pipe/handlers/botSecret.rpc.ts#createSecretModule': { kind: 'owner', why: 'the owner opened a key: each bot\'s own open requests for it close, and that bot alone is told' },
   'src/main/pipe/handlers/botSecret.rpc.ts#registerSecretIpc': { kind: 'not-bots', why: 'the secret store' },
   'src/main/pipe/handlers/connector.rpc.ts#existingBotIds': { kind: 'owner', why: 'bot ids for the owner\'s connector grants' },
   'src/main/pipe/handlers/connector.rpc.ts#listConnectors': { kind: 'not-bots', why: 'the connector store' },

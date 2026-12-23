@@ -22,7 +22,8 @@ import path from 'node:path';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT } from '../../../shared/bot';
 import { botSurfaceOf, type BotToolName, type FactoryRefusal } from '../../../shared/botSurface';
-import type { BotBinding } from '../../../shared/bot';
+import type { BotBinding, BotProfile } from '../../../shared/bot';
+import { getBotStore } from '../../factory/botStore';
 import {
   BOT_SECRET_IPC,
   BOT_SECRET_LIMITS,
@@ -311,6 +312,8 @@ export interface OwnerSecretDeps extends SecretHandlerDeps {
   /** The owner deleted a key a bot asked for or last used: one system card
    *  in that bot's conversation. Best effort. */
   noteDeleted?: (botId: string, name: string) => void;
+  /** Every bot, on or off: whose open requests a rule change may answer. */
+  bots?: () => ReadonlyArray<Pick<BotProfile, 'id' | 'workspaceId'>>;
 }
 
 /** The card a deleted key posts in a bot's conversation thread: its name
@@ -479,7 +482,14 @@ export function ownerAllowSecret(raw: unknown, deps: OwnerSecretDeps): { ok: tru
     const r = store.setRule(name, { bots: [...bots, botId] });
     if (!r.ok) return { ok: false, code: r.code, message: r.message };
   }
-  const closed = settleRequest(
+  if (!settleAllowed(writer, deps, card, name)) return { ok: false, code: 'not_saved', message: 'The bot may use the key now, but the request could not be closed. Try again.' };
+  closeOtherRequests(writer, card, botId, name);
+  return { ok: true };
+}
+
+/** Close a request for a key its bot may use now, and wake the bot. */
+function settleAllowed(writer: RoomWriter, deps: OwnerSecretDeps, card: RoomCard, name: string): boolean {
+  return settleRequest(
     writer,
     deps.ports(),
     card,
@@ -487,9 +497,20 @@ export function ownerAllowSecret(raw: unknown, deps: OwnerSecretDeps): { ok: tru
     `The owner lets you use the stored key ${name} you asked for. A worker you start with fanout_start secret_names ["${name}"] gets it as that env var; you never see the value.`,
     true,
   );
-  if (!closed) return { ok: false, code: 'not_saved', message: 'The bot may use the key now, but the request could not be closed. Try again.' };
-  closeOtherRequests(writer, card, botId, name);
-  return { ok: true };
+}
+
+/** After a rule change: each open request for `name` whose bot may use it
+ *  now is answered as by Allow, one wake a bot. Best effort: the rule is
+ *  stored, and a card left open can still be answered. */
+function settleRequestsNowAllowed(store: SecretStore, writer: RoomWriter, deps: OwnerSecretDeps, name: string): void {
+  for (const bot of deps.bots?.() ?? []) {
+    if (store.refusal({ botId: bot.id, names: [name] }) !== null) continue;
+    const card = writer.ownerCards(bot.workspaceId, (c) => c.kind === 'secret_request' && c.state === 'open'
+      && c.actor.kind === 'bot' && c.actor.botId === bot.id && c.refs?.secretName === name).cards[0];
+    if (!card) continue;
+    if (settleAllowed(writer, deps, card, name)) closeOtherRequests(writer, card, bot.id, name);
+    else console.warn('[factory] secrets: a request for a key now allowed could not be closed');
+  }
 }
 
 /** FACTORY secret rule: which bots may use a stored key, and until when. A
@@ -505,7 +526,16 @@ export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSe
     return { ok: false, code: 'connection_key', message: `${p.name} is a connection's key. Choose its bots on the connection.` };
   }
   const r = store.setRule(p.name, { ...(p.bots !== undefined ? { bots: p.bots as string[] | null } : {}), ...(p.endsAt !== undefined ? { endsAt: p.endsAt as number | null } : {}) });
-  return r.ok ? r : { ok: false, code: r.code, message: r.message };
+  if (!r.ok) return { ok: false, code: r.code, message: r.message };
+  const writer = deps.writer();
+  if (writer) {
+    try {
+      settleRequestsNowAllowed(store, writer, deps, p.name);
+    } catch (err) {
+      console.warn('[factory] secrets: requests for a key now allowed were not answered', err instanceof Error ? err.message : '');
+    }
+  }
+  return r;
 }
 
 export function ownerDeleteSecret(raw: unknown, deps: OwnerSecretDeps): { ok: boolean } {
@@ -638,7 +668,7 @@ export function createSecretModule(
   crypto: () => SecretCrypto = electronSecretCrypto,
 ): FactoryModuleHandle {
   let offIpc: (() => void) | null = null;
-  const handlerDeps: OwnerSecretDeps = { store: getSecretStore, writer: getRoomWriter, ports: resolveRoomPorts, noteDeleted: noteDeletedInRoom };
+  const handlerDeps: OwnerSecretDeps = { store: getSecretStore, writer: getRoomWriter, ports: resolveRoomPorts, noteDeleted: noteDeletedInRoom, bots: () => getBotStore()?.list() ?? [] };
   return {
     start() {
       if (getSecretStore()) return;
