@@ -1765,7 +1765,7 @@ const electronAPI = {
     claudeAuth: {
       status: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_AUTH_STATUS) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeyStatus | null>,
       setKey: (key: string) =>
-        ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_SET, { key }) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeySetResult | { ok: false; code: string; message: string }>,
+        ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_SET, { key }) as Promise<{ ok: true; status: import('../main/factory/claudeApiKey').ClaudeApiKeyStatus; checked: import('../main/factory/claudeApiKey').ClaudeApiKeyCheck } | { ok: false; code: string; status?: number; message: string }>,
       removeKey: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_REMOVE) as Promise<{ ok: boolean; status?: import('../main/factory/claudeApiKey').ClaudeApiKeyStatus }>,
       check: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_CHECK) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeyCheck | { ok: false; code: string; message: string }>,
     },
