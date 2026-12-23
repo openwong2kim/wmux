@@ -16,7 +16,8 @@ import type { Fact, FactDraft } from '../../../shared/facts';
 import type { MergeEffect } from '../../../shared/moaDecision';
 import type { PrLaneFacts } from '../../../shared/prReview';
 import type { RpcContext } from '../../../shared/rpc';
-import { ApprovalService, GUEST_REASON_HIDDEN, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
+import { __resetConversationMarksForTesting, conversationMarks, startConversation } from '../conversationMarks';
+import { EARLIER_REASON_HIDDEN, ApprovalService, GUEST_REASON_HIDDEN, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { RoomWriter } from '../roomWriter';
 import { registeredFactoryModules } from '../factoryHost';
@@ -300,6 +301,24 @@ describe('approval requests (bot side)', () => {
     const a = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'file it' });
     r.state.wakes.set(DEV.id, { wakeId: 'w-1', attempt: 2, threadId: null, tainted: false });
     expect(await r.svc.request(binding(DEV), { action: 'merge', prNumber: 2, reason: 'file it' })).toMatchObject({ ok: true, duplicate: true, request: { requestId: a.requestId } });
+  });
+
+  it('a request asked in a marked conversation is listed without its words in the next one, and marks nothing', async () => {
+    const r = rig();
+    const reason = () => (r.svc.listFor(binding(DEV), {}) as { requests: Array<{ reason: string; state: string }> }).requests.map((x) => [x.reason, x.state]);
+    try {
+      startConversation(DEV.id, { tainted: true, signedIn: true }, { fresh: true });
+      await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'Matches invoice 4411' });
+      expect(reason()).toEqual([['Matches invoice 4411', 'pending']]);
+      startConversation(DEV.id, { tainted: false, signedIn: false }, { fresh: true });
+      expect(reason()).toEqual([[EARLIER_REASON_HIDDEN, 'pending']]);
+      // Also with its card gone from the room.
+      vi.spyOn(r.writer, 'find').mockReturnValue(null);
+      expect(reason()).toEqual([[EARLIER_REASON_HIDDEN, 'pending']]);
+      expect(conversationMarks(DEV.id)).toEqual({ tainted: false, signedIn: false });
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('approval_list returns only the caller\'s requests', async () => {

@@ -36,6 +36,9 @@
 // task's data is held as signed-in for that wake only (holdSignedInForWake):
 // readers see it, the saved record never does.
 
+import { randomUUID } from 'node:crypto';
+import type { CardMarks } from '../../shared/room';
+
 export interface ConversationMarks {
   tainted: boolean;
   signedIn: boolean;
@@ -45,6 +48,10 @@ const marks = new Map<string, ConversationMarks>();
 /** Bots whose running wake cannot be told clean of a signed-in task's data:
  *  read as signed-in for that wake only, never saved (holdSignedInForWake). */
 const heldForWake = new Set<string>();
+/** Each live conversation's id, and the bots whose live one is a wake's own
+ *  (thrown away with it). */
+const ids = new Map<string, string>();
+const ofWake = new Set<string>();
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
  *  conversation starts, and of every taint that is not a handed read's own. */
@@ -55,16 +62,70 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  only start that clears what the hand-read record holds: a resumed
  *  conversation still has in it what it read before. `other`: a resumed one
  *  that is not the one the bot had last, so what that record holds is not
- *  what this conversation read. */
-export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean } = {}): void {
+ *  what this conversation read. `id`: a resumed one's (conversationId).
+ *  `ofWake`: one wake's own, thrown away with it. */
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean } = {}): void {
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
+  ids.set(botId, opts.id ?? randomUUID());
+  if (opts.ofWake) ofWake.add(botId);
+  else ofWake.delete(botId);
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
+}
+
+/** The id of the bot's live conversation, or null: saved with it, so a
+ *  resumed one is known as the same. */
+export function conversationId(botId: string): string | null {
+  return ids.get(botId) ?? null;
+}
+
+/** The marks of the bot's live conversation, for what it writes now
+ *  (RoomCard.marks, Handoff.marks): undefined when it has none. */
+export function cardMarksOf(botId: string): CardMarks | undefined {
+  const m = marks.get(botId);
+  const conversation = ids.get(botId);
+  const signedIn = m?.signedIn === true || heldForWake.has(botId);
+  if (!conversation || (!signedIn && !m?.tainted)) return undefined;
+  return { botId, conversation, tainted: true, ...(signedIn ? { signedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
+}
+
+/** The marks of what a bot asked wmux to write, once the wait before writing
+ *  it is over: `asked` is cardMarksOf when it asked. Its conversation may have
+ *  ended or taken in more since. */
+export function cardMarksAfter(botId: string, asked: CardMarks | undefined): CardMarks | undefined {
+  const now = cardMarksOf(botId);
+  if (asked && asked.conversation !== now?.conversation) return asked;
+  // Held as signed-in for the wake that asked, and that wake is over.
+  return now && asked?.signedIn ? { ...now, signedIn: true } : now;
+}
+
+/** The owner's answer as a conversation without the question's marks gets it:
+ *  their own words, or which option they picked. */
+export function answerWithoutQuestion(body: string, marks: CardMarks | undefined): string {
+  return marks?.option ? `Option ${marks.option} of that question (room_read shows it).` : body;
+}
+
+/** The mark that reading words with these marks would add to the bot's
+ *  conversation, or null. A signed-in task's data counts whoever wrote it;
+ *  outside text only in the bot's own words. Its own words from an earlier
+ *  conversation count even when this one is marked by now, but for outside
+ *  text in a wake's own conversation, which is marked from its start. What
+ *  the bot wrote in a wake's own conversation counts for nothing here: its
+ *  owner answers those cards ("answer that mail"). */
+export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
+  if (!s) return null;
+  const m = marks.get(botId);
+  if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
+  if (s.ofWake || s.conversation === ids.get(botId)) return null;
+  if (s.signedIn) return 'signedIn';
+  return s.tainted && !(ofWake.has(botId) && m?.tainted) ? 'tainted' : null;
 }
 
 /** The bot's conversation ended. */
 export function endConversation(botId: string): void {
   marks.delete(botId);
+  ids.delete(botId);
+  ofWake.delete(botId);
   heldForWake.delete(botId);
 }
 
@@ -148,5 +209,7 @@ export function setConversationMarkListener(fn: ((botId: string, marks: Conversa
 export function __resetConversationMarksForTesting(): void {
   marks.clear();
   heldForWake.clear();
+  ids.clear();
+  ofWake.clear();
   listener = null;
 }

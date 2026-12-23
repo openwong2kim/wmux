@@ -31,7 +31,7 @@
 import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
-import { conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
+import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, signedInRefusal } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -56,6 +56,7 @@ import {
   type RoomSearchResult,
   type RoomThreadsParams,
   type ThreadId,
+  cardForBot,
 } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeItem } from '../../../shared/wake';
@@ -345,6 +346,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // Decided now, before the file copy waits: the card keeps its wake's
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
+    const asked = cardMarksOf(bot.botId);
     const clientPostId = p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
     // is about, when it lands in that message's thread. A post moved to the
@@ -382,6 +384,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       ...(clientPostId ? { clientPostId } : {}),
       ...(copied ? { files: copied.files } : {}),
       origin: fromGuest ? 'guest' as const : 'clean' as const,
+      marks: cardMarksAfter(bot.botId, asked) ?? null,
       ...(groupTurn ? { groupTurn: true as const } : {}),
     });
     // Copies no card took (a refused post, or one that found its card) go.
@@ -391,6 +394,9 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (orphans.length > 0) copied.store.remove(bot.workspaceId, orphans);
     }
     if (!r.ok) return r;
+    // A repeat brings back the words of an earlier attempt.
+    if (r.duplicate) markReader(bot.botId, [r.card]);
+    const answer = { ...r, card: cardForBot(r.card) };
     // The card's own addressees wake (a repeat of the post routes the same
     // ones again, which the router answers from its records: no bot wakes
     // twice for one card).
@@ -398,14 +404,14 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // A repeat routes again only within the retry window, while the router
     // still holds the card's handoffs; an older repeat wakes nobody.
     const stale = r.duplicate === true && Date.now() - r.card.at > HUMAN_RETRY_WINDOW_MS;
-    if (named.length === 0 || stale) return dropped.length > 0 ? { ...r, droppedMentions: dropped } : r;
+    if (named.length === 0 || stale) return dropped.length > 0 ? { ...answer, droppedMentions: dropped } : answer;
     const router = getHandoffRouter();
     const routed = router
       ? router.mention(bot, r.card, named).map(({ botId, result }) => (result.ok
         ? { botId, ok: true as const, handoffId: result.handoffId, ...(result.duplicate ? { duplicate: true as const } : {}) }
         : { botId, ok: false as const, code: result.code, message: result.message }))
       : named.map((botId) => ({ botId, ok: false as const, code: 'not_started', message: 'handoffs are not running yet' }));
-    return { ...r, mentions: routed, ...(dropped.length > 0 ? { droppedMentions: dropped } : {}) };
+    return { ...answer, mentions: routed, ...(dropped.length > 0 ? { droppedMentions: dropped } : {}) };
   }
 
   // The operator: a human message.
@@ -675,8 +681,19 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
     owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
   });
+  if (caller.kind === 'bot') page.cards = markReader(caller.bot.botId, page.cards).map(cardForBot);
   const result: RoomReadResult = { ok: true, workspaceId: ws, threadId, ...page };
   return result;
+}
+
+/** Set the marks reading these cards brings on the bot's conversation, before
+ *  they are returned to it. */
+function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, cards: T[]): T[] {
+  for (const c of cards) {
+    const news = cardMarkNews(botId, c.marks);
+    if (news) markConversation(botId, news);
+  }
+  return cards;
 }
 
 export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -708,6 +725,7 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
     owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
   });
+  if (caller.kind === 'bot') page.hits = markReader(caller.bot.botId, page.hits).map((h) => { const out = { ...h }; delete out.marks; return out; });
   const result: RoomSearchResult = { ok: true, workspaceId: ws, ...page };
   return result;
 }
@@ -791,6 +809,7 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
     refs: { ...(card.refs?.handoffId ? { handoffId: card.refs.handoffId } : {}) },
     // It repeats the card's title: as guest-sourced as that card.
     ...(isGuestSourcedCard(card) ? { origin: 'guest' as const } : {}),
+    ...(card.marks ? { marks: card.marks } : {}),
   });
   const correction = resolutionCorrection(closed, resolution);
   if (correction) emitHumanCorrection(deps.ports(), correction);
@@ -843,7 +862,7 @@ export function createRoomModule(
       const ports = resolve();
       if (ports.factLog) {
         offs.push(ports.factLog.subscribe((fact) => {
-          const cards = writeFactCards(writer, fact, resolve().bots);
+          const cards = writeFactCards(writer, fact, resolve().bots, (id) => getHandoffRouter()?.get(id));
           // A card that ends its thread's subject (a PR merged or closed, an
           // issue closed, a task done) closes that thread's open questions.
           for (const c of cards) if (c.closes) void getHandoffRouter()?.closeThreadQuestions(c.workspaceId, c.threadId).catch(() => undefined);

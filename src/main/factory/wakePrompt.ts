@@ -101,6 +101,9 @@ export interface WakePromptThread {
   truncated: boolean;
   /** Guest cards the tail left out of this window (factoryWiring threadTail). */
   hiddenGuestCards?: number;
+  /** Cards left out because reading them would mark the conversation
+   *  (conversationMarks.ts cardMarkNews). */
+  leftOut?: number;
 }
 
 export interface WakeLookContext {
@@ -449,6 +452,9 @@ export function buildWakePrompt(input: WakePromptInput): string {
   }
   if (thread && hiddenGuestCards > 0) {
     lines.push('', `${hiddenGuestCards} card(s) from an external guest agent (or written in a turn it started) in ${thread.threadId} are left out of this wake: they are outside text, not the owner's words, and only a wake an external guest's message started reads them.`);
+  }
+  if (thread?.leftOut) {
+    lines.push('', `${thread.leftOut} earlier message(s) in ${thread.threadId} are left out: they come from a conversation that had read outside text or a signed-in task's data, and this one has not. If the owner asks about them, room_read shows them; this conversation then counts as having read that too.`);
   }
   const r = item.reason;
   const group = input.group ?? null;
