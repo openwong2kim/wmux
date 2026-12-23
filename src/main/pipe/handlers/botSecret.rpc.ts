@@ -430,7 +430,7 @@ export function ownerDeclineSecret(raw: unknown, deps: OwnerSecretDeps): { ok: t
     writer,
     deps.ports(),
     card,
-    connection ? `Request closed: ${name} is a connection's key` : refused ? `Not allowed to use the key: ${name}` : {
+    connection ? `Request closed: ${name} is a connection's key` : refused ? { title: `Not allowed to use the key: ${name}`, notice: { code: 'secret.refused', args: { name } } } : {
       title: `Key not available: ${name}`,
       body: 'The owner does not have this key. The bot is to go on without it, and not ask again unless the owner brings it up.',
       notice: { code: 'secret.declined', args: { name } },
@@ -493,7 +493,7 @@ function settleAllowed(writer: RoomWriter, deps: OwnerSecretDeps, card: RoomCard
     writer,
     deps.ports(),
     card,
-    `Allowed to use the key: ${name}`,
+    { title: `Allowed to use the key: ${name}`, notice: { code: 'secret.allowed', args: { name } } },
     `The owner lets you use the stored key ${name} you asked for. A worker you start with fanout_start secret_names ["${name}"] gets it as that env var; you never see the value.`,
     true,
   );

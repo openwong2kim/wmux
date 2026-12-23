@@ -2599,6 +2599,8 @@ export const ko = {
   'room.notice.secret.deleted.body': "소유자가 설정의 키 목록에서 삭제했어요. 이미 실행 중인 워커는 멈출 때까지 갖고 있고, 봇의 다음 깨우기에 키가 없어졌다고 알려요.",
   'room.notice.secret.declined': "키 없음: {name}",
   'room.notice.secret.declined.body': "소유자에게 이 키가 없어요. 봇은 키 없이 작업을 이어 가고, 소유자가 먼저 말하기 전에는 다시 요청하지 않아야 해요.",
+  'room.notice.secret.allowed': "키 사용 허용: {name}",
+  'room.notice.secret.refused': "키 사용 허용 안 함: {name}",
   'room.notice.bot.error': "{bot}: 오류가 발생했습니다",
   'room.notice.bot.signedOut': "{bot}: Claude에 로그인되어 있지 않습니다",
   'room.signIn': "로그인",
