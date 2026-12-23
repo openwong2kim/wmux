@@ -132,7 +132,8 @@ export class BotSessionStore {
     this.persister = createFilePersister(file, () => ({
       version: BOT_SESSIONS_VERSION,
       sessions: Object.fromEntries(this.sessions),
-    }));
+    // A conversation's marks must outlive a power loss (saveMarksNow).
+    }), { durable: true });
   }
 
   /** Throws on another version; malformed entries are dropped. */
@@ -568,14 +569,15 @@ export class BotRuntime {
   }
 
   /** The marks of a bot's live conversation, on disk once this resolves. One
-   *  that was never saved (a first turn, a wake's own conversation) has
+   *  that was never saved (a first turn, a wake's own conversation; a record
+   *  there may be is an older conversation's) has
    *  nothing a restart could bring back: its record is written with its marks
    *  when the turn ends. */
   private async saveMarksNow(botId: string): Promise<void> {
     const live = this.live.get(botId);
     const m = conversationMarks(botId);
     if (!live || !m) throw new Error('no live conversation');
-    if (live.ephemeral || !this.deps.sessions.get(botId)) return;
+    if (live.ephemeral || !live.savedAs || live.savedAs !== this.deps.sessions.get(botId)?.sessionId) return;
     this.saveMarks(botId, m);
     await this.deps.sessions.flush();
   }
