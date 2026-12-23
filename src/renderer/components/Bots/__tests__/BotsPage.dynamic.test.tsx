@@ -2481,7 +2481,12 @@ describe('Bots page', () => {
     expect(input().value).toBe('deploy that now, please');
   });
 
-  it('a suggestion sent from a chat that closed, and that did not go, comes back as a suggestion only: the owner\'s own words are kept without it', async () => {
+  it.each([
+    // Not posted: the suggestion is still offered, so only the owner's own words come back.
+    ['x', 'Before Friday:'],
+    // Posted, a bot could not take it: only the whole message, under its own id, is a retry.
+    ['queue_full', 'Before Friday:\n\nUpdate the dependencies.'],
+  ])('a message with a suggestion in it, sent from a chat that closed, comes back right (%s)', async (code, kept) => {
     const suggestion = { id: 's-1', botId: LEAD, title: 'Update deps', why: 'old', ask: 'Update the dependencies.', createdAt: 1 };
     const look = getLookAroundPort();
     const before = { ...look };
@@ -2494,7 +2499,7 @@ describe('Bots page', () => {
     try {
       const rooms = api();
       let fail: () => void = () => undefined;
-      rooms.post = vi.fn(() => new Promise((resolve) => { fail = () => resolve({ ok: false, code: 'x', message: 'x' } as never); })) as unknown as RoomsApi['post'];
+      rooms.post = vi.fn(() => new Promise((resolve) => { fail = () => resolve({ ok: false, code, message: 'x' } as never); })) as unknown as RoomsApi['post'];
       seedRooms();
       await render(<BotsPage api={rooms} />);
       await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
@@ -2509,7 +2514,10 @@ describe('Bots page', () => {
       await act(async () => q('[data-bots-settings]')!.click());
       await act(async () => fail());
       await act(async () => q('[data-bot-settings-back]')!.click());
-      expect(input().value.trim()).toBe('Before Friday:');
+      expect(input().value.trim()).toBe(kept);
+      await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+      const [first, again] = vi.mocked(rooms.post).mock.calls.map(([p]) => p.clientPostId);
+      expect(again === first).toBe(code === 'queue_full');
     } finally {
       Object.assign(look, before);
     }
