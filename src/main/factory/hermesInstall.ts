@@ -197,6 +197,8 @@ export type HermesInstallRead =
   | { ok: false; why: HermesInstallRefusal; message: string; version?: string };
 
 const STAMP_MAX_BYTES = 64 * 1024;
+/** A Windows launcher is a loader of up to 180 KB with its script behind it. */
+const BIN_LAUNCHER_MAX_BYTES = 1024 * 1024;
 const PACKED_REFS_MAX_BYTES = 8 * 1024 * 1024;
 
 /** The commit `checkout` has checked out, from its git files, or null. */
@@ -237,9 +239,10 @@ function pidAlive(pid: number): boolean {
  *  _launcher_python): `exec <python> -I`, `"<python>" -I` in a .cmd, or the
  *  `#!<python> -I` line inside a Windows .exe. Pure. */
 export function launcherPython(text: string): string | null {
+  if (text.startsWith('MZ')) return /#!"?([^\0\r\n"]+python[^\0\r\n"]*)"? -I/.exec(text)?.[1] ?? null;
   const m = /^exec[ \t]+(.+?)[ \t]+-I\b/m.exec(text);
   if (m) return shFirstWord(m[1]);
-  return /#!"?([^\0\r\n"]+python[^\0\r\n"]*)"? -I/.exec(text)?.[1] ?? /^"([^"\r\n]+)" -I\b/m.exec(text)?.[1] ?? null;
+  return /^"([^"\r\n]+)" -I\b/m.exec(text)?.[1] ?? null;
 }
 
 /** Whether the folder `dir` is named through a link. Windows spells one
@@ -303,7 +306,7 @@ export function readHermesInstall(exe: string, home: string, deps: HermesInstall
   // Launchers that name their Python through a link are rewritten too: Hermes
   // compares the spelling (_launchers.py _kept_shared_launcher).
   for (const name of ['hermes', 'hermes.exe', 'hermes.cmd']) {
-    const text = read(path.join(checkout, '.hermes', 'bin', name), VERSION_MAX_BYTES);
+    const text = read(path.join(checkout, '.hermes', 'bin', name), BIN_LAUNCHER_MAX_BYTES);
     if (text === null) continue;
     const dir = path.dirname(launcherPython(text) ?? '');
     if (!path.isAbsolute(dir) || throughLink(dir, { real })) return refuse('linked-path', `The Hermes in ${checkout} was installed through a linked folder.`);

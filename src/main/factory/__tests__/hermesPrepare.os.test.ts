@@ -29,8 +29,22 @@ const write = (file: string, text: string): void => {
 };
 const keyOf = (checkout: string): string => crypto.createHash('sha256').update(checkout).digest('hex').slice(0, 16);
 
-/** An installer-shaped install in `<dir>/home/.hermes`, and its command. */
-function install(over: { stamp?: Record<string, unknown> | null; head?: string; git?: boolean; facts?: boolean; python?: string } = {}): string {
+type Layout = 'posix' | 'windows';
+const HERE: Layout = process.platform === 'win32' ? 'windows' : 'posix';
+
+/** The checkout's own launcher, naming `python`: a shell script, or on
+ *  Windows a loader with the Python in the line behind it (hermes_cli/_launchers.py). */
+function writeLauncher(checkout: string, python: string, layout: Layout): string {
+  const file = path.join(checkout, '.hermes', 'bin', layout === 'windows' ? 'hermes.exe' : 'hermes');
+  write(file, layout === 'windows' ? `MZ${'\0'.repeat(180_000)}#!${python} -I\r\nPK\nexec bad -I\n` : `#!/bin/sh\nexec '${python}' -I -c 'import sys' "$@"\n`);
+  return file;
+}
+
+/** An install in `<dir>/home/.hermes` as Hermes's installer for the platform
+ *  leaves it, and its command: `~/.local/bin/hermes`, or on Windows
+ *  `<HERMES_HOME>\\bin\\hermes.exe` (scripts/install.sh, install.ps1). */
+function install(over: { stamp?: Record<string, unknown> | null; head?: string; git?: boolean; facts?: boolean; layout?: Layout } = {}): string {
+  const layout = over.layout ?? HERE;
   const home = path.join(dir, 'home', '.hermes');
   const checkout = path.join(home, 'hermes-agent');
   // 0.22.5 computes its version when it is asked for: no literal to read.
@@ -38,10 +52,14 @@ function install(over: { stamp?: Record<string, unknown> | null; head?: string; 
   if (over.stamp !== null) write(path.join(checkout, 'install-stamp.json'), JSON.stringify({ ...STAMP, ...over.stamp }));
   if (over.git !== false) write(path.join(checkout, '.git', 'HEAD'), `${over.head ?? COMMIT}\n`);
   if (over.facts !== false) write(path.join(home, 'installs', keyOf(checkout), 'facts.json'), '{}');
-  const python = over.python ?? path.join(home, 'tools', 'python', 'bin', 'python3');
+  const python = layout === 'windows' ? path.join(home, 'tools', 'python', 'python.exe') : path.join(home, 'tools', 'python', 'bin', 'python3');
   write(python, '');
-  const launcher = path.join(checkout, '.hermes', 'bin', 'hermes');
-  write(launcher, `#!/bin/sh\nexec '${python}' -I -c 'import sys' "$@"\n`);
+  const launcher = writeLauncher(checkout, python, layout);
+  if (layout === 'windows') {
+    const exe = path.join(home, 'bin', 'hermes.exe');
+    write(exe, fs.readFileSync(launcher, 'utf8'));
+    return exe;
+  }
   const exe = path.join(dir, 'home', '.local', 'bin', 'hermes');
   write(exe, `#!/bin/sh\nexec '${launcher}' "$@"\n`);
   return exe;
@@ -51,7 +69,11 @@ const read = (exe: string) => readHermesInstall(exe, path.join(dir, 'home', '.he
 describe('readHermesInstall', () => {
   it('reads the release from the stamp of the checkout behind the command', () => {
     const checkout = path.join(dir, 'home', '.hermes', 'hermes-agent');
-    expect(read(install())).toEqual({ ok: true, install: { checkout, version: '0.22.5', commit: COMMIT, key: keyOf(checkout) } });
+    const answer = { ok: true, install: { checkout, version: '0.22.5', commit: COMMIT, key: keyOf(checkout) } };
+    expect(read(install())).toEqual(answer);
+    // The Windows layout is only files: read the same everywhere.
+    fs.rmSync(path.join(dir, 'home'), { recursive: true });
+    expect(read(install({ layout: 'windows' }))).toEqual(answer);
   });
 
   it('follows a branch to its commit, loose or packed', () => {
@@ -89,11 +111,11 @@ describe('readHermesInstall', () => {
     expect(at(true, 24 * 3_600_000)).toMatchObject({ ok: false, why: 'install-unclear' });
   });
 
-  it.skipIf(process.platform === 'win32')('refuses an install whose launcher names its Python through a link', () => {
+  it('refuses an install whose launcher names its Python through a link', () => {
     const exe = install();
-    fs.symlinkSync(path.join(dir, 'home'), path.join(dir, 'link'));
-    const python = path.join(dir, 'link', '.hermes', 'tools', 'python', 'bin', 'python3');
-    write(path.join(dir, 'home', '.hermes', 'hermes-agent', '.hermes', 'bin', 'hermes'), `#!/bin/sh\nexec '${python}' -I -c 'x' "$@"\n`);
+    // A junction on Windows, which needs no rights; a symlink elsewhere.
+    fs.symlinkSync(path.join(dir, 'home'), path.join(dir, 'link'), 'junction');
+    writeLauncher(path.join(dir, 'home', '.hermes', 'hermes-agent'), path.join(dir, 'link', '.hermes', 'tools', 'python', 'python3'), HERE);
     expect(read(exe)).toMatchObject({ ok: false, why: 'linked-path' });
   });
 
