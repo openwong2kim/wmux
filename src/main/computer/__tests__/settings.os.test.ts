@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { computerUseConfigPath, readComputerUseAllowOtherWmux, readComputerUseAskPerApp, readComputerUseEnabled, readComputerUseOverlay } from '../../../shared/computer/config';
+import { computerUseConfigPath, readComputerUseAllowOtherWmux, readComputerUseAskPerApp, readComputerUseBringToFront, readComputerUseEnabled, readComputerUseOverlay } from '../../../shared/computer/config';
 import { getConfigPath } from '../../../daemon/config';
 import { helperStatus, writeComputerUseEnabled, writeComputerUseSettings } from '../settings';
 
@@ -53,6 +53,17 @@ describe('computer use settings', () => {
     writeComputerUseSettings({ allowOtherWmux: true }, file);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ enabled: true, askPerApp: true, allowOtherWmux: true });
     expect(readComputerUseAllowOtherWmux(file)).toBe(true);
+  });
+
+  it('reads bringToFront as always unless the file has another known value, and writes only known ones', () => {
+    for (const raw of [undefined, '{ nope', '{"bringToFront":true}', '{"bringToFront":"sometimes"}']) {
+      expect(readComputerUseBringToFront(tempConfig(raw)), raw).toBe('always');
+    }
+    const file = tempConfig(JSON.stringify({ enabled: true }));
+    writeComputerUseSettings({ bringToFront: 'never' }, file);
+    writeComputerUseSettings({ bringToFront: 'sometimes' as never }, file);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ enabled: true, bringToFront: 'never' });
+    expect(readComputerUseBringToFront(file)).toBe('never');
   });
 
   it('creates a missing file and replaces an unreadable one', () => {

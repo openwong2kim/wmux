@@ -29,6 +29,7 @@ vi.mock('../../../shared/computer/config', () => ({
   readComputerUseAskPerApp: () => false,
   readComputerUseOverlay: () => true,
   readComputerUseAllowOtherWmux: () => false,
+  readComputerUseBringToFront: () => 'always',
 }));
 // Each start attempt (by defersForeground or by a request) counts as one
 // hello timeout's worth of waiting.

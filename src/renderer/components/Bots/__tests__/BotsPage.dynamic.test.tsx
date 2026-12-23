@@ -3,6 +3,7 @@
 // activity, no pinned HQ; needs-you on the bot rows), adding a bot, a 1:1 and a group chat, the thread chip,
 // sending to one bot, a worker's Open, the rail item's route and badge (the
 // sum of the page's own rows) and the Toggle Bots shortcut.
+import { deliberateSleep } from '../../../../test-utils/waitFor';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,7 @@ import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
 import type { Pane, Workspace } from '../../../../shared/types';
 import BotsPage, { isStillStarting } from '../BotsPage';
 import { __resetDraftsForTesting } from '../botsDrafts';
+import { getLookAroundPort } from '../BotLookAround';
 import { readReadiness, type EnginePort } from '../botsEngine';
 import MiniSidebar from '../../Sidebar/MiniSidebar';
 import { focusNotificationTarget } from '../../../hooks/useNotificationListener';
@@ -1069,6 +1071,21 @@ describe('Bots page', () => {
     expect(q('[data-testid="bots-stop-all-confirm-row"]')).toBeNull();
   });
 
+  it('Stop all says it also pauses the routines of a bot that is off', async () => {
+    seedRooms();
+    const confirmText = async () => {
+      await render(<BotsPage stop={{ stopAll: vi.fn() }} />);
+      act(() => q('[data-bots-menu]')!.click());
+      act(() => q('[data-bots-stop-all]')!.click());
+      return q('[data-testid="bots-stop-all-confirm-row"]')?.textContent;
+    };
+    expect(await confirmText()).not.toContain('Routines of bots that are off');
+    act(() => root.unmount());
+    root = createRoot(container);
+    bots = bots.map((r) => (r.bot.id === LEAD ? { ...r, bot: { ...r.bot, enabled: false } } : r));
+    expect(await confirmText()).toContain('Routines of bots that are off pause too, and each stays paused until you resume it.');
+  });
+
   it('Resume all is in the menu only while bots rest because of Stop all, and resumes them', async () => {
     seedRooms();
     const act$ = vi.fn(async () => ({ ok: true }));
@@ -1082,7 +1099,7 @@ describe('Bots page', () => {
     await render(<BotsPage stop={{ stopAll: vi.fn() }} />);
     act(() => q('[data-bots-menu]')!.click());
     await act(async () => { q('[data-bots-resume-all]')!.click(); });
-    expect(act$.mock.calls).toEqual([['resume', LEAD]]);
+    expect(act$.mock.calls).toEqual([['resume', LEAD, 1]]);
   });
 
   it('without the stop verbs there is no menu and no Stop', async () => {
@@ -2453,6 +2470,91 @@ describe('Bots page', () => {
     await act(async () => answer(false));
     await back();
     expect(input().value).toBe('deploy that');
+    const ids = () => vi.mocked(rooms.post).mock.calls.map(([p]) => p.clientPostId);
+
+    // Sent again unchanged, it is the same message; changed, a new one.
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    expect(ids()[2]).toBe(ids()[1]);
+    await act(async () => answer(false));
+    await typeText('deploy that now');
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    expect(ids()[3]).not.toBe(ids()[1]);
+
+    // Edited while it was sending: kept as edited, once.
+    await typeText('deploy that now, please');
+    await settings();
+    await act(async () => answer(false));
+    await back();
+    expect(input().value).toBe('deploy that now, please');
+
+    // The chat open again before it failed: what is typed there is left as it
+    // is, and the message comes back alone once the box is empty, still the
+    // same message.
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    const sentId = ids().at(-1);
+    const failFirst = answer;
+    await settings();
+    await back();
+    await typeText('one more thing');
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    await act(async () => failFirst(false));
+    expect(input().value).toBe('one more thing');
+    await act(async () => answer(true));
+    expect(input().value).toBe('deploy that now, please');
+    await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    expect(ids().at(-1)).toBe(sentId);
+    expect(vi.mocked(rooms.post).mock.calls.filter(([p]) => p.title === 'one more thing')).toHaveLength(1);
+
+    // Replaced by other words while it was sending: neither is lost.
+    await typeText('also check the logs');
+    await settings();
+    await act(async () => answer(false));
+    await back();
+    expect(input().value).toBe('also check the logs');
+    await typeText('');
+    expect(input().value).toBe('deploy that now, please');
+  });
+
+  it.each([
+    // Not posted: the suggestion is still offered, so only the owner's own words come back.
+    ['x', 'Before Friday:'],
+    // Posted, a bot could not take it: only the whole message, under its own id, is a retry.
+    ['queue_full', 'Before Friday:\n\nUpdate the dependencies.'],
+  ])('a message with a suggestion in it, sent from a chat that closed, comes back right (%s)', async (code, kept) => {
+    const suggestion = { id: 's-1', botId: LEAD, title: 'Update deps', why: 'old', ask: 'Update the dependencies.', createdAt: 1 };
+    const look = getLookAroundPort();
+    const before = { ...look };
+    Object.assign(look, {
+      available: true,
+      view: async () => ({ ok: true, view: { settings: { on: true, every: 'every4h', weekdaysOnly: true }, unavailable: null, running: false, suggestions: [suggestion] } }),
+      start: async () => ({ ok: true, ask: suggestion.ask }),
+      clearDraft: async () => ({ ok: true }),
+    });
+    try {
+      const rooms = api();
+      let fail: () => void = () => undefined;
+      rooms.post = vi.fn(() => new Promise((resolve) => { fail = () => resolve({ ok: false, code, message: 'x' } as never); })) as unknown as RoomsApi['post'];
+      seedRooms();
+      await render(<BotsPage api={rooms} />);
+      await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+      const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), 'Before Friday:');
+        input().dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => q('[data-testid="bot-suggestion-start"]')!.click());
+      expect(input().value).toBe('Before Friday:\n\nUpdate the dependencies.');
+      await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+      await act(async () => q('[data-bots-settings]')!.click());
+      await act(async () => fail());
+      await act(async () => q('[data-bot-settings-back]')!.click());
+      expect(input().value.trim()).toBe(kept);
+      await act(async () => q('[data-testid="bots-composer-send"]')!.click());
+      const [first, again] = vi.mocked(rooms.post).mock.calls.map(([p]) => p.clientPostId);
+      expect(again === first).toBe(code === 'queue_full');
+    } finally {
+      Object.assign(look, before);
+    }
   });
 
   it('leaving a settings page with unsaved changes asks first: Keep editing stays, Discard leaves', async () => {
@@ -2797,10 +2899,58 @@ describe('Bots page', () => {
     expect(turn.textContent).toMatch(/0:1[45]/);
     expect(turn.textContent).toContain('2 queued');
     await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-stop="${LEAD}"]`)!.click(); });
-    expect(act$).toHaveBeenCalledWith('interrupt', LEAD);
+    expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
     // With the bots off there is no turn line and no Stop.
     act(() => useStore.setState({ roomStatus: { running: true, enabled: false, hqWorkspaceId: 'hq' } } as never));
     expect(q('[data-bots-turn-stop]')).toBeNull();
+  });
+
+  it('Stop and send now shows where the owner\'s message waits, stops that turn only, and says what goes first', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const waits = (ahead: number) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), threadId: 'general' }, queueDepth: ahead + 1, ownerMessages: [{ threadId: `dm:${LEAD}`, ahead }] } };
+    };
+    waits(1);
+    setFactoryBotPort({ ...port, act: act$ });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    // The turn answers in the room; the message waits in this 1:1.
+    expect(q(`[data-bots-turn="${LEAD}"]`)?.textContent).toContain('earlier ones go first');
+    await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-send-now="${LEAD}"]`)!.click(); });
+    expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('before your message');
+  });
+
+  it('a double click on Stop and send now does not stop the turn that follows', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const notify: Array<() => void> = [];
+    const runs = (wakeId: string | null) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: wakeId ? 'running' : 'idle', currentTurn: wakeId ? { wakeId, startedAt: Date.now(), threadId: `dm:${LEAD}` } : undefined, queueDepth: 1, ownerMessages: wakeId ? [{ threadId: `dm:${LEAD}`, ahead: 0 }] : undefined } };
+    };
+    runs('w-1');
+    setFactoryBotPort({ ...port, act: act$, list: async () => [...bots], subscribe: (fn) => { notify.push(fn); return () => undefined; } });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const now = () => q<HTMLButtonElement>(`[data-bots-turn-send-now="${LEAD}"]`);
+    const show = async (wakeId: string | null) => {
+      runs(wakeId);
+      await act(async () => { notify.forEach((fn) => fn()); });
+      for (let i = 0; i < 5 && !!now() !== (wakeId !== null); i++) await act(async () => { await Promise.resolve(); });
+      expect(!!now()).toBe(wakeId !== null);
+    };
+    await act(async () => { now()!.click(); });
+    // The line goes between the two turns and comes back with the next one.
+    await show(null);
+    await show('w-2');
+    expect([now()!.disabled, q<HTMLButtonElement>(`[data-bots-turn-stop="${LEAD}"]`)!.disabled]).toEqual([true, true]);
+    await act(async () => { now()!.click(); });
+    expect(act$).toHaveBeenCalledTimes(1);
+    await act(async () => { await deliberateSleep(1_100, 'the hold after a stopped turn'); });
+    expect(now()!.disabled).toBe(false);
+    await act(async () => { now()!.click(); });
+    expect(act$).toHaveBeenLastCalledWith('interrupt', LEAD, undefined, 'w-2');
   });
 
   it('a turn shows as working in the conversation it answers in: a 1:1 turn in that 1:1, a room turn in the room', async () => {

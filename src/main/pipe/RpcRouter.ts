@@ -167,6 +167,7 @@ export class RpcRouter {
   private hostedScopeSink: HostedScopeSink | undefined;
   private readonly botRefusalListeners = new Set<BotRefusalListener>();
   private fencedWorkerPty: ((ptyId: string) => boolean) | undefined;
+  private botWorkerPty: ((ptyId: string) => boolean) | undefined;
   /**
    * Phase 2.2 pre-commit 6: enforcement mode. Default is `shadow` so a
    * router that was never explicitly set up (unit tests, transitional
@@ -268,6 +269,15 @@ export class RpcRouter {
    */
   setFencedWorkerPty(check: ((ptyId: string) => boolean) | undefined): void {
     this.fencedWorkerPty = check;
+  }
+
+  /**
+   * Whether a pane runs a bot's worker (botWorkerMergeGuard.ts
+   * isBotWorkerLaunchSession). Wired by main/index.ts; unset, no call is
+   * refused for it.
+   */
+  setBotWorkerPty(check: ((ptyId: string) => boolean) | undefined): void {
+    this.botWorkerPty = check;
   }
 
   /**
@@ -609,17 +619,17 @@ export class RpcRouter {
     // see it on the context (`fencedWorker`). Every pane the call names
     // counts: its walked claim, its envelope and its sender. A check that
     // throws counts as fenced.
+    const sender = effectiveParams.senderPtyId;
+    const namedPtys = [
+      ctx.workspaceClaim?.kind === 'bound' ? ctx.workspaceClaim.ptyId : undefined,
+      ctx.callerPtyId,
+      typeof sender === 'string' ? sender.trim() : undefined,
+    ].filter((p): p is string => typeof p === 'string' && p.length > 0);
     const fencedWorkerPty = this.fencedWorkerPty;
     if (!firstParty && fencedWorkerPty) {
-      const sender = effectiveParams.senderPtyId;
-      const ptys = [
-        ctx.workspaceClaim?.kind === 'bound' ? ctx.workspaceClaim.ptyId : undefined,
-        ctx.callerPtyId,
-        typeof sender === 'string' ? sender.trim() : undefined,
-      ].filter((p): p is string => typeof p === 'string' && p.length > 0);
       let fenced = false;
       try {
-        fenced = ptys.some((p) => fencedWorkerPty(p));
+        fenced = namedPtys.some((p) => fencedWorkerPty(p));
       } catch {
         fenced = true;
       }
@@ -629,6 +639,20 @@ export class RpcRouter {
         }
         ctx.fencedWorker = true;
       }
+    }
+
+    // A bot's worker does not use the browser (shared/workerLaunch.ts leaves
+    // the tools out of its launch); main answers its calls the same way. A
+    // check that throws names no worker: every other pane goes on.
+    const botWorkerPty = this.botWorkerPty;
+    if (!firstParty && ctx.operator !== true && botWorkerPty && request.method.startsWith('browser.')) {
+      let worker = false;
+      try {
+        worker = namedPtys.some((p) => botWorkerPty(p));
+      } catch {
+        worker = false;
+      }
+      if (worker) return { id: request.id, ok: false, error: `${request.method}: not available to a bot's worker` };
     }
 
     // Spec §2.2: external-wire requests without `clientName` are recorded as

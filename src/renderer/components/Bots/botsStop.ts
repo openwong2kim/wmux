@@ -77,6 +77,19 @@ export function restConfirmText(name: string | null, botIds: readonly string[], 
   ].filter(Boolean).join(' ');
 }
 
+/** What Stop all's confirm adds when it also pauses routines of bots that
+ *  are off: no Resume brings those back, so each stays paused until the
+ *  owner resumes it. `allOff`: "Run bots" is off, so every bot is.
+ *  `routines` undefined (not read): said while any bot is off. Pure. */
+export function offRoutinesText(rows: readonly FactoryBotRow[], allOff: boolean, routines: readonly BotRoutine[] | undefined, t: T): string {
+  // One that rests by an earlier Stop keeps its place while it is off.
+  const off = rows.filter((r) => allOff || (!r.bot.enabled && !r.bot.parked?.byStop)).map((r) => r.bot.id);
+  const pauses = routines
+    ? routines.some((r) => off.includes(r.botId) && (r.state === 'active' || (r.state === 'paused' && (r.paused?.reason === 'park' || r.paused?.reason === 'off'))))
+    : off.length > 0;
+  return pauses ? t('botsPage.stop.routinesOff') : '';
+}
+
 /** The bots Stop all put to rest and the owner has not resumed: the page
  *  menu's Resume all is for them. Pure. */
 export function restingByStopAll(rows: readonly FactoryBotRow[]): FactoryBotRow[] {
@@ -84,14 +97,15 @@ export function restingByStopAll(rows: readonly FactoryBotRow[]): FactoryBotRow[
 }
 
 /** Resume every bot Stop all put to rest: one toast with how many came
- *  back, and one per refusal. */
+ *  back, and one per refusal. Each is resumed only from the rest it is in
+ *  now: one paused again while the others resume stays paused. */
 export async function resumeAllBots(rows: readonly FactoryBotRow[], act: FactoryBotPort['act'], t: T, sink: ToastSink): Promise<void> {
   let resumed = 0;
   for (const { bot } of restingByStopAll(rows)) {
     try {
-      const r = await act('resume', bot.id);
+      const r = await act('resume', bot.id, bot.parked?.at);
       if (r.ok) resumed++;
-      else sink.pushToast({ message: t('room.bot.actionFailed', { name: bot.name, reason: r.message ?? '' }), level: 'error' });
+      else if (r.code !== 'park_changed') sink.pushToast({ message: t('room.bot.actionFailed', { name: bot.name, reason: r.message ?? '' }), level: 'error' });
     } catch (err) {
       sink.pushToast({ message: t('room.bot.actionFailed', { name: bot.name, reason: err instanceof Error ? err.message : String(err) }), level: 'error' });
     }

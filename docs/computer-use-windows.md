@@ -164,7 +164,9 @@ monitors at negative coordinates work.
   reported as the process behind their `CoreWindow`, so the blocklist sees
   `SystemSettings.exe`, not the host.
 - `listWindows` covers every visible top-level window, owned ones (dialogs)
-  included with their `ownerId`. Each window carries its `className`; File
+  included with their `ownerId`: the topmost listed window of the same
+  process that owns them, so a dialog of a dialog names the main window, and
+  a hidden owner is left out. Each window carries its `className`; File
   Explorer folder windows (`CabinetWClass`, `ExploreWClass`) also carry
   `shellLocation`, the folder shown, read through `IShellWindows` with a
   1.5 s deadline: a filesystem path or a `::{GUID}` shell parse name, absent
@@ -487,6 +489,24 @@ section); that result says `delivery: "foreground"`. A posted one says
   (`RichEditD2DPT`): posted clicks move the caret or land as
   `pointerType: mouse`, posted keys insert text, and the cursor, foreground
   window and focus stay untouched.
+
+## Without the front
+
+What an agent can still do while Settings › Computer use › Bring windows to
+the front keeps it in the background (`foreground: 'refuse'`, above; an
+action that needs more answers `front_not_allowed`):
+
+| Target | Works | Does not |
+| --- | --- | --- |
+| Any app | listing, reading the tree, screenshots | |
+| Chrome, Edge, Electron | click, right click, double and triple click, `type` with an element index | scroll, `type` without an index, `pressKey`, `setValue` on a covered window |
+| Plain edit fields (`Edit`, `RichEdit20W`, `RICHEDIT50W`) | click, `type`, `pressKey`, scroll up and down in a multiline one | right and double click, `setValue` on a covered window |
+| Notepad | click, `type`, `pressKey` | scroll, right and double click, `setValue` on a covered window |
+| Other apps (WPF, WinUI, Qt, Java, common controls) | a button, link, menu item, check box or radio button that offers a default press | everything else |
+| All of them | | shortcuts with a modifier, clicks with a modifier, the middle button, sideways scroll, text with a Tab, a window that is minimized, hidden or on another virtual desktop |
+
+A target that is itself the front window also takes `setValue` and the whole
+click ladder. Office was not measured.
 
 ## Input
 

@@ -58,20 +58,21 @@ export class ForegroundLease {
       // The label, never the key: the key carries pane ids.
       throw new ComputerError('input_busy', `${this.holder.label} is using the desktop`);
     }
-    const busy = this.holder?.agentKey === agent.key ? this.holder.busy : 0;
-    this.holder = { agentKey: agent.key, label: agent.label, lastUsedAt: now, busy: busy + 1 };
+    const own = this.holder?.agentKey === agent.key ? this.holder : null;
+    this.holder = { agentKey: agent.key, label: agent.label, lastUsedAt: own?.lastUsedAt ?? -Infinity, busy: (own?.busy ?? 0) + 1 };
     return { agentKey: agent.key, epoch: this.epoch };
   }
 
   /**
    * The request `ticket` was taken for settled: the idle time starts now. A
    * no-op once a stop cleared the lease it was taken in, even when the same
-   * agent has taken the lease again since.
+   * agent has taken the lease again since. `sentNothing`: the request ended
+   * with no input sent, so it starts no idle time for the others to wait out.
    */
-  touch(ticket: LeaseTicket, now: number): void {
+  touch(ticket: LeaseTicket, now: number, sentNothing = false): void {
     if (!this.holder || ticket.epoch !== this.epoch || this.holder.agentKey !== ticket.agentKey) return;
     this.holder.busy = Math.max(0, this.holder.busy - 1);
-    this.holder.lastUsedAt = now;
+    if (!sentNothing) this.holder.lastUsedAt = now;
   }
 
   /** The label of the agent holding it now, or null. */

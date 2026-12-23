@@ -95,9 +95,10 @@ function botIdParam(params: Record<string, unknown>): string | null {
 /** A status as a caller reads it: a bot does not read the owner's account
  *  and its usage limits, nor the account a signed-out bot is on. */
 export function statusFor(caller: Caller, status: BotStatus | null): BotStatus | null {
-  if (!status || caller?.kind !== 'bot' || (!status.quota && status.lastError?.account === undefined)) return status;
+  if (!status || caller?.kind !== 'bot' || (!status.quota && !status.ownerMessages && status.lastError?.account === undefined)) return status;
   const out = { ...status };
   delete out.quota;
+  delete out.ownerMessages;
   if (out.lastError?.account !== undefined) {
     const lastError = { ...out.lastError };
     delete lastError.account;
@@ -438,13 +439,13 @@ export function registerBotRpcHandlers(
 
   // Removing a bot stops its work first, as Stop does for one bot
   // (factoryStop.ts): its turn is interrupted, its open tasks end "stopped
-  // by owner", its workers and gates are stopped and its routines paused —
-  // then the profile goes (its routines with it, routine.rpc.ts) and a
-  // tombstone keeps its name for the cards it wrote. `hue`: its colour slot.
+  // by owner", its workers and gates are stopped — then the profile goes
+  // (its routines with it, routine.rpc.ts) and a tombstone keeps its name for the cards it wrote. `hue`: its colour slot.
   // The bot is switched off before the stop takes its snapshot, so no turn
   // (and no worker) starts while the stop waits. A stop that could
   // not stop everything keeps the bot, off, and says so: deleting again
-  // retries.
+  // retries. Its routines are quiet by the off switch alone, so a kept bot
+  // turned on again gets them back.
   operatorOnly(BOT_RPC.remove, async (l, params) => {
     const botId = botIdParam(params);
     if (!botId) return refuse('invalid_argument', 'botId must be a bot id');
@@ -461,7 +462,7 @@ export function registerBotRpcHandlers(
     }
     const ports = removePorts.stopPorts();
     let stopping: Promise<FactoryStopResult> | null = null;
-    if (ports) stopping = stopFactoryWork(ports, { botId });
+    if (ports) stopping = stopFactoryWork(ports, { botId, keepRoutines: true });
     else console.warn(`[factory] bot.remove: the factory stop is not running; ${botId}'s workers were not stopped`);
     let stopped: FactoryStopResult | null = null;
     if (stopping) {
@@ -512,15 +513,17 @@ export function registerBotRpcHandlers(
   operatorOnly(BOT_RPC.resume, (l, params) => {
     const botId = botIdParam(params);
     if (!botId) return refuse('invalid_argument', 'botId must be a bot id');
-    const errorAt = params['errorAt'];
-    if (errorAt !== undefined && !Number.isSafeInteger(errorAt)) return refuse('invalid_argument', 'errorAt must be a time in ms');
-    return l.runtime.resume(botId, errorAt as number | undefined);
+    const parkedAt = params['parkedAt'];
+    if (parkedAt !== undefined && !Number.isSafeInteger(parkedAt)) return refuse('invalid_argument', 'parkedAt must be a time in ms');
+    return l.runtime.resume(botId, parkedAt as number | undefined);
   });
 
   operatorOnly(BOT_RPC.interrupt, (l, params) => {
     const botId = botIdParam(params);
     if (!botId) return refuse('invalid_argument', 'botId must be a bot id');
-    return l.runtime.interrupt(botId);
+    const wakeId = params['wakeId'];
+    if (wakeId !== undefined && typeof wakeId !== 'string') return refuse('invalid_argument', 'wakeId must be the id of a turn\'s wake');
+    return l.runtime.interrupt(botId, wakeId);
   });
 }
 

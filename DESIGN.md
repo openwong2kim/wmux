@@ -576,8 +576,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   workers button (an icon and the count) right of it that opens the bot's worker tree as a
   popover, so a worker is reached without going back to the list.
 - **List:** the 16px title with Search, `⋯` (the page menu: Stop all
-  bots, when main offers it, which rests every bot the same way, and Resume
-  all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
+  bots, when main offers it, which rests every bot the same way — its confirm
+  also says when routines of bots that are off pause too, each until the owner
+  resumes it — and Resume all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
   form in a dialog; the bot it adds is selected — Add team — the same
   dialog with only the workspace and the repository (Add team, below) — and
   New group chat) as 28px icon buttons, in every state
@@ -1170,7 +1171,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   working · 0:14" (the elapsed time in tabular figures, ticking each
   second), its queue ("2 queued") when it has one, and **Stop** — a neutral
   secondary that interrupts the turn only (the settings page's Stop also ends the
-  bot's workers); the outcome is a toast. The workers themselves are rows
+  bot's workers); the outcome is a toast. While a message of the owner's
+  waits behind the turn, the line also shows in the conversation it was
+  written in, with **Stop and send now** before Stop, a neutral secondary:
+  the turn ends and the queue goes on, oldest first ("earlier ones go first"
+  when something waits before the message). Waiting stays the default. Not on
+  My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
   tasks the list cannot show — waiting for an agent slot, or done and
   resumable with their pane cleared — one 28px row each with Resume; three
@@ -1537,7 +1543,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   asked for: a usable saved key is enough, and without one the line says so
   over the key field, with Open settings (Settings › Bots) second. Beside Log
   in to Claude, Use an API key opens the same password field in the panel: the
-  key is saved, checked, then bots switch to it; one line says the usage is
+  key is checked, saved unless the API refuses it, then bots switch to it; one line says the usage is
   billed to it and that workers still use this computer's Claude Code
   sign-in, so with that signed out Log in to Claude stays as a link. A saved
   key is offered by its last four characters; with no encrypted storage the

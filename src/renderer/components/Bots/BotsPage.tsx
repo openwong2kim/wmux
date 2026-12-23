@@ -76,7 +76,7 @@ import { unreadCount } from './botsTimeline';
 import { BOTS_SESSION_START } from '../../stores/slices/roomSlice';
 import { loadWholeThread, useBots, useBotsSync } from './useBots';
 import { useBotRoutines } from '../Schedules/BotRoutines';
-import { botsStopPort, restConfirmText, restingByStopAll, resumeAllBots, stopAllSummary, toastStoppedWork, type BotsStopPort } from './botsStop';
+import { botsStopPort, offRoutinesText, restConfirmText, restingByStopAll, resumeAllBots, stopAllSummary, toastStoppedWork, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import GuestBotsDialog, { type GuestConversationOption } from './GuestBotsDialog';
 import { getGuestBotPort, type GuestBotPort } from './guestBots';
@@ -1205,7 +1205,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
           {confirmStopAll && (
             <div className="px-4 pb-3">
               <InlineConfirm
-                text={paused ? t('botsPage.stop.allConfirm') : restConfirmText(null, bots.filter((r) => r.bot.enabled).map((r) => r.bot.id), routines, t)}
+                text={[
+                  paused ? t('botsPage.stop.allConfirm') : restConfirmText(null, bots.filter((r) => r.bot.enabled).map((r) => r.bot.id), routines, t),
+                  offRoutinesText(bots, paused, routines, t),
+                ].filter(Boolean).join(' ')}
                 confirmLabel={t('botsPage.stop.allAction')}
                 cancelLabel={t('room.hq.cancel')}
                 busy={stopping}

@@ -66,7 +66,7 @@ describe('desktop at the pipe, for fenced workers and protected panes', () => {
 
   it('sends a desktop ref action alone: any other control field rides with it is refused', async () => {
     const { call, desktopAct } = setup();
-    for (const extra of [{ action: 'click' }, { snapshotId: 's1', index: 1 }, { app: 'TextEdit' }]) {
+    for (const extra of [{ action: 'click' }, { snapshotId: 's1', index: 1 }, { app: 'TextEdit' }, { personWindow: 'yes' }]) {
       const res = await call('computer.act', 'pty-other', { desktop: { command: 'click', args: { ref: '@s1:e1' } }, ...extra });
       expect(res.ok).toBe(false);
       expect(parseComputerErrorMessage((res as { error: string }).error)).toMatchObject({ code: 'invalid_argument', disposition: 'not_delivered' });
@@ -74,7 +74,9 @@ describe('desktop at the pipe, for fenced workers and protected panes', () => {
     expect(desktopAct).not.toHaveBeenCalled();
     const ok = await call('computer.act', 'pty-other', { desktop: { command: 'click', args: { ref: '@s1:e1' } } });
     expect(ok.ok).toBe(true);
-    expect(desktopAct).toHaveBeenCalledWith(expect.anything(), { command: 'click', args: { ref: '@s1:e1' } });
+    expect(desktopAct).toHaveBeenCalledWith(expect.anything(), { command: 'click', args: { ref: '@s1:e1' }, personWindow: false });
+    await call('computer.act', 'pty-other', { desktop: { command: 'click', args: { ref: '@s1:e1' } }, personWindow: true });
+    expect(desktopAct).toHaveBeenLastCalledWith(expect.anything(), { command: 'click', args: { ref: '@s1:e1' }, personWindow: true });
   });
 
   it('an action sent on the read path never reaches the runner, from a fenced worker or anyone else', async () => {

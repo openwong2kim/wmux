@@ -353,6 +353,17 @@ describe('the Linux process table in ps columns', () => {
     expect(spawn.execFile).not.toHaveBeenCalled();
   });
 
+  it('leaves a starting Hermes gateway below the agent alone, found by its native command line', async () => {
+    vi.resetModules();
+    const { stopAgentTree } = await import('../../main/deck/agentTreeStop');
+    const gateway = row(12, { ppid: 10, cmdline: '/h/python3\0-m\0hermes_cli.main\0gateway\0run\0--quiet\0' });
+    native.processTable.mockResolvedValue([row(10), row(11, { ppid: 10 }), gateway, row(13, { ppid: 12 })]);
+    const signal = vi.fn();
+    await stopAgentTree(10, { signal, alive: () => false, pollMs: 1, interruptWaitMs: 1, termGraceMs: 1, log: () => undefined });
+    expect(new Set(signal.mock.calls.map(([pid]) => pid))).toEqual(new Set([10, 11]));
+    expect(spawn.execFile).not.toHaveBeenCalled();
+  });
+
   it('reads the agent tracker table natively with args, before procfs and ps', async () => {
     vi.resetModules();
     const { AgentProcessTracker } = await import('../AgentProcessTracker');
