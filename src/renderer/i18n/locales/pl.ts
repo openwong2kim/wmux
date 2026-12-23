@@ -3328,6 +3328,7 @@ export const pl = {
   'settings.factory.claudeAuth.check': "Sprawdź połączenie",
   'settings.factory.claudeAuth.checkOk': "Połączono: API Claude zaakceptowało ten klucz.",
   'settings.factory.claudeAuth.checkInvalid': "API Claude odrzuciło ten klucz ({status}). Sprawdź go i zapisz ponownie.",
+  'settings.factory.claudeAuth.checkUnconfirmed': "wmux nie mógł potwierdzić tego klucza: API Claude odpowiedziało {status}, co może też powodować serwer proxy.",
   'settings.factory.claudeAuth.checkNetwork': "Nie można połączyć się z API Claude. Sprawdź połączenie i spróbuj ponownie.",
   'settings.factory.claudeAuth.checkError': "API Claude odpowiedziało błędem ({status}). Spróbuj ponownie później.",
   'settings.factory.claudeAuth.checkNoKey': "Najpierw zapisz klucz.",

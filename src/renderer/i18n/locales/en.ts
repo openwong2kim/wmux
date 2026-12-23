@@ -3383,6 +3383,7 @@ export const en = {
   'settings.factory.claudeAuth.check': "Check connection",
   'settings.factory.claudeAuth.checkOk': "Connected: the Claude API accepted this key.",
   'settings.factory.claudeAuth.checkInvalid': "The Claude API refused this key ({status}). Check it and save it again.",
+  'settings.factory.claudeAuth.checkUnconfirmed': "wmux could not confirm this key: the Claude API answered {status}, which a proxy can also cause.",
   'settings.factory.claudeAuth.checkNetwork': "Could not reach the Claude API. Check your connection and try again.",
   'settings.factory.claudeAuth.checkError': "The Claude API answered with an error ({status}). Try again later.",
   'settings.factory.claudeAuth.checkNoKey': "Save a key first.",

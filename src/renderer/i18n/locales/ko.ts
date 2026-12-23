@@ -2770,6 +2770,7 @@ export const ko = {
   'settings.factory.claudeAuth.check': "연결 확인",
   'settings.factory.claudeAuth.checkOk': "연결됨: Claude API가 이 키를 받아들였습니다.",
   'settings.factory.claudeAuth.checkInvalid': "Claude API가 이 키를 거부했습니다({status}). 키를 확인하고 다시 저장하세요.",
+  'settings.factory.claudeAuth.checkUnconfirmed': "이 키를 확인하지 못했습니다. Claude API가 {status}로 응답했는데, 프록시 때문일 수도 있습니다.",
   'settings.factory.claudeAuth.checkNetwork': "Claude API에 연결할 수 없습니다. 네트워크를 확인하고 다시 시도하세요.",
   'settings.factory.claudeAuth.checkError': "Claude API가 오류로 응답했습니다({status}). 잠시 후 다시 시도하세요.",
   'settings.factory.claudeAuth.checkNoKey': "먼저 키를 저장하세요.",

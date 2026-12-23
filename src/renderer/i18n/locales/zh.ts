@@ -3502,6 +3502,7 @@ export const zh = {
   "settings.factory.claudeAuth.check": "检查连接",
   "settings.factory.claudeAuth.checkOk": "已连接：Claude API 接受了此密钥。",
   "settings.factory.claudeAuth.checkInvalid": "Claude API 拒绝了这个密钥（{status}）。请检查并重新保存。",
+  "settings.factory.claudeAuth.checkUnconfirmed": "wmux 未能确认此密钥：Claude API 返回了 {status}，也可能是代理造成的。",
   "settings.factory.claudeAuth.checkNetwork": "无法连接 Claude API。请检查网络后重试。",
   "settings.factory.claudeAuth.checkError": "Claude API 返回错误（{status}）。请稍后重试。",
   "settings.factory.claudeAuth.checkNoKey": "请先保存密钥。",

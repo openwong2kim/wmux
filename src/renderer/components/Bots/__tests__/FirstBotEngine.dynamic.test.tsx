@@ -65,7 +65,7 @@ describe('applyClaudeKey', () => {
     const forbidden = { ok: false as const, code: 'invalid_key', status: 403 };
     const { auth, settings } = ports({ check: forbidden });
     expect(await applyClaudeKey(KEY, auth, settings, t)).toEqual({ text: 'botsPage.onboarding.keyUnchecked', tone: 'muted' });
-    expect(claudeKeyCheckText(forbidden, t).text).toBe('settings.factory.claudeAuth.checkError');
+    expect(claudeKeyCheckText(forbidden, t).text).toBe('settings.factory.claudeAuth.checkUnconfirmed');
     expect(claudeKeyCheckText({ ...forbidden, status: 401 }, t).text).toBe('settings.factory.claudeAuth.checkInvalid');
   });
 
