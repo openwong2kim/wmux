@@ -36,6 +36,7 @@ import {
   processInfo,
   realPath,
   hermesGatewayStateUnreadable,
+  oldHermesCopies,
   readHermesGatewayState,
   resolveHermesExecutable,
   runHermes,
@@ -45,7 +46,7 @@ import {
   type HermesRun,
   type ProcessInfo,
 } from './hermesEngine';
-import { readHermesInstall, type HermesInstallRead } from './hermesInstall';
+import { readHermesInstall, type HermesInstall, type HermesInstallRead } from './hermesInstall';
 
 /** How long the owner has to answer a Hermes permission card (Hermes's own
  *  approvals.timeout, 300 s, is the backstop behind it). */
@@ -109,6 +110,9 @@ export class HermesHost {
   private cached: { at: number; value: HermesReadiness } | null = null;
   private inFlight: Promise<HermesReadiness> | null = null;
   private optionalRetry: NodeJS.Timeout | undefined;
+  /** HermesPreparer.ended at the last removeOldCopies (-1: none yet). */
+  private sweptAt = -1;
+  private readonly startedAt = Date.now();
 
   constructor(private readonly deps: HermesHostDeps) {
     // Every Hermes process in R starts here (the probe and the bots' agents
@@ -145,7 +149,7 @@ export class HermesHost {
    *  and R's copy of its dependencies is built (started here when not). */
   private gate(): HermesGate {
     fs.mkdirSync(this.root(), { recursive: true, mode: 0o700 });
-    return hermesGate({ root: this.root(), exe: this.exe(), env: this.env(), preparer: this.preparer, read: (exe) => this.readInstall(exe) });
+    return hermesGate({ root: this.root(), exe: this.exe(), env: this.env(), preparer: this.preparer, mayInstall: ![...this.adapters].some((a) => a.agentLive() && a.agentBusy()), read: (exe) => this.readInstall(exe) });
   }
 
   private readInstall(exe: string): HermesInstallRead {
@@ -203,6 +207,7 @@ export class HermesHost {
     if (!(await this.ensureOwnGateway(gate.install.commit))) {
       return { ready: false, reason: 'updating', version: gate.install.version, message: 'Another Hermes bot is finishing its turn on the release before the update.' };
     }
+    this.removeOldCopies(gate.install);
     const readiness = await hermesReadiness({
       root: this.root(),
       exe,
@@ -220,6 +225,22 @@ export class HermesHost {
       },
     });
     return gate.optional ? { ...readiness, optional: gate.optional } : readiness;
+  }
+
+  /** Remove the copies of Hermes's dependencies nothing in R uses any more,
+   *  once per install: only while no bot's agent and no gateway runs. A
+   *  failure is logged and changes nothing else. */
+  private removeOldCopies(install: HermesInstall): void {
+    if (this.preparer.busy || this.sweptAt === this.preparer.ended || [...this.adapters].some((a) => a.agentLive())) return;
+    const state = readHermesGatewayState(this.root());
+    if (state && this.pidAlive(state.pid)) return;
+    this.sweptAt = this.preparer.ended;
+    for (const dir of oldHermesCopies(this.root(), install, this.startedAt)) {
+      void fs.promises.rm(dir, { recursive: true, force: true }).then(
+        () => this.log(`[hermes] removed an old copy of Hermes's packages: ${dir}`),
+        (err: unknown) => this.log(`[hermes] could not remove an old copy of Hermes's packages (${dir}): ${String(err)}`),
+      );
+    }
   }
 
   /** A gateway state file that is there but cannot be read: nothing says what

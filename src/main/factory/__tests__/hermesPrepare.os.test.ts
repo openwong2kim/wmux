@@ -9,8 +9,8 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { HermesHost } from '../hermesHost';
 import { HERMES_NOT_YET_LEAD } from '../engineError';
-import { launcherPython, readHermesInstall, throughLink } from '../hermesInstall';
-import { HERMES_EXTRAS_OPTIONAL, HERMES_OPTIONAL_TIMEOUT_MS, HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, runHermes, seedHermesHome, type HermesRun } from '../hermesEngine';
+import { launcherPython, readHermesInstall, throughLink, type HermesInstall } from '../hermesInstall';
+import { HERMES_EXTRAS_OPTIONAL, HERMES_OPTIONAL_TIMEOUT_MS, HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, oldHermesCopies, runHermes, seedHermesHome, type HermesRun } from '../hermesEngine';
 
 const COMMIT = 'bf0203a794a07aac3ff764972ab9087baa4e4f4e';
 // What the official installer wrote for the v0.22.5 release.
@@ -228,6 +228,38 @@ describe('HermesPreparer', () => {
     expect(run.mock.calls.map(([, args]) => args.join(' '))).toEqual([ALL]);
   });
 
+  it('a new release whose optional package cannot be downloaded still gets what every bot needs', async () => {
+    const file = path.join(dir, 'installs', inst.key, 'facts.json');
+    const recorded = { packages: { venv: { environment: '/x', extras: ['acp', 'mcp', 'anthropic'] } } };
+    write(file, JSON.stringify(recorded));
+    let online = false;
+    // Hermes adds the recorded extras to each install.
+    const run = vi.fn<HermesRun>(async (_exe, args) => {
+      const had = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as typeof recorded).packages.venv.extras : [];
+      if (!online || [...had, ...args].includes('anthropic')) return { code: 1, stdout: '', stderr: 'no such package' };
+      write(file, JSON.stringify({ packages: { venv: { environment: '/x', extras: ['acp', 'mcp'] } } }));
+      return ok;
+    });
+    let now = 1;
+    const p = new HermesPreparer(run, { now: () => now, sleep: async () => undefined });
+    const ask = () => p.ensure(dir, inst, 'hermes', {});
+    // Nothing can be downloaded: the record is back as it was.
+    await (ask() as { done: Promise<void> }).done;
+    expect(ask()).toMatchObject({ state: 'failed' });
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(recorded);
+    online = true;
+    now += HERMES_PREPARE_RETRY_MS + 1;
+    await (ask() as { done: Promise<void> }).done;
+    expect(ask()).toEqual({ state: 'ready', optional: 'failed' });
+    expect(fs.readdirSync(path.dirname(file))).toEqual(['facts.json']);
+  });
+
+  it('starts no install while a bot is in a turn', () => {
+    const run = vi.fn<HermesRun>(async () => ok);
+    expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {}, false)).toEqual({ state: 'waiting' });
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('a copy whose marker does not name what every bot needs is built from the start', async () => {
     const run = vi.fn<HermesRun>(async () => { facts(); return ok; });
     facts();
@@ -273,6 +305,55 @@ describe('HermesPreparer', () => {
     const p = new HermesPreparer(async () => ok);
     await (p.ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
     expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('failed');
+  });
+});
+
+describe('oldHermesCopies', () => {
+  const copy = (n: string): string => n.repeat(32);
+  const setup = (over: { environment?: string; facts?: string } = {}) => {
+    const root = path.join(fs.realpathSync.native(dir), 'r');
+    const envs = path.join(root, 'installs', KEY, 'environments');
+    for (const n of ['a', 'b', 'c']) write(path.join(envs, copy(n), 'venv', 'x'), '');
+    write(path.join(root, 'installs', KEY, 'facts.json'), over.facts ?? JSON.stringify({ packages: { venv: { environment: over.environment ?? path.join(envs, copy('a'), 'venv') } } }));
+    return { root, envs, old: (since = Date.now() + 60_000, owner = path.join(dir, 'owner')) => oldHermesCopies(root, { key: KEY } as HermesInstall, since, owner) };
+  };
+  const KEY = '0123456789abcdef';
+
+  it('names every copy but the selected one, and nothing else in the folder', () => {
+    const { envs, old } = setup();
+    write(path.join(envs, 'notes', 'x'), '');
+    write(path.join(envs, 'd'.repeat(32)), 'a file');
+    expect(old().sort()).toEqual([path.join(envs, copy('b')), path.join(envs, copy('c'))]);
+  });
+
+  it('names none when facts.json cannot be read, selects a missing copy or one elsewhere, or R is the owner\'s home', () => {
+    expect(setup({ facts: '{' }).old()).toEqual([]);
+    expect(setup({ facts: '{}' }).old()).toEqual([]);
+    expect(setup({ environment: path.join(dir, 'r', 'installs', KEY, 'environments', copy('e'), 'venv') }).old()).toEqual([]);
+    write(path.join(dir, 'else', 'venv', 'x'), '');
+    expect(setup({ environment: path.join(dir, 'else', 'venv') }).old()).toEqual([]);
+    const { root, old } = setup();
+    expect(old(undefined, root)).toEqual([]);
+    expect(old(undefined, path.dirname(root))).toEqual([]);
+  });
+
+  it('leaves links alone, and names none behind a linked folder', () => {
+    const { root, envs, old } = setup();
+    const target = path.join(dir, 'target');
+    write(path.join(target, 'x'), '');
+    fs.symlinkSync(target, path.join(envs, 'f'.repeat(32)), 'junction');
+    expect(old()).toHaveLength(2);
+    fs.renameSync(envs, path.join(root, 'moved'));
+    fs.symlinkSync(path.join(root, 'moved'), envs, 'junction');
+    expect(old()).toEqual([]);
+  });
+
+  it('leaves a copy a process started from in this run', () => {
+    const { root, envs, old } = setup();
+    write(path.join(root, 'installs', KEY, 'leases', 'environments', copy('b'), 'l'), '');
+    write(path.join(envs, copy('c'), '.leases', 'l'), '');
+    expect(old(Date.now() - 60_000)).toEqual([]);
+    expect(old()).toHaveLength(2);
   });
 });
 

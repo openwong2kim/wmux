@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HermesHost } from '../hermesHost';
+import { deliberateSleep } from '../../../test-utils/waitFor';
 import { hermesRoot, type HermesRun } from '../hermesEngine';
 
 // The gateway of wmux's Hermes home: a gateway wmux did not see start is
@@ -43,7 +44,7 @@ describe('HermesHost gateway', () => {
     fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid, argv, hermes_home: root, platforms: {}, ...(startTime ? { start_time: startTime } : {}) }));
     alive.add(pid);
   };
-  const INSTALL = { checkout: '/opt/hermes', commit: 'c1', key: 'k', recordHome: '/opt' };
+  const INSTALL = { checkout: '/opt/hermes', commit: 'c1', key: '0123456789abcdef', recordHome: '/opt' };
   const host = (opts: { platform?: NodeJS.Platform; createdAt?: number } = {}): HermesHost => {
     const run: HermesRun = async (_exe, args) => {
       calls.push(args);
@@ -145,6 +146,29 @@ describe('HermesHost gateway', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('removes old copies of Hermes\'s packages only while no agent and no gateway runs, once per install', async () => {
+    const h = host() as unknown as { register(x: never): void; removeOldCopies(i: unknown): void };
+    writeGateway(109);
+    const state = path.join(hermesRoot(dir), 'installs', INSTALL.key);
+    const copies = ['a', 'b'].map((n) => path.join(state, 'environments', n.repeat(32)));
+    const make = () => copies.forEach((c) => fs.mkdirSync(path.join(c, 'venv'), { recursive: true }));
+    make();
+    fs.writeFileSync(path.join(state, 'facts.json'), JSON.stringify({ packages: { venv: { environment: path.join(copies[0], 'venv') } } }));
+    let live = true;
+    h.register({ agentLive: () => live, agentBusy: () => false } as never);
+    alive.delete(109);
+    h.removeOldCopies(INSTALL);
+    live = false;
+    alive.add(109);
+    h.removeOldCopies(INSTALL);
+    await deliberateSleep(100, 'a negative check: nothing is removed');
+    expect(copies.map((c) => fs.existsSync(c))).toEqual([true, true]);
+    alive.delete(109);
+    h.removeOldCopies(INSTALL);
+    await vi.waitFor(() => expect(fs.existsSync(copies[1])).toBe(false), { timeout: 5_000 });
+    expect(fs.existsSync(copies[0])).toBe(true);
   });
 
   it('a gateway state file that cannot be read keeps bots out, before the start and after it', async () => {
