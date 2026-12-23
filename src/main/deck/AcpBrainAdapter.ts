@@ -229,6 +229,8 @@ export class AcpBrainAdapter implements BrainAdapter {
   /** Stops so far: one that lands while a turn is still being prepared keeps
    *  its prompt from being sent. */
   private stops = 0;
+  /** Turns on now, from the start of their send to its end. */
+  private sends = 0;
   /** A disk-seeded resume id is unvalidated until a prompt succeeds against
    *  it; some agents report an unknown id as a SUCCESSFUL empty load, so the
    *  failure only surfaces at prompt time (Codex review P2). */
@@ -884,6 +886,15 @@ export class AcpBrainAdapter implements BrainAdapter {
   // ── the turn ────────────────────────────────────────────────────────────
 
   async *send(rawText: string, sendOpts?: BrainSendOptions): AsyncIterable<BrainEvent> {
+    this.sends += 1;
+    try {
+      yield* this.sendTurn(rawText, sendOpts);
+    } finally {
+      this.sends -= 1;
+    }
+  }
+
+  private async *sendTurn(rawText: string, sendOpts?: BrainSendOptions): AsyncIterable<BrainEvent> {
     // This engine is not shown pictures: the text says the owner sent some.
     const photos = sendOpts?.images?.length ?? 0;
     const text = photos > 0
@@ -1325,6 +1336,18 @@ export class AcpBrainAdapter implements BrainAdapter {
    *  gateway). */
   agentLive(): boolean {
     return !!this.child && this.child.exitCode === null && !this.child.killed;
+  }
+
+  /** Whether a turn is on, from before its agent starts to its end, or the
+   *  agent is answering something. */
+  agentBusy(): boolean {
+    return this.sends > 0 || (this.agentLive() && (this.promptInFlight !== null || this.pending.size > 0));
+  }
+
+  /** Managed Hermes: end an agent that is not busy. The next turn starts one
+   *  and loads the same session. */
+  releaseAgent(): void {
+    if (!this.own() && !this.agentBusy()) this.killChildTree();
   }
 
   /** Hermes: dispose and wait until the turn settled and the agent is gone

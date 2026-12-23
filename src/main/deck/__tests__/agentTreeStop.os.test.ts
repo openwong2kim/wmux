@@ -114,6 +114,7 @@ describe('stopAgentTree (the snapshot)', () => {
     const sent: Array<[number, NodeJS.Signals]> = [];
     await stopAgentTree(10, {
       table: async () => (reads.length > 1 ? reads.shift() as ProcRow[] | null : reads[0]),
+      commands: async (pids) => new Map(pids.map((p) => [p, 'sleep 60'])),
       signal: (pid, sig) => { sent.push([pid, sig]); },
       interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
     });
@@ -164,14 +165,17 @@ describe('stopAgentTree (the snapshot)', () => {
   });
 
   it('leaves the gateway the agent started, and what runs below it, also when it is known only later', async () => {
-    const GATEWAY: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    // Hermes 1.0 runs it below a small process of its own.
+    const WRAPPER: ProcRow = { pid: 19, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const GATEWAY: ProcRow = { pid: 20, ppid: 19, start: 'Thu Oct 29 10:00:02 2026' };
     const JOB: ProcRow = { pid: 21, ppid: 20, start: 'Thu Oct 29 10:00:03 2026' };
     for (const knownAt of [0, 2]) {
       let asked = 0;
       const sent: Array<[number, NodeJS.Signals]> = [];
       await stopAgentTree(10, {
-        table: async () => [AGENT, TOOL, GATEWAY, JOB],
+        table: async () => [AGENT, TOOL, WRAPPER, GATEWAY, JOB],
         keep: () => (asked++ >= knownAt ? [20] : []),
+        commands: async (pids) => new Map(pids.map((p) => [p, 'sleep 60'])),
         signal: (pid, sig) => { sent.push([pid, sig]); },
         interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
       });
@@ -179,13 +183,29 @@ describe('stopAgentTree (the snapshot)', () => {
     }
   });
 
+  it('a kept gateway outside the agent\'s tree does not shield what shares its parent', async () => {
+    // Both under the login session's service manager (`systemd --user`).
+    const MANAGER: ProcRow = { pid: 5, ppid: 1, start: 'Thu Oct 29 09:00:00 2026' };
+    const OTHER: ProcRow = { pid: 30, ppid: 5, start: 'Thu Oct 29 09:30:00 2026' };
+    const sent: number[] = [];
+    await stopAgentTree(10, {
+      table: async () => [MANAGER, OTHER, { ...AGENT, ppid: 5 }, TOOL],
+      keep: () => [30],
+      commands: async (pids) => new Map(pids.map((p) => [p, 'sleep 60'])),
+      signal: (pid) => { sent.push(pid); },
+      interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(new Set(sent)).toEqual(new Set([10, 11]));
+  });
+
   it('leaves a gateway that is still starting, known only by its command line', async () => {
-    const GATEWAY: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const WRAPPER: ProcRow = { pid: 19, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const GATEWAY: ProcRow = { pid: 20, ppid: 19, start: 'Thu Oct 29 10:00:02 2026' };
     const JOB: ProcRow = { pid: 21, ppid: 20, start: 'Thu Oct 29 10:00:03 2026' };
     for (const gateway of ['/h/bin/python3 -m hermes_cli.main --profile default gateway run --quiet --idle-exit', '/h/python3 /h/hermes_cli/main.py gateway run']) {
       const sent: Array<[number, NodeJS.Signals]> = [];
       await stopAgentTree(10, {
-        table: async () => [AGENT, TOOL, GATEWAY, JOB],
+        table: async () => [AGENT, TOOL, WRAPPER, GATEWAY, JOB],
         commands: async (pids) => new Map(pids.map((p) => [p, p === 20 ? gateway : 'sh -c "hermes gateway status"'])),
         signal: (pid, sig) => { sent.push([pid, sig]); },
         interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
@@ -199,6 +219,18 @@ describe('stopAgentTree (the snapshot)', () => {
     const commands = vi.fn(async () => null);
     await stopAgentTree(10, { table: async () => [AGENT, TOOL], commands, signal: (pid, sig) => { sent.push([pid, sig]); }, alive: () => false, log: () => undefined, interruptWaitMs: 20, termGraceMs: 20, pollMs: 5 });
     expect(commands.mock.calls.length).toBeGreaterThan(1);
+    expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10]));
+  });
+
+  it('does not signal a live process that the command lines leave out', async () => {
+    const sent: Array<[number, NodeJS.Signals]> = [];
+    const NEXT: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    await stopAgentTree(10, {
+      table: async () => [AGENT, TOOL, NEXT],
+      commands: async () => new Map([[11, 'sleep 60']]),
+      signal: (pid, sig) => { sent.push([pid, sig]); },
+      alive: () => false, log: () => undefined, interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
     expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10]));
   });
 
