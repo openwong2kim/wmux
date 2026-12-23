@@ -1698,7 +1698,7 @@ registerHandOutHandlers({
   invoke: (method, params) => invokeRendererRpc(method, params),
   startFanOut: (req) => startGuiFanOut(fanOutService, req),
 });
-registerFanOutRpc(rpcRouter, fanOutService, () => mainWindow, { getDaemonClient: () => daemonClient });
+registerFanOutRpc(rpcRouter, fanOutService, () => mainWindow, { getDaemonClient: () => daemonClient, browserBackend: () => browserBackendStore.get() });
 registerRemoteSpawnRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 registerRemoteAnswerRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 registerRemoteApprovalRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });

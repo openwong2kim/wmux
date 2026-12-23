@@ -1680,6 +1680,10 @@ export interface WorkerResumePorts {
   /** Whether the task was started from outside text (its dispatch taint;
    *  unknown counts as true). */
   taskTainted?: (taskId: string) => boolean;
+  /** Why a browser task's worker may not start again now (its bot's browser
+   *  is off, or another browser task of the bot is open), or null; null for
+   *  any other task. Absent: not asked. */
+  browserRefusal?: (taskId: string, botId: string) => string | null;
   /** Whether the task has signed-in connections: its worker then starts
    *  again only in a new pane (a running shell cannot take a new gateway
    *  lease), so a live pane of it is closed first. */
@@ -1842,6 +1846,8 @@ async function resumeOnce(
   }
   if (rec.state === 'resumed') return refuse('already_running', 'this worker was resumed already');
   if (rec.state === 'stopping') return refuse('busy', 'this worker is still being stopped; try again in a moment');
+  const browser = ports.browserRefusal?.(rec.taskId, rec.botId) ?? null;
+  if (browser) return refuse('not_now', browser);
   // Read in the same tick as the request: a stop of resumed workers from
   // here on ends this resume.
   const mark = stopMark(rec.botId, rec.taskId);

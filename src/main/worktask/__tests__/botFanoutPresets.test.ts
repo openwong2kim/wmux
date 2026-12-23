@@ -23,14 +23,15 @@ describe('bot fan-out presets', () => {
     expect([...named].sort()).toEqual([...BOT_FANOUT_PRESET_NAMES].sort());
   });
 
-  it('runs unattended, on claude, on a worktree for every preset but research', () => {
+  it('runs unattended, on claude, on a worktree for every preset but research and browser', () => {
     for (const p of botFanoutPresetList()) {
-      expect(p.worktree).toBe(p.name !== 'research');
+      expect(p.worktree).toBe(p.name !== 'research' && p.name !== 'browser');
       expect(p.items.length).toBe(BOT_FANOUT_PRESETS[p.name as keyof typeof BOT_FANOUT_PRESETS].maxTasks);
       expect(p.items.every((i) => i.agent === 'claude')).toBe(true);
     }
     for (const name of BOT_FANOUT_PRESET_NAMES) expect(BOT_FANOUT_PRESETS[name].permissionMode).toBe('bypassPermissions');
     expect(BOT_FANOUT_PRESETS.verify.maxTasks).toBe(1);
+    expect(BOT_FANOUT_PRESETS.browser.maxTasks).toBe(1);
   });
 
   it('the research worker, with no worktree, also makes files in its scratch folder and reports their absolute paths, with no push', () => {
@@ -54,7 +55,7 @@ describe('bot fan-out presets', () => {
   });
 
   it('the other presets refuse any checkout; an unknown preset is refused', () => {
-    for (const name of ['repro', 'maintain', 'default', 'research']) {
+    for (const name of ['repro', 'maintain', 'default', 'research', 'browser']) {
       expect(botPresetCheckoutRefusal(name, undefined)).toBeNull();
       expect(botPresetCheckoutRefusal(name, { sha: SHA, detached: true })).toMatch(/checkout is for verify/);
     }

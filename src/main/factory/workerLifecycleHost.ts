@@ -89,10 +89,11 @@ import { getWorkerSlots, launchPaneOwner, setReclaimedPaneSource, taskOfPane } f
 import { holderInputsRevision, onHolderInputsChanged } from './holderInputs';
 import { holderChangeNotice, holderCounts, liveHolders, setHolderSource, type HolderSnapshot, type WorkerHolder } from './workerHolders';
 import { getVerdictedTasks } from './verdictedTasks';
-import { verdictedTaskIds } from './openBotWorkers';
+import { hasBrowserTask, verdictedTaskIds } from './openBotWorkers';
 import type { FanOutService } from '../worktask/FanOutService';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
 import { respawnWorkerMode } from '../../shared/workerLaunch';
+import { BROWSER_PRESET } from '../../shared/botBrowser';
 import { createWorkerLaunchRecovery } from './workerLaunchRecovery';
 import { LAUNCH_PROBE_CONFIRM_TIMEOUT_MS, LAUNCH_PROBE_TIMEOUT_MS } from '../worktask/fanoutLaunchProbe';
 import type { PermissionMode } from '../../shared/agentResume';
@@ -645,6 +646,11 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
         if (typed) noteGuardedLaunchTyped(sessionId, guarded);
         return typed;
       },
+      browserRefusal: (taskId, botId) => {
+        if (ledger.get(taskId)?.dispatch?.preset !== BROWSER_PRESET) return null;
+        if (!getBotStore()?.get(botId)?.browser?.enabled) return 'the bot\'s browser is off; turn it on in the bot\'s settings, then resume';
+        return hasBrowserTask(botId, taskId) ? 'another browser task of this bot is open, and a bot runs one at a time' : null;
+      },
       folderTrustRefusal: (sessionId) => folderTrustLaunchRefusal(daemon(), sessionId, 'bot worker resume line', { refuseUnknown: true, budgetMs: FOLDER_TRUST_DELIVERY_BUDGET_MS }),
       // The guard decides whether the line is fenced, with the fence support
       // settled here and handed to typeLine.
@@ -699,6 +705,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
             ...(connectors.length > 0 ? { connectors } : {}),
             // Its signed-in connections get new gateway leases in the new pane.
             ...(gatewayNames(input.taskId).length > 0 ? { gatewayConnectors: gatewayNames(input.taskId) } : {}),
+            ...(ledger.get(input.taskId)?.dispatch?.preset === BROWSER_PRESET ? { browser: true as const } : {}),
           });
           return 'error' in r ? { ok: false as const, message: r.error } : { ok: true as const, workspaceId: r.workspaceId, sessionId: r.ptyId };
         },

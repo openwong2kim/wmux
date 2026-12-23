@@ -14,6 +14,7 @@ import { rowHoldsAgentSlot } from './agentSlots';
 import { holderCounts, liveHolders } from './workerHolders';
 import { getFanOutGuards } from '../worktask/fanoutGuards';
 import type { LedgerEntry } from '../../shared/ledger';
+import { BROWSER_PRESET } from '../../shared/botBrowser';
 import type { Fact } from '../../shared/facts';
 
 /** The verify tasks among `taskIds` whose verdict.recorded fact (naming the
@@ -91,4 +92,14 @@ export function openBotWorkers(botId: string): { bot: number; factory: number; b
     live = undefined;
   }
   return { bot: open.bot + bookedBot, factory: open.factory + booked.length, botStarting: bookedBot, ...(live !== undefined ? { live } : {}) };
+}
+
+/** Whether `botId` has a browser task (other than `except`) that is open, or
+ *  that ended and whose worker still runs (a resumed one). Its tabs share one
+ *  profile, so a bot runs one at a time. Throws when the ledger cannot be read. */
+export function hasBrowserTask(botId: string, except?: string): boolean {
+  const mine = (id: string, preset: string | undefined, bot: string | undefined): boolean =>
+    preset === BROWSER_PRESET && bot === botId && id !== except;
+  return getTaskLedger().list({ openOnly: true }).some((r) => mine(r.id, r.dispatch?.preset, r.dispatch?.origin.botId))
+    || (liveHolders()?.holders ?? []).some((h) => h.state !== 'free' && mine(h.taskId, h.preset, h.botId));
 }

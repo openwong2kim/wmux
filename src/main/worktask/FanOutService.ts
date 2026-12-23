@@ -26,7 +26,8 @@
  */
 
 import { botWorkerAgentPromptNote } from '../../shared/codexWorkerGuard';
-import { DEFAULT_RESEARCH_CRITERIA } from '../../shared/nonCodeTaskEvidence';
+import { DEFAULT_BROWSER_CRITERIA, DEFAULT_RESEARCH_CRITERIA } from '../../shared/nonCodeTaskEvidence';
+import { BROWSER_PRESET } from '../../shared/botBrowser';
 import { ensureSecretHook } from '../git/secretHookHost';
 import { beginBotWorkerSpawn } from '../agents/botWorkerMergeGuard';
 import { mintSecretGrant, revokeSecretGrant } from '../factory/secretGrants';
@@ -2036,7 +2037,7 @@ export class FanOutService {
     // A bot's worker: pty:create knows it from this mark, not from the origin
     // the renderer hands back (agents/botWorkerMergeGuard).
     const releaseBotSpawn = ctx.requester?.kind === 'bot'
-      ? beginBotWorkerSpawn(ctx.verifiedWorkspaceId, cwd, ctx.requester.botId ? { botId: ctx.requester.botId, taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}) } : undefined)
+      ? beginBotWorkerSpawn(ctx.verifiedWorkspaceId, cwd, ctx.requester.botId ? { botId: ctx.requester.botId, taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}), ...(ctx.preset === BROWSER_PRESET ? { browser: true as const } : {}) } : undefined)
       : () => undefined;
     try {
       const spawned = await this.renderer.spawnWorkspace({
@@ -2197,6 +2198,7 @@ export class FanOutService {
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),
                 ...(ctx.preset === 'research' ? { criteria: [...DEFAULT_RESEARCH_CRITERIA] } : {}),
+                ...(ctx.preset === BROWSER_PRESET ? { browser: { source: 'bot' as const }, criteria: [...DEFAULT_BROWSER_CRITERIA] } : {}),
                 ...(nestedTree?.root ? { root: nestedTree.root } : {}),
                 ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
                 ...(rowDepth ? { depth: rowDepth } : {}),
@@ -2552,6 +2554,8 @@ export class FanOutService {
     /** The task's signed-in connections (its ledger row): each must still be
      *  among `connectors`, and gets a new gateway lease in the new pane. */
     gatewayConnectors?: string[];
+    /** A browser task (its ledger row): the new pane gets its tools again. */
+    browser?: true;
   }): Promise<{ workspaceId: string; ptyId: string } | { error: string }> {
     const connectors = input.connectors ?? [];
     const gatewayConnectors = input.gatewayConnectors ?? [];
@@ -2596,7 +2600,7 @@ export class FanOutService {
       revokeSecretGrant(secretGrant);
       return { error: (err as Error).message };
     }
-    const releaseBotSpawn = beginBotWorkerSpawn(input.ownerWorkspaceId, input.cwd, { botId: input.botId, taskId: input.taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}) });
+    const releaseBotSpawn = beginBotWorkerSpawn(input.ownerWorkspaceId, input.cwd, { botId: input.botId, taskId: input.taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}), ...(input.browser ? { browser: true as const } : {}) });
     let spawned: Awaited<ReturnType<FanOutRendererPort['spawnWorkspace']>>;
     try {
       spawned = await this.renderer.spawnWorkspace({

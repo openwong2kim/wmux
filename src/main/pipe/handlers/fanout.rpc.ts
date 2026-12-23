@@ -156,6 +156,7 @@ import { BOT_SECRET_LIMITS } from '../../../shared/botSecret';
 import { botCwd, getBotRuntime } from '../../factory/BotRuntime';
 import { getWmuxDir } from '../../../daemon/config';
 import { RESEARCH_PRESET } from '../../../shared/ledger';
+import { BROWSER_PRESET } from '../../../shared/botBrowser';
 import type { BaseGate } from '../../worktask/TaskGateRunner';
 import { repoBaseGate } from '../../factory/verifyPreset';
 
@@ -180,7 +181,7 @@ import { getFactLog } from '../../factory/factLog';
 import { currentWakeItem, dropQueuedHeldFanoutWakes, getWakeQueue } from '../../factory/wakeQueue';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
 import { getAgentSlots, refreshSlotLiveness } from '../../factory/agentSlots';
-import { countOpenBotWorkers, openBotWorkers, verdictedTaskIds } from '../../factory/openBotWorkers';
+import { countOpenBotWorkers, hasBrowserTask, openBotWorkers, verdictedTaskIds } from '../../factory/openBotWorkers';
 
 /** Per worker CLI: why a connection cannot reach its workers, or null. */
 const CONNECTOR_AGENT_REFUSAL: Readonly<Record<string, (c: Connector) => string | null>> = { codex: codexConnectorRefusal };
@@ -717,6 +718,11 @@ export interface FanOutRpcDeps {
   connectors?: () => ConnectorStore | null;
   /** The platform workers run on (default: this process's). */
   workerPlatform?: NodeJS.Platform;
+  /** The browser the app is set to (Settings, Browser); absent = built-in. */
+  browserBackend?: () => string;
+  /** Whether a bot has a browser task open or running (default:
+   *  factory/openBotWorkers.ts hasBrowserTask). */
+  openBrowserTask?: (botId: string) => boolean;
   /** The usage reserve's hold on the account a workspace's workers run on
    *  (default: main/usage/usageReserve.ts). */
   usageReserveHold?: (workspaceId: string) => UsageReserveHold | null;
@@ -1176,6 +1182,29 @@ export function registerFanOutRpc(
       if (oldest.done) break;
       terminal.delete(oldest.value);
     }
+  };
+
+  /** Browser fan-outs accepted here, by bot: one still being started has no
+   *  ledger row yet. */
+  const browserFanouts = new Map<string, string>();
+  /** Why a bot may not start a browser task now, or null. */
+  const browserTaskRefusal = (botId: string): string | null => {
+    if ((deps.workerPlatform ?? process.platform) === 'win32') return 'browser tasks do not run on Windows yet';
+    const browser = (deps.bot ?? defaultBotPort)()?.profile(botId)?.browser;
+    if (!browser?.enabled) return 'this bot\'s browser is off; the owner turns it on in the bot\'s settings';
+    if (browser.source !== 'bot') return 'a bot can use only its own browser profile';
+    const backend = deps.browserBackend?.() ?? 'builtin';
+    if (backend !== 'builtin') return 'a bot browses only in the built-in browser, and the app is set to another one (Settings, Browser)';
+    const last = browserFanouts.get(botId);
+    const starting = last !== undefined && (pending.has(last) || service.statusOf(last).state === 'running');
+    let open = starting;
+    try {
+      open ||= (deps.openBrowserTask ?? hasBrowserTask)(botId);
+    } catch {
+      return 'this bot\'s open tasks could not be read, and a bot runs one browser task at a time; try again';
+    }
+    if (open) return 'a browser task of this bot is still open, and a bot runs one at a time: wait for its report, or settle it first';
+    return null;
   };
 
   /**
@@ -1976,8 +2005,10 @@ export function registerFanOutRpc(
     let botPresetName: string | undefined;
     /** The preset's worker prompt + the bot's prompt (bot callers only). */
     let botWorkerPrompt: string | undefined;
-    /** A bot's research task: no repository, no worktree (botFanoutPresets.ts). */
+    /** A bot's research or browser task: no repository, no worktree
+     *  (botFanoutPresets.ts). */
     let botResearch = false;
+    let botBrowser = false;
     if (bot && selection.kind !== 'preset') {
       return deny('NOT_AUTHORIZED', `a bot fans out only through a bot preset (${SHARED_SURFACE.fanoutPresets.join(', ')}); roles and agents are refused`);
     }
@@ -1997,20 +2028,29 @@ export function registerFanOutRpc(
       if (!botPresetName) {
         return deny('NOT_AUTHORIZED', `a bot may fan out only with ${allowed.map((p) => `preset "${p}"`).join(', ')}`);
       }
-      botResearch = botPresetName === RESEARCH_PRESET;
-      // Only the research preset runs without a worktree (its own table row).
+      botBrowser = botPresetName === BROWSER_PRESET;
+      botResearch = botPresetName === RESEARCH_PRESET || botBrowser;
+      if (botBrowser) {
+        const why = browserTaskRefusal(bot.botId);
+        if (why) return deny('FAILED_PRECONDITION', why);
+        if (connectors) return deny('INVALID_ARGUMENT', 'a browser task takes no connections: it works on websites only');
+        if (secretNames?.length) return deny('INVALID_ARGUMENT', 'a browser task takes no stored keys: it has no shell to use one in');
+      }
+      // Only the research and browser presets run without a worktree (their own table rows).
       if (!worktree && !botResearch) return deny('NOT_AUTHORIZED', 'a bot fans out only into worktrees (worktree:false is refused)');
       if (botResearch) {
         // Research runs on its preset's own engine: another engine's launch
         // guard may need a git worktree (codex's does), and a scratch folder
         // has none.
-        const engine = botFanoutPreset(RESEARCH_PRESET)?.agent.agent;
+        const engine = botFanoutPreset(botPresetName)?.agent.agent;
         const other = agentChoices.find((c) => c.agent !== engine);
         if (other) {
-          return deny('FAILED_PRECONDITION', `research tasks run on ${engine} workers only, and this bot's workers run on ${other.agent}; pick ${engine} for its workers in the bot's profile to research`);
+          return deny('FAILED_PRECONDITION', botBrowser
+            ? `browser tasks run on ${engine} workers only, and this bot's workers run on ${other.agent}; pick ${engine} for its workers in the bot's profile`
+            : `research tasks run on ${engine} workers only, and this bot's workers run on ${other.agent}; pick ${engine} for its workers in the bot's profile to research`);
         }
-        // A research worker reads the web: its task is outside text whatever
-        // woke the bot.
+        // A research or browser worker reads the web: its task is outside
+        // text whatever woke the bot.
         botWakeTainted = true;
       }
       // verify: a detached checkout of one commit; every other preset: none.
@@ -2191,6 +2231,7 @@ export function registerFanOutRpc(
     // Last synchronous statement of the tick that read the gate above: from
     // here on a concurrent call on this key is a poll, not a second prompt.
     claim(key);
+    if (bot && botBrowser) browserFanouts.set(bot.botId, key);
 
     // ── Requester: resolved once, before approval / git / worktree work ──
     // A brain is the orchestrator; a pane caller is looked up now, while the
@@ -2420,7 +2461,7 @@ export function registerFanOutRpc(
               promptPreview:
                 buildFanOutPreview(sharedPrompt, parsed.titles, parsed.taskPrompts, parsed.roles, agentLabels, graph) +
                 (worktree ? '' : botResearchRoot
-                  ? `\n\nno worktree: a research task; each task works in its own scratch folder under ${botResearchRoot}`
+                  ? `\n\nno worktree: a ${botPresetName} task; each task works in its own scratch folder under ${botResearchRoot}`
                   : '\n\nno worktree: each task writes into its own folder under the wmux outputs directory') +
                 // Only when a task can actually run claude: the flags are claude-only.
                 (agentChoices.length === 0 || agentChoices.some((c) => c.agent === 'claude')
