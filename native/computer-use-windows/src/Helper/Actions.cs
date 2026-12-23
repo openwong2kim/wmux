@@ -387,7 +387,7 @@ internal static unsafe class Actions
     /// <summary>A posted action's result. Our own side effect (cursor or foreground moved) is said in the note.</summary>
     private static JsonObject Posted(BackgroundOutcome outcome) => outcome.SideEffect
         ? Result("synthetic", false, outcome.Delivery, "the target window came to the front or the pointer moved onto the target while the input was posted; check the app state")
-        : WithObserved(Result("synthetic", outcome.Verified, outcome.Delivery), outcome.Verified ? null : outcome.Observed);
+        : WithObserved(Result("synthetic", outcome.Verified, outcome.Delivery, outcome.Verified ? null : outcome.Note), outcome.Verified ? null : outcome.Observed);
 
     /// <summary>protocol ActionResult.observedValue: on an unverified result, what the field holds now (Verify.Observed).</summary>
     private static JsonObject WithObserved(JsonObject result, string? observed)
@@ -687,8 +687,8 @@ internal static unsafe class Actions
     /// <summary>
     /// Whether an index click whose ladder stopped with `e` goes on as a
     /// posted click at the element's point (Core
-    /// Background.PostInsteadOfPattern): a Chromium or Electron target not in
-    /// front, under `refuse`, nothing sent yet, the ladder stopped because a
+    /// Background.PostInsteadOfPattern): a target that takes posted clicks, not
+    /// in front, under `refuse`, nothing sent yet, the ladder stopped because a
     /// pattern call would raise the window or because the page is detached
     /// from its fully covered window, and the page's own hit test at the
     /// point reaching the element (Uia.PageHitReaches; unknown counts as no).
@@ -696,19 +696,20 @@ internal static unsafe class Actions
     /// own receiver checks and answers needs_foreground itself when it
     /// refuses.
     /// </summary>
-    private static bool PostInsteadOfPattern(HelperError e, ControlTarget target, IUIAutomationElement* el, double x, double y, bool refuse, long sentAtStart)
+    private static bool PostInsteadOfPattern(HelperError e, ControlTarget target, IUIAutomationElement* el, double x, double y, bool refuse, long sentAtStart, BackgroundAllowance allow)
     {
         try
         {
+            var className = Win.ClassName(target.Window);
             if (!Background.PostInsteadOfPattern(RefusalOf(e, target, el), refuse, Focus.InFront(target),
-                    Background.IsChromiumWidget(Win.ClassName(target.Window)), Input.Sent != sentAtStart))
+                    Background.TakesClicks(allow, className), Input.Sent != sentAtStart))
             {
                 return false;
             }
-            bool? hit = Uia.PageHitReaches(el, x, y);
+            bool? hit = Uia.PageHitReaches(el, x, y, Background.IsChromiumWidget(className) ? HWND.Null : target.Window);
             Wire.Log(hit == true
-                ? $"click: posting at the element's point instead ({e.Code}; the page's hit test finds the element there)"
-                : $"click: not posting instead ({e.Code}; the page's hit test {(hit == false ? "finds another element there" : "could not tell")})");
+                ? $"click: posting at the element's point instead ({e.Code}; the hit test finds the element there)"
+                : $"click: not posting instead ({e.Code}; the hit test {(hit == false ? "finds another element there" : "could not tell")})");
             return hit == true;
         }
         catch
@@ -745,6 +746,14 @@ internal static unsafe class Actions
         }
     }
 
+    /// <summary>protocol `neverFront` and `tryBackground`: which windows get posted input beyond the ones that always do.</summary>
+    private static BackgroundAllowance Allowance(Params p)
+    {
+        bool Is(string field) => p.Raw[field] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+        bool asked = Is("tryBackground");
+        return new(Toolkits: asked || Is("neverFront"), Unknown: asked);
+    }
+
     /// <summary>
     /// protocol ForegroundMode: `refuse` means background only; where real
     /// input would be needed the action answers needs_foreground instead.
@@ -766,7 +775,7 @@ internal static unsafe class Actions
     /// went out during the action (the protocol's rule: main re-sends it with
     /// real input, so anything sent before would arrive twice).
     /// </summary>
-    private static JsonObject? AfterBackground(string action, BackgroundOutcome posted, bool refuseForeground, long sentAtStart)
+    private static JsonObject? AfterBackground(string action, BackgroundOutcome posted, bool refuseForeground, long sentAtStart, ControlTarget target)
     {
         var next = Background.Next(posted, refuseForeground, Input.Sent != sentAtStart);
         // Refusals that depend on the target's state are logged; what the
@@ -781,6 +790,7 @@ internal static unsafe class Actions
             case AfterAttempt.UseResult:
                 return Posted(posted);
             case AfterAttempt.RealInput:
+                BackgroundInput.ForgetClick(target);
                 return null;
             case AfterAttempt.NeedsForeground:
                 throw new HelperError("needs_foreground", $"this needs real input ({Background.Describe(posted.Refusal)}); nothing was sent");
@@ -832,7 +842,7 @@ internal static unsafe class Actions
                 // The posted click goes to a whole pixel (BackgroundInput
                 // rounds), so the hit test looks at that same pixel.
                 (x, y) = (Math.Round(x), Math.Round(y));
-                if (!PostInsteadOfPattern(e, target, (IUIAutomationElement*)element, x, y, refuse, sentAtStart))
+                if (!PostInsteadOfPattern(e, target, (IUIAutomationElement*)element, x, y, refuse, sentAtStart, Allowance(p)))
                 {
                     throw SayIfCameToFront(e, target, frontBefore);
                 }
@@ -841,6 +851,7 @@ internal static unsafe class Actions
             }
             if (pressed is { } done)
             {
+                BackgroundInput.ForgetClick(target);
                 Overlay.Press(marker.Id, x, y);
                 return Result("accessibility", done.Verified, SemanticDelivery(target, frontBefore), done.Note);
             }
@@ -850,13 +861,13 @@ internal static unsafe class Actions
         {
             // Background first; RequirePointer (which may raise the window) only on the real-input path.
             Input.ThrowIfStopping();
-            var posted = BackgroundInput.Click(target, x, y, button, count, mods.Count);
-            if (AfterBackground("click", posted, refuse, sentAtStart) is { } result)
+            var posted = BackgroundInput.Click(target, x, y, button, count, mods.Count, Allowance(p));
+            if (AfterBackground("click", posted, refuse, sentAtStart, target) is { } result)
             {
                 Overlay.Press(marker.Id, x, y);
                 if (postedForPattern && result["delivery"]?.GetValue<string>() == "background" && result["note"] is null)
                 {
-                    result["note"] = "posted a click at the element's point, where the page's own hit test finds the element, instead of an accessibility call that would bring the window to the front";
+                    result["note"] = "posted a click at the element's point, where the hit test of the page or window finds the element, instead of an accessibility call that would bring the window to the front";
                 }
                 if (ladderRaised && result["delivery"]?.GetValue<string>() == "background")
                 {
@@ -905,6 +916,7 @@ internal static unsafe class Actions
         var value = p.RequireString("value");
         var el = snap.Element(index);
         RefuseSecretElement(snap, el, index, "fill");
+        BackgroundInput.ForgetClick(target);
         var pattern = (IUIAutomationValuePattern*)Pattern(el, Uia.ValuePattern, IUIAutomationValuePattern.IID_Guid);
         if (pattern == null) throw new HelperError("value_not_settable", $"element {index} does not accept a value through accessibility");
         try
@@ -1019,8 +1031,8 @@ internal static unsafe class Actions
             // The caret lookup (UIA calls into the app) comes before every
             // check the background path makes before its first key.
             Overlay.Show(marker, MarkerVerb.Typing, target, caret: Caret.For(target, el));
-            var posted = BackgroundInput.Type(target, text, el, snap.RuntimeIds[index], index, fieldPoint);
-            if (AfterBackground("type", posted, refuse, sentAtStart) is { } result)
+            var posted = BackgroundInput.Type(target, text, el, snap.RuntimeIds[index], index, fieldPoint, Allowance(p));
+            if (AfterBackground("type", posted, refuse, sentAtStart, target) is { } result)
             {
                 // The caret moves on to where the text ended: read again only
                 // once the field shows the text (posted keys land later).
@@ -1102,8 +1114,8 @@ internal static unsafe class Actions
         else
         {
             Overlay.Show(marker, MarkerVerb.Typing, target, caret: Caret.For(target));
-            var posted = BackgroundInput.Type(target, text, null, null, -1, null);
-            if (AfterBackground("type", posted, refuse, sentAtStart) is { } result)
+            var posted = BackgroundInput.Type(target, text, null, null, -1, null, Allowance(p));
+            if (AfterBackground("type", posted, refuse, sentAtStart, target) is { } result)
             {
                 if (Verified(result)) Overlay.Show(marker, MarkerVerb.Typing, target, caret: Caret.For(target));
                 return result;
@@ -1379,7 +1391,7 @@ internal static unsafe class Actions
     /// answer can hold (Core EditSelection.Unpack). Null when either message
     /// went unanswered or the answer cannot be trusted.
     /// </summary>
-    private static (uint Start, uint End)? ReadEditSelection(HWND edit)
+    internal static (uint Start, uint End)? ReadEditSelection(HWND edit)
     {
         nuint length, packed;
         if (PInvoke.SendMessageTimeout(edit, WmGetTextLength, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, EditMessageTimeoutMs, &length) == 0) return null;
@@ -1392,7 +1404,7 @@ internal static unsafe class Actions
     /// reads back as `before`, it is put back with EM_SETSEL (also when the
     /// read failed) and read back once more.
     /// </summary>
-    private static bool KeepEditSelection(HWND edit, (uint Start, uint End) before)
+    internal static bool KeepEditSelection(HWND edit, (uint Start, uint End) before)
     {
         if (ReadEditSelection(edit) == before) return true;
         nuint ignored;
@@ -1469,8 +1481,8 @@ internal static unsafe class Actions
         // The caret lookup (UIA) comes before every check before the first key.
         var caret = Caret.For(target);
         Overlay.Show(marker, MarkerVerb.Typing, target, caret: caret);
-        var posted = BackgroundInput.Key(target, keyName, repeat, 0, "pressKey");
-        if (AfterBackground("pressKey", posted, refuse, sentAtStart) is { } result) return result;
+        var posted = BackgroundInput.Key(target, keyName, repeat, [], "pressKey", Allowance(p));
+        if (AfterBackground("pressKey", posted, refuse, sentAtStart, target) is { } result) return result;
         if (!refuse) Focus.BringForwardForKeys(target);
         for (int n = 0; n < repeat; n++)
         {
@@ -1503,9 +1515,10 @@ internal static unsafe class Actions
         // The caret lookup (UIA) comes before every check before the key.
         var caret = Caret.For(target);
         Overlay.Show(marker, MarkerVerb.Typing, target, caret: caret);
-        // Posted keys carry no modifier state, so a chord is always real input.
-        var posted = BackgroundInput.Key(target, keyName, 1, mods.Count, "hotkey");
-        if (AfterBackground("hotkey", posted, refuse, sentAtStart) is { } result) return result;
+        // Ctrl and Shift go in the background to the windows that was measured
+        // with; any other chord is real input.
+        var posted = BackgroundInput.Key(target, keyName, 1, mods, "hotkey", Allowance(p));
+        if (AfterBackground("hotkey", posted, refuse, sentAtStart, target) is { } result) return result;
         if (!refuse) Focus.BringForwardForKeys(target);
         var keyPreflight = Focus.RequireKeyboard(target);
         // "using your keyboard" once the check passed; a posted command, not UIA.
@@ -1535,8 +1548,8 @@ internal static unsafe class Actions
         // A vertical wheel over an Edit or RichEdit control is posted
         // (BackgroundInput.Scroll); anything else is real input, as before.
         Input.ThrowIfStopping();
-        var posted = BackgroundInput.Scroll(target, x, y, amount, up: dy > 0, horizontal: dx != 0);
-        if (AfterBackground("scroll", posted, refuse, sentAtStart) is { } result) return result;
+        var posted = BackgroundInput.Scroll(target, x, y, amount, up: dy > 0, horizontal: dx != 0, Allowance(p));
+        if (AfterBackground("scroll", posted, refuse, sentAtStart, target) is { } result) return result;
         // The preflight re-runs the hit-test before every notch: a window that
         // moves over the point mid-scroll must not receive the rest.
         var preflight = Focus.RequirePointer(target, x, y);

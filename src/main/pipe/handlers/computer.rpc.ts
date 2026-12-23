@@ -166,6 +166,7 @@ const CONTROL_FIELDS: Record<Exclude<keyof ControlParams, 'action'>, FieldCheck>
   amount: isNumber,
   keepFront: isBoolean,
   personWindow: isBoolean,
+  tryBackground: isBoolean,
 };
 
 function parseControlParams(params: Record<string, unknown>): ControlParams {

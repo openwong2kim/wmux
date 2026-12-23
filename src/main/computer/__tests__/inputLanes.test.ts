@@ -165,6 +165,8 @@ describe('foregroundCertain', () => {
     ['click: plain left', { action: 'click' as const }, false],
     ['click: explicit plain left', { action: 'click' as const, button: 'left' as const, clickCount: 1, modifiers: [] }, false],
     ['hotkey: with modifiers (a chord)', { action: 'hotkey' as const, modifiers: ['ctrl' as const] }, true],
+    ['hotkey: Ctrl and Shift in the background (the helper decides)', { action: 'hotkey' as const, modifiers: ['ctrl' as const, 'shift' as const], background: true }, false],
+    ['hotkey: Alt in the background', { action: 'hotkey' as const, modifiers: ['ctrl' as const, 'alt' as const], background: true }, true],
     ['hotkey: without modifiers (a plain key)', { action: 'hotkey' as const, modifiers: [] }, false],
     ['hotkey: modifiers left out', { action: 'hotkey' as const }, false],
     ['type: plain text', { action: 'type' as const, text: 'hello' }, false],
