@@ -40,10 +40,11 @@ export function pageEvaluator(page: Page): JsonEvaluator {
  * webContents via browser.evaluate (CDP Runtime.evaluate, returnByValue), so it
  * works in packaged builds where the Playwright Page route does not.
  */
-export function rpcEvaluator(scope: BrowserTargetScope): JsonEvaluator {
+export function rpcEvaluator(scope: BrowserTargetScope, timeoutMs?: number): JsonEvaluator {
   return async (expression) => {
     const result = await sendScopedBrowserRpc<{ value: unknown }>('browser.evaluate', scope, {
       expression,
+      ...(timeoutMs !== undefined && { timeoutMs }),
     });
     return result.value;
   };

@@ -14,6 +14,7 @@
 // gate pass — a worker cannot self-certify.
 
 import type { A2aRemoteProgressV1 } from './a2aRemote';
+import type { LedgerDispatchBrowser } from './botBrowser';
 import type { CompletionEvidence } from './types';
 
 export const LEDGER_SCHEMA_VERSION = 1 as const;
@@ -354,6 +355,8 @@ export interface LedgerDispatch {
    *  Such a task runs only with the research preset, takes messages and
    *  resumes only from a clean wake, and starts again only in a new pane. */
   gatewayConnectors?: string[];
+  /** A bot's browser task: what it browses with. Written by main at dispatch. */
+  browser?: LedgerDispatchBrowser;
   /** Completion criteria for a research task, set only by main at dispatch
    *  (never by a worker): what the worker's evidence should show. A task's
    *  no-changes skip is known only after its run, so such a task has none;

@@ -30,7 +30,8 @@ const mockWebContents = {
         }
         // pointIsOnTarget asks whether the point still hits the element;
         // elementCenter asks where the element is.
-        if (expression.includes('elementFromPoint')) return { result: { value: true } };
+        // Is the point on it? (Finding the point scrolls first.)
+        if (expression.includes('elementFromPoint') && !expression.includes('scrollIntoView')) return { result: { value: true } };
         return { result: { value: { x: 120, y: 240 } } };
       }
       return {};
@@ -123,6 +124,22 @@ describe('browser.click.cdp under a touchscreen preset', () => {
     expect(sent.some((s) => s.method === 'Input.dispatchTouchEvent')).toBe(false);
     expect(types('Input.dispatchMouseEvent')).toContain('mousePressed');
     expect(types('Input.dispatchMouseEvent')).toContain('mouseReleased');
+  });
+
+  it('presses twice for a double click, with the mouse even on a touchscreen', async () => {
+    const router = register();
+    const presses = () => sent.filter((s) => s.method === 'Input.dispatchMouseEvent' && s.params.type !== 'mouseMoved').map((s) => [s.params.type, s.params.clickCount]);
+    for (const touchscreen of [false, true]) {
+      await emulate(router, touchscreen);
+      sent.length = 0;
+      const res = await call(router, 'browser.click.cdp', { selector: '[data-wmux-ref="3"]', clickCount: 2 });
+      expect(res).toMatchObject({ dispatch: 'mouse', clickCount: 2 });
+      expect(presses()).toEqual([['mousePressed', 1], ['mouseReleased', 1], ['mousePressed', 2], ['mouseReleased', 2]]);
+    }
+    await emulate(router, false);
+    sent.length = 0;
+    expect(await call(router, 'browser.click.cdp', { selector: '[data-wmux-ref="3"]' })).toMatchObject({ clickCount: 1 });
+    expect(presses()).toEqual([['mousePressed', 1], ['mouseReleased', 1]]);
   });
 
   it('drags with one finger: press, moves, lift', async () => {

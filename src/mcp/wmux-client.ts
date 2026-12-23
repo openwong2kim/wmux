@@ -4,6 +4,7 @@ import * as crypto from 'crypto';
 import { AsyncLocalStorage } from 'async_hooks';
 import type { RpcMethod, RpcResponse } from '../shared/rpc';
 import { getPipeName, getAuthTokenPath, getTcpPortPath } from '../shared/constants';
+import { BROWSER_WORKER_ENV } from '../shared/botBrowser';
 import { getConnectionScope, scopeOrRefuse } from './connectionScope';
 import { brokerStampFor } from './brokerStamp';
 import { LineFramer } from './lineFramer';
@@ -163,6 +164,13 @@ export function getCallerPtyId(): string | undefined {
 /** Run `fn` with a per-call callerPtyId source (see `callerPtyIdSource`). */
 export function runWithCallerPtyIdSource<T>(source: () => string | undefined, fn: () => T): T {
   return callerPtyIdSource.run(source, fn);
+}
+
+/** This server was launched for a bot's browser worker (WMUX_BROWSER_WORKER in
+ *  its environment): every envelope says so, and main answers its browser
+ *  calls only as that worker's. Such a worker runs its own server process. */
+export function isBrowserWorkerServer(): boolean {
+  return process.env[BROWSER_WORKER_ENV] === '1';
 }
 
 // The per-call claim of a shared Codex app-server call (#1778): main mints it
@@ -351,6 +359,7 @@ function attemptRpc(
     // Omitted, never '', when this caller has no known pane.
     const callerPtyId = getCallerPtyId();
     if (callerPtyId !== undefined) envelope.callerPtyId = callerPtyId;
+    if (isBrowserWorkerServer()) envelope.browserWorker = true;
     const mcpSession = getMcpSessionId();
     if (mcpSession !== undefined) envelope.mcpSession = mcpSession;
     const brokerStamp = brokerStampForTarget(target, method, params);

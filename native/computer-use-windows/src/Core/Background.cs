@@ -61,6 +61,20 @@ public enum BackgroundRefusal
     SecretField,
     FocusMoved,
     NothingPosted,
+    /// <summary>Nobody measured this window class; `tryBackground` posts to it anyway.</summary>
+    UnknownFramework,
+    /// <summary>A shortcut for the window the person types in: a shared key state would hold their keys down too.</summary>
+    ChordInFront,
+    /// <summary>The app did not answer in time, so a shortcut could arrive after its key state was put back.</summary>
+    ChordNotAnswering,
+    /// <summary>A right click on a toolkit window: its menu may open at the person's pointer.</summary>
+    MenuAtPointer,
+    /// <summary>A WinForms window with something over the point.</summary>
+    CoveredWinForms,
+    /// <summary>A text box whose selection could not be read, so the click would move its caret for good.</summary>
+    SelectionUnread,
+    /// <summary>A field that takes no focus: after the click the keys would go to another one.</summary>
+    FieldNotFocusable,
 }
 
 /// <summary>The target top-level window as read right before posting.</summary>
@@ -70,9 +84,17 @@ public readonly record struct TargetWindowState(bool Iconic, bool Visible, bool?
 /// <summary>
 /// What the action needs. `HasField`: `type` with an element index, so there
 /// is a field to click before the keys. `Text`: what `type` types.
-/// `Horizontal`: `scroll` left or right.
+/// `Horizontal`: `scroll` left or right. `TryUnknown`: the agent asked to
+/// post to a window class nobody measured (protocol `tryBackground`).
+/// `Toolkits`: MFC, Qt and WinForms windows and dialogs take posted input
+/// (protocol `neverFront`, or the agent asked with `tryBackground`).
+/// `CtrlShiftOnly`: the modifiers of a hotkey are Ctrl and Shift, the ones a
+/// background shortcut was measured with.
 /// </summary>
-public readonly record struct BackgroundRequest(InputAction Action, int Button = 0, int ClickCount = 1, int Modifiers = 0, bool HasField = false, string? Text = null, bool Horizontal = false);
+public readonly record struct BackgroundRequest(InputAction Action, int Button = 0, int ClickCount = 1, int Modifiers = 0, bool HasField = false, string? Text = null, bool Horizontal = false, bool TryUnknown = false, bool CtrlShiftOnly = false, bool Toolkits = false);
+
+/// <summary>Posted input beyond the windows that always get it: toolkit windows, and window classes nobody measured.</summary>
+public readonly record struct BackgroundAllowance(bool Toolkits, bool Unknown);
 
 /// <summary>
 /// The window that would get the messages. For a pointer action (and `type`
@@ -94,9 +116,10 @@ public readonly record struct BackgroundRequest(InputAction Action, int Button =
 /// <param name="WindowDpi">GetDpiForWindow of the receiver (or of the target window, when it already differs); 0 when unread.</param>
 /// <param name="MonitorDpi">The effective DPI of the monitor at the point; 0 when unread.</param>
 /// <param name="Multiline">For `scroll`: the receiver has ES_MULTILINE. A single-line Edit hands the wheel to its parent (a combo box would change its selection).</param>
+/// <param name="Uncovered">Nothing lies over the point: a real click there would reach this window. WinForms asks for that before it raises Click.</param>
 /// <param name="ScrollUnread">For `scroll`: the receiver did not answer where it is scrolled to, so a posted wheel could not be read back.</param>
 public readonly record struct Receiver(string ClassName, bool InTargetProcess, bool InClientArea = true, bool PopupAtPoint = false, bool TextControl = false, bool Secret = false, bool HitTestFailed = false,
-    bool ChildrenTruncated = false, uint WindowDpi = 96, uint MonitorDpi = 96, bool Multiline = false, bool ScrollUnread = false);
+    bool ChildrenTruncated = false, uint WindowDpi = 96, uint MonitorDpi = 96, bool Multiline = false, bool ScrollUnread = false, bool Uncovered = false);
 
 /// <summary>Where an Edit or RichEdit control is scrolled to: its first visible line and its line count (null: unanswered).</summary>
 public readonly record struct ScrollPosition(int? FirstLine, int? LineCount);
@@ -129,6 +152,9 @@ public readonly record struct BackgroundOutcome(Disposition Disposition, bool Fa
 
     /// <summary>For posted text that did not verify: Verify.Observed of the field's value at the end of the read-back.</summary>
     public string? Observed { get; init; }
+
+    /// <summary>What the agent should check after an unverified action (BackgroundInput.WithNote).</summary>
+    public string? Note { get; init; }
 
     /// <summary>protocol ActionDelivery for a posted action: our side effect means the user's pointer or foreground did not stay as it was.</summary>
     public string Delivery => SideEffect ? "foreground" : "background";
@@ -244,21 +270,121 @@ public static class Background
     /// <summary>
     /// The window classes posted input goes to: the measured ones (Chromium's
     /// render widget and its Chrome_WidgetWin_* frames, Notepad's
-    /// RichEditD2DPT and the RichEdit family) and the plain Edit control.
+    /// RichEditD2DPT and the RichEdit family, MFC, Qt and WinForms windows)
+    /// and the plain Edit control.
     /// Anything else gets real input: common controls such as buttons, list
     /// and tree views act on clicks through GetMessagePos (the user's real
     /// cursor), a combo box dropdown takes mouse capture, and WPF, UWP /
-    /// WinUI / XAML islands, Qt, Java, Flutter, SDL, games reading raw input
+    /// WinUI / XAML islands, Java, Flutter, SDL, games reading raw input
     /// or custom controls may drop posted input without a trace. Window
     /// class names are case-insensitive.
     /// </summary>
-    public static bool AcceptsPostedInput(string className)
+    public static bool AcceptsPostedInput(string className, bool toolkits = false)
     {
         if (className.Length == 0) return false;
+        if (toolkits && (DrawsItself(className) || IsPlainEdit(className))) return true;
         if (IsChromiumWidget(className)) return true;
         if (className.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)) return true; // RichEdit20W, RICHEDIT50W, RichEditD2DPT
         return string.Equals(className, "Edit", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The windows MFC (frames, views, a program's own) and Qt (`Qt6121QWindowIcon`, `Qt5QWindow...`)
+    /// draw themselves. Measured covered by another window: they take every
+    /// click, the wheel and keys from the message, at the point it names. The
+    /// standard controls inside an MFC window have classes of their own.
+    /// </summary>
+    public static bool TakesPostedClicks(string className)
+    {
+        if (className.StartsWith("AfxFrameOrView", StringComparison.OrdinalIgnoreCase) || className.StartsWith("AfxMDIFrame", StringComparison.OrdinalIgnoreCase)
+            || className.StartsWith("AfxWnd", StringComparison.OrdinalIgnoreCase)) return true;
+        // A program's own window: Afx:<module address>:... A control bar,
+        // toolbar or ribbon has a name there (Afx:ToolBar:...): not measured.
+        if (className.StartsWith("Afx:", StringComparison.OrdinalIgnoreCase))
+        {
+            var module = className.AsSpan(4);
+            int colon = module.IndexOf(':');
+            if (colon >= 0) module = module[..colon];
+            return module.Length > 0 && module.IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
+        }
+        if (!className.StartsWith("Qt", StringComparison.OrdinalIgnoreCase)) return false;
+        int i = 2;
+        while (i < className.Length && char.IsAsciiDigit(className[i])) i++;
+        return className.AsSpan(i).StartsWith("QWindow", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A dialog itself (#32770, which is also what a program made of a single
+    /// dialog is) and a Static in it that the program made clickable.
+    /// Measured covered: every click arrives at the point, and the wheel on
+    /// the dialog. Keys do not (the dialog takes them for its controls).
+    /// </summary>
+    public static bool IsDialogSurface(string className) => className == "#32770" || string.Equals(className, "Static", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Windows' own controls and WPF: known not to take posted clicks. The
+    /// controls act at the person's real pointer (GetMessagePos), WPF drops
+    /// them, so `tryBackground` does not reach them either.
+    /// </summary>
+    public static bool KnownNotToTakePosts(string className)
+    {
+        // WinForms registers the same controls as WindowsForms10.<class>.app...
+        const string winForms = "WindowsForms10.";
+        if (className.StartsWith(winForms, StringComparison.OrdinalIgnoreCase))
+        {
+            int end = className.IndexOf(".app.", StringComparison.OrdinalIgnoreCase);
+            className = end > winForms.Length ? className[winForms.Length..end] : className[winForms.Length..];
+        }
+        return className.StartsWith("Sys", StringComparison.OrdinalIgnoreCase)
+            || className.StartsWith("HwndWrapper[", StringComparison.OrdinalIgnoreCase)
+            || className.ToUpperInvariant() is "BUTTON" or "LISTBOX" or "COMBOBOX" or "COMBOLBOX" or "COMBOBOXEX32" or "SCROLLBAR" or "TOOLBARWINDOW32" or "#32768";
+    }
+
+    /// <summary>A window of a measured toolkit (docs: Toolkit windows).</summary>
+    public static bool DrawsItself(string className) => TakesPostedClicks(className) || IsWinFormsWindow(className) || IsDialogSurface(className);
+
+    /// <summary>The agent asked for it, and nothing is known against this class.</summary>
+    public static bool Tries(BackgroundRequest r, string className) =>
+        r.TryUnknown && className.Length > 0 && !KnownNotToTakePosts(className) && (!AcceptsPostedInput(className, toolkits: true) || IsWinFormsWindow(className));
+
+    /// <summary>Whether posted clicks go to a target window of this class at all; the receiver at the point is checked on its own (Plan).</summary>
+    public static bool TakesClicks(BackgroundAllowance allow, string className) =>
+        IsChromiumWidget(className) || (allow.Toolkits && DrawsItself(className)) || (allow.Unknown && !AcceptsPostedInput(className, toolkits: true) && Unmeasured(className) == BackgroundRefusal.UnknownFramework);
+
+    /// <summary>Why a class posted input does not go to is refused: nobody measured it (`tryBackground` may help), or it is known not to work.</summary>
+    public static BackgroundRefusal Unmeasured(string className) =>
+        className.Length == 0 || KnownNotToTakePosts(className) ? BackgroundRefusal.UnsupportedFramework : BackgroundRefusal.UnknownFramework;
+
+    /// <summary>
+    /// Whether a posted click on a field is enough to type after it, where
+    /// UIA does not confirm the focus: these windows hold their fields
+    /// without a window of their own, and report focus only while in front.
+    /// The field must still be at the point, and its value is read back.
+    /// </summary>
+    public static bool ClickGivesFocus(BackgroundRequest r, string className) => (r.Toolkits && TakesPostedClicks(className)) || Tries(r, className);
+
+    /// <summary>
+    /// One window for the whole content, so keys go to it even while the
+    /// thread reports no focused window (it does not while in the background).
+    /// </summary>
+    public static bool IsSingleWindow(BackgroundRequest r, string className) => r.Toolkits && TakesPostedClicks(className) && className.StartsWith("Qt", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Where a shortcut works in the background: the helper shares the
+    /// window's key state while it posts (measured covered). Only posted, a
+    /// shortcut types its letter, so it is never sent that way.
+    /// </summary>
+    public static bool TakesChords(BackgroundRequest r, string className) =>
+        (r.Toolkits && (TakesPostedClicks(className) || IsWinFormsWindow(className))) || Tries(r, className);
+
+    /// <summary>
+    /// A window WinForms draws itself (a form, a panel, a control of the
+    /// app's own). Measured covered: keys, shortcuts and the wheel work, but a
+    /// double click never arrived (WinForms asks which window is really at the
+    /// point), so mouse clicks are not posted to it.
+    /// </summary>
+    public static bool IsWinFormsWindow(string className) =>
+        className.StartsWith("WindowsForms10.Window.", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The window classes a posted vertical wheel goes to: only those it was
@@ -269,8 +395,9 @@ public static class Background
     /// ignored the wheel would end unverified where real input would have
     /// scrolled, so it keeps real input.
     /// </summary>
-    public static bool AcceptsPostedWheel(string className) =>
-        IsPlainEdit(className)
+    public static bool AcceptsPostedWheel(string className, bool toolkits = false) =>
+        (toolkits && IsPlainEdit(className))
+        || string.Equals(className, "Edit", StringComparison.OrdinalIgnoreCase)
         || string.Equals(className, "RichEdit20W", StringComparison.OrdinalIgnoreCase)
         || string.Equals(className, "RICHEDIT50W", StringComparison.OrdinalIgnoreCase);
 
@@ -281,11 +408,15 @@ public static class Background
     public const uint EsPassword = 0x0020;
 
     /// <summary>
-    /// The plain Win32 Edit control. UIA reports its keyboard focus only while
+    /// The plain Win32 Edit control, or a WinForms text box, which is one under
+    /// a class name of its own. UIA reports its keyboard focus only while
     /// its window is in front, so in the background its focus is read from
     /// its own thread (GetGUIThreadInfo's hwndFocus).
     /// </summary>
-    public static bool IsPlainEdit(string className) => string.Equals(className, "Edit", StringComparison.OrdinalIgnoreCase);
+    public static bool IsPlainEdit(string className) => string.Equals(className, "Edit", StringComparison.OrdinalIgnoreCase)
+        || IsWinFormsTextBox(className);
+
+    public static bool IsWinFormsTextBox(string className) => className.StartsWith("WindowsForms10.EDIT.", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether the clicked field has keyboard focus: UIA says so (the system's
@@ -352,7 +483,7 @@ public static class Background
                 if (r.Modifiers > 0) return BackgroundRefusal.Modifiers;
                 if (r.ClickCount is < 1 or > 3 || (r.Button == 1 && r.ClickCount != 1)) return BackgroundRefusal.MultiClick;
                 return BackgroundRefusal.None;
-            case InputAction.Hotkey when r.Modifiers > 0:
+            case InputAction.Hotkey when r.Modifiers > 0 && !r.CtrlShiftOnly:
                 return BackgroundRefusal.Chord;
             case InputAction.Type when r.Text != null && MovesFocus(r.Text):
                 return BackgroundRefusal.FocusMovingText;
@@ -371,6 +502,8 @@ public static class Background
     /// </summary>
     public static BackgroundRefusal ClickNeedsChromium(BackgroundRequest r, string receiverClass)
     {
+        if (Tries(r, receiverClass)) return BackgroundRefusal.None;
+        if (r.Toolkits && DrawsItself(receiverClass)) return r.Button == 0 || r.TryUnknown ? BackgroundRefusal.None : BackgroundRefusal.MenuAtPointer;
         if (r.Action != InputAction.Click || (r.Button == 0 && r.ClickCount == 1) || IsChromiumWidget(receiverClass)) return BackgroundRefusal.None;
         return r.Button != 0 ? BackgroundRefusal.Button : BackgroundRefusal.MultiClick;
     }
@@ -394,7 +527,7 @@ public static class Background
     }
 
     /// <summary>What a pointer receiver must be (a click, or the click before `type` keys).</summary>
-    private static BackgroundRefusal PointerReceiverRefusal(Receiver? r)
+    private static BackgroundRefusal PointerReceiverRefusal(Receiver? r, BackgroundRequest q)
     {
         if (r is { HitTestFailed: true }) return BackgroundRefusal.HitTestFailed;
         if (r is { ChildrenTruncated: true }) return BackgroundRefusal.TooManyChildren;
@@ -402,7 +535,10 @@ public static class Background
         if (!DpiMatches(rec.WindowDpi, rec.MonitorDpi)) return BackgroundRefusal.DpiMismatch;
         if (rec.PopupAtPoint) return BackgroundRefusal.PopupAtPoint;
         if (!rec.InClientArea) return BackgroundRefusal.NonClientArea;
-        if (!AcceptsPostedInput(rec.ClassName)) return BackgroundRefusal.UnsupportedFramework;
+        if (Tries(q, rec.ClassName)) return BackgroundRefusal.None;
+        if (!AcceptsPostedInput(rec.ClassName, q.Toolkits)) return Unmeasured(rec.ClassName);
+        if (IsDialogSurface(rec.ClassName) && q.Action == InputAction.Type) return BackgroundRefusal.UnsupportedFramework;
+        if (IsWinFormsWindow(rec.ClassName) && q.Action != InputAction.Scroll && !(q.Action == InputAction.Click && rec.Uncovered)) return BackgroundRefusal.CoveredWinForms;
         return BackgroundRefusal.None;
     }
 
@@ -416,15 +552,17 @@ public static class Background
         switch (request.Action)
         {
             case InputAction.Click:
-                refusal = PointerReceiverRefusal(receiver);
+                refusal = PointerReceiverRefusal(receiver, request);
                 if (refusal == BackgroundRefusal.None) refusal = ClickNeedsChromium(request, receiver!.Value.ClassName);
                 return refusal != BackgroundRefusal.None ? BackgroundPlan.Refuse(refusal) : new(BackgroundRefusal.None, true, false);
             case InputAction.Scroll:
                 // The wheel goes where a click at the point would, with the
                 // same checks; its notches are the plan's pointer step.
-                refusal = PointerReceiverRefusal(receiver);
+                refusal = PointerReceiverRefusal(receiver, request);
                 if (refusal != BackgroundRefusal.None) return BackgroundPlan.Refuse(refusal);
-                if (!AcceptsPostedWheel(receiver!.Value.ClassName) || !receiver.Value.Multiline) return BackgroundPlan.Refuse(BackgroundRefusal.WheelUnsupported);
+                // These draw and scroll themselves: there is no position to read.
+                if (TakesChords(request, receiver!.Value.ClassName) || receiver.Value.ClassName == "#32770") return new(BackgroundRefusal.None, true, false);
+                if (!AcceptsPostedWheel(receiver!.Value.ClassName, request.Toolkits) || !receiver.Value.Multiline) return BackgroundPlan.Refuse(BackgroundRefusal.WheelUnsupported);
                 if (receiver.Value.ScrollUnread) return BackgroundPlan.Refuse(BackgroundRefusal.NotAnswering);
                 return new(BackgroundRefusal.None, true, false);
             case InputAction.Type when request.HasField:
@@ -432,7 +570,7 @@ public static class Background
                 // keys that no posted click preceded, and for any other app it
                 // moves focus inside the target without UIA SetFocus (which
                 // can raise the window).
-                refusal = PointerReceiverRefusal(receiver);
+                refusal = PointerReceiverRefusal(receiver, request);
                 if (refusal != BackgroundRefusal.None) return BackgroundPlan.Refuse(refusal);
                 if (receiver!.Value.Secret) return BackgroundPlan.Refuse(BackgroundRefusal.SecretField);
                 return new(BackgroundRefusal.None, true, true);
@@ -440,8 +578,11 @@ public static class Background
                 // Keys into whatever the target thread has focused.
                 if (receiver is not { } r) return BackgroundPlan.Refuse(BackgroundRefusal.NoFocusedControl);
                 if (!r.InTargetProcess) return BackgroundPlan.Refuse(BackgroundRefusal.NoFocusedControl);
+                if (!AcceptsPostedInput(r.ClassName, toolkits: true) && !Tries(request, r.ClassName)) return BackgroundPlan.Refuse(Unmeasured(r.ClassName));
+                if (request.Modifiers > 0 && !TakesChords(request, r.ClassName) && !(request.Toolkits && IsWinFormsTextBox(r.ClassName))) return BackgroundPlan.Refuse(BackgroundRefusal.Chord);
+                if (TakesChords(request, r.ClassName)) return r.Secret ? BackgroundPlan.Refuse(BackgroundRefusal.SecretField) : new(BackgroundRefusal.None, false, true);
                 if (IsChromiumWidget(r.ClassName)) return BackgroundPlan.Refuse(BackgroundRefusal.ChromiumNeedsClick);
-                if (!AcceptsPostedInput(r.ClassName)) return BackgroundPlan.Refuse(BackgroundRefusal.UnsupportedFramework);
+                if (!AcceptsPostedInput(r.ClassName, request.Toolkits)) return BackgroundPlan.Refuse(Unmeasured(r.ClassName));
                 if (!r.TextControl) return BackgroundPlan.Refuse(BackgroundRefusal.NotATextControl);
                 if (r.Secret) return BackgroundPlan.Refuse(BackgroundRefusal.SecretField);
                 return new(BackgroundRefusal.None, false, true);
@@ -537,18 +678,19 @@ public static class Background
     /// posted at the element's point instead of failing the way `why` says:
     /// only under `refuse`, with the target not in front, nothing sent during
     /// the action (DoDefaultAction certainly did not run, or did not apply),
-    /// and a Chromium or Electron target window, where a posted click is
-    /// measured to land on a covered window, fully covered included, without
-    /// taking the front or the cursor. Two refusals qualify: a pattern call
+    /// and a target window that takes posted clicks (TakesClicks): a Chromium
+    /// or Electron one, where a posted click is measured to land on a covered
+    /// window, fully covered included, without taking the front or the
+    /// cursor, or a toolkit or unmeasured one where the request allows it. Two refusals qualify: a pattern call
     /// that would raise the window (needs_foreground), and an element of the
     /// target process whose accessibility parents no longer reach the target
     /// window, which is what Chromium does to a fully covered window's page
     /// (it answered element_stale before). The caller also proves with the
-    /// page's own hit test (HitPathReaches) that the point lands on the
+    /// page's or window's own hit test (HitPathReaches) that the point lands on the
     /// element.
     /// </summary>
-    public static bool PostInsteadOfPattern(PatternRefusal why, bool refuseForeground, bool targetInFront, bool chromiumWindow, bool sentDuringAction) =>
-        why != PatternRefusal.Other && refuseForeground && !targetInFront && chromiumWindow && !sentDuringAction;
+    public static bool PostInsteadOfPattern(PatternRefusal why, bool refuseForeground, bool targetInFront, bool takesPostedClicks, bool sentDuringAction) =>
+        why != PatternRefusal.Other && refuseForeground && !targetInFront && takesPostedClicks && !sentDuringAction;
 
     /// <summary>
     /// An approximate hit test over any accessibility tree, after Chromium's
@@ -699,10 +841,18 @@ public static class Background
         BackgroundRefusal.OtherDesktop => "the target window is on another virtual desktop",
         BackgroundRefusal.Elevated => "the target runs at a higher integrity level",
         BackgroundRefusal.Modifiers => "posted clicks cannot carry modifier keys",
-        BackgroundRefusal.Button => "only a left click is posted, and a right click only to a Chromium-based window",
-        BackgroundRefusal.MultiClick => "only a single click is posted, and a double or triple click only to a Chromium-based window",
+        BackgroundRefusal.Button => "only a left click is posted, and a right click only to a Chromium-based, MFC or Qt window",
+        BackgroundRefusal.MultiClick => "only a single click is posted, and a double or triple click only to a Chromium-based, MFC or Qt window",
         BackgroundRefusal.Scroll => "a horizontal wheel is not posted",
-        BackgroundRefusal.Chord => "posted keys cannot carry modifier keys",
+        BackgroundRefusal.Chord => "a shortcut with Alt or the Windows key, or one for this window, is not sent in the background",
+        BackgroundRefusal.ChordInFront => "the app shares its keyboard with the window in front, so a background shortcut would hold down the user's keys too",
+        BackgroundRefusal.ChordNotAnswering => "the app did not answer in time for a shortcut",
+        BackgroundRefusal.MenuAtPointer => "many programs of this kind open their menu at the user's real pointer, over their work; tryBackground: true sends the right click anyway",
+        BackgroundRefusal.CoveredWinForms => "this window acts on a click only where nothing covers it; tryBackground: true sends it anyway",
+        BackgroundRefusal.SelectionUnread => "the text box did not tell where its caret is",
+        BackgroundRefusal.FieldNotFocusable => "the field is disabled or takes no keyboard focus",
+        // Main passes a text on to the agent when it names the field (ComputerService).
+        BackgroundRefusal.UnknownFramework => "wmux does not know whether that window takes background input; tryBackground: true tries it",
         BackgroundRefusal.FocusMovingText => "the text has a Tab or another control character that can move focus",
         BackgroundRefusal.NoReceiver => "no window of the target process is at that point",
         BackgroundRefusal.HitTestFailed => "a window at that point did not answer a hit test in time",

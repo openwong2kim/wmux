@@ -9,11 +9,18 @@
  */
 import { getLeafPanes, getWorkspaceLeafPanes, type WorkspacePaneOwner } from './paneUtils';
 import type { Pane, PaneLeaf, Surface } from './types';
+import { botOfBrowserPartition } from './botBrowser';
 
 export const PRIVATE_BROWSER_PARTITION = 'wmux-private';
 
 export function isPrivateBrowserPartition(partition: string | undefined | null): boolean {
   return partition === PRIVATE_BROWSER_PARTITION;
+}
+
+/** Tabs of one kind share a profile rule: private, one bot's own, or normal.
+ *  Reuse and a profile switch stay within a kind. */
+export function browserTabKind(partition: string | undefined | null): string {
+  return isPrivateBrowserPartition(partition) ? 'private' : botOfBrowserPartition(partition) ?? 'normal';
 }
 
 export function isPrivateBrowserSurface(

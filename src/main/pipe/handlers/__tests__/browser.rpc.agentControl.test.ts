@@ -35,6 +35,7 @@ function setup() {
   const revoked = new Map<string, Error>();
   let registered = true;
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn((surfaceId?: string) => (registered && (!surfaceId || surfaceId === SURFACE.surfaceId) ? SURFACE : null)),
     waitForTarget: vi.fn(async () => SURFACE),
     ensureAwake: vi.fn(async () => null),

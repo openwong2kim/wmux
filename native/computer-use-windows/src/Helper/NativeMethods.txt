@@ -77,6 +77,10 @@ VerQueryValue
 SendInput
 MapVirtualKey
 GetAsyncKeyState
+AttachThreadInput
+GetKeyboardState
+SetKeyboardState
+GetCurrentThreadId
 // Background (posted) input
 PostMessage
 IsWindowEnabled

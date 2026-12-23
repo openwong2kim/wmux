@@ -127,6 +127,9 @@ interface Live {
   /** The wake queue (bot.setJob reads the running wake's reason; bot.create
    *  queues a greeting). Absent in tests that do not need it. */
   queue?: WakeQueue;
+  /** The saved conversations, written once more at quit. Absent in tests
+   *  that do not need them. */
+  sessions?: BotSessionStore;
 }
 
 /** The ports bot.setJob reads: the running wake of a bot and the room to
@@ -206,13 +209,14 @@ export interface RemovePorts {
 }
 
 /** What else a removed bot leaves behind: its approval requests still
- *  waiting expire (their cards close), and its skills and work items are
- *  dropped. */
+ *  waiting expire (their cards close), its skills and work items are
+ *  dropped, and its browser profile is cleared. */
 export async function forgetRemovedBot(botId: string): Promise<void> {
-  const [{ getApprovalService }, { getBotSkillStore }, { getBotWorkItemStore }] = await Promise.all([
+  const [{ getApprovalService }, { getBotSkillStore }, { getBotWorkItemStore }, { getBotBrowserClearer }] = await Promise.all([
     import('../../factory/approvals'),
     import('../../factory/botSkills'),
     import('../../factory/botWorkItems'),
+    import('../../browser-session/botBrowserSession'),
   ]);
   try {
     getApprovalService()?.botRemoved(botId);
@@ -228,6 +232,11 @@ export async function forgetRemovedBot(botId: string): Promise<void> {
     await getBotWorkItemStore()?.remove(botId);
   } catch (err) {
     console.warn(`[factory] bot.remove: ${botId}'s work items not removed: ${String(err)}`);
+  }
+  try {
+    await getBotBrowserClearer()?.(botId);
+  } catch (err) {
+    console.warn(`[factory] bot.remove: ${botId}'s browser data not cleared: ${String(err)}`);
   }
 }
 
@@ -757,7 +766,7 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
       } catch (err) {
         console.warn(`[factory] bot fan-out wakes are not wired: ${String(err)}`);
       }
-      live = { store, runtime, queue };
+      live = { store, runtime, queue, sessions };
       // A window that listed the bots before start read an empty list, and a
       // store whose bots are all off sends no status: tell it to read again.
       send({ type: 'bots-changed' });
@@ -787,6 +796,8 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
       setGuestWorkspaceStore(null);
       setFactorySettingsStore(null);
       await l?.store.flush().catch(() => undefined);
+      // Again if a save failed before: the conversations' marks with it.
+      await l?.sessions?.flush().catch(() => undefined);
       await workspaceRepos?.flush().catch(() => undefined);
     },
   };

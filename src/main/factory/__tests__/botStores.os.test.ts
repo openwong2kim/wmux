@@ -460,6 +460,16 @@ describe('BotStore', () => {
     expect(t.listRemoved().map((r) => [r.name, r.hue])).toEqual([['Developer', IDENTITY_SPREAD[0]], ['Other', IDENTITY_SPREAD[1]]]);
   });
 
+  it('a new bot never takes a removed bot\'s id', async () => {
+    const ids = ['bot-000000aa', 'bot-000000aa', 'bot-000000ab'];
+    const s = new BotStore(botsFilePath(dir), { now, newId: () => ids.shift() ?? 'bot-000000aa', platform: 'darwin' });
+    const a = s.create({ workspaceId: 'ws-1', name: 'Gone' });
+    if (!a.ok) throw new Error('create');
+    s.remove(a.bot.id);
+    expect(s.create({ workspaceId: 'ws-1', name: 'New' })).toMatchObject({ ok: true, bot: { id: 'bot-000000ab' } });
+    await s.flush();
+  });
+
   it('clearRemoved: the tombstone stays (its name for its cards), marked out of the Archive, across a relaunch', async () => {
     const s = newStore();
     const a = s.create({ workspaceId: 'ws-1', name: 'Gone' });

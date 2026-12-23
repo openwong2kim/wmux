@@ -312,6 +312,9 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
       && d.gatewayConnectors.every((n) => typeof n === 'string' && /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(n) && d.connectors!.includes(n))
       ? { gatewayConnectors: [...d.gatewayConnectors] }
       : {}),
+    ...(d.browser?.source === 'bot' || d.browser?.source === 'owner_chrome'
+      ? { browser: { source: d.browser.source, ...(d.browser.signedIn === true ? { signedIn: true as const } : {}) } }
+      : {}),
     ...((() => { const c = sanitizeTaskCriteria(d.criteria); return c ? { criteria: c } : {}; })()),
     ...(d.reconciled === true ? { reconciled: true as const } : {}),
     // A nested task's lineage and stored write scope (#3021), each kept only

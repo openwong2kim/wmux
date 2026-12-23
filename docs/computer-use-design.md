@@ -394,7 +394,12 @@ snapshot is the v1.1 token saver.
       multiline Edit, RichEdit20W or RICHEDIT50W control and answers
       `needs_foreground` for any other window. So do a right click and a
       double or triple left click: the helper posts them to a Chromium or
-      Electron window and answers `needs_foreground` for any other.
+      Electron window and answers `needs_foreground` for any other. Under
+      `never` (sent as `neverFront`), or when the agent passes
+      `tryBackground: true`, the helper also posts to MFC, Qt and WinForms
+      windows and dialogs, and a hotkey with only Ctrl and Shift goes with
+      `refuse`. `tryBackground` alone reaches window classes nobody measured
+      (`docs/computer-use-windows.md`).
     - macOS, the rows of the macOS helper's `foregroundReason` that depend
       on the action alone: a button other than left, and more than two
       clicks. A scroll, a double click, a click or hotkey with modifiers

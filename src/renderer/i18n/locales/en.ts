@@ -7138,6 +7138,7 @@ export const en = {
   'botsPage.hermes.prepareFailed': "wmux couldn't get its own copy of what Hermes needs. It tries again by itself every few minutes.",
   'botsPage.hermes.plugins': "wmux's own Hermes has plugins, and bots run without any. Remove what is in {place}, then check again.",
   'botsPage.hermes.optionalFailed': "wmux couldn't get the packages some model providers and web search services need, such as Anthropic, Bedrock or Exa. The others work; it tries again later.",
+  'botsPage.hermes.optionalMissing': "wmux couldn't get the packages some model providers and web search services need, such as Anthropic, Bedrock or Exa. It tries again later.",
   'botsPage.hermes.notSetUp': "wmux runs its own Hermes, separate from yours, and never reads your Hermes's settings or keys. So you pick a model and sign in once more there.",
   'botsPage.hermes.setup': "Set up Hermes for wmux",
   'botsPage.hermes.setupOpened': "Finish the Hermes setup in the terminal tab, then come back to Bots.",
