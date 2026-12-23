@@ -47,7 +47,7 @@ export interface AgentTreeStopDeps {
   /** PIDs in the tree that are not the agent's to stop, nor is anything
    *  below them. Asked at every read of the table. */
   keep?: () => readonly number[];
-  /** The command lines of `pids` (default: `ps`); null when it cannot tell. */
+  /** The command lines of `pids` (default: on Linux the native table when it reads, else `ps`); null when it cannot tell. */
   commands?: (pids: readonly number[]) => Promise<ReadonlyMap<number, string> | null>;
   log?: (line: string) => void;
   interruptWaitMs?: number;
@@ -119,7 +119,9 @@ async function readTable(): Promise<ProcRow[] | null> {
 /** `python -m hermes_cli.main … gateway run`, or `…/hermes_cli/main.py …`. */
 const GATEWAY_COMMAND = /hermes_cli[./\\]main(?:\.py)?\s(?:.*\s)?gateway\s+run(?:\s|$)/;
 
-function readCommands(pids: readonly number[]): Promise<ReadonlyMap<number, string> | null> {
+async function readCommands(pids: readonly number[]): Promise<ReadonlyMap<number, string> | null> {
+  const native = await readLinuxProcessTable(true);
+  if (native) return new Map(native.filter((r) => pids.includes(r.pid)).map((r) => [r.pid, r.args ?? '']));
   return new Promise((resolve) => {
     execFile('ps', ['-o', 'pid=,command=', '-ww', '-p', pids.join(',')], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024 }, (_err, stdout) => {
       // `ps` exits 1 when one of them is gone; what it printed still holds.
