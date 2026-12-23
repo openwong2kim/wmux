@@ -1477,6 +1477,9 @@ export async function gatedPasteSubmit(
   guard?.notePasted?.(pasted);
   // A large paste needs time to drain before the Enter.
   await sleep(pasteSubmitDelayMs(agent ?? null, typed.length));
+  /** The daemon took the paste back whole. Typed again later, a conversation already cleared is not cleared again. */
+  const takenOut = (refusal: GatedSubmitRefusal): GatedSubmitRefusal =>
+    withFresh({ ...refusal, pasted: true, cleared: true, pasteShown: true, takenBack: true });
   /** Not submitted; take the text back out. The daemon does it row by row and
    *  says whether the box is empty; with no such daemon, or a plain line
    *  instead of an input box (a shell's), one Ctrl+U — best effort, reported as such. Only
@@ -1485,8 +1488,7 @@ export async function gatedPasteSubmit(
   const takeBack = async (refusal: GatedSubmitRefusal): Promise<GatedSubmitRefusal> => {
     const own = guard?.takeBackOwn ? await guard.takeBackOwn(pasted) : null;
     // `unknown`: it may still be erasing, so a key of ours would only get in its way.
-    // Typed again later, a cleared conversation is not cleared again.
-    if (own === 'gone') return withFresh({ ...refusal, pasted: true, cleared: true, pasteShown: true, takenBack: true });
+    if (own === 'gone') return takenOut(refusal);
     if (own !== null && own !== 'no-box') return { ...refusal, pasted: true, cleared: false, pasteShown: true };
     let cleared = false;
     try {
@@ -1506,11 +1508,16 @@ export async function gatedPasteSubmit(
     await sleep(submitProfileForAgent(agent).submitDelayMs);
     atEnter = await deliveryGateCheck(gate, ptyId, notSubmitted);
   }
-  // Still refused: the text stays where it is. An undecided gate is no proof
-  // the composer holds only our paste, so it is never cleared on that.
-  if (atEnter) return { ...atEnter, pasted: true };
   // What the pane shows of this paste.
   const enterCheck: DeliveryCheck = { phase: 'enter', ...shownOf(pasted) };
+  // Still undecided: that is no proof the composer holds only our paste, so
+  // main clears nothing on it. The daemon's take-back brings its own proof (the
+  // agent's box shows exactly this text, no key since), and is asked for it.
+  // An approval or a usage hold: nothing is typed.
+  if (atEnter?.reason === 'gate_unavailable' && guard?.takeBackOwn && (await verifyAgent?.(enterCheck))?.pasteShown
+    && (await guard.takeBackOwn(pasted)) === 'gone') return takenOut(atEnter);
+  // Still refused: the text stays where it is.
+  if (atEnter) return { ...atEnter, pasted: true };
   const guardAtEnter = guard ? await guard.beforeEnter() : null;
   if (guardAtEnter && guard?.leaveOnEnterRefusal) return { ...guardAtEnter, pasted: true, cleared: false };
   if (guardAtEnter) {

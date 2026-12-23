@@ -16,6 +16,7 @@ import { sendToRenderer } from '../_bridge';
 vi.mock('../_bridge', () => ({ sendToRenderer: vi.fn() }));
 
 const FREE = '⏺ Done.\n\n──────────\n❯ ';
+const DIALOG = 'Do you want to proceed?\n\n❯ 1. Yes\n  2. No\n\nEsc to cancel';
 const PROCESS: DeliveryPresence = { tier: 'process', slug: 'claude', input: 'full', bracketedPaste: true };
 /** At the Enter: the box does not show this paste (Claude collapsed or scrolled it), so it is left there. */
 const NOT_SHOWN: DeliveryPresence = { tier: 'none', reason: 'composer-busy', pasteShown: false };
@@ -33,6 +34,8 @@ let lagReads: Record<string, number>;
 /** How many reads each write to a pane stays uncounted for. */
 let lagAfterWrite: Record<string, number>;
 let logs: string[];
+/** What the gate reads of the screen, the last one kept (null: unreadable); empty: a free pane. */
+let screens: Array<string | null>;
 /** The daemon reports no input count (an older daemon). */
 let noCount: boolean;
 let turnStartedAt: number | undefined;
@@ -124,7 +127,10 @@ function harness() {
         onPresence(check.phase);
         return answers.length > 1 ? answers.shift() : answers[0];
       },
-      readScreenText: async () => FREE,
+      readScreenText: async () => {
+        const text = screens.length > 1 ? screens.shift() : screens[0];
+        return text === undefined ? FREE : text;
+      },
       readTurnStartedAt: () => turnStartedAt,
       sleep: async (ms: number) => {
         clock += ms;
@@ -172,6 +178,7 @@ beforeEach(() => {
   lagReads = {};
   lagAfterWrite = {};
   logs = [];
+  screens = [];
   noCount = false;
   daemonHold = null;
   unreadable = 0;
@@ -390,6 +397,44 @@ describe('a paste left unsent in the input box (#3390)', () => {
         answers = [PROCESS];
         writes = [];
         keys['pty-a'] = 0;
+        stops('pty-a');
+        await vi.waitFor(() => expect(written()).toEqual(['\x1b[200~a reply\x1b[201~', '\r']), { timeout: 5_000 });
+      }
+    });
+
+    it('a gate still undecided at the Enter: taken back whole on the daemon\'s proof and typed later; anything less stays as it was', async () => {
+      const SHOWN: DeliveryPresence = { ...PROCESS, pasteShown: true } as DeliveryPresence;
+      const opts = { senderTaskIds: ['t-1'] };
+      for (const [takeBack, atEnter, screen, reason, asked] of [
+        ['gone', SHOWN, null, 'gate_unavailable', 1],
+        ['left', SHOWN, null, 'gate_unavailable', 1],
+        ['no-box', SHOWN, null, 'gate_unavailable', 1],
+        // The daemon does not find it in the agent's box: not asked to erase.
+        ['gone', NOT_SHOWN, null, 'gate_unavailable', 0],
+        // A dialog on the screen: no key at all.
+        ['gone', SHOWN, DIALOG, 'approval_pending', 0],
+      ] as const) {
+        const name = `${takeBack} ${reason} ${asked}`;
+        writes = [];
+        keys = {};
+        screens = [FREE, screen];
+        daemonHold = { held: {}, reports: [], accept: true, takeBack };
+        const wiring = harness();
+        answers = [PROCESS, PROCESS, atEnter];
+        const gone = takeBack === 'gone' && asked === 1;
+        const res = await wiring.gatedSubmit('pty-a', 'a reply', 'Claude Code', opts);
+        expect(res, name).toMatchObject({ ok: false, reason, pasted: true, ...(gone ? { cleared: true, takenBack: true, stored: true } : {}) });
+        if (!gone) expect(res, name).not.toHaveProperty('stored');
+        expect(daemonHold.asked ?? [], name).toHaveLength(asked);
+        expect(writes.map((w) => w.data), name).toEqual(['\x1b[200~a reply\x1b[201~']);
+        if (takeBack === 'left') expect(daemonHold.held['pty-a']).toBe(true);
+        // Left where it is, nothing taken back: the daemon is told, as before.
+        expect(daemonHold.reports, name).toHaveLength(takeBack === 'no-box' || asked === 0 ? 1 : 0);
+        if (!gone) continue;
+        screens = [];
+        answers = [PROCESS];
+        writes = [];
+        keys = {};
         stops('pty-a');
         await vi.waitFor(() => expect(written()).toEqual(['\x1b[200~a reply\x1b[201~', '\r']), { timeout: 5_000 });
       }
