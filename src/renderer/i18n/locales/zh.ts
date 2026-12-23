@@ -3347,6 +3347,8 @@ export const zh = {
   'room.notice.secret.deleted.body': "所有者已在设置的密钥中将其删除。已在运行的工作进程在停止前仍会保留它，机器人下次唤醒时会被告知它已不存在。",
   'room.notice.secret.declined': "没有该密钥：{name}",
   'room.notice.secret.declined.body': "所有者没有这个密钥。机器人应在没有它的情况下继续，除非所有者主动提起，否则不要再次请求。",
+  'room.notice.secret.allowed': "已允许使用密钥：{name}",
+  'room.notice.secret.refused': "未允许使用密钥：{name}",
   'room.notice.bot.error': "{bot} 出错了",
   'room.notice.bot.signedOut': "{bot} 未登录 Claude",
   'room.signIn': "登录",

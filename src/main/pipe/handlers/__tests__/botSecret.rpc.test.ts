@@ -314,6 +314,7 @@ describe('a second bot asks for a key stored for the first', () => {
     // Told it waits for the owner, not that it can start its worker.
     expect(a).toMatchObject({ stored: true, usable: false, state: 'not_yours' });
     expect(ownerAllowSecret({ workspaceId: 'ws-1', cardId: a.cardId }, ownerDeps())).toEqual({ ok: true });
+    expect(phoneRoomCard(writer.read('ws-1', {}).cards.filter((c) => c.kind === 'fact').at(-1) as never, () => null)).toMatchObject({ actor: { kind: 'system' }, title: 'Allowed to use the key: NPM_TOKEN', notice: { code: 'secret.allowed', args: { name: 'NPM_TOKEN' } } });
     expect([a, b].map((c) => writer.get('ws-1', c.cardId)?.state)).toEqual(['resolved', 'resolved']);
     expect(wakes).toHaveLength(1);
     expect((wakes[0].reason as { text: string }).text).toContain('lets you use the stored key NPM_TOKEN');
@@ -326,6 +327,7 @@ describe('a second bot asks for a key stored for the first', () => {
   it('Don\'t allow: the card closes, the bot is told, and the key stays the first bot\'s', () => {
     const a = ask();
     expect(ownerDeclineSecret({ workspaceId: 'ws-1', cardId: a.cardId }, ownerDeps())).toEqual({ ok: true });
+    expect(phoneRoomCard(writer.read('ws-1', {}).cards.filter((c) => c.kind === 'fact').at(-1) as never, () => null)).toMatchObject({ actor: { kind: 'system' }, title: 'Not allowed to use the key: NPM_TOKEN', notice: { code: 'secret.refused', args: { name: 'NPM_TOKEN' } } });
     expect(writer.get('ws-1', a.cardId)?.state).toBe('resolved');
     expect((wakes[0].reason as { text: string }).text).toContain('did not let you use the stored key NPM_TOKEN');
     expect(store.list()[0].bots).toEqual([FIRST]);

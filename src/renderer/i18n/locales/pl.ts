@@ -3158,6 +3158,8 @@ export const pl = {
   'room.notice.secret.deleted.body': "Właściciel usunął go z kluczy w Ustawieniach. Działające workery zachowają go do zatrzymania, a przy następnym wybudzeniu bot dowie się, że go nie ma.",
   'room.notice.secret.declined': "Brak klucza: {name}",
   'room.notice.secret.declined.body': "Właściciel nie ma tego klucza. Bot ma działać dalej bez niego i nie prosić ponownie, chyba że właściciel sam o nim wspomni.",
+  'room.notice.secret.allowed': "Zezwolono na użycie klucza: {name}",
+  'room.notice.secret.refused': "Nie zezwolono na użycie klucza: {name}",
   'room.notice.bot.error': "{bot} napotkał błąd",
   'room.notice.bot.signedOut': "{bot} jest wylogowany z Claude",
   'room.signIn': "Zaloguj się",
