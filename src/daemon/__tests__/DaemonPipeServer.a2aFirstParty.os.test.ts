@@ -34,7 +34,7 @@ function testPipeName(suffix: string): string {
 }
 
 /**
- * Every app-only (`a2a.*` and `task.mission.*`) method name in the daemon's sources. A superset of what it
+ * Every app-only (`a2a.*`, `task.mission.*` and `daemon.agentAuth.*`) method name in the daemon's sources. A superset of what it
  * registers on its pipe: it also takes names registered in a loop
  * (a2a.channel.trash/restore/destroy) and names it only sends elsewhere,
  * which the test server registers too.
@@ -48,7 +48,7 @@ function daemonAppOnlyMethods(): string[] {
       if (entry.isDirectory()) {
         if (entry.name !== '__tests__') walk(full);
       } else if (entry.name.endsWith('.ts')) {
-        for (const m of fs.readFileSync(full, 'utf8').matchAll(/'((?:a2a|task\.mission)\.[a-zA-Z][a-zA-Z.]*)'/g)) methods.add(m[1] ?? '');
+        for (const m of fs.readFileSync(full, 'utf8').matchAll(/'((?:a2a|task\.mission|daemon\.agentAuth)\.[a-zA-Z][a-zA-Z.]*)'/g)) methods.add(m[1] ?? '');
       }
     }
   };
@@ -163,6 +163,7 @@ describe('daemon A2A methods and the app\'s connection', () => {
       'a2a.task.update', 'a2a.task.cancel', 'a2a.principal.upsert', 'a2a.remote.links.accept',
       'a2a.channel.trash', 'a2a.channel.destroy', ...Object.keys(HEADLESS_FIELDS), ...CLI_CHANNEL_METHODS,
       'task.mission.start', 'task.mission.update', 'task.mission.close', 'task.mission.list',
+      'daemon.agentAuth.signedIn', 'daemon.agentAuth.setContinue', 'daemon.agentAuth.list',
     ]));
   });
 

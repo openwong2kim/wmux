@@ -30,8 +30,24 @@ describe('SignedOutPanes and the caller line', () => {
     expect(await nudgeCaller()).toBe('sent');
   });
 
-  it('only the app may say an account signed in', () => {
+  it('only the app may say an account signed in, or read which are signed out', () => {
     expect(isAppOnlyDaemonMethod('daemon.agentAuth.signedIn')).toBe(true);
+    expect(isAppOnlyDaemonMethod('daemon.agentAuth.list')).toBe(true);
+  });
+
+  it('lists the signed-out accounts with their panes, without a loss no pane reported', () => {
+    panes.note('p1', 'claude', null);
+    panes.note('p2', 'claude', '/acc/work');
+    panes.note('p3', 'claude', null);
+    panes.note('p4', 'codex', null);
+    panes.note('', 'claude', '/acc/scheduled');
+    panes.drop('p4');
+    expect(panes.list()).toEqual([
+      { agent: 'claude', configDir: null, sessionIds: ['p1', 'p3'] },
+      { agent: 'claude', configDir: '/acc/work', sessionIds: ['p2'] },
+    ]);
+    panes.works('claude', null);
+    expect(panes.list()).toEqual([{ agent: 'claude', configDir: '/acc/work', sessionIds: ['p2'] }]);
   });
 
   it('an agent restarted in the pane is not held by the old mark', async () => {

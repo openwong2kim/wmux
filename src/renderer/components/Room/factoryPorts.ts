@@ -127,8 +127,8 @@ export interface FactoryBotPort {
   /** Told on any bot change; returns the unsubscribe. */
   subscribe(onChange: () => void): () => void;
   /** A refusal carries the handler's code (repo_mismatch, no_remote…).
-   *  `errorAt`: resume only the error park made then (code `park_changed`). */
-  act(action: BotAction, botId: string, errorAt?: number): Promise<{ ok: boolean; message?: string; code?: string }>;
+   *  `parkedAt`: resume only the park made then (code `park_changed`). */
+  act(action: BotAction, botId: string, parkedAt?: number): Promise<{ ok: boolean; message?: string; code?: string }>;
   /** Absent: profiles are read-only here. */
   update?(botId: string, patch: BotProfilePatch): Promise<{ ok: boolean; message?: string; code?: string }>;
   /** Absent: no bot can be removed here. Stops its work, removes its
@@ -218,7 +218,7 @@ export interface FactorySettingsPort {
 interface FactoryBridge {
   listBots?: (req?: { workspaceId?: string }) => Promise<{ bots: FactoryBotRow[] }>;
   onBotEvent?: (cb: () => void) => () => void;
-  botAction?: (action: BotAction, botId: string, errorAt?: number) => Promise<{ ok: boolean; message?: string; code?: string }>;
+  botAction?: (action: BotAction, botId: string, parkedAt?: number) => Promise<{ ok: boolean; message?: string; code?: string }>;
   updateBot?: (botId: string, patch: BotProfilePatch) => Promise<{ ok: boolean; message?: string; code?: string }>;
   removeBot?: (botId: string, hue?: number) => Promise<{ ok: boolean; message?: string; code?: string }>;
   createBot?: (req: FactoryBotCreateRequest) => Promise<FactoryBotCreateResult>;
@@ -269,7 +269,7 @@ export function bridgeBotPort(): FactoryBotPort {
     available: true,
     list: async (workspaceId) => (await listBots(workspaceId ? { workspaceId } : {})).bots ?? [],
     subscribe: (fn) => b.onBotEvent?.(fn) ?? (() => undefined),
-    act: (action, botId, errorAt) => (errorAt === undefined ? b.botAction?.(action, botId) : b.botAction?.(action, botId, errorAt)) ?? Promise.resolve({ ok: false, message: 'no bot runtime' }),
+    act: (action, botId, parkedAt) => (parkedAt === undefined ? b.botAction?.(action, botId) : b.botAction?.(action, botId, parkedAt)) ?? Promise.resolve({ ok: false, message: 'no bot runtime' }),
     ...(b.updateBot ? { update: b.updateBot } : {}),
     ...(b.removeBot ? { remove: b.removeBot } : {}),
     ...(b.createBot ? { create: b.createBot } : {}),

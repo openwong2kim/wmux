@@ -355,7 +355,7 @@ import { broadcastSettledIdle } from './notification/turnSettle';
 import { readOrchRole } from '../shared/orchestratorRole';
 import { selfCheckPeerPid } from '../shared/peerPid';
 import { initLogSink, isBrokenPipeError, logLine, stdioErrorsConsumed } from './util/logSink';
-import { isFencedBotWorkerSession } from './agents/botWorkerMergeGuard';
+import { isBotWorkerLaunchSession, isFencedBotWorkerSession } from './agents/botWorkerMergeGuard';
 import { startScreenReaderMonitor } from './screenReaderService';
 
 markBoot('imports-done');
@@ -2219,6 +2219,7 @@ const legacyTrafficCounter = new LegacyTrafficCounter({
 });
 rpcRouter.setLegacyTrafficCounter(legacyTrafficCounter);
 rpcRouter.setFencedWorkerPty((ptyId) => isFencedBotWorkerSession(ptyId));
+rpcRouter.setBotWorkerPty((ptyId) => isBotWorkerLaunchSession(ptyId));
 
 // Phase 2.2 pre-commit 6: enforcement mode + approval queue.
 // (`isDevEnvironment` / `enforcementMode` are resolved above, before the RPC
@@ -3078,9 +3079,9 @@ app.on('ready', async () => {
         // The agent a pane was handed with is gone: that pane's grant ends.
         getHandGrants().endPaneAgent(sessionId);
       });
-      // A closed pane leaves its hand grant.
-      client.on('session:died', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); });
-      client.on('session:destroyed', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); });
+      // A closed pane leaves its hand grant and the desktop windows its agent used.
+      client.on('session:died', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); computerService?.endPane(sessionId); });
+      client.on('session:destroyed', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); computerService?.endPane(sessionId); });
       // A supervised restart keeps the pane session's incarnation but starts a
       // new agent: what main held for that pane is dropped.
       client.on('session:restarted', ({ sessionId }: { sessionId: string }) => { inputRpc.agentEnded(sessionId); });

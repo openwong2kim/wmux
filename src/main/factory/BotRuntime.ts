@@ -755,14 +755,14 @@ export class BotRuntime {
   /** Lift any park; the bot's parked wakes go back to the queue, and every
    *  queued wake of this moment may run even out of turns: the owner chose
    *  to spend them (else a budget park would come straight back).
-   *  `errorAt`: an automatic resume, only of the error park made then; any
-   *  other park, such as a pause the owner made since, stays. */
-  resume(botId: string, errorAt?: number): BotActionResult {
-    if (errorAt !== undefined) {
+   *  `parkedAt`: only of the park made then (a sign-in that landed, Resume
+   *  all); any other, such as a pause the owner made since, stays. */
+  resume(botId: string, parkedAt?: number): BotActionResult {
+    if (parkedAt !== undefined) {
       const bot = this.deps.store.get(botId);
       if (!bot) return notFound(botId);
-      if (!bot.enabled || bot.parked?.reason !== 'error' || bot.parked.at !== errorAt) {
-        return { ok: false, code: 'park_changed', message: `bot ${botId} is no longer stopped by that error` };
+      if (!bot.enabled || bot.parked?.at !== parkedAt) {
+        return { ok: false, code: 'park_changed', message: `bot ${botId} is no longer parked as it was then` };
       }
     }
     const rested = !!this.deps.store.get(botId)?.parked?.byStop;
@@ -1710,12 +1710,13 @@ export class BotRuntime {
     const claude = profile.engine.kind === 'claude-sdk' || profile.engine.kind === 'claude-pty';
     const noRetryCode = classifyEngineError(message, { apiKeyMode, claude });
     // Nor a failed My Hermes turn: it may have run part of the owner's
-    // message with the owner's own tools, so it is never sent again.
+    // message with the owner's own tools, so it is never sent again. Only
+    // while Hermes updates is it safe: nothing has reached Hermes then.
     // A sign-in that ran out does not come back by retrying: the bot parks
     // with its Sign in fix at once, a routine run included.
     const noRetry = subscriptionRefused || noRetryCode === 'api_key_missing' || noRetryCode === 'not_logged_in'
       || noRetryCode === 'hermes_not_ready' || noRetryCode === 'hermes_mcp_missing' || noRetryCode === 'hermes_tools_changed'
-      || (outcome === 'failed' && isOwnHermesEngine(profile.engine));
+      || (outcome === 'failed' && isOwnHermesEngine(profile.engine) && !message.startsWith(HERMES_NOT_YET_LEAD));
     const retryIn = outcome === 'failed' && limitNotice === null && !noRetry ? this.transientRetryDelay(item.id, message) : null;
     const finalAttempt = outcome !== 'failed' || noRetry || item.attempts >= WAKE_LIMITS.MAX_ATTEMPTS;
     // Spent network retries stay counted until the wake ends, so the

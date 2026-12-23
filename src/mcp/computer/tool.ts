@@ -43,7 +43,7 @@ const QUICK_TIMEOUT_MS = 20_000;
 
 const OBSERVATION_ONLY_KEYS: ReadonlySet<string> = new Set(['app', 'window', 'mode', 'command', 'args']);
 /** A desktop ref action's fields: its ref names the target, so app and window are accepted and unused. */
-const DESKTOP_ACTION_KEYS: ReadonlySet<string> = new Set(['action', 'command', 'args', 'app', 'window']);
+const DESKTOP_ACTION_KEYS: ReadonlySet<string> = new Set(['action', 'command', 'args', 'app', 'window', 'personWindow']);
 
 export type ComputerRpc = (method: RpcMethod, params: Record<string, unknown>, timeoutMs: number) => Promise<unknown>;
 
@@ -80,6 +80,7 @@ const COMPUTER_SHAPE = {
   command: z.enum([...DESKTOP_COMMANDS, ...DESKTOP_ACTION_COMMANDS]).optional().describe('desktop (macOS): getAppState stays the loop. In a large or scrolled window, find first: it reaches elements off screen and returns only the matching refs; then get or is on a ref. snapshot returns the whole tree, so use it only for a layout you don\'t know. snapshot, find and list-surfaces need app; get and is take a ref (@<snapshot>:eN). The other commands act on args.ref from a window snapshot or find, in the background; select also takes args.value, scroll args.direction and args.amount.'),
   args: z.record(z.string(), z.unknown()).optional().describe('desktop: that command\'s arguments; a wrong one returns its schema.'),
   keepFront: z.boolean().optional().describe('Input actions (Windows): keep the target window in front afterwards. By default the window the user had in front gets it back, which closes a menu, palette or flyout that dismisses on focus loss; set this for flows that need one to stay open.'),
+  personWindow: z.boolean().optional().describe('Input actions: act in the window the user has in front. Only if the user asked for work there, or you opened it.'),
 };
 
 /**
@@ -104,7 +105,7 @@ function textResult(value: unknown): CallToolResult {
  * The state main answers with (ComputerService ObservedAppState): the mode it
  * was taken in and, when main added a screenshot to a thin tree, why.
  */
-type ObservedAppState = AppState & { mode?: ObservationMode; screenshotAdded?: string };
+type ObservedAppState = AppState & { mode?: ObservationMode; screenshotAdded?: string; usedBy?: string };
 
 /**
  * Metadata text comes BEFORE the image: stating the image size and scale
@@ -118,6 +119,7 @@ export function renderAppState(state: ObservedAppState): CallToolResult {
     ...(state.screenshotAdded && { screenshotAdded: state.screenshotAdded }),
     app: { id: state.app.id, name: state.app.name },
     window: { id: state.window.id, title: state.window.title },
+    ...(state.usedBy && { usedBy: state.usedBy, note: 'another agent works in this window: look, do not act' }),
     ...(state.screenshot && {
       screenshot: { width: state.screenshot.width, height: state.screenshot.height, note: 'x/y are pixels of this image' },
     }),
@@ -172,7 +174,7 @@ export function createComputerTool(rpc: ComputerRpc) {
               const stray = Object.keys(input).filter((k) => !DESKTOP_ACTION_KEYS.has(k) && input[k as keyof typeof input] !== undefined);
               if (stray.length > 0) return errorResult(new Error(`[invalid_argument] ${input.command} takes its arguments in args, not ${stray.join(', ')}`), 'not_delivered');
               sent = true;
-              const result = (await rpc('computer.act', { desktop: { command: input.command, args: input.args } }, DESKTOP_TIMEOUT_MS)) as ActionResult;
+              const result = (await rpc('computer.act', { desktop: { command: input.command, args: input.args }, ...(input.personWindow && { personWindow: true }) }, DESKTOP_TIMEOUT_MS)) as ActionResult;
               return renderActionResult(result);
             }
             const reply = (await rpc(

@@ -576,8 +576,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   workers button (an icon and the count) right of it that opens the bot's worker tree as a
   popover, so a worker is reached without going back to the list.
 - **List:** the 16px title with Search, `⋯` (the page menu: Stop all
-  bots, when main offers it, which rests every bot the same way, and Resume
-  all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
+  bots, when main offers it, which rests every bot the same way — its confirm
+  also says when routines of bots that are off pause too, each until the owner
+  resumes it — and Resume all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
   form in a dialog; the bot it adds is selected — Add team — the same
   dialog with only the workspace and the repository (Add team, below) — and
   New group chat) as 28px icon buttons, in every state
@@ -1536,7 +1537,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   asked for: a usable saved key is enough, and without one the line says so
   over the key field, with Open settings (Settings › Bots) second. Beside Log
   in to Claude, Use an API key opens the same password field in the panel: the
-  key is saved, checked, then bots switch to it; one line says the usage is
+  key is checked, saved unless the API refuses it, then bots switch to it; one line says the usage is
   billed to it and that workers still use this computer's Claude Code
   sign-in, so with that signed out Log in to Claude stays as a link. A saved
   key is offered by its last four characters; with no encrypted storage the
