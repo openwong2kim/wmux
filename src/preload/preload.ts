@@ -1903,10 +1903,12 @@ const electronAPI = {
       check: (req: { workspaceId: string; ptyIds: string[] }) =>
         ipcRenderer.invoke(BOT_HAND_IPC.check, req) as Promise<{ ok: true; panes: import('../shared/botHand').HandPaneCheck[] } | { ok: false; code: string; message: string }>,
     },
-    // A bot's skills (renderer/components/Bots/BotSkills.tsx): the list and
-    // the owner's Archive; changes arrive as BOT_EVENT {type:'skills-changed'}.
+    // A bot's skills (renderer/components/Bots/BotSkills.tsx): the list, one
+    // skill's text and the owner's Archive; changes arrive as BOT_EVENT {type:'skills-changed'}.
     skills: {
       list: (botId: string) => ipcRenderer.invoke(BOT_SKILL_IPC.list, { botId }) as Promise<import('../shared/botSkill').SkillListResult>,
+      view: (req: import('../shared/botSkill').SkillViewRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.view, req) as Promise<import('../shared/botSkill').SkillViewResult>,
       archive: (req: import('../shared/botSkill').SkillArchiveRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.archive, req) as Promise<import('../shared/botSkill').SkillArchiveResult>,
     },

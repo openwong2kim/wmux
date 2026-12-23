@@ -3,6 +3,7 @@ import type { Page } from 'playwright-core';
 import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { leasedMutation } from '../automationLease';
+import { dragEnds, viewportSizeOf } from '../dragEnds';
 import { scrollFrameTarget } from '../frameScroll';
 import { matchPresetFrame } from '../presetFrame';
 import {
@@ -400,17 +401,7 @@ function modifiersNote(keys: readonly string[] | undefined): string {
  * success). When neither source reports a size only the negative check applies.
  */
 async function viewportBoundsCheck(page: Page): Promise<(x: number, y: number) => void> {
-  let viewport = (page as unknown as { viewportSize?: () => { width: number; height: number } | null })
-    .viewportSize?.();
-  if (!viewport) {
-    const size = await evaluateIsolated(
-      page,
-      '[window.innerWidth, window.innerHeight]',
-    ).catch(() => null);
-    if (Array.isArray(size) && typeof size[0] === 'number' && typeof size[1] === 'number') {
-      viewport = { width: size[0], height: size[1] };
-    }
-  }
+  const viewport = await viewportSizeOf(page);
   return (x, y) => {
     if (x < 0 || y < 0) {
       throw badArgs(`Coordinates must be inside the viewport; got (${x}, ${y}).`);
@@ -2063,19 +2054,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
           ratioNote = (await matchPresetFrame(page, sourceEl)) || (await matchPresetFrame(page, targetEl));
 
-          const sourceBox = await sourceEl.boundingBox();
-          const targetBox = await targetEl.boundingBox();
-          if (!sourceBox || !targetBox) {
-            throw taggedFailure(
-              'element_not_visible',
-              'Could not determine bounding box for source or target element.',
-            );
-          }
-
-          const sourceX = sourceBox.x + sourceBox.width / 2;
-          const sourceY = sourceBox.y + sourceBox.height / 2;
-          const targetX = targetBox.x + targetBox.width / 2;
-          const targetY = targetBox.y + targetBox.height / 2;
+          const [from, to] = await dragEnds(page, sourceEl, targetEl);
 
           // A drag under a touchscreen preset is a finger sliding across the
           // glass: press, a bounded run of moves, lift — the same three phases
@@ -2087,7 +2066,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           if (touchDrag) {
             try {
               await effect.dispatch(() =>
-                touchDrag({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }),
+                touchDrag(from, to),
               );
               dragged = true;
               dragNote = ' (touch drag)';
@@ -2103,7 +2082,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             // the approach starts where the pointer was last left.
             await effect.dispatch(() =>
               withModifiers(page, modifierKeys, () =>
-                mouseDragThrough(page, [{ x: sourceX, y: sourceY }, { x: targetX, y: targetY }]),
+                mouseDragThrough(page, [from, to]),
               ),
             );
           }

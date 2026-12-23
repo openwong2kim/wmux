@@ -48,6 +48,7 @@ import {
   type SkillIndexEntry,
   type SkillReferenceInput,
   type SkillState,
+  type SkillText,
 } from '../../shared/botSkill';
 import { parseSkillFrontmatter, serializeSkillFrontmatter, workerSkillFile } from './skillFrontmatter';
 
@@ -341,11 +342,11 @@ function view(m: SkillMeta, changed: boolean, now?: number): BotSkillView {
   return {
     name: m.name,
     state: m.state,
-    ...(m.approved ? { description: m.approved.description, version: m.approved.version, approvedAt: m.approved.at } : {}),
+    ...(m.approved ? { description: redactStoredSecrets(m.approved.description), version: m.approved.version, approvedAt: m.approved.at } : {}),
     ...(m.proposed ? {
       proposed: {
         version: m.proposed.version,
-        description: m.proposed.description,
+        description: redactStoredSecrets(m.proposed.description),
         at: m.proposed.at,
         ...(m.proposed.approvalId ? { approvalId: m.proposed.approvalId } : {}),
       },
@@ -643,6 +644,31 @@ export class BotSkillStore {
       return { ok: true, name: skill, version: v.version, content: ref.content, references };
     }
     return { ok: true, name: skill, version: v.version, content: v.files.content, references };
+  }
+
+  /** One skill's text for the owner's window: the approved version (an
+   *  archived skill's too) and the proposal waiting, each only when its files
+   *  hash to what main recorded. Records no use. */
+  viewText(botId: string, name: unknown): { ok: true; skill: BotSkillView; approved?: SkillText; proposed?: SkillText } | SkillRefusal {
+    const d = this.skillDir(botId, name, false);
+    if (!('dir' in d)) return d;
+    const skill = name as string;
+    const rec = this.record(botId, skill);
+    if (!rec) return refuse('not_found', `no skill ${skill}`);
+    const approved = this.verified(botId, skill, { ...rec, state: 'approved' })?.files;
+    const waiting = rec.proposed ? this.readVersion(path.join(d.dir, PROPOSED_DIR)) : null;
+    const proposed = waiting && skillHash(waiting) === rec.proposed?.hash ? waiting : null;
+    // A secret stored after the skill was written is not shown either.
+    const shown = (f: SkillFiles): SkillText => ({
+      content: redactStoredSecrets(f.content),
+      references: f.references.map((r) => ({ name: r.name, content: redactStoredSecrets(r.content) })),
+    });
+    return {
+      ok: true,
+      skill: view(rec, rec.state === 'approved' && !approved, this.now()),
+      ...(approved ? { approved: shown(approved) } : {}),
+      ...(proposed ? { proposed: shown(proposed) } : {}),
+    };
   }
 
   // ── writes ──

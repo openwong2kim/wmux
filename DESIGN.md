@@ -899,11 +899,23 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   yet"); one approved and unused for 30 days carries a neutral **Stale**
   tag (`--selection`, `--chip-radius`, 11px; no colour — it still loads,
   its tooltip says so) and stale ones sort first, longest unused first, so
-  the owner can archive them. Each one not archived
+  the owner can archive them. A skill's name is a button (underlined on
+  hover): it opens a Dialog (640px, Done) with the text as plain text, never
+  formatted, each file under its name in 11px muted (SKILL.md, then its
+  references) in a mono block on `--selection-subtle`: the approved version,
+  then, when a proposal waits, the proposed one marked as not loaded yet. An
+  approved skill whose files changed on disk says so and that its approved
+  text cannot be shown; the changed text is never shown. Reading it here is
+  not the bot's use. Each one not archived
   has a muted text button, Archive, which acts at once (a skill is
   proposed again by the bot, never restored by hand); a failure is one red
-  line under the list. With none, one muted line says when a bot proposes
-  one. There is no Approve on the settings page: a proposal is decided on its
+  line under the list. With none, one muted line says what a skill is. Under
+  the list, **Teach a skill**, a muted text button, opens the bot's chat with
+  a starting sentence in the composer, focused with the caret at its end, for
+  the owner to finish and send; nothing is sent by itself. It joins after
+  words already typed there (a 1:1's unsent text is kept in memory while its
+  chat is closed). A My Hermes bot, which proposes no skills, has no such
+  button. There is no Approve on the settings page: a proposal is decided on its
   approval card in the chat, the same card as every other approval
   (Approve / Deny, no Always allow — a rule never covers a skill, and the
   owner's typed "ok" does not approve one), titled "Add the skill <name>

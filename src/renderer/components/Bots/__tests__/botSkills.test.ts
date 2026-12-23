@@ -55,7 +55,8 @@ describe('bot profile: skills', () => {
     expect(keys.length).toBe(11);
     for (const locale of [ko, pl, zh] as Record<string, string>[]) for (const k of keys) expect(locale[k], k).toBeTruthy();
     const usage = Object.keys(en).filter((k) => k.startsWith('bots.skills.'));
-    expect(usage).toEqual(['bots.skills.lastUsed', 'bots.skills.neverUsed', 'bots.skills.stale', 'bots.skills.staleHint']);
+    expect(usage).toEqual(['bots.skills.lastUsed', 'bots.skills.neverUsed', 'bots.skills.stale', 'bots.skills.staleHint',
+      ...['teach', 'teachHint', 'teachStart', 'viewApproved', 'viewProposed', 'viewChanged', 'viewProposedChanged', 'viewArchived', 'viewFailed'].map((k) => `bots.skills.${k}`)]);
     for (const locale of [ko, pl, zh] as Record<string, string>[]) for (const k of usage) expect(locale[k], k).toBeTruthy();
   });
 });
