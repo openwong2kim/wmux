@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, conversationMarks, conversationSignedIn, markConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationId, conversationMarks, conversationSignedIn, markConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -1185,12 +1185,11 @@ describe('BotRuntime', () => {
   });
 
   it('a new conversation is not shown what the bot wrote in a marked one, and still is shown the owner\'s words and another bot\'s', async () => {
-    const at = Date.now() - 60_000;
     let id = '';
     const card = (n: number, by: 'me' | 'other' | 'owner', marks?: { tainted?: true; signedIn?: true }) => ({
-      version: 1, id: `c${n}`, seq: n, workspaceId: 'ws-1', threadId: 'general', kind: by === 'owner' ? 'fact' : 'status', at, title: `TITLE-${n}`, body: `BODY-${n}`,
+      version: 1, id: `c${n}`, seq: n, workspaceId: 'ws-1', threadId: 'general', kind: by === 'owner' ? 'fact' : 'status', at: 1, title: `TITLE-${n}`, body: `BODY-${n}`,
       actor: by === 'owner' ? { kind: 'human' } : { kind: 'bot', workspaceId: 'ws-1', botId: by === 'me' ? id : 'bot-other' },
-      ...(marks ? { marks: { botId: by === 'other' ? 'bot-other' : id, ...marks } } : {}),
+      ...(marks ? { marks: { botId: by === 'other' ? 'bot-other' : id, conversation: 'earlier', ...marks } } : {}),
     });
     const cards = () => [card(1, 'me'), card(2, 'me', { tainted: true }), card(3, 'other', { tainted: true }), card(4, 'other', { tainted: true, signedIn: true }), card(5, 'owner', { tainted: true }), card(6, 'me', { tainted: true, signedIn: true })];
     setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: cards() as never, truncated: false }) });
@@ -1207,16 +1206,18 @@ describe('BotRuntime', () => {
     // Marked by now, it still does not get what came before it started.
     markConversation(id, 'signedIn');
     expect(seen(await prompt())).toEqual([1, 3, 4, 5]);
-    // Resumed after a restart, a marked conversation is shown what it wrote.
+    // So it is after a restart, and it is shown what it wrote itself.
+    const now = conversationId(id);
+    expect(r.sessions.get(id)?.conversation).toBe(now);
     r.runtime.dispose();
     await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
     __resetConversationMarksForTesting();
     const again = rig({ load: true });
     again.runtime.wake(id, { threadId: 'general' });
     await settle(10);
+    expect(conversationId(id)).toBe(now);
     const resumed = String(again.adapters.at(-1)!.prompts.at(-1));
-    expect(seen(resumed)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(resumed).not.toContain('earlier message(s)');
+    expect(seen(resumed)).toEqual([1, 3, 4, 5]);
   });
 
   it('a threaded wake carries the last cards of its thread through the readThreadTail port', async () => {

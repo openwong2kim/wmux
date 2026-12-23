@@ -392,6 +392,8 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (orphans.length > 0) copied.store.remove(bot.workspaceId, orphans);
     }
     if (!r.ok) return r;
+    // A repeat brings back the words of an earlier attempt.
+    if (r.duplicate) markReader(bot.botId, [r.card]);
     const answer = { ...r, card: cardForBot(r.card) };
     // The card's own addressees wake (a repeat of the post routes the same
     // ones again, which the router answers from its records: no bot wakes
@@ -684,9 +686,9 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
 
 /** Set the marks reading these cards brings on the bot's conversation, before
  *  they are returned to it. */
-function markReader<T extends Pick<RoomCard, 'at' | 'marks'>>(botId: string, cards: T[]): T[] {
+function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, cards: T[]): T[] {
   for (const c of cards) {
-    const news = cardMarkNews(botId, c);
+    const news = cardMarkNews(botId, c.marks);
     if (news) markConversation(botId, news);
   }
   return cards;
@@ -858,7 +860,7 @@ export function createRoomModule(
       const ports = resolve();
       if (ports.factLog) {
         offs.push(ports.factLog.subscribe((fact) => {
-          const cards = writeFactCards(writer, fact, resolve().bots);
+          const cards = writeFactCards(writer, fact, resolve().bots, (id) => getHandoffRouter()?.get(id)?.marks);
           // A card that ends its thread's subject (a PR merged or closed, an
           // issue closed, a task done) closes that thread's open questions.
           for (const c of cards) if (c.closes) void getHandoffRouter()?.closeThreadQuestions(c.workspaceId, c.threadId).catch(() => undefined);

@@ -874,6 +874,36 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: true });
   });
 
+  it('a question keeps the marks it was asked with, whatever conversation runs when its cards are written', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
+    await router.start();
+    const deps = { router: () => router, signedIn: () => false };
+    const dm = `dm:${a.id}` as ThreadId;
+    const clean = { tainted: false, signedIn: false };
+    const ask = async (title: string) => (await handleAskPerson({ title, body: '', threadId: dm }, asBot(a), deps) as { handoffId: string }).handoffId;
+    const cards = (title: string) => s.writer.read('ws1', { guests: true }).cards.filter((c) => c.title.includes(title));
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      const plain = await ask('Which branch');
+      startConversation(a.id, clean, { fresh: true });
+      markConversation(a.id, 'signedIn');
+      // It closes the bot's open one in the thread.
+      const secret = await ask('Pay 4411');
+      expect(cards('Which branch').map((c) => c.marks)).toEqual(cards('Which branch').map(() => undefined));
+      expect(cards('Pay 4411').every((c) => c.marks?.signedIn)).toBe(true);
+      startConversation(a.id, clean, { fresh: true });
+      expect(await handleHandoffAnswer({ handoffId: secret, answer: 'yes' }, OPERATOR, deps)).toMatchObject({ ok: true });
+      const answer = router.list({ workspaceId: 'ws1' }).find((h) => h.kind === 'answer');
+      expect(answer?.payload.title).not.toContain('4411');
+      expect(answer?.marks).toMatchObject({ botId: a.id, signedIn: true });
+      expect(router.get(plain)?.marks).toBeUndefined();
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('a card keeps its conversation\'s marks, and reading it after a new conversation sets them on the reader', async () => {
     const a = bot('ws1', 'lead');
     const b = bot('ws1', 'lead');
@@ -889,10 +919,10 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       markConversation(a.id, 'tainted');
       const outside = await card('What the page said', 'general');
       expect(outside.card).not.toHaveProperty('marks');
-      expect(stored(outside.card.id)).toEqual({ botId: a.id, tainted: true });
+      expect(stored(outside.card.id)).toMatchObject({ botId: a.id, tainted: true });
       const plan = await handleRoomPost({ kind: 'proposal', title: 'Outside plan', threadId: dm }, asBot(a), s.deps) as { card: RoomCard };
       expect(await handleRoomResolve({ workspaceId: 'ws1', cardId: plan.card.id, resolution: 'no' }, OPERATOR, s.deps)).toMatchObject({ ok: true });
-      expect(s.writer.find('ws1', (c) => c.title === 'Resolved: Outside plan')?.marks).toEqual({ botId: a.id, tainted: true });
+      expect(s.writer.find('ws1', (c) => c.title === 'Resolved: Outside plan')?.marks).toMatchObject({ botId: a.id, tainted: true });
       // Another bot reads it as before: its own marks do not change.
       expect(handleRoomRead({ threadId: 'general' }, asBot(b), s.deps)).toMatchObject({ ok: true, cards: [{ title: 'What the page said' }] });
       expect(conversationMarks(b.id)).toEqual(clean);
@@ -905,16 +935,20 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       }
       // A signed-in task's data marks whoever reads it.
       markConversation(a.id, 'signedIn');
-      expect(stored((await card('What the sign-in showed')).card.id)).toEqual({ botId: a.id, tainted: true, signedIn: true });
+      expect(stored((await card('What the sign-in showed')).card.id)).toMatchObject({ botId: a.id, tainted: true, signedIn: true });
       s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'Private figures' });
       expect((handleRoomSearch({ query: 'figures' }, asBot(b), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
       expect(conversationMarks(b.id)).toEqual({ tainted: true, signedIn: true });
-      // A restart keeps the stamp, and words written before a new conversation but posted later get one.
+      // A restart keeps the stamp.
       const again = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined });
-      expect(again.get('ws1', outside.card.id)?.marks).toEqual({ botId: a.id, tainted: true });
+      expect(again.get('ws1', outside.card.id)?.marks).toEqual(stored(outside.card.id));
+      // An attempt that starts over gets its earlier post back, and its marks.
+      const twice = () => handleRoomPost({ kind: 'status', title: 'Said once', threadId: dm, clientPostId: 'k-1' }, asBot(a), s.deps);
+      await twice();
+      endConversation(a.id);
       startConversation(a.id, clean, { fresh: true });
-      const late = s.writer.append({ workspaceId: 'ws1', threadId: dm, kind: 'question', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'Asked before', writtenAt: 1 });
-      expect(late?.marks).toEqual({ botId: a.id, tainted: true, signedIn: true });
+      expect(await twice()).toMatchObject({ duplicate: true });
+      expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: true });
     } finally {
       __resetConversationMarksForTesting();
     }

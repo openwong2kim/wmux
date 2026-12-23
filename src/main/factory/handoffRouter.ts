@@ -114,6 +114,7 @@ import {
   type WorkspaceDecision,
 } from '../deck/deckDecisionStore';
 import {
+  sanitizeCardMarks,
   appendJsonLines,
   capBody,
   emitHumanCorrection,
@@ -311,6 +312,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
   if (!title) return null;
   const refs = sanitizeRefs(p?.refs);
   const options = sanitizeOptions(p?.options);
+  const marks = sanitizeCardMarks(h.marks);
   const r = h.refusal as Record<string, unknown> | undefined;
   const refusal = r && oneOf(REFUSAL_CODES, r.code) ? { code: r.code, detail: oneLine(r.detail, 500) } : undefined;
   return {
@@ -339,6 +341,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
     ...(h.kind === 'ask_person' && typeof h.ownerCardId === 'string' && ID_RE.test(h.ownerCardId) ? { ownerCardId: h.ownerCardId } : {}),
     ...(h.kind === 'ask_person' && typeof h.forHop === 'string' && ID_RE.test(h.forHop) ? { forHop: h.forHop } : {}),
     ...(typeof h.guestSourced === 'boolean' ? { guestSourced: h.guestSourced } : {}),
+    ...(marks ? { marks } : {}),
     ...(h.kind === 'dispatch' ? relayNext(h.next) : {}),
     ...(h.kind === 'dispatch' && h.relay === true ? { relay: true as const } : {}),
     ...(typeof h.relayStopped === 'string' && oneLine(h.relayStopped, 300) ? { relayStopped: oneLine(h.relayStopped, 300) } : {}),
@@ -886,6 +889,7 @@ export class HandoffRouter {
       ...(spec.clientHandoffId ? { clientHandoffId: spec.clientHandoffId } : {}),
       // Said on a refused record too: a refusal wakes its sender
       // (markSent below sets it for a sent one).
+      ...(cardMarksOf(sender.botId) ? { marks: cardMarksOf(sender.botId) } : {}),
       guestSourced: (spec.guestSource ?? this.runningGuest(sender.botId) !== false) || (!!parent && this.guestOf(parent)),
       createdAt: this.now(),
       updatedAt: this.now(),
@@ -1220,8 +1224,7 @@ export class HandoffRouter {
       // marked, so the pointer does not tie that thread to this one.
       refs: { handoffId: result.id, threadId: root.threadId, ...(root.opensThread !== true ? { pointer: 'askedIn' as const } : {}) },
       ...(this.guestOf(root) || this.guestOf(result) ? { origin: 'guest' as const } : {}),
-      // The bot's words in the title; a signed-in conversation dispatches nothing.
-      ...(cardMarksOf(root.from.botId, root.createdAt) ? { marks: { botId: root.from.botId, tainted: true as const } } : {}),
+      ...(root.marks ? { marks: root.marks } : {}),
     }, ownerCard && ownerCard.threadId === saidIn && ownerCard.kind === 'human' ? { replyTo: ownerCard.id } : undefined);
     // Written once per result: the mark is on the result itself.
     const now = card ? this.records.get(resultId) : null;
@@ -1482,7 +1485,7 @@ export class HandoffRouter {
     }
     if (fact) return;
     const rooms = this.opts.rooms();
-    if (rooms) writeFactCards(rooms, { ...draft, id: `local-${kind}-${h.id}`, seq: 0, dedupeKey: '' }, ports.bots);
+    if (rooms) writeFactCards(rooms, { ...draft, id: `local-${kind}-${h.id}`, seq: 0, dedupeKey: '' }, ports.bots, () => h.marks);
   }
 
   /** The thread of the owner's card a run answers (humanRunId), or null. */
@@ -1537,6 +1540,7 @@ export class HandoffRouter {
     const clientHandoffId = params?.clientHandoffId ?? wakeOrdinals.next(asking, 'handoff');
     // Read now too: the question may be stored after this wake has ended.
     const askingGuest = this.runningGuest(sender.botId) !== false;
+    const marks = cardMarksOf(sender.botId);
     return this.serial(async () => {
       const title = oneLine(params?.title, HANDOFF_STORE_LIMITS.TITLE_MAX);
       if (!title) return invalid('title is required');
@@ -1584,6 +1588,7 @@ export class HandoffRouter {
         ...(forHop ? { forHop } : {}),
         // Always said: an answer to it inherits it (wakeTaint.ts).
         guestSourced: askingGuest,
+        ...(marks ? { marks } : {}),
         createdAt: this.now(),
         updatedAt: this.now(),
       };
@@ -1664,7 +1669,7 @@ export class HandoffRouter {
       refs: { ...(h.payload.refs ?? {}), handoffId: h.id, decisionId: decision.id },
       state: 'open',
       ...(h.intro ? { greeting: true as const } : {}),
-      writtenAt: h.createdAt,
+      marks: h.marks ?? null,
       ...(this.guestOf(h) ? { origin: 'guest' as const } : {}),
     }, replyTo ? { replyTo } : undefined);
     return { decision };
@@ -1899,10 +1904,8 @@ export class HandoffRouter {
     this.closeQuestionCard(h);
     const ws = partyWorkspace(h.from);
     if (ws) {
-      const asked = this.questionCardId(h);
-      const marks = (asked ? this.opts.rooms()?.get(ws, asked)?.marks : undefined) ?? (h.from.kind === 'bot' ? cardMarksOf(h.from.botId, h.createdAt) : undefined);
       this.opts.rooms()?.append({
-        ...(marks ? { marks } : {}),
+        ...(h.marks ? { marks: h.marks } : {}),
         workspaceId: ws,
         threadId: h.threadId,
         kind: 'fact',
@@ -1994,13 +1997,15 @@ export class HandoffRouter {
       attribution: { originator: ask.attribution.originator, chain: [...ask.attribution.chain, ask.id].slice(-HANDOFF_STORE_LIMITS.CHAIN_MAX) },
       landing: 'wake',
       payload: {
-        title: ask.payload.title,
+        // A signed-in task's data goes to no other conversation by itself.
+        title: ask.marks?.signedIn ? 'the question you asked in your 1:1' : ask.payload.title,
         body: (dismissed ? DISMISSED_ANSWER : text).slice(0, HANDOFF_STORE_LIMITS.ANSWER_MAX),
         ...(ask.payload.refs ? { refs: ask.payload.refs } : {}),
       },
       // As guest-sourced as its question; a question that does not say is
       // treated as one.
       guestSourced: ask.guestSourced !== false,
+      ...(ask.marks ? { marks: ask.marks } : {}),
       status: 'queued',
       createdAt: this.now(),
       updatedAt: this.now(),

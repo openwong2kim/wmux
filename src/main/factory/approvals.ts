@@ -119,6 +119,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
+import { cardMarkNews } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -215,10 +216,15 @@ export function approvalView(r: StoredApproval): ApprovalView {
  *  wake is itself guest-sourced. */
 export const GUEST_REASON_HIDDEN = '(asked in a turn that came from an external guest; not shown here)';
 
-export function botApprovalView(r: StoredApproval, readerGuest: boolean): ApprovalView {
+/** The same for one written in a conversation whose marks the reading one
+ *  lacks (conversationMarks.ts cardMarkNews). */
+export const EARLIER_REASON_HIDDEN = '(asked in an earlier conversation; its card in the room holds the words)';
+
+export function botApprovalView(r: StoredApproval, readerGuest: boolean, earlier = false): ApprovalView {
   const view = approvalView(r);
-  if (readerGuest || guestOfRecord(r.guest, r.tainted) === false) return view;
-  const hidden: ApprovalView = { ...view, reason: GUEST_REASON_HIDDEN };
+  const guest = !readerGuest && guestOfRecord(r.guest, r.tainted) !== false;
+  if (!guest && !earlier) return view;
+  const hidden: ApprovalView = { ...view, reason: guest ? GUEST_REASON_HIDDEN : EARLIER_REASON_HIDDEN };
   delete hidden.skill;
   delete hidden.ownerProfile;
   delete hidden.routine;
@@ -963,7 +969,7 @@ export class ApprovalService {
     // One request per (bot, key): a retried turn gets the first one back.
     const clientRequestId = typeof raw.clientRequestId === 'string' ? raw.clientRequestId : this.nextOrdinal(bot.botId, wake);
     const prior = [...this.requests.values()].find((r) => r.botId === bot.botId && r.clientRequestId === clientRequestId);
-    if (prior) return { ok: true, request: botApprovalView(prior, readerGuest), duplicate: true };
+    if (prior) return { ok: true, request: this.viewFor(bot, prior, readerGuest), duplicate: true };
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending');
     if (open.length >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open.length} requests already wait for the owner`);
 
@@ -981,7 +987,7 @@ export class ApprovalService {
       // The same head already asked about and not settled: that request.
       const same = [...this.requests.values()].find((r) => r.action === 'merge' && r.repoKey === repoKey && r.prNumber === prNumber && r.headSha === headSha
         && (r.state === 'pending' || r.state === 'approved'));
-      if (same) return { ok: true, request: botApprovalView(same, readerGuest), duplicate: true };
+      if (same) return { ok: true, request: this.viewFor(bot, same, readerGuest), duplicate: true };
       const login = await this.ports.ghLogin({ key: repoKey, path: repoPath }).catch(() => null);
       if (!login) return refuse('read_failed', `the ${isGitlabRepoKey(repoKey) ? 'glab' : 'gh'} login could not be read`);
       ghLogin = login.toLowerCase();
@@ -994,7 +1000,7 @@ export class ApprovalService {
     // A request stored while this one read GitHub (a retry, another bot).
     const again = [...this.requests.values()].find((r) => (r.botId === bot.botId && r.clientRequestId === clientRequestId)
       || (headSha !== undefined && r.action === 'merge' && r.repoKey === repoKey && r.prNumber === prNumber && r.headSha === headSha && (r.state === 'pending' || r.state === 'approved')));
-    if (again) return { ok: true, request: botApprovalView(again, readerGuest), duplicate: true };
+    if (again) return { ok: true, request: this.viewFor(bot, again, readerGuest), duplicate: true };
     const openNow = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (openNow >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${openNow} requests already wait for the owner`);
 
@@ -1097,11 +1103,11 @@ export class ApprovalService {
       const prior = [...this.requests.values()].find((r) => r.botId === bot.botId && r.clientRequestId === clientRequestId);
       if (prior) {
         return prior.action === act && prior.contentKey === contentKey
-          ? { ok: true, request: botApprovalView(prior, readerGuest), duplicate: true }
+          ? { ok: true, request: this.viewFor(bot, prior, readerGuest), duplicate: true }
           : refuse('invalid', 'clientRequestId was used for another request; send a new one');
       }
       const same = [...this.requests.values()].find((r) => r.repoKey === repoKey && r.contentKey === contentKey && (r.state === 'pending' || r.state === 'approved'));
-      return same ? { ok: true, request: botApprovalView(same, readerGuest), duplicate: true } : null;
+      return same ? { ok: true, request: this.viewFor(bot, same, readerGuest), duplicate: true } : null;
     };
     const first = duplicate();
     if (first) return first;
@@ -1723,6 +1729,12 @@ export class ApprovalService {
     return `wake:${wake.wakeId}:a${n}`;
   }
 
+  /** A request as this bot reads it back, by the marks of its card. */
+  private viewFor(bot: BotBinding, r: StoredApproval, readerGuest: boolean): ApprovalView {
+    const card = this.ports.rooms()?.find(r.workspaceId, (c) => c.kind === 'approval' && c.refs?.approvalId === r.requestId, { guests: true });
+    return botApprovalView(r, readerGuest, cardMarkNews(bot.botId, card?.marks) !== null);
+  }
+
   /** `botApproval.list`: the caller's own requests, newest first. */
   listFor(bot: BotBinding, raw: Record<string, unknown>): { ok: true; requests: ApprovalView[] } | Refusal {
     const states = raw.state;
@@ -1741,7 +1753,7 @@ export class ApprovalService {
       .filter((r) => r.botId === bot.botId && r.action !== 'native_tool' && (!want || want.includes(r.state)))
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, limit)
-      .map((r) => botApprovalView(r, readerGuest));
+      .map((r) => this.viewFor(bot, r, readerGuest));
     return { ok: true, requests: rows };
   }
 

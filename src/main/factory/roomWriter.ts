@@ -585,10 +585,10 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
 }
 
 /** RoomCard.marks, or undefined. */
-function sanitizeCardMarks(value: unknown): CardMarks | undefined {
+export function sanitizeCardMarks(value: unknown): CardMarks | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<CardMarks>) : {};
-  if (typeof v.botId !== 'string' || !v.botId || (v.tainted !== true && v.signedIn !== true)) return undefined;
-  return { botId: v.botId, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}) };
+  if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true)) return undefined;
+  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}) };
 }
 
 /** A `guest` card's author (RoomCard.guest), or undefined. */
@@ -651,11 +651,9 @@ export interface RoomCardInput {
   origin?: 'guest' | 'clean';
   /** Bot cards only (RoomCard.groupTurn). */
   groupTurn?: true;
-  /** RoomCard.marks of the bot's card this one repeats. A bot's own card is
-   *  stamped from its conversation. */
-  marks?: CardMarks;
-  /** Bot cards only: when the bot wrote the words, if not now. */
-  writtenAt?: number;
+  /** RoomCard.marks of the bot's words this card repeats, or null when they
+   *  had none. Absent on a bot's card: its live conversation's. */
+  marks?: CardMarks | null;
 }
 
 /** A post from a bot or the owner: idempotent by clientPostId, and a replyTo
@@ -899,7 +897,7 @@ export class RoomWriter {
     if (input.kind === 'guest' && !guest) return null;
     // A system card derived from a guest-sourced item passes its origin too.
     const fromGuestTurn = input.origin === 'guest' || (input.origin === undefined && actor.kind === 'bot' && guestSourcedTurn(actor));
-    const marks = input.marks ?? (actor.kind === 'bot' ? cardMarksOf(actor.botId, input.writtenAt) : undefined);
+    const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -1627,8 +1625,11 @@ export function systemCardForFact(fact: Fact, bots?: BotDirectoryApi): SystemCar
   }
 }
 
-/** Write the system cards of one fact. Never throws. */
-export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi): RoomCard[] {
+const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'handoff.refused']);
+
+/** Write the system cards of one fact. Never throws. `handoffMarks`: a
+ *  handoff's marks (Handoff.marks). */
+export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffMarks?: (handoffId: string) => CardMarks | undefined): RoomCard[] {
   let spec: SystemCard | null;
   try {
     spec = systemCardForFact(fact, bots);
@@ -1637,6 +1638,8 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
   }
   if (!spec) return [];
   const guest = guestSourcedFact(fact);
+  // A handoff's title is its bot's words.
+  const marks = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffMarks?.(fact.ref.handoffId) : undefined;
   const out: RoomCard[] = [];
   for (const workspaceId of islandRooms(spec.workspaces, fact.workspaceId)) {
     const card = writer.append({
@@ -1650,6 +1653,7 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
       ...(spec.closes ? { closes: true as const } : {}),
       ...(spec.notice ? { notice: spec.notice } : {}),
       ...(guest ? { origin: 'guest' as const } : {}),
+      ...(marks ? { marks } : {}),
       at: fact.at,
     });
     if (card) out.push(card);

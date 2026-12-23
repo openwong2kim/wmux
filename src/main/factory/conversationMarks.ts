@@ -36,7 +36,8 @@
 // task's data is held as signed-in for that wake only (holdSignedInForWake):
 // readers see it, the saved record never does.
 
-import type { CardMarks, RoomCard } from '../../shared/room';
+import { randomUUID } from 'node:crypto';
+import type { CardMarks } from '../../shared/room';
 
 export interface ConversationMarks {
   tainted: boolean;
@@ -47,10 +48,10 @@ const marks = new Map<string, ConversationMarks>();
 /** Bots whose running wake cannot be told clean of a signed-in task's data:
  *  read as signed-in for that wake only, never saved (holdSignedInForWake). */
 const heldForWake = new Set<string>();
-/** When each bot's own conversation last started afresh, as far as this run
- *  of the app saw it. */
-const freshSince = new Map<string, number>();
-let savedMarksOf: ((botId: string) => ConversationMarks | null) | null = null;
+/** Each live conversation's id, and the bots whose live one is a wake's own
+ *  (thrown away with it). */
+const ids = new Map<string, string>();
+const ofWake = new Set<string>();
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
  *  conversation starts, and of every taint that is not a handed read's own. */
@@ -61,55 +62,52 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  only start that clears what the hand-read record holds: a resumed
  *  conversation still has in it what it read before. `other`: a resumed one
  *  that is not the one the bot had last, so what that record holds is not
- *  what this conversation read. */
-export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean } = {}): void {
+ *  what this conversation read. `id`: a resumed one's (conversationId).
+ *  `ofWake`: one wake's own, thrown away with it. */
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean } = {}): void {
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
-  if (opts.fresh) conversationReset(botId);
+  ids.set(botId, opts.id ?? randomUUID());
+  if (opts.ofWake) ofWake.add(botId);
+  else ofWake.delete(botId);
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
 }
 
-/** The bot's earlier conversations are over for it: what they wrote is no
- *  part of the next one. */
-export function conversationReset(botId: string): void {
-  freshSince.set(botId, Date.now());
+/** The id of the bot's live conversation, or null: saved with it, so a
+ *  resumed one is known as the same. */
+export function conversationId(botId: string): string | null {
+  return ids.get(botId) ?? null;
 }
 
-/** The marks a card of this bot is stamped with (RoomCard.marks): its live
- *  conversation's, else its saved one's. `writtenAt`: when the bot wrote the
- *  words, for a card posted later; a conversation that is over by now cannot
- *  be asked, so both are set. */
-export function cardMarksOf(botId: string, writtenAt?: number): CardMarks | undefined {
-  const over = writtenAt !== undefined && writtenAt < (freshSince.get(botId) ?? 0);
-  const m = over ? { tainted: true, signedIn: true } : marks.get(botId) ?? savedMarksOf?.(botId) ?? null;
+/** The marks of the bot's live conversation, for what it writes now
+ *  (RoomCard.marks, Handoff.marks): undefined when it has none. */
+export function cardMarksOf(botId: string): CardMarks | undefined {
+  const m = marks.get(botId);
+  const conversation = ids.get(botId);
   const signedIn = m?.signedIn === true || heldForWake.has(botId);
-  if (!signedIn && !m?.tainted) return undefined;
-  return { botId, tainted: true, ...(signedIn ? { signedIn: true as const } : {}) };
+  if (!conversation || (!signedIn && !m?.tainted)) return undefined;
+  return { botId, conversation, tainted: true, ...(signedIn ? { signedIn: true as const } : {}) };
 }
 
-/** The mark reading `card` would add to the bot's conversation, or null. A
- *  signed-in task's data counts whoever wrote it; outside text only in the
- *  bot's own cards. A card of the bot's own from before its conversation
- *  started afresh counts even when that one is marked by now. */
-export function cardMarkNews(botId: string, card: Pick<RoomCard, 'at' | 'marks'>): keyof ConversationMarks | null {
-  const s = card.marks;
+/** The mark that reading words with these marks would add to the bot's
+ *  conversation, or null. A signed-in task's data counts whoever wrote it;
+ *  outside text only in the bot's own words. Its own words from another
+ *  conversation count even when this one is marked by now, but for outside
+ *  text in a wake's own conversation, which is marked from its start. */
+export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
   const m = marks.get(botId);
-  const own = s.botId === botId;
-  const earlier = own && card.at < (freshSince.get(botId) ?? 0);
-  if (s.signedIn && (earlier || !m?.signedIn)) return 'signedIn';
-  if (s.tainted && own && (earlier || !m?.tainted)) return 'tainted';
-  return null;
-}
-
-/** How the saved conversation's marks are read (BotRuntime). */
-export function setSavedMarksReader(fn: typeof savedMarksOf): void {
-  savedMarksOf = fn;
+  if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
+  if (s.conversation === ids.get(botId)) return null;
+  if (s.signedIn) return 'signedIn';
+  return s.tainted && !(ofWake.has(botId) && m?.tainted) ? 'tainted' : null;
 }
 
 /** The bot's conversation ended. */
 export function endConversation(botId: string): void {
   marks.delete(botId);
+  ids.delete(botId);
+  ofWake.delete(botId);
   heldForWake.delete(botId);
 }
 
@@ -193,7 +191,7 @@ export function setConversationMarkListener(fn: ((botId: string, marks: Conversa
 export function __resetConversationMarksForTesting(): void {
   marks.clear();
   heldForWake.clear();
-  freshSince.clear();
-  savedMarksOf = null;
+  ids.clear();
+  ofWake.clear();
   listener = null;
 }

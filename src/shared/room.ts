@@ -289,6 +289,8 @@ export interface RoomCard {
 /** RoomCard.marks: whose conversation, and what it had taken in. */
 export interface CardMarks {
   botId: string;
+  /** conversationMarks.ts conversationId. */
+  conversation: string;
   tainted?: true;
   signedIn?: true;
 }

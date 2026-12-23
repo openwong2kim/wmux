@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { cardMarkNews, conversationMarks, conversationReset, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkListener, setSavedMarksReader, startConversation, type ConversationMarks } from './conversationMarks';
+import { cardMarkNews, conversationId, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkListener, startConversation, type ConversationMarks } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -116,6 +116,9 @@ export interface BotSessionRecord {
    *  in it carried a signed-in task's fact. A record without it predates
    *  signed-in tasks reaching a conversation, and reads as not signed in. */
   signedIn?: boolean;
+  /** conversationMarks.ts conversationId. A record without it gets one when
+   *  it is resumed. */
+  conversation?: string;
   updatedAt: number;
 }
 
@@ -156,6 +159,7 @@ export class BotSessionStore {
         ...(model !== undefined ? { model } : {}),
         ...(typeof r.tainted === 'boolean' ? { tainted: r.tainted } : {}),
         ...(typeof r.signedIn === 'boolean' ? { signedIn: r.signedIn } : {}),
+        ...(typeof r.conversation === 'string' && r.conversation ? { conversation: r.conversation } : {}),
         updatedAt: r.updatedAt as number,
       });
     }
@@ -422,6 +426,11 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
+function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation'> {
+  const id = conversationId(botId);
+  return id ? { conversation: id } : {};
+}
+
 /** The marks `rec` holds with `m` added (none taken away). */
 function withMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'> | null, m: ConversationMarks): ConversationMarks {
   const had = rec ? savedMarks(rec) : m;
@@ -553,10 +562,6 @@ export class BotRuntime {
     });
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as NodeJS.Timeout));
     setConversationMarkListener((botId, m) => this.saveMarks(botId, m));
-    setSavedMarksReader((botId) => {
-      const rec = this.deps.sessions.get(botId);
-      return rec ? savedMarks(rec) : null;
-    });
   }
 
   /** A mark set on a bot's own (not a guest's) conversation goes into its
@@ -567,7 +572,7 @@ export class BotRuntime {
     const live = this.live.get(botId);
     const rec = this.deps.sessions.get(botId);
     if (!live || live.ephemeral || !rec || live.savedAs !== rec.sessionId) return;
-    this.deps.sessions.set(botId, { ...rec, ...withMarks(rec, m) });
+    this.deps.sessions.set(botId, { ...rec, ...withMarks(rec, m), ...savedConversation(botId) });
   }
 
   // ── status ────────────────────────────────────────────────────────────────
@@ -855,7 +860,6 @@ export class BotRuntime {
     if (this.running.has(botId)) return { ok: false, code: 'running', message: 'stop the turn first' };
     this.endSession(botId);
     this.deps.sessions.delete(botId);
-    conversationReset(botId);
     this.pushStatus(botId);
     return { ok: true, status: this.status(botId) as BotStatus };
   }
@@ -1381,6 +1385,8 @@ export class BotRuntime {
     // carries its record's marks (none recorded: unknown).
     startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS, {
       fresh: !opts.ephemeral && !saved,
+      ofWake: opts.ephemeral === true,
+      ...(saved?.conversation ? { id: saved.conversation } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
     return { ok: true, live };
@@ -1413,7 +1419,7 @@ export class BotRuntime {
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
         // What this conversation has not taken in stays out of it; the owner's
         // own words stay, without the bot's title they repeat.
-        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c) === null ? [c]
+        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c.marks) === null ? [c]
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }] : []));
         const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length;
         if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
@@ -1608,7 +1614,7 @@ export class BotRuntime {
           const own = before && before.sessionId === s.live.savedAs ? before : null;
           const m = withMarks(own, conversationMarks(botId) ?? UNKNOWN_MARKS);
           s.live.savedAs = sessionId;
-          this.deps.sessions.set(botId, { sessionId, ...(accountId !== undefined ? { accountId } : {}), repoPath: profile.repo?.repoPath ?? null, model: modelPin(profile), tainted: m.tainted, signedIn: m.signedIn, updatedAt: this.now() });
+          this.deps.sessions.set(botId, { sessionId, ...(accountId !== undefined ? { accountId } : {}), repoPath: profile.repo?.repoPath ?? null, model: modelPin(profile), tainted: m.tainted, signedIn: m.signedIn, ...savedConversation(botId), updatedAt: this.now() });
         }
         // A reply to the owner the bot wrote as plain text instead of a
         // room_post would reach nobody: it becomes the bot's card, while the
@@ -1899,7 +1905,6 @@ export class BotRuntime {
     }
     for (const botId of [...this.live.keys()]) this.endSession(botId);
     setConversationMarkListener(null);
-    setSavedMarksReader(null);
   }
 }
 
