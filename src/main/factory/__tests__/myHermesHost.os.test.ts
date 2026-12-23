@@ -31,8 +31,8 @@ vi.mock('node:child_process', async (orig) => {
 
 import { AcpBrainAdapter } from '../../deck/AcpBrainAdapter';
 import type { BrainEvent } from '../../deck/BrainAdapter';
-import type { MyHermesReadinessDeps } from '../myHermes';
-import { OWN_HERMES_UNSETTLED_TITLE, OwnHermesHost, gatewayModeFlags, noteOwnHermesUnsettled, ownHermesToolAllowed } from '../myHermesHost';
+import { gatewayModeFlags, myHermesReadiness, type MyHermesReadinessDeps } from '../myHermes';
+import { OWN_HERMES_UNSETTLED_TITLE, OwnHermesHost, noteOwnHermesUnsettled, ownHermesToolAllowed } from '../myHermesHost';
 import { HERMES_NOT_YET_LEAD } from '../engineError';
 import { writeHermesInstall } from './hermesInstallFixture';
 import { HermesHost } from '../hermesHost';
@@ -184,10 +184,14 @@ describe.skipIf(WIN)('OwnHermesHost.prepareSpawn', () => {
     // That gateway goes on serving the profile until it notices, and Hermes attaches to it meanwhile.
     const root = path.join(home, '.hermes');
     const serving = (over: object): void => fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid: 4246, argv: ['hermes', 'gateway', 'run'], platforms: {}, served_profiles: ['default', 'coder'], ...over }));
-    serving({ argv: ['hermes', 'gateway', 'run', '--yolo'] });
-    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('--yolo') });
-    serving({ platforms: { telegram: {} } });
-    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('telegram') });
+    // It ends by itself, so the message is tried again.
+    for (const over of [{ argv: ['hermes', 'gateway', 'run', '--yolo'] }, { platforms: { telegram: {} } }]) {
+      serving(over);
+      const refused = await coder.prepareSpawn(BINDING.botId);
+      expect(refused).toMatchObject({ ok: false, message: expect.stringContaining('has not picked up gateway.standalone') });
+      expect((refused as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
+      expect(await myHermesReadiness('coder', r.deps)).toMatchObject({ ready: false, reason: 'gateway-switching' });
+    }
     expect(coder.policyFor(BINDING).sessionStarted()).toMatch(/telegram/);
     // A gateway that started with such a flag after the check before the spawn.
     serving({ argv: ['hermes', 'gateway', 'run', '--yolo'] });

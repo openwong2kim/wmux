@@ -142,6 +142,9 @@ export type MyHermesNotReadyReason =
   | 'messengers'
   /** The profile's gateway is running messaging platforms now. */
   | 'gateway-messengers'
+  /** The profile is standalone now, and the shared gateway still serves it for
+   *  a moment. */
+  | 'gateway-switching'
   /** The gateway's state file cannot be read (`file`). */
   | 'gateway-state'
   /** The default profile's gateway, which serves this profile, connects to

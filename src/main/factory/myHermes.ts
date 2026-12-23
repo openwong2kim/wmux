@@ -270,6 +270,20 @@ export function gatewayDirsOf(home: string, profile: string, readText: (file: st
 
 export interface ServedPlatform { profile: string; platform: string }
 
+/** Gateway launch flags that change what a bot attached to it may do. */
+const GATEWAY_MODE_FLAGS = new Set(['yolo', 'safe_mode', 'ignore_user_config']);
+
+/** The flags of `argv` that refuse an attach (`--yolo`, `--safe-mode`,
+ *  `ignore_user_config` in any spelling). Pure. */
+export function gatewayModeFlags(argv: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const arg of argv) {
+    const name = arg.replace(/^-+/, '').split('=', 1)[0].replace(/-/g, '_').toLowerCase();
+    if (GATEWAY_MODE_FLAGS.has(name) || /ignore[_-]user[_-]config/i.test(arg)) out.push(arg);
+  }
+  return out;
+}
+
 /** The messaging platforms in a gateway's state, with the profile each one
  *  belongs to: a gateway that serves several names the others in the key
  *  (`<profile>:<platform>`, gateway/status.py). `owner`: the profile whose
@@ -434,6 +448,11 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
       const state = readHermesGatewayState(d);
       if (!state || !(deps.pidAlive ?? defaultPidAlive)(state.pid)) continue;
       const live = servedPlatforms(d === root ? MY_HERMES_DEFAULT_PROFILE : profile, state.platforms);
+      if (d === root && isStandaloneProfile(profile, cfg)) {
+        // It reads its profiles' configs about every 30 s.
+        if (live.length > 0 || gatewayModeFlags(state.argv).length > 0) return notReady('gateway-switching', 'The default profile\'s gateway still serves this profile: it has not picked up gateway.standalone yet.', base);
+        continue;
+      }
       const mine = [...new Set(live.filter((p) => p.profile === profile).map((p) => p.platform))].sort().slice(0, 5);
       if (mine.length > 0) return notReady('gateway-messengers', `This Hermes's gateway is running ${mine.join(', ')}.`, { ...base, platforms: mine });
       if (live.length > 0) return refuseShared(live, 'is running');

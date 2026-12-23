@@ -136,7 +136,8 @@ async function readCommands(pids: readonly number[]): Promise<ReadonlyMap<number
         const m = /^\s*(\d+)\s+(.*)$/.exec(line);
         if (m) out.set(Number(m[1]), m[2]);
       }
-      resolve(out);
+      // Nothing printed: `ps` failed, or all of them are gone; the next read of the table tells.
+      resolve(out.size > 0 ? out : null);
     });
   });
 }
@@ -233,6 +234,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
    *  and left out of `tracked`, which is read again last, since the command
    *  lines may take seconds. False when either cannot be read. */
   const leaveGateways = async (): Promise<boolean> => {
+    let known = false;
     for (let round = 0; round < COMMAND_ROUNDS; round++) {
       // All of them each time: a process keeps its PID and start time when it
       // turns into a gateway (exec).
@@ -243,13 +245,18 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
         if (i > 0) await sleep(poll);
         commands = await (deps.commands ?? readCommands)(below.map((r) => r.pid));
       }
-      if (!commands) return false;
+      if (!commands) return (await update()) && !tracked.some((r) => r.pid !== pid);
       for (const r of below) if (GATEWAY_COMMAND.test(commands.get(r.pid) ?? '')) gateways.add(r.pid);
       if (!(await update())) return false;
-      const read = new Set(below.map((r) => `${r.pid} ${r.start}`));
-      if (tracked.every((r) => r.pid === pid || read.has(`${r.pid} ${r.start}`))) return true;
+      // One that still runs and was not in the answer may be a gateway.
+      const read = new Set(below.filter((r) => commands.has(r.pid)).map((r) => `${r.pid} ${r.start}`));
+      const asked = new Set(below.map((r) => `${r.pid} ${r.start}`));
+      const open = tracked.filter((r) => r.pid !== pid && !read.has(`${r.pid} ${r.start}`));
+      if (open.length === 0) return true;
+      known = !open.some((r) => asked.has(`${r.pid} ${r.start}`));
+      if (!known) await sleep(poll);
     }
-    return true;
+    return known;
   };
 
   // 1. Hermes's own cleanup first. The table was read just above, with no

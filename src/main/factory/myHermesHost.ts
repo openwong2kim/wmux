@@ -33,7 +33,7 @@ import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService, type ApprovalService } from './approvals';
 import { runningWakeAttended } from './wakeTaint';
 import { hermesEnv, hermesGatewayStateUnreadable, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
-import { defaultMyHermesDeps, gatewayDirsOf, myHermesProfileDir, myHermesReadiness, myHermesRoot, servedPlatforms, type MyHermesReadinessDeps } from './myHermes';
+import { defaultMyHermesDeps, gatewayDirsOf, gatewayModeFlags, myHermesProfileDir, myHermesReadiness, myHermesRoot, servedPlatforms, type MyHermesReadinessDeps } from './myHermes';
 import { HERMES_PERMISSION_TIMEOUT_MS } from './hermesHost';
 import { getBotStore } from './botStore';
 import { noticeBot, type BotNoticePorts } from './botNotices';
@@ -50,20 +50,6 @@ export const OWN_HERMES_WMUX_TOOL = 'room_post';
  *  bound (the English title; `turn.unsettled` words it in the reader's
  *  language). */
 export const OWN_HERMES_UNSETTLED_TITLE = 'My Hermes did not stop the last turn cleanly, so wmux closed its connection to Hermes. Your next message reconnects, in a new conversation if this one cannot resume.';
-
-/** Gateway launch flags that change what a bot attached to it may do. */
-const GATEWAY_MODE_FLAGS = new Set(['yolo', 'safe_mode', 'ignore_user_config']);
-
-/** The flags of `argv` that refuse an attach (`--yolo`, `--safe-mode`,
- *  `ignore_user_config` in any spelling). Pure. */
-export function gatewayModeFlags(argv: readonly string[]): string[] {
-  const out: string[] = [];
-  for (const arg of argv) {
-    const name = arg.replace(/^-+/, '').split('=', 1)[0].replace(/-/g, '_').toLowerCase();
-    if (GATEWAY_MODE_FLAGS.has(name) || /ignore[_-]user[_-]config/i.test(arg)) out.push(arg);
-  }
-  return out;
-}
 
 /** Whether a bot on My Hermes may hold the tool `name`: every tool of the
  *  owner's Hermes (its own tool set and approvals are the stated trust
@@ -176,8 +162,9 @@ export class OwnHermesHost {
   async prepareSpawn(botId: string): Promise<{ ok: true; exe: string; env: Record<string, string>; args: string[] } | { ok: false; message: string }> {
     const deps = this.readiness();
     const r = await myHermesReadiness(this.deps.profile, deps);
-    // An update that is running ends by itself: the wake is tried again.
-    if (!r.ready) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: r.reason === 'updating' ? 'updating' : 'config-mismatch', message: r.message ?? r.reason ?? 'unknown reason' }) };
+    // An update that is running, and a gateway that has not noticed a changed
+    // config yet, end by themselves: the wake is tried again.
+    if (!r.ready) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: r.reason === 'updating' || r.reason === 'gateway-switching' ? 'updating' : 'config-mismatch', message: r.message ?? r.reason ?? 'unknown reason' }) };
     const holder = (this.deps.holder ?? defaultHolder)(this.deps.profile, botId);
     if (holder) return { ok: false, message: hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `${holder.name} already uses this Hermes profile; one bot can use a Hermes profile at a time.` }) };
     const flags = this.flagsRefusal();

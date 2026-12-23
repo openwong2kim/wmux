@@ -114,6 +114,7 @@ describe('stopAgentTree (the snapshot)', () => {
     const sent: Array<[number, NodeJS.Signals]> = [];
     await stopAgentTree(10, {
       table: async () => (reads.length > 1 ? reads.shift() as ProcRow[] | null : reads[0]),
+      commands: async (pids) => new Map(pids.map((p) => [p, 'sleep 60'])),
       signal: (pid, sig) => { sent.push([pid, sig]); },
       interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
     });
@@ -174,6 +175,7 @@ describe('stopAgentTree (the snapshot)', () => {
       await stopAgentTree(10, {
         table: async () => [AGENT, TOOL, WRAPPER, GATEWAY, JOB],
         keep: () => (asked++ >= knownAt ? [20] : []),
+        commands: async (pids) => new Map(pids.map((p) => [p, 'sleep 60'])),
         signal: (pid, sig) => { sent.push([pid, sig]); },
         interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
       });
@@ -217,6 +219,18 @@ describe('stopAgentTree (the snapshot)', () => {
     const commands = vi.fn(async () => null);
     await stopAgentTree(10, { table: async () => [AGENT, TOOL], commands, signal: (pid, sig) => { sent.push([pid, sig]); }, alive: () => false, log: () => undefined, interruptWaitMs: 20, termGraceMs: 20, pollMs: 5 });
     expect(commands.mock.calls.length).toBeGreaterThan(1);
+    expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10]));
+  });
+
+  it('does not signal a live process that the command lines leave out', async () => {
+    const sent: Array<[number, NodeJS.Signals]> = [];
+    const NEXT: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    await stopAgentTree(10, {
+      table: async () => [AGENT, TOOL, NEXT],
+      commands: async () => new Map([[11, 'sleep 60']]),
+      signal: (pid, sig) => { sent.push([pid, sig]); },
+      alive: () => false, log: () => undefined, interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
     expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10]));
   });
 

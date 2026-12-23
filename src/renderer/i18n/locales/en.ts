@@ -7136,6 +7136,7 @@ export const en = {
   'botsPage.myHermes.wmuxMcp': "Your Hermes config has a wmux MCP server. An old wmux entry would give the bot operator-level tools; remove it from {file}.",
   'botsPage.myHermes.messengers': "This Hermes connects to {platforms}; turn those off in its config to use it in wmux.",
   'botsPage.myHermes.gatewayMessengers': "This Hermes's gateway is running {platforms}; stop it or turn those off to use it in wmux.",
+  'botsPage.myHermes.gatewaySwitching': "Your running Hermes gateway hasn't picked up gateway.standalone for this profile yet. Check again in about half a minute.",
   'botsPage.myHermes.gatewayState': "wmux can't read {file}, so it can't tell how this Hermes's gateway runs. If no Hermes gateway is running, delete that file and check again.",
   'botsPage.myHermes.sharedMessengers': "The default Hermes profile's gateway also serves this profile, and it connects to {platforms}. Turn those off there, or give this profile its own gateway (gateway.standalone: true in its config).",
   'botsPage.myHermes.otherMessengers': "One Hermes gateway serves your profiles together, and it connects to {platforms}. Turn that off in the profile named there, or give that profile its own gateway (gateway.standalone: true in its config).",
