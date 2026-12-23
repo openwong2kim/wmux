@@ -34,6 +34,7 @@ import type { BrainAdapter } from '../deck/BrainAdapter';
 import { ClaudeSdkAdapter } from '../deck/ClaudeSdkAdapter';
 import { AcpBrainAdapter } from '../deck/AcpBrainAdapter';
 import { dataSuffix } from '../../shared/constants';
+import { getBotStore } from './botStore';
 import { isExecutableFile, resolveClaudeExecutable } from '../claude/resolveClaudeExecutable';
 import { botRepoReadRoot } from './botRepoRead';
 import { recordBotAuthSource, resolveBotClaudeAuth, type BotClaudeAuth } from './claudeApiKey';
@@ -209,7 +210,7 @@ export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): 
             // A bot with a repository reads it (Read / Grep / Glob, decided by
             // main); where the OS sandbox runs, it also runs commands in its
             // own folder (botExec.ts), checked again on every turn.
-            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer },
+            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true },
             mcpBundlePath: bundle,
             // No model set (or 'default', or a stored id that fails the brain
             // model rule): pass none, so claude picks its own default and an

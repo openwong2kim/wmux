@@ -40,7 +40,7 @@ import type { BotDirectoryApi } from '../../factory/botStore';
 import type { RoomWriter } from '../../factory/roomWriter';
 import { DAY_MS, type TrustReadResult } from '../../factory/trustMetrics';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, lookGate, type GuestProvenance } from '../../factory/wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, cardMarkNews, conversationTainted } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, cardMarkNews, conversationTainted, noteWordsShown } from '../../factory/conversationMarks';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { isGithubForgeHost, type PrGate } from '../../github/PrProvider';
 import { botReviewHost } from '../../worktask/botFanoutPresets';
@@ -359,10 +359,10 @@ function threadBotCards(threadId: ThreadId, caller: Caller, scope: RepoScope, de
   } catch (err) {
     return { cards: [], cardsUnknown: `the thread's cards could not be read: ${String(err)}`.slice(0, 300) };
   }
+  const shown = cards.filter((c) => c.actor.kind === 'bot').slice(-FACTORY_READ_LIMITS.IN_PROGRESS_CARDS);
+  if (caller.kind === 'bot') for (const c of shown) noteWordsShown(caller.bot.botId, c.marks);
   return {
-    cards: cards
-      .filter((c) => c.actor.kind === 'bot')
-      .slice(-FACTORY_READ_LIMITS.IN_PROGRESS_CARDS)
+    cards: shown
       .map((c) => ({
         seq: c.seq, kind: c.kind,
         title: caller.kind === 'bot' && cardMarkNews(caller.bot.botId, c.marks) !== null ? '(from an earlier conversation; room_read shows it)' : c.title,

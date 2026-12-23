@@ -119,7 +119,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
-import { cardMarkNews, cardMarksAfter, cardMarksOf } from './conversationMarks';
+import { cardMarkNews, cardMarksAfter, cardMarksOf, noteWordsShown } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -1771,7 +1771,9 @@ export class ApprovalService {
 
   /** A request as this bot reads it back. */
   private viewFor(bot: BotBinding, r: StoredApproval, readerGuest: boolean): ApprovalView {
-    return botApprovalView(r, readerGuest, cardMarkNews(bot.botId, r.marks) !== null);
+    const earlier = cardMarkNews(bot.botId, r.marks) !== null;
+    if (!earlier) noteWordsShown(bot.botId, r.marks);
+    return botApprovalView(r, readerGuest, earlier);
   }
 
   /** `botApproval.list`: the caller's own requests, newest first. */
