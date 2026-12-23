@@ -127,3 +127,70 @@ export const BROWSER_WORKER_REFUSED_RPC: ReadonlySet<string> = new Set([
   'browser.type.humanlike',
   'browser.upload.cdp',
 ]);
+
+/** The browser tools a browser worker may call. Every other one is refused, a
+ *  new one until it is listed here or below (__tests__/botBrowser.test.ts). */
+export const BROWSER_WORKER_TOOLS: readonly string[] = [
+  'browser_open',
+  'browser_close',
+  'browser_navigate',
+  'browser_navigate_back',
+  'browser_tabs',
+  'browser_click',
+  'browser_type',
+  'browser_fill',
+  'browser_press_key',
+  'browser_scroll',
+  'browser_scroll_into_view',
+  'browser_hover',
+  'browser_drag',
+  'browser_select',
+  'browser_dialog',
+  'browser_snapshot',
+  'browser_smart_snapshot',
+  'browser_screenshot',
+  'browser_extract_text',
+  'browser_extract_data',
+  'browser_wait',
+  'browser_request_help',
+];
+
+/** The browser tools a browser worker does not have. */
+export const BROWSER_WORKER_REFUSED_TOOLS: readonly string[] = [
+  'browser_console',
+  'browser_cookies',
+  'browser_download',
+  'browser_emulate',
+  'browser_evaluate',
+  'browser_file_upload',
+  'browser_highlight',
+  'browser_network',
+  'browser_pdf',
+  'browser_repl',
+  'browser_replay',
+  'browser_resize',
+  'browser_response_body',
+  'browser_session',
+  'browser_session_list',
+  'browser_session_start',
+  'browser_session_status',
+  'browser_session_stop',
+  'browser_storage',
+  'browser_trace',
+  'browser_wait_for_download',
+];
+
+/** What an allowed tool may not be asked for: `values` are the only ones its
+ *  argument may have; without them the argument is refused whenever it is set. */
+export interface BrowserWorkerArgumentRule {
+  tool: string;
+  argument: string;
+  values?: readonly unknown[];
+  why: string;
+}
+
+export const BROWSER_WORKER_ARGUMENT_RULES: readonly BrowserWorkerArgumentRule[] = [
+  { tool: 'browser_wait', argument: 'fn', why: 'wait for a url, a selector or a text instead of a script' },
+  { tool: 'browser_open', argument: 'private', values: [false], why: 'this bot browses in its own profile only' },
+  { tool: 'browser_tabs', argument: 'action', values: ['list', 'new', 'select', 'close'], why: 'tabs are not borrowed; open one of your own' },
+];

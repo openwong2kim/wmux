@@ -74,7 +74,7 @@ export function withoutDefaultFields<T extends ListedTool>(tool: T): T {
 
 export function unlistToolsFromListing(
   server: McpServer,
-  hidden: ReadonlySet<string>,
+  hidden: Pick<ReadonlySet<string>, 'has'>,
 ): void {
   const protocol = server.server as unknown as {
     _requestHandlers?: HandlerMap;

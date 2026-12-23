@@ -23,6 +23,7 @@
 // `<wmuxDir>/factory/worker-hooks/`, with its allowlist in it.
 
 import { shellQuote } from '../../shared/resumeShell';
+import { BROWSER_WORKER_ARGUMENT_RULES, BROWSER_WORKER_TOOLS } from '../../shared/botBrowser';
 
 /** The built-in tools a gated worker may call. */
 export const WORKER_GATE_BUILTIN_TOOLS: readonly string[] = ['Bash', 'TodoWrite'];
@@ -56,6 +57,49 @@ process.stdin.on('end', () => {
   }
   if (P.tools.includes(name) || P.prefixes.some((p) => name.startsWith(p) && name.length > p.length)) process.exit(0);
   refuse(name + ' is not available to a task with a signed-in connection; use Bash for files');
+});
+`;
+}
+
+/** The built-in tools a browser worker may call: no shell, no file tool, no web
+ *  tool. ToolSearch only loads the tools it is given. */
+export const BROWSER_GATE_BUILTIN_TOOLS: readonly string[] = ['TodoWrite', 'ToolSearch'];
+
+/** The hook script of a bot's browser worker: an allowlist of its tools, and of
+ *  what some of them may be asked for (shared/botBrowser.ts). Main holds the
+ *  same line on every browser call (browser-session/botBrowserAccess.ts); this
+ *  one also keeps every other tool out. Pure. */
+export function browserWorkerGateScript(): string {
+  const wmux = (t: string) => `mcp__wmux__${t}`;
+  const data = {
+    tools: [...BROWSER_GATE_BUILTIN_TOOLS, ...WORKER_GATE_WMUX_TOOLS.map(wmux), ...BROWSER_WORKER_TOOLS.map(wmux)],
+    rules: BROWSER_WORKER_ARGUMENT_RULES.map((r) => ({ ...r, tool: wmux(r.tool) })),
+  };
+  return `'use strict';
+// wmux: the tool gate of a bot's browser worker (generated).
+const P = ${JSON.stringify(data)};
+function refuse(msg) { process.stderr.write('wmux: ' + msg + '\\n'); process.exit(2); }
+let raw = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => { raw += d; });
+process.stdin.on('end', () => {
+  let name = '';
+  let input = {};
+  try {
+    const call = JSON.parse(raw);
+    name = String(call.tool_name || '');
+    input = call.tool_input === undefined || call.tool_input === null ? {} : call.tool_input;
+    if (typeof input !== 'object' || Array.isArray(input)) throw new Error('arguments');
+  } catch {
+    refuse('the tool gate could not read the call');
+  }
+  if (!P.tools.includes(name)) refuse(name + ' is not available to a browser task; use the browser tools, and report with ledger_update');
+  for (const r of P.rules) {
+    const v = input[r.argument];
+    if (r.tool !== name || v === undefined || v === null || (r.values && r.values.includes(v))) continue;
+    refuse(name + ' with ' + r.argument + ' is not available to a browser task: ' + r.why);
+  }
+  process.exit(0);
 });
 `;
 }

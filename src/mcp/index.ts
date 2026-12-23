@@ -87,6 +87,7 @@ import {
 import { getBotMcpServerInstructions, getWmuxMcpServerInstructions, resolveMcpServerVersion } from './serverMetadata';
 import { unlistToolsFromListing } from './listFilter';
 import { UNLISTED_TOOLS_SET } from '../shared/unlistedTools';
+import { BROWSER_WORKER_TOOLS } from '../shared/botBrowser';
 import { fromAgentPath, toAgentFileParts } from './wslPaths';
 import type { RegisterWmuxToolsOptions, WmuxToolProfile } from './toolCatalog';
 import { CHROME_START_RPC_TIMEOUT_MS } from '../shared/chromeStart';
@@ -2849,7 +2850,11 @@ syncCallerPtyId();
 // tools/list diet — drop the alias/sub-step/pre-merge names from every
 // profile's listing while keeping them callable (see
 // src/shared/unlistedTools.ts). Must run after every registration site.
-unlistToolsFromListing(server, UNLISTED_TOOLS_SET);
+// A bot's browser worker sees the tools it may call, and only those: it has no
+// browser_repl to reach the unlisted ones through.
+unlistToolsFromListing(server, isBrowserWorkerServer()
+  ? { has: (name) => name !== 'ledger_update' && !BROWSER_WORKER_TOOLS.includes(name) }
+  : UNLISTED_TOOLS_SET);
 
 return server;
 }
