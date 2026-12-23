@@ -3,6 +3,7 @@ import type { WslTarget } from './wslTarget';
 
 import type { ResumeBinding } from './agentResume';
 import type { BotBinding, BotSurfaceNarrowing } from './bot';
+import type { BrowserWorkerGrant } from './botBrowser';
 
 export interface RpcRequest {
   id: string;
@@ -64,6 +65,10 @@ export interface RpcRequest {
    * that workspace's panes; a PTY outside the scoped workspace is ignored.
    */
   callerPtyId?: string;
+  /** The caller is the MCP server of a bot's browser worker (it was launched
+   *  so). It only narrows: main refuses a `browser.*` call that says so
+   *  unless it finds the browser task itself (browserWorkerAnswer). */
+  browserWorker?: true;
   /**
    * A single-child MCP server's per-process id (32 hex characters), stamped on
    * every envelope it sends; broker-hosted calls carry none. Main counts the
@@ -379,6 +384,9 @@ export interface RpcContext {
    * refuse it what would start a process outside its fence.
    */
   fencedWorker?: true;
+  /** Set by RpcRouter on a browser worker's `browser.*` call: the bot, task
+   *  and profile main found for it. */
+  browserWorker?: BrowserWorkerGrant;
 }
 
 /**

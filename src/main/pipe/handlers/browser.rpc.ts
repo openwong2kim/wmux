@@ -8,6 +8,8 @@ import { logNotificationFailure } from '../../notification/notificationFailure';
 import { osToastsAllowed } from '../../notification/osToastGate';
 import { IPC } from '../../../shared/constants';
 import { HelpRequests } from '../../browser-session/HelpRequests';
+import { runsInPartition } from '../../browser-session/botBrowserSession';
+import type { BrowserWorkerGrant } from '../../../shared/botBrowser';
 import { grantCovers } from '../../browser-session/dangerousActionConsent';
 import { FrameTarget, FrameWorlds, evaluateInFrame, listChildFrames, type CdpSend, type Point as FramePoint } from '../../browser-session/frameAccess';
 import { buildDomSnapshotExpression, readDomSnapshotPayload } from '../../../mcp/playwright/dom-intelligence';
@@ -1741,6 +1743,24 @@ export function scopeRefusalError(
   );
 }
 
+/** The key combinations that paste. */
+const PASTE_KEYS = /(?:Control|Ctrl|Meta|Command|Cmd|ControlOrMeta)\+(?:.*\+)?v$|Shift\+(?:.*\+)?Insert$/i;
+
+/** The browser worker's methods that need no tab of its own when they name
+ *  none. Any other one acts on its bot's tab or is refused. */
+const NO_TAB_METHODS: ReadonlySet<string> = new Set([
+  'browser.open', 'browser.tabs', 'browser.surface.adopt', 'browser.navigationPolicy.get', 'browser.cdp.info',
+  'browser.lease.renew', 'browser.lease.release', 'browser.help.status', 'browser.help.cancel',
+]);
+
+/** What the window is told of the caller with a call that names a tab: whose
+ *  bot tabs it may reach. It refuses any other bot's, one still loading (which
+ *  main does not know yet) included. */
+const botTabsOf = (ctx: RpcContext | undefined): { botTabs?: string } => {
+  const botTabs = ctx?.operator === true ? 'any' : ctx?.browserWorker?.botId;
+  return botTabs ? { botTabs } : {};
+};
+
 export function registerBrowserRpc(
   rawRouter: RpcRouter,
   getWindow: GetWindow,
@@ -1785,6 +1805,9 @@ export function registerBrowserRpc(
   agentControl?: Pick<BrowserAgentControl, 'refusal' | 'forget' | 'list'>,
 ): HelpRequests {
   const getActivePartition = (): string => profileManager.getActiveProfile().partition;
+  /** The partition a new tab of this caller gets: a browser worker's is its
+   *  bot's own, everyone else's the active profile's. */
+  const partitionFor = (ctx: RpcContext | undefined): string => ctx?.browserWorker?.partition ?? getActivePartition();
 
   // ── #517 backend fork ────────────────────────────────────────────────────
   //
@@ -2087,16 +2110,118 @@ export function registerBrowserRpc(
     return decided ? "this pane's browser is protected" : null;
   });
 
+  /**
+   * A browser worker's call, held to its bot's own tabs. The tab it names (or,
+   * naming none, its newest one) must run in the session of that bot's own
+   * profile, checked here on every call before the handler sees it.
+   */
+  const botTabTasks = new Map<string, string>();
+  /** Whether the window still holds a sleeping tab; a closed one is forgotten,
+   *  so no call waits for it to wake. */
+  const stillOpen = async (surfaceId: string, workspaceId: string): Promise<boolean> => {
+    const rows = await sendToRenderer(getWindow, 'surface.list', { workspaceId, includeStashed: true }).catch(() => null);
+    if (!Array.isArray(rows) || rows.some((r: { id?: unknown }) => r.id === surfaceId)) return true;
+    webviewCdpManager.forget(surfaceId);
+    return false;
+  };
+  const botTabCall = async (
+    method: RpcMethod,
+    params: Record<string, unknown>,
+    grant: BrowserWorkerGrant,
+  ): Promise<{ params: Record<string, unknown> } | { answer: unknown }> => {
+    if (backend() !== 'builtin') {
+      throw new Error(`${method}: a bot browses only in the built-in browser, and the app is set to another one (Settings, Browser). Do not retry; report it in your task.`);
+    }
+    if (params['private'] === true) throw new Error(`${method}: private tabs are not available to a browser worker.`);
+    // The clipboard is the owner's: a page's paste event would hand it over.
+    if (method === 'browser.press.cdp' && PASTE_KEYS.test(String(params['key'] ?? ''))) {
+      throw new Error(`${method}: pasting is not available to a browser worker; type the text with browser_type.`);
+    }
+    const { workspaceId, partition, botId, taskId } = grant;
+    const own = (target: { surfaceId: string; webContentsId: number }): { params: Record<string, unknown> } | null => {
+      if (!runsInPartition(webContents.fromId(target.webContentsId), partition)) return null;
+      botTabTasks.delete(target.surfaceId);
+      botTabTasks.set(target.surfaceId, taskId);
+      if (botTabTasks.size > MAX_LIFECYCLE_TARGETS) botTabTasks.delete(botTabTasks.keys().next().value as string);
+      return { params: { ...params, surfaceId: target.surfaceId } };
+    };
+    const notOwn = new Error(`${method}: BROWSER_NOT_OWNED: that tab is not one of this bot's own. Do not retry; use a tab from browser_tabs list.`);
+    const named = typeof params['surfaceId'] === 'string' && params['surfaceId'] ? params['surfaceId'] : undefined;
+    if (named) {
+      let asleep = webviewCdpManager.isDiscarded(named);
+      // Before the wake: a sleeping tab that is not this bot's stays asleep.
+      if (asleep && (webviewCdpManager.botOfTab(named) !== botId || webviewCdpManager.workspaceOfTab(named) !== workspaceId)) throw notOwn;
+      if (asleep) asleep = await stillOpen(named, workspaceId);
+      const hold = agentControl?.refusal(named, method);
+      if (hold) throw hold;
+      const live = webviewCdpManager.getTarget(named, workspaceId);
+      // A tab that closed: its last events, when it was this task's.
+      if (method === 'browser.lifecycle.get' && !live && !asleep) {
+        return botTabTasks.get(named) === taskId ? { params } : { answer: { entries: [] } };
+      }
+      // One just opened registers shortly.
+      const target = live ?? (asleep
+        ? await webviewCdpManager.ensureAwake(named, workspaceId)
+        : await webviewCdpManager.waitForTarget(named, 3000, workspaceId).catch(() => null));
+      if (!target) throw new Error(`${method}: BROWSER_NO_TARGET: that tab is closed or still loading. See browser_tabs list.`);
+      const checked = own(target);
+      if (!checked) throw notOwn;
+      return checked;
+    }
+    // A question about policy only, not about a tab.
+    if (NO_TAB_METHODS.has(method) || (method === 'browser.lease.acquire' && params['authorize'] === true)) return { params };
+    const live = webviewCdpManager.listTargets().filter((t) => t.workspaceId === workspaceId && t.botId === botId).pop();
+    const checked = live && own(live);
+    if (checked) return checked;
+    if (method === 'browser.lifecycle.get') {
+      const last = [...botTabTasks].filter(([, task]) => task === taskId).pop()?.[0];
+      return last ? { params: { ...params, surfaceId: last } } : { answer: { entries: [] } };
+    }
+    let sleeping = webviewCdpManager.sleepingBotTab(botId, workspaceId);
+    while (sleeping && !(await stillOpen(sleeping, workspaceId))) sleeping = webviewCdpManager.sleepingBotTab(botId, workspaceId);
+    const woken = sleeping ? await webviewCdpManager.ensureAwake(sleeping, workspaceId) : null;
+    const wokenOwn = woken && own(woken);
+    if (wokenOwn) return wokenOwn;
+    // Asked before the first tab exists: nothing to lease.
+    if (method === 'browser.lease.acquire') return { answer: { token: null } };
+    throw new Error(`${method}: BROWSER_NO_TARGET: this bot has no browser tab open. Open one with browser_open first.`);
+  };
+
+  /** A call that names a bot's tab and is not that bot's worker's (which
+   *  botTabCall answers) nor the owner's: null, or its refusal. */
+  const botTabRefusal = (method: RpcMethod, params: Record<string, unknown>, ctx: RpcContext | undefined): Error | null => {
+    const named = params['surfaceId'];
+    if (ctx?.operator === true || typeof named !== 'string' || !named || !webviewCdpManager.botOfTab(named)) return null;
+    return new Error(`${method}: BROWSER_NOT_OWNED: that tab is a bot's own. Do not retry; use a tab from browser_tabs list.`);
+  };
+
   const router: Pick<RpcRouter, 'register'> = {
     register: (method, handler) =>
       rawRouter.register(method, (params, ctx) => {
+        if (ctx?.browserWorker) {
+          return botTabCall(method, params, ctx.browserWorker)
+            // The browser_tabs tool shows a thrown error as a passing fault.
+            .catch((err) => {
+              if (method !== 'browser.tabs') throw err;
+              return { answer: browserTabsError('BROWSER_TABS_SCOPE_REFUSED', err instanceof Error ? err.message : String(err)) };
+            })
+            .then((own) => ('answer' in own ? own.answer : handler(own.params, ctx)));
+        }
+        const answerRefused = (refused: Error): Promise<unknown> => (method === 'browser.tabs'
+          ? Promise.resolve(browserTabsError('BROWSER_TABS_SCOPE_REFUSED', refused.message))
+          : Promise.reject(refused));
+        const refused = botTabRefusal(method, params, ctx);
+        if (refused) return answerRefused(refused);
         // Before anything this call resolves: what browser.cdp.info checks a relay grant against.
         if (ctx) grantMarks.set(ctx, { sweep: relaySweepMark(), epoch: browserPolicy?.store.epoch?.() });
         // Legacy (nothing ever protected): call straight through, not even a
         // microtask later than before. A scheduled run with a browser identity
         // is always gated: its grant names a protected pane.
         if (!browserPolicy?.store.hasAnyHistory() && !isRunCaller(ctx)) return handler(params, ctx);
-        return protectedGate(method, params, ctx).then(() => handler(params, ctx));
+        return protectedGate(method, params, ctx).then(() => {
+          const late = botTabRefusal(method, params, ctx);
+          return late ? answerRefused(late) : handler(params, ctx);
+        });
       }),
   };
 
@@ -2296,13 +2421,14 @@ export function registerBrowserRpc(
     workspaceId: string,
     callerKey: string,
     wantPrivate: boolean,
+    botId: string | undefined,
   ): Promise<
     | { kind: 'mine'; surfaceId: string; url: string; first: boolean }
     | { kind: 'empty' }
     | { kind: 'blocked' }
   > => {
     let listed:
-      | { ok?: unknown; action?: unknown; tabs?: Array<{ surfaceId?: unknown; url?: unknown; private?: unknown }> }
+      | { ok?: unknown; action?: unknown; tabs?: Array<{ surfaceId?: unknown; url?: unknown; private?: unknown; botId?: unknown }> }
       | undefined;
     try {
       listed = (await sendToRenderer(getWindow, 'browser.tabs', {
@@ -2316,12 +2442,13 @@ export function registerBrowserRpc(
       return { kind: 'blocked' };
     }
     // Only tabs of the requested kind are candidates: a private open never
-    // reuses a normal tab and a normal open never reuses a private one — the
+    // reuses a normal tab and a normal open never reuses a private one, nor a
+    // tab of a bot's own profile, which only that bot's worker reuses — the
     // same split the renderer's own reuse makes, so `first` still means "the
     // one the renderer would pick".
     const tabs = listed.tabs.filter(
       (tab): tab is { surfaceId: string; url?: unknown } =>
-        typeof tab?.surfaceId === 'string' && (tab.private === true) === wantPrivate,
+        typeof tab?.surfaceId === 'string' && (tab.private === true) === wantPrivate && tab.botId === botId,
     );
     if (tabs.length === 0) return { kind: 'empty' };
     const index = tabs.findIndex((tab) => isUnclaimedBy(tab.surfaceId, callerKey));
@@ -3694,8 +3821,15 @@ export function registerBrowserRpc(
       workspaceId,
       ...(surfaceId && { surfaceId }),
       ...(url !== undefined && { url }),
-      ...(action === 'new' && { partition: getActivePartition() }),
+      ...(action === 'new' && { partition: partitionFor(ctx) }),
+      ...((action === 'select' || action === 'close') && botTabsOf(ctx)),
     });
+    // A bot's tabs are listed to that bot's worker and the owner, and the
+    // worker sees no other.
+    const listed = (rendered as { tabs?: Array<{ botId?: unknown }> } | null | undefined)?.tabs;
+    if (action === 'list' && ctx?.operator !== true && Array.isArray(listed)) {
+      return applyBuiltinOpeners({ ...(rendered as object), tabs: listed.filter((t) => t.botId === ctx?.browserWorker?.botId) }, openerKeyOf(params));
+    }
     // The renderer owns the pane tree; main owns who opened what. Stamping the
     // opener on the way back is what lets `browser_tabs list` mark a row as the
     // caller's own — and records the tab a `new` just created as theirs.
@@ -3740,6 +3874,13 @@ export function registerBrowserRpc(
           `browser.surface.adopt: "${surfaceId}" is not a Chrome tab of this workspace in the calling ` +
             "pane's browser profile.",
         );
+      }
+    }
+    // A tab still loading, which main does not know yet: the window says whether it is a bot's.
+    if (backend() === 'builtin' && ctx?.operator !== true && !ctx?.browserWorker && !webviewCdpManager.getTarget(surfaceId, workspaceId)) {
+      const listed = (await sendToRenderer(getWindow, 'browser.tabs', { action: 'list', workspaceId }).catch(() => null)) as { tabs?: Array<{ surfaceId?: unknown; botId?: unknown }> } | null | undefined;
+      if (Array.isArray(listed?.tabs) && listed.tabs.some((t) => t.surfaceId === surfaceId && t.botId)) {
+        throw new Error('browser.surface.adopt: BROWSER_NOT_OWNED: that tab is a bot\'s own. Do not retry; use a tab from browser_tabs list.');
       }
     }
     if (!isUnclaimedBy(surfaceId, openerCaller(openerKey, chrome))) {
@@ -3816,7 +3957,7 @@ export function registerBrowserRpc(
     // when it is not the first in the tree. A caller with no opener key (the
     // CLI, a person's pane button) keeps the old behavior exactly.
     if (openerKey && workspaceId) {
-      const reusable = await reusableBuiltinSurface(workspaceId, openerKey, wantPrivate);
+      const reusable = await reusableBuiltinSurface(workspaceId, openerKey, wantPrivate, ctx?.browserWorker?.botId);
       if (reusable.kind === 'blocked' || (reusable.kind === 'mine' && !reusable.first)) {
         // `blocked` also covers a list we could not read: opening blind is
         // exactly the case this guard exists for, so it fails CLOSED.
@@ -3831,6 +3972,7 @@ export function registerBrowserRpc(
               url,
               workspaceId,
               surfaceId: reusable.surfaceId,
+              ...botTabsOf(ctx),
             });
             // Reported, not swallowed: the pane may have been closed or
             // unmounted between the list and this call, and answering `ok`
@@ -3845,7 +3987,7 @@ export function registerBrowserRpc(
           action: 'new',
           workspaceId,
           ...(url !== undefined && { url }),
-          partition: wantPrivate ? PRIVATE_BROWSER_PARTITION : getActivePartition(),
+          partition: wantPrivate ? PRIVATE_BROWSER_PARTITION : partitionFor(ctx),
         });
         const tab = (created as { ok?: unknown; tab?: { surfaceId?: unknown; url?: unknown } })?.ok === true
           ? (created as { tab?: { surfaceId?: unknown; url?: unknown } }).tab
@@ -3864,7 +4006,7 @@ export function registerBrowserRpc(
       }
     }
     const opened = await sendToRenderer(getWindow, 'browser.open', {
-      partition: wantPrivate ? PRIVATE_BROWSER_PARTITION : getActivePartition(),
+      partition: wantPrivate ? PRIVATE_BROWSER_PARTITION : partitionFor(ctx),
       ...(url && { url }),
       // A person's new tab (`wmux open --new`). An agent (opener key) gets its
       // own tab through browser_tabs new; adding one to the first browser pane
@@ -4018,11 +4160,12 @@ export function registerBrowserRpc(
       if (userHold) throw userHold;
     } else {
       for (const t of webviewCdpManager.listTargets()) {
-        if (workspaceId && t.workspaceId !== workspaceId) continue;
+        // An unnamed close never closes a bot's tab, so a hold on one does not stop it.
+        if (t.botId || (workspaceId && t.workspaceId !== workspaceId)) continue;
         const userHold = agentControl?.refusal(t.surfaceId, 'browser.close');
         if (userHold) throw userHold;
       }
-      const userHold = await heldBrowserSurfaceRefusal(getWindow, agentControl, 'browser.close', [workspaceId], () => true);
+      const userHold = await heldBrowserSurfaceRefusal(getWindow, agentControl, 'browser.close', [workspaceId], (s) => !webviewCdpManager.botOfTab(s.id));
       if (userHold) throw userHold;
     }
     const closeResult = await sendToRenderer(getWindow, 'browser.close', {
@@ -4032,6 +4175,7 @@ export function registerBrowserRpc(
       // Absent still falls back to the UI-active workspace in the renderer,
       // which under enforce means the table allowed an unscoped caller.
       ...(workspaceId && { workspaceId }),
+      ...(surfaceId && botTabsOf(ctx)),
     });
     // A closed surface has no opener to report. Only the by-id shape names one
     // here; the "close this workspace's browser pane" shape resolves the
@@ -4130,10 +4274,14 @@ export function registerBrowserRpc(
     }
     return params['url'];
   };
-  registerLeased('browser.navigate', async (params, scope) => {
+  registerLeased('browser.navigate', async (params, scope, ctx) => {
     const navUrl = requireNavigateUrl(params);
     await validateUrl(navUrl, 'browser.navigate', navigationPolicy());
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
+
+    // Asked again after the wait above: a bot's tab may have loaded meanwhile.
+    const refused = ctx?.browserWorker ? null : botTabRefusal('browser.navigate', params, ctx);
+    if (refused) throw refused;
 
     // Try CDP direct navigation first
     const target = webviewCdpManager.getTarget(surfaceId, scope);
@@ -4168,11 +4316,12 @@ export function registerBrowserRpc(
       return sendToRenderer(getWindow, 'browser.navigate', {
         url: params['url'],
         surfaceId: target.surfaceId,
+        ...botTabsOf(ctx),
       });
     }
     return sendToRenderer(getWindow, 'browser.navigate', {
       url: params['url'],
-      ...(surfaceId && { surfaceId }),
+      ...(surfaceId && { surfaceId, ...botTabsOf(ctx) }),
     });
   },
   // External backend + no builtin surface: navigate behaves exactly like open
@@ -4580,10 +4729,14 @@ export function registerBrowserRpc(
       );
     }
     const cdpPort = webviewCdpManager.getCdpPort();
-    const discloseAttachInfo = canDiscloseBrowserAttachInfo(ctx);
+    // Main runs a browser worker's every action itself: no connection to attach with.
+    const discloseAttachInfo = !ctx?.browserWorker && canDiscloseBrowserAttachInfo(ctx);
 
+    const grant = ctx?.browserWorker;
     const listRelevantTargets = () => {
-      const targets = webviewCdpManager.listTargets();
+      const targets = webviewCdpManager.listTargets()
+        // A bot's tab is offered to that bot's worker only.
+        .filter((t) => t.botId === grant?.botId);
       // Server-side workspace scoping. An untagged target (older registration
       // path) is dropped from a scoped response rather than leaked, since it
       // cannot be proven to belong to the caller.
@@ -5332,6 +5485,8 @@ export function registerBrowserRpc(
         // foreign case answers instantly and the missing case costs the full
         // timeout, and that difference is itself the disclosure.
         const target = await webviewCdpManager.waitForTarget(surfaceId, 5000, scope);
+        // A bot's tab that was still loading when the call came in.
+        if (target.botId && ctx?.operator !== true) throw new Error('not the caller\'s tab');
         // Refused before the target id is handed out. Page discovery attaches
         // with it; once attached, Playwright drives the page over CDP without
         // asking main, and only the op's own lease (revoked on Stop) and abort

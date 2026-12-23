@@ -80,6 +80,7 @@ function answer(method: string): unknown {
 function register() {
   const router = dispatchAsClaimedCaller(new RpcRouter());
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn(() => TARGET),
     listTargets: vi.fn(() => [TARGET]),
     isDiscarded: vi.fn(() => false),

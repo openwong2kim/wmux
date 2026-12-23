@@ -392,6 +392,7 @@ describe('registerBrowserRpc', () => {
   ): RpcRouter {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const webviewCdpManager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => ({ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' })),
       listTargets: vi.fn(() => [{ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' }]),
       getCdpPort: vi.fn(() => 18800),
@@ -560,6 +561,7 @@ describe('registerBrowserRpc', () => {
     ): { router: RpcRouter; listTargets: typeof listTargets } {
       const router = dispatchAsClaimedCaller(new RpcRouter());
       const webviewCdpManager = {
+        botOfTab: () => undefined,
         getTarget: vi.fn(),
         listTargets,
         getCdpPort: vi.fn(() => 18800),
@@ -1713,6 +1715,7 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
   it('browser.lifecycle.get answers a missing target with empty entries, not an error (Phase 1)', async () => {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const webviewCdpManager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => null),
       listTargets: vi.fn(() => []),
       getCdpPort: vi.fn(() => 18800),
@@ -1769,6 +1772,7 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
   it('browser.console.get fails clearly when no webview target is registered (#106)', async () => {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const webviewCdpManager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => null),
       listTargets: vi.fn(() => []),
       getCdpPort: vi.fn(() => 18800),
@@ -1863,6 +1867,7 @@ describe('browser.dialog.arm and input dispatch', () => {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const end = vi.fn();
     const manager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => ({ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' })),
       listTargets: vi.fn(() => [{ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' }]),
       getCdpPort: vi.fn(() => 18800),
@@ -1910,6 +1915,7 @@ describe('browser.cdp.info with no port up', () => {
   function registerWith(cdp: { port: number; disabled: boolean }): RpcRouter {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     registerBrowserRpc(router, () => null, {
+      botOfTab: () => undefined,
       getTarget: vi.fn(),
       listTargets: vi.fn(() => [{ surfaceId: 'surface-1', targetId: 'target-1', workspaceId: 'ws-1' }]),
       getCdpPort: vi.fn(() => cdp.port),
@@ -1947,6 +1953,7 @@ describe('browser.screenshot capture fallback (#529)', () => {
   function register(): RpcRouter {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const webviewCdpManager = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => ({ surfaceId: 'surface-1', webContentsId: 42, targetId: 'target-1' })),
       listTargets: vi.fn(() => []),
       getCdpPort: vi.fn(() => 18800),
@@ -1986,7 +1993,7 @@ describe('browser.screenshot capture fallback (#529)', () => {
 
   it('falls back to capturePage when the CDP capture hangs', async () => {
     // A capture that never settles — the #529 compositor hang.
-    mockWebContents.debugger.sendCommand.mockReturnValueOnce(new Promise(() => {}));
+    mockWebContents.debugger.sendCommand.mockReturnValueOnce(new Promise(() => undefined));
     (mockWebContents as Record<string, unknown>)['capturePage'] = vi.fn(async () => ({
       isEmpty: () => false,
       toPNG: () => Buffer.from('fallback-png'),
@@ -2002,7 +2009,7 @@ describe('browser.screenshot capture fallback (#529)', () => {
   });
 
   it('fails with a clear error when the CDP capture hangs AND capturePage is empty', async () => {
-    mockWebContents.debugger.sendCommand.mockReturnValueOnce(new Promise(() => {}));
+    mockWebContents.debugger.sendCommand.mockReturnValueOnce(new Promise(() => undefined));
     (mockWebContents as Record<string, unknown>)['capturePage'] = vi.fn(async () => ({
       isEmpty: () => true,
       toPNG: () => Buffer.alloc(0),
@@ -2048,6 +2055,7 @@ describe('registerBrowserRpc — scoped callers stay inside their workspace (#69
     const sessions = new Map([[OWN.surfaceId, OWN], [FOREIGN.surfaceId, FOREIGN]]);
     const owns = (t: typeof OWN, ws?: string) => !ws || t.workspaceId === ws;
     const cdp = {
+      botOfTab: () => undefined,
       getTarget: vi.fn((surfaceId?: string, ws?: string) => {
         if (surfaceId) {
           const t = sessions.get(surfaceId);
@@ -2206,6 +2214,7 @@ describe('registerBrowserRpc — navigate fallback under a scope (#695)', () => 
   function registerWith(sessions: Map<string, typeof OWN>) {
     const owns = (t: typeof OWN, ws?: string) => !ws || t.workspaceId === ws;
     const cdp = {
+      botOfTab: () => undefined,
       getTarget: vi.fn((surfaceId?: string, ws?: string) => {
         if (surfaceId) {
           const t = sessions.get(surfaceId);

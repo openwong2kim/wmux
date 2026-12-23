@@ -101,6 +101,7 @@ function fakeChromeRegistry() {
 function registerChrome(registry: unknown): RpcRouter {
   const router = dispatchAsClaimedCaller(new RpcRouter());
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn(() => null),
     listTargets: vi.fn(() => []),
     getCdpPort: vi.fn(() => 18800),
@@ -127,6 +128,7 @@ function registerChrome(registry: unknown): RpcRouter {
 function register(): RpcRouter {
   const router = dispatchAsClaimedCaller(new RpcRouter());
   const cdp = {
+    botOfTab: () => undefined,
     getTarget: vi.fn(() => null),
     listTargets: vi.fn(() => []),
     getCdpPort: vi.fn(() => 18800),
@@ -303,6 +305,7 @@ describe('opener reporting', () => {
   it('reports an opener VERDICT on cdp.info targets so page selection can use it', async () => {
     const router = dispatchAsClaimedCaller(new RpcRouter());
     const cdp = {
+      botOfTab: () => undefined,
       getTarget: vi.fn(() => null),
       listTargets: vi.fn(() => [
         { surfaceId: 'surf-a', targetId: 'tgt-a', workspaceId: 'ws-1', webContentsId: 1 },

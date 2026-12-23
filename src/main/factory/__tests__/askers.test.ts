@@ -245,6 +245,23 @@ describe('the profile field', () => {
     await again.flush();
   });
 
+  it('the bot\'s browser setting is kept the same way; the owner\'s Chrome is not accepted yet', async () => {
+    const store = new BotStore(botsFilePath(dir));
+    const a = store.create({ workspaceId: 'ws-1', name: 'Alpha' });
+    if (!a.ok) throw new Error('create');
+    expect(a.bot.browser).toBeUndefined();
+    const on = { enabled: true, source: 'bot' };
+    expect(store.update(a.bot.id, { browser: on })).toMatchObject({ ok: true, bot: { browser: on } });
+    for (const browser of [{ enabled: true, source: 'owner_chrome' }, { enabled: true }, 'on']) expect(store.update(a.bot.id, { browser }).ok).toBe(false);
+    await store.flush();
+    const again = new BotStore(botsFilePath(dir));
+    again.load();
+    expect(again.get(a.bot.id)?.browser).toEqual(on);
+    expect(again.update(a.bot.id, { browser: null })).toMatchObject({ ok: true });
+    expect(again.get(a.bot.id)?.browser).toBeUndefined();
+    await again.flush();
+  });
+
   it('a field this build does not know, in the list or a grant, reads as only the owner', () => {
     const grantWithLimit = { ...alice(), expiresAt: 5 };
     expect(parseBotProfile(JSON.parse(JSON.stringify({ ...bot(), askers: { mode: 'these', people: [grantWithLimit] } })))?.askers).toEqual({ mode: 'only-me' });

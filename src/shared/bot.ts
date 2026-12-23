@@ -19,6 +19,7 @@
 
 import type { BotImportedFrom } from './botImportApps';
 import type { BotAskers } from './botAskers';
+import type { BotBrowserSettings } from './botBrowser';
 import type { GoogleRule } from './googleTriggers';
 import type { AgentId } from './agentSetup';
 import type { FactFilter, FactKind } from './facts';
@@ -314,6 +315,10 @@ export interface BotProfile {
    *  so a build without it keeps the bot. Set by the owner only (bot.update);
    *  hidden from bots. */
   askers?: BotAskers;
+  /** Whether its workers may use the browser, and which one (botBrowser.ts);
+   *  absent: off. Its own field, so a build without it keeps the bot. Set by
+   *  the owner only (bot.update). */
+  browser?: BotBrowserSettings;
   createdAt: number;
   updatedAt: number;
 }

@@ -6,6 +6,7 @@ import { createSurfaceSlice, type SurfaceSlice } from '../../stores/slices/surfa
 import { createWorkspace, createLeafPane, type Workspace } from '../../../shared/types';
 import { getLeafPanes, findLeaf } from '../../../shared/paneUtils';
 import { PRIVATE_BROWSER_PARTITION } from '../../../shared/privateBrowser';
+import { closeBrowserTabsOfPartition } from '../browserTabs';
 import { splitShownTerminal } from '../../components/Pane/surfaceKinds';
 import {
   isSafeBrowserUrl,
@@ -654,6 +655,61 @@ describe('openUrlInBrowserPaneImpl', () => {
         .filter((sf) => sf.surfaceType === 'browser')
         .map((sf) => sf.browserPartition);
       expect(partitions).toEqual(['persist:wmux-login', PRIVATE_BROWSER_PARTITION]);
+    });
+  });
+
+  describe('a tab of a bot\'s own profile', () => {
+    const BOT = 'persist:wmux-bot-0000beef';
+    const OTHER = 'persist:wmux-bot-0000cafe';
+    const partitions = () => getLeafPanes(activeWs(store).rootPane).flatMap((l) => l.surfaces)
+      .filter((sf) => sf.surfaceType === 'browser').map((sf) => sf.browserPartition);
+
+    it('stays in its profile when another agent starts or stops a session, named or not', () => {
+      const rootId = activeWs(store).rootPane.id;
+      store.getState().addBrowserSurface(rootId, 'https://signed-in.example', BOT);
+      store.getState().addBrowserSurface(rootId, 'https://normal.example');
+      const botTab = firstBrowser(activeWs(store)).surface.id;
+
+      store.getState().updateBrowserPartition('wmux-login');
+      store.getState().updateBrowserPartition('wmux-login', botTab);
+      store.getState().updateBrowserPartition(OTHER, botTab);
+      expect(partitions()).toEqual([BOT, 'wmux-login']);
+      store.getState().updateBrowserPartition('persist:wmux-default');
+      expect(partitions()).toEqual([BOT, 'persist:wmux-default']);
+    });
+
+    it('is reused only by its own bot', () => {
+      const { deps } = makeDeps(store);
+      store.getState().addBrowserSurface(activeWs(store).rootPane.id, 'https://signed-in.example', BOT);
+      const botTab = firstBrowser(activeWs(store)).surface.id;
+
+      for (const partition of ['persist:wmux-default', OTHER, undefined]) {
+        const opened = openUrlInBrowserPaneImpl('https://next.example', { partition }, deps);
+        expect(opened.ok && opened.surfaceId, String(partition)).not.toBe(botTab);
+      }
+      const own = openUrlInBrowserPaneImpl('https://next.example', { partition: BOT }, deps);
+      expect(own.ok && own.reused && own.surfaceId).toBe(botTab);
+    });
+
+    it('closes with its profile, stashed panes included, and no other tab does', () => {
+      const wsId = activeWs(store).id;
+      const rootId = activeWs(store).rootPane.id;
+      store.getState().addBrowserSurface(rootId, 'https://a.example', BOT);
+      store.getState().addBrowserSurface(rootId, 'https://normal.example');
+      const paneId = store.getState().splitPane(rootId, 'horizontal', wsId) as string;
+      store.getState().addBrowserSurface(paneId, 'https://b.example', BOT);
+      // Put aside the way stashPane leaves it (which itself needs a daemon).
+      store.setState((state) => {
+        const ws = state.workspaces.find((w) => w.id === wsId)!;
+        const stashed = getLeafPanes(ws.rootPane).find((l) => l.id === paneId)!;
+        ws.rootPane = getLeafPanes(ws.rootPane).find((l) => l.id === rootId)!;
+        ws.stashedPanes = [{ pane: stashed } as never];
+      });
+      expect(partitions()).toEqual([BOT, 'persist:wmux-default']);
+
+      expect(closeBrowserTabsOfPartition(store.getState, BOT)).toBe(2);
+      expect(partitions()).toEqual(['persist:wmux-default']);
+      expect(activeWs(store).stashedPanes ?? []).toEqual([]);
     });
   });
 });
