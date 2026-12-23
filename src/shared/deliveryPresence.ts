@@ -27,6 +27,12 @@ export interface DeliveryCheck {
 /** The longest `shownText` sent: the remote A2A body cap (32 KiB) with room. */
 export const SHOWN_TEXT_MAX = 64 * 1024;
 
+/** What a pasted text looks like in an input box; bounded, unlike the text. */
+export type ShownPaste = ReturnType<typeof shownOf>;
+
+/** A paste left in the box, as main tells the daemon. `onlyCopy`: nobody keeps or repeats it, so no later delivery erases it. */
+export type UnsentPaste = ShownPaste & { onlyCopy?: boolean };
+
 /** What a delivery typed, as DeliveryCheck carries it at the Enter. */
 export function shownOf(typed: string): Required<Pick<DeliveryCheck, 'shownProbe' | 'shownLines' | 'shownChars'>> & Pick<DeliveryCheck, 'shownText'> {
   return {

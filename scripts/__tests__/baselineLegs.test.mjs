@@ -19,6 +19,8 @@ describe('Cross-Platform Baseline legs', () => {
     const commands = linux.strategy.matrix.include.map((leg) => leg.command);
     const shards = commands.flatMap((c) => /^npm run test:parallel -- --shard=(\d+)\/(\d+)$/.exec(c)?.slice(1).map(Number) ?? []);
     const count = shards[1];
+    // Without this, a matrix with no shard at all would leave count undefined and pass.
+    expect(count).toBe(2);
     expect(commands.slice().sort()).toEqual([
       ...Array.from({ length: count }, (_, i) => `npm run test:parallel -- --shard=${i + 1}/${count}`),
       'npm run test:runtime',
@@ -30,6 +32,14 @@ describe('Cross-Platform Baseline legs', () => {
     expect(macos.env.TEST_COMMAND).toBe('npm test');
     expect(macos.steps).toEqual(linux.steps);
     expect(linux.steps.filter((s) => s.run === '${{ env.TEST_COMMAND }}')).toHaveLength(1);
+  });
+
+  it('runs macOS on pushes to main and by hand, not on pull requests, where Linux runs', () => {
+    const workflow = YAML.parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci-cross-platform-baseline.yml'), 'utf8'));
+    expect(Object.keys(workflow.on)).toEqual(['push', 'pull_request', 'workflow_dispatch']);
+    expect(workflow.on.push.branches).toEqual(['main']);
+    expect(macos.if).toBe("github.event_name != 'pull_request'");
+    expect(linux.if).toBe("github.event_name != 'pull_request' || github.event.pull_request.draft == false");
   });
 
   it('gives every leg its own artifact names', () => {

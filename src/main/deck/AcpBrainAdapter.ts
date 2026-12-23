@@ -37,7 +37,7 @@ import type { BotBinding } from '../../shared/bot';
 import { COMMANDER_MODE_ARG } from '../../shared/commanderSurface';
 import { getWmuxDir } from '../../daemon/config';
 import { stopAgentTree } from './agentTreeStop';
-import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD } from '../factory/engineError';
+import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../factory/engineError';
 
 // ── wire types (structural subset of ACP; validated defensively) ────────────
 
@@ -73,11 +73,13 @@ export interface AcpBrainAdapterDeps {
   promptTimeoutMs?: number;
   /** Fresh-session settle override (tests: 0). See NEW_SESSION_SETTLE_MS. */
   newSessionSettleMs?: number;
+  /** The wait before `/tools` is asked again (tests). See HERMES_TOOLS_RETRY_MS. */
+  hermesToolsRetryMs?: number;
   /** Own mode: the cancel bound override (tests). See OWN_CANCEL_BOUND_MS. */
   ownCancelBoundMs?: number;
   /** Own mode, POSIX: how the agent and what it started are stopped
    *  (default agentTreeStop.ts stopAgentTree; tests). */
-  stopAgentTree?: (pid: number) => Promise<void>;
+  stopAgentTree?: (pid: number, opts: { keep: () => readonly number[] }) => Promise<void>;
   /** Agent factory bot mode: the session runs as this bot. The token is a
    *  bot token, handed to each MCP child in a fresh 0600 file named in its
    *  args (`--bot=<role>`, `--bot-token-file=`), never in its environment;
@@ -111,6 +113,12 @@ export interface AcpHermesPolicy {
   askOwner(req: { title: string; command: string }, signal: AbortSignal): Promise<boolean>;
   /** Whether the bot may hold the tool `name`. */
   toolAllowed(name: string): boolean;
+  /** Own mode: the running gateways that serve the profile. The agent may
+   *  have started one, but it is the owner's: stopping the agent leaves it. */
+  gatewayPids?(): readonly number[];
+  /** The command that adds Hermes's MCP support to the home it runs in
+   *  (absent: the owner's own home). */
+  mcpFix?: string;
   /** Resolves true once the session's MCP child called main with `token`
    *  after `since` (ms). */
   mcpReady(token: string, since: number): Promise<boolean>;
@@ -125,6 +133,8 @@ export interface AcpHermesPolicy {
   turnGate?: { ended: Promise<void> | null };
 }
 
+/** The wait before a `/tools` that failed or could not be read is asked again. */
+const HERMES_TOOLS_RETRY_MS = 3_000;
 /** How long a cancelled Hermes turn may take to settle before its gateway is stopped. */
 const HERMES_SETTLE_MS = 10_000;
 /** Own mode: how long a cancelled turn may take to end in Hermes before wmux
@@ -206,6 +216,19 @@ export class AcpBrainAdapter implements BrainAdapter {
    *  replays the whole transcript on some agents; re-loading every turn made
    *  latency grow with history — Codex review P2). */
   private _sessionAttached = false;
+  /** The attached session came from session/load. */
+  private sessionLoaded = false;
+  /** The session was made here and has not completed a turn: it does not know
+   *  the system prompt yet, even when an earlier session did. It stays so
+   *  when the agent exits and the session is loaded again. */
+  private unprimed = false;
+  private systemPrompt: string | null = null;
+  /** Managed Hermes: the session whose tools were checked before its first
+   *  prompt from the running agent process. */
+  private promptChecked: string | null = null;
+  /** Stops so far: one that lands while a turn is still being prepared keeps
+   *  its prompt from being sent. */
+  private stops = 0;
   /** A disk-seeded resume id is unvalidated until a prompt succeeds against
    *  it; some agents report an unknown id as a SUCCESSFUL empty load, so the
    *  failure only surfaces at prompt time (Codex review P2). */
@@ -271,6 +294,7 @@ export class AcpBrainAdapter implements BrainAdapter {
 
   start(opts: BrainStartOptions): void {
     this._startOptions = opts;
+    this.systemPrompt = opts.systemPrompt ?? null;
     if (opts.resumeSessionId) {
       this._sessionId = opts.resumeSessionId;
       this._resumeUnvalidated = true;
@@ -301,6 +325,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     this.child = child;
     this._initialized = false;
     this._sessionAttached = false;
+    this.promptChecked = null;
     this.stdoutBuf = '';
     // StringDecoder keeps a multi-byte UTF-8 character split across chunk
     // boundaries intact (Buffer.toString would emit replacement chars and
@@ -680,7 +705,10 @@ export class AcpBrainAdapter implements BrainAdapter {
   private async ensureSession(): Promise<string | { error: string }> {
     const hermes = this.deps.hermes;
     if (hermes && !(this.child && this.child.exitCode === null && !this.child.killed)) {
+      const stops = this.stops;
       const prepared = await hermes.prepare();
+      // Stopped or gone meanwhile: nothing is started any more.
+      if (!this.own() && (this._disposed || this.stops !== stops)) return { error: 'the turn was stopped' };
       if (!prepared.ok) return { error: prepared.message };
       this.hermesEnv = prepared.env;
       this.hermesExe = prepared.exe ?? null;
@@ -710,6 +738,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       });
       if (!loaded.error) {
         this._sessionAttached = true;
+        this.sessionLoaded = true;
         const refused = await this.hermesSessionCheck(since);
         if (refused) return { error: refused };
         return this._sessionId;
@@ -737,6 +766,8 @@ export class AcpBrainAdapter implements BrainAdapter {
     }
     this._sessionId = sid;
     this._sessionAttached = true;
+    this.sessionLoaded = false;
+    this.unprimed = true;
     this._resumeUnvalidated = false;
     const refused = await this.hermesSessionCheck(since);
     if (refused) return { error: refused };
@@ -770,31 +801,84 @@ export class AcpBrainAdapter implements BrainAdapter {
     }
     if (await hermes.mcpReady(this._commanderToken, since)) return null;
     this._sessionAttached = false;
-    return `${HERMES_MCP_MISSING_LEAD} its session started, but the wmux tools never connected (if Hermes was installed without its MCP support, run \`hermes pm install --extra mcp\`)`;
+    return `${HERMES_MCP_MISSING_LEAD} its session started, but the wmux tools never connected (if Hermes was installed without its MCP support, run \`${hermes.mcpFix ?? 'hermes pm install --extra mcp'}\`)`;
   }
 
-  /** Hermes, after a session's first completed turn: the tools it really
-   *  holds (`/tools`, answered by Hermes without a model turn) must all be
-   *  allowed. Null when they are; else the error that ends the bot's turn. */
-  private async hermesToolsCheck(sessionId: string): Promise<string | null> {
+  /** The tools a Hermes session holds (`/tools`, answered by Hermes without a
+   *  model turn), checked against the allowed ones: null when every one is
+   *  allowed, else why the bot gets no prompt. An empty or unreadable list is
+   *  refused: Hermes also prints one when it could not look the tools up.
+   *  `listed`: a tool that is not allowed was really named. */
+  private async hermesToolsRefusal(sessionId: string): Promise<{ message: string; listed: boolean } | null> {
     const hermes = this.deps.hermes;
-    if (!hermes || this.toolsChecked.has(sessionId)) return null;
+    if (!hermes) return null;
     let text = '';
     this.turnSink = (ev) => {
       if (ev.type === 'text-delta') text += ev.text;
     };
     try {
       const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: '/tools' }] });
-      if (r.error) return `${HERMES_TOOLS_CHANGED_LEAD} wmux could not read the tools of this Hermes session (${r.error.message ?? 'no answer'})`;
+      if (r.error) return { listed: false, message: `${HERMES_TOOLS_UNREAD_LEAD} (${r.error.message ?? 'no answer'})` };
     } finally {
       this.turnSink = null;
     }
     const names = parseHermesToolsList(text);
-    if (!names) return `${HERMES_TOOLS_CHANGED_LEAD} wmux could not read the tools of this Hermes session`;
+    if (!names) return { listed: false, message: HERMES_TOOLS_UNREAD_LEAD };
     const outside = names.filter((n) => !hermes.toolAllowed(n));
-    if (outside.length > 0) return `${HERMES_TOOLS_CHANGED_LEAD} ${outside.slice(0, 5).join(', ')}`;
-    this.toolsChecked.add(sessionId);
-    return null;
+    return outside.length > 0 ? { listed: true, message: `${HERMES_TOOLS_CHANGED_LEAD} ${outside.slice(0, 5).join(', ')}` } : null;
+  }
+
+  /** wmux's managed Hermes, before the first prompt a session gets from this
+   *  agent process: its tools must be allowed. A resumed session keeps the
+   *  tools it was made with, so one that names another tool is replaced by a
+   *  new session, once. An answer that cannot be read may only be a slow
+   *  gateway: it is asked for once more before the session counts as refused.
+   *  The session to prompt, or why there is none. */
+  private async hermesFirstPromptCheck(sessionId: string, stopped: () => boolean): Promise<string | { error: string }> {
+    if (!this.deps.hermes || this.own() || this.promptChecked === sessionId) return sessionId;
+    let id = sessionId;
+    const ask = async (): Promise<{ message: string; listed: boolean } | null> => {
+      const first = await this.hermesToolsRefusal(id);
+      if (!first || first.listed || stopped() || !this.agentLive()) return first;
+      await new Promise((r) => setTimeout(r, this.deps.hermesToolsRetryMs ?? HERMES_TOOLS_RETRY_MS));
+      return stopped() || !this.agentLive() ? first : this.hermesToolsRefusal(id);
+    };
+    let refused = await ask();
+    // A stop cuts the question itself: that says nothing about the session.
+    if (stopped()) return { error: 'the turn was stopped' };
+    // Nor does an agent that is gone: the session is kept for the next try.
+    if (refused && !refused.listed && !this.agentLive()) return { error: refused.message };
+    if (refused && this.sessionLoaded) {
+      this._sessionId = null;
+      this._sessionAttached = false;
+      const next = await this.ensureSession();
+      if (typeof next !== 'string') return next;
+      id = next;
+      refused = await ask();
+      if (stopped()) return { error: 'the turn was stopped' };
+      if (refused && !refused.listed && !this.agentLive()) return { error: refused.message };
+    }
+    if (refused) {
+      this._sessionId = null;
+      return { error: refused.message };
+    }
+    this.promptChecked = id;
+    return id;
+  }
+
+  /** Hermes, after a session's first completed turn: checked again, now that
+   *  the list holds the session's MCP tools too. The turn has run, so for
+   *  wmux's managed Hermes an answer that cannot be read does not fail it (it
+   *  would run again): the next prompt waits for one that can. */
+  private async hermesToolsCheck(sessionId: string): Promise<string | null> {
+    if (!this.deps.hermes || this.toolsChecked.has(sessionId)) return null;
+    const refused = await this.hermesToolsRefusal(sessionId);
+    if (!refused) this.toolsChecked.add(sessionId);
+    if (refused && !refused.listed && !this.own()) {
+      this.promptChecked = null;
+      return null;
+    }
+    return refused?.message ?? null;
   }
 
   // ── the turn ────────────────────────────────────────────────────────────
@@ -811,6 +895,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     }
     const own = this.own();
     const epoch = this.ownEpoch;
+    const stops = this.stops;
     if (own) {
       // The bot stays blocked while a cancelled turn has not ended in Hermes.
       // A stop while waiting ends this send: it never prompts afterwards.
@@ -855,11 +940,18 @@ export class AcpBrainAdapter implements BrainAdapter {
     // dead id and retry once on a fresh session.
     for (let attempt = 0; attempt < 2; attempt++) {
       const resumingUnvalidated = this._resumeUnvalidated && !!this._sessionId;
-      const session = await this.ensureSession();
+      let session = await this.ensureSession();
+      const stopped = (): boolean => !!this.deps.hermes && !own && (this._disposed || this.stops !== stops);
+      if (typeof session === 'string' && !stopped()) session = await this.hermesFirstPromptCheck(session, stopped);
+      if (stopped()) return;
       if (typeof session !== 'string') {
+        if (this.deps.hermes && !own) this.killChildTree();
         yield { type: 'error', message: session.error };
         return;
       }
+      // Managed Hermes: a session made after the first one was already told
+      // the system prompt (a replaced one, above) gets it too.
+      const primer = this.deps.hermes && !own && this.unprimed && !this._startOptions.systemPrompt ? this.systemPrompt : null;
       // Own mode: stopped while the session started; nothing is sent.
       if (own && (this._disposed || epoch !== this.ownEpoch)) return;
 
@@ -894,7 +986,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       }
       const promptDone = this.request(
         'session/prompt',
-        { sessionId: session, prompt: [{ type: 'text', text: prompt }] },
+        { sessionId: session, prompt: [{ type: 'text', text: primer ? `${primer}\n\n---\n\n${prompt}` : prompt }] },
         this.deps.promptTimeoutMs ?? PROMPT_TIMEOUT_MS,
         endTurn,
       ).finally(() => {
@@ -940,15 +1032,23 @@ export class AcpBrainAdapter implements BrainAdapter {
         }
         if (response.error) {
           const message = response.error.message ?? 'ACP prompt failed';
-          // Own mode: a timed-out prompt may still run in Hermes; it is never
-          // sent again.
-          if (resumingUnvalidated && !producedContent && attempt === 0 && !(own && /timed out/i.test(message))) {
+          // Own mode: a prompt that failed may still run in the owner's
+          // gateway, whose turn outlives the agent; it is never sent again.
+          // One Hermes no longer has is refused instead (below).
+          if (resumingUnvalidated && !producedContent && attempt === 0 && !own) {
             // Dead persisted session (possibly reported as a successful
             // empty load): drop it and retry once on a fresh session.
             this._sessionId = null;
             this._sessionAttached = false;
             this._resumeUnvalidated = false;
             continue;
+          }
+          // The session went away after it was loaded: nothing is sent again,
+          // and the next message starts a new one.
+          if (own && /\bnot_found\b/.test(JSON.stringify(response.error))) {
+            this._sessionId = null;
+            this._sessionAttached = false;
+            this._resumeUnvalidated = false;
           }
           // A timed-out prompt means the agent-side turn may STILL be
           // running: cancel it and kill the process tree so it cannot keep
@@ -974,9 +1074,18 @@ export class AcpBrainAdapter implements BrainAdapter {
           yield { type: 'error', message };
           return;
         }
+        // Hermes loads a session it no longer has without an error, and refuses
+        // its prompt before anything ran: a new session gets the message.
+        if (own && resumingUnvalidated && !producedContent && attempt === 0 && response.result?.stopReason === 'refusal') {
+          this._sessionId = null;
+          this._sessionAttached = false;
+          this._resumeUnvalidated = false;
+          continue;
+        }
         // A completed turn validates whatever session it ran on, and consumes
         // the one-shot bootstrap context (it is now part of the transcript).
         this._resumeUnvalidated = false;
+        this.unprimed = false;
         this._startOptions = {
           ...this._startOptions,
           systemPrompt: undefined,
@@ -1043,9 +1152,11 @@ export class AcpBrainAdapter implements BrainAdapter {
       };
       // POSIX: the agent's tool commands run in sessions of their own, so the
       // tree is stopped by its snapshot (agentTreeStop.ts), and the turn ends
-      // (opening the bot's turn gate) only once what it started is gone.
+      // (opening the bot's turn gate) only once what it started is gone. Not
+      // the owner's gateway: a command still running under it goes on, and
+      // ends as Hermes ends it.
       if (process.platform !== 'win32' && child.pid && child.exitCode === null) {
-        void (this.deps.stopAgentTree ?? stopAgentTree)(child.pid).catch(() => undefined).then(end);
+        void (this.deps.stopAgentTree ?? stopAgentTree)(child.pid, { keep: () => this.deps.hermes?.gatewayPids?.() ?? [] }).catch(() => undefined).then(end);
         return;
       }
       end();
@@ -1066,6 +1177,7 @@ export class AcpBrainAdapter implements BrainAdapter {
   }
 
   interrupt(): void {
+    this.stops++;
     if (this._sessionId) {
       // Fire-and-forget notification per ACP (no response expected).
       this.writeMessage({

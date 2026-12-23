@@ -17,6 +17,9 @@ export interface EngineReadiness {
   message?: string;
   /** Not installed here, but found in this WSL distro (Windows). */
   wslClaudeDistro?: string;
+  /** Ready on an API key, while this computer's Claude sign-in, which bots'
+   *  workers use, is missing. */
+  claudeSignedOut?: boolean;
 }
 
 export interface EnginePort {
@@ -38,7 +41,7 @@ const REASONS: ReadonlySet<string> = new Set<EngineNotReadyReason>(['claude-not-
 export function readReadiness(raw: unknown): EngineReadiness {
   if (!raw || typeof raw !== 'object') return { ready: false, reason: 'unknown' };
   const r = raw as Record<string, unknown>;
-  if (r.ready === true) return { ready: true };
+  if (r.ready === true) return { ready: true, ...(r.claudeSignedOut === true ? { claudeSignedOut: true } : {}) };
   const reason = typeof r.reason === 'string' && REASONS.has(r.reason) ? (r.reason as EngineNotReadyReason) : 'unknown';
   const message = typeof r.message === 'string' && r.message.trim() ? r.message.trim().slice(0, 300) : undefined;
   const wsl = reason === 'claude-not-installed' && typeof r.wslClaudeDistro === 'string' && isValidWslDistroName(r.wslClaudeDistro) ? r.wslClaudeDistro : undefined;

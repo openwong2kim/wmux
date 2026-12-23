@@ -308,6 +308,7 @@ function defaultEngineLoginDeps(getWindow: () => BrowserWindow | null): Omit<Eng
     openTab: async (shell, initialCommand) =>
       (await sendToRenderer(getWindow, 'surface.new', { ...(shell ? { shell } : {}), initialCommand, signIn: true }, { timeoutMs: 15_000 })) as { ptyId?: unknown; error?: unknown } | null,
     windowsShell: () => new ShellDetector().getDefault(),
+    claudeExecutable: resolveClaudeExecutable,
   };
 }
 
@@ -328,13 +329,16 @@ export function factoryHermesReadinessHandler(
  *  model` against wmux's Hermes home; main window only. */
 export function factoryHermesSetupHandler(
   getWindow: () => BrowserWindow | null,
-  deps: Omit<EngineLoginDeps, 'platform' | 'configDir'> & { platform?: NodeJS.Platform; host?: () => Pick<HermesHost, 'setupLine'> },
+  deps: Omit<EngineLoginDeps, 'platform' | 'configDir'> & { platform?: NodeJS.Platform; host?: () => Pick<HermesHost, 'setupLine' | 'setupBlocked'> },
 ): (e: { sender?: unknown; senderFrame?: unknown }) => Promise<void> {
   return async (e) => {
     if (!isMainWindowSender(e, getWindow())) throw new Error('only the main window may start the Hermes setup');
     const platform = deps.platform ?? process.platform;
     const shell = platform === 'win32' ? deps.windowsShell() : undefined;
-    const line = (deps.host ?? getHermesHost)().setupLine(platform, shell);
+    const host = (deps.host ?? getHermesHost)();
+    const blocked = host.setupBlocked();
+    if (blocked) throw new Error(blocked);
+    const line = host.setupLine(platform, shell);
     if (line === null) throw new Error('wmux could not find Hermes, or cannot type its setup in this shell.');
     let r: Awaited<ReturnType<EngineLoginDeps['openTab']>>;
     try {

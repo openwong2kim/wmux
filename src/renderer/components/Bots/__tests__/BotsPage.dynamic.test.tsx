@@ -833,21 +833,21 @@ describe('Bots page', () => {
 
   it('Stop on a bot\'s settings page asks in place, then stops its turn and workers and says so', async () => {
     seedRooms();
-    const stop = { stopBot: vi.fn(async () => ({ ok: true, workersStopped: 2 })) };
+    const stop = { stopBot: vi.fn(async () => ({ ok: true, workersStopped: 2, botsRested: 1 })) };
     act(() => useStore.setState({ toasts: [] } as never));
     await render(<BotsPage stop={stop} />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
     act(() => q('[data-bots-pill]')!.click());
     act(() => q('[data-testid="bots-stop-bot"]')!.click());
     expect(stop.stopBot).not.toHaveBeenCalled();
-    expect(q('[data-testid="bots-stop-bot-confirm-row"]')?.textContent).toContain("Stop Lead's turn and its workers?");
+    expect(q('[data-testid="bots-stop-bot-confirm-row"]')?.textContent).toContain('Stop Lead and let it rest?');
     // Cancel keeps it running.
     act(() => q('[data-testid="bots-stop-bot-cancel"]')!.click());
     expect(q('[data-testid="bots-stop-bot-confirm-row"]')).toBeNull();
     act(() => q('[data-testid="bots-stop-bot"]')!.click());
     await act(async () => { q('[data-testid="bots-stop-bot-confirm"]')!.click(); });
     expect(stop.stopBot).toHaveBeenCalledWith(LEAD);
-    expect(useStore.getState().toasts.at(-1)?.message).toBe('Stopped Lead and 2 of its workers.');
+    expect(useStore.getState().toasts.at(-1)?.message).toBe('Stopped Lead and 2 of its workers. It rests until you resume it.');
   });
 
   it('New conversation on a bot\'s settings page asks in place, then starts it; mid-turn it says to stop the turn first', async () => {
@@ -1057,7 +1057,7 @@ describe('Bots page', () => {
 
   it('Stop all bots: the header menu, an inline confirm, then the counts that are not zero', async () => {
     seedRooms();
-    const stop = { stopAll: vi.fn(async () => ({ ok: true, botsInterrupted: 1, workersStopped: 3, gatesCancelled: 0 })) };
+    const stop = { stopAll: vi.fn(async () => ({ ok: true, botsInterrupted: 1, workersStopped: 3, gatesCancelled: 0, botsRested: 2 })) };
     act(() => useStore.setState({ toasts: [] } as never));
     await render(<BotsPage stop={stop} />);
     act(() => q('[data-bots-menu]')!.click());
@@ -1066,8 +1066,24 @@ describe('Bots page', () => {
     expect(q('[data-testid="bots-stop-all-confirm-row"]')).not.toBeNull();
     await act(async () => { q('[data-testid="bots-stop-all-confirm"]')!.click(); });
     expect(stop.stopAll).toHaveBeenCalledTimes(1);
-    expect(useStore.getState().toasts.at(-1)?.message).toBe('Stopped: bot turns 1, workers 3');
+    expect(useStore.getState().toasts.at(-1)?.message).toBe('Stopped: bot turns 1, workers 3. The bots rest until you resume them.');
     expect(q('[data-testid="bots-stop-all-confirm-row"]')).toBeNull();
+  });
+
+  it('Resume all is in the menu only while bots rest because of Stop all, and resumes them', async () => {
+    seedRooms();
+    const act$ = vi.fn(async () => ({ ok: true }));
+    setFactoryBotPort({ ...port, act: act$ });
+    await render(<BotsPage stop={{ stopAll: vi.fn() }} />);
+    act(() => q('[data-bots-menu]')!.click());
+    expect(q('[data-bots-resume-all]')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    bots = bots.map((r) => (r.bot.id === LEAD ? { ...r, bot: { ...r.bot, parked: { reason: 'human' as const, at: 1, byStop: 'all' as const } } } : r));
+    await render(<BotsPage stop={{ stopAll: vi.fn() }} />);
+    act(() => q('[data-bots-menu]')!.click());
+    await act(async () => { q('[data-bots-resume-all]')!.click(); });
+    expect(act$.mock.calls).toEqual([['resume', LEAD]]);
   });
 
   it('without the stop verbs there is no menu and no Stop', async () => {
@@ -1423,14 +1439,16 @@ describe('Bots page', () => {
     seedRooms();
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    const status = q('[data-testid="bots-composer-status"]')!;
-    expect(status.textContent).toBe('Paused. Lead reads this when you resume it.');
-    expect(status.className).toContain('text-[var(--text-muted)]');
+    const status = q('[data-bots-parked-line="human"]')!;
+    expect(status.textContent).toBe('Paused. Lead reads this when you resume it.Resume');
+    expect(status.querySelector('span')!.className).toContain('text-[var(--text-muted)]');
     expect(status.getAttribute('role')).toBe('status');
+    // Said once: not by the composer too.
+    expect(q('[data-testid="bots-composer-status"]')).toBeNull();
     expect(q<HTMLTextAreaElement>('[data-bots-composer] textarea, textarea')!.disabled).toBe(false);
     // Another bot's 1:1, not paused, has no line.
     act(() => q(`[data-bots-row="bot:${VERIFIER}"]`)!.click());
-    expect(q('[data-testid="bots-composer-status"]')).toBeNull();
+    expect(q('[data-bots-parked-line]')).toBeNull();
   });
 
   it('a group with no bot on takes no message, and says why', async () => {

@@ -54,6 +54,7 @@ describe('hermesSettingsMismatches', () => {
       ['approvals.timeout', 300],
       ['gateway.unmanaged_idle_exit_seconds', 600],
       ['security.allow_private_urls', false],
+      ['auth.adopt_external_logins', false],
     ]);
     expect(hermesSettingsMismatches(good)).toEqual([]);
 
@@ -118,23 +119,7 @@ describe('hermesReadiness', () => {
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
   });
-  /** An installer-shaped install of `version` under `root`, and its launcher. */
-  const install = (version: string): string => {
-    const dir = path.join(root, `install-${version}`);
-    const venvExe = path.join(dir, 'hermes-agent', 'venv', 'bin', 'hermes');
-    fs.mkdirSync(path.dirname(venvExe), { recursive: true });
-    fs.writeFileSync(venvExe, '#!/usr/bin/env python3\n', { mode: 0o755 });
-    fs.mkdirSync(path.join(dir, 'hermes-agent', 'hermes_cli'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'hermes-agent', 'hermes_cli', '__init__.py'), `__version__ = "${version}"\n`);
-    const launcher = path.join(dir, 'bin', 'hermes');
-    fs.mkdirSync(path.dirname(launcher), { recursive: true });
-    fs.writeFileSync(launcher, `#!/usr/bin/env bash\nexec "${venvExe}" "$@"\n`, { mode: 0o755 });
-    return launcher;
-  };
-  const deps = (run: HermesRun, probe = okProbe, version = '0.22.5') => {
-    const exe = install(version);
-    return { root, run, probe, resolveExe: () => exe, env: (r: string) => ({ HERMES_HOME: r }) };
-  };
+  const deps = (run: HermesRun, probe = okProbe) => ({ root, run, probe, exe: '/bin/hermes', version: '0.22.5', env: { HERMES_HOME: root }, platform: 'darwin' as const });
 
   it('writes wmux\'s settings, unsets MCP servers and the command allowlist, then is ready', async () => {
     const h = fakeHermes({ config: { model: { default: 'm1' }, mcp_servers: { fs: {} }, command_allowlist: ['ls'] } });
@@ -144,40 +129,17 @@ describe('hermesReadiness', () => {
     expect(hermesSettingsMismatches(new Map(HERMES_SETTINGS.map((s) => [s.key, h.config.get(s.key)])))).toEqual([]);
   });
 
-  it('is not ready when a setting does not read back, the version is outside the range, or MCP is missing', async () => {
+  it('is not ready when a setting does not read back, no model is set, or MCP is missing (its fix names wmux\'s home)', async () => {
     const sticky = fakeHermes({ config: { model: 'm1' }, sticky: { 'platform_toolsets.acp': ['web', 'todo', 'terminal'] } });
     expect(await hermesReadiness(deps(sticky.run))).toMatchObject({ ready: false, reason: 'config-mismatch' });
 
-    expect(await hermesReadiness(deps(fakeHermes().run, okProbe, '0.19.0'))).toMatchObject({ ready: false, reason: 'outdated', version: '0.19.0' });
-    expect(await hermesReadiness(deps(fakeHermes().run, okProbe, '0.23.0'))).toMatchObject({ ready: false, reason: 'unsupported' });
     expect(await hermesReadiness(deps(fakeHermes().run))).toMatchObject({ ready: false, reason: 'not-set-up' });
 
     const missing = async (): Promise<HermesProbeResult> => ({ ok: false, reason: 'mcp-missing', detail: 'no mcp' });
     const fixed = fakeHermes({ config: { model: 'm1' } });
-    expect(await hermesReadiness(deps(fixed.run, missing))).toMatchObject({ ready: false, reason: 'mcp-missing' });
+    expect(await hermesReadiness(deps(fixed.run, missing))).toMatchObject({ ready: false, reason: 'mcp-missing', command: `HERMES_HOME='${root}' hermes pm install --extra mcp` });
     // The extra added in a terminal leaves the executable as it was: probed again.
     expect(await hermesReadiness(deps(fixed.run))).toEqual({ ready: true, version: '0.22.5' });
-  });
-});
-
-describe('hermesReadiness reads the version from the install', () => {
-  let root: string;
-  beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ver-'));
-    clearHermesProbeCache();
-  });
-  afterEach(() => {
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-
-  it('a version that cannot be read is unknown, before any Hermes command runs', async () => {
-    const h = fakeHermes({ config: { model: 'm1' } });
-    const exe = path.join(root, 'bin', 'hermes');
-    fs.mkdirSync(path.dirname(exe), { recursive: true });
-    fs.writeFileSync(exe, '#!/bin/sh\n', { mode: 0o755 });
-    expect(await hermesReadiness({ root, run: h.run, probe: async () => ({ ok: true }), resolveExe: () => exe, env: (r: string) => ({ HERMES_HOME: r }) }))
-      .toMatchObject({ ready: false, reason: 'unknown', message: expect.stringMatching(/could not read the version/) });
-    expect(h.calls).toEqual([]);
   });
 });
 

@@ -26,6 +26,7 @@ import type { BotGroup } from '../../../shared/botGroup';
 import { useBotFolders, type BotFolderPort } from '../Room/botFolders';
 import type { BotFolder } from '../../../shared/botFolder';
 import { buildBots, botsRooms, EMPTY_BOTS, latestThreadOf, roomCardsByWorkspace, type BotsModel, type RemovedBotRef } from './botsModel';
+import { useBotWorkflows, type WorkflowOwner } from './useBotWorkflows';
 import { selectBotTaskOwners } from '../Sidebar/botTasks';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 
@@ -79,6 +80,8 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
   const { folders, reload: reloadFolders } = useBotFolders(folderPort);
   const actors = useStore((s) => s.roomActors);
   const removed = useMemo(() => removedBotRefs(actors), [actors]);
+  // What each bot's blocked workflows wait on the owner for (none while off).
+  const { workflows } = useBotWorkflows(on ? bots.map((r) => ({ botId: r.bot.id, workspaceId: r.bot.workspaceId })) : NO_OWNERS, port, true);
   const model = useMemo(() => {
     if (!status) return EMPTY_BOTS;
     // A worker's task workspace reads without its `wtask: ` prefix.
@@ -93,8 +96,9 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
       workspaceName: (id) => byId.get(id) ?? null,
       readOnly: !on,
       removed,
+      workflows,
     });
-  }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, workerClass, names, removed]);
+  }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, workerClass, names, removed, workflows]);
   return { status, bots, model, on, listed, groups, groupsListed, folders, reloadFolders };
 }
 
@@ -306,4 +310,5 @@ export function withPreviews(
 }
 
 const NO_GROUPS: readonly BotGroup[] = [];
+const NO_OWNERS: readonly WorkflowOwner[] = [];
 const NO_ROWS: readonly FactoryBotRow[] = [];

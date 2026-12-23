@@ -1,6 +1,7 @@
 // #3393: a paste left unsubmitted in a pane's input box holds the pane for
-// every writer until a turn starts after it, input reaches the pane after it,
-// the agent's process exits (or a different one launches), or the session ends.
+// every writer until input reaches the pane after it, the agent's process exits
+// (or a different one launches), or the session ends. A turn's start alone does
+// not clear it (unsentPasteTakeBack.test.ts has the take-back).
 // The turn-start signal is the agent's prompt-submit hook, wired as the daemon
 // wires it: a real HookIngest and DaemonPTYBridge.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,7 +60,7 @@ describe('UnsentPasteHolds', () => {
     expect(holds.held('pty-b')).toBe(false);
   });
 
-  it('a tool hook during a running turn does not clear it; a prompt submitted after it does', () => {
+  it('no hook clears it: a tool of a running turn, the turn\'s end, or a new turn a background event started', () => {
     ingest.handle(signal('agent.user_prompt_submit'));
     vi.advanceTimersByTime(1_000);
     paste();
@@ -73,6 +74,9 @@ describe('UnsentPasteHolds', () => {
     expect(holds.held('pty-a')).toBe(true);
     vi.advanceTimersByTime(1_000);
     ingest.handle(signal('agent.user_prompt_submit'));
+    expect(holds.held('pty-a')).toBe(true);
+    // Someone submitting the box is a key, which does.
+    bridge.noteInput('\r');
     expect(holds.held('pty-a')).toBe(false);
   });
 
@@ -148,7 +152,7 @@ describe('UnsentPasteHolds', () => {
     expect(busy[0]).toContain('scheduled prompt');
   });
 
-  it('is taken as of the writer\'s last write: a key or a submitted prompt before the record still clears it', () => {
+  it('is taken as of the writer\'s last write: a key before the record still clears it', () => {
     paste();
     holds.wrote('pty-a');
     // The person submits the box while the writer still checks the pane: the Enter and the hook land before the record.
@@ -157,13 +161,13 @@ describe('UnsentPasteHolds', () => {
     ingest.handle(signal('agent.user_prompt_submit'));
     holds.record('pty-a', 'scheduled prompt');
     expect(holds.held('pty-a')).toBe(false);
-    // Only a submitted prompt (no key counted): cleared too.
+    // A new turn with no key counted submitted nothing: held.
     paste();
     holds.wrote('pty-a');
     vi.advanceTimersByTime(500);
     ingest.handle(signal('agent.user_prompt_submit'));
     holds.record('pty-a', 'main delivery');
-    expect(holds.held('pty-a')).toBe(false);
+    expect(holds.held('pty-a')).toBe(true);
   });
 
   it('a turn-start hook that trails the hold by less than the hook lag (an earlier submit) does not clear it', () => {

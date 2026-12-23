@@ -8,6 +8,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } from '../../deck/BrainAdapter';
 import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
+import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from '../engineError';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { BotStore, botsFilePath } from '../botStore';
 import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
@@ -631,6 +632,53 @@ describe('BotRuntime', () => {
     expect(r.runtime.park(other).ok).toBe(true);
   });
 
+  it('an automatic resume lifts only the error park it names', () => {
+    const r = rig();
+    const id = createBot(r);
+    r.store.setParked(id, { reason: 'error', at: 7 });
+    expect(r.runtime.resume(id, 6)).toMatchObject({ ok: false, code: 'park_changed' });
+    r.runtime.park(id);
+    expect(r.runtime.resume(id, 7)).toMatchObject({ ok: false, code: 'park_changed' });
+    expect(r.store.get(id)?.parked?.reason).toBe('human');
+    r.store.setParked(id, { reason: 'error', at: 7 });
+    expect(r.runtime.resume(id, 7).ok).toBe(true);
+    expect(r.store.get(id)?.parked).toBeUndefined();
+  });
+
+  it('a bot the owner\'s Stop put to rest stays so through a failing turn, a hand park and a restart, until resumed', async () => {
+    const events: string[] = [];
+    setBotRuntimePorts({ onBotLifecycle: (_id, event) => events.push(event) });
+    const r = rig({ mode: 'error' });
+    const id = createBot(r);
+    r.runtime.wake(id);
+    r.runtime.rest(id, 'all');
+    await settle(10);
+    expect(r.store.get(id)?.parked).toEqual({ reason: 'human', at: clock, byStop: 'all' });
+    r.runtime.rest(id, 'bot');
+    r.runtime.park(id);
+    expect(r.store.get(id)?.parked?.byStop).toBe('all');
+    await r.store.flush();
+    const reread = new BotStore(botsFilePath(dir), { now: () => clock });
+    reread.load();
+    expect(reread.get(id)?.parked?.byStop).toBe('all');
+    r.runtime.resume(id);
+    expect(r.store.get(id)?.parked).toBeUndefined();
+    expect(events.slice(0, 2)).toEqual(['parked', 'resumed_rest']);
+    // One the owner had paused is not Resume all's.
+    r.runtime.park(id);
+    expect(r.runtime.rest(id, 'all')).toBe(true);
+    expect(r.store.get(id)?.parked?.byStop).toBe('bot');
+    // Turned off while it rests, it still rests: its Resume brings its routines back.
+    r.store.update(id, { enabled: false });
+    expect(r.runtime.rest(id, 'all')).toBe(true);
+    r.store.update(id, { enabled: true });
+    r.runtime.resume(id);
+    // A bot that is off is not put to rest.
+    r.store.update(id, { enabled: false });
+    expect(r.runtime.rest(id, 'bot')).toBe(false);
+    expect(r.store.get(id)?.parked).toBeUndefined();
+  });
+
   it('retries a failed turn once, then parks the item and the bot with a bot.error hook', async () => {
     const r = rig({ mode: 'error' });
     const id = createBot(r);
@@ -798,6 +846,9 @@ describe('BotRuntime', () => {
   });
 
   it('isTransientEngineError: network and server failures, not the turn\'s own errors', () => {
+    // A Hermes still being prepared is ready later by itself; one that is not ready is the owner's to fix.
+    expect(isTransientEngineError(`${HERMES_NOT_YET_LEAD} x`)).toBe(true);
+    expect(isTransientEngineError(`${HERMES_NOT_READY_LEAD} x`)).toBe(false);
     for (const m of ["API Error: Can't reach the API server (ENOTFOUND)", 'getaddrinfo EAI_AGAIN api.anthropic.com', 'read ECONNRESET', 'connect ETIMEDOUT', 'API Error: 529 {"type":"overloaded_error"}', 'API Error: 503 Service Unavailable', 'socket hang up']) {
       expect(isTransientEngineError(m), m).toBe(true);
     }
@@ -2006,6 +2057,25 @@ describe('BotRuntime: a bot on My Hermes', () => {
     await settle();
     expect(r.adapters[0].prompts[1]).toBe('hello');
     expect(r.notes).toEqual([]);
+  });
+
+  it('a message sent while Hermes updates waits and is sent once it is done: nothing had reached Hermes', async () => {
+    const r = ownRig();
+    const item = must(r.runtime.wake(r.id, { text: 'hello', threadId: `dm:${r.id}` }));
+    await settle();
+    r.adapters[0].end([{ type: 'error', message: `${HERMES_NOT_YET_LEAD} it is being updated.` }]);
+    await settle();
+    expect(r.store.get(r.id)?.parked).toBeUndefined();
+    expect(r.queue.get(item.id)).toMatchObject({ state: 'queued', attempts: 0, notBefore: clock + TRANSIENT_RETRY_BASE_MS });
+    // An error that only quotes those words may follow a prompt: never sent again.
+    __resetBotRuntimePortsForTesting();
+    const q = ownRig();
+    const quoted = must(q.runtime.wake(q.id, { text: 'again', threadId: `dm:${q.id}` }));
+    await settle();
+    q.adapters[0].end([{ type: 'error', message: `Hermes said: ${HERMES_NOT_YET_LEAD}` }]);
+    await settle();
+    expect(q.store.get(q.id)?.parked).toMatchObject({ reason: 'error' });
+    expect(q.queue.get(quoted.id)?.state).toBe('done');
   });
 
   it('refuses, with a room note and no turn: a message outside its 1:1, an unattended or tainted wake, a room another bot or a guest wrote in, and the Run button', async () => {

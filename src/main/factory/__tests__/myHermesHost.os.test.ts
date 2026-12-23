@@ -33,6 +33,8 @@ import { AcpBrainAdapter } from '../../deck/AcpBrainAdapter';
 import type { BrainEvent } from '../../deck/BrainAdapter';
 import type { MyHermesReadinessDeps } from '../myHermes';
 import { OWN_HERMES_UNSETTLED_TITLE, OwnHermesHost, gatewayModeFlags, noteOwnHermesUnsettled, ownHermesToolAllowed } from '../myHermesHost';
+import { HERMES_NOT_YET_LEAD } from '../engineError';
+import { writeHermesInstall } from './hermesInstallFixture';
 import { HermesHost } from '../hermesHost';
 import { setApprovalService, type ApprovalService } from '../approvals';
 import { runningWakeAttended, setWakeTaint, type WakeTaint } from '../wakeTaint';
@@ -53,21 +55,13 @@ afterEach(() => {
 
 interface Answers { version?: string; config?: string }
 
-/** ~/.hermes with its install (version module, venv with acp), the
+/** ~/.hermes with its install (stamp, environment with acp), the
  *  installer's launcher and the default profile's config.yaml. */
 function rig(answers: Answers = {}) {
   const root = path.join(home, '.hermes');
-  const install = path.join(root, 'hermes-agent');
-  const venvExe = path.join(install, 'venv', 'bin', 'hermes');
-  fs.mkdirSync(path.dirname(venvExe), { recursive: true });
-  fs.writeFileSync(venvExe, '#!/usr/bin/env python3\n', { mode: 0o755 });
-  fs.mkdirSync(path.join(install, 'hermes_cli'), { recursive: true });
-  fs.writeFileSync(path.join(install, 'hermes_cli', '__init__.py'), `__version__ = "${answers.version ?? '0.22.5'}"\n`);
-  fs.mkdirSync(path.join(install, 'venv', 'lib', 'python3.11', 'site-packages', 'acp'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'config.yaml'), answers.config ?? 'model:\n  default: x/y\napprovals:\n  mode: manual\n');
   const exe = path.join(home, '.local', 'bin', 'hermes');
-  fs.mkdirSync(path.dirname(exe), { recursive: true });
-  fs.writeFileSync(exe, `#!/usr/bin/env bash\nexec "${venvExe}" "$@"\n`, { mode: 0o755 });
+  writeHermesInstall(root, exe, { version: answers.version });
+  fs.writeFileSync(path.join(root, 'config.yaml'), answers.config ?? 'model:\n  default: x/y\napprovals:\n  mode: manual\n');
   const alive = new Set<number>();
   const deps: MyHermesReadinessDeps = { home, platform: process.platform, resolveExe: () => exe, baseEnv: { PATH: '/usr/bin' }, pidAlive: (p) => alive.has(p) };
   const writeGateway = (pid: number, argv: string[], platforms: Record<string, unknown> = {}): void => {
@@ -170,6 +164,55 @@ describe.skipIf(WIN)('OwnHermesHost.prepareSpawn', () => {
     expect(policy.sessionStarted()).toMatch(/telegram/);
     r.alive.clear();
     expect(policy.sessionStarted()).toBeNull();
+  });
+
+  it('a named profile is held to the default profile\'s gateway, which serves it, unless it is standalone', async () => {
+    const r = rig();
+    const dir = path.join(home, '.hermes', 'profiles', 'coder');
+    fs.mkdirSync(dir, { recursive: true });
+    const config = 'model:\n  default: x/y\napprovals:\n  mode: manual\n';
+    fs.writeFileSync(path.join(dir, 'config.yaml'), config);
+    const coder = new OwnHermesHost({ profile: 'coder', readinessDeps: () => r.deps, holder: () => null, pidAlive: (p) => r.alive.has(p), log: () => undefined });
+    r.writeGateway(4246, ['hermes', 'gateway', 'run'], { telegram: {} });
+    expect(coder.policyFor(BINDING).sessionStarted()).toMatch(/telegram/);
+    // Stopping the bot's agent leaves that gateway running.
+    expect(coder.policyFor(BINDING).gatewayPids?.()).toEqual([4246]);
+    r.writeGateway(4246, ['hermes', 'gateway', 'run', '--yolo']);
+    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('--yolo') });
+    fs.writeFileSync(path.join(dir, 'config.yaml'), `${config}gateway:\n  standalone: true\n`);
+    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: true, args: ['-p', 'coder', 'acp'] });
+    // That gateway goes on serving the profile until it notices, and Hermes attaches to it meanwhile.
+    const root = path.join(home, '.hermes');
+    const serving = (over: object): void => fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid: 4246, argv: ['hermes', 'gateway', 'run'], platforms: {}, served_profiles: ['default', 'coder'], ...over }));
+    serving({ argv: ['hermes', 'gateway', 'run', '--yolo'] });
+    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('--yolo') });
+    serving({ platforms: { telegram: {} } });
+    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('telegram') });
+    expect(coder.policyFor(BINDING).sessionStarted()).toMatch(/telegram/);
+    // A gateway that started with such a flag after the check before the spawn.
+    serving({ argv: ['hermes', 'gateway', 'run', '--yolo'] });
+    expect(coder.policyFor(BINDING).sessionStarted()).toMatch(/--yolo/);
+    // Whether it still serves the profile or not, stopping the bot's agent leaves it running.
+    serving({ served_profiles: ['default'], platforms: { telegram: {} } });
+    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: true });
+    expect(coder.policyFor(BINDING).gatewayPids?.()).toEqual([4246]);
+  });
+
+  it('a gateway state that is there but cannot be read refuses, before the start and after it', async () => {
+    const r = rig();
+    fs.writeFileSync(path.join(home, '.hermes', 'gateway_state.json'), '{"pid": 42');
+    expect(await hostOf(r).prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('gateway_state.json') });
+    expect(hostOf(r).policyFor(BINDING).sessionStarted()).toMatch(/gateway_state\.json/);
+    fs.rmSync(path.join(home, '.hermes', 'gateway_state.json'));
+    expect(await hostOf(r).prepareSpawn(BINDING.botId)).toMatchObject({ ok: true });
+  });
+
+  it('a Hermes that is being updated is worth another try, not an error to fix', async () => {
+    const r = rig();
+    const readInstall = () => ({ ok: false as const, why: 'updating' as const, message: 'busy' });
+    const host = new OwnHermesHost({ profile: 'default', readinessDeps: () => ({ ...r.deps, readInstall }), holder: () => null, log: () => undefined });
+    const res = await host.prepareSpawn(BINDING.botId);
+    expect((res as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
   });
 
   it('a second bot on the profile (a copied bots.json) is refused in prepare', async () => {

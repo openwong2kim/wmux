@@ -18,6 +18,8 @@ export const PANE_DELIVERY_LOCK_METHODS: ReadonlySet<string> = new Set([
   'daemon.session.writeHeldV1',
   // #3393 — main reports a paste it left unsubmitted, while it holds the pane's lock.
   'daemon.session.unsentPasteV1',
+  // It takes such a paste back out of the box, under the same lock.
+  'daemon.session.takeBackPasteV1',
 ]);
 
 /**

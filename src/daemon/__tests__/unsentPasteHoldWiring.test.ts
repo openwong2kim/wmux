@@ -49,10 +49,19 @@ describe('unsent-paste hold daemon wiring', () => {
   });
 
   it("main's report is first-party only, in the lock methods' budget, and taken only while main holds the pane", () => {
-    const rpc = block("pipeServer.onRpc('daemon.session.unsentPasteV1'", 700);
+    const rpc = block("pipeServer.onRpc('daemon.session.unsentPasteV1'", 850);
     expect(rpc).toContain("firstPartyOnly(ctx.clientId, 'daemon.session.unsentPasteV1')");
-    expect(rpc.indexOf('paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf('unsentPasteHolds?.record('));
+    expect(rpc.indexOf('paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf("unsentPasteHolds?.report(id, 'main delivery', token, shown,"));
     expect(isAppOnlyDaemonMethod('daemon.session.unsentPasteV1')).toBe(true);
+  });
+
+  it("main's take-back is first-party only, and types only while main still holds the pane", () => {
+    const rpc = block("pipeServer.onRpc('daemon.session.takeBackPasteV1'", 1_300);
+    expect(rpc).toContain("firstPartyOnly(ctx.clientId, 'daemon.session.takeBackPasteV1')");
+    expect(rpc.indexOf('!paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf('unsentPasteHolds.free(id, locked)'));
+    expect(rpc).toContain('const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);');
+    expect(rpc).toContain("unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked, token })");
+    expect(isAppOnlyDaemonMethod('daemon.session.takeBackPasteV1')).toBe(true);
   });
 
   it('the agent state read carries the hold, its clears applied', () => {
@@ -69,12 +78,29 @@ describe('unsent-paste hold daemon wiring', () => {
     expect(locked).toContain('...(opts.onWrite ? { onWrite: opts.onWrite } : {}),');
     // Its own-text check is the delivery presence at the Enter, the wake nudge's; the erase is one counted Ctrl+U.
     expect(locked).toContain('presence: (check) => deliveryPresence(presenceDeps, id, agentSlug, check),');
-    expect(locked).toMatch(/managed\.ptyProcess\.write\('\\x15'\);\s*managed\.bridge\.noteInput\('\\x15'\);/);
+    expect(locked).toContain('eraseLine: () => eraseLineIn(id),');
+    expect(block('const eraseLineIn = (id: string): boolean => {', 300)).toMatch(/managed\.ptyProcess\.write\('\\x15'\);\s*managed\.bridge\.noteInput\('\\x15'\);/);
   });
 
-  it('the chat sends and the wake nudge consult the hold', () => {
+  it('wmux\'s own unsent paste is not a person\'s draft: the nudges and the continue reach the take-back', () => {
+    expect(block('const personDraft = (id: string): boolean =>', 200)).toContain('unsentPasteHolds?.held(id) !== true');
+    expect(block("pipeServer.onRpc('daemon.deliverCallerNudgeV1'", 1_200)).toContain('input: () => nudgeInput(id),');
+    expect(block('const leaseNudge = async (', 900)).toContain('input: () => nudgeInput(ptyId),');
+    const next = block('const deliverContinueMessage = async (', 1_800);
+    expect(next).not.toContain('bridge.hasDraft()');
+    expect(next).toContain('if (personDraft(id)');
+  });
+
+  it('the owner\'s prompt is never erased by a later delivery, and no key goes into a paused tree', () => {
+    expect(block('const deliverPromptToSessionNow = async (', 2_300)).toContain("onlyCopy: author === 'owner',");
+    expect(block('const eraseLineIn = (id: string): boolean => {', 250)).toContain('if (!managed || treePaused(id)) return false;');
+  });
+
+  it('the chat sends and the wake nudge take a held paste back first, then consult the hold', () => {
+    expect(block('const afterTakeBack =', 250)).toMatch(/await unsentPasteHolds\?\.freeAndSettle\(id\);\s*return send\(\);/);
+    expect(block('channelWakeWorkerRef = new ChannelWakeWorker({', 900)).toContain('await unsentPasteHolds?.free(id)');
     expect(block("paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat'", 300)).toContain('unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true');
     expect(block("paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat'", 300)).toContain('unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true');
-    expect(block('channelWakeWorkerRef = new ChannelWakeWorker({', 900)).toContain("unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true");
+    expect(block('channelWakeWorkerRef = new ChannelWakeWorker({', 1_000)).toContain("unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true");
   });
 });

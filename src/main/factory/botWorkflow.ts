@@ -71,6 +71,10 @@ export function onBotWorkflowsChanged(fn: () => void): () => void {
   return () => { changeListeners.delete(fn); };
 }
 
+function notifyChanged(): void {
+  for (const fn of changeListeners) { try { fn(); } catch { /* ignored */ } }
+}
+
 export class BotWorkflowStore {
   private records: BotWorkflow[] = [];
   private readonly serial = createSerialChain();
@@ -133,7 +137,7 @@ export class BotWorkflowStore {
         await this.write(this.file, { version: 1, workflows: next });
         this.records = next;
         // A listener never fails the write that already landed.
-        for (const fn of changeListeners) { try { fn(); } catch { /* ignored */ } }
+        notifyChanged();
       }
       return copy(result);
     });
@@ -284,4 +288,9 @@ export class BotWorkflowStore {
 
 let store: BotWorkflowStore | null = null;
 export const getBotWorkflowStore = (): BotWorkflowStore | null => store;
-export const setBotWorkflowStore = (value: BotWorkflowStore | null): void => { store = value; };
+/** A store that came up tells the listeners too: a window that asked before
+ *  it was there reads again. */
+export const setBotWorkflowStore = (value: BotWorkflowStore | null): void => {
+  store = value;
+  if (value) notifyChanged();
+};
