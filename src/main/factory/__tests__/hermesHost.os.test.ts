@@ -239,6 +239,34 @@ describe('HermesHost gateway', () => {
     clearTimeout(h.dueTimer);
   });
 
+  it('gives a gateway its 30 seconds from the signal when Hermes\'s own stop hung, and stops a newer one too', async () => {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const signals: Array<[number, boolean]> = [];
+    const h = host() as unknown as { ensureOwnGateway(): Promise<string>; stopGateway(ms?: number, quit?: boolean): Promise<boolean>; stopCurrentGateway(): Promise<void>; run: HermesRun; deps: { kill: (pid: number, hard: boolean) => void } };
+    const stop = h.stopGateway.bind(h);
+    h.stopGateway = (_ms, quit) => stop(300, quit);
+    h.deps.kill = (pid, hard) => { signals.push([pid, hard]); };
+    h.run = async () => { now += 25_000; return { code: 1, stdout: '', stderr: '' }; };
+    writeGateway(120);
+    expect(await h.ensureOwnGateway()).toBe('stopping');
+    now += 10_000;
+    expect(await h.ensureOwnGateway()).toBe('stopping');
+    expect(signals).toEqual([[120, false]]);
+    // A newer one runs while it exits: that one is asked to stop as well.
+    writeGateway(121);
+    await h.stopCurrentGateway();
+    expect(signals).toEqual([[120, false], [121, false]]);
+    // Two stops at once: the second sees it gone while the first still waits for Hermes's stop.
+    alive.clear();
+    writeGateway(122);
+    let second: Promise<boolean> | null = null;
+    h.run = async () => { alive.delete(122); second = h.stopGateway(); await second; return { code: 0, stdout: '', stderr: '' }; };
+    expect(await h.stopGateway()).toBe(true);
+    expect(await second).toBe(true);
+    clock.mockRestore();
+  });
+
   it('while an install is due, a bot\'s agent is let go when its turn ends, and the install is looked at then', () => {
     const h = host() as unknown as { register(x: never): void; checkAgainSoon(): void; policyFor(b: never): { turnEnded(): void }; readiness: (fresh: boolean) => Promise<unknown>; dueTimer?: NodeJS.Timeout };
     const looked = vi.spyOn(h, 'readiness').mockResolvedValue({ ready: false });
