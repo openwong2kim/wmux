@@ -370,6 +370,28 @@ describe('a paste left unsent in the input box (#3390)', () => {
       expect(writes.some((w) => w.data === '\x15')).toBe(false);
     });
 
+    it('a task\'s message the daemon took back whole is stored and typed later; one it did not, or no task\'s, is not', async () => {
+      const SHOWN: DeliveryPresence = { tier: 'none', reason: 'not-foreground', pasteShown: true };
+      for (const [takeBack, opts, stored] of [
+        ['gone', { senderTaskIds: ['t-1'] }, true], ['gone', undefined, false],
+        ['left', { senderTaskIds: ['t-1'] }, false], ['unknown', { senderTaskIds: ['t-1'] }, false], ['no-box', { senderTaskIds: ['t-1'] }, false],
+      ] as const) {
+        writes = [];
+        daemonHold = { held: {}, reports: [], accept: true, takeBack };
+        const wiring = harness();
+        answers = [PROCESS, PROCESS, SHOWN];
+        const res = await wiring.gatedSubmit('pty-a', 'a reply', 'Claude Code', opts as never);
+        expect(res, takeBack).toMatchObject({ ok: false, pasted: true });
+        expect((res as { stored?: true }).stored === true, takeBack).toBe(stored);
+        if (!stored) continue;
+        answers = [PROCESS];
+        writes = [];
+        keys['pty-a'] = 0;
+        stops('pty-a');
+        await vi.waitFor(() => expect(written()).toEqual(['\x1b[200~a reply\x1b[201~', '\r']), { timeout: 5_000 });
+      }
+    });
+
     it('says when the box may have the only copy: a broadcast or a bot\'s message, not a task, a mention or a notice', async () => {
       const leftBy = async (text: string, opts?: Record<string, unknown>): Promise<boolean> => {
         daemonHold = { held: {}, reports: [], accept: true };

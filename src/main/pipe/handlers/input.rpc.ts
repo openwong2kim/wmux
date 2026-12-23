@@ -83,7 +83,7 @@ import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { reclaimedWorkerOfPane, reclaimedWorkerWorkspaces } from '../../factory/workerReclaim';
 import { paneLaunchedSandboxed } from '../../factory/workerSlots';
 import { deliverySendSender } from './deliverySenders';
-import { PENDING_TASK_ROW_GRACE_MS, PENDING_TEXT_MAX, PendingDeliveries, type PendingDelivery, type PendingDeliveryDaemon, type PendingTaskState } from './pendingDeliveries';
+import { PENDING_TASK_ROW_GRACE_MS, PENDING_TEXT_MAX, PendingDeliveries, takenBackToRetry, type PendingDelivery, type PendingDeliveryDaemon, type PendingTaskState } from './pendingDeliveries';
 import { A2A_HELD_RPC, HELD_RPC_TIMEOUT_MS, type HeldDeliveryCount, type HeldDeliveryListResult, type HeldDeliveryMarkResult, type HeldDeliveryPutResult } from '../../../shared/heldDelivery';
 import { eventBus } from '../../events/EventBus';
 import { isRemoteTaskId } from '../../../shared/a2aRemote';
@@ -1485,7 +1485,7 @@ export async function gatedPasteSubmit(
   const takeBack = async (refusal: GatedSubmitRefusal): Promise<GatedSubmitRefusal> => {
     const own = guard?.takeBackOwn ? await guard.takeBackOwn(pasted) : null;
     // `unknown`: it may still be erasing, so a key of ours would only get in its way.
-    if (own !== null && own !== 'no-box') return { ...refusal, pasted: true, cleared: own === 'gone', pasteShown: true };
+    if (own !== null && own !== 'no-box') return { ...refusal, pasted: true, cleared: own === 'gone', pasteShown: true, ...(own === 'gone' ? { takenBack: true as const } : {}) };
     let cleared = false;
     try {
       await write(ptyId, '\x15');
@@ -3727,6 +3727,7 @@ export function registerInputRpc(
     opts: GatedSubmitOptions | undefined,
     reason: GatedSubmitRefusal['reason'],
     freshApplied = false,
+    takenBack = false,
   ): Promise<boolean> => {
     const dc = ptyManager.get(ptyId) ? null : getDaemonClient?.();
     const state = dc?.isConnected ? await dc.getAgentState(ptyId, { timeoutMs: 1_000 }).catch(() => null) : null;
@@ -3752,6 +3753,7 @@ export function registerInputRpc(
       sessionStartAt: sessionStartOf(ptyId),
       storedAt: (deps.now ?? Date.now)(),
       reason,
+      ...(takenBack ? { takenBack: 1 } : {}),
     });
   };
 
@@ -3799,10 +3801,12 @@ export function registerInputRpc(
       // Kept: a local task's text the gate could not check, that met a
       // usage-limit hold, that another delivery kept off the pane, or that
       // found the agent's input box not a plain prompt, with nothing pasted.
+      // Or one whose paste the daemon took back whole (takenBackToRetry).
       // Anything a person or a dialog is part of is not, and neither is a
       // pane with no verified agent (agent_unverified).
-      const keep = taskId && !result.pasted && (STORE_ON_REFUSAL.has(result.reason) || result.composerNotPlain === true);
-      return keep && (await storeForLater(ptyId, taskId, text, agent, opts, result.reason, result.freshContextApplied === true))
+      const again = takenBackToRetry(result);
+      const keep = taskId && (again || (!result.pasted && (STORE_ON_REFUSAL.has(result.reason) || result.composerNotPlain === true)));
+      return keep && (await storeForLater(ptyId, taskId, text, agent, opts, result.reason, result.freshContextApplied === true, again))
         ? { ...result, stored: true }
         : result;
     },

@@ -70,6 +70,8 @@ export interface PendingDelivery {
   storedAt: number;
   /** The pane's last refusal of it. */
   reason: GatedSubmitRefusal['reason'];
+  /** How many of its pastes were taken back (PENDING_TAKEN_BACK_MAX); counted in memory, so an app restart counts anew. */
+  takenBack?: number;
   /** When the pane first read as gone, while that lasts. */
   goneSince?: number;
   /** Its id in the daemon's copy; set when it is stored. */
@@ -135,6 +137,17 @@ const RETRYABLE: ReadonlySet<GatedSubmitRefusal['reason']> = new Set<GatedSubmit
   'agent_unverified',
   'deadline',
 ]);
+
+/** How often one message is pasted and taken back before it is given up: a pane that refuses every Enter is not pasted into all day. */
+export const PENDING_TAKEN_BACK_MAX = 5;
+
+/** Refusals that end a delivery although its paste was taken back whole: about a person, the agent or the delivery itself. */
+const TAKEN_BACK_FINAL: ReadonlySet<GatedSubmitRefusal['reason']> = new Set<GatedSubmitRefusal['reason']>(['user_typing', 'agent_changed', 'guard_refused']);
+
+/** The daemon proved this refused paste gone and never submitted: it may be typed again. */
+export function takenBackToRetry(result: GatedSubmitRefusal): boolean {
+  return result.takenBack === true && !TAKEN_BACK_FINAL.has(result.reason);
+}
 
 export interface PendingDeliveryDeps {
   /** The full delivery gate and write; it refuses as `agent_changed` when
@@ -693,10 +706,16 @@ export class PendingDeliveries {
         // Its text sits in the pane's composer: typing it again would paste it twice.
         this.remove(entry);
         this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} was pasted into pane ${JSON.stringify(ptyId)} but not submitted (${result.reason}); not typed again`);
-      } else if (result.pasted || !(RETRYABLE.has(result.reason) || result.composerNotPlain === true)) {
+      } else if (takenBackToRetry(result) && (entry.takenBack ?? 0) + 1 >= PENDING_TAKEN_BACK_MAX) {
+        this.drop(entry, 'refused', `${result.reason}, pasted and taken back ${PENDING_TAKEN_BACK_MAX} times`);
+      } else if (!takenBackToRetry(result) && (result.pasted || !(RETRYABLE.has(result.reason) || result.composerNotPlain === true))) {
         this.drop(entry, 'refused', result.reason);
       } else {
         entry.reason = result.reason;
+        if (result.takenBack) {
+          entry.takenBack = (entry.takenBack ?? 0) + 1;
+          this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} was pasted into pane ${JSON.stringify(ptyId)} and taken back (${result.reason}; ${entry.takenBack} of ${PENDING_TAKEN_BACK_MAX}); typed again later`);
+        }
         // The pane's conversation was already cleared: the next try types the text alone.
         if (result.freshContextApplied) {
           const rest = { ...entry.opts };
@@ -704,7 +723,7 @@ export class PendingDeliveries {
           delete rest.keepContext;
           entry.opts = rest;
         }
-        // Nothing was pasted: the daemon's copy may be tried again.
+        // Nothing was pasted, or all of it is out again: the daemon's copy may be tried again.
         delete entry.pasting;
         if (pasteWasMarked) this.settleCopy(entry);
       }
