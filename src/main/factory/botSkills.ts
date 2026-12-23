@@ -287,6 +287,8 @@ export function validateSkillProposal(name: unknown, content: unknown, reference
   const fm = parseSkillFrontmatter(content);
   if (!fm.ok) return refuse('invalid', fm.error);
   if (fm.frontmatter.name !== name) return refuse('invalid', `the front matter's name (${fm.frontmatter.name}) is not ${name}`);
+  // As it is read: its text may write a character of the value another way.
+  if (redactStoredSecrets(fm.frontmatter.description) !== fm.frontmatter.description) return refuse('invalid', 'the description holds the value of a stored secret; refer to the secret by its name instead');
   if (!fm.body.trim()) return refuse('invalid', 'SKILL.md needs the procedure after its front matter');
   const refs: SkillReferenceInput[] = [];
   if (references !== undefined) {
@@ -854,7 +856,7 @@ export class BotSkillStore {
     const fm = parseSkillFrontmatter(files.content);
     if (!fm.ok || fm.frontmatter.name !== name) return refuse('stale', `the proposal of ${name} on disk is not the one on the card`);
     // Checked when it was proposed, and again here: a key may have been stored since.
-    const keyIn = [{ name: SKILL_FILE, content: files.content }, ...files.references].find((f) => redactStoredSecrets(f.content) !== f.content);
+    const keyIn = [{ name: SKILL_FILE, content: `${files.content}\n${fm.frontmatter.description}` }, ...files.references].find((f) => redactStoredSecrets(f.content) !== f.content);
     if (keyIn) return refuse('invalid', `${keyIn.name} holds the value of a stored key; ask the bot to propose the skill again with the key's name instead`);
     const live = path.join(d.dir, SKILL_FILE);
     const liveRefs = path.join(d.dir, REFERENCES_DIR);

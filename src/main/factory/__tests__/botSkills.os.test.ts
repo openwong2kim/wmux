@@ -594,6 +594,13 @@ describe('skill store: main keeps the approval record', () => {
     expect(s.approve(A, 'body', inBody.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringMatching(/^SKILL\.md holds the value of a stored key/) });
     expect(s.approve(A, 'ref', inRef.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringMatching(/^login\.md holds/) });
     expect(s.approved(A)).toEqual([]);
+    // Also as the description reads, whatever its text looks like.
+    __resetRedactedSecretsForTesting();
+    const quoted = skillMd('quoted').replace(/^description:.*$/m, "description: 'Sign in with pa''ss-word1'");
+    const inDescription = propose(s, A, 'quoted', quoted);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: "pa'ss-word1" }]);
+    expect(s.approve(A, 'quoted', inDescription.hash)).toMatchObject({ ok: false, code: 'invalid' });
+    expect(s.propose(A, { name: 'again', content: quoted.replace('name: quoted', 'name: again'), reason: 'x' })).toMatchObject({ ok: false, code: 'invalid' });
     __resetRedactedSecretsForTesting();
     expect(s.approve(A, 'ref', inRef.hash)).toMatchObject({ ok: true });
   });
@@ -723,6 +730,16 @@ describe('skill_propose → approval card → load', () => {
     expect(close).toBe(lines.length - 1);
     expect(lines.slice(open + 1, close)).toContain('  ```');
     expect(lines.slice(open + 1, close).some((l) => l.includes('[the guide](https://example.com/a)'))).toBe(true);
+  });
+
+  it('a skill that holds a key stored since it was proposed is not loaded, and the owner and the bot are told why', async () => {
+    const r = approvalRig();
+    const res = await r.call('skill.propose', { name: 'report', content: skillMd('report', '1.0.0', 'Use abcdefgh to sign in.'), reason: 'r' });
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(r.svc.decide({ requestId: res.approvalId, decision: 'approve' }, 'desktop')).toMatchObject({ ok: false, code: 'stale', message: expect.stringContaining('propose the skill again with the key\'s name') });
+    expect(r.svc.get(res.approvalId as string)).toMatchObject({ state: 'expired' });
+    expect(r.skills.approved(A)).toEqual([]);
+    expect(r.notices).toEqual(['The owner approved the skill report 1.0.0, but it was not loaded.']);
   });
 
   it('a decision that cannot be stored loads nothing; a skill that cannot load takes the decision back', async () => {
