@@ -1,4 +1,5 @@
 import { spellcheckEnabled } from '../spellcheckSetting';
+import { guardBotBrowserPartition } from '../browser-session/botBrowserSession';
 import { app, BrowserWindow, nativeTheme, powerMonitor, screen, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
@@ -386,6 +387,7 @@ export function createWindow(
     (webPreferences as Record<string, unknown>)['webSecurity'] = true;
     // Settings › Spell check, for the built-in browser's pages too.
     webPreferences.spellcheck = spellcheckEnabled();
+    guardBotBrowserPartition(params.partition);
     // A previewed HTML page (main/preview/previewHtml.ts) is untrusted: it may
     // not spam alert()/confirm() modals over the app.
     if (typeof params.partition === 'string' && params.partition.startsWith('preview-html')) {

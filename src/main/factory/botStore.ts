@@ -40,6 +40,7 @@
 
 import { parseImportedFrom } from '../../shared/botImportApps';
 import { ASKER_LIMITS, isDefaultAskers, sanitizeBotAskers } from '../../shared/botAskers';
+import { sanitizeBotBrowser } from '../../shared/botBrowser';
 import { isGoogleFactKind, MAX_GOOGLE_RULES, sanitizeGoogleRules } from '../../shared/googleTriggers';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -339,6 +340,8 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
   const googleRules = r.googleRules === undefined ? undefined : sanitizeGoogleRules(r.googleRules, { read: true });
   // A list this build cannot read is read as only the owner: never wider.
   const askers = r.askers === undefined ? undefined : sanitizeBotAskers(r.askers, { read: true }) ?? undefined;
+  // Settings this build cannot read are off.
+  const browser = sanitizeBotBrowser(r.browser);
   const repo = r.repo === undefined ? undefined : sanitizeRepo(r.repo);
   const parked = r.parked === undefined ? undefined : sanitizeParked(r.parked);
   if (repo === null || parked === null) return null;
@@ -376,6 +379,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     ...(parked ? { parked } : {}),
     ...(googleRules?.length ? { googleRules } : {}),
     ...(askers && !isDefaultAskers(askers) ? { askers } : {}),
+    ...(browser ? { browser } : {}),
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
   };
@@ -460,6 +464,8 @@ export interface BotCreateInput {
   googleRules?: unknown;
   /** Who can ask (update only; null puts it back to the default). */
   askers?: unknown;
+  /** Its browser (update only; null turns it off). */
+  browser?: unknown;
   /** Settings' Add bot only (botCreate.ts); bot.create never passes it. */
   avatar?: unknown;
   /** Add bot's recipe (shared/botRecipes.ts), display only; Add bot only. */
@@ -477,7 +483,7 @@ export interface BotCreateInput {
  *  `job: null` clears the job, `workerAgent: null` puts the workers back on
  *  the presets' engine; `template` changes what the bot is shown as
  *  and, for the Coordinator, its reads in other workspaces. */
-export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'fromFileConfirmed'] as const;
+export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'browser', 'fromFileConfirmed'] as const;
 
 export interface BotStoreOptions {
   now?: () => number;
@@ -891,6 +897,15 @@ export class BotStore implements BotDirectoryApi {
         if (!askers) return refuse('invalid_argument', `askers are malformed (mode everyone-trusted, only-me or these; at most ${ASKER_LIMITS.GRANTS_MAX} grants, each host/login for a repository on that host)`);
         if (isDefaultAskers(askers)) delete next.askers;
         else next.askers = askers;
+      }
+    }
+    if (patch.browser !== undefined) {
+      if (patch.browser === null) {
+        delete next.browser;
+      } else {
+        const browser = sanitizeBotBrowser(patch.browser);
+        if (!browser || browser.source !== 'bot') return refuse('invalid_argument', 'browser must be { enabled, source: "bot" }');
+        next.browser = browser;
       }
     }
     // A person granted the right to ask wakes it with outside text: only an

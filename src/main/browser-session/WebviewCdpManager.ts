@@ -1,3 +1,4 @@
+import { botOfContents } from './botBrowserSession';
 import { webContents } from 'electron';
 import { randomUUID } from 'crypto';
 import { GuestDialogs, type GuestDialogNote } from './guestDialogs';
@@ -16,6 +17,9 @@ export interface CdpTargetInfo {
    * that registers without it.
    */
   workspaceId?: string;
+  /** The bot whose own browser profile the page runs in, as main reads it from
+   *  the page's session. A call that names no tab never gets such a tab. */
+  botId?: string;
 }
 
 // Post-release idle grace before a guest is re-throttled, so back-to-back
@@ -95,6 +99,8 @@ interface GuestState {
    *  guest has no session, and ensureAwake() must still be able to tell whether
    *  the surface it is about to wake belongs to the caller. */
   workspaceId?: string;
+  /** CdpTargetInfo.botId, kept while the tab sleeps. */
+  botId?: string;
 }
 
 export class WebviewCdpManager {
@@ -315,6 +321,7 @@ export class WebviewCdpManager {
       webContentsId,
       targetId,
       workspaceId: workspaceId ?? prev?.workspaceId,
+      botId: botOfContents(wc),
     };
     this.sessions.set(surfaceId, info);
 
@@ -356,6 +363,7 @@ export class WebviewCdpManager {
     // owner of. A surface belongs to one workspace for its whole life, so
     // there is no case where this goes stale.
     if (workspaceId) gs.workspaceId = workspaceId;
+    gs.botId = info.botId;
     // A registration IS the wake: the renderer remounted the webview (wake
     // signal, user click, or surface became visible again).
     gs.discarded = false;
@@ -507,6 +515,16 @@ export class WebviewCdpManager {
     return this.guestState.get(surfaceId)?.discarded === true;
   }
 
+  /** The newest sleeping tab of a bot's own profile in a workspace. */
+  sleepingBotTab(botId: string, workspaceId: string): string | undefined {
+    return [...this.guestState].filter(([, gs]) => gs.discarded && gs.botId === botId && gs.workspaceId === workspaceId).pop()?.[0];
+  }
+
+  /** The bot whose own profile a known tab uses, asleep or not. */
+  botOfTab(surfaceId: string): string | undefined {
+    return (this.sessions.get(surfaceId) ?? this.guestState.get(surfaceId))?.botId;
+  }
+
   /**
    * Resolve a live CDP target, waking a discarded surface first. With no
    * surfaceId, falls back to any live session and then to any discarded
@@ -525,7 +543,7 @@ export class WebviewCdpManager {
       // Unscoped this would remount somebody else's guest and hand it back:
       // not merely a disclosure, an action taken in another workspace.
       for (const [sid, gs] of this.guestState) {
-        if (gs.discarded && ownedBy(gs.workspaceId, workspaceId)) { resolved = sid; break; }
+        if (gs.discarded && !gs.botId && ownedBy(gs.workspaceId, workspaceId)) { resolved = sid; break; }
       }
       if (!resolved) return null;
     }
@@ -913,7 +931,7 @@ export class WebviewCdpManager {
     // Not "the first session" any more when a scope is named: the first
     // session in the process routinely belongs to somebody else.
     for (const session of this.sessions.values()) {
-      if (ownedBy(session.workspaceId, workspaceId)) return session;
+      if (!session.botId && ownedBy(session.workspaceId, workspaceId)) return session;
     }
     return null;
   }

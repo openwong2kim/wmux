@@ -59,9 +59,11 @@ import type { DropEdge } from '../components/Pane/paneDrag';
 import { en } from '../i18n/locales/en';
 import {
   closeBrowserTabInWorkspace,
+  closeBrowserTabsOfPartition,
   decideBrowserClose,
   handleBrowserTabsRpc,
 } from '../utils/browserTabs';
+import { botOfBrowserPartition } from '../../shared/botBrowser';
 import { terminalRegistry, hydrateTerminalForRead } from './useTerminal';
 import { ensurePtyStarted, ensureSurfacePty } from './surfacePtyCreate';
 import { isPaneDeferred, isSurfaceDeferred } from '../stores/selectors/surfaceShown';
@@ -3418,6 +3420,12 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
       : { ok: true, surfaceId: result.surfaceId, url: result.url };
   }
 
+  if (method === 'browser.bot.closeTabs') {
+    const partition = typeof params.partition === 'string' ? params.partition : '';
+    if (!botOfBrowserPartition(partition)) return { error: 'browser.bot.closeTabs: not a bot browser profile' };
+    return { ok: true, closed: closeBrowserTabsOfPartition(useStore.getState, partition) };
+  }
+
   if (method === 'browser.session.applyProfile') {
     const partition = typeof params.partition === 'string' ? params.partition : '';
     if (!partition) return { error: 'browser.session.applyProfile: missing partition' };
@@ -3460,7 +3468,8 @@ export async function handleRpcMethod(method: string, params: RpcParams): Promis
     // ptyId → paneLabel map is a silent A2A misroute — this repo's most
     // expensive failure shape.
     for (const leaf of getWorkspaceLeafPanes(ws)) {
-      const surface = leaf.surfaces.find((s) => s.surfaceType === 'browser');
+      // A tab of a bot's own profile is closed only by its name.
+      const surface = leaf.surfaces.find((s) => s.surfaceType === 'browser' && !botOfBrowserPartition(s.browserPartition));
       if (surface) {
         targetSurfaceId = surface.id;
         break;

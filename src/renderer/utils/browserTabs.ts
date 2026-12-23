@@ -1,5 +1,5 @@
 import type { PaneLeaf, Surface, Workspace } from '../../shared/types';
-import { getLeafPanes } from '../../shared/paneUtils';
+import { getLeafPanes, getWorkspaceLeafPanes } from '../../shared/paneUtils';
 import {
   BROWSER_TABS_ACTIONS,
   browserTabsError,
@@ -13,6 +13,7 @@ import {
   type OpenUrlResult,
 } from './browserPane';
 import { isPrivateBrowserSurface } from '../../shared/privateBrowser';
+import { botOfBrowserPartition } from '../../shared/botBrowser';
 
 export interface BrowserTabsStoreLike {
   workspaces: Workspace[];
@@ -42,6 +43,7 @@ interface BrowserTabTarget {
 }
 
 function descriptor(target: BrowserTabTarget): BrowserTabDescriptor {
+  const botId = botOfBrowserPartition(target.surface.browserPartition);
   return {
     surfaceId: target.surface.id,
     paneId: target.pane.id,
@@ -51,6 +53,7 @@ function descriptor(target: BrowserTabTarget): BrowserTabDescriptor {
       target.workspace.activePaneId === target.pane.id
       && target.pane.activeSurfaceId === target.surface.id,
     ...(isPrivateBrowserSurface(target.surface) && { private: true }),
+    ...(botId && { botId }),
   };
 }
 
@@ -119,6 +122,24 @@ export function closeBrowserTabInWorkspace(
   state.closeSurface(target.pane.id, target.surface.id, target.workspace.id);
   if (wasLastSurface) {
     state.closePane(target.pane.id, target.workspace.id);
+  }
+  return closed;
+}
+
+/** Close every tab of `partition`, in every workspace, stashed panes included:
+ *  its bot's browser data is about to be cleared. */
+export function closeBrowserTabsOfPartition(getState: () => BrowserTabsStoreLike, partition: string): number {
+  let closed = 0;
+  for (const { id } of getState().workspaces) {
+    const workspace = getState().workspaces.find((w) => w.id === id);
+    for (const pane of workspace ? getWorkspaceLeafPanes(workspace) : []) {
+      for (const surface of pane.surfaces) {
+        if (surface.surfaceType !== 'browser' || surface.browserPartition !== partition) continue;
+        // A stashed pane goes with its last tab; one in the tree is closed as well.
+        if (!closeBrowserTabInWorkspace(getState(), id, surface.id)) getState().closeSurface(pane.id, surface.id, id);
+        closed += 1;
+      }
+    }
   }
   return closed;
 }

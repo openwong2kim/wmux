@@ -12,7 +12,7 @@ import {
   guardSessionLaunch,
   guardedLaunchOf,
   isFencedBotWorkerSession,
-  isBotWorkerLaunchSession,
+  botWorkerTaskOf,
   botWorkerSessionRecord,
   noteBotWorkerSession,
   noteGuardedLaunchTyped,
@@ -300,9 +300,9 @@ describe.skipIf(isWin)('a resume and a re-fire keep the fence', () => {
     expect(isFencedBotWorkerSession('pty-2', dir)).toBe(false);
     // A claude the owner opened there names no task: it is the owner's.
     expect(botWorkerSessionRecord('pty-1', dir)?.launch).toBeDefined();
-    expect(isBotWorkerLaunchSession('pty-1', dir)).toBe(false);
+    expect(botWorkerTaskOf('pty-1', dir)).toBeUndefined();
     noteBotWorkerSession('pty-3', 'ws-task', dir, { ...guardedLaunchOf(first), taskId: 'wtask-abc-12345678' });
-    expect(isBotWorkerLaunchSession('pty-3', dir)).toBe(true);
+    expect(botWorkerTaskOf('pty-3', dir)).toBeDefined();
     git(wt, 'checkout', '-q', 'other');
     expect(refusalOf(() => guardSessionLaunch('pty-1', RESUME, deps()))).toMatch(/worker fence: the worktree is on branch other, not on branch wmux\/task-1 it started on/);
     expect(refusalOf(() => guardRefireLine('pty-1', LINE, deps()))).toMatch(/worker fence: the worktree is on branch other/);

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { RpcRouter } from '../RpcRouter';
 import { WORKER_FENCE_REFUSED_RPC } from '../../../shared/botWorkerGuard';
 import { ALL_RPC_METHODS } from '../../../shared/rpc';
+import { browserWorkerAnswer, type BrowserWorkerDeps } from '../../browser-session/botBrowserAccess';
 import { mintBotToken, revokeCommanderToken } from '../../deck/commanderTrust';
 
 let router: RpcRouter;
@@ -77,10 +78,16 @@ describe('the worker fence gate', () => {
 describe('the browser is not a bot worker\'s', () => {
   const WORKER = 'pty-bot-worker';
   const BROWSER = ALL_RPC_METHODS.filter((m) => m.startsWith('browser.'));
-  const refused = (m: string) => `${m}: not available to a bot's worker`;
+  const refused = (m: string) => `${m}: BROWSER_SCOPE_REFUSED: not available to a bot's worker`;
+  // A bot's ordinary task: its panes are the only ones recorded with a task.
+  const deps: BrowserWorkerDeps = {
+    taskOf: (pty) => (pty === WORKER ? 'wtask-1' : undefined),
+    row: () => ({ taskWorkspaceId: 'ws-task', status: 'working', dispatch: { origin: { kind: 'bot', botId: 'bot-0000beef' }, preset: 'default' } }),
+    bot: () => ({ browser: { enabled: true, source: 'bot' } }),
+  };
 
   beforeEach(() => {
-    router.setBotWorkerPty((pty) => pty === WORKER);
+    router.setBrowserWorkerCheck((c) => browserWorkerAnswer(c, deps));
     for (const m of BROWSER) {
       router.register(m as never, async () => {
         reached.push(m);
@@ -104,8 +111,14 @@ describe('the browser is not a bot worker\'s', () => {
     for (const m of BROWSER) expect((await call(m, { callerPtyId: 'pty-owner-agent' })).ok, m).toBe(true);
     expect((await call('browser.navigate')).ok).toBe(true);
     expect(reached).toEqual([...BROWSER, 'browser.navigate']);
-    router.setBotWorkerPty(() => { throw new Error('not read'); });
+    router.setBrowserWorkerCheck((c) => browserWorkerAnswer(c, { ...deps, taskOf: () => { throw new Error('not read'); } }));
     expect((await call('browser.navigate', { callerPtyId: 'pty-owner-agent' })).ok).toBe(true);
+  });
+
+  it('a call from a browser worker\'s own server is refused when no browser task is found for it', async () => {
+    expect((await call('browser.navigate', { callerPtyId: 'pty-owner-agent', browserWorker: true })).ok).toBe(false);
+    expect((await call('browser.open', { browserWorker: true })).ok).toBe(false);
+    expect(reached).toEqual([]);
   });
 
   it('leaves the owner\'s window and the phone\'s browser stream as they were (main calls as the operator)', async () => {
@@ -119,7 +132,7 @@ describe('the browser is not a bot worker\'s', () => {
     const token = mintBotToken({ workspaceId: 'ws-1', botId: 'bot-0000beef', role: 'lead' });
     try {
       const withCheck = await call('browser.navigate', { commanderToken: token });
-      router.setBotWorkerPty(undefined);
+      router.setBrowserWorkerCheck(undefined);
       expect(withCheck).toEqual(await call('browser.navigate', { commanderToken: token }));
       expect(JSON.stringify(withCheck)).not.toContain('a bot\'s worker');
     } finally {

@@ -812,11 +812,11 @@ export function isFencedBotWorkerSession(sessionId: string, dir: string = getWmu
   return rec !== null && isFencedRecord(rec);
 }
 
-/** A session main launched as a bot's worker: its record names the task. A
- *  pane the owner opened in the task's workspace is recorded without one, and
- *  is the owner's. */
-export function isBotWorkerLaunchSession(sessionId: string, dir: string = getWmuxDir()): boolean {
-  return botWorkerSessionRecord(sessionId, dir)?.taskId !== undefined;
+/** The bot task a session was launched for: a bot worker's. A pane the owner
+ *  opened in the task's workspace is recorded without one, and is the
+ *  owner's; so is every session while the record is unreadable. */
+export function botWorkerTaskOf(sessionId: string, dir: string = getWmuxDir()): string | undefined {
+  return botWorkerSessionRecord(sessionId, dir)?.taskId;
 }
 
 /** A bot worker's session — every session while the record is unreadable. */
