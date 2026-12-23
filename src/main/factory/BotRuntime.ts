@@ -58,7 +58,7 @@ import type { BrainAdapter, BrainEvent, BrainImage } from '../deck/BrainAdapter'
 import { USAGE_LIMIT_UNKNOWN_HOLD_MS, findClaudeUsageLimitNotice, parseUsageLimitReset, usageLimitHoldEndsAt } from '../../shared/usageLimit';
 import { emitBotHook } from './botHooks';
 import type { BotEngineFactory } from './botEngines';
-import { SUBSCRIPTION_REFUSED_GUIDANCE, classifyEngineError, isSubscriptionRefusal, type EngineErrorCode } from './engineError';
+import { HERMES_NOT_YET_LEAD, SUBSCRIPTION_REFUSED_GUIDANCE, classifyEngineError, isSubscriptionRefusal, type EngineErrorCode } from './engineError';
 import { botClaudeAuthMode } from '../../shared/factorySettings';
 import type { BotStore } from './botStore';
 import {
@@ -443,9 +443,10 @@ const TRANSIENT_ERROR_RE = new RegExp([
 ].join('|'), 'i');
 
 /** Whether a turn's error is the network or the API server's, not the
- *  turn's own: worth retrying as is. Pure. */
+ *  turn's own, or a Hermes that will be ready by itself: worth retrying as
+ *  is. Pure. */
 export function isTransientEngineError(message: string): boolean {
-  return TRANSIENT_ERROR_RE.test(message);
+  return message.includes(HERMES_NOT_YET_LEAD) || TRANSIENT_ERROR_RE.test(message);
 }
 
 /** The provider usage-limit notice a failed turn's error carries ("You've
