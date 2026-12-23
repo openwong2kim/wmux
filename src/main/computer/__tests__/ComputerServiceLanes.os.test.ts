@@ -584,7 +584,25 @@ describe.each(HELPER_OSES)('Settings › Bring windows to the front ($os helper)
     await chord;
     const posted = service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a' });
     await settle();
-    expect(request.mock.calls[1][2]).toBeUndefined();
+    expect(() => request.mock.calls[1][2]?.()).not.toThrow();
+    done(oldest(pending));
+    await posted;
+  });
+
+  it('drops keepFront under never, by the setting at the request\'s turn', async () => {
+    const setting = { value: 'always' as 'always' | 'never' };
+    const { service, helper, pending, done } = makeService(true, os, { bringToFront: () => setting.value });
+    const { snapshotId } = await service.getAppState(AGENT_A, { app: 'Notepad' });
+    const request = vi.spyOn(helper, 'request');
+    const posted = service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a', keepFront: true });
+    await settle();
+    const [, params, beforeSend] = request.mock.calls[0];
+    beforeSend?.();
+    expect(params).toMatchObject({ foreground: 'refuse', keepFront: true });
+    setting.value = 'never'; // changed while the request waits
+    beforeSend?.();
+    expect(params).toMatchObject({ foreground: 'refuse', key: 'a' });
+    expect(params).not.toHaveProperty('keepFront');
     done(oldest(pending));
     await posted;
   });

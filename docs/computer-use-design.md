@@ -241,9 +241,13 @@ snapshot is the v1.1 token saver.
   is not affected; the tables of what that reaches are in
   `docs/computer-use-windows.md` and `docs/computer-use-macos.md` (Without
   the front).
+  - Under `never`, `keepFront` is dropped, also by the setting at the
+    request's turn.
   - What it does not cover: an app that comes forward by itself after
-    background input (the helpers put the front back), and an app an agent
-    starts from its own terminal.
+    background input. The helpers put the front back, but on Windows not
+    while the target has a menu open or when the action opened a new window
+    (`ForegroundReturn.Decide`). Nor does it cover an app an agent starts
+    from its own terminal.
 - **`setValue` is in v1.** It bypasses the IME, so it is the right path for
   Korean and other composed text.
 - **`type`.** Short text goes through `SendInput` with `KEYEVENTF_UNICODE`

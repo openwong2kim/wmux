@@ -1809,7 +1809,7 @@ export const ko = {
   'settings.computerUseOnWithoutHelperNote': '컴퓨터 사용이 켜져 있지만 이 빌드에는 헬퍼가 없습니다. 에이전트에게 도구는 보이지만 모든 호출이 실패하니 지금은 꺼 두세요.',
   'settings.computerUseSaveFailed': '설정을 저장하지 못했습니다: {error}',
   'settings.computerUseFront': '창을 앞으로 가져오기',
-  'settings.computerUseFrontDesc': '안 함: 에이전트가 사용 중인 창 뒤에서만 일하고, 못 한 일은 알려 줍니다. 단축키나 Windows의 Chrome 스크롤처럼 앱이 맨 앞에 있어야 하는 작업이 있습니다.',
+  'settings.computerUseFrontDesc': '안 함: 에이전트가 사용 중인 창 뒤에서 일하고, 못 한 일은 알려 줍니다. 단축키나 Windows의 Chrome 스크롤처럼 앱이 맨 앞에 있어야 하는 작업이 있습니다.',
   'settings.computerUseFrontAlways': '언제든지',
   'settings.computerUseFrontNever': '안 함',
   'settings.computerUseOverlay': '에이전트 커서와 테두리 표시',

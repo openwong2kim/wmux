@@ -407,7 +407,7 @@ action that needs more answers `front_not_allowed`):
 | --- | --- | --- |
 | Any app | listing, reading the tree, screenshots, `setValue`, pressing an element that has a press action, single and double click, scroll, `type`, `pressKey`, `hotkey` | any other button, a triple click, a window that is minimized, hidden or on another Space, `openApp` |
 | Chrome and other Chromium browsers | the same | shortcuts with Command; on macOS 14 all keys |
-| Electron | the same | scroll, shortcuts with Command |
+| Electron | the same | scroll, shortcuts with Command; on macOS 14 all keys |
 | Terminals that can turn on Secure Keyboard Entry | reading, clicks, scroll | keys |
 | Apps that read the real pointer (Tk, LibreOffice) | reading, `setValue`, press actions, keys | clicks, scroll |
 

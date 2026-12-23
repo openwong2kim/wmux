@@ -881,13 +881,22 @@ export class ComputerService {
     // waiting for the lease is shown in its own colour too.
     const marker = this.deps.markers?.markerFor(agent);
     const waiting = marker && { marker, ...target };
-    const send = (foreground?: 'allow' | 'refuse'): Promise<ActionResult> =>
-      helper.request(call.method, {
+    const send = (foreground?: 'allow' | 'refuse'): Promise<ActionResult> => {
+      const request: Record<string, unknown> = {
         ...call.params,
         ...(marker && { marker }),
         ...(foreground && { foreground }),
         ...(params.keepFront === true && { keepFront: true }),
-      } as never, foreground === 'refuse' ? undefined : () => this.requireFrontAllowed()) as Promise<ActionResult>;
+      };
+      // Runs at the request's turn, right before it is written, so it goes by
+      // the setting of that moment.
+      return helper.request(call.method, request as never, () => {
+        if (foreground !== 'refuse') this.requireFrontAllowed();
+        // An app may come forward by itself after background input; under
+        // `never` it is not left there.
+        if (this.deps.bringToFront?.() === 'never') delete request.keepFront;
+      }) as Promise<ActionResult>;
+    };
 
     if (!defer) {
       // A helper that cannot defer real input: the single lease of before,
