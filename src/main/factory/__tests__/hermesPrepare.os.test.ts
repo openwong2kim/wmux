@@ -267,7 +267,8 @@ describe('HermesPreparer', () => {
     await (p.ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
     expect(limits[0]).toBe(HERMES_OPTIONAL_TIMEOUT_MS);
     expect(limits.every((l, i) => i === 0 || l < limits[i - 1])).toBe(true);
-    expect(now - start).toBeLessThanOrEqual(HERMES_OPTIONAL_TIMEOUT_MS + 60_000);
+    expect(Math.min(...limits)).toBeGreaterThanOrEqual(60_000);
+    expect(now - start).toBeLessThanOrEqual(HERMES_OPTIONAL_TIMEOUT_MS);
     expect(p.ensure(dir, inst, 'hermes', {})).toEqual({ state: 'ready', optional: 'failed' });
   });
 
@@ -373,9 +374,11 @@ describe('oldHermesCopies', () => {
     expect(old({ recordHome: root })).toEqual([]);
   });
 
-  it('leaves a copy whose build did not finish for a day, not only an hour', () => {
+  it('of the copies whose build did not finish, leaves the newest for a day and the others for an hour', () => {
     const { envs, old } = setup();
-    write(path.join(envs, copy('b'), '.build-incomplete'), '');
+    const at = (n: string, ms: number): void => { write(path.join(envs, copy(n), '.build-incomplete'), ''); fs.utimesSync(path.join(envs, copy(n)), new Date(ms), new Date(ms)); };
+    at('b', Date.now() + 60_000);
+    at('c', Date.now() + 30_000);
     expect(old({ now: Date.now() + 2 * 60 * 60_000 })).toEqual([path.join(envs, copy('c'))]);
     expect(old()).toHaveLength(2);
   });

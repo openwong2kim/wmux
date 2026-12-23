@@ -32,6 +32,7 @@ import {
   defaultHermesHome,
   liveGatewayOf,
   mayBeGateway,
+  type LiveProcess,
   managedHermesEnv,
   probeHermesMcp,
   processInfo,
@@ -68,6 +69,8 @@ const INSTALL_DUE_MS = 5_000;
 /** How often old copies of the packages are looked for. */
 const OLD_COPIES_MS = 60 * 60_000;
 const QUIT_STOP_MS = 2_500;
+/** Checks after which a gateway PID that cannot be read or ended holds bots off no more. */
+const UNKNOWN_GATEWAY_TRIES = 3;
 
 export interface HermesHostDeps {
   wmuxDir: () => string;
@@ -77,7 +80,8 @@ export interface HermesHostDeps {
   run?: HermesRun;
   probe?: (exe: string, env: Record<string, string>) => Promise<HermesProbeResult>;
   /** Signal a PID (default process.kill; Windows: taskkill /T /F). */
-  kill?: (pid: number) => void;
+  /** `hard`: it survived the first one. */
+  kill?: (pid: number, hard: boolean) => void;
   pidAlive?: (pid: number) => boolean;
   /** The live process behind a PID (default: the OS's command line). */
   processInfo?: ProcessInfo;
@@ -95,12 +99,12 @@ function defaultPidAlive(pid: number): boolean {
   }
 }
 
-function defaultKill(pid: number): void {
+function defaultKill(pid: number, hard: boolean): void {
   if (process.platform === 'win32') {
     spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => undefined);
     return;
   }
-  process.kill(pid, 'SIGTERM');
+  process.kill(pid, hard ? 'SIGKILL' : 'SIGTERM');
 }
 
 export class HermesHost {
@@ -117,6 +121,8 @@ export class HermesHost {
   private optionalRetry: NodeJS.Timeout | undefined;
   /** Adapters disposed while their agent was still exiting. */
   private readonly gone = new Set<AcpBrainAdapter>();
+  /** A gateway PID the last stops could not tell or end. */
+  private unknown = { pid: 0, times: 0 };
   private dueTimer: NodeJS.Timeout | undefined;
   /** The last removeOldCopies: when, and how many installs there were then. */
   private swept = { at: 0, built: 0 };
@@ -355,8 +361,8 @@ export class HermesHost {
   }
 
   /** Stop R's gateway: Hermes's own stop (which interrupts live sessions,
-   *  `--yes`), then its PID once gateway_state.json says it is R's. False when
-   *  it may still run. */
+   *  `--yes`), then its PID once gateway_state.json says it is R's. False while
+   *  it may still run, a few times at most. */
   async stopGateway(stopMs = 15_000): Promise<boolean> {
     const root = this.root();
     const before = readHermesGatewayState(root);
@@ -364,32 +370,40 @@ export class HermesHost {
     const wait = async (): Promise<void> => {
       for (let i = 0; i < Math.ceil(stopMs / 3 / 250) && this.pidAlive(before.pid); i++) await new Promise((r) => setTimeout(r, 250));
     };
-    let other = false;
     const exe = this.exe();
     if (exe && this.stopCommandFits(exe)) {
       await this.run(exe, ['gateway', 'stop', '--yes'], { env: this.env(), timeoutMs: stopMs });
       await wait();
     }
-    const still = readHermesGatewayState(root);
-    if (still && still.pid === before.pid && this.pidAlive(still.pid) && isHermesGatewayOf(root, still)) {
-      // The state file may outlive its gateway: signal the PID only while the
-      // live process is still R's gateway.
-      const live = await (this.deps.processInfo ?? processInfo)(still.pid);
-      if (!liveGatewayOf(root, live, still, undefined, this.deps.platform)) {
-        other = !mayBeGateway(live, still, this.deps.platform);
-        this.log(`[hermes] pid ${still.pid} in gateway_state.json is not a Hermes gateway of wmux's home; not signalling it`);
-      } else {
-        this.log(`[hermes] gateway ${still.pid} did not stop; signalling it`);
-        try {
-          (this.deps.kill ?? defaultKill)(still.pid);
-        } catch (err) {
-          this.log(`[hermes] could not signal gateway ${still.pid}: ${String(err)}`);
-        }
-        await wait();
-      }
-    }
-    if (!other && this.pidAlive(before.pid)) return false;
+    // Whatever comes of it, the next check stops it again.
     this.owned.delete(before.pid);
+    if (!this.pidAlive(before.pid)) return true;
+    // The state file may outlive its gateway: signal the PID only while the
+    // live process is still R's gateway.
+    const ours = async (): Promise<boolean> => {
+      const still = readHermesGatewayState(root);
+      live = await (this.deps.processInfo ?? processInfo)(before.pid);
+      return !!still && still.pid === before.pid && isHermesGatewayOf(root, still) && liveGatewayOf(root, live, still, undefined, this.deps.platform);
+    };
+    let live: LiveProcess | null = null;
+    for (const hard of [false, true]) {
+      if (!(await ours())) break;
+      this.log(`[hermes] gateway ${before.pid} did not stop; ${hard ? 'ending' : 'signalling'} it`);
+      try {
+        (this.deps.kill ?? defaultKill)(before.pid, hard);
+      } catch (err) {
+        this.log(`[hermes] could not signal gateway ${before.pid}: ${String(err)}`);
+      }
+      await wait();
+      if (!this.pidAlive(before.pid)) return true;
+    }
+    // Another program may have the PID by now. One that stays unreadable is
+    // taken for that after a few checks: a gateway of R would have stopped.
+    if (mayBeGateway(live, before, this.deps.platform) || liveGatewayOf(root, live, before, undefined, this.deps.platform)) {
+      this.unknown = { pid: before.pid, times: this.unknown.pid === before.pid ? this.unknown.times + 1 : 1 };
+      if (this.unknown.times < UNKNOWN_GATEWAY_TRIES) return false;
+    }
+    this.log(`[hermes] pid ${before.pid} in gateway_state.json is not a Hermes gateway of wmux's home that can be stopped; going on without it`);
     return true;
   }
 

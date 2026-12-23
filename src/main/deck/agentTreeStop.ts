@@ -146,18 +146,19 @@ async function readCommands(pids: readonly number[]): Promise<ReadonlyMap<number
  *  time, not exited), plus every live process now below one of them that is
  *  not tracked yet (a command started since the last read), with its own
  *  start time. `keep` and what is below it is dropped; `wrappers` are dropped
- *  themselves, while what else they started is followed. Pure. */
+ *  themselves, and what they start from now on is not followed (it may be the
+ *  gateway again); what else was already tracked below them stays. Pure. */
 export function followTree(tracked: readonly ProcRow[], rows: readonly ProcRow[], keep: readonly number[] = [], wrappers: readonly ProcRow[] = []): ProcRow[] {
   const live = rows.filter((r) => !r.zombie);
   const now = new Map(live.map((r) => [r.pid, r.start]));
   const out = new Map<number, ProcRow>();
   const kept = new Set(keep.flatMap((pid) => treeOf(pid, live).map((r) => r.pid)));
   for (const r of tracked) if (now.get(r.pid) === r.start && !kept.has(r.pid)) out.set(r.pid, r);
-  const around = wrappers.filter((w) => now.get(w.pid) === w.start);
-  for (const r of [...out.values(), ...around]) {
-    for (const d of treeOf(r.pid, live, keep)) if (!out.has(d.pid)) out.set(d.pid, d);
+  const around = wrappers.filter((w) => now.get(w.pid) === w.start).map((w) => w.pid);
+  for (const w of around) out.delete(w);
+  for (const r of [...out.values()]) {
+    for (const d of treeOf(r.pid, live, [...keep, ...around])) if (!out.has(d.pid)) out.set(d.pid, d);
   }
-  for (const w of around) out.delete(w.pid);
   return [...out.values()];
 }
 
@@ -177,7 +178,8 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const kept = new Set<number>();
   /** What a kept process runs under, as far as that is below the agent:
    *  Hermes 1.0 starts its gateway through a small process that ends it when
-   *  stopped. Left alone too, but not what else they started. */
+   *  stopped. Left alone too, but not what else they had started when they were
+   *  first seen. */
   const wrappers = new Map<number, ProcRow>();
   // `ours`: the agent's tree in `rows`.
   const keepIn = (rows: readonly ProcRow[], ours: readonly ProcRow[]): number[] => {
