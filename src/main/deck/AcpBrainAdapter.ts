@@ -1032,9 +1032,10 @@ export class AcpBrainAdapter implements BrainAdapter {
         }
         if (response.error) {
           const message = response.error.message ?? 'ACP prompt failed';
-          // Own mode: a timed-out prompt may still run in Hermes; it is never
-          // sent again.
-          if (resumingUnvalidated && !producedContent && attempt === 0 && !(own && /timed out/i.test(message))) {
+          // Own mode: a prompt that failed may still run in the owner's
+          // gateway, whose turn outlives the agent; it is never sent again.
+          // A session that is gone already fails in session/load.
+          if (resumingUnvalidated && !producedContent && attempt === 0 && !own) {
             // Dead persisted session (possibly reported as a successful
             // empty load): drop it and retry once on a fresh session.
             this._sessionId = null;
@@ -1136,7 +1137,9 @@ export class AcpBrainAdapter implements BrainAdapter {
       };
       // POSIX: the agent's tool commands run in sessions of their own, so the
       // tree is stopped by its snapshot (agentTreeStop.ts), and the turn ends
-      // (opening the bot's turn gate) only once what it started is gone.
+      // (opening the bot's turn gate) only once what it started is gone. Not
+      // the owner's gateway: a command still running under it goes on, and
+      // ends as Hermes ends it.
       if (process.platform !== 'win32' && child.pid && child.exitCode === null) {
         void (this.deps.stopAgentTree ?? stopAgentTree)(child.pid, { keep: () => this.deps.hermes?.gatewayPids?.() ?? [] }).catch(() => undefined).then(end);
         return;

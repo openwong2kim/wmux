@@ -20,7 +20,9 @@
 // that cannot be read (after a few tries) stops the agent alone, and says
 // so. A process named by `keep` (the owner's Hermes gateway, which the agent
 // starts when none runs and which serves the owner's other profiles too) is
-// left alone, with everything below it. Windows uses its tree kill (taskkill /T), not this.
+// left alone, with everything below it; so is a process below the agent whose
+// command line is a Hermes gateway's, which `keep` cannot name before that
+// gateway has written its state. Windows uses its tree kill (taskkill /T), not this.
 
 import { execFile } from 'node:child_process';
 import { lstartsOf, readLinuxProcessTable } from '../../daemon/nativeProcessTable';
@@ -45,6 +47,8 @@ export interface AgentTreeStopDeps {
   /** PIDs in the tree that are not the agent's to stop, nor is anything
    *  below them. Asked at every read of the table. */
   keep?: () => readonly number[];
+  /** The command lines of `pids` (default: `ps`); null when it cannot tell. */
+  commands?: (pids: readonly number[]) => Promise<ReadonlyMap<number, string> | null>;
   log?: (line: string) => void;
   interruptWaitMs?: number;
   termGraceMs?: number;
@@ -112,6 +116,23 @@ async function readTable(): Promise<ProcRow[] | null> {
   });
 }
 
+/** `python -m hermes_cli.main … gateway run`, or `…/hermes_cli/main.py …`. */
+const GATEWAY_COMMAND = /hermes_cli[./\\]main(?:\.py)?\s(?:.*\s)?gateway\s+run(?:\s|$)/;
+
+function readCommands(pids: readonly number[]): Promise<ReadonlyMap<number, string> | null> {
+  return new Promise((resolve) => {
+    execFile('ps', ['-o', 'pid=,command=', '-ww', '-p', pids.join(',')], { timeout: 5_000, maxBuffer: 16 * 1024 * 1024 }, (_err, stdout) => {
+      // `ps` exits 1 when one of them is gone; what it printed still holds.
+      const out = new Map<number, string>();
+      for (const line of String(stdout ?? '').split('\n')) {
+        const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+        if (m) out.set(Number(m[1]), m[2]);
+      }
+      resolve(out.size > 0 ? out : null);
+    });
+  });
+}
+
 /** The tracked processes that are still the same processes (PID and start
  *  time, not exited), plus every live process now below one of them that is
  *  not tracked yet (a command started since the last read), with its own
@@ -138,12 +159,14 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const signal = deps.signal ?? ((p: number, sig: NodeJS.Signals) => { process.kill(p, sig); });
   const alive = deps.alive ?? defaultAlive;
   const log = deps.log ?? ((line: string) => console.warn(line));
+  /** Hermes gateways seen below the agent by their command line. */
+  const gateways = new Set<number>();
   // With what the kept process runs under, up to the agent: Hermes 1.0 starts
   // its gateway through a small process that ends it when stopped.
   const keepIn = (rows: readonly ProcRow[]): number[] => {
     const parentOf = new Map(rows.map((r) => [r.pid, r.ppid]));
     const out = new Set<number>();
-    for (let p of deps.keep?.() ?? []) {
+    for (let p of [...(deps.keep?.() ?? []), ...gateways]) {
       while (p !== pid && p > 1 && !out.has(p)) {
         out.add(p);
         p = parentOf.get(p) ?? 0;
@@ -195,6 +218,15 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
     tracked = followTree(tracked, rows, keepIn(rows));
     return true;
   };
+  /** Before anything but the agent is signalled: a gateway below it is found
+   *  and left out of `tracked`. */
+  const leaveGateways = async (): Promise<boolean> => {
+    const below = tracked.map((r) => r.pid).filter((p) => p !== pid);
+    if (below.length === 0) return true;
+    const before = gateways.size;
+    for (const [p, command] of (await (deps.commands ?? readCommands)(below)) ?? []) if (GATEWAY_COMMAND.test(command)) gateways.add(p);
+    return gateways.size === before || update();
+  };
 
   // 1. Hermes's own cleanup first. The table was read just above, with no
   //    wait in between: the agent's PID and start time match it now.
@@ -209,7 +241,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   // 2. What is left, with whatever it started meanwhile.
   {
     const seen = agentLive();
-    if (!(await update())) return agentOnly(seen, 'before SIGTERM');
+    if (!(await update()) || !(await leaveGateways())) return agentOnly(seen, 'before SIGTERM');
   }
   if (tracked.length === 0) return;
   for (const r of tracked) send(r.pid, 'SIGTERM');
@@ -221,7 +253,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   }
   {
     const seen = agentLive();
-    if (!(await update())) return agentOnly(seen, 'before SIGKILL');
+    if (!(await update()) || !(await leaveGateways())) return agentOnly(seen, 'before SIGKILL');
   }
   for (const r of tracked) send(r.pid, 'SIGKILL');
 }

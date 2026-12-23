@@ -50,7 +50,7 @@ import {
   type MyHermesReadiness,
 } from '../../shared/hermesEngine';
 import YAML from 'yaml';
-import { hermesHasModel, readHermesGatewayState, resolveHermesExecutable } from './hermesEngine';
+import { hermesGatewayStateUnreadable, hermesHasModel, readHermesGatewayState, resolveHermesExecutable } from './hermesEngine';
 import { readHermesInstall, type HermesInstallRead } from './hermesInstall';
 
 /** The Hermes root of `home` (the default profile's folder). Pure. */
@@ -255,11 +255,16 @@ function readProfileConfig(home: string, profile: string, readText: (file: strin
 
 /** The folders whose running gateway serves `profile`, or may: its own, and
  *  the default profile's unless the profile is standalone (a config that
- *  cannot be read counts as not standalone, as in Hermes). */
+ *  cannot be read counts as not standalone, as in Hermes). A gateway goes on
+ *  serving a profile for a while after it became standalone, and Hermes
+ *  attaches by what the gateway says: so that one counts too. */
 export function gatewayDirsOf(home: string, profile: string, readText: (file: string) => string | null = readTextFile, exists: (file: string) => boolean = fs.existsSync): string[] {
   const own = myHermesProfileDir(home, profile);
   if (profile === MY_HERMES_DEFAULT_PROFILE) return [own];
-  return isStandaloneProfile(profile, readProfileConfig(home, profile, readText, exists) ?? {}) ? [own] : [own, myHermesRoot(home)];
+  const root = myHermesRoot(home);
+  const standalone = isStandaloneProfile(profile, readProfileConfig(home, profile, readText, exists) ?? {});
+  const served = (): boolean => hermesGatewayStateUnreadable(root) || !!readHermesGatewayState(root)?.servedProfiles?.includes(profile);
+  return standalone && !served() ? [own] : [own, root];
 }
 
 export interface ServedPlatform { profile: string; platform: string }
@@ -424,6 +429,7 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
       if (found.length > 0) return refuseShared(found, 'connects to');
     }
     for (const d of gatewayDirsOf(deps.home, profile, readText, exists)) {
+      if (hermesGatewayStateUnreadable(d)) return notReady('unknown', `wmux could not read ${path.join(d, 'gateway_state.json')}, which says how the gateway of this Hermes runs.`, base);
       const state = readHermesGatewayState(d);
       if (!state || !(deps.pidAlive ?? defaultPidAlive)(state.pid)) continue;
       const live = servedPlatforms(d === root ? MY_HERMES_DEFAULT_PROFILE : profile, state.platforms);

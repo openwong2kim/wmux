@@ -181,6 +181,27 @@ describe.skipIf(WIN)('OwnHermesHost.prepareSpawn', () => {
     expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('--yolo') });
     fs.writeFileSync(path.join(dir, 'config.yaml'), `${config}gateway:\n  standalone: true\n`);
     expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: true, args: ['-p', 'coder', 'acp'] });
+    // That gateway goes on serving the profile until it notices, and Hermes attaches to it meanwhile.
+    const root = path.join(home, '.hermes');
+    const serving = (over: object): void => fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid: 4246, argv: ['hermes', 'gateway', 'run'], platforms: {}, served_profiles: ['default', 'coder'], ...over }));
+    serving({ argv: ['hermes', 'gateway', 'run', '--yolo'] });
+    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('--yolo') });
+    serving({ platforms: { telegram: {} } });
+    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('telegram') });
+    expect(coder.policyFor(BINDING).sessionStarted()).toMatch(/telegram/);
+    // Whether it still serves the profile or not, stopping the bot's agent leaves it running.
+    serving({ served_profiles: ['default'], platforms: { telegram: {} } });
+    expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: true });
+    expect(coder.policyFor(BINDING).gatewayPids?.()).toEqual([4246]);
+  });
+
+  it('a gateway state that is there but cannot be read refuses, before the start and after it', async () => {
+    const r = rig();
+    fs.writeFileSync(path.join(home, '.hermes', 'gateway_state.json'), '{"pid": 42');
+    expect(await hostOf(r).prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('gateway_state.json') });
+    expect(hostOf(r).policyFor(BINDING).sessionStarted()).toMatch(/gateway_state\.json/);
+    fs.rmSync(path.join(home, '.hermes', 'gateway_state.json'));
+    expect(await hostOf(r).prepareSpawn(BINDING.botId)).toMatchObject({ ok: true });
   });
 
   it('a Hermes that is being updated is worth another try, not an error to fix', async () => {

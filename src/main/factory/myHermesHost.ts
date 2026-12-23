@@ -24,6 +24,7 @@
 // After a session starts, the gateway's live platforms are checked again
 // (gateway_state.json), as the managed host does.
 
+import path from 'node:path';
 import type { BotBinding } from '../../shared/bot';
 import { HERMES_PROFILE_RE } from '../../shared/bot';
 import { dmThreadId } from '../../shared/room';
@@ -31,8 +32,8 @@ import type { AcpBrainAdapter, AcpHermesPolicy } from '../deck/AcpBrainAdapter';
 import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService, type ApprovalService } from './approvals';
 import { runningWakeAttended } from './wakeTaint';
-import { hermesEnv, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
-import { defaultMyHermesDeps, myHermesProfileDir, gatewayDirsOf, myHermesReadiness, servedPlatforms, type MyHermesReadinessDeps } from './myHermes';
+import { hermesEnv, hermesGatewayStateUnreadable, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
+import { defaultMyHermesDeps, gatewayDirsOf, myHermesProfileDir, myHermesReadiness, myHermesRoot, servedPlatforms, type MyHermesReadinessDeps } from './myHermes';
 import { HERMES_PERMISSION_TIMEOUT_MS } from './hermesHost';
 import { getBotStore } from './botStore';
 import { noticeBot, type BotNoticePorts } from './botNotices';
@@ -158,8 +159,8 @@ export class OwnHermesHost {
 
   /** The gateways already running that serve the profile, or may: its own,
    *  and for a named profile the default profile's. */
-  private liveGateways(): HermesGatewayState[] {
-    return gatewayDirsOf(this.readiness().home, this.deps.profile)
+  private liveGateways(dirs = gatewayDirsOf(this.readiness().home, this.deps.profile)): HermesGatewayState[] {
+    return dirs
       .map((dir) => readHermesGatewayState(dir))
       .filter((s): s is HermesGatewayState => s !== null && this.pidAlive(s.pid));
   }
@@ -189,6 +190,8 @@ export class OwnHermesHost {
       mode: 'own',
       prepare: () => this.prepareSpawn(binding.botId),
       sessionStarted: () => {
+        const unreadable = gatewayDirsOf(this.readiness().home, this.deps.profile).find((d) => hermesGatewayStateUnreadable(d));
+        if (unreadable) return hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `wmux could not read ${path.join(unreadable, 'gateway_state.json')}, which says how its gateway runs.` });
         // A state file a gone gateway left behind does not refuse.
         const platforms = this.liveGateways().flatMap((g) => servedPlatforms('', g.platforms)).map((p) => (p.profile ? `${p.platform} (${p.profile})` : p.platform));
         return platforms.length > 0
@@ -204,7 +207,9 @@ export class OwnHermesHost {
         return approvals.askNativeTool(binding, req, { timeoutMs: HERMES_PERMISSION_TIMEOUT_MS, signal });
       },
       toolAllowed: ownHermesToolAllowed,
-      gatewayPids: () => this.liveGateways().map((g) => g.pid),
+      // The default profile's always: this bot's agent may have started it
+      // before the profile became standalone.
+      gatewayPids: () => this.liveGateways([this.root(), myHermesRoot(this.readiness().home)]).map((g) => g.pid),
       mcpReady: (token, since) => waitForCommanderTokenUse(token, since, MCP_READY_MS),
       // The owner's gateway is never stopped: the cancelled turn did not
       // end within the bound and the adapter let go of its own agent
