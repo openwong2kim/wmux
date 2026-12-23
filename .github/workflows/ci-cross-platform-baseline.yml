@@ -224,6 +224,8 @@ jobs:
   # the merge. To run it before that, for a change to PTY, process, socket or
   # file code, run this workflow by hand on the branch (Linux runs too):
   #   gh workflow run ci-cross-platform-baseline.yml --ref <branch>
+  # That makes main's leg the only full macOS run a commit gets, so do not
+  # cancel one by hand to free a runner.
   # No windows leg: it ran `npm test` serially, the same suites ci.yml already
   # runs on windows-latest, and was the slowest job on every PR.
   baseline-macos:
