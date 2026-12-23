@@ -224,7 +224,7 @@ export class SecretStore {
   private rulesUnreadable = false;
   /** When the owner locked all keys; null: not locked. */
   private lockedAt: number | null = null;
-  /** The lock is on disk (false: it lasts until this run ends). */
+  /** The lock is on disk (false: it may not outlast this run). */
   private lockSaved = false;
   /** A write that failed may have left the lock on disk all the same: an
    *  unlock then has to be written too. */
@@ -313,7 +313,7 @@ export class SecretStore {
     this.lockSaved = this.lockMayBeOnDisk = lockedAt !== null;
     setVaultLocked(lockedAt !== null);
     // A key kept there only by the lock has no rule of its own.
-    const ruleOf = (rule: unknown): unknown => (lockedAt !== null && rule && typeof rule === 'object' && Object.keys(rule).length === 0 ? undefined : rule);
+    const ruleOf = (rule: unknown): unknown => (lockedAt !== null && rule && typeof rule === 'object' && !Array.isArray(rule) && Object.keys(rule).length === 0 ? undefined : rule);
     const withRule = (rule: unknown): { rule?: unknown } => (ruleOf(rule) === undefined ? {} : { rule });
     for (const item of Array.isArray(list) ? list : []) {
       if (!isStored(item) || this.held.has(item.name)) continue;
@@ -527,7 +527,7 @@ export class SecretStore {
   }
 
   /** Lock all: at once in this run, then on disk (`saved` false: it could not
-   *  be written, so it ends with this run). Unlocking a lock that is on disk
+   *  be written, so it may end with this run). Unlocking a lock that is on disk
    *  is refused when it cannot be written: it would come back. */
   lock(on: boolean): { ok: true; saved: boolean } | Extract<SecretSetResult, { ok: false }> {
     if (!this.loaded) return { ok: false, code: 'not_loaded', message: 'The key store is not running yet.' };

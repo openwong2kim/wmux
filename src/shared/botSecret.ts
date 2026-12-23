@@ -128,7 +128,7 @@ export interface SecretRequestParams {
   clientRequestId?: string;
 }
 
-/** The owner's lock as Settings shows it. `saved` false: it ends when wmux
+/** The owner's lock as Settings shows it. `saved` false: it may end when wmux
  *  does. `holders`: at least this many running workers already hold a key. */
 export interface KeysLock { at: number; saved: boolean; holders: number }
 

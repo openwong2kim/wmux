@@ -605,6 +605,22 @@ describe('a key\'s rule', () => {
     expect(code(open(), A)).toBe('missing');
   });
 
+  it('a rule this version cannot read still refuses its key after Lock all and an unlock', () => {
+    const rules = path.join(dir, 'factory', 'secret-rules.json');
+    for (const rule of [[], { ask: true }]) {
+      const s = open();
+      s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+      s.lock(true);
+      const raw = JSON.parse(fs.readFileSync(rules, 'utf8'));
+      raw.items[0].rule = rule;
+      fs.writeFileSync(rules, JSON.stringify(raw));
+      const locked = open();
+      expect(locked.lock(false)).toMatchObject({ ok: true });
+      for (const x of [locked, open()]) expect(x.release({ names: ['NPM_TOKEN'], botId: A }, { actor: 'bot', purpose: 'worker' }).ok).toBe(false);
+      open().delete('NPM_TOKEN');
+    }
+  });
+
   it('a rule from a newer wmux refuses the key, is kept as it is, and is not changed here', () => {
     open().set('NPM_TOKEN', VALUE, { requestedBy: A });
     const rules = path.join(dir, 'factory', 'secret-rules.json');

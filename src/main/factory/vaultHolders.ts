@@ -26,9 +26,12 @@ const defaults: KeyHolderDeps = {
   running: () => {
     try {
       const h = liveHolders();
-      const panes = new Set((getWorkspaceMirror().getEntries() ?? []).filter((e) => (e.ptyIds?.length ?? 0) > 0).map((e) => e.id));
-      // An idle terminal of a stopped worker still holds what it was given.
-      return h && new Set(h.holders.filter((x) => !x.workerGone || (!!x.workspaceId && panes.has(x.workspaceId))).map((x) => x.taskId));
+      const open = (getWorkspaceMirror().getEntries() ?? []).filter((e) => (e.ptyIds?.length ?? 0) > 0);
+      const panes = new Set(open.map((e) => e.id));
+      // An idle terminal of a stopped worker still holds what it was given,
+      // also in a workspace the owner moved it to.
+      const owners = new Set(open.flatMap((e) => e.ptyIds ?? []).map((id) => taskOfPane(id)?.taskId));
+      return h && new Set(h.holders.filter((x) => !x.workerGone || (!!x.workspaceId && panes.has(x.workspaceId)) || owners.has(x.taskId)).map((x) => x.taskId));
     } catch {
       return null;
     }

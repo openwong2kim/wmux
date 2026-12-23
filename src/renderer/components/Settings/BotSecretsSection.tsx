@@ -53,19 +53,24 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [locked, setLocked] = useState<KeysLock | null>(null);
+  // Whether the lock is on is not known before the first read.
+  const [known, setKnown] = useState(false);
+  const [unread, setUnread] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopped, setStopped] = useState<string | null>(null);
 
   const load = useCallback(() => {
     if (!port.available) return;
     port.list().then((r) => {
+      setUnread(!r?.ok);
       if (!r?.ok) return;
       setRows(r.secrets);
       setLocked(r.locked ?? null);
+      setKnown(true);
       // Never left asking behind a row that went away.
       if (!r.locked?.holders) setStopping(false);
       setCannotStore(r.cannotStore ? (r.cannotStore.code === 'basic_text' ? t('botSecret.noKeyring') : r.cannotStore.code === 'rules_unreadable' ? t('settings.factory.keysRulesUnreadable') : r.cannotStore.code === 'store_unreadable' ? r.cannotStore.message : t('botSecret.noEncryption')) : null);
-    }, () => undefined);
+    }, () => setUnread(true));
   }, [port, t]);
 
   useEffect(() => {
@@ -135,9 +140,10 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
       {cannotStore && <SettingNote tone="warning">{cannotStore}</SettingNote>}
       {failed && <SettingNote tone="warning">{failed}</SettingNote>}
       <SettingRow label={t('settings.factory.keysLock')} description={t('settings.factory.keysLockDesc')}>
-        <Switch checked={!!locked} disabled={busy} onCheckedChange={(on) => void lock(on)} aria-label={t('settings.factory.keysLock')} data-testid="factory-keys-lock" />
+        <Switch checked={!!locked} disabled={busy || !known} onCheckedChange={(on) => void lock(on)} aria-label={t('settings.factory.keysLock')} data-testid="factory-keys-lock" />
       </SettingRow>
-      {locked && <SettingNote>{t('settings.factory.keysLockScope')}</SettingNote>}
+      {!known && unread && <SettingNote tone="warning">{t('settings.factory.keysLockUnread')}</SettingNote>}
+      <SettingNote>{t('settings.factory.keysLockScope')}</SettingNote>
       {locked && !locked.saved && <SettingNote tone="warning">{t('settings.factory.keysLockUnsaved')}</SettingNote>}
       {locked && locked.holders > 0 && (
         <div className="settings-row flex flex-wrap items-center gap-2" data-testid="factory-keys-holders">

@@ -230,6 +230,23 @@ describe('OwnerRequestAnswers', () => {
     expect(ruled).toEqual([{ name: 'NPM_TOKEN', bots: null }]);
   });
 
+  it('the lock switch waits for the first read, and a failed one says so instead of showing the keys as unlocked', async () => {
+    let answer: (r: Awaited<ReturnType<BotSecretPort['list']>>) => void = () => undefined;
+    const port = (list: BotSecretPort['list']): BotSecretPort => ({ ...secretPort, list });
+    const lock = () => container.querySelector('[data-testid="factory-keys-lock"]') as HTMLButtonElement;
+    act(() => root.render(<BotSecretsSection key="slow" t={t} port={port(() => new Promise((resolve) => { answer = resolve; }))} now={2} />));
+    expect(lock().disabled).toBe(true);
+    // What the lock does not cover is said before it is used.
+    expect(container.textContent).toContain('settings.factory.keysLockScope');
+    await act(async () => answer({ ok: true, secrets: [], locked: { at: 1, saved: true, holders: 0 } }));
+    expect([lock().disabled, lock().getAttribute('aria-checked')]).toEqual([false, 'true']);
+    const failing = port(async () => { throw new Error('closed'); });
+    act(() => root.render(<BotSecretsSection key="failed" t={t} port={failing} now={2} />));
+    await flush();
+    expect(lock().disabled).toBe(true);
+    expect(container.textContent).toContain('settings.factory.keysLockUnread');
+  });
+
   it('Lock all keys is one switch, there with no key stored too; locked, it says how many workers hold a key and what Stop did', async () => {
     let locked: { at: number; saved: boolean; holders: number } | undefined;
     const asked: boolean[] = [];
