@@ -853,6 +853,9 @@ export class BotSkillStore {
     if (!files || skillHash(files) !== hash) return refuse('stale', `the proposal of ${name} on disk is not the one on the card`);
     const fm = parseSkillFrontmatter(files.content);
     if (!fm.ok || fm.frontmatter.name !== name) return refuse('stale', `the proposal of ${name} on disk is not the one on the card`);
+    // Checked when it was proposed, and again here: a key may have been stored since.
+    const keyIn = [{ name: SKILL_FILE, content: files.content }, ...files.references].find((f) => redactStoredSecrets(f.content) !== f.content);
+    if (keyIn) return refuse('invalid', `${keyIn.name} holds the value of a stored key; ask the bot to propose the skill again with the key's name instead`);
     const live = path.join(d.dir, SKILL_FILE);
     const liveRefs = path.join(d.dir, REFERENCES_DIR);
     let tmp: string | null = null;

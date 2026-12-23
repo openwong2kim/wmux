@@ -586,6 +586,18 @@ describe('skill store: main keeps the approval record', () => {
     expect(s.index(A)).toEqual([]);
   });
 
+  it('a proposal that holds the value of a key stored since is not approved, in SKILL.md or a reference; without it, it is', () => {
+    const s = store();
+    const inBody = propose(s, A, 'body', `${skillMd('body')}\nUse abcdefgh to sign in.\n`);
+    const inRef = propose(s, A, 'ref', undefined, [{ name: 'login.md', content: 'Use abcdefgh to sign in.' }]);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(s.approve(A, 'body', inBody.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringMatching(/^SKILL\.md holds the value of a stored key/) });
+    expect(s.approve(A, 'ref', inRef.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringMatching(/^login\.md holds/) });
+    expect(s.approved(A)).toEqual([]);
+    __resetRedactedSecretsForTesting();
+    expect(s.approve(A, 'ref', inRef.hash)).toMatchObject({ ok: true });
+  });
+
   it('refuses a skill that holds the value of a stored secret', () => {
     setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
     const s = store();
