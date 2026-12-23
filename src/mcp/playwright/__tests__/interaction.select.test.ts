@@ -102,6 +102,13 @@ describe('browser_select on a custom dropdown (#1360)', () => {
     expect(result.content[0].text).toContain('not a native <select>');
   });
 
+  it('RPC lane: tells main it is input, as a click is', async () => {
+    mockSendRpc.mockResolvedValue({ value: 'ok' });
+
+    expect((await select({ ref: '7', values: ['a'] })).isError).toBeUndefined();
+    expect(mockSendRpc.mock.calls.filter(([m, p]) => m === 'browser.evaluate' && p.input === true)).toHaveLength(1);
+  });
+
   it('RPC lane: a genuinely missing ref still reports a missing ref', async () => {
     mockSendRpc.mockResolvedValue({ value: 'not_found' });
 

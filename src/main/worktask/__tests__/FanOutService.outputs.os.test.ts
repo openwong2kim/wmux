@@ -14,6 +14,10 @@ import { FanOutService } from '../FanOutService';
 import type { FanOutDaemonPort, FanOutRendererPort } from '../FanOutService';
 import { FanOutGuards, setFanOutGuardsForTests } from '../fanoutGuards';
 import { TaskCloseService } from '../TaskCloseService';
+import { setTaskLedgerForTests } from '../../deck/taskLedgerHost';
+import { BotBrowserState, setBotBrowserState } from '../../browser-session/BotBrowserState';
+import { botWorkerForCreate } from '../../agents/botWorkerMergeGuard';
+import { DEFAULT_BROWSER_CRITERIA } from '../../../shared/nonCodeTaskEvidence';
 import { WorktaskScanService } from '../WorktaskScanService';
 
 let root: string;
@@ -221,6 +225,44 @@ describe('FanOutService — worktree:false', () => {
       worktree: false, outputRoot: scratch, mayLaunch: () => 'the factory is off',
     });
     expect(refused.tasks[0]).toMatchObject({ ok: false, error: 'not launched: the factory is off' });
+  });
+
+  it('a bot\'s browser task is a browser task at its launch, on its row and at a resume; a research task is not', async () => {
+    const register = vi.fn(async () => undefined);
+    setTaskLedgerForTests({ register } as never);
+    const state = new BotBrowserState(root);
+    setBotBrowserState(state);
+    // What pty:create finds main's in-flight spawn to be for, while it is made.
+    const seen: unknown[] = [];
+    const renderer = rendererFake();
+    const spawn = renderer.port.spawnWorkspace;
+    renderer.port.spawnWorkspace = (p) => {
+      seen.push(botWorkerForCreate({ workspaceId: 'ws-new', cwd: p.cwd, fanoutTaskOf: p.fanoutTaskOf })?.spawns?.[0].browser);
+      return spawn(p);
+    };
+    const svc = service(daemonFake().port, renderer.port);
+    const scratch = path.join(root, 'factory', 'bots', 'bot-0000000a', 'research');
+    const start = (key: string, preset: string) => svc.start({
+      idempotencyKey: key, prompt: 'x', titles: ['q'], repoPath: scratch, agentCmd: 'claude', verifiedWorkspaceId: 'ws-owner', worktree: false, outputRoot: scratch,
+      preset, caller: { kind: 'bot', botId: 'bot-0000000a', tainted: true, guest: false },
+    });
+    try {
+      expect((await start('k-b1', 'browser')).ok).toBe(true);
+      state.setSignedIn('bot-0000000a', true);
+      expect((await start('k-b2', 'browser')).ok).toBe(true);
+      expect((await start('k-r', 'research')).ok).toBe(true);
+      const dispatches = register.mock.calls.map((c) => (c as unknown as [{ dispatch: { browser?: unknown; criteria?: string[] } }])[0].dispatch);
+      expect(dispatches.map((d) => d.browser)).toEqual([{ source: 'bot' }, { source: 'bot', signedIn: true }, undefined]);
+      expect(dispatches[0].criteria).toEqual([...DEFAULT_BROWSER_CRITERIA]);
+
+      const again = { ownerWorkspaceId: 'ws-owner', botId: 'bot-0000000a', title: 'q', cwd: scratch, command: 'claude --resume x', workerPermissionMode: 'manual' as const, tainted: true };
+      await svc.spawnBotTaskPane({ ...again, taskId: 'wtask-b', browser: true });
+      await svc.spawnBotTaskPane({ ...again, taskId: 'wtask-r' });
+      expect(seen).toEqual([true, true, undefined, true, undefined]);
+    } finally {
+      setTaskLedgerForTests(null);
+      setBotBrowserState(null);
+    }
   });
 
   it('a claude row keeps claude first-run env', async () => {
