@@ -8,6 +8,7 @@ import {
   PENDING_FIRST_RETRY_MS,
   PENDING_PER_PANE_CAP,
   PENDING_PER_TASK_CAP,
+  PENDING_TAKEN_BACK_MAX,
   PENDING_TASK_ROW_GRACE_MS,
   PENDING_TOTAL_CAP,
   PendingDeliveries,
@@ -327,6 +328,76 @@ describe('PendingDeliveries', () => {
     expect(quiet.logs.at(-1)).toContain('dropped stored task');
   });
 
+  it('a text the daemon took back whole is kept and typed later', async () => {
+    const h = harness({ result: { ok: false, reason: 'input_mode', detail: 'x', pasted: true, cleared: true, takenBack: true, freshContextApplied: true } });
+    const e = h.entry('t1');
+    e.opts = { newTask: true, taskId: 't1' };
+    h.queue.store(e);
+    await h.queue.retry('pty-1');
+    expect(h.queue.size).toBe(1);
+    expect(h.logs.at(-1)).toContain(`taken back (input_mode; 1 of ${PENDING_TAKEN_BACK_MAX}); typed again later`);
+    // Its fresh-context step ran already.
+    expect(e.opts.newTask).toBeUndefined();
+    h.live.result = { ok: true };
+    await h.queue.retry('pty-1', 'stop');
+    expect(h.typed).toEqual(['text t1']);
+    expect(h.queue.size).toBe(0);
+  });
+
+  it('a pane that refuses every Enter gets a text a few times, not all day; a try that pasted nothing does not count', async () => {
+    const takenBack: GatedSubmitResult = { ok: false, reason: 'input_mode', detail: 'x', pasted: true, cleared: true, takenBack: true };
+    let pastes = 0;
+    const h = harness({ submit: async () => h.live.result });
+    h.live.result = takenBack;
+    const submitted = async (): Promise<void> => { if (h.queue.size > 0 && h.live.result === takenBack) pastes++; await h.queue.retry('pty-1', 'sweep'); };
+    h.queue.store(h.entry('t1'));
+    await submitted();
+    await submitted();
+    h.live.result = { ok: false, reason: 'gate_unavailable', detail: 'x' };
+    for (let i = 0; i < 10; i++) await submitted();
+    expect(h.queue.size).toBe(1);
+    h.live.result = takenBack;
+    // The same text sent again meanwhile does not start the count over.
+    h.queue.store(h.entry('t1'));
+    for (let i = 0; i < 10; i++) await submitted();
+    expect(pastes).toBe(PENDING_TAKEN_BACK_MAX);
+    expect(h.queue.size).toBe(0);
+    expect(h.logs.at(-1)).toContain(`: refused (input_mode, pasted and taken back ${PENDING_TAKEN_BACK_MAX} times);`);
+  });
+
+  it('says whether a text would be typed again: room to store it, and a last try is not', async () => {
+    const h = harness({ result: { ok: false, reason: 'gate_unavailable', detail: 'x', pasted: true, cleared: true, takenBack: true } });
+    const e = h.entry('t0');
+    h.queue.store(e);
+    for (let i = 1; i < PENDING_PER_PANE_CAP; i++) h.queue.store(h.entry(`t${i}`));
+    // Full: another task has no place, one already there gives up its oldest, the same text keeps its own.
+    expect(h.queue.hasRoom('pty-1', 'new', 'x')).toBe(false);
+    expect(h.queue.hasRoom('pty-1', 't0', 'x')).toBe(true);
+    expect(h.queue.hasRoom('pty-1', 't0', e.text)).toBe(true);
+    expect(h.queue.hasRoom('pty-2', 'new', 'x')).toBe(true);
+    for (let i = 1; i < PENDING_TAKEN_BACK_MAX; i++) {
+      expect(h.queue.mayTypeAgain(e)).toBe(true);
+      await h.queue.retry('pty-1');
+    }
+    expect(h.queue.isKept(e)).toBe(true);
+    expect(h.queue.mayTypeAgain(e)).toBe(false);
+  });
+
+  it('never twice: a person typing, another agent or the delivery\'s own check ends it, taken back or not; so does one Ctrl+U without proof', async () => {
+    for (const result of [
+      { ok: false, reason: 'user_typing', detail: 'x', pasted: true, cleared: true, takenBack: true },
+      { ok: false, reason: 'agent_changed', detail: 'x', pasted: true, cleared: true, takenBack: true },
+      { ok: false, reason: 'guard_refused', detail: 'x', pasted: true, cleared: true, takenBack: true },
+      { ok: false, reason: 'input_mode', detail: 'x', pasted: true, cleared: true, composerNotPlain: true },
+      { ok: false, reason: 'input_mode', detail: 'x', pasted: true, cleared: false, composerNotPlain: true },
+    ] satisfies GatedSubmitResult[]) {
+      const h = harness({ result });
+      h.queue.store(h.entry('t1'));
+      await h.queue.retry('pty-1');
+      expect(h.queue.size, JSON.stringify(result)).toBe(0);
+    }
+  });
+
   it('a text left in the composer is not typed again', async () => {
     const h = harness({ result: { ok: false, reason: 'approval_pending', detail: 'x', pasted: true } });
     h.queue.store(h.entry('t1'));
@@ -576,6 +647,19 @@ describe('PendingDeliveries with the daemon\'s copy', () => {
     const after = harness({ held: d.api });
     await after.queue.restoreFromDaemon();
     expect(after.queue.size).toBe(1);
+  });
+
+  it('a text taken back whole clears the paste mark, so it comes back after a restart', async () => {
+    const d = fakeDaemon();
+    const first = harness({ held: d.api, result: { ok: false, reason: 'input_mode', detail: 'x', pasted: true, cleared: true, takenBack: true } });
+    first.queue.store(first.entry('t1'));
+    await settle();
+    await first.queue.retry('pty-1');
+    await settle();
+    const second = harness({ held: d.api });
+    await second.queue.restoreFromDaemon();
+    await second.queue.retry('pty-1');
+    expect(second.typed).toEqual(['text t1']);
   });
 
   it('drops what expired while the app was closed', async () => {
