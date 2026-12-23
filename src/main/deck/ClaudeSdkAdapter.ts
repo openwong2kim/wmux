@@ -37,6 +37,7 @@ import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOut
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
+import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate } from '../factory/botWeb';
 import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_EXEC_TOOLS, botExecSwitchedOff, evaluateBotExecTool, logBotExecDecision, reviewUnlistedCommand, type BotExecDecision } from '../factory/botExec';
 import { BOT_COMMAND_REVIEWER_LIMITS, BotCommandReviewer, sdkReviewerAsk } from '../factory/botCommandReviewer';
@@ -383,6 +384,9 @@ export interface BotDeps {
    *  command reviewer (factory/botCommandReviewer.ts), read on every such
    *  command. Absent: never (it is refused). */
   commandReviewer?: () => boolean;
+  /** The owner's switch for the bot's own web searches (factory/botWeb.ts):
+   *  read when a turn starts, and again on every call. Absent: off. */
+  web?: () => boolean;
 }
 
 // ─── Permission defaults (D2) ────────────────────────────────────────────────
@@ -508,11 +512,11 @@ export const DISALLOWED_TOOLS: string[] = [
 ];
 
 /** Built-in tools no bot ever holds, whatever else it is given. */
-export const BOT_DISALLOWED_TOOLS: readonly string[] = ['Agent', 'Task', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch'];
+export const BOT_DISALLOWED_TOOLS: readonly string[] = ['Agent', 'Task', 'MultiEdit', 'NotebookEdit', 'WebFetch'];
 
 /** The built-in tools a bot may be given (repository reads, its own
- *  folder's Read, and the command tools). */
-const BOT_GRANTABLE_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', ...BOT_EXEC_TOOLS];
+ *  folder's Read, the command tools, and web search). */
+const BOT_GRANTABLE_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', ...BOT_EXEC_TOOLS, BOT_WEB_SEARCH_TOOL];
 
 /** What a bot that may run commands is told (the rest is decided by main). */
 export const BOT_EXEC_PROMPT =
@@ -594,6 +598,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   /** Interrupts so far: one that comes before the prompt is sent has no
    *  handle to stop, so send() compares and does not send it. */
   private _stops = 0;
+  /** This attempt's web gate, when the bot may search (applyWebTool). */
+  private _webGate: BotWebGate | null = null;
   private _resumeUnvalidated = false;
   private _systemPrompt?: string;
   private _fleetContext?: string;
@@ -855,6 +861,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     if (bot.repoRoot && this.mcpBundlePath && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_REPO_GIT_PROMPT}`;
     if (bot.repoRoot || this._turnExec) this.applyBuiltinTools(options, bot.repoRoot, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
+    this.applyWebTool(options);
     this.applyGuestToolGate(options);
     if (!this.mcpBundlePath) {
       delete options.mcpServers;
@@ -997,7 +1004,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     const preToolUse = async (hookInput: { tool_name?: string; tool_input?: unknown }) => {
       const toolName = hookInput.tool_name ?? '';
       // wmux MCP tools keep their own gates (allowedTools, the role surface).
-      if (toolName.startsWith('mcp__wmux__')) return {};
+      // Web search is decided by its own gate (applyWebTool).
+      if (toolName.startsWith('mcp__wmux__') || (toolName === BOT_WEB_SEARCH_TOOL && this._webGate)) return {};
       let d: Decision;
       try {
         d = await decide(toolName, hookInput.tool_input);
@@ -1065,6 +1073,46 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       accountConfigDirs = [];
     }
     options.sandbox = botSandboxSettings({ botDir: bot.cwd, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+  }
+
+  /** Bot mode, every session: the engine's web search where the owner
+   *  switched it on, each call decided by factory/botWeb.ts. For a bot with
+   *  neither a repository nor commands too. */
+  private applyWebTool(options: Record<string, unknown>): void {
+    const bot = this.bot;
+    this._webGate?.close();
+    this._webGate = null;
+    const enabled = (): boolean => bot?.web?.() === true;
+    let on = false;
+    try {
+      on = enabled();
+    } catch {
+      on = false;
+    }
+    if (!bot || !on) return;
+    const stops = this._stops;
+    const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops });
+    this._webGate = gate;
+    options.tools = [...(options.tools as string[]), BOT_WEB_SEARCH_TOOL];
+    options.disallowedTools = botDisallowedTools(options.tools as string[]);
+    if (typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_WEB_PROMPT}`;
+    const inner = options.canUseTool as (toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => Promise<unknown>;
+    options.canUseTool = async (toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => {
+      if (toolName !== BOT_WEB_SEARCH_TOOL) return inner(toolName, input, ...rest);
+      const d = await gate.decide(input, (rest[0] as { toolUseID?: string } | undefined)?.toolUseID);
+      return d.ok ? { behavior: 'allow' as const, updatedInput: d.input } : { behavior: 'deny' as const, message: `wmux: ${d.reason}` };
+    };
+    const search = async (hookInput: { tool_name?: string; tool_input?: unknown; tool_use_id?: string }, toolUseId?: string) => {
+      if (hookInput.tool_name !== BOT_WEB_SEARCH_TOOL) return {};
+      const d = await gate.decide(hookInput.tool_input, hookInput.tool_use_id ?? toolUseId);
+      return {
+        hookSpecificOutput: d.ok
+          ? { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: d.input }
+          : { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `wmux: ${d.reason}` },
+      };
+    };
+    const hooks = (options.hooks ?? {}) as { PreToolUse?: unknown[]; [k: string]: unknown };
+    options.hooks = { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), { hooks: [search] }] };
   }
 
   /** Bot mode, every session: in a wake not known clean (wakeTaint.ts), every
@@ -1350,6 +1398,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         }
       } finally {
         if (this._active === handle) this._active = null;
+        this._webGate?.close();
         this.disposeHandoff();
       }
       if (stopForTools && handle.interrupt) {

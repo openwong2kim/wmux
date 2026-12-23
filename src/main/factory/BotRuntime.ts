@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkListener, startConversation, type ConversationMarks } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, type ConversationMarks } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -562,6 +562,7 @@ export class BotRuntime {
     });
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as NodeJS.Timeout));
     setConversationMarkListener((botId, m) => this.saveMarks(botId, m));
+    setConversationMarkSaver((botId) => this.saveMarksNow(botId));
   }
 
   /** A mark set on a bot's own (not a guest's) conversation goes into its
@@ -573,6 +574,19 @@ export class BotRuntime {
     const rec = this.deps.sessions.get(botId);
     if (!live || live.ephemeral || !rec || live.savedAs !== rec.sessionId) return;
     this.deps.sessions.set(botId, { ...rec, ...withMarks(rec, m), ...savedConversation(botId) });
+  }
+
+  /** The marks of a bot's live conversation, on disk once this resolves. One
+   *  that was never saved (a first turn, a wake's own conversation) has
+   *  nothing a restart could bring back: its record is written with its marks
+   *  when the turn ends. */
+  private async saveMarksNow(botId: string): Promise<void> {
+    const live = this.live.get(botId);
+    const m = conversationMarks(botId);
+    if (!live || !m) throw new Error('no live conversation');
+    if (live.ephemeral || !this.deps.sessions.get(botId)) return;
+    this.saveMarks(botId, m);
+    await this.deps.sessions.flush();
   }
 
   // ── status ────────────────────────────────────────────────────────────────
@@ -1906,6 +1920,7 @@ export class BotRuntime {
     }
     for (const botId of [...this.live.keys()]) this.endSession(botId);
     setConversationMarkListener(null);
+    setConversationMarkSaver(null);
   }
 }
 

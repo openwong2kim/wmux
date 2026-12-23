@@ -52,6 +52,7 @@ const heldForWake = new Set<string>();
  *  (thrown away with it). */
 const ids = new Map<string, string>();
 const ofWake = new Set<string>();
+let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
  *  conversation starts, and of every taint that is not a handed read's own. */
@@ -160,6 +161,16 @@ export function markConversation(botId: string, mark: keyof ConversationMarks, o
   }
 }
 
+/** Set one mark and resolve once the saved conversation carries it on disk;
+ *  rejects when that failed or cannot be told. For a call that may go out only
+ *  after the mark: a restart must not bring the conversation back unmarked. */
+export async function markConversationSaved(botId: string, mark: keyof ConversationMarks): Promise<void> {
+  if (!marks.has(botId)) throw new Error('no live conversation');
+  markConversation(botId, mark);
+  if (!saver) throw new Error('nothing saves conversations');
+  await saver(botId);
+}
+
 /** The bot's live conversation's marks, or null when it has none. */
 export function conversationMarks(botId: string): ConversationMarks | null {
   const m = marks.get(botId);
@@ -205,8 +216,15 @@ export function setConversationMarkListener(fn: ((botId: string, marks: Conversa
   listener = fn;
 }
 
+/** Saves a live conversation's marks and resolves once they are on disk (the
+ *  runtime's, markConversationSaved). */
+export function setConversationMarkSaver(fn: ((botId: string) => Promise<void>) | null): void {
+  saver = fn;
+}
+
 /** Test-only. */
 export function __resetConversationMarksForTesting(): void {
+  saver = null;
   marks.clear();
   heldForWake.clear();
   ids.clear();
