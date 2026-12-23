@@ -63,7 +63,8 @@ export async function applyClaudeKey(
   } else {
     checked = await auth.check().catch(() => ({ ok: false as const, code: 'error' }));
     if (!checked.ok && checked.code === 'no_key') return { text: t('botsPage.onboarding.keyUnreadable'), tone: 'danger' };
-    if (!checked.ok && checked.code === 'invalid_key') return claudeKeyCheckText(checked, t);
+    // A 403 may not be about the key (factory.handler.ts setKey).
+    if (!checked.ok && checked.code === 'invalid_key' && checked.status !== 403) return claudeKeyCheckText(checked, t);
   }
   const set = await settings.set({ claudeAuth: 'apiKey' }).catch(() => null);
   if (set?.claudeAuth !== 'apiKey') {

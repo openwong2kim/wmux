@@ -29,10 +29,31 @@ describe('factoryClaudeAuthHandlers.setKey', () => {
   });
 
   it('a key that works, or that the API gave no answer on, is saved with what the check said', async () => {
-    for (const answer of [{ ok: true }, { ok: false, code: 'network' }, { ok: false, code: 'error', status: 529 }] as ClaudeApiKeyCheck[]) {
+    for (const answer of [{ ok: true }, { ok: false, code: 'network' }, { ok: false, code: 'error', status: 529 }, { ok: false, code: 'invalid_key', status: 403 }] as ClaudeApiKeyCheck[]) {
       const { h, set } = handlers(answer);
       expect(await h.setKey(e, { key: KEY })).toMatchObject({ ok: true, checked: answer });
       expect(set).toHaveBeenCalledWith(KEY);
+    }
+  });
+
+  it('a save still waiting for its check changes nothing once a later save or a removal came', async () => {
+    for (const later of ['save', 'remove'] as const) {
+      const answers: Array<(a: ClaudeApiKeyCheck) => void> = [];
+      const kept: string[] = [];
+      const store = {
+        vet: (key: string) => ({ ok: true, key }),
+        set: (key: string) => { kept.push(key); return { ok: true, status: { set: true } }; },
+        remove: () => { kept.push('removed'); return true; },
+        status: () => ({ set: false }),
+      };
+      const h = factoryClaudeAuthHandlers(() => win as never, () => store as unknown as ClaudeApiKeyStore, () => new Promise((r) => { answers.push(r); }));
+      const slow = h.setKey(e, { key: 'first' });
+      const next = later === 'save' ? h.setKey(e, { key: 'second' }) : h.removeKey(e);
+      answers[1]?.({ ok: true });
+      expect(await next).toMatchObject({ ok: true });
+      answers[0]({ ok: false, code: 'network' });
+      expect(await slow).toMatchObject({ ok: false, code: 'error' });
+      expect(kept).toEqual([later === 'save' ? 'second' : 'removed']);
     }
   });
 

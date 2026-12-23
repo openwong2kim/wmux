@@ -650,21 +650,28 @@ export function factoryClaudeAuthHandlers(
   const denied = { ok: false as const, code: 'operator_only' as const, message: 'only the main window may do this' };
   const failed = { ok: false as const, code: 'error' as const, message: 'The request failed.' };
   type E = { sender?: unknown; senderFrame?: unknown };
+  // Counts the saves and removals: one that waited for its check while a
+  // later one came in changes nothing.
+  let latest = 0;
   return {
     status: (e: E): ClaudeApiKeyStatus | null => {
       if (!isMainWindowSender(e, getWindow())) return null;
       try { return store().status(); } catch { return null; }
     },
     // The key is tried before it is saved, so one the API refuses never takes
-    // the place of a key that works. No answer from the API saves it unchecked.
-    setKey: async (e: E, req: unknown): Promise<(Extract<ClaudeApiKeySetResult, { ok: true }> & { checked: ClaudeApiKeyCheck }) | (Extract<ClaudeApiKeySetResult, { ok: false }>) | { ok: false; code: 'refused'; status?: number; message: string } | typeof denied | typeof failed> => {
+    // the place of a key that works. No answer from the API saves it unchecked,
+    // and so does a 403, which a proxy on the way or a key without the right to
+    // list models gives too.
+    setKey: async (e: E, req: unknown): Promise<(Extract<ClaudeApiKeySetResult, { ok: true }> & { checked: ClaudeApiKeyCheck }) | (Extract<ClaudeApiKeySetResult, { ok: false }>) | { ok: false; code: 'refused'; status?: number; message: string } | { ok: false; code: 'error'; message: string } | typeof denied | typeof failed> => {
       if (!isMainWindowSender(e, getWindow())) return denied;
       try {
         const key = req && typeof req === 'object' ? (req as { key?: unknown }).key : undefined;
         const vetted = store().vet(key);
         if (!vetted.ok) return vetted;
+        const mine = ++latest;
         const checked = await check(vetted.key);
-        if (!checked.ok && checked.code === 'invalid_key') {
+        if (mine !== latest) return { ok: false, code: 'error', message: 'The key was changed again meanwhile.' };
+        if (!checked.ok && checked.code === 'invalid_key' && checked.status !== 403) {
           return { ok: false, code: 'refused', message: 'The Claude API refused this key.', ...(checked.status !== undefined ? { status: checked.status } : {}) };
         }
         const saved = store().set(vetted.key);
@@ -675,6 +682,7 @@ export function factoryClaudeAuthHandlers(
     },
     removeKey: (e: E): { ok: boolean; status?: ClaudeApiKeyStatus } => {
       if (!isMainWindowSender(e, getWindow())) return { ok: false };
+      latest += 1;
       try {
         const s = store();
         return s.remove() ? { ok: true, status: s.status() } : { ok: false };
