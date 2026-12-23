@@ -571,12 +571,13 @@ export class HermesPreparer {
   }
 
   /** One `hermes pm install` of `extras`, noted in PREPARED_FILE: null, or why
-   *  it failed. */
+   *  it failed. `limitMs` is for all of it, the waits for another install
+   *  included. */
   private async build(root: string, install: HermesInstall, exe: string, env: Record<string, string>, extras: readonly string[], limitMs: number): Promise<string | null> {
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    const start = this.now();
+    const until = this.now() + limitMs;
     for (;;) {
-      const r = await this.run(exe, prepareArgs(extras), { env, timeoutMs: limitMs });
+      const r = await this.run(exe, prepareArgs(extras), { env, timeoutMs: until - this.now() });
       if (r.code === 0 && fs.existsSync(factsFile(root, install))) {
         try {
           fs.writeFileSync(path.join(root, PREPARED_FILE), `${JSON.stringify({ checkout: install.checkout, commit: install.commit, extras: extras.join(' ') })}\n`, { mode: 0o600 });
@@ -589,7 +590,7 @@ export class HermesPreparer {
       }
       const out = `${r.stdout}\n${r.stderr}`;
       // Another Hermes process is at it (pm/install.py, hermes_cli/venv_sync.py): not a failure.
-      if (HERMES_INSTALL_BUSY.test(out) && this.now() - start < limitMs) {
+      if (HERMES_INSTALL_BUSY.test(out) && this.now() + PREPARE_BUSY_RETRY_MS < until) {
         await sleep(PREPARE_BUSY_RETRY_MS);
         continue;
       }
@@ -823,6 +824,15 @@ export function liveGatewayOf(
   if (live.createdAt === undefined) return false;
   const recorded = state.startTime !== undefined ? state.startTime * 10 : state.writtenAt;
   return live.createdAt <= recorded + CREATED_SLACK_MS;
+}
+
+/** Whether `live`, the process of a gateway's PID, may still be that gateway:
+ *  it could not be read, or it is a gateway whose home and start time cannot
+ *  be told. Another program that got the PID since is not. Pure. */
+export function mayBeGateway(live: LiveProcess | null, state: Pick<HermesGatewayState, 'startTime'>, platform: NodeJS.Platform = process.platform): boolean {
+  if (!live) return true;
+  if (!/hermes_cli/.test(live.command) || !/\bgateway\s+run\b/.test(live.command) || live.hermesHome !== undefined) return false;
+  return platform === 'linux' ? live.startTicks === undefined || state.startTime === undefined : live.createdAt === undefined;
 }
 
 // ── the probe: can Hermes start an MCP server? ──────────────────────────────

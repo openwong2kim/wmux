@@ -106,10 +106,10 @@ describe('HermesHost gateway', () => {
     bot('b', () => false);
     writeGateway(106);
     fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ ...state, pid: 106, code_sha: 'c1' }));
-    expect(await updated.ensureOwnGateway('c2')).toBe(false);
+    expect(await updated.ensureOwnGateway('c2')).toBe('in-turn');
     expect([stops(), released]).toEqual([3, []]);
     busy = false;
-    expect(await updated.ensureOwnGateway('c2')).toBe(true);
+    expect(await updated.ensureOwnGateway('c2')).toBe('ok');
     expect([stops(), released]).toEqual([4, ['a', 'b']]);
 
     // One started before the optional packages were added is replaced too.
@@ -126,6 +126,25 @@ describe('HermesHost gateway', () => {
     writeGateway(104);
     await other.ensureOwnGateway();
     expect(stops()).toBe(5);
+  });
+
+  it('says a stopped gateway is still there until its process is gone, or was another program\'s all along', async () => {
+    const h = host() as unknown as { ensureOwnGateway(c?: string): Promise<string>; stopGateway(ms?: number): Promise<boolean>; deps: { kill: (pid: number) => void; processInfo: () => Promise<unknown> } };
+    const stop = h.stopGateway.bind(h);
+    h.stopGateway = () => stop(300);
+    // It ignores Hermes's stop and the signal.
+    h.deps.kill = () => undefined;
+    stopWorks = false;
+    writeGateway(110);
+    expect(await h.ensureOwnGateway()).toBe('stopping');
+    // It cannot be told what runs there.
+    h.deps.processInfo = async () => null;
+    expect(await h.ensureOwnGateway()).toBe('stopping');
+    h.deps.processInfo = async () => ({ command: '/usr/bin/vim notes' });
+    expect(await h.ensureOwnGateway()).toBe('ok');
+    h.deps.processInfo = async () => null;
+    alive.delete(110);
+    expect(await h.ensureOwnGateway()).toBe('ok');
   });
 
   it('tries the optional packages again when no bot is in a turn, letting waiting agents go first', async () => {
@@ -161,15 +180,20 @@ describe('HermesHost gateway', () => {
     fs.writeFileSync(path.join(state, 'facts.json'), JSON.stringify({ packages: { venv: { environment: path.join(copies[0], 'venv') } } }));
     (h as unknown as { preparer: { built: Set<string> } }).preparer.built.add('b'.repeat(32));
     let live = true;
-    h.register({ agentLive: () => live, agentBusy: () => false } as never);
+    let leaving = false;
+    h.register({ agentLive: () => live, agentLeaving: () => leaving, agentBusy: () => false } as never);
     alive.delete(109);
     h.removeOldCopies(INSTALL);
     live = false;
     alive.add(109);
     h.removeOldCopies(INSTALL);
+    alive.delete(109);
+    // One that was let go, still exiting.
+    leaving = true;
+    h.removeOldCopies(INSTALL);
+    leaving = false;
     await deliberateSleep(100, 'a negative check: nothing is removed');
     expect(copies.map((c) => fs.existsSync(c))).toEqual([true, true]);
-    alive.delete(109);
     h.removeOldCopies(INSTALL);
     await vi.waitFor(() => expect(fs.existsSync(copies[1])).toBe(false), { timeout: 5_000 });
     expect(fs.existsSync(copies[0])).toBe(true);

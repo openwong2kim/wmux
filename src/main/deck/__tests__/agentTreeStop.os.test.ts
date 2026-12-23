@@ -183,6 +183,27 @@ describe('stopAgentTree (the snapshot)', () => {
     }
   });
 
+  it('stops what else the gateway\'s wrapper started, also when it starts during the stop, not the wrapper', async () => {
+    const at = 'Thu Oct 29 10:00:02 2026';
+    const WRAPPER: ProcRow = { pid: 19, ppid: 10, start: at };
+    const GATEWAY: ProcRow = { pid: 20, ppid: 19, start: at };
+    const SIBLING: ProcRow = { pid: 22, ppid: 19, start: at };
+    const LATER: ProcRow = { pid: 23, ppid: 19, start: 'Thu Oct 29 10:00:09 2026' };
+    let reads = 0;
+    const sent: number[] = [];
+    await stopAgentTree(10, {
+      // The agent goes at once; its wrapper then belongs to init.
+      table: async () => (reads++ < 2 ? [AGENT, WRAPPER, GATEWAY, SIBLING] : [{ ...WRAPPER, ppid: 1 }, GATEWAY, SIBLING, LATER]),
+      keep: () => [20],
+      commands: async (pids) => new Map(pids.map((p) => [p, 'sleep 60'])),
+      signal: (pid) => { sent.push(pid); },
+      interruptWaitMs: 20, termGraceMs: 20, pollMs: 5,
+    });
+    expect(sent).toEqual(expect.arrayContaining([22, 23]));
+    expect(sent).not.toContain(19);
+    expect(sent).not.toContain(20);
+  });
+
   it('a kept gateway outside the agent\'s tree does not shield what shares its parent', async () => {
     // Both under the login session's service manager (`systemd --user`).
     const MANAGER: ProcRow = { pid: 5, ppid: 1, start: 'Thu Oct 29 09:00:00 2026' };

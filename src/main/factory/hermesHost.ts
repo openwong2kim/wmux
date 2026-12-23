@@ -31,6 +31,7 @@ import {
   HermesPreparer,
   defaultHermesHome,
   liveGatewayOf,
+  mayBeGateway,
   managedHermesEnv,
   probeHermesMcp,
   processInfo,
@@ -114,6 +115,8 @@ export class HermesHost {
   private cached: { at: number; value: HermesReadiness } | null = null;
   private inFlight: Promise<HermesReadiness> | null = null;
   private optionalRetry: NodeJS.Timeout | undefined;
+  /** Adapters disposed while their agent was still exiting. */
+  private readonly gone = new Set<AcpBrainAdapter>();
   private dueTimer: NodeJS.Timeout | undefined;
   /** The last removeOldCopies: when, and how many installs there were then. */
   private swept = { at: 0, built: 0 };
@@ -226,8 +229,9 @@ export class HermesHost {
     if (!gate.ok || !exe) return gate.ok ? { ready: false, reason: 'not-installed' } : gate.readiness;
     const unreadable = this.stateRefusal(gate.install.version);
     if (unreadable) return unreadable;
-    if (!(await this.ensureOwnGateway(gate.install.commit))) {
-      return { ready: false, reason: 'updating', version: gate.install.version, message: 'Another Hermes bot is finishing its turn on the release before the update.' };
+    const gateway = await this.ensureOwnGateway(gate.install.commit);
+    if (gateway !== 'ok') {
+      return { ready: false, reason: 'updating', version: gate.install.version, message: gateway === 'in-turn' ? 'Another Hermes bot is finishing its turn on the release before the update.' : "The gateway wmux's Hermes ran before has not stopped yet." };
     }
     this.removeOldCopies(gate.install);
     const readiness = await hermesReadiness({
@@ -250,10 +254,13 @@ export class HermesHost {
   }
 
   /** Remove the copies of Hermes's dependencies nothing in R uses any more,
-   *  after an install and once an hour: only while no bot's agent and no gateway runs. A
-   *  failure is logged and changes nothing else. */
+   *  after an install and once an hour: only while no bot's agent (one that was
+   *  let go counts until it has exited) and no gateway runs. A failure is
+   *  logged and changes nothing else. */
   private removeOldCopies(install: HermesInstall): void {
-    if (this.preparer.busy || (this.swept.built === this.preparer.built.size && Date.now() - this.swept.at < OLD_COPIES_MS) || [...this.adapters].some((a) => a.agentLive())) return;
+    if (this.preparer.busy || (this.swept.built === this.preparer.built.size && Date.now() - this.swept.at < OLD_COPIES_MS)) return;
+    for (const a of this.gone) if (!a.agentLeaving()) this.gone.delete(a);
+    if (this.gone.size > 0 || [...this.adapters].some((a) => a.agentLive() || a.agentLeaving())) return;
     const state = readHermesGatewayState(this.root());
     if (state && this.pidAlive(state.pid)) return;
     this.swept = { at: Date.now(), built: this.preparer.built.size };
@@ -314,10 +321,11 @@ export class HermesHost {
    *  environment. Not while a bot's agent is attached: that gateway was
    *  started by wmux's own viewer, and a stop would end its turn. When it
    *  still runs another release than `commit` (an update), the attached agents
-   *  are let go once none is in a turn; false while one is. */
-  async ensureOwnGateway(commit?: string): Promise<boolean> {
+   *  are let go once none is in a turn. `in-turn` while one is, `stopping`
+   *  while the stopped one may still run. */
+  async ensureOwnGateway(commit?: string): Promise<'ok' | 'in-turn' | 'stopping'> {
     const state = readHermesGatewayState(this.root());
-    if (!state || !this.pidAlive(state.pid)) return true;
+    if (!state || !this.pidAlive(state.pid)) return 'ok';
     // One still running the release before an update is replaced too.
     const old = commit !== undefined && state.codeSha !== undefined && state.codeSha !== commit;
     // So is one started before the optional packages were added, which it
@@ -327,15 +335,14 @@ export class HermesHost {
     if (live.length > 0) {
       if (!old) {
         this.markOwned();
-        return true;
+        return 'ok';
       }
-      if (live.some((a) => a.agentBusy())) return false;
+      if (live.some((a) => a.agentBusy())) return 'in-turn';
       for (const a of live) a.releaseAgent();
     }
-    if (!old && !partial && this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return true;
+    if (!old && !partial && this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return 'ok';
     this.log(`[hermes] restarting a gateway of wmux's Hermes home that ${old ? 'runs another Hermes release' : partial ? 'started before all packages were there' : 'wmux did not start'} (pid ${state.pid})`);
-    await this.stopGateway();
-    return true;
+    return (await this.stopGateway()) ? 'ok' : 'stopping';
   }
 
   /** Whether Hermes's own stop may run: the owner may have updated Hermes
@@ -348,15 +355,20 @@ export class HermesHost {
   }
 
   /** Stop R's gateway: Hermes's own stop (which interrupts live sessions,
-   *  `--yes`), then its PID once gateway_state.json says it is R's. */
-  async stopGateway(stopMs = 15_000): Promise<void> {
+   *  `--yes`), then its PID once gateway_state.json says it is R's. False when
+   *  it may still run. */
+  async stopGateway(stopMs = 15_000): Promise<boolean> {
     const root = this.root();
     const before = readHermesGatewayState(root);
-    if (!before || !this.pidAlive(before.pid)) return;
+    if (!before || !this.pidAlive(before.pid)) return true;
+    const wait = async (): Promise<void> => {
+      for (let i = 0; i < Math.ceil(stopMs / 3 / 250) && this.pidAlive(before.pid); i++) await new Promise((r) => setTimeout(r, 250));
+    };
+    let other = false;
     const exe = this.exe();
     if (exe && this.stopCommandFits(exe)) {
       await this.run(exe, ['gateway', 'stop', '--yes'], { env: this.env(), timeoutMs: stopMs });
-      for (let i = 0; i < Math.ceil(stopMs / 3 / 250) && this.pidAlive(before.pid); i++) await new Promise((r) => setTimeout(r, 250));
+      await wait();
     }
     const still = readHermesGatewayState(root);
     if (still && still.pid === before.pid && this.pidAlive(still.pid) && isHermesGatewayOf(root, still)) {
@@ -364,6 +376,7 @@ export class HermesHost {
       // live process is still R's gateway.
       const live = await (this.deps.processInfo ?? processInfo)(still.pid);
       if (!liveGatewayOf(root, live, still, undefined, this.deps.platform)) {
+        other = !mayBeGateway(live, still, this.deps.platform);
         this.log(`[hermes] pid ${still.pid} in gateway_state.json is not a Hermes gateway of wmux's home; not signalling it`);
       } else {
         this.log(`[hermes] gateway ${still.pid} did not stop; signalling it`);
@@ -372,9 +385,12 @@ export class HermesHost {
         } catch (err) {
           this.log(`[hermes] could not signal gateway ${still.pid}: ${String(err)}`);
         }
+        await wait();
       }
     }
+    if (!other && this.pidAlive(before.pid)) return false;
     this.owned.delete(before.pid);
+    return true;
   }
 
   // ── adapters ──
@@ -411,10 +427,11 @@ export class HermesHost {
         // Every Hermes bot shares the gateway: say whose turns the stop ends.
         const cut = [...this.adapters].filter((a) => a.agentLive()).map((a) => a.botId() ?? 'commander');
         this.log(`[hermes] stopping the gateway for ${binding.botId}'s unsettled turn; live Hermes bots: ${cut.join(', ') || 'none'}`);
-        return this.stopGateway();
+        return this.stopGateway().then(() => undefined);
       },
       disposed: (adapter) => {
         this.adapters.delete(adapter);
+        if (adapter.agentLeaving()) this.gone.add(adapter);
       },
     };
   }

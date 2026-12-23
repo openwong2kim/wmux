@@ -256,6 +256,21 @@ describe('HermesPreparer', () => {
     expect(fs.readdirSync(path.dirname(file)).sort()).toEqual(['environments', 'facts.json']);
   });
 
+  it('gives the optional step one time limit, the waits for another install included', async () => {
+    let now = 1;
+    const limits: number[] = [];
+    const run: HermesRun = async (_e, _a, o) => { limits.push(o.timeoutMs); now += 60_000; return { code: 1, stdout: '', stderr: 'another Hermes process is installing dependencies' }; };
+    const p = new HermesPreparer(run, { now: () => now, sleep: async (ms) => { now += ms; } });
+    write(path.join(dir, '.wmux-prepared.json'), JSON.stringify({ checkout: inst.checkout, commit: inst.commit, extras: 'acp mcp' }));
+    write(path.join(dir, 'installs', inst.key, 'facts.json'), '{}');
+    const start = now;
+    await (p.ensure(dir, inst, 'hermes', {}) as { done: Promise<void> }).done;
+    expect(limits[0]).toBe(HERMES_OPTIONAL_TIMEOUT_MS);
+    expect(limits.every((l, i) => i === 0 || l < limits[i - 1])).toBe(true);
+    expect(now - start).toBeLessThanOrEqual(HERMES_OPTIONAL_TIMEOUT_MS + 60_000);
+    expect(p.ensure(dir, inst, 'hermes', {})).toEqual({ state: 'ready', optional: 'failed' });
+  });
+
   it('puts back a record a cut-off run set aside, also over a broken one', async () => {
     const file = path.join(dir, 'installs', inst.key, 'facts.json');
     const venv = path.join(path.dirname(file), 'environments', 'a'.repeat(32), 'venv');
