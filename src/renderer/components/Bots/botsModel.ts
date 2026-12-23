@@ -357,15 +357,17 @@ export function conversationCards(cards: readonly RoomCard[], botId: string, opt
  *  started, to that group; any other thread to the room's General (a group
  *  living there). A turn whose thread is not known shows in its bot's 1:1,
  *  and a bot whose General is no group's shows its General turns there too.
- *  Pure. */
-export function conversationTurns(conversation: Conversation, bots: readonly FactoryBotRow[], cards: readonly RoomCard[], threads: ThreadsByWorkspace = {}): FactoryBotRow[] {
+ *  A turn the owner's message waits behind also shows where the message was
+ *  written, wherever the turn answers (`ahead`: how many wakes run before
+ *  their latest one there). Pure. */
+export function conversationTurns(conversation: Conversation, bots: readonly FactoryBotRow[], cards: readonly RoomCard[], threads: ThreadsByWorkspace = {}): { row: FactoryBotRow; ahead?: number }[] {
   const started = dmStartedThreads(cards, threads);
   const fromGroups = groupStartedThreads(cards, threads);
   const running = (r: FactoryBotRow): boolean => r.status?.presence === 'running';
-  /** The conversation thread the turn's thread belongs to (`dm:<bot>` or
-   *  `group:<id>`), null for General, undefined when the turn names none. */
-  const owner = (r: FactoryBotRow): string | null | undefined => {
-    const threadId = r.status?.currentTurn?.threadId as ThreadId | undefined;
+  /** The conversation thread a bot's thread belongs to (`dm:<bot>` or
+   *  `group:<id>`), null for General, undefined without one. */
+  const owner = (r: FactoryBotRow, thread: string | undefined): string | null | undefined => {
+    const threadId = thread as ThreadId | undefined;
     if (!threadId) return undefined;
     if (groupThreadGroup(threadId)) return threadId;
     const key = threadKeyOf({ workspaceId: r.bot.workspaceId, threadId });
@@ -373,15 +375,22 @@ export function conversationTurns(conversation: Conversation, bots: readonly Fac
     if (dm) return `dm:${dm}`;
     return fromGroups.get(key) ?? null;
   };
-  if (conversation.kind === 'room') {
-    const general = !groupThreadGroup(conversation.threadId);
-    return conversation.bots.filter((r) => running(r) && (general ? !owner(r) : owner(r) === conversation.threadId));
-  }
-  const me = conversation.row;
-  const dm = `dm:${me.bot.id}`;
-  const own = owner(me);
-  const mine = running(me) && (own === undefined || own === dm || (conversation.lone && own === null)) ? [me] : [];
-  return [...mine, ...bots.filter((r) => r.bot.id !== me.bot.id && running(r) && owner(r) === dm)];
+  const general = conversation.kind === 'room' && !groupThreadGroup(conversation.threadId);
+  const here = (r: FactoryBotRow, thread: string | undefined): boolean => {
+    const own = owner(r, thread);
+    if (conversation.kind === 'room') return general ? !own : own === conversation.threadId;
+    if (own === `dm:${conversation.row.bot.id}`) return true;
+    return r.bot.id === conversation.row.bot.id && (own === undefined || (conversation.lone === true && own === null));
+  };
+  // A room's own bots, then one outside it the owner answered there.
+  const members = new Set(conversation.kind === 'room' ? conversation.bots.map((r) => r.bot.id) : []);
+  const rows = conversation.kind === 'room' ? [...conversation.bots, ...bots.filter((r) => r.bot.workspaceId === conversation.workspaceId && !members.has(r.bot.id))] : [conversation.row, ...bots.filter((r) => r.bot.id !== conversation.row.bot.id)];
+  return rows.filter(running).flatMap((row) => {
+    const ahead = row.status?.ownerMessages?.filter((m) => here(row, m.threadId)).at(-1)?.ahead;
+    if (ahead !== undefined) return [{ row, ahead }];
+    if (conversation.kind === 'room' && !members.has(row.bot.id)) return [];
+    return here(row, row.status?.currentTurn?.threadId) ? [{ row }] : [];
+  });
 }
 
 /** Whether no group chat lives in a workspace's General: its bots' 1:1s

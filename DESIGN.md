@@ -1170,7 +1170,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   working · 0:14" (the elapsed time in tabular figures, ticking each
   second), its queue ("2 queued") when it has one, and **Stop** — a neutral
   secondary that interrupts the turn only (the settings page's Stop also ends the
-  bot's workers); the outcome is a toast. The workers themselves are rows
+  bot's workers); the outcome is a toast. While a message of the owner's
+  waits behind the turn, the line also shows in the conversation it was
+  written in, with **Stop and send now** before Stop, a neutral secondary:
+  the turn ends and the queue goes on, oldest first ("earlier ones go first"
+  when something waits before the message). Waiting stays the default. Not on
+  My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
   tasks the list cannot show — waiting for an agent slot, or done and
   resumable with their pane cleared — one 28px row each with Resume; three
