@@ -139,6 +139,9 @@ export interface BotSkillView {
   /** Unused for SKILL_STALE_AFTER_MS (skillIsStale): a hint for the owner's
    *  Archive only — it still loads. */
   stale?: true;
+  /** The approved version holds the value of a key stored since: a hint for
+   *  the owner only — it still loads. */
+  holdsKey?: true;
   updatedAt: number;
 }
 

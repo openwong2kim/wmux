@@ -3635,6 +3635,8 @@ export const zh = {
   'bots.skills.neverUsed': "尚未使用",
   'bots.skills.stale': "闲置",
   'bots.skills.staleHint': "30 天未使用。它仍会加载；如果机器人不再需要，请将其归档。",
+  'bots.skills.holdsKey': "含有已保存的密钥",
+  'bots.skills.holdsKeyHint': "内容中包含你已保存的密钥的值。它仍会加载；请让机器人改用密钥名称后重新提议。",
   'bots.skills.teach': "教一项技能",
   'bots.skills.teachHint': "打开聊天并填好开头一句。在你发送之前不会发送任何内容。",
   'bots.skills.teachStart': "把这个学成一项技能，以后每次都这样做：",

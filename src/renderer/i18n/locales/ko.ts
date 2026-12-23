@@ -2903,6 +2903,8 @@ export const ko = {
   'bots.skills.neverUsed': "아직 사용 안 함",
   'bots.skills.stale': "오래됨",
   'bots.skills.staleHint': "30일 동안 쓰이지 않았습니다. 계속 불러오며, 봇에게 더 필요 없으면 보관하세요.",
+  'bots.skills.holdsKey': "저장된 키 포함",
+  'bots.skills.holdsKeyHint': "스킬 내용에 저장된 키의 값이 들어 있습니다. 계속 불러오지만, 값 대신 키 이름을 쓰도록 봇에게 다시 제안해 달라고 하세요.",
   'bots.skills.teach': "스킬 가르치기",
   'bots.skills.teachHint': "첫 문장이 적힌 채팅이 열립니다. 직접 보내기 전에는 아무것도 전송되지 않습니다.",
   'bots.skills.teachStart': "이걸 스킬로 배워서 앞으로 항상 이렇게 해 줘: ",
