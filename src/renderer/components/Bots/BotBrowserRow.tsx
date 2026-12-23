@@ -21,11 +21,9 @@ export function BotBrowserRow({ bot, value, onChange, t }: {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const windows = window.electronAPI?.platform === 'win32';
-  const clear = window.electronAPI?.browser?.clearBotData;
   const run = async () => {
-    if (!clear) return;
     setBusy(true);
-    const r = await clear(bot.id).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+    const r = await window.electronAPI.browser.clearBotData(bot.id).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
     setBusy(false);
     setConfirming(false);
     useStore.getState().pushToast(r.ok
@@ -46,7 +44,7 @@ export function BotBrowserRow({ bot, value, onChange, t }: {
       </div>
       <p className="m-0 text-[12px] leading-snug text-[var(--text-sub)]">{t(windows ? 'botsPage.browser.windows' : 'botsPage.browser.help')}</p>
       {!windows && <p className="m-0 text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.browser.payment')}</p>}
-      {clear && (confirming ? (
+      {confirming ? (
         <InlineConfirm
           text={t('botsPage.browser.clearConfirm', { name: bot.name })}
           confirmLabel={t('botsPage.browser.clear')}
@@ -58,7 +56,7 @@ export function BotBrowserRow({ bot, value, onChange, t }: {
         />
       ) : (
         <Button size="sm" variant="secondary" className="self-start" data-testid="bot-browser-clear" onClick={() => setConfirming(true)}>{t('botsPage.browser.clear')}</Button>
-      ))}
+      )}
     </div>
   );
 }

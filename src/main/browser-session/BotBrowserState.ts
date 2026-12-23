@@ -19,16 +19,16 @@ export class BotBrowserState {
 
   constructor(userData: string) {
     this.file = join(userData, 'bot-browser-state.json');
-    let raw: { holds?: unknown; signedIn?: unknown } | null = null;
+    let raw: { holds?: unknown; signedIn?: unknown } = {};
     try {
-      raw = JSON.parse(readFileSync(this.file, 'utf8')) as typeof raw;
+      raw = (JSON.parse(readFileSync(this.file, 'utf8')) ?? {}) as typeof raw;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`[bot-browser] saved state not read: ${String(err)}`);
     }
-    for (const [id, mode] of Object.entries((raw?.holds ?? {}) as Record<string, unknown>)) {
+    for (const [id, mode] of Object.entries((raw.holds ?? {}) as Record<string, unknown>)) {
       if (mode === 'paused' || mode === 'user') this.holdsOf.set(id, mode);
     }
-    if (Array.isArray(raw?.signedIn)) for (const id of raw.signedIn) if (typeof id === 'string' && BOT_ID.test(id)) this.signedInBots.add(id);
+    if (Array.isArray(raw.signedIn)) for (const id of raw.signedIn) if (typeof id === 'string' && BOT_ID.test(id)) this.signedInBots.add(id);
   }
 
   holds(): ReadonlyMap<string, TabHold> {
