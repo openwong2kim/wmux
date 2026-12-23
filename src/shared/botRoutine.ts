@@ -14,7 +14,8 @@
 // routine fires at its time and is then done; an interval routine skips the
 // slots inside its quiet hours; stopping the bot
 // (stop_my_work, Stop all, Stop bot), parking it or switching it off pauses
-// its routines. Creating one posts a `routine` card (shared/room.ts) in the
+// its routines; a bot resumed from the owner's Stop gets back those that
+// stop paused, at their next slot. Creating one posts a `routine` card (shared/room.ts) in the
 // room; the Schedules rail page and the bot profile show a read-only
 // projection. A bot reads and changes only its own; the operator reads any.
 
@@ -100,7 +101,9 @@ export interface BotRoutine {
   /** Interval routines only: slots inside this window are skipped. */
   quietHours?: RoutineQuietHours;
   state: 'active' | 'paused' | 'done';
-  paused?: { reason: RoutinePauseReason; at: number };
+  /** `stays` (with `stop`): paused by the bot's own stop_my_work or by turning
+   *  the bots off, so a bot resumed from the owner's Stop leaves it paused. */
+  paused?: { reason: RoutinePauseReason; at: number; stays?: true };
   /** A one-time routine that has ended (state `done`). */
   done?: { reason: RoutineDoneReason; at: number };
   createdAt: number;

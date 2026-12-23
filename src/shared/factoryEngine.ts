@@ -24,4 +24,7 @@ export interface FactoryEngineReadiness {
   message?: string;
   /** Windows, not installed: the WSL distro where `claude` was found. */
   wslClaudeDistro?: string;
+  /** Ready on an API key, while no Claude sign-in is stored: the bots'
+   *  workers use that one. */
+  claudeSignedOut?: boolean;
 }

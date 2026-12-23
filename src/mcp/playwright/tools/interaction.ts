@@ -3,7 +3,9 @@ import type { Page } from 'playwright-core';
 import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { leasedMutation } from '../automationLease';
+import { dragEnds, viewportSizeOf } from '../dragEnds';
 import { scrollFrameTarget } from '../frameScroll';
+import { matchPresetFrame } from '../presetFrame';
 import {
   browserScopeKey,
   frameRefFallbackMessage,
@@ -399,17 +401,7 @@ function modifiersNote(keys: readonly string[] | undefined): string {
  * success). When neither source reports a size only the negative check applies.
  */
 async function viewportBoundsCheck(page: Page): Promise<(x: number, y: number) => void> {
-  let viewport = (page as unknown as { viewportSize?: () => { width: number; height: number } | null })
-    .viewportSize?.();
-  if (!viewport) {
-    const size = await evaluateIsolated(
-      page,
-      '[window.innerWidth, window.innerHeight]',
-    ).catch(() => null);
-    if (Array.isArray(size) && typeof size[0] === 'number' && typeof size[1] === 'number') {
-      viewport = { width: size[0], height: size[1] };
-    }
-  }
+  const viewport = await viewportSizeOf(page);
   return (x, y) => {
     if (x < 0 || y < 0) {
       throw badArgs(`Coordinates must be inside the viewport; got (${x}, ${y}).`);
@@ -1580,6 +1572,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               // element resolves through its descriptor and says so (#1355).
               const refNotes: string[] = [];
               const locator = await resolveSmartRefLocator(page, smartRef, { notes: refNotes });
+              const ratioNote = await matchPresetFrame(page, locator);
               const dispatch = await settledDispatch(effect, page, () =>
                 withModifiers(page, modifierKeys, () =>
                   untilClickLands(
@@ -1607,7 +1600,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               }
               return withEffectTrailer(
                 {
-                  content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element smartRef=${smartRef}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${refNotes.map((n) => `\n${n}`).join('')}${await popupNote()}` }],
+                  content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element smartRef=${smartRef}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${refNotes.map((n) => `\n${n}`).join('')}${await popupNote()}${ratioNote}` }],
                 },
                 effect.success(),
               );
@@ -1617,6 +1610,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
             const el = await resolveRef(page, ref);
             if (!el) throw refMissing(ref, page);
+            const ratioNote = await matchPresetFrame(page, el);
             const dispatch = await settledDispatch(effect, page, () =>
               withModifiers(page, modifierKeys, () =>
                 untilClickLands(
@@ -1637,7 +1631,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             }
             return withEffectTrailer(
               {
-                content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ref=${ref}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${await popupNote()}` }],
+                content: [{ type: 'text' as const, text: `Clicked${double ? ' (double)' : ''} element ref=${ref}${modifiersNote(modifierKeys)}${dispatchNote(!!tapper, double, dispatch)}${await popupNote()}${ratioNote}` }],
               },
               effect.success(),
             );
@@ -1934,11 +1928,13 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
       try {
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
         let touchNote = '';
+        let ratioNote = '';
 
         if (page) {
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
           if (hasTouchEmulation(page)) touchNote = TOUCH_HOVER_NOTE;
+          ratioNote = await matchPresetFrame(page, el);
           await effect.dispatch(() => el.hover());
         } else {
           // RPC fallback: real pointer movement over CDP Input. The synthetic
@@ -1957,7 +1953,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         recordAction(deps, { scope, tool: 'browser_hover', page, ref });
 
         return withEffectTrailer(
-          { content: [{ type: 'text' as const, text: `Hovered over element ref=${ref}${touchNote}` }] },
+          { content: [{ type: 'text' as const, text: `Hovered over element ref=${ref}${touchNote}${ratioNote}` }] },
           effect.success(),
         );
       } catch (error) {
@@ -2048,6 +2044,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         const target = targetRef as string;
         const modifierKeys = modifierKeysFor(modifiers, page, pageError, 'drag without modifiers');
         let dragNote = '';
+        let ratioNote = '';
 
         if (page) {
           const sourceEl = await resolveRef(page, source);
@@ -2055,19 +2052,9 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           const targetEl = await resolveRef(page, target);
           if (!targetEl) throw refMissing(target, page);
 
-          const sourceBox = await sourceEl.boundingBox();
-          const targetBox = await targetEl.boundingBox();
-          if (!sourceBox || !targetBox) {
-            throw taggedFailure(
-              'element_not_visible',
-              'Could not determine bounding box for source or target element.',
-            );
-          }
+          ratioNote = (await matchPresetFrame(page, sourceEl)) || (await matchPresetFrame(page, targetEl));
 
-          const sourceX = sourceBox.x + sourceBox.width / 2;
-          const sourceY = sourceBox.y + sourceBox.height / 2;
-          const targetX = targetBox.x + targetBox.width / 2;
-          const targetY = targetBox.y + targetBox.height / 2;
+          const [from, to] = await dragEnds(page, sourceEl, targetEl);
 
           // A drag under a touchscreen preset is a finger sliding across the
           // glass: press, a bounded run of moves, lift — the same three phases
@@ -2079,7 +2066,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           if (touchDrag) {
             try {
               await effect.dispatch(() =>
-                touchDrag({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }),
+                touchDrag(from, to),
               );
               dragged = true;
               dragNote = ' (touch drag)';
@@ -2095,7 +2082,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             // the approach starts where the pointer was last left.
             await effect.dispatch(() =>
               withModifiers(page, modifierKeys, () =>
-                mouseDragThrough(page, [{ x: sourceX, y: sourceY }, { x: targetX, y: targetY }]),
+                mouseDragThrough(page, [from, to]),
               ),
             );
           }
@@ -2123,7 +2110,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
 
         return withEffectTrailer(
           {
-            content: [{ type: 'text' as const, text: `Dragged element ref=${source} to ref=${target}${modifiersNote(modifierKeys)}${dragNote}` }],
+            content: [{ type: 'text' as const, text: `Dragged element ref=${source} to ref=${target}${modifiersNote(modifierKeys)}${dragNote}${ratioNote}` }],
           },
           effect.success(),
         );
@@ -2230,11 +2217,13 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
     BROWSER_SCROLL_INTO_VIEW_SHAPE,
     async ({ ref, surfaceId }) => leasedMutation(deps, surfaceId, async (scope, effect) => {
       try {
+        let ratioNote = '';
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
 
         if (page) {
           const el = await resolveRef(page, ref);
           if (!el) throw refMissing(ref, page);
+          ratioNote = await matchPresetFrame(page, el);
           await effect.dispatch(async () => {
             await scrollFrameTarget(el);
             await el.scrollIntoViewIfNeeded();
@@ -2254,7 +2243,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         recordAction(deps, { scope, tool: 'browser_scroll_into_view', page, ref });
 
         return withEffectTrailer(
-          { content: [{ type: 'text' as const, text: `Scrolled element ref=${ref} into view` }] },
+          { content: [{ type: 'text' as const, text: `Scrolled element ref=${ref} into view${ratioNote}` }] },
           effect.success(),
         );
       } catch (error) {

@@ -58,7 +58,7 @@ import type { BrainAdapter, BrainEvent, BrainImage } from '../deck/BrainAdapter'
 import { USAGE_LIMIT_UNKNOWN_HOLD_MS, findClaudeUsageLimitNotice, parseUsageLimitReset, usageLimitHoldEndsAt } from '../../shared/usageLimit';
 import { emitBotHook } from './botHooks';
 import type { BotEngineFactory } from './botEngines';
-import { SUBSCRIPTION_REFUSED_GUIDANCE, classifyEngineError, isSubscriptionRefusal, type EngineErrorCode } from './engineError';
+import { HERMES_NOT_YET_LEAD, SUBSCRIPTION_REFUSED_GUIDANCE, classifyEngineError, isSubscriptionRefusal, type EngineErrorCode } from './engineError';
 import { botClaudeAuthMode } from '../../shared/factorySettings';
 import type { BotStore } from './botStore';
 import {
@@ -418,7 +418,8 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
 export const CONTEXT_WAIT_MS = 60_000;
 const CONTEXT_POLL_MS = 200;
 
-export type BotLifecycleEvent = 'parked' | 'resumed' | 'disabled' | 'enabled' | 'removed';
+/** `resumed_rest`: resumed from the rest the owner's Stop put it in. */
+export type BotLifecycleEvent = 'parked' | 'resumed' | 'resumed_rest' | 'disabled' | 'enabled' | 'removed';
 
 /** Cards of the wake's thread a wake prompt carries. */
 export const WAKE_THREAD_TAIL_CARDS = 12;
@@ -443,9 +444,10 @@ const TRANSIENT_ERROR_RE = new RegExp([
 ].join('|'), 'i');
 
 /** Whether a turn's error is the network or the API server's, not the
- *  turn's own: worth retrying as is. Pure. */
+ *  turn's own, or a Hermes that will be ready by itself: worth retrying as
+ *  is. Pure. */
 export function isTransientEngineError(message: string): boolean {
-  return TRANSIENT_ERROR_RE.test(message);
+  return message.includes(HERMES_NOT_YET_LEAD) || TRANSIENT_ERROR_RE.test(message);
 }
 
 /** The provider usage-limit notice a failed turn's error carries ("You've
@@ -496,7 +498,7 @@ export function __resetBotRuntimePortsForTesting(): void {
   ports = {};
 }
 
-export type BotActionResult = { ok: true; status: BotStatus } | { ok: false; code: 'not_found' | 'not_running' | 'running'; message: string };
+export type BotActionResult = { ok: true; status: BotStatus } | { ok: false; code: 'not_found' | 'not_running' | 'running' | 'park_changed'; message: string };
 
 export function botCwd(wmuxDir: string, botId: string): string {
   return path.join(wmuxDir, 'factory', 'bots', botId);
@@ -728,22 +730,50 @@ export class BotRuntime {
 
   /** Park a bot by hand: it takes no new turn until resumed (a running turn finishes). */
   park(botId: string): BotActionResult {
-    if (!this.deps.store.setParked(botId, { reason: 'human', at: this.now() })) return notFound(botId);
+    // A bot a stop put to rest stays that: its Resume still owes the routines.
+    const byStop = this.deps.store.get(botId)?.parked?.byStop;
+    if (!this.deps.store.setParked(botId, { reason: 'human', at: this.now(), ...(byStop ? { byStop } : {}) })) return notFound(botId);
     this.lifecycle(botId, 'parked');
     this.pushStatus(botId);
     return { ok: true, status: this.status(botId) as BotStatus };
   }
 
+  /** The owner's Stop (factoryStop.ts): the bot rests, taking no new turn,
+   *  until resumed. True: it rests now. One resting by an earlier stop keeps
+   *  that one, also while it is off; any other that is off is left alone. One
+   *  the owner had paused is not Resume all's to wake. The stop pauses its
+   *  routines and ends its pane hand-offs itself, so no lifecycle is told. */
+  rest(botId: string, by: 'bot' | 'all'): boolean {
+    const bot = this.deps.store.get(botId);
+    if (bot?.parked?.byStop) return true;
+    if (!bot?.enabled) return false;
+    this.deps.store.setParked(botId, { reason: 'human', at: this.now(), byStop: bot.parked?.reason === 'human' ? 'bot' : by });
+    this.pushStatus(botId);
+    return true;
+  }
+
   /** Lift any park; the bot's parked wakes go back to the queue, and every
    *  queued wake of this moment may run even out of turns: the owner chose
-   *  to spend them (else a budget park would come straight back). */
-  resume(botId: string): BotActionResult {
+   *  to spend them (else a budget park would come straight back).
+   *  `errorAt`: an automatic resume, only of the error park made then; any
+   *  other park, such as a pause the owner made since, stays. */
+  resume(botId: string, errorAt?: number): BotActionResult {
+    if (errorAt !== undefined) {
+      const bot = this.deps.store.get(botId);
+      if (!bot) return notFound(botId);
+      if (!bot.enabled || bot.parked?.reason !== 'error' || bot.parked.at !== errorAt) {
+        return { ok: false, code: 'park_changed', message: `bot ${botId} is no longer stopped by that error` };
+      }
+    }
+    const rested = !!this.deps.store.get(botId)?.parked?.byStop;
     if (!this.deps.store.setParked(botId, null)) return notFound(botId);
     this.lastError.delete(botId);
     this.deps.queue.unparkAll(botId);
     this.dedupeHeldRoutines(botId);
-    for (const item of this.deps.queue.list({ botId, states: ['queued'] })) this.released.add(item.id);
-    this.lifecycle(botId, 'resumed');
+    // A stop had nothing to do with turns: what queued during the rest runs
+    // within the limits, as it would have.
+    if (!rested) for (const item of this.deps.queue.list({ botId, states: ['queued'] })) this.released.add(item.id);
+    this.lifecycle(botId, rested ? 'resumed_rest' : 'resumed');
     this.kick();
     this.pushStatus(botId);
     return { ok: true, status: this.status(botId) as BotStatus };
@@ -1762,7 +1792,9 @@ export class BotRuntime {
         // its wake ends here, so no Resume sends it again.
         if (outcome === 'failed' && isOwnHermesEngine(profile.engine)) this.deps.queue.finish(item.id);
         else this.deps.queue.park(item.id);
-        if (this.deps.store.get(botId)) this.deps.store.setParked(botId, { reason: 'error', at });
+        // The owner's own park or stop stays: only their Resume lifts it.
+        const current = this.deps.store.get(botId);
+        if (current && current.parked?.reason !== 'human') this.deps.store.setParked(botId, { reason: 'error', at });
         emitBotHook({ type: 'bot.error', botId, workspaceId: profile.workspaceId, message: shown.slice(0, 500), wakeId: item.id, ...(code ? { code } : {}), at });
       }
     }

@@ -15,6 +15,10 @@ describe('HermesHost gateway', () => {
   let killed: number[];
   let stopWorks: boolean;
   let liveCommand: string;
+  /** The commit R's dependencies were built for. */
+  let prepared: string;
+  /** The release of the install behind `hermes`. */
+  let version: string;
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-host-'));
@@ -22,6 +26,8 @@ describe('HermesHost gateway', () => {
     calls = [];
     killed = [];
     stopWorks = true;
+    version = '0.22.5';
+    prepared = 'c1';
     liveCommand = '/opt/hermes/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit';
   });
   afterEach(() => {
@@ -30,10 +36,14 @@ describe('HermesHost gateway', () => {
 
   const writeGateway = (pid: number, argv = ['python', '-m', 'hermes_cli.main', 'gateway', 'run', '--quiet', '--idle-exit'], startTime?: number): void => {
     const root = hermesRoot(dir);
-    fs.mkdirSync(root, { recursive: true });
+    // R holds the dependencies of INSTALL.
+    fs.mkdirSync(path.join(root, 'installs', INSTALL.key), { recursive: true });
+    fs.writeFileSync(path.join(root, 'installs', INSTALL.key, 'facts.json'), '{}');
+    fs.writeFileSync(path.join(root, '.wmux-prepared.json'), JSON.stringify({ checkout: INSTALL.checkout, commit: prepared }));
     fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid, argv, hermes_home: root, platforms: {}, ...(startTime ? { start_time: startTime } : {}) }));
     alive.add(pid);
   };
+  const INSTALL = { checkout: '/opt/hermes', commit: 'c1', key: 'k' };
   const host = (opts: { platform?: NodeJS.Platform; createdAt?: number } = {}): HermesHost => {
     const run: HermesRun = async (_exe, args) => {
       calls.push(args);
@@ -43,6 +53,7 @@ describe('HermesHost gateway', () => {
     return new HermesHost({
       wmuxDir: () => dir,
       resolveExe: () => '/bin/hermes',
+      readInstall: () => ({ ok: true, install: { ...INSTALL, version } }),
       run,
       pidAlive: (pid) => alive.has(pid),
       // Windows: no environment to read, only the command line and creation time.
@@ -103,6 +114,21 @@ describe('HermesHost gateway', () => {
     await stale.shutdown();
     expect(killed).toEqual([201]);
     expect(alive.has(202)).toBe(true);
+  });
+
+  it('after Hermes was updated under a live bot, signals its gateway and runs no Hermes command', async () => {
+    // To a release wmux does not support, then to one whose dependencies R lacks.
+    version = '0.23.0';
+    writeGateway(211);
+    const newer = host();
+    newer.markOwned();
+    await newer.shutdown();
+    version = '0.22.6';
+    prepared = 'c0';
+    writeGateway(212);
+    await host().stopGateway();
+    expect(calls).toEqual([]);
+    expect(killed).toEqual([211, 212]);
   });
 
   it('on Windows signals only the process that is no newer than the gateway\'s start record', async () => {

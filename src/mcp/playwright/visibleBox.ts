@@ -141,7 +141,8 @@ function clipToAncestors(node: Element, content: boolean): Clipped {
   };
 }
 
-async function measure(handle: ElementHandle, clips: FrameClips, content: boolean): Promise<FrameArea | null> {
+/** Where `handle` is in main-frame viewport CSS px, or null when nothing of it shows; `content` for an iframe's document. */
+export async function measure(handle: ElementHandle, clips: FrameClips, content: boolean): Promise<FrameArea | null> {
   const { origin, scale, visible, framed } = await handle.evaluate(
     clipToAncestors as (node: Node, content: boolean) => Clipped,
     content,
