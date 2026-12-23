@@ -1685,8 +1685,9 @@ export interface WorkerResumePorts {
    *  lease), so a live pane of it is closed first. */
   gatewayTask?: (taskId: string) => boolean;
   /** Why the task's worker may not start again in its open pane: all keys
-   *  are locked and that pane's shell holds one. Absent: never. */
-  keysLocked?: (taskId: string) => string | null;
+   *  are locked and that pane's shell holds one. Asked, with the pane as the
+   *  daemon reports it, before anything is typed there. Absent: never. */
+  keysLocked?: (taskId: string, pane: WorkerSessionInfo) => string | null;
   /** Whether the bot's live conversation has taken in outside text
    *  (unknown: true). */
   senderConversationTainted?: (botId: string) => boolean;
@@ -1883,7 +1884,7 @@ async function resumeOnce(
   if (stopped()) return refuse('not_now', 'the bot\'s work was stopped while this resume was under way');
   const live = sessions.find((s) => s.id === pane.sessionId);
   if (!live) return respawnOnce(ports, rec, pane, line, sessions, by, message, onLaunched, stopped, stillOk);
-  const locked = ports.keysLocked?.(rec.taskId) ?? null;
+  const locked = ports.keysLocked?.(rec.taskId, live) ?? null;
   if (locked) return refuse('not_now', locked);
   // A task with signed-in connections: its idle pane goes, and the worker
   // starts again in a new one with new gateway leases.
@@ -1930,7 +1931,7 @@ async function resumeOnce(
   }
   const prepared = await ports.prepareLine?.(pane.sessionId, line);
   if (stopped()) return refuse('not_now', 'the bot\'s work was stopped while this resume was under way');
-  const late = stillOk?.() ?? ports.keysLocked?.(rec.taskId) ?? null;
+  const late = stillOk?.() ?? ports.keysLocked?.(rec.taskId, live) ?? null;
   if (late) return refuse('not_now', late);
   // A new launch of the task, on disk before the line is typed.
   let gen: number | null = null;

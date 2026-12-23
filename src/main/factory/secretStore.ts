@@ -27,7 +27,8 @@
 // none), so an older wmux gives none of them out either. (Past RETIRED_MAX
 // keys that older one masks only the newest; it still gives none out.) A
 // copy of `locked` in `secrets.json` keeps the lock when the rules file is
-// lost or cannot be read; a rules file that can be read decides alone.
+// lost or cannot be read: it is on while either file has it. An unlock takes
+// the copy away first, the one in the rules file last.
 //
 // `release` is the one way a value leaves: it checks the rules, writes the
 // use to the log (vaultLog.ts), then gives the values.
@@ -208,6 +209,10 @@ const RULES_UNREADABLE: Extract<SecretSetResult, { ok: false }> = {
   ok: false, code: 'store_unreadable', message: `The file of the keys' rules cannot be read, so nothing is saved over it. Fix or remove factory/${RULES_FILENAME}.`,
 };
 
+const RULES_UNREADABLE_LOCKED: Extract<SecretSetResult, { ok: false }> = {
+  ok: false, code: 'store_unreadable', message: `The file of the keys' rules cannot be read, so nothing is saved over it. While all keys are locked, factory/${RULES_FILENAME} is where they are kept: removing it deletes them all. Restore the file instead.`,
+};
+
 export class SecretStore {
   private held = new Map<string, Held>();
   private loaded = false;
@@ -305,7 +310,9 @@ export class SecretStore {
     };
     const { items: ruled, lock } = this.readRules();
     const copy = readable ? (raw as { locked?: { at?: unknown } | null }).locked?.at : undefined;
-    const lockedAt = lock !== undefined ? lock : typeof copy === 'number' ? copy : null;
+    const lockedAt = lock ?? (typeof copy === 'number' ? copy : null);
+    // Only one of the files has it: written to both.
+    if (lockedAt !== null && !this.rulesUnreadable && (lock !== lockedAt || copy !== lockedAt)) rewrite = true;
     this.lockedAt = lockedAt;
     this.lockSaved = this.lockMayBeOnDisk = lockedAt !== null;
     setVaultLocked(lockedAt !== null);
@@ -366,8 +373,8 @@ export class SecretStore {
   }
 
   /** The keys of the rules file, by name, and the owner's lock as it says
-   *  (undefined: there is no such file, or it cannot be read). */
-  private readRules(): { items: Map<string, { record: StoredSecret; rule: unknown }>; lock: number | null | undefined } {
+   *  (null: none, no such file, or it cannot be read). */
+  private readRules(): { items: Map<string, { record: StoredSecret; rule: unknown }>; lock: number | null } {
     const out = new Map<string, { record: StoredSecret; rule: unknown }>();
     try {
       const raw = JSON.parse(fs.readFileSync(this.rulesFile, 'utf8')) as { version?: unknown; items?: unknown; locked?: unknown } | null;
@@ -382,16 +389,17 @@ export class SecretStore {
       if (at !== null && typeof at !== 'number') throw new Error('not a lock');
       return { items: out, lock: at };
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { items: new Map(), lock: undefined };
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { items: new Map(), lock: null };
       this.rulesUnreadable = true;
       this.log(`${RULES_FILENAME} is unreadable or of another version; the keys it restricts are not given out until it is fixed`);
-      return { items: new Map(), lock: undefined };
+      return { items: new Map(), lock: null };
     }
   }
 
   /** Why keys with rules are not shown, used or saved now, or null. */
   rulesRefusal(): Extract<SecretSetResult, { ok: false }> | null {
-    return this.rulesUnreadable ? RULES_UNREADABLE : null;
+    if (!this.rulesUnreadable) return null;
+    return this.lockedAt !== null ? RULES_UNREADABLE_LOCKED : RULES_UNREADABLE;
   }
 
   /** May have had a rule: its value is masked and the rules cannot be read
@@ -446,7 +454,7 @@ export class SecretStore {
         ...(endsAt !== undefined && endsAt > this.now() ? { endsAt } : {}),
       });
     }
-    if (this.ruleLost(name) || (rule !== undefined && this.rulesUnreadable)) return RULES_UNREADABLE;
+    if (this.ruleLost(name) || (rule !== undefined && this.rulesUnreadable)) return this.rulesRefusal() ?? RULES_UNREADABLE;
     if (!prior && this.held.size >= BOT_SECRET_LIMITS.STORED_MAX) {
       return { ok: false, code: 'too_many', message: `At most ${BOT_SECRET_LIMITS.STORED_MAX} keys are kept; delete one first.` };
     }
@@ -492,7 +500,8 @@ export class SecretStore {
     if (!this.loaded || !prior) return { ok: false, code: 'not_loaded', message: `${name} is not stored.` };
     const refusal = this.storeRefusal();
     if (refusal) return refusal;
-    if (this.rulesUnreadable) return RULES_UNREADABLE;
+    const unread = this.rulesRefusal();
+    if (unread) return unread;
     const known = prior.rule === undefined ? {} : parseSecretRule(prior.rule);
     if (!known) return { ok: false, code: 'store_unreadable', message: `${name} has a rule from a newer wmux. Update wmux to change it.` };
     const bots = patch.bots === undefined ? known.bots : patch.bots ?? undefined;

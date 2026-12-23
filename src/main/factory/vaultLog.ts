@@ -72,10 +72,11 @@ export class SecretUseLog {
     this.write({ v: 1, id, at: this.now(), outcome: 'launch_failed' });
   }
 
-  /** The task's worker starts in a new pane, its old one gone: what that one
-   *  was given is held no longer. Best effort. */
-  paneReplaced(taskId: string): void {
-    if (this.tasksGivenKeys().has(taskId)) this.write({ v: 1, id: randomBytes(6).toString('hex'), at: this.now(), taskId, outcome: 'pane_replaced' });
+  /** The task's worker starts in a new pane, its old one gone, or its pane
+   *  came back as a fresh shell: what the old shell was given is held no
+   *  longer. False: that could not be written. */
+  paneReplaced(taskId: string): boolean {
+    return !this.tasksGivenKeys().has(taskId) || this.write({ v: 1, id: randomBytes(6).toString('hex'), at: this.now(), taskId, outcome: 'pane_replaced' });
   }
 
   /** Whether a line can be written now (as much as the longest one is

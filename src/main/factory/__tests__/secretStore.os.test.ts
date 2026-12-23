@@ -515,6 +515,33 @@ describe('a key\'s rule', () => {
     }
   });
 
+  it('a lock made while the rules file could not be read holds when that file reads fine again; a lock in one file is written to both', () => {
+    const rules = path.join(dir, 'factory', 'secret-rules.json');
+    const s = open();
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    s.set('GH_TOKEN', `${VALUE}-open`);
+    const good = fs.readFileSync(rules, 'utf8');
+    fs.writeFileSync(rules, '{');
+    const broken = open();
+    expect(broken.lock(true)).toEqual({ ok: true, saved: true });
+    expect(broken.rulesRefusal()?.message).toMatch(/removing it deletes them all/);
+    fs.writeFileSync(rules, good);
+    const back = open();
+    expect([code(back, A), back.refusal({ names: ['GH_TOKEN'] })?.code]).toEqual(['locked', 'locked']);
+    const both = () => [fs.readFileSync(rules, 'utf8'), fs.readFileSync(file, 'utf8')].map((x) => !!JSON.parse(x).locked);
+    expect(both()).toEqual([true, true]);
+    // An older wmux drops the copy when it writes the keys file.
+    const old = new OldSecretStore({ file, crypto: fakeCrypto() });
+    old.load();
+    old.set('NEW_TOKEN', 'new-0123456789');
+    expect(both()).toEqual([true, false]);
+    expect(open().locked).not.toBeNull();
+    expect(both()).toEqual([true, true]);
+    expect(open().lock(false)).toMatchObject({ ok: true });
+    expect([...both(), open().locked]).toEqual([false, false, null]);
+    expect(open().rulesRefusal()).toBeNull();
+  });
+
   it('a lock that could not be saved is written by no later rollback, and never comes back once unlocked', () => {
     const s = open();
     s.set('NPM_TOKEN', VALUE);

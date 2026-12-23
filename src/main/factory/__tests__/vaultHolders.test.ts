@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { keyHolders, stopKeyHolders } from '../vaultHolders';
+import { __resetFreshPanesForTesting, keyHolders, noteFreshShells, stopKeyHolders } from '../vaultHolders';
 import { SecretUseLog } from '../vaultLog';
 import type { FactoryStopPorts } from '../factoryStop';
 
@@ -36,14 +36,33 @@ describe('the workers that already hold keys', () => {
     expect(keyHolders({ ...deps, running: () => null, stopPorts: () => ({ ledger }) as unknown as FactoryStopPorts })).toEqual(['wtask-a']);
   });
 
+  it('a worker pane the daemon brought back as a fresh shell holds nothing, once, and only when it is the task\'s latest', () => {
+    __resetFreshPanesForTesting();
+    const log = new SecretUseLog(dir);
+    const give = (taskId: string) => log.record({ actor: 'bot', purpose: 'worker', taskId, items: ['NPM_TOKEN'] });
+    give('wtask-a');
+    give('wtask-b');
+    const deps = { taskOf: (id: string) => ({ 'daemon-a': 'wtask-a', 'daemon-b': 'wtask-b' })[id] ?? null, replaced: vi.fn((t: string) => log.paneReplaced(t)) };
+    // The second still runs what it ran; the third is an older pane of a task.
+    const read = [{ id: 'daemon-a', recoveredAgentUnconfirmed: true }, { id: 'daemon-b' }, { id: 'daemon-old', recoveredAgentUnconfirmed: true }];
+    noteFreshShells(read, deps);
+    noteFreshShells(read, deps);
+    expect(deps.replaced.mock.calls).toEqual([['wtask-a']]);
+    expect([...log.tasksGivenKeys()]).toEqual(['wtask-b']);
+    // Not written: tried again at the next read.
+    const failing = { taskOf: () => 'wtask-b', replaced: vi.fn(() => false) };
+    for (let i = 0; i < 2; i += 1) noteFreshShells([{ id: 'daemon-c', recoveredAgentUnconfirmed: true }], failing);
+    expect(failing.replaced).toHaveBeenCalledTimes(2);
+  });
+
   it('Stop counts the ones it stopped and the ones left, such as a task that had ended', async () => {
-    const rows = new Map([['wtask-open', row('wtask-open', 'working')], ['wtask-ended', row('wtask-ended', 'completed')]]);
+    const rows = new Map([['wtask-open', row('wtask-open', 'working')], ['wtask-idle', row('wtask-idle', 'review_requested')], ['wtask-ended', row('wtask-ended', 'completed')]]);
     const ports = {
       ledger: { get: (id: string) => rows.get(id) ?? null, list: () => [...rows.values()], update: async ({ id }: { id: string }) => { rows.get(id)!.status = 'cancelled'; return { ok: true }; } },
-      gates: () => null, runtime: () => null, botIds: () => [], stopWorker: vi.fn(async () => 1), log: () => undefined,
+      gates: () => null, runtime: () => null, botIds: () => [], stopWorker: vi.fn(async (e: { id: string }) => (e.id === 'wtask-idle' ? 0 : 1)), log: () => undefined,
     } as unknown as FactoryStopPorts;
     const r = await stopKeyHolders({ given: () => new Set(rows.keys()), running: () => new Set(rows.keys()), stopPorts: () => ports });
-    expect(r).toEqual({ ok: true, stopped: 1, left: 1 });
+    expect(r).toEqual({ ok: true, stopped: 2, left: 1 });
     expect(rows.get('wtask-open')?.status).toBe('cancelled');
   });
 });

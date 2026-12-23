@@ -10,6 +10,7 @@ import { getFactoryStopPorts, isOpenBotTask, stopFactoryTask, type FactoryStopPo
 import { getWorkspaceMirror } from '../workspace/WorkspaceMirror';
 import { getSecretUseLog } from './vaultLog';
 import { liveHolders } from './workerHolders';
+import { getWorkerSlots, taskOfPane } from './workerSlots';
 import type { KeyHoldersStopped } from '../../shared/botSecret';
 
 export interface KeyHolderDeps {
@@ -55,7 +56,36 @@ export async function stopKeyHolders(deps: KeyHolderDeps = defaults): Promise<Ke
   let stopped = 0;
   for (const id of ids) {
     const r = ports ? await stopFactoryTask(ports, id) : null;
-    if (r?.ok && r.workersStopped > 0) stopped += 1;
+    // An open task with an idle shell is cancelled; no worker ran in it.
+    if (r?.ok && (r.workersStopped > 0 || r.tasksCancelled > 0)) stopped += 1;
   }
   return { ok: true, stopped, left: ids.length - stopped };
+}
+
+/** Panes already noted as fresh shells in this run. */
+const freshPanes = new Set<string>();
+
+/** After a cold start of the daemon (a reboot) each worker pane is a fresh
+ *  shell that holds nothing: noted from the daemon's own word, before an
+ *  agent started in it makes it look like the old one. Only the pane of the
+ *  task's latest launch: an older one says nothing of the keys given since. */
+export function noteFreshShells(
+  sessions: ReadonlyArray<{ id: string; recoveredAgentUnconfirmed?: boolean }>,
+  deps: { taskOf: (sessionId: string) => string | null; replaced: (taskId: string) => boolean } = {
+    taskOf: (id) => {
+      const owner = taskOfPane(id);
+      return owner && owner.gen !== undefined && owner.gen === getWorkerSlots().launchOf(owner.taskId)?.gen ? owner.taskId : null;
+    },
+    replaced: (taskId) => getSecretUseLog()?.paneReplaced(taskId) ?? false,
+  },
+): void {
+  for (const s of sessions) {
+    if (s.recoveredAgentUnconfirmed !== true || freshPanes.has(s.id)) continue;
+    const taskId = deps.taskOf(s.id);
+    if (taskId && deps.replaced(taskId)) freshPanes.add(s.id);
+  }
+}
+
+export function __resetFreshPanesForTesting(): void {
+  freshPanes.clear();
 }

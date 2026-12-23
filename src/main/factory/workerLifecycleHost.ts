@@ -8,6 +8,7 @@
 import { getConnectorStore, onConnectorLibraryChanged } from './connectorStore';
 import { getSecretUseLog, recordSignInUse } from './vaultLog';
 import { KEYS_LOCKED } from './vaultAccess';
+import { noteFreshShells } from './vaultHolders';
 import { isVaultLocked } from './vaultLock';
 import { gatewayLossNotice, gatewayReadyRefusal, gatewayShapeRefusal, gatewayTasksCutByRestart, getWorkerGateways, createWorkerCallWriter, installWorkerGateway, isTaskEnded, workerGatewayOAuth } from '../connectors/workerGateway';
 import { checkConnector } from '../connectors/checkConnector';
@@ -291,7 +292,11 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
     entries: () => getWorkspaceMirror().getEntries(),
     // Asked with the daemon's recovery state: a read while it still restores
     // its sessions is no read (taskWorkspaceLiveness.ts).
-    readSessions: async () => parseSessionRead(await rpc('daemon.listSessions', { withRecovery: true })),
+    readSessions: async () => {
+      const read = parseSessionRead(await rpc('daemon.listSessions', { withRecovery: true }));
+      noteFreshShells(read.sessions);
+      return read;
+    },
     workspaceRow: (ws) => ledger.findByTaskWorkspace(ws),
     row: (taskId) => ledger.get(taskId),
     // The window runs from the task's last recorded launch (#2411), as the
@@ -724,7 +729,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       taskTainted: (taskId) => ledger.get(taskId)?.dispatch?.origin.tainted !== false,
       // A task with signed-in connections starts again only in a new pane.
       gatewayTask: (taskId) => gatewayNames(taskId).length > 0,
-      keysLocked: (taskId) => (isVaultLocked() && getSecretUseLog()?.tasksGivenKeys().has(taskId) ? `the worker's terminal still holds a key, and ${KEYS_LOCKED}` : null),
+      keysLocked: (taskId, pane) => (noteFreshShells([pane]), isVaultLocked() && getSecretUseLog()?.tasksGivenKeys().has(taskId) ? `the worker's terminal still holds a key, and ${KEYS_LOCKED}` : null),
       senderConversationTainted: (botId) => conversationMarks(botId)?.tainted !== false,
       senderSignedIn: conversationSignedIn,
       senderTainted: runningWakeTainted,

@@ -834,6 +834,10 @@ describe('a research task (scratch folder, no worktree)', () => {
     const idle = async () => [session({ agentProcessAlive: false, commandRunning: false })];
     const why = 'the terminal still holds a key';
     expect(await resumeWorker({ store, listSessions: idle, typeLine, keysLocked: () => why, now: () => 9_000 }, task.id, { kind: 'owner' })).toMatchObject({ ok: false, code: 'not_now', message: why });
+    // It is shown the pane as the daemon reports it.
+    const told = vi.fn(() => why);
+    await resumeWorker({ store, listSessions: async () => [session({ agentProcessAlive: undefined, commandRunning: false, recoveredAgentUnconfirmed: true })], typeLine, keysLocked: told, now: () => 9_000 }, task.id, { kind: 'owner' });
+    expect(told).toHaveBeenCalledWith(task.id, expect.objectContaining({ recoveredAgentUnconfirmed: true }));
     let asked = 0;
     expect(await resumeWorker({ store, listSessions: idle, typeLine, keysLocked: () => (asked++ > 0 ? why : null), now: () => 9_000 }, task.id, { kind: 'owner' })).toMatchObject({ ok: false, code: 'not_now', message: why });
     expect(typeLine).not.toHaveBeenCalled();
