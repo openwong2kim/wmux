@@ -439,6 +439,14 @@ describe('WorkerGatewayRegistry', () => {
     expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth: r.oauth, sandbox: async () => ({ ok: true }), listTools, recordUse: () => true })).toMatch(/locked all keys/);
   });
 
+  it('Lock all while the sign-in is being read lists nothing', async () => {
+    const r = await rig();
+    const listTools = vi.fn(async () => ({ status: 'ready' as const }));
+    const oauth = { ...fakeOAuth(), accessToken: async () => { setVaultLocked(true); setVaultLocked(false); return 'token'; } };
+    expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth, sandbox: async () => ({ ok: true }), listTools: listTools as never, recordUse: () => true })).toMatch(/locked all keys/);
+    expect(listTools).not.toHaveBeenCalled();
+  });
+
   it('Lock all closes the running app\'s leases, and their tasks\' bots are told why', async () => {
     const up = await upstream();
     const connector = connectorAt(up.url);
@@ -533,7 +541,11 @@ describe('accepting a task with signed-in connections', () => {
     const readOnly = vi.fn(async () => ({ status: 'ready' as const, toolCount: 2, toolNames: ['read_page', 'delete_page'], readOnlyToolNames: ['read_page'], checkedAt: 1 }));
     const base = { connectors: [c], sandbox: sandboxOk, listTools: readOnly, recordUse: () => true };
     // Recorded before the sign-in is used; not recorded, not used.
-    expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(), recordUse: () => false })).toMatch(/record of its use/);
+    // Not recorded: the sign-in is not even refreshed.
+    const unread = fakeOAuth();
+    const accessToken = vi.spyOn(unread, 'accessToken');
+    expect(await gatewayReadyRefusal({ ...base, oauth: unread, recordUse: () => false })).toMatch(/record of its use/);
+    expect(accessToken).not.toHaveBeenCalled();
     expect(readOnly).not.toHaveBeenCalled();
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth() })).toBeNull();
     expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` }, expect.any(AbortSignal));

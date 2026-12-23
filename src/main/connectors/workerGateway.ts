@@ -184,26 +184,24 @@ export async function gatewayReadyRefusal(input: GatewayReadyInput): Promise<str
   for (const c of input.connectors) {
     if (isVaultLocked()) return `the sign-in of ${c.name} is not used, because ${signInNotUsed()}`;
     if (input.oauth.awaitingConsent(c.id)) return `the sign-in of ${c.name} is waiting for the owner; ask them to finish it in Plugins › Connectors`;
-    let token: string | undefined;
-    try {
-      token = await input.oauth.accessToken(c.id);
-    } catch {
-      token = undefined;
-    }
-    if (!token) return `${c.name} needs the owner to sign in again: ask them to sign in to it in Plugins › Connectors`;
+    // Recorded first: reading the token may already refresh the sign-in.
     if (!input.recordUse(c)) return `the sign-in of ${c.name} is not used, because ${signInNotUsed()}`;
-    let listed: ConnectorCheckResult;
-    // Lock all ends the listing under way.
+    // Lock all ends the listing under way, also one still reading the token.
     const listing = new AbortController();
     const offLock = onVaultLocked(() => listing.abort());
+    let listed: ConnectorCheckResult | null;
     try {
-      listed = await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` }, listing.signal);
+      const token = await input.oauth.accessToken(c.id).catch(() => undefined);
+      listed = token && !listing.signal.aborted
+        ? await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` }, listing.signal)
+        : null;
     } catch {
       listed = { status: 'failed' };
     } finally {
       offLock();
     }
     if (listing.signal.aborted) return `the sign-in of ${c.name} is not used, because ${KEYS_LOCKED}`;
+    if (!listed) return `${c.name} needs the owner to sign in again: ask them to sign in to it in Plugins › Connectors`;
     if (listed.status !== 'ready') return `the tools of ${c.name} could not be listed now (${listed.status}); try again later`;
     const readOnly = new Set(listed.readOnlyToolNames ?? []);
     const writes = c.tools.mode === 'listed' ? c.tools.allowed.filter((t) => !readOnly.has(t)) : ['(all tools)'];
@@ -394,12 +392,13 @@ export class WorkerGatewayRegistry {
       if (isVaultLocked()) throw new Error('Locked meanwhile');
       return { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` };
     };
-    // A sign-in that cannot be refreshed now is refused before anything starts.
-    await headers();
-    // One line per lease, however many requests it then serves.
+    // One line per lease, however many requests it then serves; before
+    // the first read of the token, which may refresh the sign-in.
     if (!(this.deps.recordUse ?? recordSignInUse)({ actor: 'bot', purpose: 'worker_connection', botId, taskId, signIns: [c.name] })) {
       throw new Error(`the sign-in of ${c.name} is not used, because ${signInNotUsed()}`);
     }
+    // A sign-in that cannot be refreshed now is refused before anything starts.
+    await headers();
     const gateway = await (this.deps.gateway ?? createTerminalGateway)({
       getConnector: () => this.deps.connector(c.id) ?? undefined,
       headers,

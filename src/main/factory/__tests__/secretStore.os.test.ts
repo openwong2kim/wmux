@@ -666,6 +666,17 @@ describe('a key\'s rule', () => {
     expect(usesText().trim().split('\n')).toHaveLength(1);
   });
 
+  it('a stored value wrapped over two lines in the title, or with spaces of its own, does not reach the line', () => {
+    const s = open();
+    s.set('NPM_TOKEN', 'abcdefghijklmnop', { requestedBy: A });
+    s.set('PASS_TOKEN', 'one two three four', { requestedBy: A });
+    const titles = ['use abcdefgh\nijklmnop now', 'use one two\n three four now'].map((title) => {
+      s.release({ names: ['NPM_TOKEN'], botId: A }, { actor: 'bot', purpose: 'worker', taskId: 'wtask-1', title });
+      return JSON.parse(usesText().trim().split('\n').at(-1) as string).title;
+    });
+    expect(titles).toEqual(['use [secret:NPM_TOKEN] now', 'use [secret:PASS_TOKEN] now']);
+  });
+
   it('no line, no value: a full disk, a line cut short or a failed sync refuses, leaves whole lines, and asks for no new key', () => {
     const full = () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); };
     let io: Partial<typeof fs> = {};

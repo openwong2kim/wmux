@@ -158,6 +158,26 @@ describe('OwnerRequestAnswers', () => {
     expect([allowed, declined, sent]).toEqual([[at], [at], []]);
   });
 
+  it('allowed, but the card could not close: Allow stays to try again, with no Don\'t allow and nothing to type', async () => {
+    let changed: () => void = () => undefined;
+    let notAllowed = true;
+    let answer: SecretDeclineResult = { ok: false, code: 'not_saved', message: 'try again' };
+    setFactoryBotPort({ ...botPort, subscribe: (cb: () => void) => { changed = cb; return () => undefined; } } as never);
+    setBotSecretPort({ ...secretPort, state: async () => ({ ok: true, stored: true, connection: false, notAllowed }), allow: async (req) => { allowed.push(req); notAllowed = false; return answer; } });
+    act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
+    await flush();
+    const button = (id: string) => container.querySelector(`[data-testid="secret-request-${id}"]`) as HTMLButtonElement | null;
+    await act(async () => button('allow')!.click());
+    await act(async () => changed());
+    await flush();
+    expect(['enter', 'decline', 'not-allowed'].map(button)).toEqual([null, null, null]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('try again');
+    answer = { ok: true };
+    await act(async () => button('allow')!.click());
+    expect(allowed).toHaveLength(2);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('Enter key → dialog with the bot and env name, the bot\'s words as plain text; the value is sent once and cleared', async () => {
     act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
     await act(async () => {
