@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcRouter } from '../../RpcRouter';
 import { registerInputRpc } from '../input.rpc';
-import type { DeliveryPresence } from '../../../../shared/deliveryPresence';
+import { shownOf, type DeliveryPresence, type UnsentPaste } from '../../../../shared/deliveryPresence';
 import type { BrowserWindow } from 'electron';
 import type { PTYManager } from '../../../pty/PTYManager';
 import { sendToRenderer } from '../_bridge';
@@ -39,9 +39,9 @@ let turnStartedAt: number | undefined;
  * #3393 — a daemon with the pane delivery lock: it holds an unsent paste itself. `held` is what it reports per pane,
  * `reports` what main told it, `accept` whether it takes a report. Null: an older daemon (main's own record).
  */
-let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; token: string; text?: string }>; accept: boolean; dropped?: number;
+let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; token: string; paste?: UnsentPaste }>; accept: boolean; dropped?: number;
   /** Its answer to a take-back (absent: a daemon without one), and the text each was asked with (undefined: a held one). */
-  takeBack?: 'gone' | 'left' | 'no-box' | 'unknown'; asked?: Array<string | undefined> } | null;
+  takeBack?: 'gone' | 'left' | 'no-box' | 'unknown'; asked?: Array<UnsentPaste | undefined> } | null;
 /** How many of the daemon's next agent-state reads fail (a timeout). */
 let unreadable: number;
 /** How many times the daemon counts each held write (its chunks that landed). */
@@ -85,8 +85,8 @@ function harness() {
         return { ok: true as const, written: heldChunks };
       },
       ...(daemonHold.takeBack ? {
-        takeBackPaste: async (id: string, _token: string, text?: string) => {
-          (daemonHold!.asked ??= []).push(text);
+        takeBackPaste: async (id: string, _token: string, paste?: UnsentPaste) => {
+          (daemonHold!.asked ??= []).push(paste);
           const answer = daemonHold!.takeBack!;
           if (answer === 'gone') daemonHold!.held[id] = false;
           if (answer === 'left') daemonHold!.held[id] = true;
@@ -95,8 +95,8 @@ function harness() {
           return answer;
         },
       } : {}),
-      reportUnsentPaste: async (id: string, token: string, text?: string) => {
-        daemonHold?.reports.push({ id, token, ...(text !== undefined ? { text } : {}) });
+      reportUnsentPaste: async (id: string, token: string, paste?: UnsentPaste) => {
+        daemonHold?.reports.push({ id, token, ...(paste ? { paste } : {}) });
         // An answer lost on the way (a timeout): nothing recorded.
         if (daemonHold?.dropped) {
           daemonHold.dropped -= 1;
@@ -307,7 +307,7 @@ describe('a paste left unsent in the input box (#3390)', () => {
       daemonHold = { held: {}, reports: [], accept: true };
       const wiring = harness();
       await leaveUnsent(wiring);
-      expect(daemonHold.reports).toEqual([{ id: 'pty-a', token: 'tok-1', text: 'pointer' }]);
+      expect(daemonHold.reports).toEqual([{ id: 'pty-a', token: 'tok-1', paste: shownOf('pointer') }]);
       expect(logs.some((line) => line.includes('recorded before its writes were counted'))).toBe(false);
       // Held by the daemon: refused, nothing written.
       answers = [PROCESS];
@@ -360,8 +360,7 @@ describe('a paste left unsent in the input box (#3390)', () => {
       daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone' };
       const wiring = harness();
       await leaveUnsent(wiring);
-      expect(daemonHold.reports).toEqual([{ id: 'pty-a', token: 'tok-1', text: expect.any(String) }]);
-      expect(daemonHold.reports[0]?.text).not.toContain('\x1b');
+      expect(daemonHold.reports).toEqual([{ id: 'pty-a', token: 'tok-1', paste: shownOf('pointer') }]);
       expect(daemonHold.asked).toBeUndefined();
       answers = [PROCESS];
       expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: true });
@@ -390,7 +389,7 @@ describe('a paste left unsent in the input box (#3390)', () => {
         expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code'), String(takeBack)).toMatchObject({ ok: false, pasted: true, cleared });
         expect(writes.filter((w) => w.data === '\x15'), String(takeBack)).toHaveLength(ctrlU);
         expect(daemonHold.reports, String(takeBack)).toHaveLength(reported);
-        if (takeBack) expect(daemonHold.asked).toEqual([REMINDER]);
+        if (takeBack) expect(daemonHold.asked).toEqual([shownOf(REMINDER)]);
       }
     });
 

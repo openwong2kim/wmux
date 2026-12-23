@@ -17,6 +17,7 @@ import { waitFor } from '../../test-utils/waitFor';
 import { NOT_FIRST_PARTY } from '../../shared/daemonFirstParty';
 import { DAEMON_RPC_TIMEOUT_MS } from '../../shared/timeouts';
 import { PANE_LOCK_DAEMON_WAIT_MS } from '../../daemon/paneDeliveryLock';
+import { BOX_ERASE_BUDGET_MS } from '../../daemon/unsentPasteHold';
 
 type Rpc = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -95,7 +96,7 @@ describe('DaemonClient held writes under pressure', () => {
     expect(datas).toHaveLength(3);
   });
 
-  it("the daemon writer funnel's RPCs wait for the pane's lock on top of the usual timeout", async () => {
+  it("the daemon writer funnel's RPCs wait for the pane's lock and two take-backs on top of the usual timeout", async () => {
     const timeouts: Array<number | undefined> = [];
     const c = client(async () => ({ result: 'sent' }));
     (c as unknown as { rpc: (m: string, p: unknown, o?: { timeoutMs?: number }) => Promise<unknown> }).rpc = async (_m, _p, o) => {
@@ -104,7 +105,8 @@ describe('DaemonClient held writes under pressure', () => {
     };
     await c.deliverScheduledPrompt({ id: 's', agentSlug: 'claude', incarnationId: 'i', prompt: 'p' });
     await c.deliverCallerNudge({ id: 's', agentSlug: 'claude', incarnationId: 'i', prompt: 'p' });
-    expect(timeouts).toEqual([DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS, DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS]);
+    const funnel = DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS + 2 * BOX_ERASE_BUDGET_MS;
+    expect(timeouts).toEqual([funnel, funnel]);
   });
 });
 

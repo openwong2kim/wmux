@@ -243,25 +243,53 @@ function scrolledPlaceholderOf(shown: string, pasted: PastedText): boolean {
 const shownInput = (rows: readonly string[]): string =>
   squash(rows.map((row, i) => (i === 0 ? row.replace(/^\s*[❯›][ \u00a0]*/, '') : row).trim()).join(''));
 
+/** What a recognised input box holds: its text without whitespace ('' = proven empty), and the same as drawn, row by row. */
+export interface BoxInput {
+  text: string;
+  drawn: string;
+}
+
 /**
- * What a recognised input box holds ('' = proven empty), whitespace removed.
  * Null is no answer, never "empty": no frame, cells the read could not see, a
  * dialog or a mode over the box, or no composer wmux can read.
  */
-export function boxInput(frame: DeliveryFrame | null): string | null {
+export function boxInput(frame: DeliveryFrame | null): BoxInput | null {
   if (!frame) return null;
   for (const slug of Object.keys(PLAIN_PROMPT) as PlainPromptAgent[]) {
-    const { verdict, span } = PLAIN_PROMPT[slug](frame.rows, 'paste');
+    // A suggestion dimmed into an empty box reads as empty in the paste phase only.
+    if (PLAIN_PROMPT[slug](frame.rows, 'paste').verdict === 'plain') return { text: '', drawn: '' };
+    // The enter phase does not take the box's own text for a dialog.
+    const { verdict, span } = PLAIN_PROMPT[slug](frame.rows, 'enter');
     if (!span) continue;
-    if (verdict === 'plain') return '';
-    return verdict === 'busy' ? shownInput(frame.rows.slice(span.from, span.to)) || null : null;
+    if (verdict !== 'plain') return null;
+    const rows = frame.rows.slice(span.from, span.to);
+    return { text: shownInput(rows), drawn: rows.map((row) => row.trimEnd()).join('\n') };
   }
   return null;
 }
 
-/** Whether `left` (boxInput) can be what is left of `first`, the box showing exactly `text`, after rows were erased from its end. */
-export function isRestOfPaste(left: string, first: string, text: string): boolean {
-  return first.startsWith(left) || squash(text).includes(left);
+/** Whether the text shows on a plain line: wholly seen, and no input box is on screen. */
+export function onPlainLine(frame: DeliveryFrame | null, pasted: PastedText): boolean {
+  if (!frame || unseenFrom(frame.rows, 0)) return false;
+  const boxed = (Object.keys(PLAIN_PROMPT) as PlainPromptAgent[]).some((slug) => PLAIN_PROMPT[slug](frame.rows, 'enter').span);
+  return !boxed && frameShowsPaste(frame, pasted);
+}
+
+const placeholderShape = (text: string): string => text.replace(/\d+/g, '0');
+/** Claude's placeholder, whitespace removed and each number as 0. */
+const PLACEHOLDER_SHAPE = '[Pastedtext#0+0lines]';
+
+/** Whether a box that showed exactly this paste showed it whole, or as the agent's own collapsed form: not only its start. */
+export const showsWholePaste = (first: string, pasted: PastedText): boolean =>
+  pasted.text !== undefined || PLACEHOLDER_SHAPE.includes(placeholderShape(first)) || first.replace(SQUASHED_PLACEHOLDER, '') === '';
+
+/**
+ * Whether `left` can be what is left of `first` (BoxInput text, the box showing exactly this paste) after rows were
+ * erased from its end. A narrow box scrolls an earlier part back into view, of the text or of its placeholder.
+ */
+export function isRestOfPaste(left: string, first: string, pasted: PastedText): boolean {
+  if (first.startsWith(left) || (pasted.text !== undefined && squash(pasted.text).includes(left))) return true;
+  return PLACEHOLDER_SHAPE.includes(placeholderShape(first)) && PLACEHOLDER_SHAPE.includes(placeholderShape(left));
 }
 
 /**

@@ -225,7 +225,7 @@ import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
 import { isTaskState, TERMINAL_STATES, type AgentStatus, type Message, type Task } from '../shared/types';
 import { ProcessMonitor } from './ProcessMonitor';
 import { processHoldsForeground } from './agentForeground';
-import { SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence } from '../shared/deliveryPresence';
+import { SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
 import { deliveryPresence, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
@@ -545,6 +545,25 @@ let paneTreePausesRef: PaneTreePauses | null = null;
 /** Whether the pane's process tree is paused: every writer leaves the pane alone. */
 function treePaused(id: string): boolean {
   return paneTreePausesRef?.isPaused(id) === true;
+}
+
+/** What a pasted text looks like (shownOf), as an RPC's params carry it; absent fields were not sent or not valid. */
+function shownFieldsOf(params: Record<string, unknown>): Partial<ShownPaste> {
+  const count = (v: unknown): number | undefined => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined);
+  const shownProbe = typeof params['shownProbe'] === 'string' ? params['shownProbe'].slice(0, 64) : undefined;
+  const shownLines = count(params['shownLines']);
+  const shownChars = count(params['shownChars']);
+  const shownText = typeof params['shownText'] === 'string' && params['shownText'].length <= SHOWN_TEXT_MAX ? params['shownText'] : undefined;
+  return {
+    ...(shownProbe ? { shownProbe } : {}), ...(shownLines !== undefined ? { shownLines } : {}),
+    ...(shownChars !== undefined ? { shownChars } : {}), ...(shownText !== undefined ? { shownText } : {}),
+  };
+}
+
+function shownPasteOf(params: Record<string, unknown>): ShownPaste | undefined {
+  const { shownProbe, shownLines, shownChars, shownText } = shownFieldsOf(params);
+  if (!shownProbe || shownLines === undefined || shownChars === undefined) return undefined;
+  return { shownProbe, shownLines, shownChars, ...(shownText !== undefined ? { shownText } : {}) };
 }
 /** Set where the leases are built: the lease names a pane holds, and the
  *  nudge that tells a resumed pane one of them lapsed while it was paused. */
@@ -5378,13 +5397,27 @@ function registerRpcHandlers(
     },
     log: (line) => log('info', line),
   });
-  /** Ctrl+U into the pane, counted like any write; false: no session. */
+  /** Ctrl+U into the pane, counted like any write; false: no session, or its process tree is paused. */
   const eraseLineIn = (id: string): boolean => {
     const managed = sessionManager.getSession(id);
-    if (!managed) return false;
+    // A paused tree would take the key only once it runs again.
+    if (!managed || treePaused(id)) return false;
     managed.ptyProcess.write('\x15');
     managed.bridge.noteInput('\x15');
     return true;
+  };
+  /** The text the box holds is a person's: not wmux's own unsent paste, which the delivery takes back itself. */
+  const personDraft = (id: string): boolean =>
+    sessionManager.getSession(id)?.bridge.hasDraft() === true && unsentPasteHolds?.held(id) !== true;
+  /** A nudge's view of the pane's input; undefined when the session is gone. */
+  const nudgeInput = (id: string) => {
+    const bridge = sessionManager.getSession(id)?.bridge;
+    return bridge && { hasDraft: () => personDraft(id), isKeyInputQuietFor: (ms: number) => bridge.isKeyInputQuietFor(ms) };
+  };
+  /** Under the pane's lock: a held paste is taken back first where that can be done, then the send looks at the hold. */
+  const afterTakeBack = <T>(id: string, send: () => Promise<T>) => async (): Promise<T> => {
+    await unsentPasteHolds?.free(id);
+    return send();
   };
   paneLocks.onHeldWrite = (id) => unsentPasteHolds?.wrote(id);
   sessionManager.on('session:died', (payload: { id: string }) => unsentPasteHolds?.sessionEnded(payload.id));
@@ -5443,24 +5476,24 @@ function registerRpcHandlers(
     const id = typeof params['id'] === 'string' ? params['id'] : '';
     const token = typeof params['token'] === 'string' ? params['token'] : '';
     if (!token || !paneLocks.holds(id, token, ctx.clientId)) return { ok: false, error: 'not held' };
-    // The text stays in memory, to take it back later; it is never logged. An older main sends none.
-    const text = typeof params['text'] === 'string' ? params['text'] : undefined;
+    // What it looks like stays in memory, to take it back later; it is never logged. An older main sends none.
+    const shown = shownPasteOf(params);
     // Already held: a take-back whose answer main missed recorded it, and follows its own keys.
     if (unsentPasteHolds?.held(id)) return { ok: true };
-    return { ok: unsentPasteHolds?.record(id, 'main delivery', text) === true };
+    return { ok: unsentPasteHolds?.record(id, 'main delivery', shown, params['onlyCopy'] === true) === true };
   });
-  // Main's delivery, holding the pane, asks for a paste to be taken back: with `text`, the one it just left in the box
+  // Main's delivery, holding the pane, asks for a paste to be taken back: with `shown…`, the one it just left in the box
   // (its own check found it there); without, the one the pane is held for. `result` is unsentPasteHold.ts's answer.
   pipeServer.onRpc('daemon.session.takeBackPasteV1', async (params, ctx) => {
     if (!firstPartyOnly(ctx.clientId, 'daemon.session.takeBackPasteV1')) return { ok: false, error: 'not allowed' };
     const id = typeof params['id'] === 'string' ? params['id'] : '';
     const token = typeof params['token'] === 'string' ? params['token'] : '';
     if (!token || !paneLocks.holds(id, token, ctx.clientId) || !unsentPasteHolds) return { ok: false, error: 'not held' };
-    const text = typeof params['text'] === 'string' ? params['text'] : undefined;
+    const shown = shownPasteOf(params);
     // Main may give up on a slow answer and release the pane: no key after that.
     const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);
-    if (text === undefined) return { ok: true, result: (await unsentPasteHolds.free(id, locked)) ? 'gone' : 'left' };
-    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', text, locked) };
+    if (!shown) return { ok: true, result: (await unsentPasteHolds.free(id, locked)) ? 'gone' : 'left' };
+    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked }) };
   });
 
   // wmux_search_history (history/historySearch.ts): main resolves the
@@ -5837,7 +5870,7 @@ function registerRpcHandlers(
         managed.bridge.noteInput(data);
         return true;
       },
-      paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat', PANE_LOCK_DAEMON_WAIT_MS, send),
+      paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),
       unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
       emit: (id, data, clients) => {
         nativeChatBridge?.nudgeQueue(id);
@@ -5936,7 +5969,7 @@ function registerRpcHandlers(
       managed.bridge.noteInput(data);
       return true;
     },
-    paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat', PANE_LOCK_DAEMON_WAIT_MS, send),
+    paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),
     unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
     receipts: chatSendReceipts,
     cancelReceipts: chatCancelReceipts,
@@ -6952,14 +6985,7 @@ function registerRpcHandlers(
   pipeServer.onRpc('daemon.deliveryPresence', async (params) => {
     const id = typeof params['id'] === 'string' ? params['id'] : '';
     const expectAgent = isAgentSlug(params['expectAgent']) ? params['expectAgent'] : undefined;
-    const shownProbe = typeof params['shownProbe'] === 'string' ? params['shownProbe'].slice(0, 64) : undefined;
-    const count = (v: unknown): number | undefined => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined);
-    const shownLines = count(params['shownLines']);
-    const shownChars = count(params['shownChars']);
-    const shownText = typeof params['shownText'] === 'string' && params['shownText'].length <= SHOWN_TEXT_MAX ? params['shownText'] : undefined;
-    const check: DeliveryCheck = params['phase'] === 'enter'
-      ? { phase: 'enter', ...(shownProbe ? { shownProbe } : {}), ...(shownLines !== undefined ? { shownLines } : {}), ...(shownChars !== undefined ? { shownChars } : {}), ...(shownText !== undefined ? { shownText } : {}) }
-      : { phase: 'paste' };
+    const check: DeliveryCheck = params['phase'] === 'enter' ? { phase: 'enter', ...shownFieldsOf(params) } : { phase: 'paste' };
     return deliveryPresence(presenceDeps, id, expectAgent, check);
   });
   deliveryPresenceRef = (id, check) => deliveryPresence(presenceDeps, id, undefined, check);
@@ -6978,8 +7004,8 @@ function registerRpcHandlers(
         const live = sessionManager.getSession(id);
         if (live !== managed || (live.meta.state !== 'attached' && live.meta.state !== 'detached')) return false;
         const { bridge } = live;
-        return !bridge.isMuted && !bridge.isTurnOpen() && bridge.getAgentStatus() !== 'running' && bridge.isKeyInputQuiet()
-          && unsentPasteHolds?.held(id) !== true;
+        // Not refused for a held unsent paste: it is taken back only once the box can be read, and a redraw types nothing.
+        return !bridge.isMuted && !bridge.isTurnOpen() && bridge.getAgentStatus() !== 'running' && bridge.isKeyInputQuiet();
       },
       composerUnseen: async () => claudeComposerUnseen((await queuedComposerRows(sessionManager, id))?.rows ?? null),
       size,
@@ -7103,6 +7129,8 @@ function registerRpcHandlers(
       // while the box shows exactly its own text, or else held.
       presence: (check) => deliveryPresence(presenceDeps, id, agentSlug, check),
       eraseLine: () => eraseLineIn(id),
+      // wmux's own lines are notices of something kept elsewhere; a prompt of the owner's or a peer's is not repeated.
+      onlyCopy: author !== 'wmux',
       log: (line) => log('info', line),
     }));
     return result ?? 'busy';
@@ -7211,7 +7239,7 @@ function registerRpcHandlers(
     return deliverCallerNudge(prompt, {
       // A caller whose own agent is signed out waits too: its turn could only fail.
       usageHeld: () => usageLimits?.holds(id) === true || treePaused(id) || signedOutPanes.has(id),
-      input: () => sessionManager.getSession(id)?.bridge,
+      input: () => nudgeInput(id),
       refreshDraft: async () => draftOnScreen?.(id),
       deliver: (opts) => deliverPromptToSessionNow(id, agentSlug, incarnationId, prompt, opts, 'caller nudge', 'wmux'),
     });
@@ -7226,7 +7254,7 @@ function registerRpcHandlers(
   ): Promise<SessionPromptScheduleResult> => {
     // A human draft in the composer is a wait, not a failure: answering
     // 'busy' keeps the pane armed and retries once the draft is sent or cleared.
-    if (sessionManager.getSession(id)?.bridge.hasDraft() === true && (await draftOnScreen?.(id)) !== false) return 'busy';
+    if (personDraft(id) && (await draftOnScreen?.(id)) !== false) return 'busy';
     return deliverPromptToSessionNow(id, slug, incarnationId, USAGE_LIMIT_CONTINUE_PROMPT, {
       // A turn that died on the limit (or on a provider error) leaves the pane at `error`.
       acceptError: true,
@@ -7236,7 +7264,7 @@ function registerRpcHandlers(
       // Refused before the first write, nothing was typed: 'busy', not 'error',
       // so a draft that appeared since the check above does not cost the try.
       authorized: async (stage) => (stage === 'submit' ? stillWanted()
-        : (stillWanted() && sessionManager.getSession(id)?.bridge.hasDraft() !== true) || 'busy'),
+        : (stillWanted() && !personDraft(id)) || 'busy'),
     }, writer, 'wmux', trust);
   };
   const isVerifiedCodex = (id: string): boolean => {
@@ -7388,7 +7416,7 @@ function registerRpcHandlers(
     const reply = await deliverCallerNudge(line, {
       accepts: isLeaseNudge,
       usageHeld: () => usageLimits?.holds(ptyId) === true || treePaused(ptyId),
-      input: () => sessionManager.getSession(ptyId)?.bridge,
+      input: () => nudgeInput(ptyId),
       refreshDraft: async () => draftOnScreen?.(ptyId),
       deliver: (opts) => deliverPromptToSessionNow(ptyId, slug, incarnationId, line, {
         ...opts,
@@ -11575,7 +11603,9 @@ async function main(): Promise<void> {
     // not wait for it; a held pane is tried again on a later tick.
     paneLock: async (id) => {
       const token = await paneLocks.acquire(id, { key: 'daemon:channel wake' }, 0);
-      return token ? () => paneLocks.release(id, token) : null;
+      if (!token) return null;
+      await unsentPasteHolds?.free(id).catch(() => false);
+      return () => paneLocks.release(id, token);
     },
     // #3393 — a pane holding an earlier paste left unsubmitted gets no nudge; a nudge left in the box records one.
     unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },

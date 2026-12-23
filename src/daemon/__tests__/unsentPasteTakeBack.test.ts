@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { UnsentPasteHolds, deliverUnderHold } from '../unsentPasteHold';
 import { frameShowsPaste, type DeliveryFrame } from '../deliveryComposer';
-import type { DeliveryCheck, DeliveryPresence } from '../../shared/deliveryPresence';
+import { shownOf, type DeliveryCheck, type DeliveryPresence } from '../../shared/deliveryPresence';
 
 const NUDGE = '[wmux] new A2A task 7d617dd6 from wmux.w243-16_claude_ — title: "Next_ text wmux could not send stays in the input box" — a2a_task_query task_id:task-7d617dd6-dd1c-4019-8916-f30a7e8ade7f';
 
@@ -16,27 +16,33 @@ class Box {
   overlay: string[] | null = null;
   /** The collapsed form Claude draws for a long paste. */
   collapsed: string | null = null;
+  maxRows = 99;
+  /** Drawn right above the top rule. */
+  above: string[] = [];
   constructor(readonly cols: number) {}
   private lines(): string[] {
     const width = this.cols - 4;
     const shown = this.collapsed ?? this.text;
-    const out: string[] = [];
-    for (let at = 0; at < shown.length; at += width) out.push(shown.slice(at, at + width));
-    return out;
+    if (!shown) return [];
+    return shown.split('\n').flatMap((line) => Array.from({ length: Math.max(1, Math.ceil(line.length / width)) }, (_, i) => line.slice(i * width, (i + 1) * width)));
   }
   rows(): number { return this.lines().length; }
   frame(): DeliveryFrame | null {
     if (this.hidden) return null;
     if (this.overlay) return { rows: this.overlay, cursorRow: this.overlay.length - 1 };
     const rule = '─'.repeat(this.cols);
-    const lines = this.lines();
-    const rows = ['⏺ Done.', '', rule, `❯\u00a0${lines[0] ?? ''}`, ...lines.slice(1).map((l) => `  ${l}`), rule, '  ? for shortcuts'];
-    return { rows, cursorRow: 3 + Math.max(0, lines.length - 1) };
+    // A box with little room scrolls to its end.
+    const lines = this.lines().slice(-this.maxRows);
+    const rows = ['⏺ Done.', '', ...this.above, rule, `❯\u00a0${lines[0] ?? ''}`, ...lines.slice(1).map((l) => `  ${l}`), rule, '  ? for shortcuts'];
+    return { rows, cursorRow: 3 + this.above.length + Math.max(0, lines.length - 1) };
   }
   paste(text: string): void { this.text += text; this.keys++; }
   type(text: string): void { this.text += text; this.keys++; }
   ctrlU(): boolean {
-    const kept = this.lines().slice(0, -1).join('');
+    // One visual row; on an empty line, the line break before it.
+    const shown = this.collapsed ?? this.text;
+    const last = this.lines().at(-1) ?? '';
+    const kept = last ? shown.slice(0, -last.length) : shown.slice(0, -1);
     if (this.collapsed !== null) { this.collapsed = kept || null; if (!kept) this.text = ''; } else this.text = kept;
     this.keys++;
     return true;
@@ -81,7 +87,7 @@ describe('takeBack: the screen by the time it is asked', () => {
     holds.wrote('p');
     set(box);
     const keys = box.keys;
-    const result = await holds.takeBack('p', 'main delivery', NUDGE);
+    const result = await holds.takeBack('p', 'main delivery', shownOf(NUDGE));
     return { result, typed: box.keys - keys, held: holds.held('p') };
   };
 
@@ -102,7 +108,7 @@ describe('takeBack: the screen by the time it is asked', () => {
     const frame = box.frame.bind(box);
     box.frame = () => { clock += 1_000; return frame(); };
     const from = clock;
-    expect(await holds.takeBack('p', 'main delivery', NUDGE)).toBe('left');
+    expect(await holds.takeBack('p', 'main delivery', shownOf(NUDGE))).toBe('left');
     expect(clock - from).toBeLessThan(10_000);
     expect(holds.held('p')).toBe(true);
   });
@@ -115,7 +121,7 @@ describe('a delivery that meets the hold', () => {
     const holds = holdsFor(box);
     box.paste(text);
     holds.wrote('p');
-    holds.record('p', 'main delivery', text);
+    holds.record('p', 'main delivery', shownOf(text));
     clock += 1_000;
     return { box, holds };
   };
@@ -163,6 +169,57 @@ describe('a delivery that meets the hold', () => {
       expect(await holds.free('p')).toBe(true);
       expect(box.collapsed).toBeNull();
     }
+  });
+
+  it('erases several lines with a blank one between: joining a line is progress too', async () => {
+    const { box, holds } = left(120, 'first line\n\n\nsecond line');
+    expect(await holds.free('p')).toBe(true);
+    expect(box.text).toBe('');
+  });
+
+  it('erases a placeholder whose start had scrolled out of a narrow box', async () => {
+    const { box, holds } = left(14, Array.from({ length: 11 }, (_, i) => `line ${i}`).join('\n'));
+    box.collapsed = '[Pasted text #1 +10 lines]';
+    box.maxRows = 2;
+    expect(await holds.free('p')).toBe(true);
+    expect(box.collapsed).toBeNull();
+  });
+
+  it('erases a text that itself quotes a dialog', async () => {
+    const quoting = '[wmux] new A2A task 1 — title: "Do you want to proceed? Esc to cancel" — a2a_task_query';
+    const { box, holds } = left(60, quoting);
+    expect(await holds.free('p')).toBe(true);
+    expect(box.text).toBe('');
+  });
+
+  it('a paste too long to be sent along is known by its placeholder alone', async () => {
+    const long = `${'x'.repeat(99)}\n`.repeat(900);
+    expect(shownOf(long).shownText).toBeUndefined();
+    const { box, holds } = left(120, long);
+    box.collapsed = '[Pasted text #1 +900 lines]';
+    expect(await holds.free('p')).toBe(true);
+    // Drawn in full instead, only its start can be checked: not erased.
+    const plain = left(120, long);
+    await untouched(plain.box, plain.holds);
+  });
+
+  it('the only copy of a text is never erased by a later delivery', async () => {
+    const box = new Box(120);
+    const holds = holdsFor(box);
+    box.paste('nightly report prompt');
+    holds.wrote('p');
+    holds.record('p', 'scheduled prompt', shownOf('nightly report prompt'), true);
+    await untouched(box, holds);
+    expect(holds.held('p')).toBe(true);
+  });
+
+  it('a paused pane gets no key, and the paste is taken back once it runs again', async () => {
+    const { box, holds } = left(60);
+    const erase = box.ctrlU.bind(box);
+    box.ctrlU = () => false;
+    await untouched(box, holds);
+    box.ctrlU = erase;
+    expect(await holds.free('p')).toBe(true);
   });
 
   it('types nothing when the box is not provably only its own text', async () => {

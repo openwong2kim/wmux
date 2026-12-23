@@ -77,6 +77,7 @@ function harness() {
         pane.keys += 4;
         pane.lastKeyAt = clock;
         heldPaste!.held = false;
+        pane.hasDraft = false;
         if (heldPaste!.personTypes) {
           pane.keys += 1;
           pane.hasDraft = true;
@@ -132,12 +133,15 @@ describe('hand-off delivery guard', () => {
 
   it('wmux\'s own unsent paste is taken back first; those Ctrl+Us are not someone typing', async () => {
     heldPaste = { held: true };
+    // The daemon reports its text as a draft, for hours if need be.
+    pane.hasDraft = true;
     expect(await send()).toEqual({ ok: true });
     expect(writes).toEqual([PASTE, '\r']);
   });
 
   it('someone typing while it is taken back is: nothing is pasted', async () => {
     heldPaste = { held: true, personTypes: true };
+    pane.hasDraft = true;
     expect(await send()).toMatchObject({ ok: false });
     expect(writes).toEqual([]);
   });

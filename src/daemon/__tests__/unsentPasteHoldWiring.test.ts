@@ -60,7 +60,7 @@ describe('unsent-paste hold daemon wiring', () => {
     expect(rpc).toContain("firstPartyOnly(ctx.clientId, 'daemon.session.takeBackPasteV1')");
     expect(rpc.indexOf('!paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf('unsentPasteHolds.free(id, locked)'));
     expect(rpc).toContain('const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);');
-    expect(rpc).toContain("unsentPasteHolds.takeBack(id, 'main delivery', text, locked)");
+    expect(rpc).toContain("unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked })");
     expect(isAppOnlyDaemonMethod('daemon.session.takeBackPasteV1')).toBe(true);
   });
 
@@ -82,9 +82,25 @@ describe('unsent-paste hold daemon wiring', () => {
     expect(block('const eraseLineIn = (id: string): boolean => {', 300)).toMatch(/managed\.ptyProcess\.write\('\\x15'\);\s*managed\.bridge\.noteInput\('\\x15'\);/);
   });
 
-  it('the chat sends and the wake nudge consult the hold', () => {
+  it('wmux\'s own unsent paste is not a person\'s draft: the nudges and the continue reach the take-back', () => {
+    expect(block('const personDraft = (id: string): boolean =>', 200)).toContain('unsentPasteHolds?.held(id) !== true');
+    expect(block("pipeServer.onRpc('daemon.deliverCallerNudgeV1'", 1_200)).toContain('input: () => nudgeInput(id),');
+    expect(block('const leaseNudge = async (', 900)).toContain('input: () => nudgeInput(ptyId),');
+    const next = block('const deliverContinueMessage = async (', 1_800);
+    expect(next).not.toContain('bridge.hasDraft()');
+    expect(next).toContain('if (personDraft(id)');
+  });
+
+  it('only wmux\'s own lines may be erased by a later delivery, and never in a paused tree', () => {
+    expect(block('const deliverPromptToSessionNow = async (', 2_300)).toContain("onlyCopy: author !== 'wmux',");
+    expect(block('const eraseLineIn = (id: string): boolean => {', 250)).toContain('if (!managed || treePaused(id)) return false;');
+  });
+
+  it('the chat sends and the wake nudge take a held paste back first, then consult the hold', () => {
+    expect(block('const afterTakeBack =', 250)).toMatch(/await unsentPasteHolds\?\.free\(id\);\s*return send\(\);/);
+    expect(block('channelWakeWorkerRef = new ChannelWakeWorker({', 900)).toContain('await unsentPasteHolds?.free(id)');
     expect(block("paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat'", 300)).toContain('unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true');
     expect(block("paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat'", 300)).toContain('unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true');
-    expect(block('channelWakeWorkerRef = new ChannelWakeWorker({', 900)).toContain("unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true");
+    expect(block('channelWakeWorkerRef = new ChannelWakeWorker({', 1_000)).toContain("unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true");
   });
 });

@@ -23,7 +23,7 @@ import { FOLDER_TRUST_DELIVERY_BUDGET_MS } from '../../../shared/folderTrustWord
 import { sanitizePtyText, TERMINAL_STATES } from '../../../shared/types';
 import { agentDisplayToSlug, agentRow, isAgentSlug } from '../../../shared/agentIdentity';
 import type { AgentSlug } from '../../../shared/events';
-import { parseDeliveryPresence, presenceRefusalDetail, shownOf, type DeliveryCheck, type DeliveryPresenceReason } from '../../../shared/deliveryPresence';
+import { parseDeliveryPresence, presenceRefusalDetail, shownOf, type DeliveryCheck, type DeliveryPresenceReason, type UnsentPaste } from '../../../shared/deliveryPresence';
 import { pointerForBatch } from '../../../shared/deliveryPointer';
 import {
   formatBracketedPastePayload,
@@ -1243,9 +1243,9 @@ export type TakeBackAnswer = 'gone' | 'left' | 'no-box' | 'unknown' | null;
 /** What a delivery under the daemon's pane lock can do about a paste left unsubmitted (#3393). */
 interface UnsentPastePort {
   /** The paste stays in the box: the daemon holds the pane. */
-  report: (text?: string) => Promise<boolean>;
-  /** Take a paste back: `text`, this delivery's own; without it, the one the pane is held for. */
-  takeBack: (text?: string) => Promise<TakeBackAnswer>;
+  report: (paste?: UnsentPaste) => Promise<boolean>;
+  /** Take a paste back: `paste`, this delivery's own; without it, the one the pane is held for. */
+  takeBack: (paste?: UnsentPaste) => Promise<TakeBackAnswer>;
 }
 
 /** The verified-agent answer for one point of a delivery. */
@@ -2860,8 +2860,8 @@ export function registerInputRpc(
     };
     // #3393 — a paste this delivery leaves in the box is the daemon's to hold, reported while the pane is still held.
     const unsent: UnsentPastePort | undefined = typeof dc.reportUnsentPaste === 'function' ? {
-      report: (text) => dc.reportUnsentPaste(ptyId, held.token, text),
-      takeBack: async (text) => (typeof dc.takeBackPaste === 'function' ? dc.takeBackPaste(ptyId, held.token, text) : null),
+      report: (paste) => dc.reportUnsentPaste(ptyId, held.token, paste),
+      takeBack: async (paste) => (typeof dc.takeBackPaste === 'function' ? dc.takeBackPaste(ptyId, held.token, paste) : null),
     } : undefined;
     try {
       return await run(write, unsent, true);
@@ -3257,15 +3257,19 @@ export function registerInputRpc(
     guard = {
       ...(guard ?? { beforePaste: plainBeforePaste, beforeEnter: plainBeforeEnter, leaveOnEnterRefusal: true }),
       verifyAgent: checkAgent,
-      notePasted: (pasted) => { pastedText = pasted; },
+      notePasted: (pasted) => { ownPaste = unsentPasteOf(pasted); },
       takeBackOwn: async (pasted) => {
-        const answer = (await unsentPort?.takeBack(pasted)) ?? null;
+        const answer = (await unsentPort?.takeBack(unsentPasteOf(pasted))) ?? null;
         takenByDaemon = answer === 'gone' || answer === 'left';
         return answer;
       },
     };
+    // A task's text and a mention are stored, and wmux's own notices only point at them. A hand-off or a bot's message
+    // (they wait for a quiet pane) is nowhere else.
+    const onlyCopy = opts?.waitQuiet === true && !opts.taskId && !opts.senderTaskIds?.length;
+    const unsentPasteOf = (pasted: string): UnsentPaste => ({ ...shownOf(pasted), ...(onlyCopy ? { onlyCopy } : {}) });
     /** This delivery's paste as the pane got it, once written. */
-    let pastedText: string | undefined;
+    let ownPaste: UnsentPaste | undefined;
     /** The daemon's side of an unsent paste, while this delivery holds its lock. */
     let unsentPort: UnsentPastePort | undefined;
     /** The daemon took this delivery's paste back, or holds what is left of it: nothing more to report. */
@@ -3349,7 +3353,7 @@ export function registerInputRpc(
     /** A paste left in the box, recorded while the pane's delivery locks are still held, so the next delivery sees it. */
     const rememberUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
       if (!result.ok && result.pasted && !result.cleared && !takenByDaemon) {
-        const markUnsent = unsentPort ? () => unsentPort?.report(pastedText) : undefined;
+        const markUnsent = unsentPort ? () => unsentPort?.report(ownPaste) : undefined;
         // The daemon took it: its count already has this delivery's writes (#3393). Asked twice, so one dropped
         // answer does not leave the daemon's own writers unaware of the paste.
         if (markUnsent && ((await markUnsent()) || (await markUnsent()))) return result;
