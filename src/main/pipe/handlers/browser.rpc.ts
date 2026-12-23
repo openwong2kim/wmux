@@ -7,7 +7,8 @@ import { noteChromeProfileUse } from '../../browser-session/profileFallback';
 import { logNotificationFailure } from '../../notification/notificationFailure';
 import { osToastsAllowed } from '../../notification/osToastGate';
 import { IPC } from '../../../shared/constants';
-import { HelpRequests } from '../../browser-session/HelpRequests';
+import { HelpAlreadyPendingError, HelpRequests } from '../../browser-session/HelpRequests';
+import { paymentPageOf } from '../../browser-session/paymentPage';
 import { runsInPartition } from '../../browser-session/botBrowserSession';
 import type { BrowserWorkerGrant } from '../../../shared/botBrowser';
 import { grantCovers } from '../../browser-session/dangerousActionConsent';
@@ -16,6 +17,8 @@ import { buildDomSnapshotExpression, readDomSnapshotPayload } from '../../../mcp
 import type { RefDescriptor } from '../../../mcp/playwright/refDescriptors';
 import { RPC_FRAME_CAP, isFrameGoneError, type RpcFrameAnswer } from '../../../mcp/playwright/rpcFrames';
 import {
+  BROWSER_HELP_MAX_TIMEOUT_MS,
+  BROWSER_HELP_PAYMENT_PROMPT,
   buildHelpHighlightExpression,
   buildHelpProbeExpression,
   buildHelpUnhighlightExpression,
@@ -1274,6 +1277,11 @@ function frameWorldsOf(wc: WebContents): FrameWorlds {
   return worlds;
 }
 
+/** A person's input on a page, and looking at it, as a bot's browser worker
+ *  does them (paymentStop). */
+const BOT_INPUT_METHODS: ReadonlySet<string> = new Set(['browser.click.cdp', 'browser.type.cdp', 'browser.press.cdp', 'browser.hover.cdp', 'browser.drag.cdp']);
+const BOT_LOOK_METHODS: ReadonlySet<string> = new Set(['browser.evaluate', 'browser.frames.read', 'browser.screenshot']);
+
 /** The frame a call names, from its params, or undefined for the top document. */
 function frameParam(params: Record<string, unknown>): { frameId: string; loaderId?: string } | undefined {
   const frameId = params['frameId'];
@@ -2187,6 +2195,49 @@ export function registerBrowserRpc(
     throw new Error(`${method}: BROWSER_NO_TARGET: this bot has no browser tab open. Open one with browser_open first.`);
   };
 
+  /** On a page that takes a payment a browser worker's input is refused and
+   *  the owner is asked to finish there; while they do, it does not look at
+   *  the tab either (they may be typing a card number). */
+  const paymentStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext): Promise<void> => {
+    const input = BOT_INPUT_METHODS.has(method) || (method === 'browser.evaluate' && params['input'] === true);
+    if (!input && !BOT_LOOK_METHODS.has(method)) return;
+    const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : '';
+    const { workspaceId } = grant;
+    const stop = (): Error => new Error(`${method}: BROWSER_PAYMENT_PAGE: this page takes a payment, so it is the owner's to finish, and wmux asked them. Do not retry; call browser_request_help, which waits for their answer, then take a new snapshot.`);
+    if (helpRequests.pendingPayment(workspaceId, surfaceId)) throw stop();
+    if (!input) return;
+    const target = webviewCdpManager.getTarget(surfaceId, workspaceId);
+    const wc = target ? webContents.fromId(target.webContentsId) : undefined;
+    if (!wc || wc.isDestroyed()) return; // the handler says so
+    const send = cdpSendOf(wc);
+    const found = await paymentPageOf({
+      addresses: () => wc.mainFrame.framesInSubtree.map((f) => f.url),
+      topFrameId: async () => ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id,
+      send,
+      worlds: frameWorldsOf(wc),
+    });
+    if (found === 'none') return;
+    if (found === 'unknown') throw new Error(`${method}: BROWSER_PAGE_BUSY: the page did not answer, so nothing was sent to it. Take a new snapshot, then try again.`);
+    const origin = browserHelpOrigin(wc.getURL());
+    try {
+      helpRequests.create({
+        workspaceId,
+        surfaceId,
+        kind: 'payment',
+        prompt: BROWSER_HELP_PAYMENT_PROMPT,
+        timeoutMs: BROWSER_HELP_MAX_TIMEOUT_MS,
+        ...(callerPaneOf(ctx) !== undefined && { requesterPtyId: callerPaneOf(ctx) }),
+        ...(origin !== undefined && { origin }),
+      });
+    } catch (err) {
+      // Another request of this tab is open: the owner is asked already.
+      if (!(err instanceof HelpAlreadyPendingError)) throw err;
+      throw stop();
+    }
+    void revealHelpSurface(workspaceId, surfaceId, BROWSER_HELP_PAYMENT_PROMPT, () => Promise.reject(new Error('built-in only')));
+    throw stop();
+  };
+
   /** A call that names a bot's tab and is not that bot's worker's (which
    *  botTabCall answers) nor the owner's: null, or its refusal. */
   const botTabRefusal = (method: RpcMethod, params: Record<string, unknown>, ctx: RpcContext | undefined): Error | null => {
@@ -2205,7 +2256,11 @@ export function registerBrowserRpc(
               if (method !== 'browser.tabs') throw err;
               return { answer: browserTabsError('BROWSER_TABS_SCOPE_REFUSED', err instanceof Error ? err.message : String(err)) };
             })
-            .then((own) => ('answer' in own ? own.answer : handler(own.params, ctx)));
+            .then(async (own) => {
+              if ('answer' in own) return own.answer;
+              await paymentStop(method, own.params, ctx.browserWorker as BrowserWorkerGrant, ctx);
+              return handler(own.params, ctx);
+            });
         }
         const answerRefused = (refused: Error): Promise<unknown> => (method === 'browser.tabs'
           ? Promise.resolve(browserTabsError('BROWSER_TABS_SCOPE_REFUSED', refused.message))
@@ -3049,6 +3104,9 @@ export function registerBrowserRpc(
         );
       }
     }
+    // A browser worker stopped at a payment waits on the request main opened.
+    const paying = ctx?.browserWorker && surfaceId ? helpRequests.pendingPayment(workspaceId, surfaceId) : null;
+    if (paying) return { ...paying, highlighted: null };
     const rawRef = params['ref'];
     const refRequested = typeof rawRef === 'string' && rawRef.length > 0;
     const ref = isHelpRef(rawRef) ? rawRef : undefined;
@@ -3115,7 +3173,10 @@ export function registerBrowserRpc(
     const workspaceId = helpWorkspace('browser.help.cancel', params, ctx);
     const requestId = typeof params['requestId'] === 'string' ? params['requestId'] : '';
     if (!requestId) throw new Error('browser.help.cancel: missing required param "requestId".');
-    const status = await helpRequests.cancel(requestId, workspaceId);
+    // A payment is the owner's to end, not the worker's.
+    const status = ctx?.browserWorker && helpRequests.isPayment(requestId)
+      ? await helpRequests.status(requestId, workspaceId)
+      : await helpRequests.cancel(requestId, workspaceId);
     if (!status) throw new Error(`browser.help.cancel: no help request ${requestId} in this workspace.`);
     return status;
   });

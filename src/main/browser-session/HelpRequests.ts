@@ -56,6 +56,7 @@ interface HelpRecord {
   requesterPtyId: string | undefined;
   prompt: string;
   ref: string | undefined;
+  kind: 'payment' | undefined;
   completion: BrowserHelpCompletion | undefined;
   createdAt: number;
   deadlineAt: number;
@@ -118,6 +119,8 @@ export interface CreateHelpRequestArgs {
   requesterPtyId?: string;
   prompt: string;
   ref?: string;
+  /** Main's own request (BrowserHelpRequestInfo.kind). */
+  kind?: 'payment';
   timeoutMs?: number;
   completion?: BrowserHelpCompletion;
   /**
@@ -261,6 +264,7 @@ export class HelpRequests {
       requesterPtyId: args.requesterPtyId,
       prompt,
       ref: args.ref,
+      kind: args.kind,
       completion: normalizeCompletion(args.completion),
       createdAt,
       deadlineAt: createdAt + clampHelpTimeoutMs(args.timeoutMs),
@@ -348,6 +352,17 @@ export class HelpRequests {
     return rows;
   }
 
+  /** The open payment request of a surface, if it has one. */
+  pendingPayment(workspaceId: string, surfaceId: string): { requestId: string; deadlineAt: number } | null {
+    const record = this.records.get(this.bySurface.get(surfaceKey(workspaceId, surfaceId)) ?? '');
+    if (!record || record.kind !== 'payment' || record.state !== 'pending' || this.now() >= record.deadlineAt) return null;
+    return { requestId: record.requestId, deadlineAt: record.deadlineAt };
+  }
+
+  isPayment(requestId: string): boolean {
+    return this.records.get(requestId)?.kind === 'payment';
+  }
+
   /** The renderer-facing payload for one record. */
   private infoOf(record: HelpRecord): BrowserHelpRequestInfo {
     return {
@@ -356,6 +371,7 @@ export class HelpRequests {
       ...(record.surfaceId !== undefined && { surfaceId: record.surfaceId }),
       prompt: record.prompt,
       ...(record.ref !== undefined && { ref: record.ref }),
+      ...(record.kind !== undefined && { kind: record.kind }),
       deadlineAt: record.deadlineAt,
     };
   }

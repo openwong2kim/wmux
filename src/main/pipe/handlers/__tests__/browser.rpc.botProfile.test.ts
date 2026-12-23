@@ -19,7 +19,7 @@ const { sessions, contents, sendToRendererMock } = vi.hoisted(() => {
         return made.get(partition);
       },
     },
-    contents: new Map<number, { session: unknown; isDestroyed: () => boolean; debugger: { sendCommand: ReturnType<typeof vi.fn>; isAttached: () => boolean }; getURL: () => string }>(),
+    contents: new Map<number, { session: unknown; isDestroyed: () => boolean; debugger: { sendCommand: ReturnType<typeof vi.fn>; isAttached: () => boolean }; getURL: () => string; mainFrame: { framesInSubtree: Array<{ url: string }> } }>(),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each case stubs its own argument shape
     sendToRendererMock: vi.fn(async (..._args: any[]): Promise<unknown> => ({ ok: true })),
   };
@@ -45,13 +45,20 @@ let asleep: Tab[];
 let backend: string;
 let held: string[];
 let router: RpcRouter;
+let help: ReturnType<typeof registerBrowserRpc>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a partial manager
 let cdp: any;
 
 function tab(surfaceId: string, id: number, partition: string): Tab {
   contents.set(id, {
     session: sessions.from(partition), isDestroyed: () => false, getURL: () => `https://${surfaceId}.example`,
-    debugger: { sendCommand: vi.fn(async () => ({ result: { value: surfaceId } })), isAttached: () => true },
+    // A page that takes no payment: one document, no card fields.
+    mainFrame: { framesInSubtree: [{ url: `https://${surfaceId}.example/` }] },
+    debugger: {
+      sendCommand: vi.fn(async (method: string) => (method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
+        : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 } : { result: { value: surfaceId } })),
+      isAttached: () => true,
+    },
   });
   const botId = /(bot-[0-9a-f]{8})$/.exec(partition)?.[1];
   return { surfaceId, webContentsId: id, targetId: `t-${surfaceId}`, workspaceId: WS, ...(botId && { botId }) };
@@ -88,7 +95,7 @@ beforeEach(() => {
     row: () => ({ taskWorkspaceId: WS, status: 'working', dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'browser' } }),
     bot: () => ({ browser: { enabled: true, source: 'bot' } }),
   }));
-  registerBrowserRpc(router, () => null as unknown as BrowserWindow, cdp as never, { get: () => backend } as never,
+  help = registerBrowserRpc(router, () => null as unknown as BrowserWindow, cdp as never, { get: () => backend } as never,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
       refusal: (id: string) => (held.includes(id) ? new Error(`${id} is held`) : null),
       forget: vi.fn(),
@@ -187,6 +194,47 @@ describe('a browser worker\'s tabs', () => {
         : { ok: true, action: 'new', tab: { surfaceId: 'new', url: '' } }));
     expect(result(await send(OWNER, 'browser.open', { url: 'https://example.com', openerKey: 'k-owner' }))).toMatchObject({ surfaceId: 'new' });
     expect(sendToRendererMock.mock.calls.pop()).toMatchObject([expect.anything(), 'browser.tabs', { action: 'new', partition: 'persist:wmux-default' }]);
+  });
+
+  describe('on a page that takes a payment', () => {
+    const INPUTS: Array<[string, Record<string, unknown>]> = [
+      ['browser.click.cdp', { selector: '#pay' }], ['browser.type.cdp', { text: '\n' }], ['browser.press.cdp', { key: 'Enter' }],
+      ['browser.hover.cdp', { selector: '#pay' }], ['browser.drag.cdp', { source: '#a', target: '#b' }], ['browser.evaluate', { expression: '1', input: true }],
+    ];
+    const takesPayment = (yes: boolean) => {
+      contents.get(1)!.mainFrame.framesInSubtree = [{ url: 'https://own.example/' }, ...(yes ? [{ url: 'https://checkout.stripe.com/c/pay/1' }] : [])];
+    };
+    const sentInput = () => contents.get(1)!.debugger.sendCommand.mock.calls.filter(([m]) => String(m).startsWith('Input.'));
+
+    it('gets no input through, one card is opened, and it waits on that card', async () => {
+      takesPayment(true);
+      for (const [method, params] of INPUTS) expect(error(await send(WORKER, method, { ...params, surfaceId: 'own' })), method).toContain('BROWSER_PAYMENT_PAGE');
+      expect(sentInput()).toEqual([]);
+      // While the owner fills the form it does not look at the tab.
+      for (const method of ['browser.screenshot', 'browser.evaluate', 'browser.frames.read']) {
+        expect(error(await send(WORKER, method, { expression: '1', frames: [], seed: 1, surfaceId: 'own' })), method).toContain('BROWSER_PAYMENT_PAGE');
+      }
+      const asked = result(await send(WORKER, 'browser.help.request', { prompt: 'please pay', surfaceId: 'own' }));
+      expect(result(await send(WORKER, 'browser.help.request', { prompt: 'again', surfaceId: 'own' })).requestId).toBe(asked.requestId);
+      // Only the owner ends it.
+      expect(result(await send(WORKER, 'browser.help.cancel', { requestId: asked.requestId })).state).toBe('pending');
+      await help.resolveFromRenderer(asked.requestId as string, 'continued');
+      takesPayment(false);
+      expect(result(await send(WORKER, 'browser.help.status', { requestId: asked.requestId })).state).toBe('continued');
+      expect(error(await send(WORKER, 'browser.type.cdp', { text: 'thanks', surfaceId: 'own' }))).toBe('');
+    });
+
+    it('looks at it as at any page until it tries to act there; another agent is not asked at all', async () => {
+      takesPayment(true);
+      expect(result(await send(WORKER, 'browser.evaluate', { expression: '1', surfaceId: 'own' }))).toMatchObject({ value: 'own' });
+      contents.get(2)!.mainFrame.framesInSubtree = [{ url: 'https://checkout.stripe.com/c/pay/1' }];
+      expect(error(await send(OWNER, 'browser.type.cdp', { text: 'x', surfaceId: 'owners' }))).toBe('');
+    });
+
+    it('a page that does not answer gets no input either', async () => {
+      contents.get(1)!.debugger.sendCommand.mockImplementation(async () => { throw new Error('gone'); });
+      expect(error(await send(WORKER, 'browser.type.cdp', { text: 'x', surfaceId: 'own' }))).toContain('BROWSER_PAGE_BUSY');
+    });
   });
 
   it('every method it has either needs no tab, or never lands on another one', async () => {
