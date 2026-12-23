@@ -60,7 +60,7 @@ import { A2A_SPAWN_RPC, type A2aSpawnAskInput, type A2aSpawnAskResult, type A2aS
 import { A2A_ANSWER_RPC, A2A_APPROVAL_OUTCOME_WAIT_MS, A2A_APPROVAL_RPC, A2A_APPROVALS_RPC, type A2aApprovalExposure, type A2aApprovalSendResult } from '../shared/a2aRemote';
 import { createSessionPipeMarkers } from '../daemon/sessionPipeMarkers';
 import { PANE_LOCK_DAEMON_WAIT_MS } from '../daemon/paneDeliveryLock';
-import { BOX_ERASE_BUDGET_MS } from '../daemon/unsentPasteHold';
+import { BOX_ERASE_BUDGET_MS, BOX_QUIET_WAIT_MS } from '../daemon/unsentPasteHold';
 import type { UnsentPaste } from '../shared/deliveryPresence';
 import type { FolderTrustState } from '../daemon/folderTrustState';
 import { SessionPipeStreamScanner } from './daemon/sessionPipeStreamScanner';
@@ -130,7 +130,7 @@ const PANE_LOCK_RPC_MARGIN_MS = 2_000;
 /** How long a held write refused for the adapter's backpressure is tried again. */
 const HELD_WRITE_BACKPRESSURE_MAX_MS = 5_000;
 /** The daemon's writer funnel may wait this long for the pane before it writes. */
-const FUNNEL_RPC_TIMEOUT_MS = DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS + 2 * BOX_ERASE_BUDGET_MS;
+const FUNNEL_RPC_TIMEOUT_MS = DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS + 2 * BOX_ERASE_BUDGET_MS + BOX_QUIET_WAIT_MS;
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
 
@@ -1612,7 +1612,7 @@ export class DaemonClient extends EventEmitter {
       const r = await this.rpc('daemon.session.takeBackPasteV1', { id, token, ...paste }) as { ok?: unknown; result?: unknown } | null;
       return r?.ok === true && (r.result === 'gone' || r.result === 'left' || r.result === 'no-box') ? r.result : 'unknown';
     } catch (err) {
-      return /^Unknown method\b/.test(err instanceof Error ? err.message : String(err)) ? null : 'unknown';
+      return err instanceof Error && err.message.includes('Unknown method') ? null : 'unknown';
     }
   }
 
