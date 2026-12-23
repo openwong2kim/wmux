@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComputerError, formatComputerError } from '../../../shared/computer/errors';
 import { trackedTempDir } from '../../../test-utils/trackedTempDir';
 import { HelperProcess } from '../HelperProcess';
+import { OWNER_IDLE_MS } from '../windowOwners';
 import { COMPUTER_PROTOCOL_VERSION, SNAPSHOT_TTL_MS, type ActionResult, type AppInfo, type AppState, type HelperHello, type HelperMethod, type WindowInfo } from '../../../shared/computer/protocol';
 import {
   ABORT_COOLDOWN_MS,
@@ -23,8 +24,8 @@ import {
 
 const notepad: AppInfo = { id: 'c:\\windows\\notepad.exe', name: 'Notepad', pid: 10, path: 'C:\\Windows\\notepad.exe' };
 const paint: AppInfo = { id: 'c:\\windows\\mspaint.exe', name: 'Paint', pid: 12, path: 'C:\\Windows\\mspaint.exe' };
-const win = (app: AppInfo): WindowInfo => ({
-  id: `w-${app.pid}`,
+const win = (app: AppInfo, id: unknown = `w-${app.pid}`): WindowInfo => ({
+  id: String(id),
   appId: app.id,
   pid: app.pid,
   title: `${app.name} window`,
@@ -34,6 +35,8 @@ const APPS: Record<string, AppInfo> = { Notepad: notepad, Paint: paint };
 
 const AGENT_A: ComputerAgent = { key: 'agent-a', label: 'agent A' };
 const AGENT_B: ComputerAgent = { key: 'agent-b', label: 'agent B' };
+/** Another window of the same app: two agents never share one (windowOwners.ts). */
+const SECOND = 'w-second';
 
 const CONTROL = new Set(['click', 'setValue', 'type', 'pressKey', 'hotkey', 'scroll']);
 
@@ -76,12 +79,12 @@ function controllableHelper(defer: boolean | undefined, os: HelperHello['os']) {
       };
       switch (method) {
         case 'resolveTarget':
-          return { app: app(), window: win(app()) };
+          return { app: app(), window: win(app(), params.window) };
         case 'getAppState': {
           const state: AppState = {
             snapshotId: `s${++seq}`,
             app: app(),
-            window: win(app()),
+            window: win(app(), params.window),
             tree: '0 window',
             screenshotStatus: { status: 'skipped' },
           };
@@ -205,7 +208,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
   it('runs two agents on one app in arrival order', async () => {
     const { service, pending, controlCalls, done } = makeService(true, os);
     const a = await service.getAppState(AGENT_A, { app: 'Notepad' });
-    const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
+    const b = await service.getAppState(AGENT_B, { app: 'Notepad', window: SECOND });
     const first = track(service.control(AGENT_A, { action: 'pressKey', snapshotId: a.snapshotId, key: 'a' }));
     const second = track(service.control(AGENT_B, { action: 'pressKey', snapshotId: b.snapshotId, key: 'b' }));
     await settle();
@@ -247,7 +250,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
   it('upgrades a needs_foreground answer once, in allow mode, and keeps the app\'s next action behind it', async () => {
     const { service, pending, controlCalls, done, needsForeground } = makeService(true, os);
     const a = await service.getAppState(AGENT_A, { app: 'Notepad' });
-    const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
+    const b = await service.getAppState(AGENT_B, { app: 'Notepad', window: SECOND });
     const upgraded = service.control(AGENT_A, { action: 'pressKey', snapshotId: a.snapshotId, key: 'a' });
     const later = track(service.control(AGENT_B, { action: 'pressKey', snapshotId: b.snapshotId, key: 'b' }));
     await settle();
@@ -309,7 +312,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
   it('ends every queued action aborted, not_delivered, on a stop, without reaching the helper', async () => {
     const { service, controlCalls } = makeService(true, os);
     const a = await service.getAppState(AGENT_A, { app: 'Notepad' });
-    const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
+    const b = await service.getAppState(AGENT_B, { app: 'Notepad', window: SECOND });
     const running = service.control(AGENT_A, { action: 'pressKey', snapshotId: a.snapshotId, key: 'a' }).catch((e: unknown) => e);
     const queued = [
       service.control(AGENT_B, { action: 'pressKey', snapshotId: b.snapshotId, key: 'b' }).catch((e: unknown) => e),
@@ -357,7 +360,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
   it('runs a foreground action on an app behind that app\'s queued background action, slot then lease', async () => {
     const { service, pending, controlCalls, done } = makeService(true, os);
     const a = await service.getAppState(AGENT_A, { app: 'Notepad' });
-    const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
+    const b = await service.getAppState(AGENT_B, { app: 'Notepad', window: SECOND });
     // B's background action holds Notepad's slot (the helper holds it)...
     const background = track(service.control(AGENT_B, { action: 'pressKey', snapshotId: b.snapshotId, key: 'b' }));
     await settle();
@@ -413,7 +416,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
   it('charges no rate budget for actions that ended while queued', async () => {
     const { service, pending, controlCalls, done, advance } = makeService(true, os);
     const a = await service.getAppState(AGENT_A, { app: 'Notepad' });
-    const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
+    const b = await service.getAppState(AGENT_B, { app: 'Notepad', window: SECOND });
     const p = await service.getAppState(AGENT_B, { app: 'Paint' });
     const running = service.control(AGENT_A, { action: 'pressKey', snapshotId: a.snapshotId, key: 'a' }).catch((e: unknown) => e);
     const queued = Array.from({ length: CONTROL_RATE_PER_MINUTE }, () =>
@@ -434,7 +437,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
   it('refuses stop_key_unavailable, not_delivered, when the stop key was lost while the action waited', async () => {
     const { service, pending, controlCalls, done, stopKey } = makeService(true, os);
     const a = await service.getAppState(AGENT_A, { app: 'Notepad' });
-    const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
+    const b = await service.getAppState(AGENT_B, { app: 'Notepad', window: SECOND });
     const first = service.control(AGENT_A, { action: 'pressKey', snapshotId: a.snapshotId, key: 'a' });
     const waiting = service.control(AGENT_B, { action: 'pressKey', snapshotId: b.snapshotId, key: 'b' }).catch((e: unknown) => e);
     await settle();
@@ -504,7 +507,7 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
 
     // A's new real input is still on its way: B must not get the lease.
     advance(INPUT_LOCK_IDLE_MS + 1);
-    const b = await service.getAppState(AGENT_B, { app: 'Notepad' });
+    const b = await service.getAppState(AGENT_B, { app: 'Notepad', window: SECOND });
     const before = controlCalls.length;
     const busy = service.control(AGENT_B, realClick(b.snapshotId)).catch((e: unknown) => e);
     await settle();
@@ -532,6 +535,111 @@ describe.each(HELPER_OSES)('ComputerService input lanes ($os helper)', ({ os, fg
     // Not stuck busy: its idle time started when the send settled, or it is
     // free at once when nothing was sent.
     expect(service.inputHolder()).toBe(expected === 'not_delivered' ? null : 'agent A');
+  });
+});
+
+describe.each(HELPER_OSES)('one window, one agent ($os helper)', ({ os, fg }) => {
+  const press = (snapshotId: string): ControlParams => ({ action: 'pressKey', snapshotId, key: 'a' });
+  const C: ComputerAgent = { key: 'agent-c', label: 'agent C', ptyId: 'pty-c' };
+  type Made = ReturnType<typeof makeService>;
+  const see = (m: Made, agent: ComputerAgent) => m.service.getAppState(agent, { app: 'Notepad' });
+  /** One action of `agent` that the helper answers. */
+  async function act(m: Made, agent: ComputerAgent, snapshotId: string) {
+    const call = m.service.control(agent, press(snapshotId));
+    call.catch(() => undefined);
+    await settle();
+    if (m.pending.length > 0) m.done(oldest(m.pending));
+    return call;
+  }
+
+  it('refuses a second agent, tells it who works there and what to do, and lets it look', async () => {
+    const m = makeService(true, os);
+    const a = await see(m, AGENT_A);
+    const b = await see(m, AGENT_B);
+    expect(b.usedBy).toBeUndefined();
+    await act(m, AGENT_A, a.snapshotId);
+    const err = await act(m, AGENT_B, b.snapshotId).catch((e: unknown) => e as ComputerError) as ComputerError;
+    expect(err).toMatchObject({ code: 'window_in_use', disposition: 'not_delivered' });
+    const told = formatComputerError(err.toPayload());
+    expect(told).toContain('agent A is working in this window of Notepad');
+    expect(told).toContain('open a second one from your terminal');
+    expect(m.controlCalls).toHaveLength(1);
+    expect((await see(m, AGENT_B)).usedBy).toBe('agent A');
+    expect((await see(m, AGENT_A)).usedBy).toBeUndefined();
+  });
+
+  it('decides again once an action has waited for the app: the first to act wins', async () => {
+    const m = makeService(true, os);
+    const a = await see(m, AGENT_A);
+    const b = await see(m, AGENT_B);
+    const first = m.service.control(AGENT_A, press(a.snapshotId));
+    const second = track(m.service.control(AGENT_B, press(b.snapshotId)));
+    await settle();
+    m.done(oldest(m.pending));
+    await first;
+    await settle();
+    expect(second.error).toMatchObject({ code: 'window_in_use', disposition: 'not_delivered' });
+    expect(m.controlCalls).toHaveLength(1);
+  });
+
+  it('an action still waiting when its pane ends sends nothing and takes nothing', async () => {
+    const m = makeService(true, os);
+    const other = await m.service.getAppState(AGENT_A, { app: 'Notepad', window: SECOND });
+    const c = await see(m, C);
+    const first = m.service.control(AGENT_A, press(other.snapshotId)); // holds the app's slot
+    const waiting = track(m.service.control(C, press(c.snapshotId)));
+    await settle();
+    m.service.endPane('pty-c');
+    m.done(oldest(m.pending));
+    await first;
+    await settle();
+    expect(waiting.error).toMatchObject({ code: 'aborted', disposition: 'not_delivered' });
+    expect(m.controlCalls).toHaveLength(1);
+    await expect(act(m, AGENT_B, (await see(m, AGENT_B)).snapshotId)).resolves.toBeTruthy();
+  });
+
+  it('takes nothing with an action that sent nothing', async () => {
+    const m = makeService(true, os, { bringToFront: () => 'never' });
+    const a = await see(m, AGENT_A);
+    const b = await see(m, AGENT_B);
+    await expect(m.service.control(AGENT_A, fg(a.snapshotId))).rejects.toMatchObject({ code: 'front_not_allowed' });
+    await expect(act(m, AGENT_B, b.snapshotId)).resolves.toBeTruthy();
+  });
+
+  it.each([
+    ['its pane ends', (m: Made) => m.service.endPane('pty-c'), 0],
+    ['the stop key', (m: Made) => m.service.abort(), ABORT_COOLDOWN_MS + 1],
+    ['ten idle minutes', () => undefined, OWNER_IDLE_MS + 1],
+  ] as const)('frees the window on %s', async (_what, end, wait) => {
+    const m = makeService(true, os);
+    await act(m, C, (await see(m, C)).snapshotId);
+    await expect(act(m, AGENT_B, (await see(m, AGENT_B)).snapshotId)).rejects.toMatchObject({ code: 'window_in_use' });
+    end(m);
+    m.advance(wait);
+    await expect(act(m, AGENT_B, (await see(m, AGENT_B)).snapshotId)).resolves.toBeTruthy();
+  });
+
+  it('refuses the window the person has in front until the agent says it means that one', async () => {
+    const m = makeService(true, os);
+    const request = m.helper.request;
+    m.helper.request = (async (method: HelperMethod, params: never) => {
+      const result = await request(method, params) as { app: AppInfo; window: WindowInfo };
+      return method === 'getAppState' ? { ...result, app: { ...result.app, frontmost: true }, window: { ...result.window, focused: true } } : result;
+    }) as HelperLike['request'];
+    const a = await see(m, AGENT_A);
+    const err = await act(m, AGENT_A, a.snapshotId).catch((e: unknown) => e as ComputerError) as ComputerError;
+    expect(err).toMatchObject({ code: 'person_window', disposition: 'not_delivered' });
+    expect(formatComputerError(err.toPayload())).toContain('personWindow: true');
+    const meant = m.service.control(AGENT_A, { ...press(a.snapshotId), personWindow: true });
+    await settle();
+    expect(m.controlCalls[0].params).not.toHaveProperty('personWindow');
+    m.done(oldest(m.pending));
+    await meant;
+    // From then on it is the agent's window.
+    await expect(act(m, AGENT_A, (await see(m, AGENT_A)).snapshotId)).resolves.toBeTruthy();
+    // personWindow is no way into another agent's window.
+    const b = await see(m, AGENT_B);
+    await expect(m.service.control(AGENT_B, { ...press(b.snapshotId), personWindow: true })).rejects.toMatchObject({ code: 'window_in_use' });
   });
 });
 
@@ -768,7 +876,7 @@ describe('input lanes over a real helper process', () => {
     });
     try {
       const a = await service.getAppState(AGENT_A, { app: 'Fake' });
-      const b = await service.getAppState(AGENT_B, { app: 'Fake' });
+      const b = await service.getAppState(AGENT_B, { app: 'Fake', window: SECOND });
       const hung = service.control(AGENT_A, { action: 'pressKey', snapshotId: a.snapshotId, key: 'a' }).catch((e: unknown) => e);
       const next = service.control(AGENT_B, { action: 'pressKey', snapshotId: b.snapshotId, key: 'b' });
       const err = (await hung) as ComputerError;

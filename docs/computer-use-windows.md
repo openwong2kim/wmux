@@ -164,7 +164,9 @@ monitors at negative coordinates work.
   reported as the process behind their `CoreWindow`, so the blocklist sees
   `SystemSettings.exe`, not the host.
 - `listWindows` covers every visible top-level window, owned ones (dialogs)
-  included with their `ownerId`. Each window carries its `className`; File
+  included with their `ownerId`: the topmost listed window of the same
+  process that owns them, so a dialog of a dialog names the main window, and
+  a hidden owner is left out. Each window carries its `className`; File
   Explorer folder windows (`CabinetWClass`, `ExploreWClass`) also carry
   `shellLocation`, the folder shown, read through `IShellWindows` with a
   1.5 s deadline: a filesystem path or a `::{GUID}` shell parse name, absent

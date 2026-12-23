@@ -241,10 +241,11 @@ describe('computer.rpc with the real service', () => {
   function realSetup() {
     let seq = 0;
     const helper: HelperLike = {
-      request: (async (method: string) => {
-        if (method === 'resolveTarget') return { app: notepad, window: notepadWindow };
+      request: (async (method: string, params: { window?: string }) => {
+        const window = params.window ? { ...notepadWindow, id: params.window } : notepadWindow;
+        if (method === 'resolveTarget') return { app: notepad, window };
         if (method === 'getAppState') {
-          const state: AppState = { snapshotId: `s${++seq}`, app: notepad, window: notepadWindow, tree: '0 window', screenshotStatus: { status: 'skipped' } };
+          const state: AppState = { snapshotId: `s${++seq}`, app: notepad, window, tree: '0 window', screenshotStatus: { status: 'skipped' } };
           return state;
         }
         if (method === 'capabilities') {
@@ -277,7 +278,7 @@ describe('computer.rpc with the real service', () => {
     const a = (await call('computer.getAppState', { app: 'Notepad', senderPtyId: 'pty-a1' }, ctx)) as AppState;
     expect(prompts).toHaveLength(1);
     // Pane B (same client name, same workspace, another pane) is asked for itself.
-    const b = (await call('computer.getAppState', { app: 'Notepad', senderPtyId: 'pty-a2' }, ctx)) as AppState;
+    const b = (await call('computer.getAppState', { app: 'Notepad', window: 'w-second', senderPtyId: 'pty-a2' }, ctx)) as AppState;
     expect(prompts).toHaveLength(2);
     expect(prompts[0].key).not.toBe(prompts[1].key);
     // B cannot act on A's snapshot.

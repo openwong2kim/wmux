@@ -33,6 +33,8 @@ export const COMPUTER_ERROR_CODES = [
   'needs_foreground',
   'user_input_active',
   'front_not_allowed',
+  'window_in_use',
+  'person_window',
   'internal',
 ] as const;
 
@@ -109,6 +111,14 @@ export const COMPUTER_ERROR_NEXT_STEPS: Record<ComputerErrorCode, readonly strin
   front_not_allowed: [
     'Do not retry it now. Go on with steps that do not need the window in front: clicking or typing with an element index, reading the app. For a web page, the browser_* tools click, type and scroll without it.',
     'If you cannot finish without it, tell the user which step it is. They can do that step or change Settings › Computer use › Bring windows to the front.',
+  ],
+  window_in_use: [
+    'Do not retry in a loop. You can still look at the window with getAppState.',
+    'Work in a window of your own: open a second one from your terminal, or start the app with a profile of its own. If it has to be this window, tell the user who is using it.',
+  ],
+  person_window: [
+    'If the user asked you to work in this window, or you opened it yourself, send the same action again with personWindow: true.',
+    'Otherwise leave it alone and work in a window of your own (open one from your terminal).',
   ],
   internal: ['Retry once (after getAppState when the disposition says input may have reached the app). If it fails again, tell the user.'],
 };
