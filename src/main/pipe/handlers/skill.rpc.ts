@@ -43,7 +43,7 @@ import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { botRecipe } from '../../../shared/botRecipes';
 import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
 
-type Refusal = { ok: false; code: 'not_bot' | 'not_started' | 'invalid' | 'not_authorized'; message: string };
+type Refusal = { ok: false; code: 'not_bot' | 'not_started' | 'invalid' | 'not_authorized' | 'write_failed'; message: string };
 
 function refuse(code: Refusal['code'], message: string): Refusal {
   return { ok: false, code, message };
