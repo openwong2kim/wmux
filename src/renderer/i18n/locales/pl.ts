@@ -2568,6 +2568,7 @@ export const pl = {
   'botsPage.stop.routinesOne': "Do tego czasu ucichnie 1 rutyna.",
   'botsPage.stop.routines': "Rutyny, które do tego czasu ucichną: {count}.",
   'botsPage.stop.routinesUnread': "Rutyny, jeśli są, też do tego czasu ucichną.",
+  'botsPage.stop.routinesOff': "Rutyny wyłączonych botów też zostaną wstrzymane, każda do czasu, aż ją wznowisz.",
   'botsPage.stop.allRest': "Boty odpoczywają, dopóki ich nie wznowisz.",
   'botsPage.stop.resumeAll': "Wznów wszystkie",
   'botsPage.stop.resumedAll': "Wznowione boty: {count}.",

@@ -1069,6 +1069,21 @@ describe('Bots page', () => {
     expect(q('[data-testid="bots-stop-all-confirm-row"]')).toBeNull();
   });
 
+  it('Stop all says it also pauses the routines of a bot that is off', async () => {
+    seedRooms();
+    const confirmText = async () => {
+      await render(<BotsPage stop={{ stopAll: vi.fn() }} />);
+      act(() => q('[data-bots-menu]')!.click());
+      act(() => q('[data-bots-stop-all]')!.click());
+      return q('[data-testid="bots-stop-all-confirm-row"]')?.textContent;
+    };
+    expect(await confirmText()).not.toContain('Routines of bots that are off');
+    act(() => root.unmount());
+    root = createRoot(container);
+    bots = bots.map((r) => (r.bot.id === LEAD ? { ...r, bot: { ...r.bot, enabled: false } } : r));
+    expect(await confirmText()).toContain('Routines of bots that are off pause too, and each stays paused until you resume it.');
+  });
+
   it('Resume all is in the menu only while bots rest because of Stop all, and resumes them', async () => {
     seedRooms();
     const act$ = vi.fn(async () => ({ ok: true }));
@@ -1082,7 +1097,7 @@ describe('Bots page', () => {
     await render(<BotsPage stop={{ stopAll: vi.fn() }} />);
     act(() => q('[data-bots-menu]')!.click());
     await act(async () => { q('[data-bots-resume-all]')!.click(); });
-    expect(act$.mock.calls).toEqual([['resume', LEAD]]);
+    expect(act$.mock.calls).toEqual([['resume', LEAD, 1]]);
   });
 
   it('without the stop verbs there is no menu and no Stop', async () => {

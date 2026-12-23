@@ -576,8 +576,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   workers button (an icon and the count) right of it that opens the bot's worker tree as a
   popover, so a worker is reached without going back to the list.
 - **List:** the 16px title with Search, `⋯` (the page menu: Stop all
-  bots, when main offers it, which rests every bot the same way, and Resume
-  all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
+  bots, when main offers it, which rests every bot the same way — its confirm
+  also says when routines of bots that are off pause too, each until the owner
+  resumes it — and Resume all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
   form in a dialog; the bot it adds is selected — Add team — the same
   dialog with only the workspace and the repository (Add team, below) — and
   New group chat) as 28px icon buttons, in every state

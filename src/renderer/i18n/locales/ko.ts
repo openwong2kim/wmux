@@ -2010,6 +2010,7 @@ export const ko = {
   'botsPage.stop.routinesOne': "루틴 1개도 그때까지 쉬어요.",
   'botsPage.stop.routines': "루틴 {count}개도 그때까지 쉬어요.",
   'botsPage.stop.routinesUnread': "루틴이 있으면 그때까지 함께 쉬어요.",
+  'botsPage.stop.routinesOff': "꺼진 봇의 루틴도 멈추고, 하나씩 직접 재개할 때까지 멈춰 있어요.",
   'botsPage.stop.allRest': "봇들은 재개할 때까지 쉬어요.",
   'botsPage.stop.resumeAll': "모두 재개",
   'botsPage.stop.resumedAll': "봇 {count}개를 재개했어요.",

@@ -2623,6 +2623,7 @@ export const en = {
   'botsPage.stop.routinesOne': "1 routine goes quiet until then.",
   'botsPage.stop.routines': "{count} routines go quiet until then.",
   'botsPage.stop.routinesUnread': "Any routines go quiet until then too.",
+  'botsPage.stop.routinesOff': "Routines of bots that are off pause too, and each stays paused until you resume it.",
   'botsPage.stop.allRest': "The bots rest until you resume them.",
   'botsPage.stop.resumeAll': "Resume all",
   'botsPage.stop.resumedAll': "Bots resumed: {count}.",

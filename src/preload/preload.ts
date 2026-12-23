@@ -1687,9 +1687,9 @@ const electronAPI = {
         if (botEventSubscribers.size === 0) ipcRenderer.removeListener(BOT_EVENT, onBotEventPush);
       };
     },
-    // `errorAt`: resume only the error park made then (an automatic resume).
-    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, errorAt?: number) =>
-      factoryBotCall(`bot.${action}`, { botId, ...(errorAt !== undefined ? { errorAt } : {}) }),
+    // `parkedAt`: resume only the park made then.
+    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, parkedAt?: number) =>
+      factoryBotCall(`bot.${action}`, { botId, ...(parkedAt !== undefined ? { parkedAt } : {}) }),
     updateBot: (botId: string, patch: Record<string, unknown>) =>
       factoryBotCall('bot.update', { botId, patch }),
     // Remove a bot: its work is stopped, its routines go, its history stays
