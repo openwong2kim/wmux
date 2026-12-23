@@ -106,10 +106,10 @@ describe('HermesHost gateway', () => {
     bot('b', () => false);
     writeGateway(106);
     fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ ...state, pid: 106, code_sha: 'c1' }));
-    expect(await updated.ensureOwnGateway('c2')).toBe(false);
+    expect(await updated.ensureOwnGateway('c2')).toBe('in-turn');
     expect([stops(), released]).toEqual([3, []]);
     busy = false;
-    expect(await updated.ensureOwnGateway('c2')).toBe(true);
+    expect(await updated.ensureOwnGateway('c2')).toBe('ok');
     expect([stops(), released]).toEqual([4, ['a', 'b']]);
 
     // One started before the optional packages were added is replaced too.
@@ -126,6 +126,47 @@ describe('HermesHost gateway', () => {
     writeGateway(104);
     await other.ensureOwnGateway();
     expect(stops()).toBe(5);
+  });
+
+  it('says a stopped gateway is still there until its process is gone, or was another program\'s all along', async () => {
+    const h = host() as unknown as { ensureOwnGateway(c?: string): Promise<string>; stopGateway(ms?: number, quit?: boolean): Promise<boolean>; deps: { kill: (pid: number, hard: boolean) => void; processInfo: () => Promise<unknown> } };
+    const stop = h.stopGateway.bind(h);
+    h.stopGateway = (_ms, quit) => stop(300, quit);
+    // It ignores Hermes's stop and the first signal: asked once, and ended the hard way only after 30 s.
+    const signals: boolean[] = [];
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    h.deps.kill = (pid, hard) => { signals.push(hard); if (hard) alive.delete(pid); };
+    stopWorks = false;
+    writeGateway(110);
+    expect([await h.ensureOwnGateway(), stops(), signals]).toEqual(['stopping', 1, [false]]);
+    // Its state file goes first: it is still remembered.
+    fs.rmSync(path.join(hermesRoot(dir), 'gateway_state.json'));
+    now += 29_000;
+    expect([await h.ensureOwnGateway(), stops(), signals]).toEqual(['stopping', 1, [false]]);
+    // Never at quit, however long it takes.
+    now += 60_000;
+    expect([await stop(300, true), signals]).toEqual([false, [false]]);
+    expect([await h.ensureOwnGateway(), stops(), signals]).toEqual(['ok', 1, [false, true]]);
+    clock.mockRestore();
+    // Not told for certain what runs there: never signalled, and bots wait for a few checks only.
+    writeGateway(111);
+    h.deps.processInfo = async () => null;
+    expect([await h.ensureOwnGateway(), await h.ensureOwnGateway(), await h.ensureOwnGateway(), await h.ensureOwnGateway()]).toEqual(['stopping', 'stopping', 'ok', 'ok']);
+    // A gateway that starts later is asked to stop as any other.
+    const before = stops();
+    writeGateway(113);
+    expect([await h.stopGateway(), stops()]).toEqual([false, before + 1]);
+    alive.delete(111);
+    alive.delete(113);
+    // Another program has the PID, also when the state file names another home.
+    writeGateway(112);
+    h.deps.processInfo = async () => ({ command: '/usr/bin/vim notes' });
+    expect(await h.ensureOwnGateway()).toBe('ok');
+    const file = path.join(hermesRoot(dir), 'gateway_state.json');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), hermes_home: '/moved/hermes' }));
+    expect(await h.ensureOwnGateway()).toBe('ok');
+    expect(signals).toHaveLength(2);
   });
 
   it('tries the optional packages again when no bot is in a turn, letting waiting agents go first', async () => {
@@ -161,18 +202,86 @@ describe('HermesHost gateway', () => {
     fs.writeFileSync(path.join(state, 'facts.json'), JSON.stringify({ packages: { venv: { environment: path.join(copies[0], 'venv') } } }));
     (h as unknown as { preparer: { built: Set<string> } }).preparer.built.add('b'.repeat(32));
     let live = true;
-    h.register({ agentLive: () => live, agentBusy: () => false } as never);
+    let leaving = false;
+    h.register({ agentLive: () => live, agentLeaving: () => leaving, agentBusy: () => false } as never);
     alive.delete(109);
     h.removeOldCopies(INSTALL);
     live = false;
     alive.add(109);
     h.removeOldCopies(INSTALL);
+    alive.delete(109);
+    // One that was let go, still exiting.
+    leaving = true;
+    h.removeOldCopies(INSTALL);
+    leaving = false;
     await deliberateSleep(100, 'a negative check: nothing is removed');
     expect(copies.map((c) => fs.existsSync(c))).toEqual([true, true]);
-    alive.delete(109);
     h.removeOldCopies(INSTALL);
     await vi.waitFor(() => expect(fs.existsSync(copies[1])).toBe(false), { timeout: 5_000 });
     expect(fs.existsSync(copies[0])).toBe(true);
+  });
+
+  it('an install that is due lets the agents that wait for a message go at every look, never one in a turn', () => {
+    const h = host() as unknown as { register(x: never): void; checkAgainSoon(): void; stopping: boolean; dueTimer?: NodeJS.Timeout };
+    const agent = (busy: boolean) => {
+      const a = { live: true, busy, agentLive: () => a.live, agentBusy: () => a.busy, releaseAgent: () => { a.live = false; } };
+      h.register(a as never);
+      return a;
+    };
+    const inTurn = agent(true);
+    const idle = agent(false);
+    h.checkAgainSoon();
+    expect([inTurn.live, idle.live]).toEqual([true, false]);
+    // The turn ends and another bot's began: the look after that lets this one go.
+    inTurn.busy = false;
+    h.checkAgainSoon();
+    expect(inTurn.live).toBe(false);
+    clearTimeout(h.dueTimer);
+  });
+
+  it('gives a gateway its 30 seconds from the signal when Hermes\'s own stop hung, and stops a newer one too', async () => {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const signals: Array<[number, boolean]> = [];
+    const h = host() as unknown as { ensureOwnGateway(): Promise<string>; stopGateway(ms?: number, quit?: boolean): Promise<boolean>; stopCurrentGateway(): Promise<void>; run: HermesRun; deps: { kill: (pid: number, hard: boolean) => void } };
+    const stop = h.stopGateway.bind(h);
+    h.stopGateway = (_ms, quit) => stop(300, quit);
+    h.deps.kill = (pid, hard) => { signals.push([pid, hard]); };
+    h.run = async () => { now += 25_000; return { code: 1, stdout: '', stderr: '' }; };
+    writeGateway(120);
+    expect(await h.ensureOwnGateway()).toBe('stopping');
+    now += 10_000;
+    expect(await h.ensureOwnGateway()).toBe('stopping');
+    expect(signals).toEqual([[120, false]]);
+    // A newer one runs while it exits: that one is asked to stop as well.
+    writeGateway(121);
+    await h.stopCurrentGateway();
+    expect(signals).toEqual([[120, false], [121, false]]);
+    // Two stops at once: the second sees it gone while the first still waits for Hermes's stop.
+    alive.clear();
+    writeGateway(122);
+    let second: Promise<boolean> | null = null;
+    h.run = async () => { alive.delete(122); second = h.stopGateway(); await second; return { code: 0, stdout: '', stderr: '' }; };
+    expect(await h.stopGateway()).toBe(true);
+    expect(await second).toBe(true);
+    clock.mockRestore();
+  });
+
+  it('while an install is due, a bot\'s agent is let go when its turn ends, and the install is looked at then', () => {
+    const h = host() as unknown as { register(x: never): void; checkAgainSoon(): void; policyFor(b: never): { turnEnded(): void }; readiness: (fresh: boolean) => Promise<unknown>; dueTimer?: NodeJS.Timeout };
+    const looked = vi.spyOn(h, 'readiness').mockResolvedValue({ ready: false });
+    let busy = true;
+    let live = true;
+    h.register({ agentLive: () => live, agentBusy: () => busy, releaseAgent: () => { live = false; } } as never);
+    const policy = h.policyFor({ botId: 'bot-0000000a' } as never);
+    busy = false;
+    policy.turnEnded();
+    expect([live, looked.mock.calls.length]).toEqual([true, 0]);
+    busy = true;
+    h.checkAgainSoon();
+    busy = false;
+    policy.turnEnded();
+    expect([live, looked.mock.calls.length, h.dueTimer]).toEqual([false, 1, undefined]);
   });
 
   it('a gateway state file that cannot be read keeps bots out, before the start and after it', async () => {

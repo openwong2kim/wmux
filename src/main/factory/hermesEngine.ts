@@ -356,6 +356,8 @@ const prepareArgs = (extras: readonly string[]): string[] => ['pm', 'install', .
 export const HERMES_PREPARE_TIMEOUT_MS = 30 * 60_000;
 /** Another Hermes process holds the install lock: ask again soon. */
 const PREPARE_BUSY_RETRY_MS = 15_000;
+/** No try is started with less time than this left. */
+const PREPARE_MIN_MS = 60_000;
 /** After a build that failed. */
 export const HERMES_PREPARE_RETRY_MS = 5 * 60_000;
 /** After the optional packages failed (bots run without them meanwhile). */
@@ -426,7 +428,12 @@ const COPY_BUILD_MS = 60 * 60_000;
  *  facts.json does not name; none when anything is not as expected, or when R
  *  could be the owner's own Hermes home. Left for later: a copy a process
  *  started from in the last day (its lease file), such as a setup tab, and one
- *  made in the last hour, unless it is one of `built`, wmux's own finished ones. */
+ *  made in the last hour, unless it is one of `built`, wmux's own finished ones. Of those
+ *  whose build never finished the newest stays a day: Hermes builds one at a
+ *  time, so only that one can still be at it. A lease counts by its
+ *  file's age: whether its lock is still held needs a lock call Node does not
+ *  have, so a copy a process has run on for over a day without a new lease can
+ *  be removed under it. */
 export function oldHermesCopies(root: string, install: HermesInstall, built: ReadonlySet<string> = new Set(), now = Date.now(), ownerHome = defaultHermesHome()): string[] {
   try {
     const home = fs.realpathSync.native(root);
@@ -447,12 +454,18 @@ export function oldHermesCopies(root: string, install: HermesInstall, built: Rea
     };
     const leased = (name: string): boolean => [path.join(state, 'leases', 'environments', name), path.join(dir, name, '.leases')]
       .some((d) => entries(d).some((f) => (fs.lstatSync(path.join(d, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) > now - COPY_LEASE_MS));
+    const made = (name: string): number => {
+      const st = fs.lstatSync(path.join(dir, name));
+      return Math.max(st.mtimeMs, st.birthtimeMs);
+    };
+    const unfinished = entries(dir).filter((name) => COPY_NAME.test(name) && fs.existsSync(path.join(dir, name, '.build-incomplete')));
+    const newest = unfinished.reduce<string | null>((a, b) => (a === null || made(b) > made(a) ? b : a), null);
     return entries(dir).filter((name) => {
       const full = path.join(dir, name);
       if (!COPY_NAME.test(name) || facts.includes(name)) return false;
       const st = fs.lstatSync(full);
       if (!st.isDirectory() || fs.realpathSync.native(full) !== full) return false;
-      return !leased(name) && (built.has(name) || Math.max(st.mtimeMs, st.birthtimeMs) < now - COPY_BUILD_MS);
+      return !leased(name) && (built.has(name) || made(name) < now - (name === newest ? COPY_LEASE_MS : COPY_BUILD_MS));
     }).map((name) => path.join(dir, name));
   } catch {
     return [];
@@ -567,12 +580,13 @@ export class HermesPreparer {
   }
 
   /** One `hermes pm install` of `extras`, noted in PREPARED_FILE: null, or why
-   *  it failed. */
+   *  it failed. `limitMs` is for all of it, the waits for another install
+   *  included. */
   private async build(root: string, install: HermesInstall, exe: string, env: Record<string, string>, extras: readonly string[], limitMs: number): Promise<string | null> {
     const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    const start = this.now();
+    const until = this.now() + limitMs;
     for (;;) {
-      const r = await this.run(exe, prepareArgs(extras), { env, timeoutMs: limitMs });
+      const r = await this.run(exe, prepareArgs(extras), { env, timeoutMs: Math.max(until - this.now(), PREPARE_MIN_MS) });
       if (r.code === 0 && fs.existsSync(factsFile(root, install))) {
         try {
           fs.writeFileSync(path.join(root, PREPARED_FILE), `${JSON.stringify({ checkout: install.checkout, commit: install.commit, extras: extras.join(' ') })}\n`, { mode: 0o600 });
@@ -585,7 +599,7 @@ export class HermesPreparer {
       }
       const out = `${r.stdout}\n${r.stderr}`;
       // Another Hermes process is at it (pm/install.py, hermes_cli/venv_sync.py): not a failure.
-      if (HERMES_INSTALL_BUSY.test(out) && this.now() - start < limitMs) {
+      if (HERMES_INSTALL_BUSY.test(out) && this.now() + PREPARE_BUSY_RETRY_MS + PREPARE_MIN_MS <= until) {
         await sleep(PREPARE_BUSY_RETRY_MS);
         continue;
       }
@@ -819,6 +833,15 @@ export function liveGatewayOf(
   if (live.createdAt === undefined) return false;
   const recorded = state.startTime !== undefined ? state.startTime * 10 : state.writtenAt;
   return live.createdAt <= recorded + CREATED_SLACK_MS;
+}
+
+/** Whether `live`, the process of a gateway's PID, may still be that gateway:
+ *  it could not be read, or it is a gateway whose home and start time cannot
+ *  be told. Another program that got the PID since is not. Pure. */
+export function mayBeGateway(live: LiveProcess | null, state: Pick<HermesGatewayState, 'startTime'>, platform: NodeJS.Platform = process.platform): boolean {
+  if (!live) return true;
+  if (!/hermes_cli/.test(live.command) || !/\bgateway\s+run\b/.test(live.command) || live.hermesHome !== undefined) return false;
+  return platform === 'linux' ? live.startTicks === undefined || state.startTime === undefined : live.createdAt === undefined;
 }
 
 // ── the probe: can Hermes start an MCP server? ──────────────────────────────
