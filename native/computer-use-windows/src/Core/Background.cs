@@ -71,6 +71,8 @@ public enum BackgroundRefusal
     MenuAtPointer,
     /// <summary>A WinForms window with something over the point.</summary>
     CoveredWinForms,
+    /// <summary>A text box whose selection could not be read, so the click would move its caret for good.</summary>
+    SelectionUnread,
     /// <summary>A field that takes no focus: after the click the keys would go to another one.</summary>
     FieldNotFocusable,
 }
@@ -345,7 +347,12 @@ public static class Background
     public static bool Tries(BackgroundRequest r, string className) =>
         r.TryUnknown && className.Length > 0 && !KnownNotToTakePosts(className) && (!AcceptsPostedInput(className, toolkits: true) || IsWinFormsWindow(className));
 
-    private static BackgroundRefusal Unmeasured(string className) =>
+    /// <summary>Whether posted clicks go to a target window of this class at all; the receiver at the point is checked on its own (Plan).</summary>
+    public static bool TakesClicks(BackgroundAllowance allow, string className) =>
+        IsChromiumWidget(className) || (allow.Toolkits && DrawsItself(className)) || (allow.Unknown && !AcceptsPostedInput(className, toolkits: true) && Unmeasured(className) == BackgroundRefusal.UnknownFramework);
+
+    /// <summary>Why a class posted input does not go to is refused: nobody measured it (`tryBackground` may help), or it is known not to work.</summary>
+    public static BackgroundRefusal Unmeasured(string className) =>
         className.Length == 0 || KnownNotToTakePosts(className) ? BackgroundRefusal.UnsupportedFramework : BackgroundRefusal.UnknownFramework;
 
     /// <summary>
@@ -571,6 +578,7 @@ public static class Background
                 // Keys into whatever the target thread has focused.
                 if (receiver is not { } r) return BackgroundPlan.Refuse(BackgroundRefusal.NoFocusedControl);
                 if (!r.InTargetProcess) return BackgroundPlan.Refuse(BackgroundRefusal.NoFocusedControl);
+                if (!AcceptsPostedInput(r.ClassName, toolkits: true) && !Tries(request, r.ClassName)) return BackgroundPlan.Refuse(Unmeasured(r.ClassName));
                 if (request.Modifiers > 0 && !TakesChords(request, r.ClassName) && !(request.Toolkits && IsWinFormsTextBox(r.ClassName))) return BackgroundPlan.Refuse(BackgroundRefusal.Chord);
                 if (TakesChords(request, r.ClassName)) return r.Secret ? BackgroundPlan.Refuse(BackgroundRefusal.SecretField) : new(BackgroundRefusal.None, false, true);
                 if (IsChromiumWidget(r.ClassName)) return BackgroundPlan.Refuse(BackgroundRefusal.ChromiumNeedsClick);
@@ -670,18 +678,19 @@ public static class Background
     /// posted at the element's point instead of failing the way `why` says:
     /// only under `refuse`, with the target not in front, nothing sent during
     /// the action (DoDefaultAction certainly did not run, or did not apply),
-    /// and a Chromium or Electron target window, where a posted click is
-    /// measured to land on a covered window, fully covered included, without
-    /// taking the front or the cursor. Two refusals qualify: a pattern call
+    /// and a target window that takes posted clicks (TakesClicks): a Chromium
+    /// or Electron one, where a posted click is measured to land on a covered
+    /// window, fully covered included, without taking the front or the
+    /// cursor, or a toolkit or unmeasured one where the request allows it. Two refusals qualify: a pattern call
     /// that would raise the window (needs_foreground), and an element of the
     /// target process whose accessibility parents no longer reach the target
     /// window, which is what Chromium does to a fully covered window's page
     /// (it answered element_stale before). The caller also proves with the
-    /// page's own hit test (HitPathReaches) that the point lands on the
+    /// page's or window's own hit test (HitPathReaches) that the point lands on the
     /// element.
     /// </summary>
-    public static bool PostInsteadOfPattern(PatternRefusal why, bool refuseForeground, bool targetInFront, bool chromiumWindow, bool sentDuringAction) =>
-        why != PatternRefusal.Other && refuseForeground && !targetInFront && chromiumWindow && !sentDuringAction;
+    public static bool PostInsteadOfPattern(PatternRefusal why, bool refuseForeground, bool targetInFront, bool takesPostedClicks, bool sentDuringAction) =>
+        why != PatternRefusal.Other && refuseForeground && !targetInFront && takesPostedClicks && !sentDuringAction;
 
     /// <summary>
     /// An approximate hit test over any accessibility tree, after Chromium's
@@ -840,6 +849,7 @@ public static class Background
         BackgroundRefusal.ChordNotAnswering => "the app did not answer in time for a shortcut",
         BackgroundRefusal.MenuAtPointer => "many programs of this kind open their menu at the user's real pointer, over their work; tryBackground: true sends the right click anyway",
         BackgroundRefusal.CoveredWinForms => "this window acts on a click only where nothing covers it; tryBackground: true sends it anyway",
+        BackgroundRefusal.SelectionUnread => "the text box did not tell where its caret is",
         BackgroundRefusal.FieldNotFocusable => "the field is disabled or takes no keyboard focus",
         // Main passes a text on to the agent when it names the field (ComputerService).
         BackgroundRefusal.UnknownFramework => "wmux does not know whether that window takes background input; tryBackground: true tries it",

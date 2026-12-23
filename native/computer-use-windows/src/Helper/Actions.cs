@@ -687,8 +687,8 @@ internal static unsafe class Actions
     /// <summary>
     /// Whether an index click whose ladder stopped with `e` goes on as a
     /// posted click at the element's point (Core
-    /// Background.PostInsteadOfPattern): a Chromium or Electron target not in
-    /// front, under `refuse`, nothing sent yet, the ladder stopped because a
+    /// Background.PostInsteadOfPattern): a target that takes posted clicks, not
+    /// in front, under `refuse`, nothing sent yet, the ladder stopped because a
     /// pattern call would raise the window or because the page is detached
     /// from its fully covered window, and the page's own hit test at the
     /// point reaching the element (Uia.PageHitReaches; unknown counts as no).
@@ -696,19 +696,20 @@ internal static unsafe class Actions
     /// own receiver checks and answers needs_foreground itself when it
     /// refuses.
     /// </summary>
-    private static bool PostInsteadOfPattern(HelperError e, ControlTarget target, IUIAutomationElement* el, double x, double y, bool refuse, long sentAtStart)
+    private static bool PostInsteadOfPattern(HelperError e, ControlTarget target, IUIAutomationElement* el, double x, double y, bool refuse, long sentAtStart, BackgroundAllowance allow)
     {
         try
         {
+            var className = Win.ClassName(target.Window);
             if (!Background.PostInsteadOfPattern(RefusalOf(e, target, el), refuse, Focus.InFront(target),
-                    Background.IsChromiumWidget(Win.ClassName(target.Window)), Input.Sent != sentAtStart))
+                    Background.TakesClicks(allow, className), Input.Sent != sentAtStart))
             {
                 return false;
             }
-            bool? hit = Uia.PageHitReaches(el, x, y);
+            bool? hit = Uia.PageHitReaches(el, x, y, Background.IsChromiumWidget(className) ? HWND.Null : target.Window);
             Wire.Log(hit == true
-                ? $"click: posting at the element's point instead ({e.Code}; the page's hit test finds the element there)"
-                : $"click: not posting instead ({e.Code}; the page's hit test {(hit == false ? "finds another element there" : "could not tell")})");
+                ? $"click: posting at the element's point instead ({e.Code}; the hit test finds the element there)"
+                : $"click: not posting instead ({e.Code}; the hit test {(hit == false ? "finds another element there" : "could not tell")})");
             return hit == true;
         }
         catch
@@ -841,7 +842,7 @@ internal static unsafe class Actions
                 // The posted click goes to a whole pixel (BackgroundInput
                 // rounds), so the hit test looks at that same pixel.
                 (x, y) = (Math.Round(x), Math.Round(y));
-                if (!PostInsteadOfPattern(e, target, (IUIAutomationElement*)element, x, y, refuse, sentAtStart))
+                if (!PostInsteadOfPattern(e, target, (IUIAutomationElement*)element, x, y, refuse, sentAtStart, Allowance(p)))
                 {
                     throw SayIfCameToFront(e, target, frontBefore);
                 }
@@ -866,7 +867,7 @@ internal static unsafe class Actions
                 Overlay.Press(marker.Id, x, y);
                 if (postedForPattern && result["delivery"]?.GetValue<string>() == "background" && result["note"] is null)
                 {
-                    result["note"] = "posted a click at the element's point, where the page's own hit test finds the element, instead of an accessibility call that would bring the window to the front";
+                    result["note"] = "posted a click at the element's point, where the hit test of the page or window finds the element, instead of an accessibility call that would bring the window to the front";
                 }
                 if (ladderRaised && result["delivery"]?.GetValue<string>() == "background")
                 {

@@ -295,7 +295,8 @@ section); that result says `delivery: "foreground"`. A posted one says
   window reads the message or the real mouse. One that calls `GetCursorPos`
   acts at the user's pointer: a measured test app did that on a double
   click. So the agent has to ask for it, for one action, and the result is
-  `unverified` with a note to check a screenshot. Without the field such a
+  `unverified` with a note to check a screenshot, unless the field it typed
+  into reads the text back. Without the field such a
   window gets real input, or `front_not_allowed` naming the field. Windows'
   own controls (also WinForms' ones), menus and WPF, known not to take posted
   clicks, are not tried.
@@ -479,11 +480,13 @@ section); that result says `delivery: "foreground"`. A posted one says
   exception below: a posted click lands on whatever is at the element's
   point, and the pattern call presses exactly that element. An index click
   on an element with no ladder pattern is posted as before.
-  The exception is a Chromium or Electron window (Core
+  The exception is a Chromium or Electron window, and a toolkit or
+  unmeasured one where posted input is allowed there (Core
   `Background.PostInsteadOfPattern`): under `refuse`, with the target not
   in front and nothing sent yet, an index click that would answer
   `needs_foreground` is posted at the element's point when the page's own
-  hit test puts that element there (`Uia.PageHitReaches`, below). The
+  hit test puts that element there (`Uia.PageHitReaches`, below; in a program
+  the test starts at the window's own element, as it has no page). The
   same goes for a fully covered window whose page Chromium has detached
   (the next section). The posted path then makes its usual receiver
   checks; the result says `delivery: background` with a note.

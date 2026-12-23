@@ -841,6 +841,20 @@ public class BackgroundTests
     }
 
     [Theory]
+    [InlineData(Background.ChromiumWidgetClass, false, false, true)]
+    [InlineData(Qt, true, false, true)]
+    [InlineData(Qt, false, false, false)]
+    [InlineData("#32770", true, false, true)]
+    [InlineData(Unknown, true, false, false)]
+    [InlineData(Unknown, true, true, true)]
+    [InlineData("SysListView32", true, true, false)]
+    [InlineData("Edit", true, true, false)]
+    public void AnIndexClickMayBePostedWhereTheTargetTakesPostedClicks(string className, bool toolkits, bool unknown, bool takes)
+    {
+        Assert.Equal(takes, Background.TakesClicks(new BackgroundAllowance(toolkits, unknown), className));
+    }
+
+    [Theory]
     [InlineData("#32770", BackgroundRefusal.None)]
     [InlineData("Static", BackgroundRefusal.WheelUnsupported)]
     public void ADialogTakesClicksButNoKeys(string className, BackgroundRefusal wheel)
@@ -866,7 +880,7 @@ public class BackgroundTests
             Assert.Equal(BackgroundRefusal.UnknownFramework, Background.Plan(Normal, request, window).Refusal);
             Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, request with { TryUnknown = true }, window).Refusal);
         }
-        Assert.Equal(BackgroundRefusal.Chord, Background.Plan(Normal, CtrlS, window).Refusal);
+        Assert.Equal(BackgroundRefusal.UnknownFramework, Background.Plan(Normal, CtrlS, window).Refusal);
         Assert.Equal(BackgroundRefusal.None, Background.Plan(Normal, CtrlS with { TryUnknown = true }, window).Refusal);
         // Main finds the way out by this name.
         Assert.Contains("tryBackground", Background.Describe(BackgroundRefusal.UnknownFramework));
@@ -1012,7 +1026,7 @@ public class BackgroundTests
     [InlineData(PatternRefusal.DetachedFromWindow, true, true, true, false, false)]
     [InlineData(PatternRefusal.NeedsForeground, true, false, false, false, false)]
     [InlineData(PatternRefusal.DetachedFromWindow, true, false, true, true, false)]
-    public void PostsInsteadOfAPatternCallOnlyOnACoveredChromiumWindow(PatternRefusal why, bool refuse, bool inFront, bool chromium, bool sent, bool post)
+    public void PostsInsteadOfAPatternCallOnlyOnACoveredWindowThatTakesClicks(PatternRefusal why, bool refuse, bool inFront, bool chromium, bool sent, bool post)
     {
         Assert.Equal(post, Background.PostInsteadOfPattern(why, refuse, inFront, chromium, sent));
     }

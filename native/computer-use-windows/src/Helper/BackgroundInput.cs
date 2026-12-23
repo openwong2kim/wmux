@@ -74,6 +74,8 @@ internal static unsafe class BackgroundInput
 
     private static int PostClick(ControlTarget target, Target to, IReadOnlyList<PostedMessage> messages)
     {
+        // Gone first: a post that throws leaves no older click behind.
+        ForgetClick(target);
         int n = Post(to, messages);
         if (LastClicked.Count > 64) LastClicked.Clear();
         if (n > 0) LastClicked[(nint)target.Window.Value] = (to.Hwnd, Environment.TickCount64);
@@ -95,7 +97,17 @@ internal static unsafe class BackgroundInput
         for (int i = 3; posted > 0 && i < all.Count; i += 2)
         {
             Sta.Sleep(ClickGapMs);
-            int n = Post(to, all.GetRange(i, 2));
+            int n;
+            try
+            {
+                n = Post(to, all.GetRange(i, 2));
+            }
+            catch (HelperError)
+            {
+                ForgetClick(target);
+                throw;
+            }
+            if (n == 0) ForgetClick(target);
             if (n == 0) throw new HelperError("internal", $"Windows stopped taking posted messages after {(i - 1) / 2} of {count} clicks. Check the app state before retrying");
             posted += n;
         }
@@ -221,6 +233,11 @@ internal static unsafe class BackgroundInput
         }
         var plan = Background.Plan(window, request, receiver?.Info);
         if (!plan.Refused && field != null && Background.ClickGivesFocus(request, receiver!.Value.Info.ClassName) && !TakesFocus(field)) plan = BackgroundPlan.Refuse(BackgroundRefusal.FieldNotFocusable);
+        // The click puts the caret at the middle of the field; a WinForms text
+        // box gets its own selection back before the keys.
+        bool textBox = !plan.Refused && field != null && Background.IsWinFormsTextBox(receiver!.Value.Info.ClassName);
+        var selection = textBox ? Actions.ReadEditSelection(receiver!.Value.Hwnd) : null;
+        if (textBox && selection == null) plan = BackgroundPlan.Refuse(BackgroundRefusal.SelectionUnread);
         if (plan.Refused) return Run(plan, target, null, null, null, () => false);
 
         var to = receiver!.Value;
@@ -228,11 +245,8 @@ internal static unsafe class BackgroundInput
         bool draws = Background.TakesChords(request, to.Info.ClassName);
         Func<string?> value = field != null ? () => ElementValue(field) : draws ? () => null : () => WindowValue(to.Hwnd);
         var before = value();
-        // The click puts the caret at the middle of the field. A text box of
-        // WinForms gets its own selection back before the keys; a field drawn
-        // by its window has none to read, so End goes first where it has text.
-        var selection = field != null && Background.IsPlainEdit(to.Info.ClassName) && !to.Info.ClassName.Equals("Edit", StringComparison.OrdinalIgnoreCase)
-            ? Actions.ReadEditSelection(to.Hwnd) : null;
+        // A field drawn by its window has no selection to read, so End goes
+        // first where it has text.
         bool toEnd = field != null && draws && !string.IsNullOrEmpty(before);
         var chunks = Chunks.Unicode(text);
         int total = chunks.Sum(c => c.GraphemeCount);
@@ -247,7 +261,10 @@ internal static unsafe class BackgroundInput
             keys: () =>
             {
                 int posted = 0, typed = 0;
-                if (selection is { } kept) Actions.KeepEditSelection(to.Hwnd, kept);
+                if (selection is { } kept && !Actions.KeepEditSelection(to.Hwnd, kept))
+                {
+                    throw new HelperError("action_not_supported", $"the click on element {index} was posted, but its caret could not be put back where it was, so nothing was typed. Call getAppState before retrying");
+                }
                 if (toEnd)
                 {
                     // Taken before the text is posted: Qt looks for the
@@ -399,13 +416,14 @@ internal static unsafe class BackgroundInput
         {
             byte* before = stackalloc byte[256];
             byte* held = stackalloc byte[256];
+            byte* now = stackalloc byte[256];
             if (!PInvoke.GetKeyboardState(before)) return 0;
             for (int i = 0; i < 256; i++) held[i] = before[i];
             var messages = new List<PostedMessage>();
             foreach (var m in modifiers)
             {
                 // Both the plain key and its left one: apps read either.
-                held[ModifierVk(m)] = held[m.Name == "ctrl" ? 0xA2 : 0xA0] = 0x80;
+                held[ModifierVk(m)] = held[LeftVk(m)] = 0x80;
                 messages.Add(ModifierMessages(m)[0]);
             }
             messages.AddRange(KeyMessages(key));
@@ -423,7 +441,14 @@ internal static unsafe class BackgroundInput
             }
             finally
             {
-                PInvoke.SetKeyboardState(before);
+                // Only what was changed: a key the person pressed meanwhile stays.
+                if (!PInvoke.GetKeyboardState(now)) now = before;
+                foreach (var m in modifiers)
+                {
+                    now[ModifierVk(m)] = before[ModifierVk(m)];
+                    now[LeftVk(m)] = before[LeftVk(m)];
+                }
+                PInvoke.SetKeyboardState(now);
             }
             if (posted > 0 && !taken)
             {
@@ -436,6 +461,8 @@ internal static unsafe class BackgroundInput
             PInvoke.AttachThreadInput(me, to.Tid, false);
         }
     }
+
+    private static ushort LeftVk(ModifierKey m) => m.Name == "ctrl" ? (ushort)0xA2 : (ushort)0xA0;
 
     private static ushort ModifierVk(ModifierKey m) => m.Name == "ctrl" ? (ushort)0x11 : (ushort)0x10;
 
@@ -678,7 +705,13 @@ internal static unsafe class BackgroundInput
     private static Target? Focused(ControlTarget target, BackgroundRequest request)
     {
         var focus = KeyWindow(target, request);
-        if (focus == HWND.Null) return null;
+        if (focus == HWND.Null)
+        {
+            // So that the refusal can name tryBackground, with which keys go to the window itself (KeyWindow).
+            var own = Win.ClassName(target.Window);
+            return Background.Unmeasured(own) == BackgroundRefusal.UnknownFramework && !Background.AcceptsPostedInput(own, toolkits: true)
+                ? Resolved(target.Window, new Receiver(own, true), 0, 0) : null;
+        }
         bool inside = Win.Root(focus) == target.Window && Win.OwnerPid(focus) == target.Pid;
         var className = Win.ClassName(focus);
         if (inside && Background.TakesChords(request, className))
@@ -786,7 +819,7 @@ internal static unsafe class BackgroundInput
         try
         {
             el = Uia.Automation->ElementFromHandle(hwnd);
-            if (el == null) return true;
+            if (el == null || Uia.IsSecretElement(el)) return true;
             found = el->FindFirst(TreeScope.TreeScope_Descendants, HasFocusCondition);
             if (found != null) return Uia.IsSecretElement(found);
             found = el->FindFirst(TreeScope.TreeScope_Descendants, IsPasswordCondition);
