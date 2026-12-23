@@ -397,6 +397,23 @@ screen owns the keyboard. Every method except `capabilities`, `listApps`,
 `releaseInput` and `configure` then answers `window_not_focused` and says
 the screen is locked.
 
+## Without the front
+
+What an agent can still do while Settings › Computer use › Bring windows to
+the front keeps it in the background (`foreground: 'refuse'`, above; an
+action that needs more answers `front_not_allowed`):
+
+| Target | Works | Does not |
+| --- | --- | --- |
+| Any app | listing, reading the tree, screenshots, `setValue`, pressing an element that has a press action, single and double click, scroll, `type`, `pressKey`, `hotkey` | any other button, a triple click, a window that is minimized, hidden or on another Space, `openApp` |
+| Chrome and other Chromium browsers | the same | shortcuts with Command; on macOS 14 all keys |
+| Electron | the same | scroll, shortcuts with Command |
+| Terminals that can turn on Secure Keyboard Entry | reading, clicks, scroll | keys |
+| Apps that read the real pointer (Tk, LibreOffice) | reading, `setValue`, press actions, keys | clicks, scroll |
+
+Clicks and keys are also refused for a window of the app the person has in
+front when another of its windows has the focus.
+
 ## openApp
 
 `openApp { app }` is an optional method (protocol `OPTIONAL_HELPER_METHODS`),

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ComputerUseSettingsPayload } from '../../../shared/computer/config';
+import type { BringToFront, ComputerUseSettingsPayload } from '../../../shared/computer/config';
 import { displayCombo } from '../../../shared/keymap';
 import { useT } from '../../hooks/useT';
 import Badge from '../ui/Badge';
 import UiButton from '../ui/Button';
+import SegmentedControl from '../ui/SegmentedControl';
 import Switch from '../ui/Switch';
 import { SettingNote, SettingRow, SettingsSection } from './SettingsLayout';
 
@@ -52,7 +53,7 @@ export function TabComputerUse() {
   // and every call would fail.
   const noHelper = state ? state.helper !== 'ready' : false;
 
-  const save = (patch: { enabled?: boolean } & Partial<Record<OptionKey, boolean>>) => {
+  const save = (patch: { enabled?: boolean; bringToFront?: BringToFront } & Partial<Record<OptionKey, boolean>>) => {
     if (!state) return;
     setState({ ...state, ...patch, error: undefined }); // optimistic
     window.electronAPI.computerUse
@@ -138,6 +139,19 @@ export function TabComputerUse() {
             aria-label={t('settings.computerUseConsent')}
             disabled={!state}
           />
+        </SettingRow>
+        <SettingRow id="computerusefront" label={t('settings.computerUseFront')} description={t('settings.computerUseFrontDesc')}>
+          {state && (
+            <SegmentedControl<BringToFront>
+              value={state.bringToFront ?? 'always'}
+              options={[
+                { value: 'always', label: t('settings.computerUseFrontAlways') },
+                { value: 'never', label: t('settings.computerUseFrontNever') },
+              ]}
+              onValueChange={(next) => save({ bringToFront: next })}
+              ariaLabel={t('settings.computerUseFront')}
+            />
+          )}
         </SettingRow>
         <SettingRow id="computeruseoverlay" label={t('settings.computerUseOverlay')} description={t('settings.computerUseOverlayDesc')}>
           <Switch

@@ -20,6 +20,7 @@
 // into acting on an app main never vetted. openApp has no snapshot: it checks
 // the selector before the launch and the launched app after it.
 
+import type { BringToFront } from '../../shared/computer/config';
 import { ComputerError, inputActionError } from '../../shared/computer/errors';
 import {
   BLOCK_REASON_TEXT,
@@ -84,7 +85,11 @@ export { INPUT_LOCK_IDLE_MS };
 
 /** What main needs from a helper; HelperProcess implements it. */
 export interface HelperLike {
-  request<M extends HelperMethod>(method: M, params: HelperMethods[M]['params']): Promise<HelperMethods[M]['result']>;
+  /**
+   * `beforeSend` runs when the request's turn in the queue has come, right
+   * before it is written; what it throws ends the request, `not_delivered`.
+   */
+  request<M extends HelperMethod>(method: M, params: HelperMethods[M]['params'], beforeSend?: () => void): Promise<HelperMethods[M]['result']>;
   abort(reason?: string): void;
   dispose(): void;
   /** Whether the running helper's hello listed `method`; undefined while none runs. */
@@ -161,6 +166,8 @@ export interface ComputerServiceDeps {
   isEnabled: () => boolean;
   /** Settings › Computer use › Ask before each app. Read per call; off by default. */
   askPerApp: () => boolean;
+  /** Settings › Computer use › Bring windows to the front. Read per real input; `always` without it. */
+  bringToFront?: () => BringToFront;
   /** Null when this OS has no helper (unsupported_platform). */
   createHelper: (() => HelperLike) | null;
   requestConsent: ConsentRequester;
@@ -833,9 +840,9 @@ export class ComputerService {
   ): Promise<ActionResult> {
     const ready = this.ensureReady();
     const helper = {
-      async request<M extends HelperMethod>(method: M, p: HelperMethods[M]['params']): Promise<HelperMethods[M]['result']> {
+      async request<M extends HelperMethod>(method: M, p: HelperMethods[M]['params'], beforeSend?: () => void): Promise<HelperMethods[M]['result']> {
         sent.requested = true;
-        const result = await ready.request(method, p);
+        const result = await ready.request(method, p, beforeSend);
         sent.done = true;
         return result;
       },
@@ -880,7 +887,7 @@ export class ComputerService {
         ...(marker && { marker }),
         ...(foreground && { foreground }),
         ...(params.keepFront === true && { keepFront: true }),
-      } as never) as Promise<ActionResult>;
+      } as never, foreground === 'refuse' ? undefined : () => this.requireFrontAllowed()) as Promise<ActionResult>;
 
     if (!defer) {
       // A helper that cannot defer real input: the single lease of before,
@@ -958,6 +965,7 @@ export class ComputerService {
     send: () => Promise<T>,
     waiting?: Omit<AgentMarkerWaitParams, 'waitingFor'>,
   ): Promise<T> {
+    this.requireFrontAllowed();
     let ticket: LeaseTicket;
     try {
       ticket = this.lease.take(agent, now);
@@ -966,13 +974,26 @@ export class ComputerService {
       if (waiting && err instanceof ComputerError && err.code === 'input_busy') this.showWaiting(waiting, now);
       throw err;
     }
+    let sentNothing = false;
     try {
       return await send();
     } catch (err) {
+      sentNothing = err instanceof ComputerError && err.disposition === 'not_delivered';
       throw needsForegroundAsInternal(err, sent);
     } finally {
-      this.lease.touch(ticket, this.now());
+      this.lease.touch(ticket, this.now(), sentNothing);
     }
+  }
+
+  /**
+   * Settings › Computer use › Bring windows to the front. Real input takes the
+   * front window, the pointer or the focus, so it is asked before the lease,
+   * and again when the request's turn in the helper's queue has come: the
+   * person may have changed the setting meanwhile. Never waits.
+   */
+  private requireFrontAllowed(): void {
+    if (this.deps.bringToFront?.() !== 'never') return;
+    fail('front_not_allowed', 'this step needs the app in front of the user, and the user does not let agents bring windows to the front. Nothing was sent');
   }
 
   /**
@@ -1131,7 +1152,7 @@ export class ComputerService {
     const opened = await this.underLease(agent, now, { requested: true }, () => {
       this.checkRate(agent.key, now);
       onLaunch();
-      return helper.request('openApp', { app: params.app, ...(marker && { marker }) });
+      return helper.request('openApp', { app: params.app, ...(marker && { marker }) }, () => this.requireFrontAllowed());
     });
     this.assertCurrent(generation);
     const reason = blockReasonFor(opened.app, { ...this.deps.blockContext(), allowOtherWmux: false });

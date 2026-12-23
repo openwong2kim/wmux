@@ -31,6 +31,7 @@ vi.mock('../../../shared/computer/config', () => ({
   readComputerUseAskPerApp: () => false,
   readComputerUseOverlay: () => true,
   readComputerUseAllowOtherWmux: () => false,
+  readComputerUseBringToFront: () => 'always',
 }));
 vi.mock('../settings', () => ({
   helperStatus: () => 'ready',

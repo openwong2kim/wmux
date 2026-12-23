@@ -10,7 +10,7 @@ const APP = '/Applications/wmux.app/Contents/Resources/computer-use-macos/wmux C
 
 const h = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
-  file: { enabled: false, askPerApp: undefined as boolean | undefined, overlay: undefined as boolean | undefined, allowOtherWmux: undefined as boolean | undefined },
+  file: { enabled: false, askPerApp: undefined as boolean | undefined, overlay: undefined as boolean | undefined, allowOtherWmux: undefined as boolean | undefined, bringToFront: undefined as string | undefined },
   writes: [] as unknown[],
   verify: vi.fn(async (_command: string) => undefined),
   execFile: vi.fn(),
@@ -34,7 +34,9 @@ vi.mock('node:child_process', () => ({ execFile: h.execFile, spawn: h.spawn }));
 // at the host. CI's Windows runner is an elevated admin, which would read as
 // an `elevated` helper and refuse every button.
 vi.mock('../selfElevation', () => ({ isSelfElevated: () => false }));
-vi.mock('../../../shared/computer/config', () => ({
+vi.mock('../../../shared/computer/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../shared/computer/config')>()),
+  readComputerUseBringToFront: () => h.file.bringToFront ?? 'always',
   readComputerUseEnabled: () => h.file.enabled,
   readComputerUseAskPerApp: () => h.file.askPerApp === true,
   readComputerUseOverlay: () => h.file.overlay !== false,
@@ -87,7 +89,7 @@ async function load(platform: NodeJS.Platform = 'darwin') {
 
 beforeEach(() => {
   h.handlers.clear();
-  h.file = { enabled: false, askPerApp: undefined, overlay: undefined, allowOtherWmux: undefined };
+  h.file = { enabled: false, askPerApp: undefined, overlay: undefined, allowOtherWmux: undefined, bringToFront: undefined };
   h.writes = [];
   h.probes = [];
   h.probe.permissions = { accessibility: true, screenRecording: false };
@@ -119,6 +121,15 @@ describe('Settings › Computer use options', () => {
     expect(service.reconfigure).not.toHaveBeenCalled();
     expect(h.writes).toEqual([{ allowOtherWmux: true }]);
     await expect(set({ allowOtherWmux: 1 })).rejects.toThrow(/allowOtherWmux must be a boolean/);
+  });
+
+  it('reads bringToFront, writes a known value, and refuses any other', async () => {
+    const { get, set, service } = await load();
+    expect(await get()).toMatchObject({ bringToFront: 'always' });
+    expect(await set({ bringToFront: 'never' })).toMatchObject({ bringToFront: 'never' });
+    expect(service.reconfigure).not.toHaveBeenCalled();
+    expect(h.writes).toEqual([{ bringToFront: 'never' }]);
+    await expect(set({ bringToFront: true })).rejects.toThrow(/bringToFront must be one of always, never/);
   });
 
   it('still takes the bare boolean switch, and refuses a malformed patch', async () => {
