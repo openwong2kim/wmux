@@ -2557,6 +2557,69 @@ describe('Bots page', () => {
     }
   });
 
+  it.each(['look at this', ''])('a message with a photo (words: "%s") that did not go after its chat closed comes back with it, the same message', async (words) => {
+    const rooms = api();
+    rooms.pickAttachments = vi.fn(async () => ['/Users/me/shot.png']) as unknown as RoomsApi['pickAttachments'];
+    let answer: (ok: boolean) => void = () => undefined;
+    rooms.post = vi.fn((p: Parameters<RoomsApi['post']>[0]) => new Promise((resolve) => {
+      answer = (ok) => resolve((ok
+        ? { ok: true, card: card({ workspaceId: p.workspaceId, actor: { kind: 'human' }, kind: 'human', title: p.title }) }
+        : { ok: false, code: 'queue_full', message: 'x' }) as never);
+    })) as unknown as RoomsApi['post'];
+    vi.stubGlobal('electronAPI', {
+      web: { status: vi.fn(async () => ({ running: false })) },
+      chat: { attachment: vi.fn(async ({ path }: { path: string }) => ({ ok: true, path, name: 'shot.png', bytes: 10, thumbnail: 'data:image/png;base64,AAAA' })) },
+    });
+    seedRooms();
+    await render(<BotsPage api={rooms} />);
+    await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const typeText = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), value);
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const photo = () => act(async () => { q('[data-bots-composer-attach]')!.click(); await Promise.resolve(); });
+    const staged = () => [...container.querySelectorAll('[data-bots-composer-photos] .wmux-chat-attachment-name')].map((el) => el.textContent);
+    const send = () => act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    if (words) await typeText(words);
+    await photo();
+    await send();
+    const fail = answer;
+    await act(async () => q('[data-bots-settings]')!.click());
+    await act(async () => q('[data-bot-settings-back]')!.click());
+    // Another photo waits in the open box: it is not mixed with the message.
+    await photo();
+    await act(async () => fail(false));
+    expect([input().value, staged()]).toEqual(['', ['shot.png']]);
+    await send();
+    await act(async () => answer(true));
+    expect([input().value, staged()]).toEqual([words, ['shot.png']]);
+    // Left again before it is sent: words, photo and id wait in the box.
+    await act(async () => q('[data-bots-settings]')!.click());
+    await act(async () => q('[data-bot-settings-back]')!.click());
+    expect([input().value, staged()]).toEqual([words, ['shot.png']]);
+    await send();
+    const calls = vi.mocked(rooms.post).mock.calls.map(([p]) => p);
+    expect(calls[2]).toEqual(calls[0]);
+    expect(calls[1].clientPostId).not.toBe(calls[0].clientPostId);
+    await act(async () => answer(true));
+    expect([input().value, staged()]).toEqual(['', []]);
+
+    // Words added while it was sending, then the chat closed: the photo stays
+    // with them when it did not go, and not when it went.
+    for (const went of [false, true]) {
+      await typeText('look');
+      if (went) expect(staged()).toEqual(['shot.png']);
+      else await photo();
+      await send();
+      await typeText('look here');
+      await act(async () => q('[data-bots-settings]')!.click());
+      await act(async () => answer(went));
+      await act(async () => q('[data-bot-settings-back]')!.click());
+      expect([input().value, staged()]).toEqual(['look here', went ? [] : ['shot.png']]);
+    }
+  });
+
   it('leaving a settings page with unsaved changes asks first: Keep editing stays, Discard leaves', async () => {
     setFactoryBotPort({ ...port, update: vi.fn(async () => ({ ok: true })) } as FactoryBotPort);
     seedRooms();
