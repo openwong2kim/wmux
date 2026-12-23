@@ -327,6 +327,12 @@ export class HandReads {
   startFresh(botId: string): void {
     this.byBot.set(botId, { reads: new Set(), otherTaint: false, handed: false });
   }
+
+  /** The bot went back to an older conversation: what that one read is not
+   *  known any more (as after an app restart). */
+  forget(botId: string): void {
+    this.byBot.delete(botId);
+  }
 }
 
 let grantsSingleton: HandGrants | null = null;
@@ -344,7 +350,7 @@ export function getHandReads(): HandReads {
   if (!readsSingleton) {
     const reads = new HandReads();
     readsSingleton = reads;
-    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), fresh: (botId) => reads.startFresh(botId) });
+    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), fresh: (botId) => reads.startFresh(botId), other: (botId) => reads.forget(botId) });
   }
   return readsSingleton;
 }
