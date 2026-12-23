@@ -834,11 +834,13 @@ export class AcpBrainAdapter implements BrainAdapter {
   private async hermesFirstPromptCheck(sessionId: string, stopped: () => boolean): Promise<string | { error: string }> {
     if (!this.deps.hermes || this.own() || this.promptChecked === sessionId) return sessionId;
     let id = sessionId;
-    let refused = await this.hermesToolsRefusal(id);
-    if (refused && !refused.listed && !stopped() && this.agentLive()) {
+    const ask = async (): Promise<{ message: string; listed: boolean } | null> => {
+      const first = await this.hermesToolsRefusal(id);
+      if (!first || first.listed || stopped() || !this.agentLive()) return first;
       await new Promise((r) => setTimeout(r, this.deps.hermesToolsRetryMs ?? HERMES_TOOLS_RETRY_MS));
-      if (!stopped() && this.agentLive()) refused = await this.hermesToolsRefusal(id);
-    }
+      return stopped() || !this.agentLive() ? first : this.hermesToolsRefusal(id);
+    };
+    let refused = await ask();
     // A stop cuts the question itself: that says nothing about the session.
     if (stopped()) return { error: 'the turn was stopped' };
     // Nor does an agent that is gone: the session is kept for the next try.
@@ -849,7 +851,9 @@ export class AcpBrainAdapter implements BrainAdapter {
       const next = await this.ensureSession();
       if (typeof next !== 'string') return next;
       id = next;
-      refused = await this.hermesToolsRefusal(id);
+      refused = await ask();
+      if (stopped()) return { error: 'the turn was stopped' };
+      if (refused && !refused.listed && !this.agentLive()) return { error: refused.message };
     }
     if (refused) {
       this._sessionId = null;

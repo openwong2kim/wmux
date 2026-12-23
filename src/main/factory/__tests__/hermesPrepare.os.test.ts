@@ -41,9 +41,9 @@ function install(over: { stamp?: Record<string, unknown> | null; head?: string; 
   const python = over.python ?? path.join(home, 'tools', 'python', 'bin', 'python3');
   write(python, '');
   const launcher = path.join(checkout, '.hermes', 'bin', 'hermes');
-  write(launcher, `#!/bin/sh\nexec ${python} -I -c 'import sys' "$@"\n`);
+  write(launcher, `#!/bin/sh\nexec '${python}' -I -c 'import sys' "$@"\n`);
   const exe = path.join(dir, 'home', '.local', 'bin', 'hermes');
-  write(exe, `#!/bin/sh\nexec ${launcher} "$@"\n`);
+  write(exe, `#!/bin/sh\nexec '${launcher}' "$@"\n`);
   return exe;
 }
 const read = (exe: string) => readHermesInstall(exe, path.join(dir, 'home', '.hermes'));
@@ -93,7 +93,7 @@ describe('readHermesInstall', () => {
     const exe = install();
     fs.symlinkSync(path.join(dir, 'home'), path.join(dir, 'link'));
     const python = path.join(dir, 'link', '.hermes', 'tools', 'python', 'bin', 'python3');
-    write(path.join(dir, 'home', '.hermes', 'hermes-agent', '.hermes', 'bin', 'hermes'), `#!/bin/sh\nexec ${python} -I -c 'x' "$@"\n`);
+    write(path.join(dir, 'home', '.hermes', 'hermes-agent', '.hermes', 'bin', 'hermes'), `#!/bin/sh\nexec '${python}' -I -c 'x' "$@"\n`);
     expect(read(exe)).toMatchObject({ ok: false, why: 'linked-path' });
   });
 

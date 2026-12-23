@@ -46,6 +46,8 @@ describe('hermesReadinessView', () => {
     const read = (raw: unknown) => hermesReadinessView(readHermesReadiness(raw));
     expect(read({ ready: false, reason: 'main-branch', command: 'hermes update --set-channel stable' })).toEqual({ key: 'botsPage.hermes.mainBranch', vars: {}, fix: 'recheck', command: 'hermes update --set-channel stable' });
     expect(read({ ready: false, reason: 'mcp-missing', command: "HERMES_HOME='/r' hermes pm install --extra mcp" }).command).toContain('/r');
+    const long = `HERMES_HOME='/${'d'.repeat(900)}' hermes pm install --extra mcp`;
+    expect(read({ ready: false, reason: 'mcp-missing', command: long }).command).toBe(long);
     expect(read({ ready: false, reason: 'preparing', place: '/data/hermes' })).toEqual({ key: 'botsPage.hermes.preparing', vars: { place: '/data/hermes' } });
   });
 });

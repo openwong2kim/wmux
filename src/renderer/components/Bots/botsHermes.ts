@@ -78,7 +78,7 @@ export function readHermesReadiness(raw: unknown): HermesReadiness {
   const reason = typeof r.reason === 'string' && REASONS.has(r.reason) ? (r.reason as HermesNotReadyReason) : 'unknown';
   const message = shortText(r.message, 300);
   const place = shortText(r.place, 400);
-  const command = shortText(r.command, 600);
+  const command = shortText(r.command, 5000);
   return { ready: false, reason, ...(version ? { version } : {}), ...(message ? { message } : {}), ...(place ? { place } : {}), ...(command ? { command } : {}) };
 }
 

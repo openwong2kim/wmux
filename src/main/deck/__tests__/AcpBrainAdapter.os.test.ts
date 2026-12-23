@@ -635,6 +635,9 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     asked = 0;
     expect(await run((id) => { if (id === 'old') asked++; return id === 'old' ? 'No tools available.' : HERMES_TOOLS_OK; })).toMatchObject({ prompted: ['h-1'], made: 1 });
     expect(asked).toBe(2);
+    // So is the new session's.
+    const answers = [bad, 'No tools available.'];
+    expect(await run(() => answers.shift() ?? HERMES_TOOLS_OK)).toMatchObject({ last: { type: 'turn-end' }, prompted: ['h-1'], made: 1 });
     // A forbidden tool that is really listed is not asked about twice.
     asked = 0;
     await run((id) => { if (id === 'old') asked++; return id === 'old' ? bad : HERMES_TOOLS_OK; });
