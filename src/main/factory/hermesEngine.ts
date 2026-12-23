@@ -429,7 +429,7 @@ export function hermesGate(deps: {
     return no({ ...notReady('preparing', `wmux is preparing its own copy of what Hermes needs in ${deps.root}.`, version), place: deps.root });
   }
   if (prep.state === 'failed') {
-    return no(notReady('unknown', `wmux could not prepare its copy of Hermes (${prep.detail}). It tries again in ${Math.max(1, Math.ceil(prep.retryInMs / 60_000))} min.`, version));
+    return no(notReady('prepare-failed', `wmux could not prepare its copy of Hermes (${prep.detail}). It tries again in ${Math.max(1, Math.ceil(prep.retryInMs / 60_000))} min.`, version));
   }
   return { ok: true, install: r.install };
 }
@@ -731,7 +731,7 @@ export async function hermesReadiness(deps: HermesReadinessDeps): Promise<Hermes
 /** The turn error for a not-ready engine: classified `hermes_not_ready`, or
  *  one worth trying again when Hermes will be ready by itself. Pure. */
 export function hermesNotReadyMessage(r: HermesReadiness): string {
-  const lead = r.reason === 'preparing' || r.reason === 'updating' ? HERMES_NOT_YET_LEAD : HERMES_NOT_READY_LEAD;
+  const lead = r.reason === 'preparing' || r.reason === 'prepare-failed' || r.reason === 'updating' ? HERMES_NOT_YET_LEAD : HERMES_NOT_READY_LEAD;
   return `${lead} ${r.message ?? r.reason ?? 'unknown reason'}`;
 }
 

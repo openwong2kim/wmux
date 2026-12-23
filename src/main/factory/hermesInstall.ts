@@ -242,6 +242,22 @@ export function launcherPython(text: string): string | null {
   return /#!"?([^\0\r\n"]+python[^\0\r\n"]*)"? -I/.exec(text)?.[1] ?? /^"([^"\r\n]+)" -I\b/m.exec(text)?.[1] ?? null;
 }
 
+/** Whether the folder `dir` is named through a link. Windows spells one
+ *  folder in several ways (case, 8.3 names), so there each folder on the way
+ *  is asked whether it is a link; elsewhere the real path must read the same. */
+export function throughLink(dir: string, deps: { platform?: NodeJS.Platform; real?: (p: string) => string; isLink?: (p: string) => boolean } = {}): boolean {
+  try {
+    if ((deps.platform ?? process.platform) !== 'win32') return (deps.real ?? ((p: string) => fs.realpathSync.native(p)))(dir) !== dir;
+    const isLink = deps.isLink ?? ((p: string) => fs.lstatSync(p).isSymbolicLink());
+    for (let p = dir; ; p = path.win32.dirname(p)) {
+      if (isLink(p)) return true;
+      if (path.win32.dirname(p) === p) return false;
+    }
+  } catch {
+    return true;
+  }
+}
+
 /** The install `exe` runs, when a wmux Hermes bot can run on it. `home`:
  *  Hermes's default home here. Never runs anything. */
 export function readHermesInstall(exe: string, home: string, deps: HermesInstallDeps = {}): HermesInstallRead {
@@ -269,6 +285,10 @@ export function readHermesInstall(exe: string, home: string, deps: HermesInstall
   const refuse = (why: HermesInstallRefusal, message: string): HermesInstallRead => ({ ok: false, why, message, version });
   // Only a checkout Hermes updates by itself builds dependencies for another
   // home (hermes_cli/venv_sync.py prepare_launch); the desktop app's does not.
+  // `.git` is a file: a git worktree, which no installer makes.
+  if (stamp.updateMechanism === 'self' && read(path.join(checkout, '.git'), 4096) !== null) {
+    return refuse('install-unclear', `The Hermes in ${checkout} is a git worktree, not an install.`);
+  }
   if (stamp.updateMechanism !== 'self' || read(path.join(checkout, '.git', 'HEAD'), 4096) === null) {
     return refuse('desktop-app', `The Hermes in ${checkout} is not a command-line install.`);
   }
@@ -286,13 +306,7 @@ export function readHermesInstall(exe: string, home: string, deps: HermesInstall
     const text = read(path.join(checkout, '.hermes', 'bin', name), VERSION_MAX_BYTES);
     if (text === null) continue;
     const dir = path.dirname(launcherPython(text) ?? '');
-    let same = false;
-    try {
-      same = path.isAbsolute(dir) && real(dir) === dir;
-    } catch {
-      same = false;
-    }
-    if (!same) return refuse('linked-path', `The Hermes in ${checkout} was installed through a linked folder.`);
+    if (!path.isAbsolute(dir) || throughLink(dir, { real })) return refuse('linked-path', `The Hermes in ${checkout} was installed through a linked folder.`);
   }
   return { ok: true, install: { checkout, version, commit, key } };
 }

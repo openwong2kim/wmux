@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import type { BotBinding } from '../../shared/bot';
-import { HERMES_MCP_FIX_COMMAND, type HermesReadiness } from '../../shared/hermesEngine';
+import { HERMES_MCP_FIX_COMMAND, hermesVersionStatus, type HermesReadiness } from '../../shared/hermesEngine';
 import type { AcpBrainAdapter, AcpHermesPolicy } from '../deck/AcpBrainAdapter';
 import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService } from './approvals';
@@ -22,10 +22,12 @@ import {
   hermesNotReadyMessage,
   hermesReadiness,
   hermesRoot,
+  hermesPrepared,
   hermesSetupLine,
   hermesToolAllowed,
   isHermesGatewayOf,
   HermesPreparer,
+  defaultHermesHome,
   liveGatewayOf,
   managedHermesEnv,
   probeHermesMcp,
@@ -40,7 +42,7 @@ import {
   type HermesRun,
   type ProcessInfo,
 } from './hermesEngine';
-import type { HermesInstallRead } from './hermesInstall';
+import { readHermesInstall, type HermesInstallRead } from './hermesInstall';
 
 /** How long the owner has to answer a Hermes permission card (Hermes's own
  *  approvals.timeout, 300 s, is the backstop behind it). */
@@ -132,7 +134,11 @@ export class HermesHost {
    *  and R's copy of its dependencies is built (started here when not). */
   private gate(): HermesGate {
     fs.mkdirSync(this.root(), { recursive: true, mode: 0o700 });
-    return hermesGate({ root: this.root(), exe: this.exe(), env: this.env(), preparer: this.preparer, ...(this.deps.readInstall ? { read: this.deps.readInstall } : {}) });
+    return hermesGate({ root: this.root(), exe: this.exe(), env: this.env(), preparer: this.preparer, read: (exe) => this.readInstall(exe) });
+  }
+
+  private readInstall(exe: string): HermesInstallRead {
+    return (this.deps.readInstall ?? ((e) => readHermesInstall(e, realPath(defaultHermesHome()))))(exe);
   }
 
   /** Whether a Hermes bot can run here (writes R's settings when wrong).
@@ -233,6 +239,14 @@ export class HermesHost {
     await this.stopGateway();
   }
 
+  /** Whether Hermes's own stop may run: the owner may have updated Hermes
+   *  while a bot was live, and any Hermes command then first installs that
+   *  release's dependencies. Files only, never a build. */
+  private stopCommandFits(exe: string): boolean {
+    const r = this.readInstall(exe);
+    return r.ok && hermesVersionStatus(r.install.version) === 'ok' && hermesPrepared(realPath(this.root()), r.install);
+  }
+
   /** Stop R's gateway: Hermes's own stop (which interrupts live sessions,
    *  `--yes`), then its PID once gateway_state.json says it is R's. */
   async stopGateway(stopMs = 15_000): Promise<void> {
@@ -240,8 +254,10 @@ export class HermesHost {
     const before = readHermesGatewayState(root);
     if (!before || !this.pidAlive(before.pid)) return;
     const exe = this.exe();
-    if (exe) await this.run(exe, ['gateway', 'stop', '--yes'], { env: this.env(), timeoutMs: stopMs });
-    for (let i = 0; i < Math.ceil(stopMs / 3 / 250) && this.pidAlive(before.pid); i++) await new Promise((r) => setTimeout(r, 250));
+    if (exe && this.stopCommandFits(exe)) {
+      await this.run(exe, ['gateway', 'stop', '--yes'], { env: this.env(), timeoutMs: stopMs });
+      for (let i = 0; i < Math.ceil(stopMs / 3 / 250) && this.pidAlive(before.pid); i++) await new Promise((r) => setTimeout(r, 250));
+    }
     const still = readHermesGatewayState(root);
     if (still && still.pid === before.pid && this.pidAlive(still.pid) && isHermesGatewayOf(root, still)) {
       // The state file may outlive its gateway: signal the PID only while the

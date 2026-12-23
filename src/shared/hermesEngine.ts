@@ -42,6 +42,8 @@ export type HermesNotReadyReason =
   | 'updating'
   /** wmux's copy of Hermes's dependencies is being built (`place`). */
   | 'preparing'
+  /** That build failed; wmux tries it again by itself. */
+  | 'prepare-failed'
   /** wmux's Hermes home has no model yet: the owner runs the setup once. */
   | 'not-set-up'
   /** Hermes cannot load MCP servers (its `mcp` extra is missing), so a bot

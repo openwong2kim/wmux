@@ -9,7 +9,7 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { HermesHost } from '../hermesHost';
 import { HERMES_NOT_YET_LEAD } from '../engineError';
-import { launcherPython, readHermesInstall } from '../hermesInstall';
+import { launcherPython, readHermesInstall, throughLink } from '../hermesInstall';
 import { HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, seedHermesHome, type HermesRun } from '../hermesEngine';
 
 const COMMIT = 'bf0203a794a07aac3ff764972ab9087baa4e4f4e';
@@ -95,6 +95,21 @@ describe('readHermesInstall', () => {
     const python = path.join(dir, 'link', '.hermes', 'tools', 'python', 'bin', 'python3');
     write(path.join(dir, 'home', '.hermes', 'hermes-agent', '.hermes', 'bin', 'hermes'), `#!/bin/sh\nexec ${python} -I -c 'x' "$@"\n`);
     expect(read(exe)).toMatchObject({ ok: false, why: 'linked-path' });
+  });
+
+  it('a git worktree is an unclear install, not the desktop app', () => {
+    const exe = install({ git: false });
+    write(path.join(dir, 'home', '.hermes', 'hermes-agent', '.git'), 'gitdir: /elsewhere/.git/worktrees/x\n');
+    expect(read(exe)).toMatchObject({ ok: false, why: 'install-unclear' });
+  });
+
+  it('on Windows another spelling of a folder is no link; a link on the way is', () => {
+    const links = new Set(['C:\\Users\\me\\link']);
+    const isLink = (p: string) => links.has(p);
+    const real = () => 'C:\\Users\\Me\\Program Files\\h';
+    expect(throughLink('c:\\users\\me\\PROGRA~1\\h', { platform: 'win32', isLink, real })).toBe(false);
+    expect(throughLink('C:\\Users\\me\\link\\h', { platform: 'win32', isLink, real })).toBe(true);
+    expect(throughLink('/tmp/h', { platform: 'darwin', real: () => '/private/tmp/h' })).toBe(true);
   });
 
   it('reads a launcher\'s Python in each form Hermes writes', () => {
@@ -195,6 +210,17 @@ describe('HermesHost before R is ready', () => {
     await host.readiness(true);
     expect(calls.length).toBeGreaterThan(1);
     expect(seeded.every((v) => v === false)).toBe(true);
+  });
+
+  it('a wake after a build that failed is tried again, and builds again once the wait is over', async () => {
+    const exe = install();
+    const run = vi.fn<HermesRun>(async () => ({ code: 1, stdout: '', stderr: 'no network' }));
+    const host = new HermesHost({ wmuxDir: () => path.join(dir, 'data'), resolveExe: () => exe, readInstall: read, run, log: () => undefined });
+    expect((await host.readiness()).reason).toBe('preparing');
+    await vi.waitFor(async () => expect(await host.readiness(true)).toMatchObject({ reason: 'prepare-failed', message: expect.stringContaining('no network') }), { timeout: 5_000 });
+    const spawn = await host.policyFor({ botId: 'bot-0000000a' } as never).prepare();
+    expect((spawn as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it('an install wmux does not support, or a config it cannot read, starts nothing', async () => {
