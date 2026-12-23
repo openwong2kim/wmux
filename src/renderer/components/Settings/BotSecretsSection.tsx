@@ -97,42 +97,44 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
       {rows.length === 0 && <SettingNote>{t('settings.factory.keysEmpty')}</SettingNote>}
       {rows.map((row) => (
         <div key={row.name} className="settings-row" data-factory-key={row.name}>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="font-mono text-[13px] text-[var(--text-main)]">{row.name}</span>
-            <span className="text-[11px] text-[var(--text-sub)]">
-              {row.connections && row.connections.length > 0 && `${t('settings.factory.keyConnection', { names: row.connections.join(', ') })} · `}
-              {!row.usable
-                ? t('settings.factory.keyUnusable')
-                : row.lastUsed
-                  ? t('settings.factory.keyUsed', { bot: botName(row.lastUsed.botId), when: formatCardTime(row.lastUsed.at, now) })
-                  : t('settings.factory.keyNeverUsed')}
-            </span>
-            {row.bots && (
-              <span className="text-[11px] text-[var(--text-sub)]" data-testid={`factory-key-bots-${row.name}`}>
-                {row.bots.length > 0 ? t('settings.factory.keyBots', { bots: row.bots.map(botName).join(', ') }) : t('settings.factory.keyNoBots')}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="font-mono text-[13px] text-[var(--text-main)]">{row.name}</span>
+              <span className="text-[11px] text-[var(--text-sub)]">
+                {row.connections && row.connections.length > 0 && `${t('settings.factory.keyConnection', { names: row.connections.join(', ') })} · `}
+                {!row.usable
+                  ? t('settings.factory.keyUnusable')
+                  : row.lastUsed
+                    ? t('settings.factory.keyUsed', { bot: botName(row.lastUsed.botId), when: formatCardTime(row.lastUsed.at, now) })
+                    : t('settings.factory.keyNeverUsed')}
               </span>
+              {row.bots && (
+                <span className="text-[11px] text-[var(--text-sub)]" data-testid={`factory-key-bots-${row.name}`}>
+                  {row.bots.length > 0 ? t('settings.factory.keyBots', { bots: row.bots.map(botName).join(', ') }) : t('settings.factory.keyNoBots')}
+                </span>
+              )}
+            </div>
+            {row.bots && confirming !== row.name && (
+              <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-open-${row.name}`} aria-label={t('settings.factory.keyOpenNamed', { name: row.name })} onClick={() => void openToAll(row.name)}>
+                {t('settings.factory.keyOpen')}
+              </Button>
+            )}
+            {confirming === row.name ? (
+              <InlineConfirm
+                text={t('settings.factory.keyDeleteConfirm', { name: row.name })}
+                confirmLabel={t('settings.factory.keyDelete')}
+                cancelLabel={t('botSecret.cancel')}
+                busy={busy}
+                onConfirm={() => void remove(row.name)}
+                onCancel={() => setConfirming(null)}
+                testId={`factory-key-${row.name}`}
+              />
+            ) : (
+              <Button size="sm" variant="destructive" data-testid={`factory-key-delete-${row.name}`} aria-label={t('settings.factory.keyDeleteNamed', { name: row.name })} onClick={() => setConfirming(row.name)}>
+                {t('settings.factory.keyDelete')}
+              </Button>
             )}
           </div>
-          {row.bots && confirming !== row.name && (
-            <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-open-${row.name}`} aria-label={t('settings.factory.keyOpenNamed', { name: row.name })} onClick={() => void openToAll(row.name)}>
-              {t('settings.factory.keyOpen')}
-            </Button>
-          )}
-          {confirming === row.name ? (
-            <InlineConfirm
-              text={t('settings.factory.keyDeleteConfirm', { name: row.name })}
-              confirmLabel={t('settings.factory.keyDelete')}
-              cancelLabel={t('botSecret.cancel')}
-              busy={busy}
-              onConfirm={() => void remove(row.name)}
-              onCancel={() => setConfirming(null)}
-              testId={`factory-key-${row.name}`}
-            />
-          ) : (
-            <Button size="sm" variant="destructive" data-testid={`factory-key-delete-${row.name}`} aria-label={t('settings.factory.keyDeleteNamed', { name: row.name })} onClick={() => setConfirming(row.name)}>
-              {t('settings.factory.keyDelete')}
-            </Button>
-          )}
         </div>
       ))}
     </SettingsSection>
