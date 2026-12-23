@@ -204,6 +204,7 @@ export class OwnHermesHost {
         return approvals.askNativeTool(binding, req, { timeoutMs: HERMES_PERMISSION_TIMEOUT_MS, signal });
       },
       toolAllowed: ownHermesToolAllowed,
+      gatewayPids: () => this.liveGateways().map((g) => g.pid),
       mcpReady: (token, since) => waitForCommanderTokenUse(token, since, MCP_READY_MS),
       // The owner's gateway is never stopped: the cancelled turn did not
       // end within the bound and the adapter let go of its own agent

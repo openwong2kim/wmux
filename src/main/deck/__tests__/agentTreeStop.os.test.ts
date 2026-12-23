@@ -163,6 +163,22 @@ describe('stopAgentTree (the snapshot)', () => {
     expect(sent).toEqual([[10, 'SIGINT']]);
   });
 
+  it('leaves the gateway the agent started, and what runs below it, also when it is known only later', async () => {
+    const GATEWAY: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const JOB: ProcRow = { pid: 21, ppid: 20, start: 'Thu Oct 29 10:00:03 2026' };
+    for (const knownAt of [0, 2]) {
+      let asked = 0;
+      const sent: Array<[number, NodeJS.Signals]> = [];
+      await stopAgentTree(10, {
+        table: async () => [AGENT, TOOL, GATEWAY, JOB],
+        keep: () => (asked++ >= knownAt ? [20] : []),
+        signal: (pid, sig) => { sent.push([pid, sig]); },
+        interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,
+      });
+      expect(new Set(sent.map(([pid]) => pid))).toEqual(new Set([10, 11]));
+    }
+  });
+
   it('reads the table and its tree by parent PID', () => {
     const rows = parseProcTable('  10     1 Ss   Thu Oct 29 10:00:00 2026\n  11    10 S    Thu Oct 29 10:00:01 2026\n  13    11 Z+   Thu Oct 29 10:00:02 2026\n  12     1 R    Thu Oct 29 09:00:00 2026\n');
     expect(rows[1]).toEqual({ pid: 11, ppid: 10, start: 'Thu Oct 29 10:00:01 2026' });

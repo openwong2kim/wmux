@@ -175,6 +175,8 @@ describe.skipIf(WIN)('OwnHermesHost.prepareSpawn', () => {
     const coder = new OwnHermesHost({ profile: 'coder', readinessDeps: () => r.deps, holder: () => null, pidAlive: (p) => r.alive.has(p), log: () => undefined });
     r.writeGateway(4246, ['hermes', 'gateway', 'run', '--yolo'], { telegram: {} });
     expect(coder.policyFor(BINDING).sessionStarted()).toMatch(/telegram/);
+    // Stopping the bot's agent leaves that gateway running.
+    expect(coder.policyFor(BINDING).gatewayPids?.()).toEqual([4246]);
     r.writeGateway(4246, ['hermes', 'gateway', 'run', '--yolo']);
     expect(await coder.prepareSpawn(BINDING.botId)).toMatchObject({ ok: false, message: expect.stringContaining('--yolo') });
     fs.writeFileSync(path.join(dir, 'config.yaml'), `${config}gateway:\n  standalone: true\n`);

@@ -18,7 +18,9 @@
 // OS reused is never touched, a command started during the waits is not
 // missed, and nothing outside the agent's tree is ever signalled. A table
 // that cannot be read (after a few tries) stops the agent alone, and says
-// so. Windows uses its tree kill (taskkill /T), not this.
+// so. A process named by `keep` (the owner's Hermes gateway, which the agent
+// starts when none runs and which serves the owner's other profiles too) is
+// left alone, with everything below it. Windows uses its tree kill (taskkill /T), not this.
 
 import { execFile } from 'node:child_process';
 import { lstartsOf, readLinuxProcessTable } from '../../daemon/nativeProcessTable';
@@ -40,6 +42,9 @@ export interface AgentTreeStopDeps {
   signal?: (pid: number, sig: NodeJS.Signals) => void;
   /** Whether a PID exists (default: signal 0); used only when the table cannot be read. */
   alive?: (pid: number) => boolean;
+  /** PIDs in the tree that are not the agent's to stop, nor is anything
+   *  below them. Asked at every read of the table. */
+  keep?: () => readonly number[];
   log?: (line: string) => void;
   interruptWaitMs?: number;
   termGraceMs?: number;
@@ -71,8 +76,9 @@ export function parseProcTable(out: string): ProcRow[] {
   return rows;
 }
 
-/** `root` and every process below it by parent PID. Pure. */
-export function treeOf(root: number, rows: readonly ProcRow[]): ProcRow[] {
+/** `root` and every process below it by parent PID, without `keep` and what
+ *  is below it. Pure. */
+export function treeOf(root: number, rows: readonly ProcRow[], keep: readonly number[] = []): ProcRow[] {
   const byParent = new Map<number, ProcRow[]>();
   for (const r of rows) {
     const list = byParent.get(r.ppid);
@@ -80,7 +86,7 @@ export function treeOf(root: number, rows: readonly ProcRow[]): ProcRow[] {
     else byParent.set(r.ppid, [r]);
   }
   const top = rows.find((r) => r.pid === root);
-  if (!top) return [];
+  if (!top || keep.includes(root)) return [];
   const out: ProcRow[] = [];
   const seen = new Set<number>();
   const stack = [top];
@@ -89,7 +95,7 @@ export function treeOf(root: number, rows: readonly ProcRow[]): ProcRow[] {
     if (seen.has(r.pid)) continue;
     seen.add(r.pid);
     out.push(r);
-    for (const c of byParent.get(r.pid) ?? []) stack.push(c);
+    for (const c of byParent.get(r.pid) ?? []) if (!keep.includes(c.pid)) stack.push(c);
   }
   return out;
 }
@@ -109,14 +115,15 @@ async function readTable(): Promise<ProcRow[] | null> {
 /** The tracked processes that are still the same processes (PID and start
  *  time, not exited), plus every live process now below one of them that is
  *  not tracked yet (a command started since the last read), with its own
- *  start time. Pure. */
-export function followTree(tracked: readonly ProcRow[], rows: readonly ProcRow[]): ProcRow[] {
+ *  start time. `keep` and what is below it is dropped. Pure. */
+export function followTree(tracked: readonly ProcRow[], rows: readonly ProcRow[], keep: readonly number[] = []): ProcRow[] {
   const live = rows.filter((r) => !r.zombie);
   const now = new Map(live.map((r) => [r.pid, r.start]));
   const out = new Map<number, ProcRow>();
-  for (const r of tracked) if (now.get(r.pid) === r.start) out.set(r.pid, r);
+  const kept = new Set(keep.flatMap((pid) => treeOf(pid, live).map((r) => r.pid)));
+  for (const r of tracked) if (now.get(r.pid) === r.start && !kept.has(r.pid)) out.set(r.pid, r);
   for (const r of [...out.values()]) {
-    for (const d of treeOf(r.pid, live)) if (!out.has(d.pid)) out.set(d.pid, d);
+    for (const d of treeOf(r.pid, live, keep)) if (!out.has(d.pid)) out.set(d.pid, d);
   }
   return [...out.values()];
 }
@@ -131,6 +138,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const signal = deps.signal ?? ((p: number, sig: NodeJS.Signals) => { process.kill(p, sig); });
   const alive = deps.alive ?? defaultAlive;
   const log = deps.log ?? ((line: string) => console.warn(line));
+  const keep = (): readonly number[] => (deps.keep?.() ?? []).filter((p) => p !== pid);
   const send = (p: number, sig: NodeJS.Signals): void => {
     try {
       signal(p, sig);
@@ -163,7 +171,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
 
   const first = await read();
   if (!first) return agentOnly(true, 'before the stop');
-  let tracked = followTree(treeOf(pid, first), first);
+  let tracked = followTree(treeOf(pid, first, keep()), first, keep());
   // Not in the table (gone, or the PID is no longer the agent's): nothing is signalled.
   const agent = tracked.find((r) => r.pid === pid);
   if (!agent) return;
@@ -172,7 +180,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const update = async (): Promise<boolean> => {
     const rows = await read();
     if (!rows) return false;
-    tracked = followTree(tracked, rows);
+    tracked = followTree(tracked, rows, keep());
     return true;
   };
 

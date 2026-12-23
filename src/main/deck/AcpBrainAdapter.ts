@@ -79,7 +79,7 @@ export interface AcpBrainAdapterDeps {
   ownCancelBoundMs?: number;
   /** Own mode, POSIX: how the agent and what it started are stopped
    *  (default agentTreeStop.ts stopAgentTree; tests). */
-  stopAgentTree?: (pid: number) => Promise<void>;
+  stopAgentTree?: (pid: number, opts: { keep: () => readonly number[] }) => Promise<void>;
   /** Agent factory bot mode: the session runs as this bot. The token is a
    *  bot token, handed to each MCP child in a fresh 0600 file named in its
    *  args (`--bot=<role>`, `--bot-token-file=`), never in its environment;
@@ -113,6 +113,9 @@ export interface AcpHermesPolicy {
   askOwner(req: { title: string; command: string }, signal: AbortSignal): Promise<boolean>;
   /** Whether the bot may hold the tool `name`. */
   toolAllowed(name: string): boolean;
+  /** Own mode: the running gateways that serve the profile. The agent may
+   *  have started one, but it is the owner's: stopping the agent leaves it. */
+  gatewayPids?(): readonly number[];
   /** The command that adds Hermes's MCP support to the home it runs in
    *  (absent: the owner's own home). */
   mcpFix?: string;
@@ -1135,7 +1138,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       // tree is stopped by its snapshot (agentTreeStop.ts), and the turn ends
       // (opening the bot's turn gate) only once what it started is gone.
       if (process.platform !== 'win32' && child.pid && child.exitCode === null) {
-        void (this.deps.stopAgentTree ?? stopAgentTree)(child.pid).catch(() => undefined).then(end);
+        void (this.deps.stopAgentTree ?? stopAgentTree)(child.pid, { keep: () => this.deps.hermes?.gatewayPids?.() ?? [] }).catch(() => undefined).then(end);
         return;
       }
       end();
