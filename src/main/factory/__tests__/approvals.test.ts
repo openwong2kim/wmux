@@ -312,6 +312,9 @@ describe('approval requests (bot side)', () => {
       expect(reason()).toEqual([['Matches invoice 4411', 'pending']]);
       startConversation(DEV.id, { tainted: false, signedIn: false }, { fresh: true });
       expect(reason()).toEqual([[EARLIER_REASON_HIDDEN, 'pending']]);
+      // Also with its card gone from the room.
+      vi.spyOn(r.writer, 'find').mockReturnValue(null);
+      expect(reason()).toEqual([[EARLIER_REASON_HIDDEN, 'pending']]);
       expect(conversationMarks(DEV.id)).toEqual({ tainted: false, signedIn: false });
     } finally {
       __resetConversationMarksForTesting();

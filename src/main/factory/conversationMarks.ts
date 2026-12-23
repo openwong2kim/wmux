@@ -89,6 +89,14 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   return { botId, conversation, tainted: true, ...(signedIn ? { signedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
 }
 
+/** The marks of what a bot asked wmux to write, once the wait before writing
+ *  it is over: `asked` is cardMarksOf when it asked. Its conversation may have
+ *  ended or taken in more since. */
+export function cardMarksAfter(botId: string, asked: CardMarks | undefined): CardMarks | undefined {
+  const now = cardMarksOf(botId);
+  return asked && asked.conversation !== now?.conversation ? asked : now;
+}
+
 /** The mark that reading words with these marks would add to the bot's
  *  conversation, or null. A signed-in task's data counts whoever wrote it;
  *  outside text only in the bot's own words. Its own words from an earlier

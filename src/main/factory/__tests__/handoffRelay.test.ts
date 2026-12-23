@@ -12,6 +12,7 @@ import type { ThreadId } from '../../../shared/room';
 import type { WakeItem } from '../../../shared/wake';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, forwardKey } from '../handoffRouter';
 import { RoomWriter, writeFactCards, type FactoryRoomPorts, type RunningWake } from '../roomWriter';
+import { __resetConversationMarksForTesting, startConversation } from '../conversationMarks';
 import { WakeTaint } from '../wakeTaint';
 import { startedThreadsOf, threadKey, type WorkOwner } from '../../../shared/botsWork';
 
@@ -91,8 +92,8 @@ async function rig(bots: BotProfile[], opts: { slowFlush?: boolean; groups?: Fac
     currentWake: (botId) => running.get(botId)?.wake ?? null,
     ...(opts.groups ? { groups: opts.groups } : {}),
   };
-  factLog.subscribe((f) => void writeFactCards(rooms, f, directory));
   let router: HandoffRouter | null = null;
+  factLog.subscribe((f) => void writeFactCards(rooms, f, directory, (id) => router?.get(id)?.marks));
   const taint = new WakeTaint({
     facts: (ids) => facts.filter((f) => ids.includes(f.id)),
     handoff: (id) => router?.get(id) ?? null,
@@ -182,6 +183,32 @@ describe('a coordinator\'s relay', () => {
     const general = (guests: boolean) => r.rooms.read('ws1', { threadId: 'general', guests }).cards.filter((c) => c.refs?.threadId === root.threadId);
     expect(general(true)).toEqual([expect.objectContaining({ title: 'Finished: Ship the widget', origin: 'guest' })]);
     expect(general(false)).toEqual([]);
+  });
+
+  it('the forwarded dispatch and the Finished card carry the marks the work was started with', async () => {
+    const t = team();
+    const r = await rig(t.all);
+    try {
+      startConversation(t.lead.id, { tainted: true, signedIn: false }, { fresh: true });
+      const root = await started(r, t);
+      startConversation(t.lead.id, { tainted: false, signedIn: false }, { fresh: true });
+      const res1 = answer(r, t.res, root, 'Findings');
+      if (!res1.ok) throw new Error('refused');
+      const f1 = forwardOf(r, res1.handoffId)!;
+      expect(root.marks).toMatchObject({ botId: t.lead.id, tainted: true });
+      expect(f1.marks).toEqual(root.marks);
+      await r.router.idle();
+      const res2 = answer(r, t.dev, f1, 'Built');
+      if (!res2.ok) throw new Error('refused');
+      await r.router.idle();
+      answer(r, t.iss, forwardOf(r, res2.handoffId)!, 'Filed');
+      await r.router.idle();
+      const repeats = r.rooms.read('ws1', { guests: true }).cards.filter((c) => c.actor.kind === 'system' && c.title.includes('Ship the widget'));
+      expect(repeats.length).toBeGreaterThan(1);
+      expect(repeats.map((c) => c.marks)).toEqual(repeats.map(() => root.marks));
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('walks researcher → developer → issue and wakes the coordinator once, with the last result', async () => {

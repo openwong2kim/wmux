@@ -40,7 +40,7 @@ import type { BotDirectoryApi } from '../../factory/botStore';
 import type { RoomWriter } from '../../factory/roomWriter';
 import { DAY_MS, type TrustReadResult } from '../../factory/trustMetrics';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, lookGate, type GuestProvenance } from '../../factory/wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, cardMarkNews, conversationTainted } from '../../factory/conversationMarks';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { isGithubForgeHost, type PrGate } from '../../github/PrProvider';
 import { botReviewHost } from '../../worktask/botFanoutPresets';
@@ -348,8 +348,9 @@ function openTasksOn(threadIds: readonly string[], caller: Caller, scope: RepoSc
 }
 
 /** The latest bot cards of a thread in the scope's room (guest cards left
- *  out), or why they are not known. */
-function threadBotCards(threadId: ThreadId, scope: RepoScope, deps: Pick<FactoryReadDeps, 'rooms'>): { cards: InProgress['cards']; cardsUnknown?: string } {
+ *  out), or why they are not known. A bot gets no title that would mark its
+ *  conversation. */
+function threadBotCards(threadId: ThreadId, caller: Caller, scope: RepoScope, deps: Pick<FactoryReadDeps, 'rooms'>): { cards: InProgress['cards']; cardsUnknown?: string } {
   let cards: RoomCard[];
   try {
     const room = deps.rooms();
@@ -363,7 +364,9 @@ function threadBotCards(threadId: ThreadId, scope: RepoScope, deps: Pick<Factory
       .filter((c) => c.actor.kind === 'bot')
       .slice(-FACTORY_READ_LIMITS.IN_PROGRESS_CARDS)
       .map((c) => ({
-        seq: c.seq, kind: c.kind, title: c.title, botId: c.actor.kind === 'bot' ? c.actor.botId : '',
+        seq: c.seq, kind: c.kind,
+        title: caller.kind === 'bot' && cardMarkNews(caller.bot.botId, c.marks) !== null ? '(from an earlier conversation; room_read shows it)' : c.title,
+        botId: c.actor.kind === 'bot' ? c.actor.botId : '',
         ...(typeof c.refs?.pr === 'number' ? { pr: c.refs.pr } : {}),
       })),
   };
@@ -374,7 +377,7 @@ function threadBotCards(threadId: ThreadId, scope: RepoScope, deps: Pick<Factory
  *  absent. */
 async function issueInProgress(issueNumber: number, caller: Caller, scope: RepoScope, deps: FactoryReadDeps): Promise<InProgress> {
   const L = FACTORY_READ_LIMITS;
-  const { cards, cardsUnknown } = threadBotCards(issueThreadId(scope.repoKey, issueNumber), scope, deps);
+  const { cards, cardsUnknown } = threadBotCards(issueThreadId(scope.repoKey, issueNumber), caller, scope, deps);
   let prs: InProgressPr[] = [];
   const unknown: string[] = [];
   if (!deps.linkedPrs) unknown.push('the linked pull requests are not read here');

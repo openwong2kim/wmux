@@ -1107,6 +1107,7 @@ export class HandoffRouter {
       clientHandoffId: key,
       ...(rest.length > 0 ? { next: rest } : {}),
       relay: true,
+      ...(root.marks ? { marks: root.marks } : {}),
       createdAt: this.now(),
       updatedAt: this.now(),
     };
@@ -1982,6 +1983,11 @@ export class HandoffRouter {
 
   private answerFor(ask: Handoff, text: string, dismissed: boolean): Handoff {
     const id = newId('h');
+    // A signed-in task's data goes to no other conversation by itself: the
+    // question and an option of it are named, not repeated.
+    const signedIn = ask.marks?.signedIn === true;
+    const picked = signedIn ? (ask.payload.options ?? []).findIndex((o) => isSameAnswer(text, o)) : -1;
+    const said = picked >= 0 ? `Option ${picked + 1} of that question (room_read shows it).` : text;
     return {
       version: 1,
       id,
@@ -1997,9 +2003,8 @@ export class HandoffRouter {
       attribution: { originator: ask.attribution.originator, chain: [...ask.attribution.chain, ask.id].slice(-HANDOFF_STORE_LIMITS.CHAIN_MAX) },
       landing: 'wake',
       payload: {
-        // A signed-in task's data goes to no other conversation by itself.
-        title: ask.marks?.signedIn ? 'the question you asked in your 1:1' : ask.payload.title,
-        body: (dismissed ? DISMISSED_ANSWER : text).slice(0, HANDOFF_STORE_LIMITS.ANSWER_MAX),
+        title: signedIn ? 'the question you asked in your 1:1' : ask.payload.title,
+        body: (dismissed ? DISMISSED_ANSWER : said).slice(0, HANDOFF_STORE_LIMITS.ANSWER_MAX),
         ...(ask.payload.refs ? { refs: ask.payload.refs } : {}),
       },
       // As guest-sourced as its question; a question that does not say is

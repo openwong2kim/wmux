@@ -109,7 +109,7 @@ import type { Fact, FactDraft } from '../../shared/facts';
 import type { MergeEffect } from '../../shared/moaDecision';
 import type { PrLaneFacts } from '../../shared/prReview';
 import type { RpcContext } from '../../shared/rpc';
-import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, issueThreadId, parseThreadId, prThreadId, type RoomCard, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, issueThreadId, type CardMarks, parseThreadId, prThreadId, type RoomCard, type ThreadId } from '../../shared/room';
 import { secretValueKind } from '../../shared/secretGuard';
 import type { FactoryRouter } from './factoryHost';
 import { factFromMergeEffect } from './factIngest';
@@ -119,7 +119,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
-import { cardMarkNews } from './conversationMarks';
+import { cardMarkNews, cardMarksAfter, cardMarksOf } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -175,6 +175,8 @@ export interface StoredApproval extends ApprovalRequest {
    *  decision are told in a guest-sourced notice. Absent (a request stored
    *  before it was recorded): as its taint says. */
   guest?: boolean;
+  /** The marks of the conversation it was asked in (conversationMarks.ts). */
+  marks?: CardMarks;
   /** An act: its bot text and target without the marker (one request per
    *  content while it waits; a reused clientRequestId must carry the same). */
   contentKey?: string;
@@ -193,6 +195,7 @@ export function approvalView(r: StoredApproval): ApprovalView {
   delete view.repoPath;
   delete view.clientRequestId;
   delete view.guest;
+  delete view.marks;
   delete view.contentKey;
   delete view.draftWait;
   // What the owner reads: sentences, never the raw codes.
@@ -209,6 +212,13 @@ export function approvalView(r: StoredApproval): ApprovalView {
     ...(ruleSkippedText ? { ruleSkippedText } : {}),
     ...(skip?.condition ? { ruleSkippedCondition: skip.condition } : {}),
   };
+}
+
+/** StoredApproval.marks of a request `botId` asks; `asked`: cardMarksOf before
+ *  a wait. */
+function storedMarks(botId: string, asked?: CardMarks): Pick<StoredApproval, 'marks'> {
+  const marks = cardMarksAfter(botId, asked);
+  return marks ? { marks } : {};
 }
 
 /** What a bot reads back of a request: a request not known clean of a
@@ -941,6 +951,7 @@ export class ApprovalService {
 
     const wake = this.ports.runningWake(bot.botId);
     if (!wake) return refuse('not_running', 'a bot asks for approval only during a wake');
+    const asked = cardMarksOf(bot.botId);
     const readerGuest = wake.guest === true;
     let profile: BotProfile | null = null;
     try {
@@ -1027,6 +1038,7 @@ export class ApprovalService {
       // it asked.
       tainted: wake.tainted || still.tainted || guestSourcedWake(wake) || guestSourcedWake(still),
       guest: guestSourcedWake(wake) || guestSourcedWake(still),
+      ...storedMarks(bot.botId, asked),
       state: 'pending',
       clientRequestId,
       createdAt: at,
@@ -1095,6 +1107,7 @@ export class ApprovalService {
     }
     const contentKey = actContentKey([act, repoKey, prNumber ?? null, issueNumber ?? null, title, body, act === 'issue_close' ? stateReason : null,
       ...(act === 'release' ? [tagName, targetSha ?? null, notes, prerelease ?? null] : [])]);
+    const asked = cardMarksOf(bot.botId);
     const readerGuest = wake.guest === true;
 
     // One request per (bot, key), and one per content while it waits.
@@ -1211,6 +1224,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || still.tainted,
       guest: false,
+      ...storedMarks(bot.botId, asked),
       state: 'pending',
       clientRequestId,
       createdAt: at,
@@ -1265,6 +1279,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: `skill:${input.name}:${input.hash}`,
       createdAt: at,
@@ -1432,6 +1447,7 @@ export class ApprovalService {
       reason: 'Hermes wants to run a command it flags as needing your approval.',
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: `native:${wake.wakeId}:${at}`,
       createdAt: at,
@@ -1506,6 +1522,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: key,
       createdAt: at,
@@ -1592,6 +1609,7 @@ export class ApprovalService {
       reason,
       tainted: true,
       guest: false,
+      ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId,
       contentKey,
@@ -1729,10 +1747,9 @@ export class ApprovalService {
     return `wake:${wake.wakeId}:a${n}`;
   }
 
-  /** A request as this bot reads it back, by the marks of its card. */
+  /** A request as this bot reads it back. */
   private viewFor(bot: BotBinding, r: StoredApproval, readerGuest: boolean): ApprovalView {
-    const card = this.ports.rooms()?.find(r.workspaceId, (c) => c.kind === 'approval' && c.refs?.approvalId === r.requestId, { guests: true });
-    return botApprovalView(r, readerGuest, cardMarkNews(bot.botId, card?.marks) !== null);
+    return botApprovalView(r, readerGuest, cardMarkNews(bot.botId, r.marks) !== null);
   }
 
   /** `botApproval.list`: the caller's own requests, newest first. */
@@ -2683,6 +2700,7 @@ export class ApprovalService {
       state: 'open',
       ...(replyTo ? { replyTo } : {}),
       clientPostId: `approval:${r.requestId}`,
+      marks: r.marks ?? null,
       ...(wake && guestSourcedWake(wake) ? { origin: 'guest' as const } : {}),
     });
     return res.ok ? res.card : null;

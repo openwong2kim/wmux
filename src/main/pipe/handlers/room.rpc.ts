@@ -31,7 +31,7 @@
 import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
-import { cardMarkNews, conversationSignedIn, markConversation, signedInRefusal } from '../../factory/conversationMarks';
+import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, signedInRefusal } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -346,6 +346,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // Decided now, before the file copy waits: the card keeps its wake's
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
+    const asked = cardMarksOf(bot.botId);
     const clientPostId = p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
     // is about, when it lands in that message's thread. A post moved to the
@@ -383,6 +384,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       ...(clientPostId ? { clientPostId } : {}),
       ...(copied ? { files: copied.files } : {}),
       origin: fromGuest ? 'guest' as const : 'clean' as const,
+      marks: cardMarksAfter(bot.botId, asked) ?? null,
       ...(groupTurn ? { groupTurn: true as const } : {}),
     });
     // Copies no card took (a refused post, or one that found its card) go.
