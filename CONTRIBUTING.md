@@ -84,6 +84,13 @@ nightly and on every push to main, and on demand for a branch
 with `npm run test:runtime`, when your change touches what it covers: the
 daemon, PTY and shell integration, the browser session, the Playwright MCP.
 
+The full suite on macOS is not on the PR path either: hosted macOS runners are
+few, and the leg takes about half an hour. It runs on pushes to main, in
+`.github/workflows/ci-cross-platform-baseline.yml`, and on demand for a branch
+(`gh workflow run ci-cross-platform-baseline.yml --ref <branch>`). Run it that
+way when your change touches PTY, process, socket or file code and you have no
+Mac to run `npm test` on.
+
 Draft PRs do not run CI: every job skips while the PR is a draft. Mark it
 ready (`gh pr ready`, or "Ready for review") to start CI, and push to a draft
 freely in the meantime. On CI a failing test is retried once; a test that
