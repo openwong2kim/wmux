@@ -3087,9 +3087,9 @@ app.on('ready', async () => {
         // The agent a pane was handed with is gone: that pane's grant ends.
         getHandGrants().endPaneAgent(sessionId);
       });
-      // A closed pane leaves its hand grant.
-      client.on('session:died', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); });
-      client.on('session:destroyed', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); });
+      // A closed pane leaves its hand grant and the desktop windows its agent used.
+      client.on('session:died', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); computerService?.endPane(sessionId); });
+      client.on('session:destroyed', ({ sessionId }: { sessionId: string }) => { getHandGrants().endPane(sessionId, 'pane_closed'); computerService?.endPane(sessionId); });
       // A supervised restart keeps the pane session's incarnation but starts a
       // new agent: what main held for that pane is dropped.
       client.on('session:restarted', ({ sessionId }: { sessionId: string }) => { inputRpc.agentEnded(sessionId); });

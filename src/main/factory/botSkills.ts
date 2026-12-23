@@ -275,6 +275,16 @@ export function skillFilesDiff(before: SkillFiles | null, after: SkillFiles): st
   return parts.join('\n');
 }
 
+/** The first of a skill's files that holds a stored key's value, its
+ *  description as it reads included, or null. Front matter that does not
+ *  parse cannot be checked: it counts as holding one. */
+function storedKeyIn(files: SkillFiles): string | null {
+  const fm = parseSkillFrontmatter(files.content);
+  if (!fm.ok) return SKILL_FILE;
+  return [{ name: SKILL_FILE, content: files.content }, { name: SKILL_FILE, content: fm.frontmatter.description }, ...files.references]
+    .find((f) => redactStoredSecrets(f.content) !== f.content)?.name ?? null;
+}
+
 /** A proposal's files, checked: the front matter (its name is the skill's),
  *  the size limits, the reference names, and no stored secret's value in
  *  them (the secrets held now). */
@@ -287,6 +297,8 @@ export function validateSkillProposal(name: unknown, content: unknown, reference
   const fm = parseSkillFrontmatter(content);
   if (!fm.ok) return refuse('invalid', fm.error);
   if (fm.frontmatter.name !== name) return refuse('invalid', `the front matter's name (${fm.frontmatter.name}) is not ${name}`);
+  // As it is read: its text may write a character of the value another way.
+  if (redactStoredSecrets(fm.frontmatter.description) !== fm.frontmatter.description) return refuse('invalid', 'the description holds the value of a stored secret; refer to the secret by its name instead');
   if (!fm.body.trim()) return refuse('invalid', 'SKILL.md needs the procedure after its front matter');
   const refs: SkillReferenceInput[] = [];
   if (references !== undefined) {
@@ -546,12 +558,17 @@ export class BotSkillStore {
   /** Write a version into a fresh folder under `dir` (never through what is there). */
   private writeFresh(dir: string, files: SkillFiles): string {
     const tmp = fs.mkdtempSync(path.join(dir, '.tmp-'));
-    fs.writeFileSync(path.join(tmp, SKILL_FILE), files.content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    if (files.references.length > 0) {
-      fs.mkdirSync(path.join(tmp, REFERENCES_DIR), { mode: 0o700 });
-      for (const r of files.references) {
-        fs.writeFileSync(path.join(tmp, REFERENCES_DIR, r.name), r.content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    try {
+      fs.writeFileSync(path.join(tmp, SKILL_FILE), files.content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      if (files.references.length > 0) {
+        fs.mkdirSync(path.join(tmp, REFERENCES_DIR), { mode: 0o700 });
+        for (const r of files.references) {
+          fs.writeFileSync(path.join(tmp, REFERENCES_DIR, r.name), r.content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        }
       }
+    } catch (err) {
+      removeQuietly(tmp);
+      throw err;
     }
     return tmp;
   }
@@ -833,6 +850,35 @@ export class BotSkillStore {
     return out;
   }
 
+  /** At start, once the stored keys are known: a proposed/ folder no record
+   *  names (its move to denied/ failed, or a stop came before its record) is
+   *  shelved now. Returns how many. */
+  shelveLeftovers(): number {
+    let n = 0;
+    const bots = path.join(this.opts.wmuxDir, 'factory', 'bots');
+    const names = (dir: string): string[] => {
+      try {
+        return fs.readdirSync(dir);
+      } catch {
+        return [];
+      }
+    };
+    for (const botId of names(bots).filter((b) => BOT_ID_RE.test(b))) {
+      for (const name of names(path.join(bots, botId, 'skills'))) {
+        const d = this.skillDir(botId, name, false);
+        if (!('dir' in d) || this.record(botId, name)?.proposed || !lstatOrNull(path.join(d.dir, PROPOSED_DIR))) continue;
+        const files = this.readVersion(path.join(d.dir, PROPOSED_DIR));
+        try {
+          this.shelveProposal(d.dir, files ? skillHash(files) : 'unread');
+          n += 1;
+        } catch {
+          /* tried again at the next start */
+        }
+      }
+    }
+    return n;
+  }
+
   /** The proposal `hash` now has its approval card. */
   attachApproval(botId: string, name: string, hash: string, approvalId: string): boolean {
     const meta = this.record(botId, name);
@@ -853,6 +899,9 @@ export class BotSkillStore {
     if (!files || skillHash(files) !== hash) return refuse('stale', `the proposal of ${name} on disk is not the one on the card`);
     const fm = parseSkillFrontmatter(files.content);
     if (!fm.ok || fm.frontmatter.name !== name) return refuse('stale', `the proposal of ${name} on disk is not the one on the card`);
+    // Checked when it was proposed, and again here: a key may have been stored since.
+    const keyIn = storedKeyIn(files);
+    if (keyIn) return refuse('invalid', `${keyIn} holds the value of a stored key; ask the bot to propose the skill again with the key's name instead`);
     const live = path.join(d.dir, SKILL_FILE);
     const liveRefs = path.join(d.dir, REFERENCES_DIR);
     let tmp: string | null = null;
@@ -955,7 +1004,9 @@ export class BotSkillStore {
     return { ok: true, skill: view(next, false), ...(meta.proposed?.approvalId ? { approvalId: meta.proposed.approvalId } : {}) };
   }
 
-  /** proposed/ → denied/<hash>/, keeping the newest DENIED_KEEP. */
+  /** proposed/ → denied/<hash>/, keeping the newest DENIED_KEEP. One that
+   *  holds a stored key's value is kept with the key's name in its place, or
+   *  not at all when it cannot be written so, or cannot be read. */
   private shelveProposal(dir: string, hash: string): void {
     const proposedDir = path.join(dir, PROPOSED_DIR);
     const st = lstatOrNull(proposedDir);
@@ -970,7 +1021,25 @@ export class BotSkillStore {
     fs.mkdirSync(deniedRoot, { recursive: true, mode: 0o700 });
     const target = path.join(deniedRoot, hash.slice(0, 16));
     fs.rmSync(target, { recursive: true, force: true });
-    fs.renameSync(proposedDir, target);
+    const files = this.readVersion(proposedDir);
+    if (!files) {
+      fs.rmSync(proposedDir, { recursive: true, force: true });
+    } else if (storedKeyIn(files)) {
+      const masked: SkillFiles = { content: redactStoredSecrets(files.content), references: files.references.map((f) => ({ name: f.name, content: redactStoredSecrets(f.content) })) };
+      let tmp: string | null = null;
+      try {
+        if (!storedKeyIn(masked)) {
+          tmp = this.writeFresh(dir, masked);
+          fs.renameSync(tmp, target);
+          tmp = null;
+        }
+      } finally {
+        removeQuietly(tmp);
+        fs.rmSync(proposedDir, { recursive: true, force: true });
+      }
+    } else {
+      fs.renameSync(proposedDir, target);
+    }
     const kept = fs.readdirSync(deniedRoot)
       .map((n) => ({ n, at: lstatOrNull(path.join(deniedRoot, n))?.mtimeMs ?? 0 }))
       .sort((a, b) => b.at - a.at);

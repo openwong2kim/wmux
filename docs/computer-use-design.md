@@ -248,6 +248,31 @@ snapshot is the v1.1 token saver.
     while the target has a menu open or when the action opened a new window
     (`ForegroundReturn.Decide`). Nor does it cover an app an agent starts
     from its own terminal.
+- **One window, one agent.** The first agent whose input goes to a window
+  uses it (`src/main/computer/windowOwners.ts`). Main checks before consent
+  and again in the app's slot, right before the action is sent.
+  - It ends when the agent's pane ends, on the stop key, or after 10 minutes
+    in which the agent neither acts in the window nor looks at it. An action
+    that sent nothing takes nothing.
+  - Another agent may look: `listWindows` and `getAppState` carry `usedBy`,
+    that agent's name. Its input answers `window_in_use`
+    (`not_delivered`) and says to work in a window of its own. On Windows
+    there is no `openApp`, so it opens one from its terminal.
+  - The window the person has in front in the agent's snapshot answers
+    `person_window` once, because main cannot know whether the person asked
+    for work exactly there. The agent repeats the action with
+    `personWindow: true` if they did. In front means the frontmost app's
+    focused window; on macOS `focused` alone is true in every app.
+  - `openApp` gives the agent the window it opened, unless another agent
+    uses it; then the window comes back with `usedBy`. macOS brings an app's
+    existing window forward, so that can be one the person was using.
+  - `desktop` ref actions follow the same rules, `personWindow` included.
+  - Limits. A window is the unit: two tabs of one browser window are one,
+    and an effect on the whole app (a shortcut, a shared document) is not
+    covered. An agent is a pane, so subagents in one pane count as one. A
+    dialog counts with its main window on Windows only; macOS names no
+    owner. A window id the OS reuses in the same process within the 10
+    minutes keeps its user.
 - **`setValue` is in v1.** It bypasses the IME, so it is the right path for
   Korean and other composed text.
 - **`type`.** Short text goes through `SendInput` with `KEYEVENTF_UNICODE`
@@ -429,11 +454,12 @@ The error codes live in `src/shared/computer/errors.ts`. Each code carries
 `target_elevated`, `input_busy`, `shortcut_blocked`, `stop_key_unavailable`, `aborted`, `timeout`,
 `screenshot_failed`, `helper_unavailable`, `helper_incompatible`,
 `turned_off`, `shutting_down`, `unsupported_platform`, `invalid_argument`,
-`front_not_allowed`, `internal`.
+`front_not_allowed`, `window_in_use`, `person_window`, `internal`.
 
 `turned_off` (the person switched computer use off) and `shutting_down` (wmux
 is quitting or restarting its helper) are main-only, like `shortcut_blocked`;
-helpers never send them. `front_not_allowed` (Settings › Bring windows to the front) is main-only too.
+helpers never send them. `front_not_allowed` (Settings › Bring windows to the front), `window_in_use`
+and `person_window` (One window, one agent) are main-only too.
 `helper_unavailable` is kept for a helper that is
 missing, damaged or failed to start, which is the case that needs a reinstall.
 

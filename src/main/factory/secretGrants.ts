@@ -67,7 +67,7 @@ export function secretNamesRefusal(names: readonly string[]): string | null {
   const s = source?.() ?? null;
   if (!s) return 'the key store is not running';
   const r = s.values(names);
-  return r.ok ? null : `not stored: ${r.missing.join(', ')} (ask the owner with secret_request first)`;
+  return r.ok ? null : `not stored: ${r.missing.join(', ')} (ask the owner with secret_request first, except for a key the owner said they do not have: that one is not asked for again unless the owner brings it up)`;
 }
 
 /** Mint one single-use grant for one worker spawn. Null when a name is not

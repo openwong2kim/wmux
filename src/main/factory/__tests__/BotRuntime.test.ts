@@ -2,6 +2,7 @@
 // the global cap, budget refusal, retries and parking, engine refusal,
 // interrupt, timeout, resume across a restart, and R8 on quit.
 
+import type { BotStatus } from '../../../shared/bot';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -102,7 +103,7 @@ interface Rig {
   spawns: BotEngineSpawnInput[];
 }
 
-function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles'] } = {}): Rig {
+function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; onStatus?: BotRuntimeDeps['onStatus']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles'] } = {}): Rig {
   const store = new BotStore(botsFilePath(dir), { now: () => clock });
   const sessions = new BotSessionStore(botSessionsPath(dir));
   let runtime: BotRuntime | null = null;
@@ -126,6 +127,7 @@ function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; loa
     settings: () => settings,
     wmuxDir: dir,
     now: () => clock,
+    ...(opts.onStatus ? { onStatus: opts.onStatus } : {}),
     ...(opts.claudeQuota ? { claudeQuota: opts.claudeQuota } : {}),
     ...(opts.workerLoad ? { workerLoad: opts.workerLoad } : {}),
     ...(opts.claudeAccountName ? { claudeAccountName: opts.claudeAccountName } : {}),
@@ -982,6 +984,49 @@ describe('BotRuntime', () => {
     expect(r.queue.get(item!.id)?.state).toBe('interrupted');
     expect(r.runtime.status(id)?.presence).not.toBe('running');
     expect(r.runtime.interrupt(id)).toMatchObject({ ok: false, code: 'not_running' });
+  });
+
+  it('stop and send now: the waiting owner message runs next, after an earlier one, and only the turn that was shown is stopped', async () => {
+    const pushed: BotStatus[] = [];
+    const r = rig({ onStatus: (s) => { pushed.push(s); } });
+    const id = createBot(r);
+    const first = must(r.runtime.wake(id));
+    await settle();
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+    const a = must(r.runtime.wake(id, { text: 'one' }));
+    clock += 1;
+    const b = must(r.runtime.wake(id, { text: 'two', threadId: `dm:${id}` as never }));
+    await settle();
+    expect(pushed.at(-1)?.ownerMessages).toHaveLength(2);
+    expect(r.runtime.status(id)?.ownerMessages).toEqual([{ ahead: 0 }, { ahead: 1, threadId: `dm:${id}` }]);
+    pushed.length = 0;
+    expect(r.runtime.interrupt(id, first.id)).toMatchObject({ ok: true });
+    expect(pushed.at(-1)?.ownerMessages).toBeUndefined();
+    expect(pushed).toHaveLength(1);
+    // The stopped turn takes no second stop from the window.
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+    await settle(10);
+    expect(r.queue.get(first.id)?.state).toBe('interrupted');
+    expect(r.runtime.currentTurn(id)?.wakeId).toBe(a.id);
+    // A click that arrives late does not stop the owner's own message.
+    expect(r.runtime.interrupt(id, first.id)).toMatchObject({ ok: false, code: 'turn_changed' });
+    expect(r.queue.get(a.id)?.state).toBe('running');
+    expect(r.queue.get(b.id)?.state).toBe('queued');
+    // Paused: stopping would not start the message.
+    r.runtime.park(id);
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
+  });
+
+  it('a My Hermes turn does not offer it, also after the bot moved to Claude while it runs', async () => {
+    const r = rig();
+    const id = createBot(r);
+    must(r.runtime.wake(id));
+    await settle();
+    must(r.runtime.wake(id, { text: 'one' }));
+    await settle();
+    expect(r.runtime.status(id)?.ownerMessages).toHaveLength(1);
+    (r.runtime as unknown as { running: Map<string, { own: boolean }> }).running.get(id)!.own = true;
+    expect(r.runtime.status(id)?.ownerMessages).toBeUndefined();
   });
 
   it('a turn past turnTimeoutMs is interrupted and counts as a failed attempt', async () => {

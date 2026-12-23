@@ -10,7 +10,7 @@ import { timelineKey, ALL_THREADS } from '../../../stores/slices/roomSlice';
 import type { BotGroup } from '../../../../shared/botGroup';
 import type { BotFolder } from '../../../../shared/botFolder';
 import {
-  splitFolders, folderMark, rangeBetween, awaitsApproval, botConversationCards, botWorkScope, botWorkerTree, botWorkers, buildBots, botsNeedsYou, botsRooms, conversationCards, groupViewCards, isBotSystemCard,
+  splitFolders, folderMark, rangeBetween, awaitsApproval, botConversationCards, botWorkScope, botWorkerTree, botWorkers, buildBots, botsNeedsYou, botsRooms, conversationCards, conversationTurns, groupViewCards, isBotSystemCard,
   livePlanIds, openApprovalsBy, openQuestionsBy, roomCardsByWorkspace, roomViewCards, taskBubbles,
   type BotsInput, type Conversation,
 } from '../botsModel';
@@ -337,6 +337,15 @@ describe('a 1:1 and the room are separate (owner decision 2026-10-15)', () => {
     expect(row?.kind === 'bot' && row.lone).toBe(true);
     expect(row?.last?.id).toBe(post.id);
     expect(m.conversations.some((c) => c.kind === 'room')).toBe(false);
+  });
+
+  it('a turn shows in a group for a bot outside it only when the owner\'s message waits there', () => {
+    const outside = botRow('bot-0000000d', 'verifier', 'w1', 4);
+    const m = buildBots(input({ groups: [W1_ROOM] }));
+    const room = m.conversations.find((c) => c.id === W1)!;
+    const busy = (waits: boolean): FactoryBotRow => ({ ...outside, status: { botId: 'bot-0000000d', budgetLeft: { turnsHour: null, turnsDay: 1, workerHoursDay: 1 }, queueDepth: 1, presence: 'running', currentTurn: { wakeId: 'w', startedAt: 1, threadId: 'general' }, ...(waits ? { ownerMessages: [{ threadId: 'general', ahead: 0 }] } : {}) } });
+    expect(conversationTurns(room, [...BOTS, busy(false)], [])).toEqual([]);
+    expect(conversationTurns(room, [...BOTS, busy(true)], []).map((x) => [x.row.bot.id, x.ahead])).toEqual([['bot-0000000d', 0]]);
   });
 
   it('a group in General reads the room\'s own cards and threads only: a 1:1 is neither its preview nor its time', () => {

@@ -447,6 +447,11 @@ export interface BotStatus {
    *  or `general`), so a busy line shows in that conversation only. */
   currentTurn?: { wakeId: string; startedAt: number; threadId?: string };
   queueDepth: number;
+  /** The owner's messages waiting for the running turn to end, in the order
+   *  they run: each one's thread, and how many wakes run before it. Absent:
+   *  none, or stopping the turn would not start them (the bot is paused, or
+   *  on My Hermes, where a stopped turn may still run). Not told to bots. */
+  ownerMessages?: { threadId?: string; ahead: number }[];
   /** turnsHour is null when the bot has no hourly cap. `workerSlots`: the
    *  workers the bot may start now under its own cap, `factoryWorkerSlots`:
    *  under the factory-wide one (every bot's workers counted). A full slot is

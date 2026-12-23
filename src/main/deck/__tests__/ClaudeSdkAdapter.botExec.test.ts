@@ -109,6 +109,23 @@ interface SandboxShape {
 const canUse = (o: Record<string, unknown>) => o.canUseTool as (n: string, i: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 describe('bot options with commands', () => {
+  it('a stop while the sandbox is still being checked sends nothing', async () => {
+    const checks: Array<() => void> = [];
+    const queryFn = vi.fn(() => ({ async *[Symbol.asyncIterator]() { yield { type: 'result', subtype: 'success', session_id: 's' }; } }));
+    const adapter = new ClaudeSdkAdapter({
+      bot: { binding: BINDING, cwd: botDir, wmuxDir: dir, exec: () => new Promise((resolve) => { checks.push(() => resolve({ ok: true, version: '2.1.305' })); }) },
+      workspaceId: BINDING.workspaceId, mcpBundlePath: '/b.js', queryFn,
+    });
+    adapter.start({ systemPrompt: 'BOT' });
+    const turn = drain(adapter.send('wake'));
+    await vi.waitFor(() => expect(checks).toHaveLength(1), { timeout: 5_000 });
+    adapter.interrupt();
+    checks[0]();
+    expect(await turn).toEqual([]);
+    expect(queryFn).not.toHaveBeenCalled();
+    adapter.dispose();
+  });
+
   it('holds Bash, Write, Edit and Read, none auto-allowed, inside the OS sandbox', async () => {
     const o = await botOptions({ exec: true });
     expect(o.tools).toEqual(['Read', 'Bash', 'Write', 'Edit']);

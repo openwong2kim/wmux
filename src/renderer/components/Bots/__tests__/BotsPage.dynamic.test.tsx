@@ -3,6 +3,7 @@
 // activity, no pinned HQ; needs-you on the bot rows), adding a bot, a 1:1 and a group chat, the thread chip,
 // sending to one bot, a worker's Open, the rail item's route and badge (the
 // sum of the page's own rows) and the Toggle Bots shortcut.
+import { deliberateSleep } from '../../../../test-utils/waitFor';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2898,10 +2899,58 @@ describe('Bots page', () => {
     expect(turn.textContent).toMatch(/0:1[45]/);
     expect(turn.textContent).toContain('2 queued');
     await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-stop="${LEAD}"]`)!.click(); });
-    expect(act$).toHaveBeenCalledWith('interrupt', LEAD);
+    expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
     // With the bots off there is no turn line and no Stop.
     act(() => useStore.setState({ roomStatus: { running: true, enabled: false, hqWorkspaceId: 'hq' } } as never));
     expect(q('[data-bots-turn-stop]')).toBeNull();
+  });
+
+  it('Stop and send now shows where the owner\'s message waits, stops that turn only, and says what goes first', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const waits = (ahead: number) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), threadId: 'general' }, queueDepth: ahead + 1, ownerMessages: [{ threadId: `dm:${LEAD}`, ahead }] } };
+    };
+    waits(1);
+    setFactoryBotPort({ ...port, act: act$ });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    // The turn answers in the room; the message waits in this 1:1.
+    expect(q(`[data-bots-turn="${LEAD}"]`)?.textContent).toContain('earlier ones go first');
+    await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-send-now="${LEAD}"]`)!.click(); });
+    expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('before your message');
+  });
+
+  it('a double click on Stop and send now does not stop the turn that follows', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const notify: Array<() => void> = [];
+    const runs = (wakeId: string | null) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: wakeId ? 'running' : 'idle', currentTurn: wakeId ? { wakeId, startedAt: Date.now(), threadId: `dm:${LEAD}` } : undefined, queueDepth: 1, ownerMessages: wakeId ? [{ threadId: `dm:${LEAD}`, ahead: 0 }] : undefined } };
+    };
+    runs('w-1');
+    setFactoryBotPort({ ...port, act: act$, list: async () => [...bots], subscribe: (fn) => { notify.push(fn); return () => undefined; } });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const now = () => q<HTMLButtonElement>(`[data-bots-turn-send-now="${LEAD}"]`);
+    const show = async (wakeId: string | null) => {
+      runs(wakeId);
+      await act(async () => { notify.forEach((fn) => fn()); });
+      for (let i = 0; i < 5 && !!now() !== (wakeId !== null); i++) await act(async () => { await Promise.resolve(); });
+      expect(!!now()).toBe(wakeId !== null);
+    };
+    await act(async () => { now()!.click(); });
+    // The line goes between the two turns and comes back with the next one.
+    await show(null);
+    await show('w-2');
+    expect([now()!.disabled, q<HTMLButtonElement>(`[data-bots-turn-stop="${LEAD}"]`)!.disabled]).toEqual([true, true]);
+    await act(async () => { now()!.click(); });
+    expect(act$).toHaveBeenCalledTimes(1);
+    await act(async () => { await deliberateSleep(1_100, 'the hold after a stopped turn'); });
+    expect(now()!.disabled).toBe(false);
+    await act(async () => { now()!.click(); });
+    expect(act$).toHaveBeenLastCalledWith('interrupt', LEAD, undefined, 'w-2');
   });
 
   it('a turn shows as working in the conversation it answers in: a 1:1 turn in that 1:1, a room turn in the room', async () => {
