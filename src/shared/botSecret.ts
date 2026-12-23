@@ -56,6 +56,10 @@ export const BOT_SECRET_IPC = {
   /** Which bots may use a stored key, and until when ({name, bots?, endsAt?};
    *  null takes that part of the rule away). */
   rule: 'factory:secret:rule',
+  /** Lock all keys and connection sign-ins, or unlock them ({on}). */
+  lock: 'factory:secret:lock',
+  /** Stop the workers that already hold a key. */
+  stopHolders: 'factory:secret:stop-holders',
   /** Delete one stored secret by name. */
   delete: 'factory:secret:delete',
   /** Open a login flow for a `login_request` card. */
@@ -123,6 +127,13 @@ export interface SecretRequestParams {
   /** Idempotency key; default `wake:<wakeId>:s<n>` from the running wake. */
   clientRequestId?: string;
 }
+
+/** The owner's lock as Settings shows it. `saved` false: it may end when wmux
+ *  does. `holders`: at least this many running workers already hold a key. */
+export interface KeysLock { at: number; saved: boolean; holders: number }
+
+/** `left`: workers that hold a key and were not stopped. */
+export interface KeyHoldersStopped { ok: true; stopped: number; left: number }
 
 /** One stored secret as anything outside the store sees it. */
 export interface BotSecretEntry {

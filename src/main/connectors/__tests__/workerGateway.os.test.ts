@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { setVaultLocked } from '../../factory/vaultLock';
 import type { SecretUse } from '../../factory/vaultLog';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
@@ -23,6 +24,9 @@ import {
   WORKER_CALL_CLOSED_MESSAGE,
   WORKER_CALL_WRITE_MS, WORKER_CALL_STOP_ATTEMPTS,
   createWorkerCallWriter,
+  getWorkerGateways,
+  installWorkerGateway,
+  setWorkerGatewayOAuth,
   type GatewayOAuth,
   type WorkerCallCount,
   type WorkerGatewayDeps,
@@ -416,6 +420,51 @@ describe('WorkerGatewayRegistry', () => {
     await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-2', connectors: [r.connector()!] })).rejects.toThrow(/record of its use/);
   });
 
+  it('Lock all: no lease opens, no token is read, and the reason is the lock', async () => {
+    const r = await rig();
+    const token = vi.spyOn(r.oauth, 'accessToken');
+    setVaultLocked(true);
+    try {
+      await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [r.connector()!] })).rejects.toThrow(/locked all keys/);
+      expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth: r.oauth, sandbox: async () => ({ ok: true }), listTools: vi.fn(), recordUse: () => true })).toMatch(/locked all keys/);
+    } finally {
+      setVaultLocked(false);
+    }
+    expect(token).not.toHaveBeenCalled();
+  });
+
+  it('Lock all ends a tool listing under way', async () => {
+    const r = await rig();
+    const listTools = vi.fn((_c: unknown, _h: unknown, signal: AbortSignal) => new Promise<never>((_ok, no) => { signal.addEventListener('abort', () => no(new Error('aborted'))); setVaultLocked(true); setVaultLocked(false); }));
+    expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth: r.oauth, sandbox: async () => ({ ok: true }), listTools, recordUse: () => true })).toMatch(/locked all keys/);
+  });
+
+  it('Lock all while the sign-in is being read lists nothing', async () => {
+    const r = await rig();
+    const listTools = vi.fn(async () => ({ status: 'ready' as const }));
+    const oauth = { ...fakeOAuth(), accessToken: async () => { setVaultLocked(true); setVaultLocked(false); return 'token'; } };
+    expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth, sandbox: async () => ({ ok: true }), listTools: listTools as never, recordUse: () => true })).toMatch(/locked all keys/);
+    expect(listTools).not.toHaveBeenCalled();
+  });
+
+  it('Lock all closes the running app\'s leases, and their tasks\' bots are told why', async () => {
+    const up = await upstream();
+    const connector = connectorAt(up.url);
+    const notice = vi.fn();
+    setWorkerGatewayOAuth(fakeOAuth(VENDOR_TOKEN));
+    const off = installWorkerGateway({ connector: () => connector, forBot: () => [connector], taskOpen: () => true, botMayRun: () => true, notice, recordUse: () => true, platform: 'darwin', redact: () => undefined });
+    try {
+      const open = await getWorkerGateways()!.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [connector] });
+      open.bind('daemon-1');
+      setVaultLocked(true);
+      expect(notice.mock.calls).toEqual([[{ botId: 'bot-00000001', taskId: 'wtask-1', connectorName: 'notion', reason: 'locked' }]]);
+    } finally {
+      setVaultLocked(false);
+      off();
+      setWorkerGatewayOAuth(null);
+    }
+  });
+
   it('stops the first-list clock only for a list that passed every authorization check', async () => {
     const up = await upstream();
     const connector = connectorAt(up.url);
@@ -499,7 +548,7 @@ describe('accepting a task with signed-in connections', () => {
     expect(accessToken).not.toHaveBeenCalled();
     expect(readOnly).not.toHaveBeenCalled();
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth() })).toBeNull();
-    expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` });
+    expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` }, expect.any(AbortSignal));
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(null) })).toMatch(/sign in again/);
     expect(await gatewayReadyRefusal({ ...base, oauth: { ...fakeOAuth(), awaitingConsent: () => true } })).toMatch(/waiting/);
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(), sandbox: async () => ({ ok: false, reason: 'macOS sandbox-exec is missing' }) })).toMatch(/sandbox-exec/);

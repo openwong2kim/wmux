@@ -4,6 +4,7 @@ import { createTerminalLaunch } from '../../connectors/terminalLaunch';
 import { agentRow } from '../../../shared/agentIdentity';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { connectorKeyRefusal } from '../../factory/vaultAccess';
+import { onVaultLocked } from '../../factory/vaultLock';
 import { CONNECTOR_TERMINAL_IPC, type ConnectorTerminalResult } from '../../../shared/connectorTerminal';
 import { CONNECTOR_ID_RE } from '../../../shared/botConnector';
 import { getConnectorStore, onConnectorLibraryChanged } from '../../factory/connectorStore';
@@ -19,6 +20,9 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
   const leases = new Set<() => void>();
   const closeAll = () => { for (const close of leases) close(); };
   const unsubscribeLibrary = onConnectorLibraryChanged(closeAll);
+  // The leases that use a key or a sign-in: Lock all closes them.
+  const keyed = new Set<() => void>();
+  const offLock = onVaultLocked(() => { for (const close of [...keyed]) close(); });
   let pending = 0; let disposed = false;
   ipcMain.removeHandler(`${CONNECTOR_TERMINAL_IPC}:targets`);
   ipcMain.handle(`${CONNECTOR_TERMINAL_IPC}:targets`, wrapHandler(`${CONNECTOR_TERMINAL_IPC}:targets`, async (event) => {
@@ -77,18 +81,20 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       let stopWatching = () => { /* watcher is installed before launch */ };
       let expiry = setTimeout(() => release(), 120_000); expiry.unref();
       let released = false;
-      const release = () => { if (released) return; released = true; clearTimeout(expiry); stopWatching(); lease.close(); leases.delete(release); try { launchFile.close(); } catch { /* expired credentials no longer authorize */ } };
+      const release = () => { if (released) return; released = true; keyed.delete(release); clearTimeout(expiry); stopWatching(); lease.close(); leases.delete(release); try { launchFile.close(); } catch { /* expired credentials no longer authorize */ } };
       leases.add(release);
+      if (selected.secrets.length || signedIn) keyed.add(release);
       let used = false;
       markUsed = () => { if (used || released) return; used = true; clearTimeout(expiry); expiry = setTimeout(release, 3600_000); expiry.unref(); };
       stopWatching = session.watch(release);
       try {
         await session.ready();
+        await headers();
         if (disposed || released || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint || !await session.write(launch.command)) throw new Error('Launch refused');
       } catch (error) { release(); throw error; }
       return { ok: true };
     } catch { gateway?.close(); try { launch?.close(); } catch { /* closed lease */ } return { ok: false }; }
     finally { pending--; }
   }));
-  return () => { disposed = true; closeAll(); unsubscribeLibrary(); ipcMain.removeHandler(CONNECTOR_TERMINAL_IPC); ipcMain.removeHandler(`${CONNECTOR_TERMINAL_IPC}:targets`); };
+  return () => { disposed = true; closeAll(); unsubscribeLibrary(); offLock(); ipcMain.removeHandler(CONNECTOR_TERMINAL_IPC); ipcMain.removeHandler(`${CONNECTOR_TERMINAL_IPC}:targets`); };
 }

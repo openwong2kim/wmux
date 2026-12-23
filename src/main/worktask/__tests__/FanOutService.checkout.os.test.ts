@@ -3,6 +3,7 @@
 // branch, and registered in the ledger with the dispatch the merge lane reads
 // as evidence (origin, preset, checkout).
 
+import { setVaultLocked } from '../../factory/vaultLock';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -331,6 +332,10 @@ describe('FanOutService — detached checkout + dispatch record', () => {
       expect((await start('k-full')).tasks[0]).toMatchObject({ ok: false, error: expect.stringMatching(/^not launched: the record of its use .* cannot be written/) });
       expect(r.spawn).not.toHaveBeenCalled();
       setSecretUseLog({ writable: () => true } as never);
+      setVaultLocked(true);
+      expect((await start('k-locked')).tasks[0]).toMatchObject({ ok: false, error: expect.stringMatching(/^not launched: the owner locked all keys/) });
+      expect(r.spawn).not.toHaveBeenCalled();
+      setVaultLocked(false);
       await start('k-room');
       expect(r.spawn).toHaveBeenCalledTimes(1);
     } finally {

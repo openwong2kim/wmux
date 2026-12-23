@@ -3,7 +3,7 @@
 // answers only the main window). A value goes out once, in `set`; nothing
 // here ever reads one back.
 
-import type { BotSecretEntry, LoginService } from '../../../shared/botSecret';
+import type { BotSecretEntry, KeyHoldersStopped, KeysLock, LoginService } from '../../../shared/botSecret';
 
 export interface SecretRow extends BotSecretEntry {
   /** Decrypted on this computer (false: enter it again to use it). */
@@ -11,7 +11,7 @@ export interface SecretRow extends BotSecretEntry {
 }
 
 export type SecretListResult =
-  | { ok: true; secrets: SecretRow[]; cannotStore?: { code: string; message: string } }
+  | { ok: true; secrets: SecretRow[]; cannotStore?: { code: string; message: string }; locked?: KeysLock }
   | { ok: false; code: string; message: string };
 
 export type SecretSetResult =
@@ -23,6 +23,10 @@ export type SecretSetResult =
 export type SecretStateResult = { ok: true; stored: boolean; connection: boolean; notAllowed?: true } | { ok: false; code: string; message: string };
 
 export type SecretDeclineResult = { ok: true } | { ok: false; code: string; message: string };
+
+export type KeysLockResult = { ok: true; saved: boolean } | { ok: false; code: string; message: string };
+
+export type StopHoldersResult = KeyHoldersStopped | { ok: false; code: string; message: string };
 
 export type LoginResult =
   | { ok: true; service: LoginService; signedIn: boolean }
@@ -36,6 +40,8 @@ export interface BotSecretPort {
   allow(req: { workspaceId: string; cardId: string }): Promise<SecretDeclineResult>;
   rule(req: { name: string; bots?: string[] | null; endsAt?: number | null }): Promise<SecretSetResult>;
   decline(req: { workspaceId: string; cardId: string }): Promise<SecretDeclineResult>;
+  lock(on: boolean): Promise<KeysLockResult>;
+  stopHolders(): Promise<StopHoldersResult>;
   delete(name: string): Promise<{ ok: boolean }>;
   login(req: { workspaceId: string; cardId: string; done?: boolean }): Promise<LoginResult>;
 }
@@ -47,6 +53,8 @@ interface SecretsBridge {
   allow?: (req: { workspaceId: string; cardId: string }) => Promise<SecretDeclineResult>;
   rule?: (req: { name: string; bots?: string[] | null; endsAt?: number | null }) => Promise<SecretSetResult>;
   decline?: (req: { workspaceId: string; cardId: string }) => Promise<SecretDeclineResult>;
+  lock?: (on: boolean) => Promise<KeysLockResult>;
+  stopHolders?: () => Promise<StopHoldersResult>;
   delete?: (name: string) => Promise<{ ok: boolean }>;
   login?: (req: { workspaceId: string; cardId: string; done?: boolean }) => Promise<LoginResult>;
 }
@@ -64,6 +72,8 @@ function bridgePort(): BotSecretPort {
     allow: (req) => b?.allow?.(req) ?? Promise.resolve(UNAVAILABLE),
     rule: (req) => b?.rule?.(req) ?? Promise.resolve(UNAVAILABLE),
     decline: (req) => b?.decline?.(req) ?? Promise.resolve(UNAVAILABLE),
+    lock: (on) => b?.lock?.(on) ?? Promise.resolve(UNAVAILABLE),
+    stopHolders: () => b?.stopHolders?.() ?? Promise.resolve(UNAVAILABLE),
     delete: (name) => b?.delete?.(name) ?? Promise.resolve({ ok: false }),
     login: (req) => b?.login?.(req) ?? Promise.resolve(UNAVAILABLE),
   };

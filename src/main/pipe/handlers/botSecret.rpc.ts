@@ -24,6 +24,7 @@ import { BOT_EVENT } from '../../../shared/bot';
 import { botSurfaceOf, type BotToolName, type FactoryRefusal } from '../../../shared/botSurface';
 import type { BotBinding, BotProfile } from '../../../shared/bot';
 import { getBotStore } from '../../factory/botStore';
+import { keyHolders, stopKeyHolders } from '../../factory/vaultHolders';
 import {
   BOT_SECRET_IPC,
   BOT_SECRET_LIMITS,
@@ -31,6 +32,7 @@ import {
   isBotSecretName,
   type BotSecretEntry,
   type LoginService,
+  type KeyHoldersStopped,
 } from '../../../shared/botSecret';
 import { GENERAL_THREAD, dmThreadBot, dmThreadId, parseThreadId, type RoomCard, type ThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
@@ -314,6 +316,9 @@ export interface OwnerSecretDeps extends SecretHandlerDeps {
   noteDeleted?: (botId: string, name: string) => void;
   /** Every bot, on or off: whose open requests a rule change may answer. */
   bots?: () => ReadonlyArray<Pick<BotProfile, 'id' | 'workspaceId'>>;
+  /** The tasks whose running workers already hold a key, and stopping them. */
+  holders?: () => readonly string[];
+  stopHolders?: () => Promise<KeyHoldersStopped>;
 }
 
 /** The card a deleted key posts in a bot's conversation thread: its name
@@ -340,6 +345,11 @@ function openRequestCard(writer: RoomWriter, workspaceId: unknown, cardId: unkno
   if (!card || card.kind !== kind || card.actor.kind !== 'bot') return 'no such request card';
   if (card.state !== 'open') return 'the request was answered already';
   return card;
+}
+
+/** Added to a wake that says a key may be used, while all keys are locked. */
+function lockedNote(deps: OwnerSecretDeps): string {
+  return deps.store()?.locked ? ' The owner has locked all keys for now: it works once they unlock them, so do not start that worker yet.' : '';
 }
 
 /** Close a request card and wake the bot that asked, with the owner's
@@ -399,7 +409,7 @@ export function ownerSetSecret(raw: unknown, deps: OwnerSecretDeps): OwnerSecret
       deps.ports(),
       card,
       `Key saved: ${r.entry.name}`,
-      `The owner saved the secret ${r.entry.name} you asked for. A worker you start with fanout_start secret_names ["${r.entry.name}"] gets it as that env var; you never see the value.`,
+      `The owner saved the secret ${r.entry.name} you asked for. A worker you start with fanout_start secret_names ["${r.entry.name}"] gets it as that env var; you never see the value.${lockedNote(deps)}`,
     );
   }
   return { ok: true, entry: r.entry };
@@ -458,8 +468,8 @@ function closeOtherRequests(writer: RoomWriter, card: RoomCard, botId: string, n
 }
 
 /** The key is stored and only its list of bots keeps it from `botId`. */
-function notYours(store: Pick<SecretStore, 'refusal'>, name: string, botId: string): boolean {
-  return store.refusal({ botId, names: [name] })?.code === 'not_yours';
+function notYours(store: Pick<SecretStore, 'accessRefusal'>, name: string, botId: string): boolean {
+  return store.accessRefusal({ botId, names: [name] })?.code === 'not_yours';
 }
 
 /** FACTORY secret allow: the bot of an open card may use the stored key it
@@ -476,7 +486,7 @@ export function ownerAllowSecret(raw: unknown, deps: OwnerSecretDeps): { ok: tru
   if (!name || card.actor.kind !== 'bot') return { ok: false, code: 'invalid_card', message: 'the card names no key' };
   const botId = card.actor.botId;
   // Allowed since the card was drawn (its other card, or Settings): it closes.
-  if (store.refusal({ botId, names: [name] }) !== null) {
+  if (store.accessRefusal({ botId, names: [name] }) !== null) {
     if (!notYours(store, name, botId)) return { ok: false, code: 'not_stored', message: `${name} cannot be used now. Enter it again.` };
     const bots = store.list().find((e) => e.name === name)?.bots ?? [];
     const r = store.setRule(name, { bots: [...bots, botId] });
@@ -494,7 +504,7 @@ function settleAllowed(writer: RoomWriter, deps: OwnerSecretDeps, card: RoomCard
     deps.ports(),
     card,
     { title: `Allowed to use the key: ${name}`, notice: { code: 'secret.allowed', args: { name } } },
-    `The owner lets you use the stored key ${name} you asked for. A worker you start with fanout_start secret_names ["${name}"] gets it as that env var; you never see the value.`,
+    `The owner lets you use the stored key ${name} you asked for. A worker you start with fanout_start secret_names ["${name}"] gets it as that env var; you never see the value.${lockedNote(deps)}`,
     true,
   );
 }
@@ -506,7 +516,7 @@ function settleAllowed(writer: RoomWriter, deps: OwnerSecretDeps, card: RoomCard
  *  can still be answered. */
 function settleRequestsNowAllowed(store: SecretStore, writer: RoomWriter, deps: OwnerSecretDeps, name: string, waiting: ReturnType<NonNullable<OwnerSecretDeps['bots']>>): void {
   for (const bot of waiting) {
-    if (store.refusal({ botId: bot.id, names: [name] }) !== null) continue;
+    if (store.accessRefusal({ botId: bot.id, names: [name] }) !== null) continue;
     const card = writer.ownerCards(bot.workspaceId, (c) => c.kind === 'secret_request' && c.state === 'open'
       && c.actor.kind === 'bot' && c.actor.botId === bot.id && c.refs?.secretName === name).cards[0];
     if (!card) continue;
@@ -529,7 +539,7 @@ export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSe
   if (Array.isArray(p.bots) && connection) {
     return { ok: false, code: 'connection_key', message: `${p.name} is a connection's key. Choose its bots on the connection.` };
   }
-  const waiting = connection ? [] : (deps.bots?.() ?? []).filter((b) => !['missing', undefined].includes(store.refusal({ botId: b.id, names: [name] })?.code));
+  const waiting = connection ? [] : (deps.bots?.() ?? []).filter((b) => !['missing', undefined].includes(store.accessRefusal({ botId: b.id, names: [name] })?.code));
   const r = store.setRule(p.name, { ...(p.bots !== undefined ? { bots: p.bots as string[] | null } : {}), ...(p.endsAt !== undefined ? { endsAt: p.endsAt as number | null } : {}) });
   if (!r.ok) return { ok: false, code: r.code, message: r.message };
   const writer = deps.writer();
@@ -623,7 +633,8 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
   ipcMain.handle(BOT_SECRET_IPC.list, guard(() => {
     const store = deps.store();
     if (!store) return { ok: false as const, code: 'not_started', message: 'The key store is not running yet.' };
-    const refusalNow = store.storeRefusal() ?? store.rulesRefusal();
+    const rulesLost = store.rulesRefusal();
+    const refusalNow = store.storeRefusal() ?? (rulesLost ? { ...rulesLost, code: 'rules_unreadable' } : null);
     const lib = getConnectorStore()?.list() ?? [];
     return {
       ok: true as const,
@@ -632,8 +643,17 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
         return { ...e, usable: store.has(e.name), ...(connections.length > 0 ? { connections } : {}) };
       }),
       ...(refusalNow ? { cannotStore: { code: refusalNow.code, message: refusalNow.message } } : {}),
+      ...(store.locked ? { locked: { ...store.locked, holders: (deps.holders?.() ?? []).length } } : {}),
     };
   }));
+  ipcMain.handle(BOT_SECRET_IPC.lock, guard((req) => {
+    const store = deps.store();
+    const { on } = params(req);
+    if (!store) return { ok: false as const, code: 'not_started', message: 'The key store is not running yet.' };
+    if (typeof on !== 'boolean') return { ok: false as const, code: 'invalid', message: 'on is true or false' };
+    return store.lock(on);
+  }));
+  ipcMain.handle(BOT_SECRET_IPC.stopHolders, guard(async () => (await deps.stopHolders?.()) ?? { ok: false as const, code: 'not_started', message: 'The bots are not running yet.' }));
   ipcMain.handle(BOT_SECRET_IPC.set, guard((req) => ownerSetSecret(req, deps)));
   ipcMain.handle(BOT_SECRET_IPC.state, guard((req) => {
     const store = deps.store();
@@ -673,7 +693,7 @@ export function createSecretModule(
   crypto: () => SecretCrypto = electronSecretCrypto,
 ): FactoryModuleHandle {
   let offIpc: (() => void) | null = null;
-  const handlerDeps: OwnerSecretDeps = { store: getSecretStore, writer: getRoomWriter, ports: resolveRoomPorts, noteDeleted: noteDeletedInRoom, bots: () => getBotStore()?.list() ?? [] };
+  const handlerDeps: OwnerSecretDeps = { store: getSecretStore, writer: getRoomWriter, ports: resolveRoomPorts, noteDeleted: noteDeletedInRoom, bots: () => getBotStore()?.list() ?? [], holders: () => keyHolders(), stopHolders: () => stopKeyHolders() };
   return {
     start() {
       if (getSecretStore()) return;

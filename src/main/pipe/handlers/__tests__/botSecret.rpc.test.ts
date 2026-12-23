@@ -345,7 +345,21 @@ describe('a second bot asks for a key stored for the first', () => {
     const off = registerSecretIpc(() => win as never, ownerDeps());
     const listed = await ipcHandlers.get(BOT_SECRET_IPC.list)!({ sender: win.webContents, senderFrame: frame }, {});
     off();
-    expect(listed).toMatchObject({ ok: true, cannotStore: { code: 'store_unreadable', message: expect.stringContaining('secret-rules.json') } });
+    expect(listed).toMatchObject({ ok: true, cannotStore: { code: 'rules_unreadable', message: expect.stringContaining('secret-rules.json') } });
+  });
+
+  it('while all keys are locked the cards still say whose a key is, and an Allow says to wait for the unlock', () => {
+    store.lock(true);
+    try {
+      const [a, b] = [ask(), ask()];
+      expect(a).toMatchObject({ stored: true, usable: false, state: 'locked' });
+      expect(handleSecretList({}, botCtx, deps)).toMatchObject({ secrets: [{ usable: false, state: 'locked', why: expect.not.stringContaining('ask with secret_request') }] });
+      expect(ownerAllowSecret({ workspaceId: 'ws-1', cardId: a.cardId }, ownerDeps())).toEqual({ ok: true });
+      expect(writer.get('ws-1', b.cardId)?.state).toBe('resolved');
+      expect((wakes[0].reason as { text: string }).text).toMatch(/lets you use the stored key.*locked all keys for now/);
+    } finally {
+      store.lock(false);
+    }
   });
 
   it('Settings opens it to every bot; an ended key is not shared from a card', () => {

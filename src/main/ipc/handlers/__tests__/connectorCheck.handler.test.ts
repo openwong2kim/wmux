@@ -1,4 +1,5 @@
 import type { ConnectorOAuth } from '../../../connectors/connectorOAuth';
+import { setVaultLocked } from '../../../factory/vaultLock';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import type { Connector } from '../../../../shared/botConnector';
@@ -55,6 +56,12 @@ describe('connector check IPC boundary', () => {
       expect(await invoke(event, connector.id)).toEqual({ status });
     }
     expect(mocks.check).not.toHaveBeenCalled();
+  });
+  it('Lock all ends a check that uses a key, and says so', async () => {
+    const { invoke, event } = setup();
+    mocks.check.mockImplementation((_c: unknown, _h: unknown, signal: AbortSignal) => new Promise((_ok, no) => { signal.addEventListener('abort', () => no(new Error('aborted'))); setVaultLocked(true); }));
+    expect(await invoke(event, connector.id)).toEqual({ status: 'keys-locked' });
+    setVaultLocked(false);
   });
   it('deduplicates checks and invalidates success after configuration removal', async () => {
     const { invoke, event } = setup();

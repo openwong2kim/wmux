@@ -15,6 +15,8 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { redactSecrets } from '../../shared/redactSecrets';
 import { redactStoredSecrets } from './secretRedaction';
+import { KEYS_LOCKED } from './vaultAccess';
+import { isVaultLocked } from './vaultLock';
 
 export const SECRET_USES_DIRNAME = 'secret-uses';
 export const SECRET_USES_LIMITS = { FILE_MAX_BYTES: 1024 * 1024, FILES: 5, TITLE_MAX: 200 } as const;
@@ -42,7 +44,7 @@ export interface SecretUse {
   signIns?: readonly string[];
 }
 
-type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync' | 'lstatSync'>;
+type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync' | 'lstatSync' | 'readFileSync'>;
 
 export class SecretUseLog {
   constructor(
@@ -56,9 +58,11 @@ export class SecretUseLog {
    *  may be given out. */
   record(use: SecretUse): string | null {
     const id = randomBytes(6).toString('hex');
-    // Stored values are masked before the white space is joined (a value
-    // wrapped over two lines) and after (one that has spaces of its own).
-    const title = use.title ? redactSecrets(redactStoredSecrets(redactStoredSecrets(use.title).replace(/\s+/g, ' ').trim())).slice(0, SECRET_USES_LIMITS.TITLE_MAX) : '';
+    // Stored values are masked as the title has them (also wrapped over two
+    // lines), without the indent of a wrapped line, and with the white space
+    // joined (a value that has spaces of its own).
+    const unindented = redactStoredSecrets(use.title ?? '').replace(/\s*[\r\n\u2028\u2029]\s*/g, '\n');
+    const title = use.title ? redactSecrets(redactStoredSecrets(redactStoredSecrets(unindented).replace(/\s+/g, ' ').trim())).slice(0, SECRET_USES_LIMITS.TITLE_MAX) : '';
     return this.write({
       v: 1, id, at: this.now(), actor: use.actor, purpose: use.purpose,
       ...(use.botId ? { botId: use.botId } : {}), ...(use.taskId ? { taskId: use.taskId } : {}), ...(title ? { title } : {}),
@@ -72,11 +76,47 @@ export class SecretUseLog {
     this.write({ v: 1, id, at: this.now(), outcome: 'launch_failed' });
   }
 
+  /** The task's worker starts in a new pane, its old one gone, or its pane
+   *  came back as a fresh shell: what the old shell was given is held no
+   *  longer. False: that could not be written. */
+  paneReplaced(taskId: string): boolean {
+    return !this.tasksGivenKeys().has(taskId) || this.write({ v: 1, id: randomBytes(6).toString('hex'), at: this.now(), taskId, outcome: 'pane_replaced' });
+  }
+
   /** Whether a line can be written now (as much as the longest one is
    *  written and taken back): asked before a task is prepared, so that a
    *  refusal leaves no task folder behind. */
   writable(): boolean {
     return this.append(Buffer.alloc(2048, 0x20), true);
+  }
+
+  /** The tasks whose workers were given keys, as far back as the files go: a
+   *  launch that reported a failure left none. */
+  tasksGivenKeys(): Set<string> {
+    const uses = new Map<string, string>();
+    for (let n = SECRET_USES_LIMITS.FILES - 1; n >= 0; n -= 1) {
+      let text: string;
+      try {
+        text = this.io.readFileSync(this.file(n), 'utf8');
+      } catch {
+        continue;
+      }
+      for (const line of text.split('\n')) {
+        let l: { id?: unknown; taskId?: unknown; items?: unknown; purpose?: unknown; outcome?: unknown };
+        try {
+          l = JSON.parse(line) ?? {};
+        } catch {
+          continue;
+        }
+        if (typeof l.id !== 'string') continue;
+        if (l.outcome === 'launch_failed') uses.delete(l.id);
+        else if (l.outcome === 'pane_replaced') {
+          for (const [id, task] of uses) if (task === l.taskId) uses.delete(id);
+        }
+        else if ((l.purpose === 'worker' || l.purpose === 'resume') && typeof l.taskId === 'string' && Array.isArray(l.items) && l.items.length > 0) uses.set(l.id, l.taskId);
+      }
+    }
+    return new Set(uses.values());
   }
 
   private file(n: number): string {
@@ -170,9 +210,15 @@ export function setSecretUseLog(next: SecretUseLog | null): void {
   current = next;
 }
 
-/** Record a use of a connection's sign-in. False: do not use it. */
+/** Record a use of a connection's sign-in. False: do not use it
+ *  (signInNotUsed says why). */
 export function recordSignInUse(use: SecretUse): boolean {
-  return !!current && current.record(use) !== null;
+  return !isVaultLocked() && !!current && current.record(use) !== null;
+}
+
+/** Why a sign-in is not used: the owner's lock, else its record. */
+export function signInNotUsed(): string {
+  return isVaultLocked() ? KEYS_LOCKED : SIGN_IN_USE_UNRECORDED;
 }
 
 export const SIGN_IN_USE_UNRECORDED = 'the record of its use (factory/secret-uses) cannot be written, for example on a full disk; tell the owner';
