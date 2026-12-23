@@ -314,6 +314,10 @@ export interface BotProfile {
    *  so a build without it keeps the bot. Set by the owner only (bot.update);
    *  hidden from bots. */
   askers?: BotAskers;
+  /** It may search the web in its own turns (main/factory/botWeb.ts; a
+   *  Claude bot's). Absent: no. Its own field, so a build without it keeps
+   *  the bot. Set by the owner only (bot.update); hidden from bots. */
+  web?: true;
   createdAt: number;
   updatedAt: number;
 }

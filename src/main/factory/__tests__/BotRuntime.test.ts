@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, conversationMarks, conversationSignedIn, markConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -1083,6 +1083,33 @@ describe('BotRuntime', () => {
     expect(r.sessions.get(id)).toMatchObject({ sessionId: 'sess-y', tainted: false, signedIn: false });
     // Marked while its next turn runs: saved at once, in its own record.
     expect(await turn(() => { markConversation(id, 'tainted'); expect(r.sessions.get(id)).toMatchObject({ sessionId: 'sess-y', tainted: true, signedIn: false }); r.runtime.interrupt(id); })).toBe('interrupted');
+  });
+
+  it('a mark a call waits for is on disk before it goes on, and a failed save is told', async () => {
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    const first = r.runtime.wake(id);
+    await settle();
+    // A first turn has no saved conversation a restart could bring back.
+    await markConversationSaved(id, 'tainted');
+    r.adapters[0].end();
+    await settle(10);
+    expect(r.queue.get(first!.id)?.state).toBe('done');
+    r.runtime.newConversation(id);
+    r.sessions.set(id, { sessionId: 'sess-1', tainted: false, signedIn: false, repoPath: null, model: null, updatedAt: clock });
+    r.runtime.wake(id);
+    await settle();
+    expect(conversationTainted(id)).toBe(false);
+    await markConversationSaved(id, 'tainted');
+    const again = new BotSessionStore(botSessionsPath(dir));
+    again.load();
+    expect(again.get(id)?.tainted).toBe(true);
+    // Marked already, and the write fails: still told.
+    vi.spyOn(r.sessions, 'flush').mockRejectedValue(new Error('disk full'));
+    await expect(markConversationSaved(id, 'tainted')).rejects.toThrow('disk full');
+    r.runtime.interrupt(id);
+    await settle();
   });
 
   it('resumes the saved session after a restart; a turn running at quit comes back interrupted (R8)', async () => {
