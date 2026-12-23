@@ -92,6 +92,18 @@ describe('the last assistant text of one Codex turn', () => {
     fs.writeFileSync(outside, meta() + start('t2') + say('t2', 'x') + end('t2'));
     expect(await read(stop({ 'turn-id': 't2', transcript_path: outside }))).toBeUndefined();
   });
+  // The other spelling on a win32 runner is the 8.3 temp dir (C:\Users\RUNNER~1), so every test here covers it there.
+  it('reads the rollout when CODEX_HOME is spelled in another letter case than on disk', async (ctx) => {
+    const typed = path.join(path.dirname(home), path.basename(home).toUpperCase());
+    if (!fs.existsSync(typed)) return ctx.skip(); // A case-sensitive file system: another folder.
+    write(meta(), start('t2'), say('t2', 'two'), end('t2'));
+    const signal = stop({ 'turn-id': 't2', transcript_path: path.join(typed, 'sessions', path.basename(file)) });
+    expect(await codexTurnText(signal, { env: { CODEX_HOME: typed }, waitMs: 60, pollMs: 10 })).toBe('two');
+    // Still only the account's own sessions: a home that does not hold the file is refused.
+    const other = path.join(home, 'other');
+    fs.mkdirSync(path.join(other, 'sessions'), { recursive: true });
+    expect(await codexTurnText(signal, { env: { CODEX_HOME: other }, waitMs: 0 })).toBeUndefined();
+  });
   it('reads a very long rollout from its tail, and gives up on one that outgrows the read budget', async () => {
     const filler = JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', output: 'x'.repeat(64 * 1024) } }) + '\n';
     write(meta(), start('t1'), say('t1', 'one'), end('t1'), start('t2'), ...Array.from({ length: 200 }, () => filler), say('t2', 'two'), end('t2'));

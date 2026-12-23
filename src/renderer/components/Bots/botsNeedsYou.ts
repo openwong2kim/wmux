@@ -3,7 +3,8 @@
 // One place at the top of the Bots list gathers what the bots wait on the
 // owner for, so nothing has to be hunted for across conversations: each
 // bot's waiting cards (its open questions, its live plan and open
-// proposals, approvals and access requests), answered right there, and its
+// proposals, approvals and access requests), answered right there, the bot
+// itself when an error stopped it, its blocked workflows, and its
 // workers waiting on input. Bots come in the order of their newest waiting
 // thing; inside a bot, newest first. The summary line says how many things
 // wait and from whom. BotsChat.tsx's BotsNeedsYou draws it.
@@ -17,6 +18,10 @@ export interface NeedsYouBot {
   /** Its workers waiting on the owner that no open question of its asks
    *  about: the ones its count holds (BotConversation.waitingWorkers). */
   workers: BotWorker[];
+  /** An error stopped it: one thing waiting, with its fix. */
+  stopped: boolean;
+  /** Its blocked workflows waiting on the owner. */
+  workflows: NonNullable<BotConversation['blockedWorkflows']>;
   /** What the row counts (the list badge's own number). */
   count: number;
 }
@@ -33,9 +38,13 @@ export function needsYouHome(conversations: readonly Conversation[]): NeedsYouHo
   for (const c of conversations) {
     if (c.kind !== 'bot' || c.removed || c.needsYou <= 0) continue;
     const waiting = c.waiting ?? [];
-    bots.push({ conversation: c, waiting, workers: c.waitingWorkers ?? [], count: c.needsYou });
+    bots.push({ conversation: c, waiting, workers: c.waitingWorkers ?? [], stopped: !!c.stopped, workflows: c.blockedWorkflows ?? [], count: c.needsYou });
   }
-  const newest = (b: NeedsYouBot): number => b.waiting[0]?.card.at ?? 0;
+  const newest = (b: NeedsYouBot): number => Math.max(
+    b.waiting[0]?.card.at ?? 0,
+    b.stopped ? b.conversation.row.bot.parked?.at ?? 0 : 0,
+    b.workflows[0]?.workflow.updatedAt ?? 0,
+  );
   bots.sort((a, b) => newest(b) - newest(a) || a.conversation.id.localeCompare(b.conversation.id));
   return { bots, total: bots.reduce((n, b) => n + b.count, 0) };
 }

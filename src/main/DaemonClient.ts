@@ -60,6 +60,8 @@ import { A2A_SPAWN_RPC, type A2aSpawnAskInput, type A2aSpawnAskResult, type A2aS
 import { A2A_ANSWER_RPC, A2A_APPROVAL_OUTCOME_WAIT_MS, A2A_APPROVAL_RPC, A2A_APPROVALS_RPC, type A2aApprovalExposure, type A2aApprovalSendResult } from '../shared/a2aRemote';
 import { createSessionPipeMarkers } from '../daemon/sessionPipeMarkers';
 import { PANE_LOCK_DAEMON_WAIT_MS } from '../daemon/paneDeliveryLock';
+import { BOX_ERASE_BUDGET_MS, BOX_QUIET_WAIT_MS } from '../daemon/unsentPasteHold';
+import type { UnsentPaste } from '../shared/deliveryPresence';
 import type { FolderTrustState } from '../daemon/folderTrustState';
 import { SessionPipeStreamScanner } from './daemon/sessionPipeStreamScanner';
 import { DAEMON_RPC_TIMEOUT_MS } from '../shared/timeouts';
@@ -128,7 +130,7 @@ const PANE_LOCK_RPC_MARGIN_MS = 2_000;
 /** How long a held write refused for the adapter's backpressure is tried again. */
 const HELD_WRITE_BACKPRESSURE_MAX_MS = 5_000;
 /** The daemon's writer funnel may wait this long for the pane before it writes. */
-const FUNNEL_RPC_TIMEOUT_MS = DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS;
+const FUNNEL_RPC_TIMEOUT_MS = DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS + 2 * BOX_ERASE_BUDGET_MS + BOX_QUIET_WAIT_MS;
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
 
@@ -1585,15 +1587,32 @@ export class DaemonClient extends EventEmitter {
    * #3393 — this delivery left its paste in the pane's input box: the daemon
    * holds the pane for every writer until it is clear again. Sent while
    * `token` still holds the pane, after the delivery's last held write. False:
-   * not recorded (an older daemon, a hold that ended, no reply).
+   * not recorded (an older daemon, a hold that ended, no reply). `paste`:
+   * what was pasted, so the daemon can take it back later.
    */
-  async reportUnsentPaste(id: string, token: string): Promise<boolean> {
+  async reportUnsentPaste(id: string, token: string, paste?: UnsentPaste): Promise<boolean> {
     if (!this.isConnected) return false;
     try {
-      const r = await this.rpc('daemon.session.unsentPasteV1', { id, token }) as { ok?: unknown } | null;
+      const r = await this.rpc('daemon.session.unsentPasteV1', { id, token, ...paste }) as { ok?: unknown } | null;
       return r?.ok === true;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * Take a paste back out of the pane's input box, while `token` holds the pane: `paste`, just left there by this
+   * delivery, or without it the one the pane is held for. `gone`: the box is clear. `left`: the daemon holds the pane.
+   * `no-box`: the text is on no input box, nothing typed. `unknown`: no answer, and it may still be typing. Null: an
+   * older daemon without it.
+   */
+  async takeBackPaste(id: string, token: string, paste?: UnsentPaste): Promise<'gone' | 'left' | 'no-box' | 'unknown' | null> {
+    if (!this.isConnected) return 'unknown';
+    try {
+      const r = await this.rpc('daemon.session.takeBackPasteV1', { id, token, ...paste }) as { ok?: unknown; result?: unknown } | null;
+      return r?.ok === true && (r.result === 'gone' || r.result === 'left' || r.result === 'no-box') ? r.result : 'unknown';
+    } catch (err) {
+      return err instanceof Error && err.message.includes('Unknown method') ? null : 'unknown';
     }
   }
 

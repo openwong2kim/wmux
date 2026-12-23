@@ -1211,3 +1211,47 @@ describe('replayTrace — file uploads', () => {
   });
 });
 
+
+describe('replayTrace: a drag', () => {
+  /** An element of which `visible` shows; null when nothing does, wherever the page is scrolled. */
+  const showing = (visible: { x: number; y: number; width: number; height: number } | null) =>
+    ({ evaluate: async () => ({ origin: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, visible, framed: false }),
+      boundingBox: async () => ({ x: 0, y: 900, width: 10, height: 10 }) }) as never;
+
+  const run = async (source: never, target: never) => {
+    refEntries = ['Card', 'Column'].map((name, i) => ({
+      role: 'button', name, sameNameIndex: 0, sameNameTotal: 1, frameKey: '', ref: i + 1,
+    }));
+    const mod = await import('../../playwright/snapshot');
+    vi.spyOn(mod, 'resolveRef').mockImplementation(async (_page, ref) => (ref === '1' ? source : target));
+    const input: string[] = [];
+    const dragPage = Object.assign({}, page, {
+      viewportSize: () => ({ width: 800, height: 600 }),
+      mouse: {
+        move: async (x: number, y: number) => { input.push(`move ${x},${y}`); },
+        down: async () => { input.push('down'); },
+        up: async () => { input.push('up'); },
+      },
+    }) as never;
+    const axis = (name: string) =>
+      ({ kind: 'ref', role: 'button', name, sameNameIndex: 0, sameNameTotal: 1, frameKey: '' }) as const;
+    const step = refStep({ tool: 'browser_drag', axis: axis('Card'), target2: axis('Column') });
+    return { result: await replayTrace(dragPage, trace([step, refStep()]), undefined, policyOff), input };
+  };
+
+  it('stops with the reason, and presses nothing, when an end cannot be shown', async () => {
+    const { result, input } = await run(showing({ x: 0, y: 0, width: 40, height: 40 }), showing(null));
+    expect(result).toMatchObject({ ok: false, failedStep: 1 });
+    expect(result.steps[0].detail).toContain('the target is out of view');
+    expect(input).toEqual([]);
+  });
+
+  it('drags between the visible middles', async () => {
+    const { input } = await run(
+      showing({ x: 0, y: 0, width: 40, height: 40 }),
+      showing({ x: 100, y: 500, width: 40, height: 300 }),
+    );
+    // The target reaches below the 600 px viewport.
+    expect(input).toEqual(['move 20,20', 'down', 'move 120,550', 'up']);
+  });
+});

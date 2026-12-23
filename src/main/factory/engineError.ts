@@ -36,7 +36,13 @@ export function claudeNotFoundMessage(brain: string): string {
 
 /** How the Hermes engine starts the errors it ends a turn with; matched below. */
 export const HERMES_NOT_READY_LEAD = 'Hermes is not ready for wmux bots:';
+/** Hermes will be ready by itself (wmux prepares its copy, or the owner's
+ *  Hermes is updating): the wake is worth trying again as is. */
+export const HERMES_NOT_YET_LEAD = 'Hermes is still getting ready for wmux bots:';
 export const HERMES_MCP_MISSING_LEAD = 'Hermes did not load the wmux tools:';
+/** Hermes did not answer which tools a session has: not a tool wmux
+ *  refuses, so an ordinary failed turn. */
+export const HERMES_TOOLS_UNREAD_LEAD = 'wmux could not read the tools of this Hermes session';
 export const HERMES_TOOLS_CHANGED_LEAD = 'Hermes offered a tool wmux does not allow:';
 /** Why a bot set to My Hermes does not run here (botEngines.ts): v1 runs
  *  on macOS and Linux. */

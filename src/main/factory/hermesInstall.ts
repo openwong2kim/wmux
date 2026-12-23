@@ -21,7 +21,14 @@
 //   `<HERMES_HOME>\hermes-agent` (scripts/install.ps1 $HermesHome, $InstallDir,
 //   Publish-UserCommand).
 // Nothing is run and nothing is written.
+//
+// wmux's own Hermes bots read more (readHermesInstall): `__version__` is
+// computed at run time in the releases wmux supports, so the version comes
+// from `<checkout>/install-stamp.json`, which Hermes writes at each install
+// and update (hermes_cli/source_stamp.py), and only while it names the commit
+// that is checked out.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -41,6 +48,8 @@ export interface HermesInstallDeps {
   /** A file's text when it is a regular file of at most `max` bytes, else null. */
   readText?: (file: string, max: number) => string | null;
   readdir?: (dir: string) => string[];
+  pidAlive?: (pid: number) => boolean;
+  now?: () => number;
 }
 
 function readText(file: string, max: number): string | null {
@@ -168,4 +177,139 @@ export function hermesInstallVersion(exe: string, deps: HermesInstallDeps = {}):
     if (v) return v;
   }
   return null;
+}
+
+// ── the install a wmux Hermes bot runs ──────────────────────────────────────
+
+export interface HermesInstall {
+  /** The checkout, without links. */
+  checkout: string;
+  version: string;
+  commit: string;
+  /** The folder Hermes keeps this checkout's dependencies under, in any home:
+   *  `<home>/installs/<key>` (pm/environments.py install_key). */
+  key: string;
+}
+
+export type HermesInstallRefusal = 'unreadable' | 'updating' | 'main-branch' | 'desktop-app' | 'install-unclear' | 'linked-path';
+export type HermesInstallRead =
+  | { ok: true; install: HermesInstall }
+  | { ok: false; why: HermesInstallRefusal; message: string; version?: string };
+
+const STAMP_MAX_BYTES = 64 * 1024;
+/** A Windows launcher is a loader of up to 180 KB with its script behind it. */
+const BIN_LAUNCHER_MAX_BYTES = 1024 * 1024;
+const PACKED_REFS_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The commit `checkout` has checked out, from its git files, or null. */
+function headCommit(checkout: string, read: (file: string, max: number) => string | null): string | null {
+  const git = path.join(checkout, '.git');
+  const head = read(path.join(git, 'HEAD'), 4096)?.trim();
+  if (!head) return null;
+  const sha = (s: string | undefined): string | null => (s && /^[0-9a-f]{40,64}$/.test(s) ? s : null);
+  const ref = /^ref: (refs\/[^\0]+)$/.exec(head)?.[1];
+  if (!ref || ref.split('/').includes('..')) return sha(head);
+  const loose = sha(read(path.join(git, ...ref.split('/')), 4096)?.trim());
+  if (loose) return loose;
+  const packed = read(path.join(git, 'packed-refs'), PACKED_REFS_MAX_BYTES) ?? '';
+  return sha(packed.split('\n').find((l) => l.trimEnd().endsWith(` ${ref}`))?.split(' ')[0]);
+}
+
+/** An update that names no end is taken as dead after this long. */
+const UPDATE_MAX_MS = 2 * 60 * 60_000;
+
+/** Whether `hermes update` runs now for the install in `home`: its marker
+ *  (`<pid>`, `<started at, s>`; hermes_cli/update_lock.py) names a live
+ *  process. It moves the checkout first and stamps it last. */
+function updateRunning(home: string, read: (file: string, max: number) => string | null, alive: (pid: number) => boolean, now: number): boolean {
+  const [pid, started] = (read(path.join(home, '.hermes-update-in-progress'), 4096) ?? '').replace(/^\ufeff/, '').split('\n').map((l) => Number(l.trim() || NaN));
+  return Number.isSafeInteger(pid) && pid > 0 && Number.isFinite(started) && now - started * 1000 < UPDATE_MAX_MS && alive(pid);
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** The Python a checkout launcher runs (hermes_cli/_launchers.py
+ *  _launcher_python): `exec <python> -I`, `"<python>" -I` in a .cmd, or the
+ *  `#!<python> -I` line inside a Windows .exe. Pure. */
+export function launcherPython(text: string): string | null {
+  if (text.startsWith('MZ')) return /#!"?([^\0\r\n"]+python[^\0\r\n"]*)"? -I/.exec(text)?.[1] ?? null;
+  const m = /^exec[ \t]+(.+?)[ \t]+-I\b/m.exec(text);
+  if (m) return shFirstWord(m[1]);
+  return /^"([^"\r\n]+)" -I\b/m.exec(text)?.[1] ?? null;
+}
+
+/** Whether the folder `dir` is named through a link. Windows spells one
+ *  folder in several ways (case, 8.3 names), so there each folder on the way
+ *  is asked whether it is a link; elsewhere the real path must read the same. */
+export function throughLink(dir: string, deps: { platform?: NodeJS.Platform; real?: (p: string) => string; isLink?: (p: string) => boolean } = {}): boolean {
+  try {
+    if ((deps.platform ?? process.platform) !== 'win32') return (deps.real ?? ((p: string) => fs.realpathSync.native(p)))(dir) !== dir;
+    const isLink = deps.isLink ?? ((p: string) => fs.lstatSync(p).isSymbolicLink());
+    for (let p = dir; ; p = path.win32.dirname(p)) {
+      if (isLink(p)) return true;
+      if (path.win32.dirname(p) === p) return false;
+    }
+  } catch {
+    return true;
+  }
+}
+
+/** The install `exe` runs, when a wmux Hermes bot can run on it. `home`:
+ *  Hermes's default home here. Never runs anything. */
+export function readHermesInstall(exe: string, home: string, deps: HermesInstallDeps = {}): HermesInstallRead {
+  const read = deps.readText ?? readText;
+  const real = deps.realpath ?? ((p: string) => fs.realpathSync.native(p));
+  const module = hermesVersionFiles(exe, deps).find((f) => read(f, VERSION_MAX_BYTES) !== null);
+  if (!module) return { ok: false, why: 'unreadable', message: 'wmux could not find the Hermes install that `hermes` runs.' };
+  const checkout = real(path.dirname(path.dirname(module)));
+  if ([path.dirname(checkout), home].some((root) => updateRunning(root, read, deps.pidAlive ?? pidAlive, (deps.now ?? Date.now)()))) {
+    return { ok: false, why: 'updating', message: `The Hermes in ${checkout} is being updated.` };
+  }
+  let stamp: Record<string, unknown> | null = null;
+  try {
+    stamp = JSON.parse(read(path.join(checkout, 'install-stamp.json'), STAMP_MAX_BYTES)?.replace(/^\ufeff/, '') ?? 'null') as Record<string, unknown> | null;
+  } catch {
+    stamp = null;
+  }
+  const version = typeof stamp?.baseVersion === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(stamp.baseVersion) ? stamp.baseVersion : null;
+  const commit = typeof stamp?.commit === 'string' && /^[0-9a-f]{40,64}$/.test(stamp.commit) ? stamp.commit : null;
+  if (!stamp || !version || !commit) {
+    // Releases before the stamp wrote their version in the module.
+    const old = parseInstallVersion(read(module, VERSION_MAX_BYTES) ?? '');
+    return { ok: false, why: 'unreadable', message: `The Hermes install in ${checkout} does not say which release it is.`, ...(old ? { version: old } : {}) };
+  }
+  const refuse = (why: HermesInstallRefusal, message: string): HermesInstallRead => ({ ok: false, why, message, version });
+  // Only a checkout Hermes updates by itself builds dependencies for another
+  // home (hermes_cli/venv_sync.py prepare_launch); the desktop app's does not.
+  // `.git` is a file: a git worktree, which no installer makes.
+  if (stamp.updateMechanism === 'self' && read(path.join(checkout, '.git'), 4096) !== null) {
+    return refuse('install-unclear', `The Hermes in ${checkout} is a git worktree, not an install.`);
+  }
+  if (stamp.updateMechanism !== 'self' || read(path.join(checkout, '.git', 'HEAD'), 4096) === null) {
+    return refuse('desktop-app', `The Hermes in ${checkout} is not a command-line install.`);
+  }
+  if (headCommit(checkout, read) !== commit) return refuse('install-unclear', `The Hermes in ${checkout} changed after its last install or update.`);
+  if (stamp.distance !== 0) return refuse('main-branch', `The Hermes in ${checkout} is not a release: it is past ${version}.`);
+  const key = crypto.createHash('sha256').update(checkout, 'utf8').digest('hex').slice(0, 16);
+  // Without its own record of this checkout, Hermes would take wmux's home for
+  // the install's owner and rewrite its launchers (pm/environments.py
+  // owning_home_root).
+  const owned = [path.dirname(checkout), home].some((root) => read(path.join(root, 'installs', key, 'facts.json'), VERSION_MAX_BYTES) !== null);
+  if (!owned) return refuse('install-unclear', `The Hermes in ${checkout} has not finished installing its dependencies.`);
+  // Launchers that name their Python through a link are rewritten too: Hermes
+  // compares the spelling (_launchers.py _kept_shared_launcher).
+  for (const name of ['hermes', 'hermes.exe', 'hermes.cmd']) {
+    const text = read(path.join(checkout, '.hermes', 'bin', name), BIN_LAUNCHER_MAX_BYTES);
+    if (text === null) continue;
+    const dir = path.dirname(launcherPython(text) ?? '');
+    if (!path.isAbsolute(dir) || throughLink(dir, { real })) return refuse('linked-path', `The Hermes in ${checkout} was installed through a linked folder.`);
+  }
+  return { ok: true, install: { checkout, version, commit, key } };
 }

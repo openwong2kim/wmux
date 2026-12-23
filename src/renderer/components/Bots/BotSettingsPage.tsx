@@ -37,7 +37,7 @@ import { BotConnections } from './BotConnections';
 import { BotRecipeChecklist } from './BotRecipes';
 import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
-import { BotToday, blockerText, workerTimeText } from './BotToday';
+import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
 import { botWakesOn, changedFields, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
@@ -149,7 +149,7 @@ function StatusStrip({ row, port, t, readOnly }: { row: FactoryBotRow; port: Bot
           {...(row.bot.parked ? { 'data-bots-profile-parked': row.bot.parked.reason } : {})}
           className="text-[var(--text-sub)]"
         >
-          {blockerText(view.blocker, row.bot.name, t)}
+          {parkedText(row, t) ?? blockerText(view.blocker, row.bot.name, t)}
         </span>
       )}
       {counts.map((c) => <span key={c} className="tabular-nums text-[var(--text-sub)]">{c}</span>)}
