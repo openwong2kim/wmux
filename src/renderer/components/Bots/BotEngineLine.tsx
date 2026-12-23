@@ -183,7 +183,7 @@ export function HermesReadinessRow({ readiness, checking, recheck, port, t }: {
   }
   const view = hermesReadinessView(readiness);
   // Without the setup verb the owner can still ask again after setting up.
-  const fix = view.fix === 'setup' && !port.setup ? 'recheck' : view.fix;
+  const fix = view.fix === 'setup' && !port.setup ? (readiness.ready ? undefined : 'recheck') : view.fix;
   const setUp = async () => {
     if (!port.setup) return;
     setBusy(true);

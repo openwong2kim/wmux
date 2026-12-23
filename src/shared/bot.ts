@@ -298,8 +298,12 @@ export interface BotProfile {
    *  path. Kept when it is turned on; never exported. */
   importedFrom?: BotImportedFrom;
   /** `until`: an error park at the provider's usage limit, lifted by
-   *  itself then (an older build reads it as a plain error park). */
-  parked?: { reason: 'budget' | 'error' | 'human'; at: number; until?: number };
+   *  itself then (an older build reads it as a plain error park).
+   *  `byStop`: a `human` park the owner's Stop made ('bot': Stop for this
+   *  bot, 'all': Stop all) — it rests until the owner resumes it, and that
+   *  Resume also brings back the routines the stop paused (an older build
+   *  reads it as a plain pause). */
+  parked?: { reason: 'budget' | 'error' | 'human'; at: number; until?: number; byStop?: 'bot' | 'all' };
   /** The Gmail and Calendar rules it listens with (googleTriggers.ts): only
    *  these wake it on `mail.received` / `calendar.starting_soon`. Its own
    *  field, not a trigger kind, so a build without it keeps the bot and drops

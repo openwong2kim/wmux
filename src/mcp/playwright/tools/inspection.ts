@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { scrollFrameTarget } from '../frameScroll';
+import { matchPresetFrame } from '../presetFrame';
 import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { withAutomationLease } from '../automationLease';
@@ -924,6 +925,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
             if (!el) {
               throw new Error(`Could not resolve ref="${ref}" to an element.`);
             }
+            const ratioNote = await matchPresetFrame(page, el);
             await scrollFrameTarget(el);
             const buffer = (await el.screenshot({ ...FROZEN_CAPTURE })) as Buffer;
             const fitted = await fitScreenshot(
@@ -933,7 +935,7 @@ export function registerInspectionTools(server: McpServer, deps: BrowserToolDeps
                 el.screenshot({ type: 'jpeg', quality: rung.quality, ...FROZEN_CAPTURE }) as Promise<Buffer>,
               ),
             );
-            const basis = coordinateBasis('element', null);
+            const basis = `${coordinateBasis('element', null)}${ratioNote}`;
             return imageResult(
               fitted,
               refs ? `${basis}\n\nrefs:true lists boxes for page captures only; omit ref.` : basis,

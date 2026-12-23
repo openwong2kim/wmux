@@ -38,7 +38,7 @@ import {
   type AgentSetupPlan,
   type SetAgentPathResult,
 } from '../../shared/agentInstall';
-import { isExecutableFile, liveResolveEnv, programOnPath } from '../claude/resolveClaudeExecutable';
+import { isExecutableFile, liveResolveEnv, programOnPath, setChosenClaudePath } from '../claude/resolveClaudeExecutable';
 import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
 import { stripBom } from '../../shared/stripBom';
 
@@ -252,7 +252,9 @@ export class FirstRunOrchestrator {
     private mcpRegistrar: McpRegistrar,
     private getAuthToken: () => string | null,
     private getWindow: () => BrowserWindow | null,
-  ) {}
+  ) {
+    setChosenClaudePath(() => this.readAgentPaths().claude ?? null);
+  }
 
   async check(): Promise<FirstRunCheckResult> {
     const [shown, status, completedAt] = await Promise.all([

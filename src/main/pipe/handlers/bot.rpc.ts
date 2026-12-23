@@ -512,7 +512,9 @@ export function registerBotRpcHandlers(
   operatorOnly(BOT_RPC.resume, (l, params) => {
     const botId = botIdParam(params);
     if (!botId) return refuse('invalid_argument', 'botId must be a bot id');
-    return l.runtime.resume(botId);
+    const errorAt = params['errorAt'];
+    if (errorAt !== undefined && !Number.isSafeInteger(errorAt)) return refuse('invalid_argument', 'errorAt must be a time in ms');
+    return l.runtime.resume(botId, errorAt as number | undefined);
   });
 
   operatorOnly(BOT_RPC.interrupt, (l, params) => {
@@ -696,8 +698,9 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
         ...(usage ? { claudeQuota: (workspaceId: string, accountId: string | null | undefined) => botAccountQuota(usage, workspaceId, accountId) } : {}),
         claudeAccountName: botAccountName,
       });
-      setFactorySettingsStore(settings);
+      // The bots first: the settings' listeners look them up (routine.rpc.ts).
       setBotStore(store);
+      setFactorySettingsStore(settings);
       noteBotSetChanged();
       setWakeQueue(queue);
       setBotRuntime(runtime);

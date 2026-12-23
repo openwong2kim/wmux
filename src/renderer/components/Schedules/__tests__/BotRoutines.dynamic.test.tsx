@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotRoutine } from '../../../../shared/botRoutine';
 import { useStore } from '../../../stores';
 import SchedulesView from '../SchedulesView';
-import { routineScheduleText, routineStateText } from '../BotRoutines';
+import { routineScheduleText, routineStateText, useBotRoutines } from '../BotRoutines';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -170,6 +170,24 @@ describe('Schedules › Bot routines', () => {
 });
 
 describe('Schedules › Bot routines, out of order', () => {
+  it('routines that could not be read are not an empty list, until a read works', async () => {
+    let onEvent: (() => void) | null = null;
+    const listRoutines = vi.fn(async (): Promise<BotRoutine[]> => []).mockRejectedValueOnce(new Error('no'));
+    vi.stubGlobal('electronAPI', {
+      factory: { listRoutines, listBots: async () => ({ bots: [] }), onBotEvent: (cb: () => void) => { onEvent = cb; return () => undefined; } },
+    });
+    const seen: Array<ReturnType<typeof useBotRoutines>> = [];
+    function Probe() { seen.push(useBotRoutines()); return null; }
+    const root = createRoot(document.createElement('div'));
+    vi.useFakeTimers();
+    await act(async () => root.render(<Probe />));
+    expect(seen[0]).toBeNull();
+    expect(seen.at(-1)).toEqual({ routines: [], names: {}, failed: true });
+    await act(async () => { onEvent?.(); await vi.advanceTimersByTimeAsync(300); });
+    expect(seen.at(-1)).toEqual({ routines: [], names: {} });
+    act(() => root.unmount());
+  });
+
   it('applies only the newest read when reads overlap', async () => {
     const active = routine('r-a');
     const paused = routine('r-a', { state: 'paused', paused: { reason: 'owner', at: 1 } });

@@ -17,6 +17,7 @@ import { waitFor } from '../../test-utils/waitFor';
 import { NOT_FIRST_PARTY } from '../../shared/daemonFirstParty';
 import { DAEMON_RPC_TIMEOUT_MS } from '../../shared/timeouts';
 import { PANE_LOCK_DAEMON_WAIT_MS } from '../../daemon/paneDeliveryLock';
+import { BOX_ERASE_BUDGET_MS, BOX_QUIET_WAIT_MS } from '../../daemon/unsentPasteHold';
 
 type Rpc = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -54,6 +55,22 @@ describe('DaemonClient held writes', () => {
     let calls = 0;
     const refuseSecond = client(async () => (++calls === 1 ? { ok: true } : { ok: false, error: 'not held' }));
     expect(await refuseSecond.writeHeld('s', 'tok', 'q'.repeat(HELD_WRITE_CHUNK_MAX + 1))).toMatchObject({ ok: false, uncertain: true, written: 1 });
+  });
+
+  it('a take-back: an older daemon without it is told apart from an answer that did not come', async () => {
+    const paste = { shownProbe: 'hi', shownLines: 0, shownChars: 2, shownText: 'hi' };
+    const params: unknown[] = [];
+    const taken = client(async (method, p) => { params.push([method, p]); return { ok: true, result: 'gone' }; });
+    expect(await taken.takeBackPaste('s', 'tok', paste)).toBe('gone');
+    expect(await taken.takeBackPaste('s', 'tok')).toBe('gone');
+    expect(params).toEqual([
+      ['daemon.session.takeBackPasteV1', { id: 's', token: 'tok', ...paste }],
+      ['daemon.session.takeBackPasteV1', { id: 's', token: 'tok' }],
+    ]);
+    // DaemonPipeServer's words for a method it does not have.
+    expect(await client(async () => { throw new Error('Unknown method: daemon.session.takeBackPasteV1'); }).takeBackPaste('s', 'tok', paste)).toBeNull();
+    expect(await client(async () => { throw new Error('RPC timeout: daemon.session.takeBackPasteV1 (10000ms)'); }).takeBackPaste('s', 'tok', paste)).toBe('unknown');
+    expect(await client(async () => ({ ok: false, error: 'not held' })).takeBackPaste('s', 'tok', paste)).toBe('unknown');
   });
 
   it('a release that fails is tried once more', async () => {
@@ -95,7 +112,7 @@ describe('DaemonClient held writes under pressure', () => {
     expect(datas).toHaveLength(3);
   });
 
-  it("the daemon writer funnel's RPCs wait for the pane's lock on top of the usual timeout", async () => {
+  it("the daemon writer funnel's RPCs wait for the pane's lock and two take-backs on top of the usual timeout", async () => {
     const timeouts: Array<number | undefined> = [];
     const c = client(async () => ({ result: 'sent' }));
     (c as unknown as { rpc: (m: string, p: unknown, o?: { timeoutMs?: number }) => Promise<unknown> }).rpc = async (_m, _p, o) => {
@@ -104,7 +121,8 @@ describe('DaemonClient held writes under pressure', () => {
     };
     await c.deliverScheduledPrompt({ id: 's', agentSlug: 'claude', incarnationId: 'i', prompt: 'p' });
     await c.deliverCallerNudge({ id: 's', agentSlug: 'claude', incarnationId: 'i', prompt: 'p' });
-    expect(timeouts).toEqual([DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS, DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS]);
+    const funnel = DAEMON_RPC_TIMEOUT_MS + PANE_LOCK_DAEMON_WAIT_MS + 2 * BOX_ERASE_BUDGET_MS + BOX_QUIET_WAIT_MS;
+    expect(timeouts).toEqual([funnel, funnel]);
   });
 });
 

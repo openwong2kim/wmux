@@ -82,9 +82,9 @@ export function routineStateText(r: BotRoutine, now = Date.now()): string {
 
 /** Every routine and the bots' names, or null while unread / without the
  *  factory bridge. Re-read on every bot event (a bot's routines changed is
- *  one of them), at most every 250 ms. */
-export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string, string> } | null {
-  const [state, setState] = useState<{ routines: BotRoutine[]; names: Record<string, string> } | null>(null);
+ *  one of them), at most every 250 ms. `failed`: none could be read yet. */
+export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string, string>; failed?: true } | null {
+  const [state, setState] = useState<{ routines: BotRoutine[]; names: Record<string, string>; failed?: true } | null>(null);
   useEffect(() => {
     const b = bridge();
     if (!b?.listRoutines) return undefined;
@@ -101,7 +101,7 @@ export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string
         for (const row of bots.bots ?? []) names[row.bot.id] = row.bot.name;
         setState({ routines, names });
       } catch {
-        if (alive && mine === latest) setState((cur) => cur ?? { routines: [], names: {} });
+        if (alive && mine === latest) setState((cur) => cur ?? { routines: [], names: {}, failed: true });
       }
     };
     void load();
