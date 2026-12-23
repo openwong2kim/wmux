@@ -277,6 +277,8 @@ export interface ControlParams {
   keepFront?: boolean;
   /** The agent knows the person has this window in front, and was asked to work in it. */
   personWindow?: boolean;
+  /** Windows: send in the background to a kind of window wmux does not know (protocol `tryBackground`). */
+  tryBackground?: boolean;
 }
 
 /** How far an input action got, and the window it claimed. */
@@ -950,6 +952,7 @@ export class ComputerService {
         ...(marker && { marker }),
         ...(foreground && { foreground }),
         ...(params.keepFront === true && { keepFront: true }),
+        ...(params.tryBackground === true && { tryBackground: true }),
       };
       // Runs at the request's turn, right before it is written, so it goes by
       // the setting of that moment.
@@ -957,7 +960,12 @@ export class ComputerService {
         if (foreground !== 'refuse') this.requireFrontAllowed();
         // An app may come forward by itself after background input; under
         // `never` it is not left there.
-        if (this.deps.bringToFront?.() === 'never') delete request.keepFront;
+        // With no front to take, the helper also tries the toolkits that
+        // mostly work without it.
+        if (this.deps.bringToFront?.() === 'never') {
+          delete request.keepFront;
+          if (os === 'win32') request.neverFront = true;
+        }
       }) as Promise<ActionResult>;
     };
 
@@ -979,6 +987,7 @@ export class ComputerService {
       modifiers: keys?.modifiers ?? params.modifiers,
       text: params.text,
       direction: params.direction,
+      background: params.tryBackground === true || this.deps.bringToFront?.() === 'never',
     }, os);
     // Every action on this app takes its slot first, foreground or not, so
     // one app's actions run in arrival order; other apps' agents never wait
@@ -1002,10 +1011,14 @@ export class ComputerService {
       // queued (a stop) costs no rate budget.
       this.checkRate(agent.key, now);
       this.deps.onControl?.({ agent, action: params.action, window: snap.window });
+      let wayOn: string | undefined;
       try {
         return await send('refuse');
       } catch (err) {
         if (!(err instanceof ComputerError && err.code === 'needs_foreground')) throw err;
+        // The Windows helper names the field where it is a way on (Core
+        // Background.Describe).
+        wayOn = /\((.*tryBackground: true.*)\)/.exec(err.message)?.[1];
         // Re-sent only when the helper says nothing went out (protocol
         // ForegroundMode rule). Any other verdict ends here: a re-send could
         // deliver it twice.
@@ -1017,6 +1030,7 @@ export class ComputerService {
       sent.requested = false;
       now = this.now();
       this.recheckInLane(agent, snapshotId, target.pid, generation, now);
+      if (wayOn) this.requireFrontAllowed(wayOn);
       return await this.underLease(agent, now, sent, () => send('allow'), waiting);
     } finally {
       release();
@@ -1063,11 +1077,12 @@ export class ComputerService {
    * Settings › Computer use › Bring windows to the front. Real input takes the
    * front window, the pointer or the focus, so it is asked before the lease,
    * and again when the request's turn in the helper's queue has come: the
-   * person may have changed the setting meanwhile. Never waits.
+   * person may have changed the setting meanwhile. Never waits. `wayOn`:
+   * the helper's reason, where the agent can still ask for background input.
    */
-  private requireFrontAllowed(): void {
+  private requireFrontAllowed(wayOn?: string): void {
     if (this.deps.bringToFront?.() !== 'never') return;
-    fail('front_not_allowed', 'this step needs the app in front of the user, and the user does not let agents bring windows to the front. Nothing was sent');
+    fail('front_not_allowed', `this step needs the app in front of the user, and the user does not let agents bring windows to the front. Nothing was sent${wayOn ? `: ${wayOn}` : ''}`);
   }
 
   /**
