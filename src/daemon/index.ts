@@ -5371,8 +5371,21 @@ function registerRpcHandlers(
     keyRevision: (id) => sessionManager.getSession(id)?.bridge.getKeyInputRevision(),
     promptSubmittedAt: (id) => hookIngest?.promptSubmittedAt(id),
     agentPid: (id) => agentProcessTracker.pidFor(id),
+    box: {
+      frame: (id) => presenceDeps.frame(id),
+      presence: (id, check) => deliveryPresence(presenceDeps, id, undefined, check),
+      eraseLine: (id) => eraseLineIn(id),
+    },
     log: (line) => log('info', line),
   });
+  /** Ctrl+U into the pane, counted like any write; false: no session. */
+  const eraseLineIn = (id: string): boolean => {
+    const managed = sessionManager.getSession(id);
+    if (!managed) return false;
+    managed.ptyProcess.write('\x15');
+    managed.bridge.noteInput('\x15');
+    return true;
+  };
   paneLocks.onHeldWrite = (id) => unsentPasteHolds?.wrote(id);
   sessionManager.on('session:died', (payload: { id: string }) => unsentPasteHolds?.sessionEnded(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => unsentPasteHolds?.sessionEnded(payload.id));
@@ -5430,7 +5443,24 @@ function registerRpcHandlers(
     const id = typeof params['id'] === 'string' ? params['id'] : '';
     const token = typeof params['token'] === 'string' ? params['token'] : '';
     if (!token || !paneLocks.holds(id, token, ctx.clientId)) return { ok: false, error: 'not held' };
-    return { ok: unsentPasteHolds?.record(id, 'main delivery') === true };
+    // The text stays in memory, to take it back later; it is never logged. An older main sends none.
+    const text = typeof params['text'] === 'string' ? params['text'] : undefined;
+    // Already held: a take-back whose answer main missed recorded it, and follows its own keys.
+    if (unsentPasteHolds?.held(id)) return { ok: true };
+    return { ok: unsentPasteHolds?.record(id, 'main delivery', text) === true };
+  });
+  // Main's delivery, holding the pane, asks for a paste to be taken back: with `text`, the one it just left in the box
+  // (its own check found it there); without, the one the pane is held for. `result` is unsentPasteHold.ts's answer.
+  pipeServer.onRpc('daemon.session.takeBackPasteV1', async (params, ctx) => {
+    if (!firstPartyOnly(ctx.clientId, 'daemon.session.takeBackPasteV1')) return { ok: false, error: 'not allowed' };
+    const id = typeof params['id'] === 'string' ? params['id'] : '';
+    const token = typeof params['token'] === 'string' ? params['token'] : '';
+    if (!token || !paneLocks.holds(id, token, ctx.clientId) || !unsentPasteHolds) return { ok: false, error: 'not held' };
+    const text = typeof params['text'] === 'string' ? params['text'] : undefined;
+    // Main may give up on a slow answer and release the pane: no key after that.
+    const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);
+    if (text === undefined) return { ok: true, result: (await unsentPasteHolds.free(id, locked)) ? 'gone' : 'left' };
+    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', text, locked) };
   });
 
   // wmux_search_history (history/historySearch.ts): main resolves the
@@ -7072,13 +7102,7 @@ function registerRpcHandlers(
       // #3393 — an earlier paste still in the box: busy (reason unsent-paste); one this writer leaves is taken back
       // while the box shows exactly its own text, or else held.
       presence: (check) => deliveryPresence(presenceDeps, id, agentSlug, check),
-      eraseLine: () => {
-        const managed = sessionManager.getSession(id);
-        if (!managed) return false;
-        managed.ptyProcess.write('\x15');
-        managed.bridge.noteInput('\x15');
-        return true;
-      },
+      eraseLine: () => eraseLineIn(id),
       log: (line) => log('info', line),
     }));
     return result ?? 'busy';

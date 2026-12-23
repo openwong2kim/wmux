@@ -30,6 +30,8 @@ let readFails: boolean;
 let pasteShown: boolean;
 let local: boolean;
 let reads: number;
+/** The daemon's pane lock, holding an unsent paste of wmux's it can take back (#3393); null: none of it. */
+let heldPaste: { held: boolean; personTypes?: boolean } | null = null;
 
 function harness() {
   const dc = {
@@ -57,8 +59,31 @@ function harness() {
         hasDraft: pane.hasDraft,
         keyInputIdleMs: clock - pane.lastKeyAt,
         keyInputRevision: pane.keys,
+        ...(heldPaste ? { unsentPasteHeld: heldPaste.held } : {}),
       };
     },
+    ...(heldPaste ? {
+      acquirePaneLock: async () => ({ held: true as const, token: 'tok' }),
+      releasePaneLock: () => undefined,
+      reportUnsentPaste: async () => true,
+      writeHeld: async (_id: string, _token: string, data: string) => {
+        writes.push(data);
+        pane.keys += 1;
+        pane.hasDraft = data !== '\r';
+        return { ok: true as const, written: 1 };
+      },
+      takeBackPaste: async () => {
+        // Four rows, one Ctrl+U each, counted like any key.
+        pane.keys += 4;
+        pane.lastKeyAt = clock;
+        heldPaste!.held = false;
+        if (heldPaste!.personTypes) {
+          pane.keys += 1;
+          pane.hasDraft = true;
+        }
+        return 'gone' as const;
+      },
+    } : {}),
   };
   return registerInputRpc(
     new RpcRouter(),
@@ -96,12 +121,25 @@ beforeEach(() => {
   readFails = false;
   local = false;
   reads = 0;
+  heldPaste = null;
 });
 
 describe('hand-off delivery guard', () => {
   it('a quiet pane with the expected agent gets the paste and the Enter', async () => {
     expect(await send()).toEqual({ ok: true });
     expect(writes).toEqual([PASTE, '\r']);
+  });
+
+  it('wmux\'s own unsent paste is taken back first; those Ctrl+Us are not someone typing', async () => {
+    heldPaste = { held: true };
+    expect(await send()).toEqual({ ok: true });
+    expect(writes).toEqual([PASTE, '\r']);
+  });
+
+  it('someone typing while it is taken back is: nothing is pasted', async () => {
+    heldPaste = { held: true, personTypes: true };
+    expect(await send()).toMatchObject({ ok: false });
+    expect(writes).toEqual([]);
   });
 
   it('waits while someone types, then delivers once they stop', async () => {

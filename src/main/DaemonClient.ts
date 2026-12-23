@@ -1585,15 +1585,32 @@ export class DaemonClient extends EventEmitter {
    * #3393 — this delivery left its paste in the pane's input box: the daemon
    * holds the pane for every writer until it is clear again. Sent while
    * `token` still holds the pane, after the delivery's last held write. False:
-   * not recorded (an older daemon, a hold that ended, no reply).
+   * not recorded (an older daemon, a hold that ended, no reply). `text`: what
+   * was pasted, so the daemon can take it back later.
    */
-  async reportUnsentPaste(id: string, token: string): Promise<boolean> {
+  async reportUnsentPaste(id: string, token: string, text?: string): Promise<boolean> {
     if (!this.isConnected) return false;
     try {
-      const r = await this.rpc('daemon.session.unsentPasteV1', { id, token }) as { ok?: unknown } | null;
+      const r = await this.rpc('daemon.session.unsentPasteV1', { id, token, ...(text !== undefined ? { text } : {}) }) as { ok?: unknown } | null;
       return r?.ok === true;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * Take a paste back out of the pane's input box, while `token` holds the pane: `text`, just left there by this
+   * delivery, or without it the one the pane is held for. `gone`: the box is clear. `left`: the daemon holds the pane.
+   * `no-box`: the text is on no input box, nothing typed. `unknown`: no answer, and it may still be typing. Null: an
+   * older daemon without it.
+   */
+  async takeBackPaste(id: string, token: string, text?: string): Promise<'gone' | 'left' | 'no-box' | 'unknown' | null> {
+    if (!this.isConnected) return 'unknown';
+    try {
+      const r = await this.rpc('daemon.session.takeBackPasteV1', { id, token, ...(text !== undefined ? { text } : {}) }) as { ok?: unknown; result?: unknown } | null;
+      return r?.ok === true && (r.result === 'gone' || r.result === 'left' || r.result === 'no-box') ? r.result : 'unknown';
+    } catch (err) {
+      return /^Unknown method\b/.test(err instanceof Error ? err.message : String(err)) ? null : 'unknown';
     }
   }
 

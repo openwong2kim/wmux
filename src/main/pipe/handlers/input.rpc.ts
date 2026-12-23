@@ -1231,6 +1231,21 @@ export interface DeliveryGuard {
    * retried Enter.
    */
   verifyAgent?: (check: DeliveryCheck) => Promise<AgentCheck>;
+  /** Called with the text as the pane got it, right after the paste. */
+  notePasted?: (pasted: string) => void;
+  /** The daemon's take-back of this delivery's own paste, every row of it (DaemonClient.takeBackPaste). */
+  takeBackOwn?: (pasted: string) => Promise<TakeBackAnswer>;
+}
+
+/** DaemonClient.takeBackPaste's answer; null: an older daemon, or no daemon. */
+export type TakeBackAnswer = 'gone' | 'left' | 'no-box' | 'unknown' | null;
+
+/** What a delivery under the daemon's pane lock can do about a paste left unsubmitted (#3393). */
+interface UnsentPastePort {
+  /** The paste stays in the box: the daemon holds the pane. */
+  report: (text?: string) => Promise<boolean>;
+  /** Take a paste back: `text`, this delivery's own; without it, the one the pane is held for. */
+  takeBack: (text?: string) => Promise<TakeBackAnswer>;
 }
 
 /** The verified-agent answer for one point of a delivery. */
@@ -1457,13 +1472,20 @@ export async function gatedPasteSubmit(
       ? { ok: false, reason: 'write_failed', detail, pasted: true, cleared: false, pasteShown: false }
       : { ok: false, reason: 'write_failed', detail };
   }
+  // As the agent sees it: the sanitized text.
+  const pasted = bracketed ? sanitizeBracketedPastePayload(typed) : typed;
+  guard?.notePasted?.(pasted);
   // A large paste needs time to drain before the Enter.
   await sleep(pasteSubmitDelayMs(agent ?? null, typed.length));
-  /** Not submitted; take the text back out (Ctrl+U empties an agent's
-   *  composer or a shell's line — best effort, reported as such). Only under
-   *  the pane's delivery lock: once that ended, the write is refused and the
-   *  text is left as it is. */
+  /** Not submitted; take the text back out. The daemon does it row by row and
+   *  says whether the box is empty; with no such daemon, or a plain line
+   *  instead of an input box (a shell's), one Ctrl+U — best effort, reported as such. Only
+   *  under the pane's delivery lock: once that ended, the write is refused and
+   *  the text is left as it is. */
   const takeBack = async (refusal: GatedSubmitRefusal): Promise<GatedSubmitRefusal> => {
+    const own = guard?.takeBackOwn ? await guard.takeBackOwn(pasted) : null;
+    // `unknown`: it may still be erasing, so a key of ours would only get in its way.
+    if (own !== null && own !== 'no-box') return { ...refusal, pasted: true, cleared: own === 'gone', pasteShown: true };
     let cleared = false;
     try {
       await write(ptyId, '\x15');
@@ -1485,8 +1507,8 @@ export async function gatedPasteSubmit(
   // Still refused: the text stays where it is. An undecided gate is no proof
   // the composer holds only our paste, so it is never cleared on that.
   if (atEnter) return { ...atEnter, pasted: true };
-  // What the pane shows of this paste: the agent sees the sanitized text.
-  const enterCheck: DeliveryCheck = { phase: 'enter', ...shownOf(bracketed ? sanitizeBracketedPastePayload(typed) : typed) };
+  // What the pane shows of this paste.
+  const enterCheck: DeliveryCheck = { phase: 'enter', ...shownOf(pasted) };
   const guardAtEnter = guard ? await guard.beforeEnter() : null;
   if (guardAtEnter && guard?.leaveOnEnterRefusal) return { ...guardAtEnter, pasted: true, cleared: false };
   if (guardAtEnter) {
@@ -2803,7 +2825,7 @@ export function registerInputRpc(
     ptyId: string,
     waitMs: number,
     /** `held`: the writes go under the daemon's lock (each counted by the time its reply comes). */
-    run: (write: DeliveryWrite, markUnsent?: () => Promise<boolean>, held?: boolean) => Promise<GatedSubmitResult>,
+    run: (write: DeliveryWrite, unsent?: UnsentPastePort, held?: boolean) => Promise<GatedSubmitResult>,
     /** Each write the daemon counted on the pane's input: one per pipe write, one per held-write chunk that landed. */
     onCounted: (writes: number) => void = () => undefined,
   ): Promise<GatedSubmitResult> => {
@@ -2837,9 +2859,12 @@ export function registerInputRpc(
       throw new HeldWriteRefused(`delivery: ${result.detail}; nothing more was written`);
     };
     // #3393 — a paste this delivery leaves in the box is the daemon's to hold, reported while the pane is still held.
-    const markUnsent = typeof dc.reportUnsentPaste === 'function' ? () => dc.reportUnsentPaste(ptyId, held.token) : undefined;
+    const unsent: UnsentPastePort | undefined = typeof dc.reportUnsentPaste === 'function' ? {
+      report: (text) => dc.reportUnsentPaste(ptyId, held.token, text),
+      takeBack: async (text) => (typeof dc.takeBackPaste === 'function' ? dc.takeBackPaste(ptyId, held.token, text) : null),
+    } : undefined;
     try {
-      return await run(write, markUnsent, true);
+      return await run(write, unsent, true);
     } finally {
       dc.releasePaneLock(ptyId, { token: held.token });
     }
@@ -3232,7 +3257,19 @@ export function registerInputRpc(
     guard = {
       ...(guard ?? { beforePaste: plainBeforePaste, beforeEnter: plainBeforeEnter, leaveOnEnterRefusal: true }),
       verifyAgent: checkAgent,
+      notePasted: (pasted) => { pastedText = pasted; },
+      takeBackOwn: async (pasted) => {
+        const answer = (await unsentPort?.takeBack(pasted)) ?? null;
+        takenByDaemon = answer === 'gone' || answer === 'left';
+        return answer;
+      },
     };
+    /** This delivery's paste as the pane got it, once written. */
+    let pastedText: string | undefined;
+    /** The daemon's side of an unsent paste, while this delivery holds its lock. */
+    let unsentPort: UnsentPastePort | undefined;
+    /** The daemon took this delivery's paste back, or holds what is left of it: nothing more to report. */
+    let takenByDaemon = false;
     /** A daemon that holds unsent pastes (#3393) whose answer did not come: whether the box is held is unknown, so nothing is typed. */
     const unreadableHold: GatedSubmitRefusal = { ok: false, reason: 'gate_unavailable', detail: "delivery: the pane's input state could not be read, so nothing was typed" };
     /**
@@ -3264,6 +3301,26 @@ export function registerInputRpc(
       }
       return { ok: false, reason: 'input_mode', detail: UNSENT_PASTE_DETAIL, composerNotPlain: true };
     };
+    /**
+     * With the pane's locks held, before anything is typed: the hand-off's deadline and key count, then the hold. A
+     * pane the daemon holds is asked to take that paste back first; its Ctrl+Us are not a person's keys, so the key
+     * count is taken again after them.
+     */
+    const openPane = async (): Promise<GatedSubmitRefusal | { ok: true; keysBefore: number | undefined }> => {
+      const late = await onLocked();
+      if (late) return late;
+      let before = await readStateForHold(unsentPort !== undefined);
+      if (before?.unsentPasteHeld === true && (await unsentPort?.takeBack()) === 'gone') {
+        logLine(`[delivery] pane ${JSON.stringify(ptyId)}: the earlier unsent paste is out of the input box`);
+        const again = await onLocked();
+        if (again) return again;
+        before = await readStateForHold(true);
+      }
+      if (unsentPort && !before) return unreadableHold;
+      const held = await heldByUnsentPaste(before);
+      if (held) return held;
+      return { ok: true, keysBefore: typeof before?.keyInputRevision === 'number' ? before.keyInputRevision : undefined };
+    };
     // The submit receipt's workspace, from main's mirror only: a renderer
     // round-trip here would add a wait before the paste. With none, the
     // receipt watches the composer alone. Its screen reads never resync a
@@ -3290,8 +3347,9 @@ export function registerInputRpc(
      */
     let ownWrites = 0;
     /** A paste left in the box, recorded while the pane's delivery locks are still held, so the next delivery sees it. */
-    const rememberUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined, markUnsent: (() => Promise<boolean>) | undefined): Promise<GatedSubmitResult> => {
-      if (!result.ok && result.pasted && !result.cleared) {
+    const rememberUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
+      if (!result.ok && result.pasted && !result.cleared && !takenByDaemon) {
+        const markUnsent = unsentPort ? () => unsentPort?.report(pastedText) : undefined;
         // The daemon took it: its count already has this delivery's writes (#3393). Asked twice, so one dropped
         // answer does not leave the daemon's own writers unaware of the paste.
         if (markUnsent && ((await markUnsent()) || (await markUnsent()))) return result;
@@ -3325,26 +3383,23 @@ export function registerInputRpc(
     // Main's own chain first, then the daemon's lock on the pane, which the
     // daemon's writers take too, out of the same wait.
     const lockFrom = (deps.now ?? Date.now)();
-    const underPaneLock = (run: (write: DeliveryWrite, markUnsent?: () => Promise<boolean>) => Promise<GatedSubmitResult>): Promise<GatedSubmitResult> =>
-      withDaemonPaneLock(ptyId, Math.max(0, lockWaitMs - ((deps.now ?? Date.now)() - lockFrom)), (write, markUnsent, held) => {
+    const underPaneLock = (run: (write: DeliveryWrite) => Promise<GatedSubmitResult>): Promise<GatedSubmitResult> =>
+      withDaemonPaneLock(ptyId, Math.max(0, lockWaitMs - ((deps.now ?? Date.now)() - lockFrom)), (write, unsent, held) => {
         heldPath = held === true;
-        return run(write, markUnsent);
+        unsentPort = unsent;
+        return run(write);
       }, (writes) => { ownWrites += writes; });
     if (!opts?.newTask) {
       return withPaneDeliveryLock(
         ptyId,
         // Both locks held before onLocked: a delivery that went while this
         // one waited for either is not a person typing.
-        async () => underPaneLock(async (write, markUnsent) => {
-          const late = await onLocked();
-          if (late) return late;
-          const before = await readStateForHold(markUnsent !== undefined);
-          if (markUnsent && !before) return unreadableHold;
-          const held = await heldByUnsentPaste(before);
-          if (held) return held;
-          const keysBefore = typeof before?.keyInputRevision === 'number' ? before.keyInputRevision : undefined;
+        async () => underPaneLock(async (write) => {
+          const opened = await openPane();
+          if (!opened.ok) return opened;
+          const { keysBefore } = opened;
           // Recorded before underPaneLock gives the daemon's lock back.
-          return await rememberUnsent(await gatedPasteSubmit(gate, write, ptyId, text, agent, deps.sleep, undefined, guard, receipt), keysBefore, markUnsent);
+          return await rememberUnsent(await gatedPasteSubmit(gate, write, ptyId, text, agent, deps.sleep, undefined, guard, receipt), keysBefore);
         }),
         lockWaitMs,
       ).then(noteUnsent).catch(paneBusy);
@@ -3358,14 +3413,10 @@ export function registerInputRpc(
       opts.keepContext ?? daemonOpenTaskOnPane(queryDaemonTasks, ptyId, opts.pane, opts.taskId);
     return withPaneDeliveryLock(
       ptyId,
-      async () => underPaneLock(async (write, markUnsent) => {
-        const late = await onLocked();
-        if (late) return late;
-        const before = await readStateForHold(markUnsent !== undefined);
-        if (markUnsent && !before) return unreadableHold;
-        const held = await heldByUnsentPaste(before);
-        if (held) return held;
-        const keysBefore = typeof before?.keyInputRevision === 'number' ? before.keyInputRevision : undefined;
+      async () => underPaneLock(async (write) => {
+        const opened = await openPane();
+        if (!opened.ok) return opened;
+        const { keysBefore } = opened;
         return await rememberUnsent(await gatedPasteSubmit(gate, write, ptyId, text, agent, deps.sleep, async () => {
           const before = opts.guardKey ? getDeliveryCheck(opts.guardKey)?.beforeFreshContext : undefined;
           const why = before ? await before() : null;
@@ -3406,7 +3457,7 @@ export function registerInputRpc(
               if (again.input === 'pointer') throw new DeliveryRefused({ ok: false, reason: 'agent_changed', detail: 'delivery: the target agent changed during the fresh-context step' });
             },
           );
-        }, guard, receipt), keysBefore, markUnsent);
+        }, guard, receipt), keysBefore);
       }),
       lockWaitMs,
     ).then(noteUnsent).catch(paneBusy);

@@ -49,10 +49,19 @@ describe('unsent-paste hold daemon wiring', () => {
   });
 
   it("main's report is first-party only, in the lock methods' budget, and taken only while main holds the pane", () => {
-    const rpc = block("pipeServer.onRpc('daemon.session.unsentPasteV1'", 700);
+    const rpc = block("pipeServer.onRpc('daemon.session.unsentPasteV1'", 850);
     expect(rpc).toContain("firstPartyOnly(ctx.clientId, 'daemon.session.unsentPasteV1')");
     expect(rpc.indexOf('paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf('unsentPasteHolds?.record('));
     expect(isAppOnlyDaemonMethod('daemon.session.unsentPasteV1')).toBe(true);
+  });
+
+  it("main's take-back is first-party only, and types only while main still holds the pane", () => {
+    const rpc = block("pipeServer.onRpc('daemon.session.takeBackPasteV1'", 1_300);
+    expect(rpc).toContain("firstPartyOnly(ctx.clientId, 'daemon.session.takeBackPasteV1')");
+    expect(rpc.indexOf('!paneLocks.holds(id, token, ctx.clientId)')).toBeLessThan(rpc.indexOf('unsentPasteHolds.free(id, locked)'));
+    expect(rpc).toContain('const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);');
+    expect(rpc).toContain("unsentPasteHolds.takeBack(id, 'main delivery', text, locked)");
+    expect(isAppOnlyDaemonMethod('daemon.session.takeBackPasteV1')).toBe(true);
   });
 
   it('the agent state read carries the hold, its clears applied', () => {
@@ -69,7 +78,8 @@ describe('unsent-paste hold daemon wiring', () => {
     expect(locked).toContain('...(opts.onWrite ? { onWrite: opts.onWrite } : {}),');
     // Its own-text check is the delivery presence at the Enter, the wake nudge's; the erase is one counted Ctrl+U.
     expect(locked).toContain('presence: (check) => deliveryPresence(presenceDeps, id, agentSlug, check),');
-    expect(locked).toMatch(/managed\.ptyProcess\.write\('\\x15'\);\s*managed\.bridge\.noteInput\('\\x15'\);/);
+    expect(locked).toContain('eraseLine: () => eraseLineIn(id),');
+    expect(block('const eraseLineIn = (id: string): boolean => {', 300)).toMatch(/managed\.ptyProcess\.write\('\\x15'\);\s*managed\.bridge\.noteInput\('\\x15'\);/);
   });
 
   it('the chat sends and the wake nudge consult the hold', () => {

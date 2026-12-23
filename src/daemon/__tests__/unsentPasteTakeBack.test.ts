@@ -73,6 +73,41 @@ describe('a paste taken back right after its refused Enter', () => {
   });
 });
 
+describe('takeBack: the screen by the time it is asked', () => {
+  const asked = async (set: (box: Box) => void) => {
+    const box = new Box(60);
+    const holds = holdsFor(box);
+    box.paste(NUDGE);
+    holds.wrote('p');
+    set(box);
+    const keys = box.keys;
+    const result = await holds.takeBack('p', 'main delivery', NUDGE);
+    return { result, typed: box.keys - keys, held: holds.held('p') };
+  };
+
+  it('unreadable, or under a dialog: held, nothing typed', async () => {
+    expect(await asked((box) => { box.hidden = true; })).toEqual({ result: 'left', typed: 0, held: true });
+    expect(await asked((box) => { box.overlay = ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel']; })).toEqual({ result: 'left', typed: 0, held: true });
+  });
+
+  it('on a shell line: not its to erase, and nothing is held', async () => {
+    expect(await asked((box) => { box.overlay = [`$ ${NUDGE}`]; })).toEqual({ result: 'no-box', typed: 0, held: false });
+  });
+
+  it('an agent that draws slowly does not keep the caller waiting for long', async () => {
+    const box = new Box(12);
+    const holds = holdsFor(box);
+    box.paste(NUDGE);
+    holds.wrote('p');
+    const frame = box.frame.bind(box);
+    box.frame = () => { clock += 1_000; return frame(); };
+    const from = clock;
+    expect(await holds.takeBack('p', 'main delivery', NUDGE)).toBe('left');
+    expect(clock - from).toBeLessThan(10_000);
+    expect(holds.held('p')).toBe(true);
+  });
+});
+
 describe('a delivery that meets the hold', () => {
   /** wmux's nudge left in the box, then a second later whatever the test does. */
   const left = (cols = 120, text = NUDGE): { box: Box; holds: UnsentPasteHolds } => {

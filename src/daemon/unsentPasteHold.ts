@@ -85,7 +85,10 @@ const BOX_EMPTY_AGREE_MS = 200;
 /** Erases per take-back at most. Claude Code's Ctrl+U deletes one visual row (#1699). */
 const BOX_MAX_ERASES = 48;
 
-/** A take-back's end: the box is empty; some of the text is still there; or no box could be read, and nothing was typed. */
+/** The longest one take-back types for: main waits 10 s for its answer (DAEMON_RPC_TIMEOUT_MS). */
+const BOX_ERASE_BUDGET_MS = 7_000;
+
+/** A take-back's end: the box is empty; some of the text is still there; or the text is on a plain line, not in an input box, and nothing was typed. */
 export type TakeBackResult = 'gone' | 'left' | 'no-box';
 
 /**
@@ -94,6 +97,12 @@ export type TakeBackResult = 'gone' | 'left' | 'no-box';
  * a delivery's paste can land just after the hold was recorded and must not clear it.
  */
 export const TURN_HOOK_LAG_MS = 300;
+
+/** Whether the frame shows exactly this pasted text (frameShowsPaste). */
+function showsText(frame: DeliveryFrame | null, text: string): boolean {
+  const ours = shownOf(text);
+  return frameShowsPaste(frame, { probe: ours.shownProbe, lines: ours.shownLines, chars: ours.shownChars, text });
+}
 
 export class UnsentPasteHolds {
   private readonly records = new Map<string, UnsentPasteRecord>();
@@ -157,8 +166,9 @@ export class UnsentPasteHolds {
    * only while no key came since the record, the agent is there in plain input mode, and the box shows exactly the
    * recorded text; anything else types nothing. An empty box clears the hold only after a turn started, and only
    * when two reads agree. Never submits: the text may be out of date, and its sender tries again.
+   * `locked`: whether the caller still holds the pane; asked before every key.
    */
-  async free(sessionId: string): Promise<boolean> {
+  async free(sessionId: string, locked: () => boolean = () => true): Promise<boolean> {
     if (!this.held(sessionId)) return true;
     const record = this.records.get(sessionId);
     const box = this.deps.box;
@@ -178,20 +188,23 @@ export class UnsentPasteHolds {
     if (record.text === undefined) return false;
     const presence = await box.presence(sessionId, { phase: 'enter', ...shownOf(record.text) }).catch(() => null);
     if (!same() || !presence || presence.tier === 'none' || presence.pasteShown !== true) return false;
-    if ((await this.erase(sessionId, record)) !== 'gone') return false;
+    if ((await this.erase(sessionId, record, locked)) !== 'gone') return false;
     this.drop(sessionId, `its text was taken back (left by ${record.writer})`);
     return true;
   }
 
   /**
    * The paste a delivery just left in the box, which its own check found there: erased now. `gone`: nothing is held.
-   * `left`: the pane is held. `no-box`: no input box can be read (a shell took over); nothing was typed or recorded.
+   * `left`: the pane is held. `no-box`: the text still shows, but on a line that is no input box (a shell took over);
+   * nothing was typed or recorded. A screen that cannot be read, or shows something else by now, is `left`.
    */
-  async takeBack(sessionId: string, writer: string, text: string): Promise<TakeBackResult> {
-    if (!this.deps.box || !(await this.readBox(sessionId))) return 'no-box';
-    if (!this.record(sessionId, writer, text)) return 'no-box';
+  async takeBack(sessionId: string, writer: string, text: string, locked: () => boolean = () => true): Promise<TakeBackResult> {
+    if (!this.deps.box) return 'no-box';
+    const frame = await this.deps.box.frame(sessionId).catch(() => null);
+    if (boxInput(frame) === null && showsText(frame, text)) return 'no-box';
+    this.record(sessionId, writer, text);
     const record = this.records.get(sessionId);
-    if (!record || record.text === undefined || (await this.erase(sessionId, record)) !== 'gone') return 'left';
+    if (!record || record.text === undefined || (await this.erase(sessionId, record, locked)) !== 'gone') return 'left';
     this.drop(sessionId, 'its text was taken back');
     return 'gone';
   }
@@ -202,20 +215,20 @@ export class UnsentPasteHolds {
    * wmux's own keys, so they do not read as input that cleared the box; once one was typed the text is forgotten,
    * as the box no longer shows it whole.
    */
-  private async erase(sessionId: string, record: UnsentPasteRecord): Promise<'gone' | 'left'> {
+  private async erase(sessionId: string, record: UnsentPasteRecord, locked: () => boolean): Promise<'gone' | 'left'> {
     const box = this.deps.box;
     const text = record.text;
     if (!box || text === undefined) return 'left';
     const mine = (): boolean => this.records.get(sessionId) === record && this.deps.keyRevision(sessionId) === record.keys;
     const frame = await box.frame(sessionId).catch(() => null);
     const first = boxInput(frame);
-    const ours = shownOf(text);
-    if (!first || !frameShowsPaste(frame, { probe: ours.shownProbe, lines: ours.shownLines, chars: ours.shownChars, text })) return 'left';
+    if (!first || !showsText(frame, text)) return 'left';
+    const until = this.now() + BOX_ERASE_BUDGET_MS;
     let before = first;
     let stalled = 0;
-    for (let key = 0; key < BOX_MAX_ERASES && stalled < 2; key++) {
+    for (let key = 0; key < BOX_MAX_ERASES && stalled < 2 && this.now() < until; key++) {
       // In one tick with the write: a key typed since the last read stops it.
-      if (!mine()) return 'left';
+      if (!mine() || !locked()) return 'left';
       record.text = undefined;
       try {
         if (!box.eraseLine(sessionId)) return 'left';
