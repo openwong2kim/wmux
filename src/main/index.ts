@@ -355,7 +355,7 @@ import { broadcastSettledIdle } from './notification/turnSettle';
 import { readOrchRole } from '../shared/orchestratorRole';
 import { selfCheckPeerPid } from '../shared/peerPid';
 import { initLogSink, isBrokenPipeError, logLine, stdioErrorsConsumed } from './util/logSink';
-import { isFencedBotWorkerSession } from './agents/botWorkerMergeGuard';
+import { isBotWorkerLaunchSession, isFencedBotWorkerSession } from './agents/botWorkerMergeGuard';
 import { startScreenReaderMonitor } from './screenReaderService';
 
 markBoot('imports-done');
@@ -2219,6 +2219,7 @@ const legacyTrafficCounter = new LegacyTrafficCounter({
 });
 rpcRouter.setLegacyTrafficCounter(legacyTrafficCounter);
 rpcRouter.setFencedWorkerPty((ptyId) => isFencedBotWorkerSession(ptyId));
+rpcRouter.setBotWorkerPty((ptyId) => isBotWorkerLaunchSession(ptyId));
 
 // Phase 2.2 pre-commit 6: enforcement mode + approval queue.
 // (`isDevEnvironment` / `enforcementMode` are resolved above, before the RPC
