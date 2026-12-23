@@ -164,13 +164,15 @@ describe('stopAgentTree (the snapshot)', () => {
   });
 
   it('leaves the gateway the agent started, and what runs below it, also when it is known only later', async () => {
-    const GATEWAY: ProcRow = { pid: 20, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    // Hermes 1.0 runs it below a small process of its own.
+    const WRAPPER: ProcRow = { pid: 19, ppid: 10, start: 'Thu Oct 29 10:00:02 2026' };
+    const GATEWAY: ProcRow = { pid: 20, ppid: 19, start: 'Thu Oct 29 10:00:02 2026' };
     const JOB: ProcRow = { pid: 21, ppid: 20, start: 'Thu Oct 29 10:00:03 2026' };
     for (const knownAt of [0, 2]) {
       let asked = 0;
       const sent: Array<[number, NodeJS.Signals]> = [];
       await stopAgentTree(10, {
-        table: async () => [AGENT, TOOL, GATEWAY, JOB],
+        table: async () => [AGENT, TOOL, WRAPPER, GATEWAY, JOB],
         keep: () => (asked++ >= knownAt ? [20] : []),
         signal: (pid, sig) => { sent.push([pid, sig]); },
         interruptWaitMs: 30, termGraceMs: 30, pollMs: 10,

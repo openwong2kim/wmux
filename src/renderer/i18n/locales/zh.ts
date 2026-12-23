@@ -6200,7 +6200,7 @@ export const zh = {
   'botsPage.hermes.installUnclear': "这个 Hermes 的安装或更新没有完成。请运行下面的命令，然后再检查一次：",
   'botsPage.hermes.linkedPath': "这个 Hermes 是通过链接的文件夹安装的，从 wmux 运行会改动它的文件。请安装到该文件夹的真实路径下。",
   'botsPage.hermes.updating': "Hermes 正在更新。这一行会自动再次检查。",
-  'botsPage.hermes.preparing': "wmux 正在为自己下载 Hermes 所需的组件，约 400 MB，位置：{place}。第一次可能需要几分钟。",
+  'botsPage.hermes.preparing': "wmux 正在为自己下载 Hermes 所需的组件，约 650 MB，位置：{place}。第一次可能需要几分钟。",
   'botsPage.hermes.prepareFailed': "wmux 没能下载自己所需的 Hermes 组件。它每隔几分钟会自动重试。",
   'botsPage.hermes.plugins': "wmux 自己的 Hermes 里有插件，而机器人运行时不使用插件。请删除 {place} 中的内容，然后再检查一次。",
   'botsPage.hermes.notSetUp': "wmux 使用独立于你自己 Hermes 的专属 Hermes，从不读取你的 Hermes 的设置或密钥。因此需要在那里再选择一次模型并登录。",

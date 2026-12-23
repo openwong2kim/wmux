@@ -138,7 +138,19 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const signal = deps.signal ?? ((p: number, sig: NodeJS.Signals) => { process.kill(p, sig); });
   const alive = deps.alive ?? defaultAlive;
   const log = deps.log ?? ((line: string) => console.warn(line));
-  const keep = (): readonly number[] => (deps.keep?.() ?? []).filter((p) => p !== pid);
+  // With what the kept process runs under, up to the agent: Hermes 1.0 starts
+  // its gateway through a small process that ends it when stopped.
+  const keepIn = (rows: readonly ProcRow[]): number[] => {
+    const parentOf = new Map(rows.map((r) => [r.pid, r.ppid]));
+    const out = new Set<number>();
+    for (let p of deps.keep?.() ?? []) {
+      while (p !== pid && p > 1 && !out.has(p)) {
+        out.add(p);
+        p = parentOf.get(p) ?? 0;
+      }
+    }
+    return [...out];
+  };
   const send = (p: number, sig: NodeJS.Signals): void => {
     try {
       signal(p, sig);
@@ -171,7 +183,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
 
   const first = await read();
   if (!first) return agentOnly(true, 'before the stop');
-  let tracked = followTree(treeOf(pid, first, keep()), first, keep());
+  let tracked = followTree(treeOf(pid, first, keepIn(first)), first, keepIn(first));
   // Not in the table (gone, or the PID is no longer the agent's): nothing is signalled.
   const agent = tracked.find((r) => r.pid === pid);
   if (!agent) return;
@@ -180,7 +192,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const update = async (): Promise<boolean> => {
     const rows = await read();
     if (!rows) return false;
-    tracked = followTree(tracked, rows, keep());
+    tracked = followTree(tracked, rows, keepIn(rows));
     return true;
   };
 

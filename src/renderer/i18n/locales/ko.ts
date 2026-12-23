@@ -6669,7 +6669,7 @@ export const ko = {
   'botsPage.hermes.installUnclear': "이 Hermes는 설치나 업데이트가 끝나지 않았어요. 아래 명령을 실행한 뒤 다시 확인하세요:",
   'botsPage.hermes.linkedPath': "이 Hermes는 링크된 폴더를 거쳐 설치되어 있어서, wmux에서 실행하면 그 파일이 바뀌어요. 폴더의 실제 경로에 설치하세요.",
   'botsPage.hermes.updating': "Hermes를 업데이트하고 있어요. 끝나면 이 줄이 저절로 바뀌어요.",
-  'botsPage.hermes.preparing': "wmux가 쓸 Hermes 구성 요소를 따로 받고 있어요. 약 400MB이고 위치는 {place}예요. 처음에는 몇 분 걸릴 수 있어요.",
+  'botsPage.hermes.preparing': "wmux가 쓸 Hermes 구성 요소를 따로 받고 있어요. 약 650MB이고 위치는 {place}예요. 처음에는 몇 분 걸릴 수 있어요.",
   'botsPage.hermes.prepareFailed': "wmux가 쓸 Hermes 구성 요소를 받지 못했어요. 몇 분마다 저절로 다시 시도해요.",
   'botsPage.hermes.plugins': "wmux가 쓰는 Hermes에 플러그인이 있어요. 봇은 플러그인 없이 실행돼요. {place} 안의 내용을 지운 뒤 다시 확인하세요.",
   'botsPage.hermes.notSetUp': "wmux는 내 Hermes와 별개인 wmux 전용 Hermes를 써요. 내 Hermes의 설정이나 키는 읽지 않으니, 그곳에서 모델 선택과 로그인을 한 번 더 해 주세요.",

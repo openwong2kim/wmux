@@ -7087,7 +7087,7 @@ export const en = {
   'botsPage.hermes.installUnclear': "This Hermes is only partly installed or updated. Run this, then check again:",
   'botsPage.hermes.linkedPath': "This Hermes was installed through a linked folder, and running it from wmux would change its files. Install it under the folder's real path.",
   'botsPage.hermes.updating': "Hermes is being updated. This line checks again by itself.",
-  'botsPage.hermes.preparing': "wmux is getting its own copy of what Hermes needs, about 400 MB, in {place}. This can take a few minutes the first time.",
+  'botsPage.hermes.preparing': "wmux is getting its own copy of what Hermes needs, about 650 MB, in {place}. This can take a few minutes the first time.",
   'botsPage.hermes.prepareFailed': "wmux couldn't get its own copy of what Hermes needs. It tries again by itself every few minutes.",
   'botsPage.hermes.plugins': "wmux's own Hermes has plugins, and bots run without any. Remove what is in {place}, then check again.",
   'botsPage.hermes.notSetUp': "wmux runs its own Hermes, separate from yours, and never reads your Hermes's settings or keys. So you pick a model and sign in once more there.",

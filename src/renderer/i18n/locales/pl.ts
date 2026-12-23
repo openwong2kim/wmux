@@ -7015,7 +7015,7 @@ export const pl = {
   'botsPage.hermes.installUnclear': "Instalacja lub aktualizacja tego Hermes nie została dokończona. Uruchom to i sprawdź ponownie:",
   'botsPage.hermes.linkedPath': "Ten Hermes zainstalowano przez folder będący dowiązaniem, a uruchomienie go z wmux zmieniłoby jego pliki. Zainstaluj go pod rzeczywistą ścieżką folderu.",
   'botsPage.hermes.updating': "Hermes jest aktualizowany. Ten wiersz sprawdzi ponownie sam.",
-  'botsPage.hermes.preparing': "wmux pobiera własną kopię składników Hermes, około 400 MB, do {place}. Za pierwszym razem może to potrwać kilka minut.",
+  'botsPage.hermes.preparing': "wmux pobiera własną kopię składników Hermes, około 650 MB, do {place}. Za pierwszym razem może to potrwać kilka minut.",
   'botsPage.hermes.prepareFailed': "wmux nie mógł pobrać własnej kopii składników Hermes. Sam spróbuje ponownie co kilka minut.",
   'botsPage.hermes.plugins': "Własny Hermes wmux ma wtyczki, a boty działają bez nich. Usuń zawartość {place} i sprawdź ponownie.",
   'botsPage.hermes.notSetUp': "wmux używa własnego Hermesa, oddzielnego od Twojego, i nigdy nie czyta ustawień ani kluczy Twojego Hermesa. Dlatego wybierz tam model i zaloguj się jeszcze raz.",
