@@ -42,6 +42,8 @@ import type { BotRuntime } from '../../../factory/BotRuntime';
 import type { WakeQueue } from '../../../factory/wakeQueue';
 import type { FactoryHostDeps, FactoryRouter } from '../../../factory/factoryHost';
 import { BotStore, botsFilePath, getBotDirectory } from '../../../factory/botStore';
+import { RoutineStore, routinesPath } from '../../../factory/routines';
+import { onBotLifecycle } from '../routine.rpc';
 import { getWakeQueue } from '../../../factory/wakeQueue';
 import { getBotRuntime } from '../../../factory/BotRuntime';
 import { factorySettingsPath, getFactorySettingsStore } from '../../../factory/factorySettings';
@@ -159,12 +161,20 @@ describe('bot.remove', () => {
     if (!created.ok) throw new Error('create');
     const botId = created.bot.id;
     const order: string[] = [];
+    const routines = new RoutineStore({
+      file: routinesPath(dir), bots: () => store, wakes: () => null, factLog: () => null, rooms: () => null,
+      factoryEnabled: () => true, emit: () => undefined, setTimer: () => 0, clearTimer: () => undefined, log: () => undefined,
+    });
+    routines.load();
     const runtime = {
       remove: (id: string, opts: { hue?: number }) => {
         order.push('remove');
         return store.remove(id, opts);
       },
-      profileChanged: (id: string) => { order.push(`off ${String(store.get(id)?.enabled)}`); },
+      profileChanged: (id: string) => {
+        order.push(`off ${String(store.get(id)?.enabled)}`);
+        onBotLifecycle(routines, id, store.get(id)?.enabled ? 'enabled' : 'disabled', () => true);
+      },
       currentTurn: () => null,
       interrupt: () => ({ ok: false, code: 'not_running' }),
     } as unknown as BotRuntime;
@@ -196,6 +206,7 @@ describe('bot.remove', () => {
         return 1;
       },
       stopResumed: async () => 0,
+      pauseRoutines: (id: string | undefined, resting: ReadonlySet<string> | undefined) => routines.pauseFor(id, 'stop', resting),
       launchesInFlight: () => [],
       log: () => undefined,
     } : null;
@@ -205,7 +216,7 @@ describe('bot.remove', () => {
       afterRemove: async (id: string) => { order.push(`forget ${id === botId ? 'it' : id}`); },
     });
     const call = (p: Record<string, unknown>) => (handlers.get('bot.remove') as Handler)(p, OPERATOR);
-    return { store, botId, order, updates, workersStopped, call };
+    return { store, botId, order, updates, workersStopped, call, routines, runtime };
   }
 
   it('stops that bot\'s work as Stop does (its tasks end "stopped by owner"), then removes it with a tombstone', async () => {
@@ -230,6 +241,25 @@ describe('bot.remove', () => {
     expect(r.order).not.toContain('remove');
     expect(r.order).not.toContain('forget it');
     expect(r.store.listRemoved()).toEqual([]);
+  });
+
+  it('a refused delete leaves the kept bot\'s routines as its off switch left them: turned on again, they run', async () => {
+    const r = rigRemove(true, false);
+    const add = () => {
+      const made = r.routines.set({ botId: r.botId, workspaceId: 'ws-1' }, { title: 'Check PRs', prompt: 'Read the open PRs.', schedule: { kind: 'interval', everyMs: 3_600_000 } });
+      if (!made.ok) throw new Error(made.message);
+      return made.routine.id;
+    };
+    const running = add();
+    const byOwner = add();
+    r.routines.pause({ kind: 'owner' }, byOwner, true);
+    expect(await r.call({ botId: r.botId })).toMatchObject({ ok: false, code: 'stop_failed' });
+    expect(r.routines.get(running)?.state).toBe('paused');
+    r.store.update(r.botId, { enabled: true });
+    r.runtime.profileChanged(r.botId);
+    expect(r.routines.get(running)?.state).toBe('active');
+    expect(r.routines.get(byOwner)?.state).toBe('paused');
+    await r.routines.flush();
   });
 
   it('refuses a bad colour slot or an unknown bot; without a stop it still removes', async () => {

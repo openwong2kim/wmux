@@ -53,6 +53,7 @@ import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
 import { mergeChatSearch, useBotsChatSearch } from './useBotsChatSearch';
 import { BotsChat, BotsNeedsYou } from './BotsChat';
 import { BotSettingsPage } from './BotSettingsPage';
+import { startDraft } from './botsDrafts';
 import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
 import { confirmBotsAlreadyOn, useBotsPlanConsent } from './BotsPlanConsent';
 import { showWorkspaces } from '../../utils/showWorkspaces';
@@ -75,7 +76,7 @@ import { unreadCount } from './botsTimeline';
 import { BOTS_SESSION_START } from '../../stores/slices/roomSlice';
 import { loadWholeThread, useBots, useBotsSync } from './useBots';
 import { useBotRoutines } from '../Schedules/BotRoutines';
-import { botsStopPort, restConfirmText, restingByStopAll, resumeAllBots, stopAllSummary, toastStoppedWork, type BotsStopPort } from './botsStop';
+import { botsStopPort, offRoutinesText, restConfirmText, restingByStopAll, resumeAllBots, stopAllSummary, toastStoppedWork, type BotsStopPort } from './botsStop';
 import { InlineConfirm } from './InlineConfirm';
 import GuestBotsDialog, { type GuestConversationOption } from './GuestBotsDialog';
 import { getGuestBotPort, type GuestBotPort } from './guestBots';
@@ -847,6 +848,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
         selectNow(groupConversationId(groupId));
         return;
       }
+      if (openAsk.draft) startDraft(dmThreadId(openAsk.botId), openAsk.draft);
       selectNow(conversationId);
       if (thread && dmThreadBot(thread.threadId) !== openAsk.botId) setThreadAsk({ conversationId, ...thread, nonce: openAsk.nonce });
       if (openAsk.workItem !== undefined) setWorkAsk({ conversationId, n: openAsk.workItem, nonce: openAsk.nonce });
@@ -1203,7 +1205,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
           {confirmStopAll && (
             <div className="px-4 pb-3">
               <InlineConfirm
-                text={paused ? t('botsPage.stop.allConfirm') : restConfirmText(null, bots.filter((r) => r.bot.enabled).map((r) => r.bot.id), routines, t)}
+                text={[
+                  paused ? t('botsPage.stop.allConfirm') : restConfirmText(null, bots.filter((r) => r.bot.enabled).map((r) => r.bot.id), routines, t),
+                  offRoutinesText(bots, paused, routines, t),
+                ].filter(Boolean).join(' ')}
                 confirmLabel={t('botsPage.stop.allAction')}
                 cancelLabel={t('room.hq.cancel')}
                 busy={stopping}

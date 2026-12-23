@@ -1687,9 +1687,9 @@ const electronAPI = {
         if (botEventSubscribers.size === 0) ipcRenderer.removeListener(BOT_EVENT, onBotEventPush);
       };
     },
-    // `errorAt`: resume only the error park made then (an automatic resume).
-    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, errorAt?: number) =>
-      factoryBotCall(`bot.${action}`, { botId, ...(errorAt !== undefined ? { errorAt } : {}) }),
+    // `parkedAt`: resume only the park made then.
+    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, parkedAt?: number) =>
+      factoryBotCall(`bot.${action}`, { botId, ...(parkedAt !== undefined ? { parkedAt } : {}) }),
     updateBot: (botId: string, patch: Record<string, unknown>) =>
       factoryBotCall('bot.update', { botId, patch }),
     // Remove a bot: its work is stopped, its routines go, its history stays
@@ -1765,7 +1765,7 @@ const electronAPI = {
     claudeAuth: {
       status: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_AUTH_STATUS) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeyStatus | null>,
       setKey: (key: string) =>
-        ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_SET, { key }) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeySetResult | { ok: false; code: string; message: string }>,
+        ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_SET, { key }) as Promise<{ ok: true; status: import('../main/factory/claudeApiKey').ClaudeApiKeyStatus; checked: import('../main/factory/claudeApiKey').ClaudeApiKeyCheck } | { ok: false; code: string; status?: number; message: string }>,
       removeKey: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_REMOVE) as Promise<{ ok: boolean; status?: import('../main/factory/claudeApiKey').ClaudeApiKeyStatus }>,
       check: () => ipcRenderer.invoke(IPC.FACTORY_CLAUDE_KEY_CHECK) as Promise<import('../main/factory/claudeApiKey').ClaudeApiKeyCheck | { ok: false; code: string; message: string }>,
     },
@@ -1903,10 +1903,12 @@ const electronAPI = {
       check: (req: { workspaceId: string; ptyIds: string[] }) =>
         ipcRenderer.invoke(BOT_HAND_IPC.check, req) as Promise<{ ok: true; panes: import('../shared/botHand').HandPaneCheck[] } | { ok: false; code: string; message: string }>,
     },
-    // A bot's skills (renderer/components/Bots/BotSkills.tsx): the list and
-    // the owner's Archive; changes arrive as BOT_EVENT {type:'skills-changed'}.
+    // A bot's skills (renderer/components/Bots/BotSkills.tsx): the list, one
+    // skill's text and the owner's Archive; changes arrive as BOT_EVENT {type:'skills-changed'}.
     skills: {
       list: (botId: string) => ipcRenderer.invoke(BOT_SKILL_IPC.list, { botId }) as Promise<import('../shared/botSkill').SkillListResult>,
+      view: (req: import('../shared/botSkill').SkillViewRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.view, req) as Promise<import('../shared/botSkill').SkillViewResult>,
       archive: (req: import('../shared/botSkill').SkillArchiveRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.archive, req) as Promise<import('../shared/botSkill').SkillArchiveResult>,
     },

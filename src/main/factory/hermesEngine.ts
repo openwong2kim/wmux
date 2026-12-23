@@ -441,6 +441,8 @@ export interface HermesGatewayState {
   argv: string[];
   hermesHome: string;
   platforms: Record<string, unknown>;
+  /** The profiles it serves, when it serves more than its own home. */
+  servedProfiles?: string[];
   /** Hermes's start record of the gateway process (gateway/status.py:472-504): on
    *  macOS and Windows its creation time in centiseconds since the epoch, on Linux
    *  its start in clock ticks since boot (/proc/<pid>/stat field 22). */
@@ -462,10 +464,29 @@ export function readHermesGatewayState(root: string): HermesGatewayState | null 
       writtenAt: fs.statSync(file).mtimeMs,
       argv: Array.isArray(raw.argv) ? raw.argv.filter((a): a is string => typeof a === 'string') : [],
       hermesHome: typeof raw.hermes_home === 'string' ? raw.hermes_home : '',
+      ...(Array.isArray(raw.served_profiles) ? { servedProfiles: raw.served_profiles.filter((p): p is string => typeof p === 'string') } : {}),
       platforms: raw.platforms && typeof raw.platforms === 'object' && !Array.isArray(raw.platforms) ? raw.platforms as Record<string, unknown> : {},
     };
   } catch {
     return null;
+  }
+}
+
+/** Whether `root` has a gateway_state.json that cannot be read: a gateway may
+ *  be running there, and nothing says how. */
+export function hermesGatewayStateUnreadable(root: string): boolean {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(root, 'gateway_state.json'), 'utf8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code !== 'ENOENT' && code !== 'ENOTDIR';
+  }
+  try {
+    const raw: unknown = JSON.parse(text);
+    return !raw || typeof raw !== 'object' || Array.isArray(raw);
+  } catch {
+    return true;
   }
 }
 

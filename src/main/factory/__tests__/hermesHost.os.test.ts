@@ -43,7 +43,7 @@ describe('HermesHost gateway', () => {
     fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid, argv, hermes_home: root, platforms: {}, ...(startTime ? { start_time: startTime } : {}) }));
     alive.add(pid);
   };
-  const INSTALL = { checkout: '/opt/hermes', commit: 'c1', key: 'k' };
+  const INSTALL = { checkout: '/opt/hermes', commit: 'c1', key: 'k', recordHome: '/opt' };
   const host = (opts: { platform?: NodeJS.Platform; createdAt?: number } = {}): HermesHost => {
     const run: HermesRun = async (_exe, args) => {
       calls.push(args);

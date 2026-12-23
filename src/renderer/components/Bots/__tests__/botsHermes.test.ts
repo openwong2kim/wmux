@@ -57,4 +57,9 @@ describe('myHermesReadinessView', () => {
     expect(myHermesReadinessView({ ready: false, reason: 'wmux-mcp', notices: [] })).toEqual({ key: 'botsPage.myHermes.wmuxMcp', vars: { file: '~/.hermes/config.yaml' } });
     expect(myHermesReadinessView({ ready: false, reason: 'wmux-mcp', notices: [] }, 'coder').vars).toEqual({ file: '~/.hermes/profiles/coder/config.yaml' });
   });
+
+  it('says what to run for an install without a release, and whose gateway connects to a messenger', () => {
+    expect(myHermesReadinessView({ ready: false, reason: 'no-release', notices: [] })).toEqual({ key: 'botsPage.hermes.noRelease', vars: {}, command: 'hermes update' });
+    expect(myHermesReadinessView({ ready: false, reason: 'shared-messengers', platforms: ['telegram'], notices: [] }, 'coder')).toEqual({ key: 'botsPage.myHermes.sharedMessengers', vars: { platforms: 'telegram' } });
+  });
 });

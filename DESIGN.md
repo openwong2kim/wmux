@@ -576,8 +576,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   workers button (an icon and the count) right of it that opens the bot's worker tree as a
   popover, so a worker is reached without going back to the list.
 - **List:** the 16px title with Search, `⋯` (the page menu: Stop all
-  bots, when main offers it, which rests every bot the same way, and Resume
-  all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
+  bots, when main offers it, which rests every bot the same way — its confirm
+  also says when routines of bots that are off pause too, each until the owner
+  resumes it — and Resume all while bots rest because of it) and `+` (a menu: Add bot — the Settings add
   form in a dialog; the bot it adds is selected — Add team — the same
   dialog with only the workspace and the repository (Add team, below) — and
   New group chat) as 28px icon buttons, in every state
@@ -899,11 +900,23 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   yet"); one approved and unused for 30 days carries a neutral **Stale**
   tag (`--selection`, `--chip-radius`, 11px; no colour — it still loads,
   its tooltip says so) and stale ones sort first, longest unused first, so
-  the owner can archive them. Each one not archived
+  the owner can archive them. A skill's name is a button (underlined on
+  hover): it opens a Dialog (640px, Done) with the text as plain text, never
+  formatted, each file under its name in 11px muted (SKILL.md, then its
+  references) in a mono block on `--selection-subtle`: the approved version,
+  then, when a proposal waits, the proposed one marked as not loaded yet. An
+  approved skill whose files changed on disk says so and that its approved
+  text cannot be shown; the changed text is never shown. Reading it here is
+  not the bot's use. Each one not archived
   has a muted text button, Archive, which acts at once (a skill is
   proposed again by the bot, never restored by hand); a failure is one red
-  line under the list. With none, one muted line says when a bot proposes
-  one. There is no Approve on the settings page: a proposal is decided on its
+  line under the list. With none, one muted line says what a skill is. Under
+  the list, **Teach a skill**, a muted text button, opens the bot's chat with
+  a starting sentence in the composer, focused with the caret at its end, for
+  the owner to finish and send; nothing is sent by itself. It joins after
+  words already typed there (a 1:1's unsent text is kept in memory while its
+  chat is closed). A My Hermes bot, which proposes no skills, has no such
+  button. There is no Approve on the settings page: a proposal is decided on its
   approval card in the chat, the same card as every other approval
   (Approve / Deny, no Always allow — a rule never covers a skill, and the
   owner's typed "ok" does not approve one), titled "Add the skill <name>
@@ -1515,7 +1528,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   asked for: a usable saved key is enough, and without one the line says so
   over the key field, with Open settings (Settings › Bots) second. Beside Log
   in to Claude, Use an API key opens the same password field in the panel: the
-  key is saved, checked, then bots switch to it; one line says the usage is
+  key is checked, saved unless the API refuses it, then bots switch to it; one line says the usage is
   billed to it and that workers still use this computer's Claude Code
   sign-in, so with that signed out Log in to Claude stays as a link. A saved
   key is offered by its last four characters; with no encrypted storage the

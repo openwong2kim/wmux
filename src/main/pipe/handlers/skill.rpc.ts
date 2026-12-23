@@ -10,7 +10,7 @@
 //                  card writes nothing.
 //   skill.read     a bot: one of its own approved skills, or the list of
 //                  them (no name). Reading a skill's body records its use.
-//   IPC list / archive   the main window only.
+//   IPC list / view / archive   the main window only.
 // Anyone else is refused. Before the module started every method answers
 // `not_started`.
 //
@@ -334,7 +334,7 @@ export function getSkillApprovalHost(): ApprovalSkillHost | null {
   return approvalHost;
 }
 
-/** The owner's list and Archive, for the main window. Never throws. */
+/** The owner's list, skill text and Archive, for the main window. Never throws. */
 export function registerSkillIpc(getWindow: () => BrowserWindow | null, deps: SkillHandlerDeps): () => void {
   const channels = Object.values(BOT_SKILL_IPC);
   for (const c of channels) ipcMain.removeHandler(c);
@@ -346,6 +346,19 @@ export function registerSkillIpc(getWindow: () => BrowserWindow | null, deps: Sk
     const botId = obj(req).botId;
     if (typeof botId !== 'string') return { ok: false, error: 'botId is required' };
     return { ok: true, skills: store.list(botId) };
+  });
+  ipcMain.handle(BOT_SKILL_IPC.view, async (e, req: unknown) => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const store = deps.store();
+    if (!store) return { ok: false, error: 'skills are not running yet' };
+    const p = obj(req);
+    if (typeof p.botId !== 'string') return { ok: false, error: 'botId is required' };
+    try {
+      const res = store.viewText(p.botId, p.name);
+      return res.ok ? res : { ok: false, error: res.message };
+    } catch {
+      return { ok: false, error: 'The request failed.' };
+    }
   });
   ipcMain.handle(BOT_SKILL_IPC.archive, async (e, req: unknown) => {
     if (!isMainWindowSender(e, getWindow())) return denied;

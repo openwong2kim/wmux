@@ -69,7 +69,7 @@ const read = (exe: string) => readHermesInstall(exe, path.join(dir, 'home', '.he
 describe('readHermesInstall', () => {
   it('reads the release from the stamp of the checkout behind the command', () => {
     const checkout = path.join(dir, 'home', '.hermes', 'hermes-agent');
-    const answer = { ok: true, install: { checkout, version: '0.22.5', commit: COMMIT, key: keyOf(checkout) } };
+    const answer = { ok: true, install: { checkout, version: '0.22.5', commit: COMMIT, key: keyOf(checkout), recordHome: path.dirname(checkout) } };
     expect(read(install())).toEqual(answer);
     // The Windows layout is only files: read the same everywhere.
     fs.rmSync(path.join(dir, 'home'), { recursive: true });
@@ -161,7 +161,7 @@ describe('seedHermesHome', () => {
 });
 
 describe('HermesPreparer', () => {
-  const inst = { checkout: '/c', version: '0.22.5', commit: COMMIT, key: 'k' };
+  const inst = { checkout: '/c', version: '0.22.5', commit: COMMIT, key: 'k', recordHome: '/' };
   const facts = (): void => write(path.join(dir, 'installs', 'k', 'facts.json'), '{}');
   const ok = { code: 0, stdout: '', stderr: '' };
 

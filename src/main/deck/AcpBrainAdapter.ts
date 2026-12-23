@@ -79,7 +79,7 @@ export interface AcpBrainAdapterDeps {
   ownCancelBoundMs?: number;
   /** Own mode, POSIX: how the agent and what it started are stopped
    *  (default agentTreeStop.ts stopAgentTree; tests). */
-  stopAgentTree?: (pid: number) => Promise<void>;
+  stopAgentTree?: (pid: number, opts: { keep: () => readonly number[] }) => Promise<void>;
   /** Agent factory bot mode: the session runs as this bot. The token is a
    *  bot token, handed to each MCP child in a fresh 0600 file named in its
    *  args (`--bot=<role>`, `--bot-token-file=`), never in its environment;
@@ -113,6 +113,9 @@ export interface AcpHermesPolicy {
   askOwner(req: { title: string; command: string }, signal: AbortSignal): Promise<boolean>;
   /** Whether the bot may hold the tool `name`. */
   toolAllowed(name: string): boolean;
+  /** Own mode: the running gateways that serve the profile. The agent may
+   *  have started one, but it is the owner's: stopping the agent leaves it. */
+  gatewayPids?(): readonly number[];
   /** The command that adds Hermes's MCP support to the home it runs in
    *  (absent: the owner's own home). */
   mcpFix?: string;
@@ -1029,15 +1032,23 @@ export class AcpBrainAdapter implements BrainAdapter {
         }
         if (response.error) {
           const message = response.error.message ?? 'ACP prompt failed';
-          // Own mode: a timed-out prompt may still run in Hermes; it is never
-          // sent again.
-          if (resumingUnvalidated && !producedContent && attempt === 0 && !(own && /timed out/i.test(message))) {
+          // Own mode: a prompt that failed may still run in the owner's
+          // gateway, whose turn outlives the agent; it is never sent again.
+          // One Hermes no longer has is refused instead (below).
+          if (resumingUnvalidated && !producedContent && attempt === 0 && !own) {
             // Dead persisted session (possibly reported as a successful
             // empty load): drop it and retry once on a fresh session.
             this._sessionId = null;
             this._sessionAttached = false;
             this._resumeUnvalidated = false;
             continue;
+          }
+          // The session went away after it was loaded: nothing is sent again,
+          // and the next message starts a new one.
+          if (own && /\bnot_found\b/.test(JSON.stringify(response.error))) {
+            this._sessionId = null;
+            this._sessionAttached = false;
+            this._resumeUnvalidated = false;
           }
           // A timed-out prompt means the agent-side turn may STILL be
           // running: cancel it and kill the process tree so it cannot keep
@@ -1062,6 +1073,14 @@ export class AcpBrainAdapter implements BrainAdapter {
           }
           yield { type: 'error', message };
           return;
+        }
+        // Hermes loads a session it no longer has without an error, and refuses
+        // its prompt before anything ran: a new session gets the message.
+        if (own && resumingUnvalidated && !producedContent && attempt === 0 && response.result?.stopReason === 'refusal') {
+          this._sessionId = null;
+          this._sessionAttached = false;
+          this._resumeUnvalidated = false;
+          continue;
         }
         // A completed turn validates whatever session it ran on, and consumes
         // the one-shot bootstrap context (it is now part of the transcript).
@@ -1133,9 +1152,11 @@ export class AcpBrainAdapter implements BrainAdapter {
       };
       // POSIX: the agent's tool commands run in sessions of their own, so the
       // tree is stopped by its snapshot (agentTreeStop.ts), and the turn ends
-      // (opening the bot's turn gate) only once what it started is gone.
+      // (opening the bot's turn gate) only once what it started is gone. Not
+      // the owner's gateway: a command still running under it goes on, and
+      // ends as Hermes ends it.
       if (process.platform !== 'win32' && child.pid && child.exitCode === null) {
-        void (this.deps.stopAgentTree ?? stopAgentTree)(child.pid).catch(() => undefined).then(end);
+        void (this.deps.stopAgentTree ?? stopAgentTree)(child.pid, { keep: () => this.deps.hermes?.gatewayPids?.() ?? [] }).catch(() => undefined).then(end);
         return;
       }
       end();
