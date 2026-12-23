@@ -488,6 +488,24 @@ section); that result says `delivery: "foreground"`. A posted one says
   `pointerType: mouse`, posted keys insert text, and the cursor, foreground
   window and focus stay untouched.
 
+## Without the front
+
+What an agent can still do while Settings › Computer use › Bring windows to
+the front keeps it in the background (`foreground: 'refuse'`, above; an
+action that needs more answers `front_not_allowed`):
+
+| Target | Works | Does not |
+| --- | --- | --- |
+| Any app | listing, reading the tree, screenshots | |
+| Chrome, Edge, Electron | click, right click, double and triple click, `type` with an element index | scroll, `type` without an index, `pressKey`, `setValue` on a covered window |
+| Plain edit fields (`Edit`, `RichEdit20W`, `RICHEDIT50W`) | click, `type`, `pressKey`, scroll up and down in a multiline one | right and double click, `setValue` on a covered window |
+| Notepad | click, `type`, `pressKey` | scroll, right and double click, `setValue` on a covered window |
+| Other apps (WPF, WinUI, Qt, Java, common controls) | a button, link, menu item, check box or radio button that offers a default press | everything else |
+| All of them | | shortcuts with a modifier, clicks with a modifier, the middle button, sideways scroll, text with a Tab, a window that is minimized, hidden or on another virtual desktop |
+
+A target that is itself the front window also takes `setValue` and the whole
+click ladder. Office was not measured.
+
 ## Input
 
 - Real input is `SendInput` only. Each batch is one `SendInput` call:

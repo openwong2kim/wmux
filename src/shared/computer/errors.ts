@@ -32,6 +32,7 @@ export const COMPUTER_ERROR_CODES = [
   'policy_denied',
   'needs_foreground',
   'user_input_active',
+  'front_not_allowed',
   'internal',
 ] as const;
 
@@ -104,6 +105,10 @@ export const COMPUTER_ERROR_NEXT_STEPS: Record<ComputerErrorCode, readonly strin
   needs_foreground: ['Retry once. If it fails again, tell the user.'],
   user_input_active: [
     'The user is typing or moving the mouse, so nothing was sent. Wait a few seconds and retry; if it keeps happening, tell the user you are waiting for them.',
+  ],
+  front_not_allowed: [
+    'Do not retry it now. Go on with steps that do not need the window in front: clicking or typing with an element index, reading the app. For a web page, the browser_* tools click, type and scroll without it.',
+    'If you cannot finish without it, tell the user which step it is. They can do that step or change Settings › Computer use › Bring windows to the front.',
   ],
   internal: ['Retry once (after getAppState when the disposition says input may have reached the app). If it fails again, tell the user.'],
 };

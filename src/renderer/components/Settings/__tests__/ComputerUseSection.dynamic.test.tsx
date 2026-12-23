@@ -28,7 +28,7 @@ afterEach(() => {
   container = null;
 });
 
-type Patch = { enabled?: boolean; askPerApp?: boolean; overlay?: boolean };
+type Patch = Partial<Pick<ComputerUseSettingsPayload, 'enabled' | 'askPerApp' | 'overlay' | 'bringToFront'>>;
 
 async function render(api: {
   get: () => Promise<ComputerUseSettingsPayload>;
@@ -80,7 +80,7 @@ describe('Settings › Computer use', () => {
     expect(sw.getAttribute('aria-checked')).toBe('false');
     expect(el.textContent).toContain('Not in this build yet');
     expect(el.textContent).toMatch(/Ctrl\+Alt\+Shift\+Esc|⌥⇧⌘Esc/);
-    for (const id of ['computeruse', 'computerusehelper', 'computerusestop', 'computeruseask', 'computeruseoverlay']) {
+    for (const id of ['computeruse', 'computerusehelper', 'computerusestop', 'computeruseask', 'computerusefront', 'computeruseoverlay']) {
       expect(el.querySelector(`[data-setting-id="${id}"]`), id).not.toBeNull();
     }
   });
@@ -197,6 +197,18 @@ describe('Settings › Computer use', () => {
     expect(overlay.getAttribute('aria-checked')).toBe('true');
     await act(async () => { overlay.click(); });
     expect(set).toHaveBeenCalledWith({ overlay: false });
+  });
+
+  it('lets agents bring windows to the front at any time by default, and saves another choice', async () => {
+    const set = vi.fn(async (patch: Patch) => ({ ...ready, ...patch }));
+    const el = await render({ get: async () => ready, set });
+    const choices = [...el.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Bring windows to the front"] [role="radio"]')];
+    const checked = () => choices.filter((c) => c.getAttribute('aria-checked') === 'true').map((c) => c.textContent);
+    expect(choices.map((c) => c.textContent)).toEqual(['Any time', 'Never']);
+    expect(checked()).toEqual(['Any time']);
+    await act(async () => { choices[1].click(); });
+    expect(set).toHaveBeenCalledWith({ bringToFront: 'never' });
+    expect(checked()).toEqual(['Never']);
   });
 
   it('shows no permission block where the helper is not a macOS app', async () => {

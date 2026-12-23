@@ -39,6 +39,7 @@ vi.mock('../../../shared/computer/config', () => ({
   readComputerUseAskPerApp: () => false,
   readComputerUseOverlay: () => true,
   readComputerUseAllowOtherWmux: () => false,
+  readComputerUseBringToFront: () => 'always',
 }));
 // Never spawn anything: every helper request fails as a missing binary would.
 vi.mock('../HelperProcess', () => ({
