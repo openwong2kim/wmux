@@ -106,7 +106,7 @@ export function bridgeHermesPort(): HermesPort {
 
 const MY_REASONS: ReadonlySet<string> = new Set<MyHermesNotReadyReason>([
   'unsupported-os', 'not-installed', 'foreign-install', 'outdated', 'unsupported', 'profile-missing',
-  'acp-missing', 'no-model', 'approvals-off', 'wmux-mcp', 'messengers', 'gateway-messengers', 'shared-messengers', 'other-messengers',
+  'acp-missing', 'no-model', 'approvals-off', 'wmux-mcp', 'messengers', 'gateway-messengers', 'gateway-state', 'shared-messengers', 'other-messengers',
   'no-release', 'updating', 'main-branch', 'desktop-app', 'install-unclear', 'unknown',
 ]);
 
@@ -135,7 +135,8 @@ export function readMyHermesReadiness(raw: unknown): MyHermesReadiness {
   const reason = typeof r.reason === 'string' && MY_REASONS.has(r.reason) ? (r.reason as MyHermesNotReadyReason) : 'unknown';
   const message = shortText(r.message, 300);
   const platforms = shortList(r.platforms, 8);
-  return { ready: false, reason, ...(version ? { version } : {}), ...(message ? { message } : {}), ...(platforms.length > 0 ? { platforms } : {}), notices };
+  const file = shortText(r.file, 200);
+  return { ready: false, reason, ...(version ? { version } : {}), ...(message ? { message } : {}), ...(platforms.length > 0 ? { platforms } : {}), ...(file ? { file } : {}), notices };
 }
 
 /** main's My Hermes answer, checked. Pure. */
@@ -183,6 +184,7 @@ export function myHermesReadinessView(r: MyHermesReadiness, profile = MY_HERMES_
     case 'desktop-app': return { key: 'botsPage.hermes.desktopApp', vars: {} };
     case 'install-unclear': return { key: 'botsPage.hermes.installUnclear', vars: {}, command: HERMES_UPDATE_COMMAND };
     case 'gateway-messengers': return { key: 'botsPage.myHermes.gatewayMessengers', vars: { platforms: (r.platforms ?? []).join(', ') || '—' } };
+    case 'gateway-state': return { key: 'botsPage.myHermes.gatewayState', vars: { file: r.file ?? 'gateway_state.json' } };
     default: return { key: 'botsPage.myHermes.unknown', vars: {} };
   }
 }

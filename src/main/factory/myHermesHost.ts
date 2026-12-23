@@ -32,7 +32,7 @@ import type { AcpBrainAdapter, AcpHermesPolicy } from '../deck/AcpBrainAdapter';
 import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService, type ApprovalService } from './approvals';
 import { runningWakeAttended } from './wakeTaint';
-import { hermesEnv, hermesGatewayStateStale, hermesGatewayStateUnreadable, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
+import { hermesEnv, hermesGatewayStateUnreadable, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
 import { defaultMyHermesDeps, gatewayDirsOf, myHermesProfileDir, myHermesReadiness, myHermesRoot, servedPlatforms, type MyHermesReadinessDeps } from './myHermes';
 import { HERMES_PERMISSION_TIMEOUT_MS } from './hermesHost';
 import { getBotStore } from './botStore';
@@ -162,7 +162,7 @@ export class OwnHermesHost {
   private liveGateways(dirs = gatewayDirsOf(this.readiness().home, this.deps.profile)): HermesGatewayState[] {
     return dirs
       .map((dir) => readHermesGatewayState(dir))
-      .filter((s): s is HermesGatewayState => s !== null && !hermesGatewayStateStale(s) && this.pidAlive(s.pid));
+      .filter((s): s is HermesGatewayState => s !== null && this.pidAlive(s.pid));
   }
 
   /** Why a running gateway's own flags keep the bot out, or null. */

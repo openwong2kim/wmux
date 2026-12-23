@@ -7041,6 +7041,7 @@ export const pl = {
   'botsPage.myHermes.wmuxMcp': "Konfiguracja Twojego Hermesa ma serwer MCP wmux. Stary wpis wmux dałby botowi narzędzia na poziomie operatora; usuń go z {file}.",
   'botsPage.myHermes.messengers': "Ten Hermes łączy się z {platforms}; wyłącz je w jego konfiguracji, aby używać go w wmux.",
   'botsPage.myHermes.gatewayMessengers': "Bramka tego Hermesa obsługuje teraz {platforms}; zatrzymaj ją lub wyłącz je, aby używać go w wmux.",
+  'botsPage.myHermes.gatewayState': "wmux nie może odczytać {file}, więc nie wie, jak działa bramka tego Hermesa. Jeśli żadna bramka Hermesa nie działa, usuń ten plik i sprawdź ponownie.",
   'botsPage.myHermes.sharedMessengers': "Brama domyślnego profilu Hermes obsługuje też ten profil i łączy się z: {platforms}. Wyłącz je tam albo daj temu profilowi własną bramę (gateway.standalone: true w jego konfiguracji).",
   'botsPage.myHermes.otherMessengers': "Jedna brama Hermes obsługuje wspólnie Twoje profile i łączy się z: {platforms}. Wyłącz to w profilu podanym w nawiasie albo daj mu własną bramę (gateway.standalone: true w jego konfiguracji).",
   'botsPage.myHermes.updating': "Twój Hermes jest aktualizowany. Sprawdź ponownie, gdy to się skończy.",
