@@ -108,6 +108,8 @@ describe('ledger.update', () => {
     const add = (id: string, gateway: boolean) => ledger.register({ id, taskWorkspaceId: `ws-${id}`, ownerWorkspaceId: 'ws-brain', title: id, dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, ...(gateway ? { connectors: ['mail'], gatewayConnectors: ['mail'] } : {}) } });
     await add('wtask-plain', false);
     await add('wtask-mail', true);
+    await add('wtask-unread', true);
+    for (const id of ['wtask-plain', 'wtask-mail']) await ledger.update({ id, status: 'input_required', actor: { kind: 'worker', workspaceId: `ws-${id}` }, expectedRev: 1, summary: 'Which invoice?' });
     const marksAfter = async (params: Record<string, unknown>) => {
       startConversation('bot-0000000a', { tainted: false, signedIn: false }, { fresh: true });
       const res = (await (own.get('ledger.update') as Handler)(params, ctx)) as { ok: boolean; entry?: unknown };
@@ -115,10 +117,12 @@ describe('ledger.update', () => {
       return [res.ok, conversationMarks('bot-0000000a')?.signedIn];
     };
     try {
-      expect(await marksAfter({ taskId: 'wtask-plain', status: 'cancelled', expectedRev: 1 })).toEqual([true, false]);
+      expect(await marksAfter({ taskId: 'wtask-plain', status: 'cancelled', expectedRev: 2 })).toEqual([true, false]);
+      // Nothing reported yet: nothing to read.
+      expect(await marksAfter({ taskId: 'wtask-unread', status: 'cancelled', expectedRev: 1 })).toEqual([true, false]);
       expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 7 })).toEqual([false, true]);
-      expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 1 })).toEqual([true, true]);
-      expect(await marksAfter({ taskId: 'wtask-mail', status: 'working', expectedRev: 2 })).toEqual([false, true]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 2 })).toEqual([true, true]);
+      expect(await marksAfter({ taskId: 'wtask-mail', status: 'working', expectedRev: 3 })).toEqual([false, true]);
     } finally {
       __resetConversationMarksForTesting();
     }

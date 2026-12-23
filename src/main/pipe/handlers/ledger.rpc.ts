@@ -193,8 +193,10 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
       // cannot set verifiedItemCount). Criteria stay on dispatch.
       ...(params.evidence !== undefined ? { evidence: params.evidence } : {}),
     });
-    // The row a bot gets back holds what a signed-in task's worker wrote.
-    if (ctx?.bot && res.entry && taskSignedIn(res.entry)) markConversation(ctx.bot.botId, 'signedIn');
+    // The row a bot gets back holds what a signed-in task's worker wrote, once
+    // it reported.
+    const row = res.entry;
+    if (ctx?.bot && row && taskSignedIn(row) && (row.summary || row.evidence || row.gate?.tail)) markConversation(ctx.bot.botId, 'signedIn');
     if (!res.ok) {
       refusedOnOwnTask(ledgerOf().get(taskId));
       // A worker that named a task that is not its own is told which one is.
