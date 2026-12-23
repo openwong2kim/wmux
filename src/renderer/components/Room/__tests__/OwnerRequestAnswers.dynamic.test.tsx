@@ -163,7 +163,7 @@ describe('OwnerRequestAnswers', () => {
     let notAllowed = true;
     let answer: SecretDeclineResult = { ok: false, code: 'not_saved', message: 'try again' };
     setFactoryBotPort({ ...botPort, subscribe: (cb: () => void) => { changed = cb; return () => undefined; } } as never);
-    setBotSecretPort({ ...secretPort, state: async () => ({ ok: true, stored: true, connection: false, notAllowed }), allow: async (req) => { allowed.push(req); notAllowed = false; return answer; } });
+    setBotSecretPort({ ...secretPort, state: async () => ({ ok: true, stored: true, connection: false, ...(notAllowed ? { notAllowed: true as const } : {}) }), allow: async (req) => { allowed.push(req); notAllowed = false; return answer; } });
     act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
     await flush();
     const button = (id: string) => container.querySelector(`[data-testid="secret-request-${id}"]`) as HTMLButtonElement | null;
