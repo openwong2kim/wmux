@@ -239,6 +239,31 @@ function scrolledPlaceholderOf(shown: string, pasted: PastedText): boolean {
   return collapsedFormOf(`[Pastedtext#${digits || '1'}+${rows}lines]`, pasted);
 }
 
+/** The input a composer's rows show, without the prompt glyph and without whitespace. */
+const shownInput = (rows: readonly string[]): string =>
+  squash(rows.map((row, i) => (i === 0 ? row.replace(/^\s*[❯›][ \u00a0]*/, '') : row).trim()).join(''));
+
+/**
+ * What a recognised input box holds ('' = proven empty), whitespace removed.
+ * Null is no answer, never "empty": no frame, cells the read could not see, a
+ * dialog or a mode over the box, or no composer wmux can read.
+ */
+export function boxInput(frame: DeliveryFrame | null): string | null {
+  if (!frame) return null;
+  for (const slug of Object.keys(PLAIN_PROMPT) as PlainPromptAgent[]) {
+    const { verdict, span } = PLAIN_PROMPT[slug](frame.rows, 'paste');
+    if (!span) continue;
+    if (verdict === 'plain') return '';
+    return verdict === 'busy' ? shownInput(frame.rows.slice(span.from, span.to)) || null : null;
+  }
+  return null;
+}
+
+/** Whether `left` (boxInput) can be what is left of `first`, the box showing exactly `text`, after rows were erased from its end. */
+export function isRestOfPaste(left: string, first: string, text: string): boolean {
+  return first.startsWith(left) || squash(text).includes(left);
+}
+
 /**
  * Does the pane still show what this delivery pasted, where it would sit, and
  * only that? In a recognised composer, on its own rows: the text's start, or
@@ -255,9 +280,7 @@ export function frameShowsPaste(frame: DeliveryFrame | null, pasted: PastedText)
     .find((found) => found !== undefined);
   if (!span) return frame.cursorRow >= 0 && (frame.rows[frame.cursorRow] ?? '').includes(pasted.probe);
   const rows = frame.rows.slice(span.from, span.to);
-  // The input without the prompt glyph, its rows joined as the composer wraps them.
-  const content = rows.map((row, i) => (i === 0 ? row.replace(/^\s*[❯›][ \u00a0]*/, '') : row).trim()).filter(Boolean);
-  const shown = squash(content.join(''));
+  const shown = shownInput(rows);
   const placeholders = shown.match(SQUASHED_PLACEHOLDER) ?? [];
   if (placeholders.length > 1) return false;
   // The collapsed paste is the whole input: the prompt glyph, it (on one row or wrapped), and blank rows.
