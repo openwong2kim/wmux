@@ -20,8 +20,8 @@
 // - ACP support is the `acp` package in the environment Hermes recorded for
 //   that install (`~/.hermes/installs/<key>/facts.json`);
 // - a named profile is served by the default profile's gateway unless its
-//   config says `gateway.standalone: true`, so the default profile's
-//   messengers and its gateway are checked for it too;
+//   config says `gateway.standalone: true`, so the messengers of every
+//   profile that gateway serves are checked, and the gateway itself;
 // - the profile's `config.yaml` is parsed (YAML 1.1, as Hermes's PyYAML
 //   reads it) for the few keys that decide readiness. Where a key is
 //   missing, Hermes's own default applies (hermes_cli/config.py
@@ -229,25 +229,48 @@ function readTextFile(file: string): string | null {
   }
 }
 
-/** The folder whose gateway serves a named profile besides its own: the
- *  default profile's, unless the profile runs a gateway of its own
- *  (`gateway.standalone: true`, hermes_cli/profiles.py
- *  profile_is_standalone). Null: only its own folder's. Pure. */
-export function sharedGatewayRoot(home: string, profile: string, cfg: Record<string, unknown>): string | null {
-  if (profile === MY_HERMES_DEFAULT_PROFILE || pick(cfg, 'gateway', 'standalone') === true) return null;
-  return myHermesRoot(home);
+/** Whether a named profile runs a gateway of its own (`gateway.standalone:
+ *  true`, hermes_cli/profiles.py profile_is_standalone). Every other profile
+ *  is served by the default profile's gateway. Pure. */
+export function isStandaloneProfile(profile: string, cfg: Record<string, unknown>): boolean {
+  return profile !== MY_HERMES_DEFAULT_PROFILE && pick(cfg, 'gateway', 'standalone') === true;
 }
 
-/** `sharedGatewayRoot` from the profile's config.yaml (one that cannot be
- *  read counts as not standalone, as in Hermes). */
-export function readSharedGatewayRoot(home: string, profile: string, readText: (file: string) => string | null = readTextFile): string | null {
-  let cfg: Record<string, unknown> | null = null;
+/** `profile`'s config.yaml, or null when it is there and cannot be read. A
+ *  missing file is an empty config. */
+function readProfileConfig(home: string, profile: string, readText: (file: string) => string | null, exists: (file: string) => boolean): Record<string, unknown> | null {
+  const file = path.join(myHermesProfileDir(home, profile), 'config.yaml');
+  const text = readText(file);
+  if (text === null) return exists(file) ? null : {};
   try {
-    cfg = parseHermesConfig(readText(path.join(myHermesProfileDir(home, profile), 'config.yaml')) ?? '');
+    return parseHermesConfig(text);
   } catch {
-    cfg = null;
+    return null;
   }
-  return sharedGatewayRoot(home, profile, cfg ?? {});
+}
+
+/** The folders whose running gateway serves `profile`, or may: its own, and
+ *  the default profile's unless the profile is standalone (a config that
+ *  cannot be read counts as not standalone, as in Hermes). */
+export function gatewayDirsOf(home: string, profile: string, readText: (file: string) => string | null = readTextFile, exists: (file: string) => boolean = fs.existsSync): string[] {
+  const own = myHermesProfileDir(home, profile);
+  if (profile === MY_HERMES_DEFAULT_PROFILE) return [own];
+  return isStandaloneProfile(profile, readProfileConfig(home, profile, readText, exists) ?? {}) ? [own] : [own, myHermesRoot(home)];
+}
+
+export interface ServedPlatform { profile: string; platform: string }
+
+/** The messaging platforms in a gateway's state, with the profile each one
+ *  belongs to: a gateway that serves several names the others in the key
+ *  (`<profile>:<platform>`, gateway/status.py). `owner`: the profile whose
+ *  folder the state is in. `local` is the terminal, not a messenger. Pure. */
+export function servedPlatforms(owner: string, platforms: Record<string, unknown>): ServedPlatform[] {
+  return Object.keys(platforms)
+    .map((key) => {
+      const at = key.indexOf(':');
+      return at < 0 ? { profile: owner, platform: key } : { profile: key.slice(0, at), platform: key.slice(at + 1) };
+    })
+    .filter((p) => p.platform !== 'local');
 }
 
 /** The messaging platforms the Hermes home `dir` turns on: its config, and
@@ -331,6 +354,8 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
     const readText = deps.readText ?? readTextFile;
     const read = (deps.readInstall ?? ((e, r) => readHermesInstall(e, r, {}, { ownHome: true })))(exe, root);
     const version = read.ok ? read.install.version : read.version;
+    // The desktop app's own Hermes stays unusable at any release.
+    if (!read.ok && read.why === 'desktop-app') return notReady('desktop-app', read.message, version ? { version } : {});
     // A release out of range is said first: updating also fixes the rest.
     const status = version ? hermesVersionStatus(version) : null;
     if (status === 'outdated') return notReady('outdated', `Hermes ${version} is older than ${HERMES_VERSION_MIN}. Update it with \`${HERMES_UPDATE_COMMAND}\`.`, { version });
@@ -339,7 +364,7 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
       const reason = read.why === 'unreadable' ? 'no-release' : read.why === 'linked-path' ? 'unknown' : read.why;
       return notReady(reason, read.message, version ? { version } : {});
     }
-    const acp = installHasAcp(root, read.install.key, readText, deps.isDir ?? isDir);
+    const acp = installHasAcp(read.install.recordHome, read.install.key, readText, deps.isDir ?? isDir);
     if (acp === null) return notReady('unknown', 'wmux could not read the Hermes install in ~/.hermes.', { version });
     if (!acp) return notReady('acp-missing', 'Hermes\'s ACP support is missing from its install.', { version });
 
@@ -376,27 +401,31 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
     const envOf = deps.envNamesOf ?? readEnvNames;
     const own = [...new Set(messengersOf(dir, cfg, envOf))].sort();
     if (own.length > 0) return notReady('messengers', `This Hermes connects to ${own.join(', ')}.`, { ...base, platforms: own });
-    const shared = sharedGatewayRoot(deps.home, profile, cfg);
-    if (shared) {
-      // A missing config.yaml turns nothing on; one that cannot be read could.
-      const file = path.join(shared, 'config.yaml');
-      const text = readText(file);
-      let rootCfg: Record<string, unknown> | null = null;
-      try {
-        rootCfg = text === null ? ((deps.exists ?? fs.existsSync)(file) ? null : {}) : parseHermesConfig(text);
-      } catch {
-        rootCfg = null;
+    const exists = deps.exists ?? fs.existsSync;
+    // What another profile brings to the gateway this one shares, by whose it is.
+    const refuseShared = (found: ServedPlatform[], how: string): MyHermesReadiness => {
+      const fromDefault = found.filter((p) => p.profile === MY_HERMES_DEFAULT_PROFILE);
+      const names = [...new Set((fromDefault.length > 0 ? fromDefault : found).map((p) => (fromDefault.length > 0 ? p.platform : `${p.platform} (${p.profile})`)))].sort().slice(0, 5);
+      return notReady(fromDefault.length > 0 ? 'shared-messengers' : 'other-messengers',
+        `The Hermes gateway that serves this profile ${how} ${names.join(', ')}${fromDefault.length > 0 ? ' for the default profile' : ''}.`, { ...base, platforms: names });
+    };
+    if (!isStandaloneProfile(profile, cfg)) {
+      const found: ServedPlatform[] = [];
+      for (const other of listMyHermesProfiles(deps.home, { isDir: deps.isDir ?? isDir }).filter((p) => p !== profile)) {
+        const theirs = readProfileConfig(deps.home, other, readText, exists);
+        if (!theirs && other === MY_HERMES_DEFAULT_PROFILE) return notReady('unknown', 'wmux could not read ~/.hermes/config.yaml, whose gateway serves this profile.', base);
+        if (isStandaloneProfile(other, theirs ?? {})) continue;
+        for (const platform of messengersOf(myHermesProfileDir(deps.home, other), theirs ?? {}, envOf)) found.push({ profile: other, platform });
       }
-      if (!rootCfg) return notReady('unknown', 'wmux could not read ~/.hermes/config.yaml, whose gateway serves this profile.', base);
-      const theirs = [...new Set(messengersOf(shared, rootCfg, envOf))].sort();
-      if (theirs.length > 0) return notReady('shared-messengers', `The default profile's gateway serves this profile and connects to ${theirs.join(', ')}.`, { ...base, platforms: theirs });
+      if (found.length > 0) return refuseShared(found, 'connects to');
     }
-    for (const d of shared ? [dir, shared] : [dir]) {
+    for (const d of gatewayDirsOf(deps.home, profile, readText, exists)) {
       const state = readHermesGatewayState(d);
-      const live = state ? Object.keys(state.platforms).filter((p) => p !== 'local') : [];
-      if (state && live.length > 0 && (deps.pidAlive ?? defaultPidAlive)(state.pid)) {
-        return notReady(d === dir ? 'gateway-messengers' : 'shared-messengers', `The gateway of this Hermes is running ${live.slice(0, 5).join(', ')}.`, { ...base, platforms: live.slice(0, 5).sort() });
-      }
+      if (!state || !(deps.pidAlive ?? defaultPidAlive)(state.pid)) continue;
+      const live = servedPlatforms(d === root ? MY_HERMES_DEFAULT_PROFILE : profile, state.platforms);
+      const mine = [...new Set(live.filter((p) => p.profile === profile).map((p) => p.platform))].sort().slice(0, 5);
+      if (mine.length > 0) return notReady('gateway-messengers', `This Hermes's gateway is running ${mine.join(', ')}.`, { ...base, platforms: mine });
+      if (live.length > 0) return refuseShared(live, 'is running');
     }
     return { ready: true, ...base };
   } catch (err) {

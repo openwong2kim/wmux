@@ -32,7 +32,7 @@ import { waitForCommanderTokenUse } from '../deck/commanderTrust';
 import { getApprovalService, type ApprovalService } from './approvals';
 import { runningWakeAttended } from './wakeTaint';
 import { hermesEnv, hermesNotReadyMessage, readHermesGatewayState, type HermesGatewayState } from './hermesEngine';
-import { defaultMyHermesDeps, myHermesProfileDir, myHermesReadiness, readSharedGatewayRoot, type MyHermesReadinessDeps } from './myHermes';
+import { defaultMyHermesDeps, myHermesProfileDir, gatewayDirsOf, myHermesReadiness, servedPlatforms, type MyHermesReadinessDeps } from './myHermes';
 import { HERMES_PERMISSION_TIMEOUT_MS } from './hermesHost';
 import { getBotStore } from './botStore';
 import { noticeBot, type BotNoticePorts } from './botNotices';
@@ -159,9 +159,7 @@ export class OwnHermesHost {
   /** The gateways already running that serve the profile, or may: its own,
    *  and for a named profile the default profile's. */
   private liveGateways(): HermesGatewayState[] {
-    const { home } = this.readiness();
-    const shared = readSharedGatewayRoot(home, this.deps.profile);
-    return [this.root(), ...(shared ? [shared] : [])]
+    return gatewayDirsOf(this.readiness().home, this.deps.profile)
       .map((dir) => readHermesGatewayState(dir))
       .filter((s): s is HermesGatewayState => s !== null && this.pidAlive(s.pid));
   }
@@ -192,7 +190,7 @@ export class OwnHermesHost {
       prepare: () => this.prepareSpawn(binding.botId),
       sessionStarted: () => {
         // A state file a gone gateway left behind does not refuse.
-        const platforms = this.liveGateways().flatMap((g) => Object.keys(g.platforms)).filter((p) => p !== 'local');
+        const platforms = this.liveGateways().flatMap((g) => servedPlatforms('', g.platforms)).map((p) => (p.profile ? `${p.platform} (${p.profile})` : p.platform));
         return platforms.length > 0
           ? hermesNotReadyMessage({ ready: false, reason: 'config-mismatch', message: `its gateway runs messaging platforms (${platforms.slice(0, 3).join(', ')}).` })
           : null;

@@ -126,6 +126,8 @@ export type MyHermesNotReadyReason =
   /** The default profile's gateway, which serves this profile, connects to
    *  messaging platforms. */
   | 'shared-messengers'
+  /** That gateway connects to messaging platforms for another profile. */
+  | 'other-messengers'
   /** As in HermesNotReadyReason: what is wrong with the install. */
   | 'no-release'
   | 'updating'
@@ -148,7 +150,7 @@ export interface MyHermesReadiness {
   reason?: MyHermesNotReadyReason;
   version?: string;
   /** Messaging platforms found on (`messengers`, `gateway-messengers`,
-   *  `shared-messengers`). */
+   *  `shared-messengers`; with the profile's name in `other-messengers`). */
   platforms?: string[];
   /** A short, credential-free detail for the owner (English). */
   message?: string;

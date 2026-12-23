@@ -103,7 +103,7 @@ export function bridgeHermesPort(): HermesPort {
 
 const MY_REASONS: ReadonlySet<string> = new Set<MyHermesNotReadyReason>([
   'unsupported-os', 'not-installed', 'foreign-install', 'outdated', 'unsupported', 'profile-missing',
-  'acp-missing', 'no-model', 'approvals-off', 'wmux-mcp', 'messengers', 'gateway-messengers', 'shared-messengers',
+  'acp-missing', 'no-model', 'approvals-off', 'wmux-mcp', 'messengers', 'gateway-messengers', 'shared-messengers', 'other-messengers',
   'no-release', 'updating', 'main-branch', 'desktop-app', 'install-unclear', 'unknown',
 ]);
 
@@ -173,6 +173,7 @@ export function myHermesReadinessView(r: MyHermesReadiness, profile = MY_HERMES_
     case 'wmux-mcp': return { key: 'botsPage.myHermes.wmuxMcp', vars: { file: `${myHermesProfileLabel(profile)}/config.yaml` } };
     case 'messengers': return { key: 'botsPage.myHermes.messengers', vars: { platforms: (r.platforms ?? []).join(', ') || '—' } };
     case 'shared-messengers': return { key: 'botsPage.myHermes.sharedMessengers', vars: { platforms: (r.platforms ?? []).join(', ') || '—' } };
+    case 'other-messengers': return { key: 'botsPage.myHermes.otherMessengers', vars: { platforms: (r.platforms ?? []).join(', ') || '—' } };
     case 'no-release': return { key: 'botsPage.hermes.noRelease', vars: {}, command: HERMES_UPDATE_COMMAND };
     case 'updating': return { key: 'botsPage.myHermes.updating', vars: {} };
     case 'main-branch': return { key: 'botsPage.hermes.mainBranch', vars: {}, command: HERMES_STABLE_COMMAND };

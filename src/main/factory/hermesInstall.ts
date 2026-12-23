@@ -177,6 +177,8 @@ export interface HermesInstall {
   /** The folder Hermes keeps this checkout's dependencies under, in any home:
    *  `<home>/installs/<key>` (pm/environments.py install_key). */
   key: string;
+  /** The home whose `installs/<key>` records the owner's environment. */
+  recordHome: string;
 }
 
 export type HermesInstallRefusal = 'unreadable' | 'updating' | 'main-branch' | 'desktop-app' | 'install-unclear' | 'linked-path';
@@ -251,11 +253,13 @@ export function throughLink(dir: string, deps: { platform?: NodeJS.Platform; rea
 
 /** The install `exe` runs, when a wmux Hermes bot can run on it. `home`:
  *  Hermes's default home here. `ownHome`: the bot runs in that home (My
- *  Hermes), whose own launchers Hermes may rewrite. Never runs anything. */
+ *  Hermes), on the install in it: the caller checked that `exe` is that one,
+ *  and Hermes may rewrite that home's launchers. Never runs anything. */
 export function readHermesInstall(exe: string, home: string, deps: HermesInstallDeps = {}, opts: { ownHome?: boolean } = {}): HermesInstallRead {
   const read = deps.readText ?? readText;
   const real = deps.realpath ?? ((p: string) => fs.realpathSync.native(p));
-  const module = hermesVersionFiles(exe, deps).find((f) => read(f, VERSION_MAX_BYTES) !== null);
+  const modules = opts.ownHome ? [path.join(home, 'hermes-agent', 'hermes_cli', '__init__.py')] : hermesVersionFiles(exe, deps);
+  const module = modules.find((f) => read(f, VERSION_MAX_BYTES) !== null);
   if (!module) return { ok: false, why: 'unreadable', message: 'wmux could not find the Hermes install that `hermes` runs.' };
   const checkout = real(path.dirname(path.dirname(module)));
   if ([path.dirname(checkout), home].some((root) => updateRunning(root, read, deps.pidAlive ?? pidAlive, (deps.now ?? Date.now)()))) {
@@ -290,9 +294,9 @@ export function readHermesInstall(exe: string, home: string, deps: HermesInstall
   // Without its own record of this checkout, Hermes would take wmux's home for
   // the install's owner and rewrite its launchers (pm/environments.py
   // owning_home_root).
-  const owned = [path.dirname(checkout), home].some((root) => read(path.join(root, 'installs', key, 'facts.json'), VERSION_MAX_BYTES) !== null);
-  if (!owned) return refuse('install-unclear', `The Hermes in ${checkout} has not finished installing its dependencies.`);
-  if (opts.ownHome) return { ok: true, install: { checkout, version, commit, key } };
+  const recordHome = [path.dirname(checkout), home].find((root) => read(path.join(root, 'installs', key, 'facts.json'), VERSION_MAX_BYTES) !== null);
+  if (!recordHome) return refuse('install-unclear', `The Hermes in ${checkout} has not finished installing its dependencies.`);
+  if (opts.ownHome) return { ok: true, install: { checkout, version, commit, key, recordHome } };
   // Launchers that name their Python through a link are rewritten too: Hermes
   // compares the spelling (_launchers.py _kept_shared_launcher).
   for (const name of ['hermes', 'hermes.exe', 'hermes.cmd']) {
@@ -301,5 +305,5 @@ export function readHermesInstall(exe: string, home: string, deps: HermesInstall
     const dir = path.dirname(launcherPython(text) ?? '');
     if (!path.isAbsolute(dir) || throughLink(dir, { real })) return refuse('linked-path', `The Hermes in ${checkout} was installed through a linked folder.`);
   }
-  return { ok: true, install: { checkout, version, commit, key } };
+  return { ok: true, install: { checkout, version, commit, key, recordHome } };
 }

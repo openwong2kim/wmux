@@ -6225,6 +6225,7 @@ export const zh = {
   'botsPage.myHermes.messengers': "此 Hermes 连接到 {platforms}；要在 wmux 中使用，请在其配置中关闭它们。",
   'botsPage.myHermes.gatewayMessengers': "此 Hermes 的网关正在运行 {platforms}；要在 wmux 中使用，请停止网关或关闭它们。",
   'botsPage.myHermes.sharedMessengers': "默认 Hermes 配置的网关也为这个配置服务，并且连接到 {platforms}。请在那边关闭这些连接，或让这个配置使用自己的网关（在它的配置中设置 gateway.standalone: true）。",
+  'botsPage.myHermes.otherMessengers': "一个 Hermes 网关同时为你的多个配置服务，并且连接到 {platforms}。请在括号中的配置里关闭连接，或让那个配置使用自己的网关（在它的配置中设置 gateway.standalone: true）。",
   'botsPage.myHermes.updating': "你的 Hermes 正在更新。完成后再检查一次。",
   'botsPage.myHermes.unknown': "wmux 无法检查你的 Hermes。",
   'botsPage.myHermes.noticeSmart': "审批为 smart：由辅助模型批准大多数命令。",

@@ -7040,6 +7040,7 @@ export const pl = {
   'botsPage.myHermes.messengers': "Ten Hermes łączy się z {platforms}; wyłącz je w jego konfiguracji, aby używać go w wmux.",
   'botsPage.myHermes.gatewayMessengers': "Bramka tego Hermesa obsługuje teraz {platforms}; zatrzymaj ją lub wyłącz je, aby używać go w wmux.",
   'botsPage.myHermes.sharedMessengers': "Brama domyślnego profilu Hermes obsługuje też ten profil i łączy się z: {platforms}. Wyłącz je tam albo daj temu profilowi własną bramę (gateway.standalone: true w jego konfiguracji).",
+  'botsPage.myHermes.otherMessengers': "Jedna brama Hermes obsługuje wspólnie Twoje profile i łączy się z: {platforms}. Wyłącz to w profilu podanym w nawiasie albo daj mu własną bramę (gateway.standalone: true w jego konfiguracji).",
   'botsPage.myHermes.updating': "Twój Hermes jest aktualizowany. Sprawdź ponownie, gdy to się skończy.",
   'botsPage.myHermes.unknown': "wmux nie mógł sprawdzić Twojego Hermesa.",
   'botsPage.myHermes.noticeSmart': "Zatwierdzanie jest w trybie smart: model pomocniczy zatwierdza większość poleceń.",

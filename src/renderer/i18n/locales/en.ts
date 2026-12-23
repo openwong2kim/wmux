@@ -7112,6 +7112,7 @@ export const en = {
   'botsPage.myHermes.messengers': "This Hermes connects to {platforms}; turn those off in its config to use it in wmux.",
   'botsPage.myHermes.gatewayMessengers': "This Hermes's gateway is running {platforms}; stop it or turn those off to use it in wmux.",
   'botsPage.myHermes.sharedMessengers': "The default Hermes profile's gateway also serves this profile, and it connects to {platforms}. Turn those off there, or give this profile its own gateway (gateway.standalone: true in its config).",
+  'botsPage.myHermes.otherMessengers': "One Hermes gateway serves your profiles together, and it connects to {platforms}. Turn that off in the profile named there, or give that profile its own gateway (gateway.standalone: true in its config).",
   'botsPage.myHermes.updating': "Your Hermes is being updated. Check again when it's done.",
   'botsPage.myHermes.unknown': "wmux couldn't check your Hermes.",
   'botsPage.myHermes.noticeSmart': "Approvals are on smart: a helper model approves most commands.",

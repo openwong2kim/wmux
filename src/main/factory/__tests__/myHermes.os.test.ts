@@ -147,6 +147,8 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
       [{ version: 'banana' }, 'no-release'],
       [{ stamp: { distance: 4 } }, 'main-branch'],
       [{ stamp: { updateMechanism: 'external' } }, 'desktop-app'],
+      // Updating would not make it usable.
+      [{ version: '0.21.0', stamp: { updateMechanism: 'external' } }, 'desktop-app'],
       [{ stamp: { commit: 'a'.repeat(40) } }, 'install-unclear'],
     ];
     for (const [opts, reason] of cases) {
@@ -154,6 +156,22 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
       expect(await myHermesReadiness('default', rig(opts).deps), JSON.stringify(opts)).toMatchObject({ ready: false, reason });
     }
     expect(procCalls).toEqual([]);
+  });
+
+  it('reads the install in ~/.hermes: also when it is a link, or the command is a wrapper wmux cannot follow', async () => {
+    const r = rig();
+    const data = path.join(home, 'data');
+    fs.mkdirSync(data);
+    fs.renameSync(path.join(r.root, 'hermes-agent'), path.join(data, 'hermes-agent'));
+    fs.symlinkSync(path.join(data, 'hermes-agent'), path.join(r.root, 'hermes-agent'));
+    // Hermes keeps its record beside the real checkout.
+    const key = crypto.createHash('sha256').update(fs.realpathSync.native(path.join(data, 'hermes-agent'))).digest('hex').slice(0, 16);
+    fs.renameSync(path.join(r.root, 'installs'), path.join(data, 'installs'));
+    fs.renameSync(path.join(data, 'installs', fs.readdirSync(path.join(data, 'installs'))[0]), path.join(data, 'installs', key));
+    const facts = path.join(data, 'installs', key, 'facts.json');
+    fs.writeFileSync(facts, JSON.stringify({ packages: { venv: { environment: path.join(data, 'installs', key, 'environments', 'e1', 'venv') } } }));
+    fs.writeFileSync(r.exe, `#!/bin/sh\nif true; then\n  exec "${r.root}/hermes-agent/.hermes/bin/hermes" "$@"\nfi\n`, { mode: 0o755 });
+    expect(await myHermesReadiness('default', r.deps)).toMatchObject({ ready: true, version: '0.22.5' });
   });
 
   it('an install without the acp package is acp-missing', async () => {
@@ -248,8 +266,18 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
     const live = rig();
     named();
     expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: true });
-    fs.writeFileSync(path.join(live.root, 'gateway_state.json'), JSON.stringify({ pid: 4242, argv: ['hermes', 'gateway', 'run'], platforms: { 'writer:slack': {} } }));
-    expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: false, reason: 'shared-messengers', platforms: ['writer:slack'] });
+    fs.writeFileSync(path.join(live.root, 'gateway_state.json'), JSON.stringify({ pid: 4242, argv: ['hermes', 'gateway', 'run'], platforms: { 'writer:slack': {}, 'coder:local': {} } }));
+    for (const p of ['coder', 'default']) expect(await myHermesReadiness(p, live.deps), p).toMatchObject({ ready: false, reason: 'other-messengers', platforms: ['slack (writer)'] });
+    fs.writeFileSync(path.join(live.root, 'gateway_state.json'), JSON.stringify({ pid: 4242, argv: ['hermes', 'gateway', 'run'], platforms: { local: {}, 'coder:local': {} } }));
+    expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: true });
+    fs.rmSync(path.join(live.root, 'gateway_state.json'));
+    // The same messenger is seen before that gateway runs, unless its profile is standalone.
+    const writer = path.join(home, '.hermes', 'profiles', 'writer');
+    fs.mkdirSync(writer, { recursive: true });
+    fs.writeFileSync(path.join(writer, '.env'), 'SLACK_BOT_TOKEN=x\n');
+    for (const p of ['coder', 'default']) expect(await myHermesReadiness(p, live.deps), p).toMatchObject({ ready: false, reason: 'other-messengers', platforms: ['slack (writer)'] });
+    fs.writeFileSync(path.join(writer, 'config.yaml'), 'gateway:\n  standalone: true\n');
+    expect(await myHermesReadiness('coder', live.deps)).toMatchObject({ ready: true });
     // The default profile's config cannot be read: not guessed. None at all turns nothing on.
     reset();
     const odd = rig({ config: 'model: [unclosed\n' });
