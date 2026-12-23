@@ -43,7 +43,7 @@ import {
   HERMES_STABLE_COMMAND,
   HERMES_UPDATE_COMMAND,
   HERMES_VERSION_BELOW,
-  HERMES_VERSION_MIN,
+  hermesUpdateTo,
   hermesVersionStatus,
   type HermesReadiness,
 } from '../../shared/hermesEngine';
@@ -120,6 +120,7 @@ export const HERMES_SETTINGS: readonly HermesSetting[] = [
   // Hermes would otherwise use and refresh the sign-ins of the owner's other
   // apps (Claude Code, Codex). Seeded before any Hermes process (seedHermesHome).
   { key: 'auth.adopt_external_logins', write: 'false', ok: (v) => v === false },
+  { key: 'security.allow_lazy_installs', write: 'false', ok: (v) => v === false },
   { key: 'context.engine', write: 'compressor', ok: (v) => v === undefined || v === 'compressor' },
   { key: 'mcp_servers', write: UNSET, ok: emptyish },
   { key: 'plugins.enabled', write: UNSET, ok: emptyish },
@@ -131,9 +132,15 @@ export function hermesSettingsMismatches(values: ReadonlyMap<string, unknown>): 
   return HERMES_SETTINGS.filter((s) => !s.ok(values.get(s.key))).map((s) => s.key);
 }
 
-/** Make sure R's config.yaml keeps Hermes off the owner's other sign-ins
- *  before any Hermes process reads it. Keeps the rest of the file. Null when
- *  it is there, else why no Hermes may run in R. */
+/** What must be in R's config.yaml before any Hermes process reads it:
+ *  - the owner's other sign-ins are not used;
+ *  - nothing is installed on demand: Hermes would add its default plugins to
+ *    R at its first start. What a bot needs is installed once, by
+ *    HermesPreparer. */
+const SEED: readonly (readonly [string, string])[] = [['auth', 'adopt_external_logins'], ['security', 'allow_lazy_installs']];
+
+/** Make sure R's config.yaml says so (SEED, each `false`). Keeps the rest of
+ *  the file. Null when it does, else why no Hermes may run in R. */
 export function seedHermesHome(root: string): string | null {
   const file = path.join(root, 'config.yaml');
   try {
@@ -147,8 +154,9 @@ export function seedHermesHome(root: string): string | null {
     const doc = parseDocument(text);
     const empty = doc.contents === null;
     if (doc.errors.length > 0 || (!empty && !isMap(doc.contents))) return `wmux could not read ${file}; fix it or remove it.`;
-    if (!empty && doc.getIn(['auth', 'adopt_external_logins']) === false) return null;
-    doc.setIn(['auth', 'adopt_external_logins'], false);
+    const missing = SEED.filter((key) => empty || doc.getIn(key) !== false);
+    if (missing.length === 0) return null;
+    for (const key of missing) doc.setIn(key, false);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, doc.toString(), { mode: 0o600 });
     fs.renameSync(tmp, file);
@@ -314,7 +322,13 @@ export function hermesHasModel(model: unknown): boolean {
 
 /** Hermes keeps a checkout's dependencies once per home, so R needs its own
  *  copy, built once per install commit. */
-const PREPARE_ARGS = ['pm', 'install', '--extra', 'acp', '--extra', 'mcp'];
+/** `acp` and `mcp` a bot always needs. The rest Hermes would install when it
+ *  is first used, which R does not allow: the model providers that need a
+ *  package (agent/*_adapter.py) and the web search services that do when they
+ *  have a key (plugins/web). All at once, since the setup asks for the
+ *  provider only later and each further build is another full copy. */
+export const HERMES_EXTRAS: readonly string[] = ['acp', 'mcp', 'anthropic', 'bedrock', 'vertex', 'azure-identity', 'exa', 'firecrawl', 'parallel-web', 'ddgs'];
+const PREPARE_ARGS = ['pm', 'install', ...HERMES_EXTRAS.flatMap((e) => ['--extra', e])];
 /** A first build downloads Python packages. */
 export const HERMES_PREPARE_TIMEOUT_MS = 30 * 60_000;
 /** Another Hermes process holds the install lock: ask again soon. */
@@ -325,11 +339,11 @@ const PREPARED_FILE = '.wmux-prepared.json';
 
 const factsFile = (root: string, install: HermesInstall): string => path.join(root, 'installs', install.key, 'facts.json');
 
-/** Whether R holds the dependencies of `install` at its commit. */
+/** Whether R holds the dependencies wmux asks for of `install` at its commit. */
 export function hermesPrepared(root: string, install: HermesInstall): boolean {
   try {
-    const done = JSON.parse(fs.readFileSync(path.join(root, PREPARED_FILE), 'utf8')) as { checkout?: unknown; commit?: unknown };
-    return done.checkout === install.checkout && done.commit === install.commit && fs.existsSync(factsFile(root, install));
+    const done = JSON.parse(fs.readFileSync(path.join(root, PREPARED_FILE), 'utf8')) as { checkout?: unknown; commit?: unknown; extras?: unknown };
+    return done.checkout === install.checkout && done.commit === install.commit && done.extras === HERMES_EXTRAS.join(' ') && fs.existsSync(factsFile(root, install));
   } catch {
     return false;
   }
@@ -372,7 +386,7 @@ export class HermesPreparer {
       const r = await this.run(exe, PREPARE_ARGS, { env, timeoutMs: HERMES_PREPARE_TIMEOUT_MS });
       if (r.code === 0 && fs.existsSync(factsFile(root, install))) {
         try {
-          fs.writeFileSync(path.join(root, PREPARED_FILE), `${JSON.stringify({ checkout: install.checkout, commit: install.commit })}\n`, { mode: 0o600 });
+          fs.writeFileSync(path.join(root, PREPARED_FILE), `${JSON.stringify({ checkout: install.checkout, commit: install.commit, extras: HERMES_EXTRAS.join(' ') })}\n`, { mode: 0o600 });
           this.failure = null;
           return;
         } catch (err) {
@@ -390,6 +404,15 @@ export class HermesPreparer {
       break;
     }
     this.failure = { commit: install.commit, detail, until: now() + HERMES_PREPARE_RETRY_MS };
+  }
+}
+
+/** Whether `dir` is empty or missing. */
+function isEmptyDir(dir: string): boolean {
+  try {
+    return fs.readdirSync(dir).length === 0;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
   }
 }
 
@@ -412,7 +435,7 @@ export function hermesGate(deps: {
   if (!r.ok) {
     if (r.why === 'unreadable') {
       return no(r.version && hermesVersionStatus(r.version) === 'outdated'
-        ? notReady('outdated', `Hermes ${r.version} is older than ${HERMES_VERSION_MIN}.`, r.version)
+        ? notReady('outdated', `Hermes ${r.version} is older than ${hermesUpdateTo(r.version)}.`, r.version)
         : { ...notReady('no-release', r.message), command: HERMES_UPDATE_COMMAND });
     }
     const command = r.why === 'main-branch' ? HERMES_STABLE_COMMAND : r.why === 'install-unclear' ? HERMES_UPDATE_COMMAND : undefined;
@@ -420,10 +443,12 @@ export function hermesGate(deps: {
   }
   const { version } = r.install;
   const status = hermesVersionStatus(version);
-  if (status === 'outdated') return no(notReady('outdated', `Hermes ${version} is older than ${HERMES_VERSION_MIN}.`, version));
+  if (status === 'outdated') return no(notReady('outdated', `Hermes ${version} is older than ${hermesUpdateTo(version)}.`, version));
   if (status === 'unsupported') return no(notReady('unsupported', `Hermes ${version} is newer than the versions wmux was tested with (below ${HERMES_VERSION_BELOW}).`, version));
   const unseeded = seedHermesHome(deps.root);
   if (unseeded) return no(notReady('unknown', unseeded, version));
+  const plugins = path.join(deps.root, 'plugins');
+  if (!isEmptyDir(plugins)) return no({ ...notReady('plugins', `wmux's Hermes home holds plugins in ${plugins}.`, version), place: plugins });
   const prep = deps.preparer.ensure(realPath(deps.root), r.install, deps.exe, deps.env);
   if (prep.state === 'preparing') {
     return no({ ...notReady('preparing', `wmux is preparing its own copy of what Hermes needs in ${deps.root}.`, version), place: deps.root });
@@ -447,6 +472,8 @@ export interface HermesGatewayState {
   startTime?: number;
   /** When the file was last written (ms). */
   writtenAt: number;
+  /** The commit the gateway runs (gateway/status.py `code_sha`). */
+  codeSha?: string;
 }
 
 /** R's gateway_state.json, when it names a gateway. */
@@ -460,6 +487,7 @@ export function readHermesGatewayState(root: string): HermesGatewayState | null 
       pid: pid as number,
       ...(Number.isSafeInteger(raw.start_time) && (raw.start_time as number) > 0 ? { startTime: raw.start_time as number } : {}),
       writtenAt: fs.statSync(file).mtimeMs,
+      ...(typeof raw.code_sha === 'string' && raw.code_sha ? { codeSha: raw.code_sha } : {}),
       argv: Array.isArray(raw.argv) ? raw.argv.filter((a): a is string => typeof a === 'string') : [],
       hermesHome: typeof raw.hermes_home === 'string' ? raw.hermes_home : '',
       platforms: raw.platforms && typeof raw.platforms === 'object' && !Array.isArray(raw.platforms) ? raw.platforms as Record<string, unknown> : {},

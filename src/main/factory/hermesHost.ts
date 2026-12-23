@@ -167,7 +167,7 @@ export class HermesHost {
     }
     const exe = this.exe();
     if (!gate.ok || !exe) return gate.ok ? { ready: false, reason: 'not-installed' } : gate.readiness;
-    await this.ensureOwnGateway();
+    await this.ensureOwnGateway(gate.install.commit);
     return hermesReadiness({
       root: this.root(),
       exe,
@@ -227,15 +227,17 @@ export class HermesHost {
    *  (`--idle-exit`), is stopped, so the next one starts with wmux's
    *  environment. Not while a bot's agent is attached: that gateway was
    *  started by wmux's own viewer, and a stop would end its turn. */
-  async ensureOwnGateway(): Promise<void> {
+  async ensureOwnGateway(commit?: string): Promise<void> {
     const state = readHermesGatewayState(this.root());
     if (!state || !this.pidAlive(state.pid)) return;
     if ([...this.adapters].some((a) => a.agentLive())) {
       this.markOwned();
       return;
     }
-    if (this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return;
-    this.log(`[hermes] restarting a gateway of wmux's Hermes home that wmux did not start (pid ${state.pid})`);
+    // One still running the release before an update is replaced too.
+    const old = commit !== undefined && state.codeSha !== undefined && state.codeSha !== commit;
+    if (!old && this.owned.has(state.pid) && state.argv.includes('--idle-exit')) return;
+    this.log(`[hermes] restarting a gateway of wmux's Hermes home that ${old ? 'runs another Hermes release' : 'wmux did not start'} (pid ${state.pid})`);
     await this.stopGateway();
   }
 

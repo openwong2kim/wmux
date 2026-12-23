@@ -43,7 +43,7 @@ import {
   HERMES_MESSENGER_TOKEN_ENV,
   HERMES_UPDATE_COMMAND,
   HERMES_VERSION_BELOW,
-  HERMES_VERSION_MIN,
+  hermesUpdateTo,
   hermesVersionStatus,
   type MyHermesNotice,
   type MyHermesNotReadyReason,
@@ -358,7 +358,7 @@ export async function myHermesReadiness(profile: string, deps: MyHermesReadiness
     if (!read.ok && read.why === 'desktop-app') return notReady('desktop-app', read.message, version ? { version } : {});
     // A release out of range is said first: updating also fixes the rest.
     const status = version ? hermesVersionStatus(version) : null;
-    if (status === 'outdated') return notReady('outdated', `Hermes ${version} is older than ${HERMES_VERSION_MIN}. Update it with \`${HERMES_UPDATE_COMMAND}\`.`, { version });
+    if (status === 'outdated') return notReady('outdated', `Hermes ${version} is older than ${hermesUpdateTo(version as string)}. Update it with \`${HERMES_UPDATE_COMMAND}\`.`, { version });
     if (status === 'unsupported') return notReady('unsupported', `Hermes ${version} is newer than the versions wmux was tested with (below ${HERMES_VERSION_BELOW}).`, { version });
     if (!read.ok) {
       const reason = read.why === 'unreadable' ? 'no-release' : read.why === 'linked-path' ? 'unknown' : read.why;

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hermesVersionStatus } from '../../../shared/hermesEngine';
+import { hermesUpdateTo, hermesVersionStatus } from '../../../shared/hermesEngine';
 import {
   HERMES_SETTINGS,
   clearHermesProbeCache,
@@ -55,6 +55,7 @@ describe('hermesSettingsMismatches', () => {
       ['gateway.unmanaged_idle_exit_seconds', 600],
       ['security.allow_private_urls', false],
       ['auth.adopt_external_logins', false],
+      ['security.allow_lazy_installs', false],
     ]);
     expect(hermesSettingsMismatches(good)).toEqual([]);
 
@@ -168,6 +169,10 @@ describe('liveGatewayOf and the version range', () => {
 
     expect(hermesVersionStatus('0.22.5-rc1')).toBe('outdated');
     expect(hermesVersionStatus('0.22.6-rc1')).toBe('ok');
-    expect(hermesVersionStatus('0.23.0-rc1')).toBe('unsupported');
+    // Two tested ranges: what lies between them is updated to the second.
+    for (const v of ['0.23.0-rc1', '0.23.0', '1.0.5', '1.0.6-rc1']) expect(hermesVersionStatus(v), v).toBe('outdated');
+    for (const v of ['0.22.99', '1.0.6', '1.0.8']) expect(hermesVersionStatus(v), v).toBe('ok');
+    for (const v of ['1.1.0', '2.0.0']) expect(hermesVersionStatus(v), v).toBe('unsupported');
+    expect(['0.21.0', '0.23.0', '1.0.5'].map(hermesUpdateTo)).toEqual(['0.22.5', '1.0.6', '1.0.6']);
   });
 });

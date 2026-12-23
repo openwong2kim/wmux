@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HermesHost } from '../hermesHost';
-import { hermesRoot, type HermesRun } from '../hermesEngine';
+import { HERMES_EXTRAS, hermesRoot, type HermesRun } from '../hermesEngine';
 
 // The gateway of wmux's Hermes home: a gateway wmux did not see start is
 // restarted before a bot attaches; on quit only a gateway wmux started is
@@ -39,7 +39,7 @@ describe('HermesHost gateway', () => {
     // R holds the dependencies of INSTALL.
     fs.mkdirSync(path.join(root, 'installs', INSTALL.key), { recursive: true });
     fs.writeFileSync(path.join(root, 'installs', INSTALL.key, 'facts.json'), '{}');
-    fs.writeFileSync(path.join(root, '.wmux-prepared.json'), JSON.stringify({ checkout: INSTALL.checkout, commit: prepared }));
+    fs.writeFileSync(path.join(root, '.wmux-prepared.json'), JSON.stringify({ checkout: INSTALL.checkout, commit: prepared, extras: HERMES_EXTRAS.join(' ') }));
     fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ pid, argv, hermes_home: root, platforms: {}, ...(startTime ? { start_time: startTime } : {}) }));
     alive.add(pid);
   };
@@ -85,12 +85,23 @@ describe('HermesHost gateway', () => {
     await h.ensureOwnGateway();
     expect(stops()).toBe(2);
 
+    // One wmux started, still on the release before an update: replaced once no bot uses it.
+    writeGateway(105);
+    const root = hermesRoot(dir);
+    const state = JSON.parse(fs.readFileSync(path.join(root, 'gateway_state.json'), 'utf8')) as object;
+    fs.writeFileSync(path.join(root, 'gateway_state.json'), JSON.stringify({ ...state, code_sha: 'c1' }));
+    h.markOwned();
+    await h.ensureOwnGateway('c1');
+    expect(stops()).toBe(2);
+    await h.ensureOwnGateway('c2');
+    expect(stops()).toBe(3);
+
     // A bot's agent attached: its gateway is in use and kept.
     const other = host();
     other.register({ agentLive: () => true } as never);
     writeGateway(104);
     await other.ensureOwnGateway();
-    expect(stops()).toBe(2);
+    expect(stops()).toBe(3);
   });
 
   it('on quit stops only a gateway it started, signalling it when Hermes\'s stop does not', async () => {
@@ -118,7 +129,7 @@ describe('HermesHost gateway', () => {
 
   it('after Hermes was updated under a live bot, signals its gateway and runs no Hermes command', async () => {
     // To a release wmux does not support, then to one whose dependencies R lacks.
-    version = '0.23.0';
+    version = '1.1.0';
     writeGateway(211);
     const newer = host();
     newer.markOwned();

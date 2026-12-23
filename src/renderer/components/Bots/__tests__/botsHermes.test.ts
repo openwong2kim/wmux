@@ -30,7 +30,8 @@ describe('hermesReadinessView', () => {
       'mcp-missing': 'recheck', 'config-mismatch': 'recheck', unknown: 'recheck',
     });
     expect(hermesReadinessView({ ready: false, reason: 'mcp-missing' }).command).toBe(HERMES_MCP_FIX_COMMAND);
-    expect(hermesReadinessView({ ready: false, reason: 'unsupported', version: '0.23.1' }).vars).toEqual({ version: '0.23.1', tested: '0.22.x' });
+    expect(hermesReadinessView({ ready: false, reason: 'unsupported', version: '1.1.0' }).vars).toEqual({ version: '1.1.0', tested: '0.22.x, 1.0.x' });
+    expect(hermesReadinessView({ ready: false, reason: 'outdated', version: '0.23.1' }).vars).toEqual({ version: '0.23.1', min: '1.0.6' });
     expect(hermesReadinessView({ ready: false, reason: 'outdated', version: '0.21.0' }).vars).toEqual({ version: '0.21.0', min: '0.22.5' });
     // Only an unknown answer carries its raw detail.
     expect(hermesReadinessView({ ready: false, reason: 'unknown', message: 'spawn EACCES' }).detail).toBe('spawn EACCES');

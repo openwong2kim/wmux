@@ -122,7 +122,9 @@ describe.skipIf(WIN)('myHermesReadiness', () => {
     const r = rig({ version: '0.19.0' });
     expect(await myHermesReadiness('default', r.deps)).toMatchObject({ ready: false, reason: 'outdated', version: '0.19.0', message: expect.stringContaining('`hermes update`') });
     reset();
-    expect(await myHermesReadiness('default', rig({ version: '0.23.1' }).deps)).toMatchObject({ reason: 'unsupported', version: '0.23.1' });
+    expect(await myHermesReadiness('default', rig({ version: '1.1.0' }).deps)).toMatchObject({ reason: 'unsupported', version: '1.1.0' });
+    reset();
+    expect(await myHermesReadiness('default', rig({ version: '1.0.8' }).deps)).toMatchObject({ ready: true, version: '1.0.8' });
     expect(procCalls).toEqual([]);
   });
 

@@ -10,7 +10,7 @@ import { parse } from 'yaml';
 import { HermesHost } from '../hermesHost';
 import { HERMES_NOT_YET_LEAD } from '../engineError';
 import { launcherPython, readHermesInstall, throughLink } from '../hermesInstall';
-import { HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesRoot, seedHermesHome, type HermesRun } from '../hermesEngine';
+import { HERMES_EXTRAS, HERMES_PREPARE_RETRY_MS, HermesPreparer, hermesPrepared, hermesRoot, seedHermesHome, type HermesRun } from '../hermesEngine';
 
 const COMMIT = 'bf0203a794a07aac3ff764972ab9087baa4e4f4e';
 // What the official installer wrote for the v0.22.5 release.
@@ -146,12 +146,16 @@ describe('seedHermesHome', () => {
   const file = () => path.join(dir, 'config.yaml');
   it('writes the setting, keeps the rest of a file, and refuses one it cannot read', () => {
     expect(seedHermesHome(dir)).toBeNull();
-    expect(parse(fs.readFileSync(file(), 'utf8'))).toEqual({ auth: { adopt_external_logins: false } });
+    expect(parse(fs.readFileSync(file(), 'utf8'))).toEqual({ auth: { adopt_external_logins: false }, security: { allow_lazy_installs: false } });
+    // A home seeded before the second setting gets it too.
+    fs.writeFileSync(file(), 'auth:\n  adopt_external_logins: false\n');
+    expect(seedHermesHome(dir)).toBeNull();
+    expect(parse(fs.readFileSync(file(), 'utf8')).security).toEqual({ allow_lazy_installs: false });
     fs.writeFileSync(file(), '# mine\nmodel:\n  default: m1\nauth:\n  adopt_external_logins: true\n  other: 1\n');
     expect(seedHermesHome(dir)).toBeNull();
     const text = fs.readFileSync(file(), 'utf8');
     expect(text).toContain('# mine');
-    expect(parse(text)).toEqual({ model: { default: 'm1' }, auth: { adopt_external_logins: false, other: 1 } });
+    expect(parse(text)).toEqual({ model: { default: 'm1' }, auth: { adopt_external_logins: false, other: 1 }, security: { allow_lazy_installs: false } });
     for (const bad of ['a: [1', '- a\n- b\n', 'auth: yes please\n']) {
       fs.writeFileSync(file(), bad);
       expect(seedHermesHome(dir)).toMatch(/config\.yaml/);
@@ -173,9 +177,15 @@ describe('HermesPreparer', () => {
     expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('preparing');
     await (first as { done: Promise<void> }).done;
     expect(run).toHaveBeenCalledTimes(1);
-    expect(run.mock.calls[0][1]).toEqual(['pm', 'install', '--extra', 'acp', '--extra', 'mcp']);
+    expect(run.mock.calls[0][1]).toEqual(['pm', 'install', ...HERMES_EXTRAS.flatMap((e) => ['--extra', e])]);
     expect(p.ensure(dir, inst, 'hermes', {}).state).toBe('ready');
     expect(new HermesPreparer(run).ensure(dir, inst, 'hermes', {}).state).toBe('ready');
+    // A copy built with fewer packages (an older wmux) is built again.
+    const marker = path.join(dir, '.wmux-prepared.json');
+    const done = fs.readFileSync(marker, 'utf8');
+    fs.writeFileSync(marker, JSON.stringify({ checkout: inst.checkout, commit: inst.commit }));
+    expect(hermesPrepared(dir, inst)).toBe(false);
+    fs.writeFileSync(marker, done);
     expect(p.ensure(dir, { ...inst, commit: 'c'.repeat(40) }, 'hermes', {}).state).toBe('preparing');
   });
 
@@ -226,7 +236,8 @@ describe('HermesHost before R is ready', () => {
     const spawn = await host.policyFor({ botId: 'bot-0000000a' } as never).prepare();
     expect(spawn).toMatchObject({ ok: false });
     expect((spawn as { message: string }).message.startsWith(HERMES_NOT_YET_LEAD)).toBe(true);
-    expect(calls).toEqual(['pm install --extra acp --extra mcp']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^pm install --extra acp --extra mcp /);
     finish();
     await vi.waitFor(() => expect(host.setupBlocked()).toBeNull(), { timeout: 5_000 });
     await host.readiness(true);
@@ -249,7 +260,8 @@ describe('HermesHost before R is ready', () => {
     const run = vi.fn<HermesRun>(async () => ({ code: 0, stdout: '', stderr: '' }));
     const wmuxDir = path.join(dir, 'data');
     const hostOf = (exe: string) => new HermesHost({ wmuxDir: () => wmuxDir, resolveExe: () => exe, readInstall: read, run, log: () => undefined });
-    expect(await hostOf(install({ stamp: { baseVersion: '0.23.0' } })).readiness()).toMatchObject({ reason: 'unsupported', version: '0.23.0' });
+    expect(await hostOf(install({ stamp: { baseVersion: '1.1.0' } })).readiness()).toMatchObject({ reason: 'unsupported', version: '1.1.0' });
+    expect(await hostOf(install({ stamp: { baseVersion: '1.0.5' } })).readiness()).toMatchObject({ reason: 'outdated', message: expect.stringContaining('1.0.6') });
     expect(await hostOf(install({ stamp: { baseVersion: '0.21.9' } })).readiness()).toMatchObject({ reason: 'outdated' });
     // No stamp: told to update; a release from before it says its version in the module.
     fs.rmSync(path.join(dir, 'home', '.hermes', 'hermes-agent', 'install-stamp.json'));
@@ -258,6 +270,10 @@ describe('HermesHost before R is ready', () => {
     write(path.join(dir, 'home', '.hermes', 'hermes-agent', 'hermes_cli', '__init__.py'), '__version__ = "0.19.0"\n');
     expect(await hostOf(old).readiness()).toMatchObject({ reason: 'outdated', version: '0.19.0' });
     expect(await hostOf(install({ stamp: { distance: 3 } })).readiness()).toMatchObject({ reason: 'main-branch', command: 'hermes update --set-channel stable; hermes update' });
+    const plugin = path.join(hermesRoot(wmuxDir), 'plugins', 'x', 'plugin.yaml');
+    write(plugin, '');
+    expect(await hostOf(install({ stamp: { baseVersion: '1.0.8' } })).readiness()).toMatchObject({ reason: 'plugins', version: '1.0.8', place: path.join(hermesRoot(wmuxDir), 'plugins') });
+    fs.rmSync(path.join(hermesRoot(wmuxDir), 'plugins'), { recursive: true });
     write(path.join(hermesRoot(wmuxDir), 'config.yaml'), 'a: [1');
     const host = hostOf(install());
     expect(await host.readiness()).toMatchObject({ reason: 'unknown' });

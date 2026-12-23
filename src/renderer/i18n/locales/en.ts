@@ -7089,6 +7089,7 @@ export const en = {
   'botsPage.hermes.updating': "Hermes is being updated. This line checks again by itself.",
   'botsPage.hermes.preparing': "wmux is getting its own copy of what Hermes needs, about 400 MB, in {place}. This can take a few minutes the first time.",
   'botsPage.hermes.prepareFailed': "wmux couldn't get its own copy of what Hermes needs. It tries again by itself every few minutes.",
+  'botsPage.hermes.plugins': "wmux's own Hermes has plugins, and bots run without any. Remove what is in {place}, then check again.",
   'botsPage.hermes.notSetUp': "wmux runs its own Hermes, separate from yours, and never reads your Hermes's settings or keys. So you pick a model and sign in once more there.",
   'botsPage.hermes.setup': "Set up Hermes for wmux",
   'botsPage.hermes.setupOpened': "Finish the Hermes setup in the terminal tab, then come back to Bots.",
