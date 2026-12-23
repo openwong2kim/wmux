@@ -865,21 +865,48 @@ function useSecondTick(on: boolean): number {
   return now;
 }
 
+/** How long the buttons of a turn that follows a stopped one take no click:
+ *  the second click of a double click would stop it too. */
+const NEXT_TURN_HOLD_MS = 1_000;
+/** The turn (its wake) last stopped here, per bot, until the hold of the next
+ *  one is over. Not in the line's state: the line goes between two turns. */
+const stoppedTurns = new Map<string, string>();
+
 /** One bot's running turn in the rail: "<bot> working · 0:14", its queue,
  *  and Stop — the turn only, neutral (the profile's Stop also ends its
- *  workers). The outcome is a toast. */
-function TurnLine({ row, t, now, readOnly }: { row: FactoryBotRow; t: T; now?: number; readOnly: boolean }) {
+ *  workers). While the owner's message waits behind it (`ahead`: how many
+ *  wakes run before that one), also Stop and send now. The outcome is a
+ *  toast. */
+function TurnLine({ row, ahead, t, now, readOnly }: { row: FactoryBotRow; ahead?: number; t: T; now?: number; readOnly: boolean }) {
   const [busy, setBusy] = useState(false);
   const started = row.status?.currentTurn?.startedAt;
   const tick = useSecondTick(now === undefined);
   const at = now ?? tick;
   const queued = row.status?.queueDepth ?? 0;
-  const stop = async () => {
+  const wakeId = row.status?.currentTurn?.wakeId;
+  const botId = row.bot.id;
+  const [, setHeldOver] = useState(0);
+  const stoppedWake = stoppedTurns.get(botId);
+  const held = stoppedWake !== undefined && stoppedWake !== wakeId;
+  useEffect(() => {
+    if (!held) return undefined;
+    const id = window.setTimeout(() => {
+      stoppedTurns.delete(botId);
+      setHeldOver((n) => n + 1);
+    }, NEXT_TURN_HOLD_MS);
+    return () => window.clearTimeout(id);
+  }, [held, botId, wakeId]);
+  const stop = async (send = false) => {
+    if (wakeId) stoppedTurns.set(botId, wakeId);
     setBusy(true);
     try {
-      const r = await getFactoryBotPort().act('interrupt', row.bot.id);
+      // Only the turn shown: one that ended by itself first needs no stop,
+      // and what waited runs already.
+      const r = await getFactoryBotPort().act('interrupt', row.bot.id, undefined, wakeId);
+      if (wakeId && (r.code === 'turn_changed' || r.code === 'not_running')) return;
+      const stopped = !send ? 'botsPage.chat.turnStopped' : ahead ? 'botsPage.chat.stoppedEarlierFirst' : 'botsPage.chat.stoppedSending';
       useStore.getState().pushToast({
-        message: r.ok ? t('botsPage.chat.turnStopped', { name: row.bot.name }) : (r.message || t('botsPage.chat.turnStopFailed', { name: row.bot.name })),
+        message: r.ok ? t(stopped, { name: row.bot.name }) : (r.message || t('botsPage.chat.turnStopFailed', { name: row.bot.name })),
         level: r.ok ? 'info' : 'error',
       });
     } catch (err) {
@@ -895,13 +922,19 @@ function TurnLine({ row, t, now, readOnly }: { row: FactoryBotRow; t: T; now?: n
         {t('botsPage.chat.botWorking', { name: row.bot.name })}
         {typeof started === 'number' && <span className="tabular-nums text-[var(--text-muted)]">{` · ${elapsed(at - started)}`}</span>}
         {queued > 0 && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.queued', { count: queued })}`}</span>}
+        {!!ahead && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.chat.earlierFirst')}`}</span>}
       </span>
+      {!readOnly && ahead !== undefined && wakeId && (
+        <Button size="sm" variant="secondary" className="ml-auto" disabled={busy || held} data-bots-turn-send-now={row.bot.id} onClick={() => void stop(true)}>
+          {t('botsPage.chat.stopAndSend')}
+        </Button>
+      )}
       {!readOnly && (
         <Button
           size="sm"
           variant="secondary"
-          className="ml-auto"
-          disabled={busy}
+          className={ahead !== undefined && wakeId ? '' : 'ml-auto'}
+          disabled={busy || held}
           data-bots-turn-stop={row.bot.id}
           aria-label={t('botsPage.chat.stopTurnName', { name: row.bot.name })}
           onClick={() => void stop()}
@@ -1017,7 +1050,7 @@ const RAIL_ROWS_MAX = 3;
  *  card). Nothing at all while nothing works; with the bots off, no turns
  *  and no Stop or Resume. */
 function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOpen }: {
-  turns: readonly FactoryBotRow[];
+  turns: ReturnType<typeof conversationTurns>;
   tasks: readonly BotTaskView[];
   t: T;
   now?: number;
@@ -1034,7 +1067,7 @@ function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOp
   const more = rows.length - shownRows.length;
   return (
     <div className="wmux-bots-rail" data-bots-rail role="group" aria-label={t('botsPage.chat.rail')}>
-      {live.map((row) => <TurnLine key={row.bot.id} row={row} t={t} now={now} readOnly={readOnly} />)}
+      {live.map(({ row, ahead }) => <TurnLine key={row.bot.id} row={row} ahead={ahead} t={t} now={now} readOnly={readOnly} />)}
       {shownRows}
       {(more > 0 || all) && rows.length > RAIL_ROWS_MAX && (
         <button

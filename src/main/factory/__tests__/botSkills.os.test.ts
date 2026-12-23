@@ -586,6 +586,79 @@ describe('skill store: main keeps the approval record', () => {
     expect(s.index(A)).toEqual([]);
   });
 
+  it('a proposal that holds the value of a key stored since is not approved, in SKILL.md or a reference; without it, it is', () => {
+    const s = store();
+    const inBody = propose(s, A, 'body', `${skillMd('body')}\nUse abcdefgh to sign in.\n`);
+    const inRef = propose(s, A, 'ref', undefined, [{ name: 'login.md', content: 'Use abcdefgh to sign in.' }]);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(s.approve(A, 'body', inBody.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringMatching(/^SKILL\.md holds the value of a stored key/) });
+    expect(s.approve(A, 'ref', inRef.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringMatching(/^login\.md holds/) });
+    expect(s.approved(A)).toEqual([]);
+    // Also as the description reads, whatever its text looks like.
+    __resetRedactedSecretsForTesting();
+    const quoted = skillMd('quoted').replace(/^description:.*$/m, "description: 'Sign in with pa''ss-word1'");
+    const inDescription = propose(s, A, 'quoted', quoted);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: "pa'ss-word1" }]);
+    expect(s.approve(A, 'quoted', inDescription.hash)).toMatchObject({ ok: false, code: 'invalid' });
+    expect(s.propose(A, { name: 'again', content: quoted.replace('name: quoted', 'name: again'), reason: 'x' })).toMatchObject({ ok: false, code: 'invalid' });
+    __resetRedactedSecretsForTesting();
+    expect(s.approve(A, 'ref', inRef.hash)).toMatchObject({ ok: true });
+  });
+
+  it('a denied proposal that holds a stored key is kept with the key\'s name in its place, or not at all', () => {
+    const s = store();
+    const deniedDir = (name: string, hash: string) => path.join(botSkillsRoot(wmuxDir, A), name, 'denied', hash.slice(0, 16));
+    const both = propose(s, A, 'both', `${skillMd('both')}\nUse abcdefgh to sign in.\n`, [{ name: 'login.md', content: 'Use abcdefgh to sign in.' }]);
+    const quoted = propose(s, A, 'quoted', skillMd('quoted').replace(/^description:.*$/m, "description: 'Sign in with pa''ss-word1'"));
+    const clean = propose(s, A, 'clean');
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }, { name: 'SITE_PASSWORD', value: "pa'ss-word1" }]);
+    for (const [name, p] of [['both', both], ['quoted', quoted], ['clean', clean]] as const) expect(s.deny(A, name, p.hash)).toMatchObject({ ok: true });
+    const read = (...p: string[]) => fs.readFileSync(path.join(...p), 'utf8');
+    expect(read(deniedDir('both', both.hash), 'SKILL.md')).toContain('Use [secret:TEST_API_KEY] to sign in.');
+    expect(read(deniedDir('both', both.hash), 'references', 'login.md')).toBe('Use [secret:TEST_API_KEY] to sign in.');
+    // Written another way in the file, it cannot be replaced there.
+    expect(fs.existsSync(deniedDir('quoted', quoted.hash))).toBe(false);
+    expect(read(deniedDir('clean', clean.hash), 'SKILL.md')).toBe(skillMd('clean'));
+    for (const name of ['both', 'quoted', 'clean']) {
+      expect(fs.readdirSync(path.join(botSkillsRoot(wmuxDir, A), name)).filter((n) => n !== 'denied')).toEqual([]);
+    }
+  });
+
+  it('the text of the file and its description are checked apart: a value across the two is none', () => {
+    const s = store();
+    const p = propose(s, A, 'split', `${skillMd('split').replace(/^description:.*$/m, 'description: efgh for the owner')}\nabcd`);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(s.approve(A, 'split', p.hash)).toMatchObject({ ok: true });
+  });
+
+  it('a denied proposal that cannot be checked is not kept: front matter broken by the masking, or files that cannot be read', () => {
+    const s = store();
+    const at = (name: string) => path.join(botSkillsRoot(wmuxDir, A), name);
+    const named = propose(s, A, 'abcdefgh', skillMd('abcdefgh').replace(/^description:.*$/m, 'description: "Use \\u0061bcdefgh"'));
+    const unread = propose(s, A, 'unread', skillMd('unread'), [{ name: 'login.md', content: 'x' }]);
+    fs.writeFileSync(path.join(at('unread'), 'proposed', 'references', 'login.md'), 'x'.repeat(SKILL_LIMITS.BODY_MAX + SKILL_LIMITS.REFERENCES_TOTAL_MAX + 1));
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    for (const [name, p] of [['abcdefgh', named], ['unread', unread]] as const) {
+      expect(s.deny(A, name, p.hash)).toMatchObject({ ok: true });
+      expect([fs.existsSync(path.join(at(name), 'proposed')), fs.readdirSync(path.join(at(name), 'denied'))]).toEqual([false, []]);
+    }
+  });
+
+  it('at start, a proposal folder no record names is shelved as a denied one is; a waiting one stays', () => {
+    const s = store();
+    const at = (name: string) => path.join(botSkillsRoot(wmuxDir, A), name);
+    const p = propose(s, A, 'report', skillMd('report', '1.0.0', 'Use abcdefgh to sign in.'));
+    propose(s, A, 'waiting');
+    fs.cpSync(path.join(at('report'), 'proposed'), path.join(dir, 'copy'), { recursive: true });
+    expect(s.deny(A, 'report', p.hash)).toMatchObject({ ok: true });
+    fs.cpSync(path.join(dir, 'copy'), path.join(at('report'), 'proposed'), { recursive: true });
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(store().shelveLeftovers()).toBe(1);
+    expect(fs.existsSync(path.join(at('report'), 'proposed'))).toBe(false);
+    expect(fs.readFileSync(path.join(at('report'), 'denied', p.hash.slice(0, 16), 'SKILL.md'), 'utf8')).toContain('Use [secret:TEST_API_KEY] to sign in.');
+    expect(fs.existsSync(path.join(at('waiting'), 'proposed', 'SKILL.md'))).toBe(true);
+  });
+
   it('refuses a skill that holds the value of a stored secret', () => {
     setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
     const s = store();
@@ -711,6 +784,16 @@ describe('skill_propose → approval card → load', () => {
     expect(close).toBe(lines.length - 1);
     expect(lines.slice(open + 1, close)).toContain('  ```');
     expect(lines.slice(open + 1, close).some((l) => l.includes('[the guide](https://example.com/a)'))).toBe(true);
+  });
+
+  it('a skill that holds a key stored since it was proposed is not loaded, and the owner and the bot are told why', async () => {
+    const r = approvalRig();
+    const res = await r.call('skill.propose', { name: 'report', content: skillMd('report', '1.0.0', 'Use abcdefgh to sign in.'), reason: 'r' });
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(r.svc.decide({ requestId: res.approvalId, decision: 'approve' }, 'desktop')).toMatchObject({ ok: false, code: 'stale', message: expect.stringContaining('propose the skill again with the key\'s name') });
+    expect(r.svc.get(res.approvalId as string)).toMatchObject({ state: 'expired' });
+    expect(r.skills.approved(A)).toEqual([]);
+    expect(r.notices).toEqual(['The owner approved the skill report 1.0.0, but it was not loaded.']);
   });
 
   it('a decision that cannot be stored loads nothing; a skill that cannot load takes the decision back', async () => {
