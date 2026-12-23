@@ -275,6 +275,14 @@ export function skillFilesDiff(before: SkillFiles | null, after: SkillFiles): st
   return parts.join('\n');
 }
 
+/** The first of a skill's files that holds a stored key's value, its
+ *  description as it reads included, or null. */
+function storedKeyIn(files: SkillFiles): string | null {
+  const fm = parseSkillFrontmatter(files.content);
+  const main = { name: SKILL_FILE, content: `${files.content}\n${fm.ok ? fm.frontmatter.description : ''}` };
+  return [main, ...files.references].find((f) => redactStoredSecrets(f.content) !== f.content)?.name ?? null;
+}
+
 /** A proposal's files, checked: the front matter (its name is the skill's),
  *  the size limits, the reference names, and no stored secret's value in
  *  them (the secrets held now). */
@@ -856,8 +864,8 @@ export class BotSkillStore {
     const fm = parseSkillFrontmatter(files.content);
     if (!fm.ok || fm.frontmatter.name !== name) return refuse('stale', `the proposal of ${name} on disk is not the one on the card`);
     // Checked when it was proposed, and again here: a key may have been stored since.
-    const keyIn = [{ name: SKILL_FILE, content: `${files.content}\n${fm.frontmatter.description}` }, ...files.references].find((f) => redactStoredSecrets(f.content) !== f.content);
-    if (keyIn) return refuse('invalid', `${keyIn.name} holds the value of a stored key; ask the bot to propose the skill again with the key's name instead`);
+    const keyIn = storedKeyIn(files);
+    if (keyIn) return refuse('invalid', `${keyIn} holds the value of a stored key; ask the bot to propose the skill again with the key's name instead`);
     const live = path.join(d.dir, SKILL_FILE);
     const liveRefs = path.join(d.dir, REFERENCES_DIR);
     let tmp: string | null = null;
@@ -960,7 +968,9 @@ export class BotSkillStore {
     return { ok: true, skill: view(next, false), ...(meta.proposed?.approvalId ? { approvalId: meta.proposed.approvalId } : {}) };
   }
 
-  /** proposed/ → denied/<hash>/, keeping the newest DENIED_KEEP. */
+  /** proposed/ → denied/<hash>/, keeping the newest DENIED_KEEP. One that
+   *  holds a stored key's value is kept with the key's name in its place, or
+   *  not at all when it cannot be written so. */
   private shelveProposal(dir: string, hash: string): void {
     const proposedDir = path.join(dir, PROPOSED_DIR);
     const st = lstatOrNull(proposedDir);
@@ -975,7 +985,23 @@ export class BotSkillStore {
     fs.mkdirSync(deniedRoot, { recursive: true, mode: 0o700 });
     const target = path.join(deniedRoot, hash.slice(0, 16));
     fs.rmSync(target, { recursive: true, force: true });
-    fs.renameSync(proposedDir, target);
+    const files = this.readVersion(proposedDir);
+    if (files && storedKeyIn(files)) {
+      const masked: SkillFiles = { content: redactStoredSecrets(files.content), references: files.references.map((f) => ({ name: f.name, content: redactStoredSecrets(f.content) })) };
+      let tmp: string | null = null;
+      try {
+        if (!storedKeyIn(masked)) {
+          tmp = this.writeFresh(dir, masked);
+          fs.renameSync(tmp, target);
+          tmp = null;
+        }
+      } finally {
+        removeQuietly(tmp);
+        fs.rmSync(proposedDir, { recursive: true, force: true });
+      }
+    } else {
+      fs.renameSync(proposedDir, target);
+    }
     const kept = fs.readdirSync(deniedRoot)
       .map((n) => ({ n, at: lstatOrNull(path.join(deniedRoot, n))?.mtimeMs ?? 0 }))
       .sort((a, b) => b.at - a.at);
