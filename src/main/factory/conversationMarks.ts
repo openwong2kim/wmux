@@ -86,19 +86,21 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const conversation = ids.get(botId);
   const signedIn = m?.signedIn === true || heldForWake.has(botId);
   if (!conversation || (!signedIn && !m?.tainted)) return undefined;
-  return { botId, conversation, tainted: true, ...(signedIn ? { signedIn: true as const } : {}) };
+  return { botId, conversation, tainted: true, ...(signedIn ? { signedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
 }
 
 /** The mark that reading words with these marks would add to the bot's
  *  conversation, or null. A signed-in task's data counts whoever wrote it;
- *  outside text only in the bot's own words. Its own words from another
+ *  outside text only in the bot's own words. Its own words from an earlier
  *  conversation count even when this one is marked by now, but for outside
- *  text in a wake's own conversation, which is marked from its start. */
+ *  text in a wake's own conversation, which is marked from its start. What
+ *  the bot wrote in a wake's own conversation counts for nothing here: its
+ *  owner answers those cards ("answer that mail"). */
 export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
   const m = marks.get(botId);
   if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
-  if (s.conversation === ids.get(botId)) return null;
+  if (s.ofWake || s.conversation === ids.get(botId)) return null;
   if (s.signedIn) return 'signedIn';
   return s.tainted && !(ofWake.has(botId) && m?.tainted) ? 'tainted' : null;
 }

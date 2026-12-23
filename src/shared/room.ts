@@ -293,6 +293,9 @@ export interface CardMarks {
   conversation: string;
   tainted?: true;
   signedIn?: true;
+  /** One wake's own conversation (a mail, a mention, a look around), thrown
+   *  away with it. */
+  ofWake?: true;
 }
 
 /** A card as a bot's tool returns it: without main's marks. Pure. */

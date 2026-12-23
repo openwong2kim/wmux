@@ -939,11 +939,19 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'Private figures' });
       expect((handleRoomSearch({ query: 'figures' }, asBot(b), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
       expect(conversationMarks(b.id)).toEqual({ tainted: true, signedIn: true });
+      // What it wrote in a wake's own conversation it reads unmarked.
+      endConversation(a.id);
+      startConversation(a.id, { tainted: true, signedIn: false }, { ofWake: true });
+      expect(stored((await card('A mail came in')).card.id)).toMatchObject({ tainted: true, ofWake: true });
+      startConversation(a.id, clean, { fresh: true });
+      expect((handleRoomSearch({ query: 'mail' }, asBot(a), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
+      expect(conversationMarks(a.id)).toEqual(clean);
       // A restart keeps the stamp.
       const again = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined });
       expect(again.get('ws1', outside.card.id)?.marks).toEqual(stored(outside.card.id));
       // An attempt that starts over gets its earlier post back, and its marks.
       const twice = () => handleRoomPost({ kind: 'status', title: 'Said once', threadId: dm, clientPostId: 'k-1' }, asBot(a), s.deps);
+      markConversation(a.id, 'signedIn');
       await twice();
       endConversation(a.id);
       startConversation(a.id, clean, { fresh: true });
