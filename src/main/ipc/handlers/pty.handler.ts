@@ -38,6 +38,8 @@ import { namesCodex } from '../../../shared/codexWorkerGuard';
 import { getMcpTarget } from '../../../shared/mcpTargets';
 import { readTargetStatus } from '../../../shared/mcpRegistration';
 import { revokeSecretGrant, secretEnvForCreate } from '../../factory/secretGrants';
+import { LOCKED_MEANWHILE } from '../../factory/vaultAccess';
+import { vaultLockGeneration } from '../../factory/vaultLock';
 import { noteSessionAgentLaunched, noteSessionInput, noteTaskWorkerLaunched } from '../../factory/agentGoneFacts';
 import { beginPaneRelaunch, getWorkerSlots, launchStillCurrent, startsAgent } from '../../factory/workerSlots';
 import { withLaunchSessionPin } from '../../agents/launchSessionPin';
@@ -1072,6 +1074,7 @@ export function registerPTYHandlers(
       const botWorker = botWorkerForCreate(options);
       // A bot worker's named secrets, from its single-use grant: they go to
       // the daemon apart from `env` (DaemonCreateSessionParams.secretEnv).
+      const lockGeneration = vaultLockGeneration();
       const grantEnv = secretEnvForCreate(options, botWorker);
       const grantedCwd = options?.cwd;
       // Its signed-in connections' gateway leases: their bearers join the
@@ -1380,6 +1383,9 @@ export function registerPTYHandlers(
           gateway?.open.close();
         },
       }, async () => {
+        // The owner's Lock all since the keys were given out: they are not
+        // sent. No await between this and the send.
+        if ((grantEnv || gateway) && vaultLockGeneration() !== lockGeneration) throw new Error(`PTY_CREATE: ${LOCKED_MEANWHILE}`);
         result = await daemonClient.rpc('daemon.createSession', {
           id: sessionId,
           cmd: shell,

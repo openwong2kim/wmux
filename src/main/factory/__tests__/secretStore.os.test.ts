@@ -442,6 +442,87 @@ describe('a key\'s rule', () => {
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).retired).toEqual([expect.objectContaining({ name: 'NPM_TOKEN', at: start + 41 * day })]);
   });
 
+  it('Lock all: every key is refused, a connection\'s too, across a restart and in an older wmux, until it is unlocked', () => {
+    const s = open();
+    s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+    s.set('GH_TOKEN', `${VALUE}-open`);
+    s.set('API_KEY', `${VALUE}-conn`, { connectorId: 'con-0000000a' });
+    const given = s.release({ names: ['GH_TOKEN'], botId: B }, { actor: 'bot', purpose: 'worker' });
+    expect(s.lock(true)).toEqual({ ok: true, saved: true });
+    const all = (x: SecretStore) => [code(x, A), x.refusal({ names: ['GH_TOKEN'], botId: B })?.code, x.refusal({ names: [], connectionNames: ['API_KEY'] })?.code, x.refusal({ names: [] })?.code];
+    expect(all(s)).toEqual(['locked', 'locked', 'locked', 'locked']);
+    expect(s.release({ names: [] }, OWNER)).toMatchObject({ ok: false, refusal: { code: 'locked' } });
+    expect(given.ok && given.again()).toBeNull();
+    // Whose each is does not change; a key can still be stored.
+    expect([s.accessRefusal({ names: ['NPM_TOKEN'], botId: B })?.code, s.accessRefusal({ names: ['GH_TOKEN'], botId: B })]).toEqual(['not_yours', null]);
+    expect(s.set('PYPI_TOKEN', 'pypi-0123456789')).toMatchObject({ ok: true });
+
+    const old = new OldSecretStore({ file, crypto: fakeCrypto() });
+    old.load();
+    for (const n of ['NPM_TOKEN', 'GH_TOKEN', 'API_KEY', 'PYPI_TOKEN']) expect(old.values([n])).toEqual({ ok: false, missing: [n] });
+    expect(redactStoredSecrets(`${VALUE}-open pypi-0123456789`)).toBe('[secret:GH_TOKEN] [secret:PYPI_TOKEN]');
+    old.set('NEW_TOKEN', 'new-0123456789');
+    old.markUsed(['NEW_TOKEN'], B);
+
+    const back = open();
+    expect(back.locked).toMatchObject({ saved: true });
+    expect([...all(back), back.refusal({ names: ['NEW_TOKEN'], botId: B })?.code]).toEqual(['locked', 'locked', 'locked', 'locked', 'locked']);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).secrets).toEqual([]);
+    expect(back.lock(false)).toEqual({ ok: true, saved: true });
+    expect(given.ok && given.again()).toBeNull();
+    const free = open();
+    expect(free.locked).toBeNull();
+    expect([code(free, A), code(free, B), free.refusal({ names: ['GH_TOKEN', 'PYPI_TOKEN', 'NEW_TOKEN'], botId: B }), free.refusal({ names: [], connectionNames: ['API_KEY'] })]).toEqual([null, 'not_yours', null, null]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'factory', 'secret-rules.json'), 'utf8')).items.map((i: { name: string }) => i.name)).toEqual(['NPM_TOKEN']);
+  });
+
+  it('a lock with no key stored is kept too; one that cannot be written holds until the run ends, and a saved one stays when its unlock cannot', () => {
+    const empty = open();
+    expect(empty.lock(true)).toEqual({ ok: true, saved: true });
+    const again = open();
+    expect(again.locked).toMatchObject({ saved: true });
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); });
+    try {
+      expect(again.lock(false)).toMatchObject({ ok: false, code: 'write_failed' });
+      expect(again.refusal({ names: [] })?.code).toBe('locked');
+    } finally {
+      rename.mockRestore();
+    }
+    expect(again.lock(false)).toMatchObject({ ok: true });
+    again.set('NPM_TOKEN', VALUE);
+    fs.writeFileSync(path.join(dir, 'factory', 'secret-rules.json'), '{');
+    const broken = open();
+    expect(broken.lock(true)).toEqual({ ok: true, saved: false });
+    expect(code(broken, A)).toBe('locked');
+    broken.markUsed(['NPM_TOKEN'], A);
+    expect(fs.readFileSync(path.join(dir, 'factory', 'secret-rules.json'), 'utf8')).toBe('{');
+    expect(broken.lock(false)).toMatchObject({ ok: true });
+    expect(code(broken, A)).toBeNull();
+  });
+
+  it('stopped at any point, a lock and an unlock leave the keys refused or as they were, never half given out', () => {
+    for (const on of [true, false]) {
+      for (let at = 0; at < 3; at += 1) {
+        fs.rmSync(path.join(dir, 'factory'), { recursive: true, force: true });
+        const s = open();
+        s.set('NPM_TOKEN', VALUE, { requestedBy: A });
+        s.set('GH_TOKEN', `${VALUE}-open`);
+        if (!on) s.lock(true);
+        const rename = fs.renameSync;
+        let n = 0;
+        // A crash: from the write `at` on, nothing reaches the disk.
+        const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (n >= at) throw new Error('crash'); n += 1; rename(from, to); });
+        s.lock(on);
+        spy.mockRestore();
+        const back = open();
+        expect([on, at, code(back, B)]).toEqual([on, at, back.locked ? 'locked' : 'not_yours']);
+        back.lock(false);
+        expect(back.release({ names: ['GH_TOKEN'], botId: B }, { actor: 'bot', purpose: 'worker' })).toMatchObject({ ok: true, env: { GH_TOKEN: `${VALUE}-open` } });
+        expect(code(back, A)).toBeNull();
+      }
+    }
+  });
+
   it('a missing or broken rules file refuses the restricted keys, and a broken one is never written over', () => {
     const s = open();
     s.set('NPM_TOKEN', VALUE, { requestedBy: A });
@@ -655,6 +736,15 @@ describe('secret grants', () => {
     expect(resolveSecretGrant(id, spawn)).toEqual({ ok: true, env: { NPM_TOKEN: VALUE }, botId: 'bot-0000abcd', names: ['NPM_TOKEN'] });
     expect(resolveSecretGrant(id, spawn)).toMatchObject({ ok: false });
     expect(store.list()[0].lastUsed?.botId).toBe('bot-0000abcd');
+  });
+
+  it('Lock all voids what was minted before it, unlocked again since or not; its refusal leads to no key request', () => {
+    const [first, second] = [mint(), mint()];
+    store.lock(true);
+    expect(resolveSecretGrant(first, spawn)).toMatchObject({ ok: false, reason: expect.stringMatching(/the owner locked all keys.*do not ask for a key with secret_request/) });
+    store.lock(false);
+    expect(resolveSecretGrant(second, spawn)).toMatchObject({ ok: false, reason: expect.stringMatching(/locked all keys while it was starting/) });
+    expect(resolveSecretGrant(mint(), spawn).ok).toBe(true);
   });
 
   it('a rule changed after the mint refuses the launch, and a launch that failed is noted beside its use', () => {

@@ -66,6 +66,8 @@ const secretPort: BotSecretPort = {
   decline: async (req) => { declined.push(req); return declineAnswer; },
   allow: async (req) => { allowed.push(req); return { ok: true }; },
   rule: async (req) => { ruled.push(req); return { ok: true, entry: { name: req.name, createdAt: 1, updatedAt: 1 } }; },
+  lock: async () => ({ ok: true, saved: true }),
+  stopHolders: async () => ({ ok: true, stopped: 0, left: 0 }),
   delete: async () => ({ ok: true }),
   login: async () => ({ ok: true as const, service: 'github' as const, signedIn: false }),
 };
@@ -206,5 +208,32 @@ describe('OwnerRequestAnswers', () => {
     expect(container.querySelector('[data-testid="factory-key-bots-NPM_TOKEN"]')?.textContent).toContain('Wmux Dev');
     await act(async () => (container.querySelector('[data-testid="factory-key-open-NPM_TOKEN"]') as HTMLButtonElement).click());
     expect(ruled).toEqual([{ name: 'NPM_TOKEN', bots: null }]);
+  });
+
+  it('Lock all keys is one switch, there with no key stored too; locked, it says how many workers hold a key and what Stop did', async () => {
+    let locked: { at: number; saved: boolean; holders: number } | undefined;
+    const asked: boolean[] = [];
+    const port: BotSecretPort = {
+      ...secretPort,
+      list: async () => ({ ok: true, secrets: [], ...(locked ? { locked } : {}) }),
+      lock: async (on) => { asked.push(on); locked = on ? { at: 1, saved: false, holders: 3 } : undefined; return { ok: true, saved: false }; },
+      stopHolders: async () => { locked = { at: 1, saved: false, holders: 1 }; return { ok: true, stopped: 2, left: 1 }; },
+    };
+    act(() => root.render(<BotSecretsSection t={t} port={port} now={2} />));
+    await flush();
+    const click = (id: string) => act(async () => (container.querySelector(`[data-testid="${id}"]`) as HTMLElement).click());
+    expect(container.querySelector('[data-testid="factory-keys-holders"]')).toBeNull();
+    await click('factory-keys-lock');
+    await flush();
+    expect(container.textContent).toContain('settings.factory.keysLockUnsaved');
+    expect(container.querySelector('[data-testid="factory-keys-holders"]')?.textContent).toContain('settings.factory.keysHeld:{"count":3}');
+    await click('factory-keys-stop');
+    await click('factory-keys-stop-confirm');
+    await flush();
+    expect(container.querySelector('[data-testid="factory-keys-stopped"]')?.textContent).toBe('settings.factory.keysStoppedSome:{"stopped":2,"left":1}');
+    await click('factory-keys-lock');
+    await flush();
+    expect(asked).toEqual([true, false]);
+    expect(container.querySelector('[data-testid="factory-keys-stopped"]')).toBeNull();
   });
 });

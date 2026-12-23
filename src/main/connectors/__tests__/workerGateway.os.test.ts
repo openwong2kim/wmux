@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { setVaultLocked } from '../../factory/vaultLock';
 import type { SecretUse } from '../../factory/vaultLog';
 import type { AddressInfo } from 'node:net';
 import * as path from 'node:path';
@@ -23,6 +24,9 @@ import {
   WORKER_CALL_CLOSED_MESSAGE,
   WORKER_CALL_WRITE_MS, WORKER_CALL_STOP_ATTEMPTS,
   createWorkerCallWriter,
+  getWorkerGateways,
+  installWorkerGateway,
+  setWorkerGatewayOAuth,
   type GatewayOAuth,
   type WorkerCallCount,
   type WorkerGatewayDeps,
@@ -414,6 +418,37 @@ describe('WorkerGatewayRegistry', () => {
     expect(r.recordUse.mock.calls).toEqual([[{ actor: 'bot', purpose: 'worker_connection', botId: 'bot-00000001', taskId: 'wtask-1', signIns: ['notion'] }]]);
     r.recordUse.mockReturnValue(false);
     await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-2', connectors: [r.connector()!] })).rejects.toThrow(/record of its use/);
+  });
+
+  it('Lock all: no lease opens, no token is read, and the reason is the lock', async () => {
+    const r = await rig();
+    const token = vi.spyOn(r.oauth, 'accessToken');
+    setVaultLocked(true);
+    try {
+      await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [r.connector()!] })).rejects.toThrow(/locked all keys/);
+      expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth: r.oauth, sandbox: async () => ({ ok: true }), listTools: vi.fn(), recordUse: () => true })).toMatch(/locked all keys/);
+    } finally {
+      setVaultLocked(false);
+    }
+    expect(token).not.toHaveBeenCalled();
+  });
+
+  it('Lock all closes the running app\'s leases, and their tasks\' bots are told why', async () => {
+    const up = await upstream();
+    const connector = connectorAt(up.url);
+    const notice = vi.fn();
+    setWorkerGatewayOAuth(fakeOAuth(VENDOR_TOKEN));
+    const off = installWorkerGateway({ connector: () => connector, forBot: () => [connector], taskOpen: () => true, botMayRun: () => true, notice, recordUse: () => true, platform: 'darwin', redact: () => undefined });
+    try {
+      const open = await getWorkerGateways()!.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [connector] });
+      open.bind('daemon-1');
+      setVaultLocked(true);
+      expect(notice.mock.calls).toEqual([[{ botId: 'bot-00000001', taskId: 'wtask-1', connectorName: 'notion', reason: 'locked' }]]);
+    } finally {
+      setVaultLocked(false);
+      off();
+      setWorkerGatewayOAuth(null);
+    }
   });
 
   it('stops the first-list clock only for a list that passed every authorization check', async () => {

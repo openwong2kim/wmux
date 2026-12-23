@@ -49,7 +49,8 @@ import type { BotNoticeInput } from '../factory/botNotices';
 import { createTerminalGateway } from './terminalGateway';
 import type { ConnectorOAuth } from './connectorOAuth';
 import { setRedactedConnectorLeases } from '../factory/secretRedaction';
-import { recordSignInUse, SIGN_IN_USE_UNRECORDED } from '../factory/vaultLog';
+import { recordSignInUse, signInNotUsed } from '../factory/vaultLog';
+import { isVaultLocked, onVaultLocked } from '../factory/vaultLock';
 
 export const WORKER_GATEWAY_LIMITS = {
   /** Leases open at once: the factory's worker cap (3) times the most
@@ -102,9 +103,9 @@ export function workerGatewayEnvName(connectorId: string): string {
 export type GatewayOAuth = Pick<ConnectorOAuth, 'hasRecord' | 'accessToken' | 'revision' | 'awaitingConsent' | 'onRevision'>;
 
 /** Why a lease was closed. Only the ones the bot should hear of post a notice. */
-export type GatewayCloseReason = 'session' | 'task' | 'rollback' | 'unused' | 'daemon' | 'expired' | 'signed_out' | 'changed' | 'disposed';
+export type GatewayCloseReason = 'session' | 'task' | 'rollback' | 'unused' | 'daemon' | 'expired' | 'signed_out' | 'changed' | 'locked' | 'disposed';
 
-const NOTICE_REASONS: ReadonlySet<GatewayCloseReason> = new Set(['expired', 'signed_out', 'changed']);
+const NOTICE_REASONS: ReadonlySet<GatewayCloseReason> = new Set(['expired', 'signed_out', 'changed', 'locked']);
 
 // The sign-in service test lives in shared/connectorServices.ts, so the
 // profile's recipe checklist reads connections exactly as this gateway does.
@@ -180,6 +181,7 @@ export async function gatewayReadyRefusal(input: GatewayReadyInput): Promise<str
   if (input.connectors.length === 0) return null;
   if (!input.oauth) return 'signed-in connections are not running';
   for (const c of input.connectors) {
+    if (isVaultLocked()) return `the sign-in of ${c.name} is not used, because ${signInNotUsed()}`;
     if (input.oauth.awaitingConsent(c.id)) return `the sign-in of ${c.name} is waiting for the owner; ask them to finish it in Plugins › Connectors`;
     let token: string | undefined;
     try {
@@ -188,7 +190,7 @@ export async function gatewayReadyRefusal(input: GatewayReadyInput): Promise<str
       token = undefined;
     }
     if (!token) return `${c.name} needs the owner to sign in again: ask them to sign in to it in Plugins › Connectors`;
-    if (!input.recordUse(c)) return `the sign-in of ${c.name} is not used, because ${SIGN_IN_USE_UNRECORDED}`;
+    if (!input.recordUse(c)) return `the sign-in of ${c.name} is not used, because ${signInNotUsed()}`;
     let listed: ConnectorCheckResult;
     try {
       listed = await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` });
@@ -376,18 +378,20 @@ export class WorkerGatewayRegistry {
       if ((this.deps.oauth()?.revision(c.id) ?? -1) !== revision) throw new Error('Sign-in changed');
     };
     const headers = async (): Promise<Record<string, string>> => {
+      if (isVaultLocked()) throw new Error(`the sign-in of ${c.name} is not used, because ${signInNotUsed()}`);
       const current = this.deps.oauth();
       if (!current || current.awaitingConsent(c.id)) throw new Error('Authorization pending');
       // A refresh only: a worker never starts a sign-in.
       const token = await current.accessToken(c.id);
       if (!token) throw new Error('Sign in required');
+      if (isVaultLocked()) throw new Error('Locked meanwhile');
       return { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` };
     };
     // A sign-in that cannot be refreshed now is refused before anything starts.
     await headers();
     // One line per lease, however many requests it then serves.
     if (!(this.deps.recordUse ?? recordSignInUse)({ actor: 'bot', purpose: 'worker_connection', botId, taskId, signIns: [c.name] })) {
-      throw new Error(`the sign-in of ${c.name} is not used, because ${SIGN_IN_USE_UNRECORDED}`);
+      throw new Error(`the sign-in of ${c.name} is not used, because ${signInNotUsed()}`);
     }
     const gateway = await (this.deps.gateway ?? createTerminalGateway)({
       getConnector: () => this.deps.connector(c.id) ?? undefined,
@@ -700,6 +704,7 @@ const LOSS_WHY: Readonly<Record<string, string>> = {
   signed_out: 'its sign-in was replaced or removed',
   expired: `its lease reached its ${WORKER_GATEWAY_LIMITS.LEASE_TTL_MS / 3_600_000} hour limit`,
   changed: 'the owner changed it, turned it off or took it from this bot',
+  locked: 'the owner locked all keys and connection sign-ins',
   restart: 'wmux restarted',
 };
 
@@ -714,8 +719,8 @@ export function gatewayLossNotice(entry: LedgerEntry, connectorName: string, rea
     workspaceId: entry.ownerWorkspaceId,
     key: `worker-connection-lost:${entry.id}:${connectorName}:${reason}:${at}`,
     topic: 'worker.connection_lost',
-    title: `${connectorName} was disconnected; sign in again if needed, then resume the worker`,
-    body: `The worker of task ${entry.id} ("${entry.title}") can no longer use ${connectorName}: ${why}. Its calls to ${connectorName} now fail. Once the owner has signed in to it again (Plugins › Connectors) if they need to, resume the worker with worker_resume: it starts again in a new pane.`,
+    title: reason === 'locked' ? `${connectorName} was disconnected: all keys and sign-ins are locked` : `${connectorName} was disconnected; sign in again if needed, then resume the worker`,
+    body: `The worker of task ${entry.id} ("${entry.title}") can no longer use ${connectorName}: ${why}. Its calls to ${connectorName} now fail. Once the owner has ${reason === 'locked' ? 'unlocked them (Settings › Bots › Keys)' : 'signed in to it again (Plugins › Connectors) if they need to'}, resume the worker with worker_resume: it starts again in a new pane.`,
     threadId: taskThreadOf(entry),
     card: true,
     taskId: entry.id,
@@ -750,7 +755,9 @@ export function installWorkerGateway(deps: Omit<WorkerGatewayDeps, 'oauth'>): ()
   registry?.dispose();
   const own = new WorkerGatewayRegistry({ ...deps, oauth: () => oauthSource() });
   registry = own;
+  const offLock = onVaultLocked(() => { own.closeAll('locked'); });
   return () => {
+    offLock();
     own.dispose();
     if (registry === own) registry = null;
   };

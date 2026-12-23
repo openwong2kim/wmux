@@ -16,7 +16,8 @@ import path from 'node:path';
 import { BOT_SECRET_LIMITS, SECRET_GRANT_ID_RE, isBotSecretName, type SecretGrantId } from '../../shared/botSecret';
 import { isConnectionKey } from './connectorStore';
 import type { SecretStore } from './secretStore';
-import { secretRefusalText, type SecretRefusal } from './vaultAccess';
+import { LOCKED_MEANWHILE, secretRefusalText, type SecretRefusal } from './vaultAccess';
+import { isVaultLocked, vaultLockGeneration } from './vaultLock';
 
 export type SecretGrantSource = Pick<SecretStore, 'readyRefusal' | 'release' | 'markUsed' | 'launchFailed'>;
 
@@ -33,6 +34,8 @@ interface Grant {
   /** For the line in the log of keys' use (vaultLog.ts). */
   title?: string;
   resume?: true;
+  /** Lock all voids the grants minted before it (vaultLock.ts). */
+  lockGeneration: number;
   expiresAt: number;
 }
 
@@ -99,6 +102,7 @@ export function mintSecretGrant(input: { botId: string; taskId: string; ownerWor
     connectionNames,
     ...(input.title ? { title: input.title } : {}),
     ...(input.resume ? { resume: true as const } : {}),
+    lockGeneration: vaultLockGeneration(),
     expiresAt: now + BOT_SECRET_LIMITS.GRANT_TTL_MS,
   });
   return { ok: true, id };
@@ -131,6 +135,7 @@ export function resolveSecretGrant(
   const now = clock();
   sweep(now);
   if (!grant) return { ok: false, reason: 'the secret grant is unknown or already used' };
+  if (grant.lockGeneration !== vaultLockGeneration() && !isVaultLocked()) return { ok: false, reason: LOCKED_MEANWHILE };
   if (grant.expiresAt <= now) return { ok: false, reason: 'the secret grant expired' };
   if (!spawn.strictBotWorker) return { ok: false, reason: 'secrets go only to a bot worker\'s fan-out launch' };
   if (spawn.fanoutTaskOf !== grant.ownerWorkspaceId) return { ok: false, reason: 'the secret grant is for another workspace' };

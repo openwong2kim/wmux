@@ -1875,6 +1875,8 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SECRET_IPC.allow, req) as Promise<import('../renderer/components/Room/botSecrets').SecretDeclineResult>,
       rule: (req: { name: string; bots?: string[] | null; endsAt?: number | null }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.rule, req) as Promise<import('../renderer/components/Room/botSecrets').SecretSetResult>,
+      lock: (on: boolean) => ipcRenderer.invoke(BOT_SECRET_IPC.lock, { on }) as Promise<import('../renderer/components/Room/botSecrets').KeysLockResult>,
+      stopHolders: () => ipcRenderer.invoke(BOT_SECRET_IPC.stopHolders) as Promise<import('../renderer/components/Room/botSecrets').StopHoldersResult>,
       delete: (name: string) => ipcRenderer.invoke(BOT_SECRET_IPC.delete, { name }) as Promise<{ ok: boolean }>,
       login: (req: { workspaceId: string; cardId: string; done?: boolean }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.login, req) as Promise<import('../renderer/components/Room/botSecrets').LoginResult>,

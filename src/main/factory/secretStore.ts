@@ -22,6 +22,11 @@
 // That older wmux drops a retired value after 30 days, so its `at` is kept
 // fresh; the key itself is never lost by it.
 //
+// Lock all (`lock`) is `locked: {at}` in `secret-rules.json`. While it is on
+// every key is kept there as one with a rule is (`rule: {}` when it has
+// none), so an older wmux gives none of them out either. (Past RETIRED_MAX
+// keys that older one masks only the newest; it still gives none out.)
+//
 // `release` is the one way a value leaves: it checks the rules, writes the
 // use to the log (vaultLog.ts), then gives the values.
 //
@@ -36,6 +41,7 @@ import { BOT_SECRET_LIMITS, isBotSecretName, type BotSecretEntry } from '../../s
 import { CONNECTOR_ID_RE } from '../../shared/botConnector';
 import { isRedactableSecretValue, secretForms, setRedactedSecrets } from './secretRedaction';
 import { parseSecretRule, RULE_BOTS_MAX, ruleRefusal, type SecretRefusal, type SecretRefusalCode, type SecretRule } from './vaultAccess';
+import { setVaultLocked } from './vaultLock';
 import { SECRET_USES_DIRNAME, SecretUseLog, type SecretUse } from './vaultLog';
 
 export const SECRETS_FILE_VERSION = 1 as const;
@@ -213,6 +219,11 @@ export class SecretStore {
   /** The rules file exists but could not be read: it is not written over,
    *  and every name that may have had a rule is refused. */
   private rulesUnreadable = false;
+  /** When the owner locked all keys; null: not locked. */
+  private lockedAt: number | null = null;
+  /** The lock is on disk (false: it lasts until this run ends). */
+  private lockSaved = false;
+  private lockGeneration = 0;
   private readonly rulesFile: string;
   private readonly uses: SecretUseLog;
   private readonly now: () => number;
@@ -287,7 +298,13 @@ export class SecretStore {
         return null;
       }
     };
-    const ruled = this.readRules();
+    const { items: ruled, lockedAt } = this.readRules();
+    this.lockedAt = lockedAt;
+    this.lockSaved = lockedAt !== null;
+    setVaultLocked(lockedAt !== null);
+    // A key kept there only by the lock has no rule of its own.
+    const ruleOf = (rule: unknown): unknown => (lockedAt !== null && rule && typeof rule === 'object' && Object.keys(rule).length === 0 ? undefined : rule);
+    const withRule = (rule: unknown): { rule?: unknown } => (ruleOf(rule) === undefined ? {} : { rule });
     for (const item of Array.isArray(list) ? list : []) {
       if (!isStored(item) || this.held.has(item.name)) continue;
       let record = cleanRecord(item);
@@ -298,22 +315,22 @@ export class SecretStore {
         if (own.record.updatedAt >= record.updatedAt) record = own.record;
         ruled.delete(record.name);
         rewrite = true;
-      }
+      } else if (lockedAt !== null) rewrite = true;
       const value = valueOf(record);
       if (value === null) this.log(`${record.name} cannot be decrypted here; enter it again to use it`);
-      this.held.set(record.name, { record, value, ...(own ? { rule: own.rule } : {}) });
+      this.held.set(record.name, { record, value, ...(own ? withRule(own.rule) : {}) });
     }
     const retired = readable ? (raw as { retired?: unknown }).retired : undefined;
     for (const { record, rule } of ruled.values()) {
       const value = valueOf(record);
       if (value === null) this.log(`${record.name} cannot be decrypted here; enter it again to use it`);
-      this.held.set(record.name, { record, value, rule });
+      this.held.set(record.name, { record, value, ...withRule(rule) });
     }
     const now = this.now();
     const masked = new Map((Array.isArray(retired) ? retired : []).filter(isStoredRetired).map((r) => [r.cipher, r.at]));
     const ownCiphers = new Set<string>();
     for (const h of this.held.values()) {
-      if (h.rule === undefined) continue;
+      if (!this.apart(h)) continue;
       ownCiphers.add(h.record.cipher);
       const at = masked.get(h.record.cipher);
       if (at === undefined || now - at > REFRESH_MS) rewrite = true;
@@ -335,11 +352,17 @@ export class SecretStore {
     if (rewrite && !this.unreadable) this.persist(this.held);
   }
 
-  /** The restricted keys of the rules file, by name. */
-  private readRules(): Map<string, { record: StoredSecret; rule: unknown }> {
+  /** Kept in the rules file, not in the keys file: it has a rule, or all
+   *  keys are locked. */
+  private apart(h: Held, lockedAt = this.lockedAt): boolean {
+    return h.rule !== undefined || lockedAt !== null;
+  }
+
+  /** The keys of the rules file, by name, and the owner's lock. */
+  private readRules(): { items: Map<string, { record: StoredSecret; rule: unknown }>; lockedAt: number | null } {
     const out = new Map<string, { record: StoredSecret; rule: unknown }>();
     try {
-      const raw = JSON.parse(fs.readFileSync(this.rulesFile, 'utf8')) as { version?: unknown; items?: unknown } | null;
+      const raw = JSON.parse(fs.readFileSync(this.rulesFile, 'utf8')) as { version?: unknown; items?: unknown; locked?: unknown } | null;
       const items = raw && typeof raw === 'object' && raw.version === RULES_FILE_VERSION && Array.isArray(raw.items) ? raw.items : null;
       if (!items) throw new Error('not a rules file');
       for (const item of items) {
@@ -347,12 +370,14 @@ export class SecretStore {
         if (!isStored(item) || rule === undefined || rule === null || out.has(item.name)) throw new Error('not a rules entry');
         out.set(item.name, { record: cleanRecord(item), rule });
       }
-      return out;
+      const at = raw?.locked === undefined ? null : (raw.locked as { at?: unknown } | null)?.at;
+      if (at !== null && typeof at !== 'number') throw new Error('not a lock');
+      return { items: out, lockedAt: at };
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return new Map();
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { items: new Map(), lockedAt: null };
       this.rulesUnreadable = true;
       this.log(`${RULES_FILENAME} is unreadable or of another version; the keys it restricts are not given out until it is fixed`);
-      return new Map();
+      return { items: new Map(), lockedAt: null };
     }
   }
 
@@ -485,6 +510,35 @@ export class SecretStore {
     return { ok: true, entry: entryOf(held) };
   }
 
+  /** The owner's lock over every key and sign-in, and whether it is on disk. */
+  get locked(): { at: number; saved: boolean } | null {
+    return this.lockedAt === null ? null : { at: this.lockedAt, saved: this.lockSaved };
+  }
+
+  /** Lock all: at once in this run, then on disk (`saved` false: it could not
+   *  be written, so it ends with this run). Unlocking a lock that is on disk
+   *  is refused when it cannot be written: it would come back. */
+  lock(on: boolean): { ok: true; saved: boolean } | Extract<SecretSetResult, { ok: false }> {
+    if (!this.loaded) return { ok: false, code: 'not_loaded', message: 'The key store is not running yet.' };
+    const canSave = !this.unreadable && !this.rulesUnreadable;
+    if (on) {
+      if (this.lockedAt === null) {
+        this.lockedAt = this.now();
+        this.lockGeneration += 1;
+        setVaultLocked(true);
+      }
+      if (!this.lockSaved && canSave) this.persist(this.held, this.retired, this.deleted, this.lockedAt, null);
+    } else if (this.lockedAt !== null) {
+      if (this.lockSaved && !(canSave && this.persist(this.held, this.retired, this.deleted, null))) {
+        return { ok: false, code: 'write_failed', message: 'The keys stay locked: the change could not be written to disk.' };
+      }
+      this.lockedAt = null;
+      setVaultLocked(false);
+    }
+    this.publish(true);
+    return { ok: true, saved: this.lockSaved || !on };
+  }
+
   /** Delete one secret. False when it was not stored or the write failed. */
   delete(name: string): boolean {
     if (!this.loaded || this.unreadable || !this.held.has(name) || this.ruleLost(name)) return false;
@@ -521,9 +575,17 @@ export class SecretStore {
     return this.deleted.filter((d) => d.bots.includes(botId)).map((d) => ({ name: d.name, ...(d.connector ? { connector: true as const } : {}) }));
   }
 
-  /** Why the keys are not given out now, or null: the rules alone, no value
-   *  read and nothing recorded. */
+  /** Why the keys are not given out now, or null: the lock and the rules
+   *  alone, no value read and nothing recorded. Locked also with no key
+   *  named: the use is then a sign-in's. */
   refusal(ask: SecretAsk): SecretRefusal | null {
+    if (this.lockedAt !== null) return { code: 'locked', names: [...ask.names, ...(ask.connectionNames ?? [])] };
+    return this.accessRefusal(ask);
+  }
+
+  /** The keys' own rules, whether all keys are locked or not: who may use
+   *  one, for the owner's cards and Settings. */
+  accessRefusal(ask: SecretAsk): SecretRefusal | null {
     const at = this.now();
     const why = new Map<SecretRefusalCode, string[]>();
     const check = (names: readonly string[], botId: string | undefined): void => {
@@ -557,7 +619,8 @@ export class SecretStore {
     const items = [...ask.names, ...(ask.connectionNames ?? [])];
     const useId = this.uses.record({ ...use, ...(ask.botId ? { botId: ask.botId } : {}), items });
     if (useId === null) return { ok: false, refusal: { code: 'log_unwritable', names: items } };
-    return { ok: true, env: this.values(items), useId, again: () => (this.refusal(ask) ? null : this.values(items)) };
+    const generation = this.lockGeneration;
+    return { ok: true, env: this.values(items), useId, again: () => (generation !== this.lockGeneration || this.refusal(ask) ? null : this.values(items)) };
   }
 
   /** The launch the use `useId` was for reported a failure. Best effort. */
@@ -614,28 +677,38 @@ export class SecretStore {
   }
 
   /** Write both files. The rules file goes first, still holding what `map`
-   *  no longer restricts, and is cut down last: stopped at any point, a key
-   *  in both files keeps its rule. False: what is in memory still stands. */
-  private persist(map: ReadonlyMap<string, Held>, retired: readonly Retired[] = this.retired, deleted: readonly Deleted[] = this.deleted): boolean {
-    const restricted = [...map.values()].filter((h) => h.rule !== undefined);
-    const before = [...this.held.values()].filter((h) => h.rule !== undefined);
-    const leaving = before.filter((h) => map.get(h.record.name)?.rule === undefined);
-    const rules = (list: readonly Held[]) => ({ version: RULES_FILE_VERSION, items: list.map((h) => ({ ...h.record, rule: h.rule })) });
+   *  no longer keeps there (and a lock that is being taken off), and is cut
+   *  down last: stopped at any point, a key in both files keeps its rule and
+   *  a lock holds. False: what is in memory still stands. */
+  private persist(map: ReadonlyMap<string, Held>, retired: readonly Retired[] = this.retired, deleted: readonly Deleted[] = this.deleted, lock: number | null = this.lockedAt, was: number | null = this.lockedAt): boolean {
+    // A rules file that cannot be read is not written over: a lock then
+    // holds in memory alone.
+    const [lockedAt, before] = this.rulesUnreadable ? [null, null] : [lock, was];
+    const apart = [...map.values()].filter((h) => this.apart(h, lockedAt));
+    const prior = [...this.held.values()].filter((h) => this.apart(h, before));
+    const leaving = prior.filter((h) => {
+      const next = map.get(h.record.name);
+      return !next || !this.apart(next, lockedAt);
+    });
+    const rules = (list: readonly Held[], at: number | null) => ({ version: RULES_FILE_VERSION, ...(at !== null ? { locked: { at } } : {}), items: list.map((h) => ({ ...h.record, rule: h.rule ?? {} })) });
     const at = this.now();
-    // The restricted ones last: an older wmux keeps the newest of the list.
-    const masked = [...retired.map((r) => ({ name: r.name, cipher: r.cipher, at: r.at })), ...restricted.map((h) => ({ name: h.record.name, cipher: h.record.cipher, at }))];
-    if (restricted.length > 0 && !this.write(this.rulesFile, rules([...restricted, ...leaving]))) return false;
+    // The ones kept apart last: an older wmux keeps the newest of the list.
+    const masked = [...retired.map((r) => ({ name: r.name, cipher: r.cipher, at: r.at })), ...apart.map((h) => ({ name: h.record.name, cipher: h.record.cipher, at }))];
+    const first = apart.length > 0 || lockedAt !== null;
+    if (first && !this.write(this.rulesFile, rules([...apart, ...leaving], lockedAt ?? before))) return false;
     const written = this.write(this.opts.file, {
       version: SECRETS_FILE_VERSION,
-      secrets: [...map.values()].filter((h) => h.rule === undefined).map((h) => h.record),
+      secrets: [...map.values()].filter((h) => !this.apart(h, lockedAt)).map((h) => h.record),
       ...(masked.length > 0 ? { retired: masked } : {}),
       ...(deleted.length > 0 ? { deleted: deleted.map((d) => ({ name: d.name, at: d.at, bots: d.bots, ...(d.connector ? { connector: true } : {}) })) } : {}),
     });
     if (!written) {
-      if (restricted.length > 0) this.write(this.rulesFile, rules(before));
+      if (first) this.write(this.rulesFile, rules(prior, before));
       return false;
     }
-    return leaving.length === 0 || this.write(this.rulesFile, rules(restricted));
+    if ((leaving.length > 0 || (lockedAt === null && before !== null)) && !this.write(this.rulesFile, rules(apart, lockedAt))) return false;
+    this.lockSaved = lockedAt !== null;
+    return true;
   }
 
   private write(file: string, content: unknown): boolean {
@@ -673,5 +746,8 @@ export function getSecretStore(): SecretStore | null {
 
 export function setSecretStore(next: SecretStore | null): void {
   current = next;
-  if (!next) setRedactedSecrets([]);
+  if (!next) {
+    setRedactedSecrets([]);
+    setVaultLocked(false);
+  }
 }

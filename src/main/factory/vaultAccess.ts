@@ -23,7 +23,7 @@ export function parseSecretRule(raw: unknown): SecretRule | null {
   return { ...(r.bots !== undefined ? { bots: [...(r.bots as string[])] } : {}), ...(r.endsAt !== undefined ? { endsAt: r.endsAt as number } : {}) };
 }
 
-export type SecretRefusalCode = 'missing' | 'not_yours' | 'ended' | 'rules_unreadable' | 'unknown_rule' | 'log_unwritable' | 'not_running';
+export type SecretRefusalCode = 'locked' | 'missing' | 'not_yours' | 'ended' | 'rules_unreadable' | 'unknown_rule' | 'log_unwritable' | 'not_running';
 
 export interface SecretRefusal { code: SecretRefusalCode; names: string[] }
 
@@ -40,6 +40,7 @@ export function ruleRefusal(rule: SecretRule | null, botId: string | undefined, 
  *  keys are asked for with no bot). */
 export function connectorKeyRefusal(code: SecretRefusalCode): ConnectorKeyRefusal {
   switch (code) {
+    case 'locked': return 'keys-locked';
     case 'ended': return 'key-ended';
     case 'unknown_rule': return 'key-rule-unknown';
     case 'rules_unreadable': return 'key-rules-unreadable';
@@ -47,6 +48,11 @@ export function connectorKeyRefusal(code: SecretRefusalCode): ConnectorKeyRefusa
     default: return 'missing-key';
   }
 }
+
+/** Why nothing is given out while the owner's lock is on (vaultLock.ts). */
+export const KEYS_LOCKED = 'the owner locked all keys and connection sign-ins; tell the owner, and do not ask for a key with secret_request';
+/** A launch the lock overtook: its keys are not sent, unlocked since or not. */
+export const LOCKED_MEANWHILE = 'the owner locked all keys while it was starting; tell the owner before you start it again';
 
 /** The refusal as a bot reads it. A key that is not stored, or is
  *  another bot's, leads to secret_request (for the latter its card asks the
@@ -59,6 +65,7 @@ export function secretRefusalText(r: SecretRefusal, connectionNames: readonly st
     return `not stored: ${names} (a connection's key: ask the owner to add it in Settings › Bots › Connections)`;
   }
   switch (r.code) {
+    case 'locked': return `not given out, because ${KEYS_LOCKED}`;
     case 'missing': return `not stored: ${names} (ask the owner with secret_request first, except for a key the owner said they do not have: that one is not asked for again unless the owner brings it up)`;
     case 'not_yours': return `stored, but not for you to use yet: ${names} (ask with secret_request: its card lets the owner allow you, with no new key to enter; if the owner said no, do not ask again unless they bring it up)`;
     case 'ended': return `past the end date the owner set: ${names} (${tell})`;

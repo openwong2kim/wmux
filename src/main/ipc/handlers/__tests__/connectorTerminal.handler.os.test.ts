@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { setVaultLocked } from '../../../factory/vaultLock';
 import type { BrowserWindow } from 'electron';
 import type { ConnectorOAuth } from '../../../connectors/connectorOAuth';
 import type { Connector } from '../../../../shared/botConnector';
@@ -53,6 +54,12 @@ it.skipIf(process.platform === 'win32')('refuses disabled connections, empty per
   mocks.get.mockReturnValue(connector); mocks.release.mockReturnValue({ ok: false, refusal: { code: 'log_unwritable', names: ['API_KEY'] } });
   expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false, reason: 'not-recorded' });
   expect(mocks.gateway).not.toHaveBeenCalled();
+});
+it.skipIf(process.platform === 'win32')('Lock all closes a lease that uses a key', async () => {
+  const { event, invoke } = setup();
+  expect(await invoke(event, connector.id, 'claude', 'daemon-test')).toEqual({ ok: true });
+  setVaultLocked(true); setVaultLocked(false);
+  expect(mocks.close).toHaveBeenCalledTimes(1);
 });
 it.skipIf(process.platform === 'win32')('expires an unused launch after two minutes', async () => {
   vi.useFakeTimers(); const { event, invoke } = setup();

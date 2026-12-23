@@ -15,6 +15,8 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { redactSecrets } from '../../shared/redactSecrets';
 import { redactStoredSecrets } from './secretRedaction';
+import { KEYS_LOCKED } from './vaultAccess';
+import { isVaultLocked } from './vaultLock';
 
 export const SECRET_USES_DIRNAME = 'secret-uses';
 export const SECRET_USES_LIMITS = { FILE_MAX_BYTES: 1024 * 1024, FILES: 5, TITLE_MAX: 200 } as const;
@@ -42,7 +44,7 @@ export interface SecretUse {
   signIns?: readonly string[];
 }
 
-type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync' | 'lstatSync'>;
+type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync' | 'lstatSync' | 'readFileSync'>;
 
 export class SecretUseLog {
   constructor(
@@ -75,6 +77,32 @@ export class SecretUseLog {
    *  refusal leaves no task folder behind. */
   writable(): boolean {
     return this.append(Buffer.alloc(2048, 0x20), true);
+  }
+
+  /** The tasks whose workers were given keys, as far back as the files go: a
+   *  launch that reported a failure left none. */
+  tasksGivenKeys(): Set<string> {
+    const uses = new Map<string, string>();
+    for (let n = SECRET_USES_LIMITS.FILES - 1; n >= 0; n -= 1) {
+      let text: string;
+      try {
+        text = this.io.readFileSync(this.file(n), 'utf8');
+      } catch {
+        continue;
+      }
+      for (const line of text.split('\n')) {
+        let l: { id?: unknown; taskId?: unknown; items?: unknown; purpose?: unknown; outcome?: unknown };
+        try {
+          l = JSON.parse(line) ?? {};
+        } catch {
+          continue;
+        }
+        if (typeof l.id !== 'string') continue;
+        if (l.outcome === 'launch_failed') uses.delete(l.id);
+        else if ((l.purpose === 'worker' || l.purpose === 'resume') && typeof l.taskId === 'string' && Array.isArray(l.items) && l.items.length > 0) uses.set(l.id, l.taskId);
+      }
+    }
+    return new Set(uses.values());
   }
 
   private file(n: number): string {
@@ -168,9 +196,15 @@ export function setSecretUseLog(next: SecretUseLog | null): void {
   current = next;
 }
 
-/** Record a use of a connection's sign-in. False: do not use it. */
+/** Record a use of a connection's sign-in. False: do not use it
+ *  (signInNotUsed says why). */
 export function recordSignInUse(use: SecretUse): boolean {
-  return !!current && current.record(use) !== null;
+  return !isVaultLocked() && !!current && current.record(use) !== null;
+}
+
+/** Why a sign-in is not used: the owner's lock, else its record. */
+export function signInNotUsed(): string {
+  return isVaultLocked() ? KEYS_LOCKED : SIGN_IN_USE_UNRECORDED;
 }
 
 export const SIGN_IN_USE_UNRECORDED = 'the record of its use (factory/secret-uses) cannot be written, for example on a full disk; tell the owner';

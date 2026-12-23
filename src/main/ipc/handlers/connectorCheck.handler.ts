@@ -5,11 +5,15 @@ import { CONNECTOR_ID_RE } from '../../../shared/botConnector';
 import { getConnectorStore } from '../../factory/connectorStore';
 import { getSecretStore } from '../../factory/secretStore';
 import { connectorKeyRefusal, type SecretRefusalCode } from '../../factory/vaultAccess';
+import { onVaultLocked } from '../../factory/vaultLock';
 import { isMainWindowSender } from '../mainWindowSender';
 import { wrapHandler } from '../wrapHandler';
 
 export function registerConnectorCheckHandlers(getWindow: () => BrowserWindow | null, source?: ConnectorOAuth | (() => Promise<ConnectorOAuth>)): () => void {
   const active = new Map<string, AbortController>();
+  // The checks under way that use a key or a sign-in: Lock all ends them.
+  const keyed = new Set<AbortController>();
+  const offLock = onVaultLocked(() => { for (const c of keyed) c.abort('locked'); });
   ipcMain.removeHandler(CONNECTOR_CHECK_IPC);
   ipcMain.handle(CONNECTOR_CHECK_IPC, wrapHandler(CONNECTOR_CHECK_IPC, async (event, id: unknown): Promise<ConnectorCheckResult> => {
     if (!isMainWindowSender(event, getWindow()) || typeof id !== 'string' || !CONNECTOR_ID_RE.test(id)) return { status: 'unavailable' };
@@ -30,6 +34,7 @@ export function registerConnectorCheckHandlers(getWindow: () => BrowserWindow | 
     const fingerprint = JSON.stringify(connector);
     const controller = new AbortController();
     active.set(id, controller);
+    const changed = (): ConnectorCheckResult => ({ status: controller.signal.reason === 'locked' ? 'keys-locked' : 'changed' });
     try {
       const oauth = typeof source === 'function' ? await source() : source;
       const { checkConnector } = await import('../../connectors/checkConnector');
@@ -41,6 +46,7 @@ export function registerConnectorCheckHandlers(getWindow: () => BrowserWindow | 
         const released = store?.release(ask, { actor: 'owner', purpose: 'connection_check', ...(signedIn ? { signIns: [connector.name] } : {}) });
         if (!released) return { status: 'not-recorded' };
         if (!released.ok) return refused(released.refusal.code);
+        keyed.add(controller);
         for (const key of connector.secrets) {
           if (key.as === 'header') headers[key.header] = key.scheme === 'bearer' ? `Bearer ${released.env[key.secret]}` : released.env[key.secret];
         }
@@ -49,17 +55,18 @@ export function registerConnectorCheckHandlers(getWindow: () => BrowserWindow | 
         const token = await oauth.accessToken(id);
         if (token) headers.Authorization = `Bearer ${token}`;
       }
-      if (controller.signal.aborted || authRevision !== oauth?.revision(id) || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint) return { status: 'changed' };
+      if (controller.signal.aborted || authRevision !== oauth?.revision(id) || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint) return changed();
       const result = await checkConnector(connector, headers, controller.signal);
       // Never let a late check validate a removed/edited configuration or a
       // rotated key. This check has no persistent effects on the library.
       if (controller.signal.aborted || authRevision !== oauth?.revision(id) || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint
-        || getSecretStore()?.revision(secretNames) !== revision) return { status: 'changed' };
+        || getSecretStore()?.revision(secretNames) !== revision) return changed();
       return result;
-    } catch { return { status: 'failed' }; }
-    finally { active.delete(id); }
+    } catch { return controller.signal.reason === 'locked' ? changed() : { status: 'failed' }; }
+    finally { active.delete(id); keyed.delete(controller); }
   }));
   return () => {
+    offLock();
     for (const controller of active.values()) controller.abort();
     active.clear();
     ipcMain.removeHandler(CONNECTOR_CHECK_IPC);

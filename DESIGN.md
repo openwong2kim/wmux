@@ -1083,7 +1083,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   enter it in Settings › Bots › Connections, and the one button is Close
   request, stored or not. A key stored for other bots has no Enter key
   either: one muted line says so, then **Allow this bot** (the primary)
-  and **Don't allow** (secondary); nothing is typed again. The dialog says what the key is
+  and **Don't allow** (secondary); nothing is typed again. Settings › Bots ›
+  Keys starts with one switch, **Lock all keys**, which acts at once both
+  ways; while it is on, one 12px sub line says how many workers already hold
+  a key, with **Stop them** (confirmed in place). The dialog says what the key is
   and what it is for first, the environment variable's name after them. A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a
