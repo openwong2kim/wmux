@@ -101,7 +101,7 @@ interface SkillMeta {
 }
 
 /** One version's files, as written and hashed. */
-interface SkillFiles {
+export interface SkillFiles {
   content: string;
   references: SkillReferenceInput[];
 }
