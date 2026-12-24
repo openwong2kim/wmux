@@ -111,6 +111,45 @@ describe('newestFrom', () => {
   });
 });
 
+describe('api', () => {
+  const apiSource = script.slice(script.indexOf('// api:start'), script.indexOf('// api:end'));
+  const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  const refused = (status) => ({ ok: false, status });
+  /** The script's own `api`, against these answers (an Error is thrown), with its pauses recorded instead of waited. */
+  function apiWith(answers) {
+    const pauses = [];
+    const methods = [];
+    const fetch = async (_url, init) => {
+      methods.push(init.method ?? 'GET');
+      const answer = answers.shift();
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const setTimeout = (resolve, ms) => { pauses.push(ms); resolve(); };
+    const api = new Function('fetch', 'setTimeout', 'console', `${apiSource}\nreturn api;`)(fetch, setTimeout, { log() {} });
+    return { api, pauses, methods };
+  }
+
+  it('asks again after a 5xx or a lost connection, with a pause before each try', async () => {
+    const { api, pauses } = apiWith([refused(502), new TypeError('fetch failed'), ok({ total_count: 1 })]);
+    await expect(api('/jobs')).resolves.toEqual({ total_count: 1 });
+    expect(pauses).toEqual([5_000, 15_000]);
+  });
+
+  it('gives up after the third 5xx and names it', async () => {
+    const { api, methods } = apiWith([refused(502), refused(503), refused(500), ok({})]);
+    await expect(api('/jobs')).rejects.toThrow('GET /jobs: 500');
+    expect(methods).toHaveLength(3);
+  });
+
+  it('does not ask again after a 4xx', async () => {
+    const { api, pauses, methods } = apiWith([refused(403), ok({})]);
+    await expect(api('/rerun-failed-jobs', { method: 'POST' })).rejects.toThrow('POST /rerun-failed-jobs: 403');
+    expect(methods).toEqual(['POST']);
+    expect(pauses).toEqual([]);
+  });
+});
+
 describe('the workflow', () => {
   it('runs after CI, the Cross-Platform Baseline or Native hooks completes, on a failed first or second attempt', () => {
     expect(doc.on).toEqual({ workflow_run: { workflows: ['CI', 'CI Cross-Platform Baseline', 'Native hooks'], types: ['completed'] } });
