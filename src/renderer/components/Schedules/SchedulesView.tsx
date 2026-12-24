@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import type { Automation, AutomationRun } from '../../../shared/automation';
+import type { BotRoutine } from '../../../shared/botRoutine';
 import { isLiveRun, isPermissionReset, orderSchedules } from '../../stores/selectors/schedules';
 import Badge from '../ui/Badge';
 import { Icon, IconClock, IconPlus } from '../icons';
@@ -11,6 +12,7 @@ import { describeTrigger, formatWhen, runStateLabel } from './format';
 import ScheduleDetail from './ScheduleDetail';
 import ScheduleEditor from './ScheduleEditor';
 import { BotRoutinesSection, RoutineDetail, useBotRoutines } from './BotRoutines';
+import { FilesRoutineEditor, useFolderBots } from './FilesRoutine';
 import { MissedWhileAsleepNotice } from './MissedWhileAsleepNotice';
 import { SCHEDULE_TEMPLATES, emptyForm, formFromTemplate, type ScheduleForm, type ScheduleTemplate } from './scheduleModel';
 import { useAccounts } from './useAccounts';
@@ -19,6 +21,7 @@ import { workspaceProbeCwd } from '../../utils/projectConfigProbe';
 type Pane =
   | { mode: 'new'; initial?: ScheduleForm; seq: number; pickBrowserIdentity?: boolean }
   | { mode: 'edit' | 'review'; automation: Automation }
+  | { mode: 'files'; routine: BotRoutine | null; seq: number }
   | null;
 
 /**
@@ -36,6 +39,7 @@ export default function SchedulesView() {
     routineId: s.schedulesRoutineId,
   })));
   const routineData = useBotRoutines();
+  const folderBots = useFolderBots();
   const selectedRoutine = routineData?.routines.find((r) => r.id === routineId) ?? null;
   // A new schedule runs in the folder of the workspace you were in.
   const defaultCwd = useStore((s) => {
@@ -150,11 +154,24 @@ export default function SchedulesView() {
           data={routineData}
           selectedId={pane === null ? routineId : null}
           onSelect={(id) => { setPane(null); useStore.getState().selectRoutine(id); }}
+          onNewFiles={folderBots.length > 0 ? () => setPane({ mode: 'files', routine: null, seq: ++newSeq.current }) : undefined}
+          making={pane?.mode === 'files' && pane.routine === null}
         />
       </aside>
 
       <div className="wmux-schedules-main">
-        {pane ? (
+        {pane?.mode === 'files' ? (
+          <FilesRoutineEditor
+            key={pane.seq}
+            bots={folderBots}
+            original={pane.routine}
+            onClose={() => setPane(null)}
+            onSaved={(id) => {
+              setPane(null);
+              useStore.getState().selectRoutine(id);
+            }}
+          />
+        ) : pane ? (
           <ScheduleEditor
             key={pane.mode === 'new' ? `new-${pane.seq}` : pane.automation.id}
             original={pane.mode === 'new' ? null : pane.automation}
@@ -173,6 +190,9 @@ export default function SchedulesView() {
             key={selectedRoutine.id}
             routine={selectedRoutine}
             names={routineData.names}
+            onEdit={selectedRoutine.author === 'owner' && selectedRoutine.schedule.kind === 'files'
+              ? () => setPane({ mode: 'files', routine: selectedRoutine, seq: ++newSeq.current })
+              : undefined}
           />
         ) : selected ? (
           <ScheduleDetail

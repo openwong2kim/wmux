@@ -2,7 +2,8 @@
 //
 // The routines bots keep for themselves (main/factory/routines.ts) are not
 // schedules the owner edits: a bot sets them in chat when the owner asks, and
-// pauses them itself or when it is stopped. The Schedules page lists them
+// pauses them itself or when it is stopped. One that new files start the owner
+// also makes here (FilesRoutine.tsx). The Schedules page lists them
 // under the schedules, and a bot's profile lists its own — the title, the
 // bot, when it runs and whether it is paused (and why) or, for a one-time
 // routine, done (fired or missed). Selecting one shows it in the Schedules
@@ -19,7 +20,9 @@ import { useStore } from '../../stores';
 import Button from '../ui/Button';
 import Dialog, { DialogFooter, DialogHeader } from '../ui/Dialog';
 import { FOCUS_RING } from '../focusRing';
+import { IconPlus } from '../icons';
 import { describeDays, formatWhen } from './format';
+import { FilesRoutineNotes } from './FilesRoutine';
 import { DAILY } from './scheduleModel';
 
 interface RoutineBridge {
@@ -45,7 +48,7 @@ export async function routineOwnerAct(action: RoutineOwnerAction, r: BotRoutine)
       useStore.getState().pushToast({ level: 'error', message: t('schedules.routines.error', { error: res.message }) });
       return false;
     }
-    if (action === 'run') useStore.getState().pushToast({ level: 'info', message: t('schedules.routines.runStarted') });
+    if (action === 'run') useStore.getState().pushToast({ level: 'info', message: t(r.schedule.kind === 'files' ? 'schedules.newFiles.started' : 'schedules.routines.runStarted') });
     return true;
   } catch (err) {
     useStore.getState().pushToast({ level: 'error', message: t('schedules.routines.error', { error: err instanceof Error ? err.message : String(err) }) });
@@ -68,7 +71,10 @@ export function routineScheduleText(s: RoutineSchedule, now = Date.now()): strin
     const min = Math.round(s.everyMs / 60_000);
     return min >= 60 && min % 60 === 0 ? t('schedules.routines.everyHours', { count: min / 60 }) : t('schedules.routines.everyMinutes', { count: min });
   }
-  if (s.kind === 'files') return t('schedules.routines.files', { folder: s.folder.split(/[\\/]/).filter(Boolean).pop() ?? s.folder });
+  if (s.kind === 'files') {
+    const folder = s.folder.split(/[\\/]/).filter(Boolean).pop() ?? s.folder;
+    return s.endings ? t('schedules.routines.filesOf', { folder, endings: s.endings.join(', ') }) : t('schedules.routines.files', { folder });
+  }
   const time = `${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`;
   return `${describeDays(s.weekdays ?? DAILY)} ${time}`;
 }
@@ -78,6 +84,7 @@ export function routineScheduleText(s: RoutineSchedule, now = Date.now()): strin
 export function routineStateText(r: BotRoutine, now = Date.now()): string {
   if (r.state === 'paused') return t(r.paused?.files ? `schedules.routines.paused.files.${r.paused.files}` : `schedules.routines.paused.${r.paused?.reason ?? 'owner'}`);
   if (r.state === 'done') return t(`schedules.routines.done.${r.done?.reason ?? 'missed'}`);
+  if (r.files?.trouble) return t('schedules.newFiles.trouble.short');
   return r.nextDueAt !== undefined && r.schedule.kind !== 'once' ? formatWhen(r.nextDueAt, now) : t('schedules.routines.active');
 }
 
@@ -129,18 +136,28 @@ export function routineMeta(r: BotRoutine, names: Record<string, string>): strin
   return `${names[r.botId] ?? t('room.actor.bot')} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`;
 }
 
-/** The Schedules list's section of bot routines (none: not drawn). Each row
- *  selects its routine into the main pane, as a schedule row does. */
-export function BotRoutinesSection({ data, selectedId, onSelect }: {
+/** The Schedules list's section of bot routines. Each row selects its routine
+ *  into the main pane, as a schedule row does. `onNewFiles`: a bot has a folder
+ *  connected, so the owner may make one that new files start. Not drawn with
+ *  neither. */
+export function BotRoutinesSection({ data, selectedId, onSelect, onNewFiles, making = false }: {
   data: { routines: BotRoutine[]; names: Record<string, string> } | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onNewFiles?: () => void;
+  making?: boolean;
 }): React.ReactElement | null {
   const tt = useT();
-  if (!data || data.routines.length === 0) return null;
+  if (!data || (data.routines.length === 0 && !onNewFiles)) return null;
   return (
     <section aria-label={tt('schedules.routines.title')} data-bot-routines className="mt-3 flex flex-col gap-0.5">
       <h3 className="px-2.5 pb-1 text-[11px] font-[var(--title-weight,500)] text-[var(--text-muted)]">{tt('schedules.routines.title')}</h3>
+      {onNewFiles && (
+        <button type="button" className={`wmux-schedules-row wmux-schedules-new ${FOCUS_RING}`} aria-pressed={making} onClick={onNewFiles} data-files-routine-new>
+          <IconPlus size={14} />
+          <span>{tt('schedules.newFiles.title')}</span>
+        </button>
+      )}
       <ul className="wmux-schedules-rows">
         {data.routines.map((r) => (
           <li key={r.id} data-bot-routine={r.id} data-state={r.state}>
@@ -162,11 +179,13 @@ export function BotRoutinesSection({ data, selectedId, onSelect }: {
 }
 
 /** The selected routine in the schedule detail's grammar: its title, a muted
- *  `bot · schedule · state` line, Run now (an active one), Pause or Resume
- *  and Delete, then what the bot is told when it runs. */
-export function RoutineDetail({ routine: r, names }: {
+ *  `bot · schedule · state` line, Run now (an active one with a time), Pause or
+ *  Resume, Edit (one the owner made, `onEdit`) and Delete, then what the bot is
+ *  told when it runs. */
+export function RoutineDetail({ routine: r, names, onEdit }: {
   routine: BotRoutine;
   names: Record<string, string>;
+  onEdit?: () => void;
 }): React.ReactElement {
   const tt = useT();
   const [busy, setBusy] = useState(false);
@@ -182,7 +201,7 @@ export function RoutineDetail({ routine: r, names }: {
           <h2 className="wmux-schedule-pane-title truncate">{r.title}</h2>
           <p className="wmux-schedule-detail-next" data-routine-meta>{routineMeta(r, names)}</p>
         </div>
-        {r.state === 'active' && (
+        {r.state === 'active' && r.schedule.kind !== 'files' && (
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => act('run')} data-routine-run>
             {tt('schedules.runNow')}
           </Button>
@@ -197,14 +216,20 @@ export function RoutineDetail({ routine: r, names }: {
             {tt('schedules.routines.resume')}
           </Button>
         )}
+        {onEdit && (
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onEdit} data-routine-edit>
+            {tt('schedules.edit')}
+          </Button>
+        )}
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmDelete(true)} data-routine-delete>
           {tt('schedules.delete')}
         </Button>
       </header>
+      {r.schedule.kind === 'files' && <FilesRoutineNotes routine={r} busy={busy} onStart={() => act('run')} />}
       <section className="wmux-schedule-history">
         <h3 className="wmux-schedule-section-title">{tt('schedules.routines.prompt')}</h3>
         <p className="ui-note whitespace-pre-wrap" data-routine-prompt>{r.prompt}</p>
-        <p className="ui-note">{tt('schedules.routines.ownerNote')}</p>
+        <p className="ui-note">{tt(r.schedule.kind === 'files' ? 'schedules.newFiles.ownerNote' : 'schedules.routines.ownerNote')}</p>
       </section>
 
       {confirmDelete && createPortal(

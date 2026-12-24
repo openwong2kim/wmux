@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
-import { ROUTINE_ID_RE, type BotRoutine, type RoutineFilesStop } from '../../shared/botRoutine';
+import { ROUTINE_ID_RE, type BotRoutine, type RoutineFilesStop, type RoutineFilesTrouble } from '../../shared/botRoutine';
 import { withoutHiddenText } from '../../shared/botTextScan';
 import { closedNameOf, within } from './connectedFolders';
 import type { FolderChanges } from './folderChanges';
@@ -229,6 +229,8 @@ export interface FileWatchDeps {
   changes: () => Pick<FolderChanges, 'waitsIn' | 'placed'> | null;
   probe?: typeof probeFolder;
   now?: () => number;
+  /** What `counts` says of a routine of this bot changed. */
+  counted?: (botId: string) => void;
   /** The computer goes to sleep, or is. */
   asleep?: () => boolean;
 }
@@ -251,6 +253,10 @@ export class FileWatch {
   private readonly rest = new Map<string, { until: number; ms: number }>();
   private readonly againAt = new Map<string, number>();
   private readonly lookedAt = new Map<string, number>();
+  /** By folder: why it could not be looked at. */
+  private readonly trouble = new Map<string, RoutineFilesTrouble>();
+  /** What the readers were last told, by routine. */
+  private readonly told = new Map<string, string>();
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
@@ -281,9 +287,32 @@ export class FileWatch {
     else if (this.states.size > 0 || this.deps.routines.list().some(isFiles)) void this.look();
   }
 
-  counts(routineId: string): { waiting: number; missed: number } | undefined {
+  counts(routineId: string): BotRoutine['files'] {
     const s = this.states.get(routineId);
-    return s ? { waiting: s.waiting.length + (s.batch?.names.length ?? 0), missed: s.missed.length } : undefined;
+    if (!s) return undefined;
+    const trouble = this.trouble.get(s.folder) ?? (s.away ? 'gone' : undefined);
+    return { waiting: s.waiting.length + (s.batch?.names.length ?? 0), missed: s.missed.length, ...(trouble ? { trouble } : {}) };
+  }
+
+  /** The owner starts it with what came while nobody looked: how many. */
+  startMissed(routineId: string): number {
+    const s = this.states.get(routineId);
+    const n = s?.missed.length ?? 0;
+    if (!s || n === 0) return 0;
+    s.waiting.push(...s.missed);
+    s.missed = [];
+    this.unsaved.add(routineId);
+    this.changed();
+    return n;
+  }
+
+  private tell(): void {
+    for (const r of this.deps.routines.list().filter(isFiles)) {
+      const now = JSON.stringify(this.counts(r.id) ?? null);
+      if (this.told.get(r.id) === now) continue;
+      this.told.set(r.id, now);
+      this.deps.counted?.(r.botId);
+    }
   }
 
   /** What is kept of every such routine is read. */
@@ -328,6 +357,7 @@ export class FileWatch {
     this.working ??= this.round().catch((err) => console.warn(`[factory] new files: ${String(err)}`)).finally(() => {
       this.working = null;
       if (!this.running) return;
+      this.tell();
       if (this.timer) clearTimeout(this.timer);
       this.timer = null;
       if (this.more) {
@@ -382,9 +412,13 @@ export class FileWatch {
       // An error is not an empty folder.
       const ms = Math.min(FILE_WATCH.REST_MAX_MS, (rest?.ms ?? FILE_WATCH.LOOK_MS / 2) * 2);
       this.rest.set(folder, { until: this.now() + ms, ms });
+      // A drive that wakes up may miss one look.
+      if (at.code === 'EPERM' || at.code === 'EACCES') this.trouble.set(folder, 'refused');
+      else if (rest) this.trouble.set(folder, 'silent');
       return;
     }
     this.rest.delete(folder);
+    this.trouble.delete(folder);
     for (const r of routines) {
       const s = this.states.get(r.id);
       if (!s) continue;
@@ -564,7 +598,7 @@ export class FileWatch {
   private async forget(ids: ReadonlySet<string>): Promise<void> {
     for (const id of [...this.states.keys()]) {
       if (ids.has(id)) continue;
-      for (const m of [this.states, this.unsaved, this.restarted, this.againAt]) m.delete(id);
+      for (const m of [this.states, this.unsaved, this.restarted, this.againAt, this.told]) m.delete(id);
     }
     const names = await fs.promises.readdir(this.deps.dir).catch(() => [] as string[]);
     for (const name of names) {

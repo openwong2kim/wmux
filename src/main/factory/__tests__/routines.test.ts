@@ -45,7 +45,7 @@ function track(s: RoutineStore): RoutineStore {
   return s;
 }
 
-function rig(over: { bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
+function rig(over: { files?: boolean; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
   const bots = over.bots ?? [profile(A), profile(B)];
   const facts: FactDraft[] = [];
   const wakes: WakeEnqueueInput[] = [];
@@ -54,7 +54,7 @@ function rig(over: { bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: s
   const events: BotEventPayload[] = [];
   const timers: Array<{ fn: () => void; ms: number }> = [];
   let n = 0;
-  const state = { enabled: over.enabled ?? true };
+  const state = { enabled: over.enabled ?? true, missed: 0 };
   const make = () => track(new RoutineStore({
     file: routinesPath(dir),
     now: () => clock,
@@ -68,6 +68,10 @@ function rig(over: { bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: s
     rooms: () => ({ append: (c, extra) => { cards.push(extra?.replyTo ? { ...c, replyTo: extra.replyTo } as RoomCardInput : c); return null; } }),
     ...(over.replyTo ? { replyTo: over.replyTo } : {}),
     factoryEnabled: () => state.enabled,
+    ...(over.files ? {
+      filesFolder: (botId: string, folder: string) => (botId === A && folder === path.resolve('/d/in') ? null : 'not connected'),
+      watch: { changed: () => undefined, counts: () => ({ waiting: 0, missed: state.missed }), startMissed: () => { const n = state.missed; state.missed = 0; return n; } },
+    } : {}),
     emit: (e) => events.push(e),
     newId: () => `r-test${String(n += 1).padStart(6, '0')}`,
     setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
@@ -107,7 +111,31 @@ describe('a routine started by new files', () => {
     return () => r.store.get('r-files0001');
   };
 
-  it('is read from the file and set through no way in yet: the bot\'s, the owner\'s, or a card\'s', () => {
+  it('is made by the bot, a card or the owner for a folder connected to that bot, and runs in its 1:1; run now hands over what was missed', () => {
+    const r = rig({ files: true });
+    const fields = { title: 't', prompt: 'p', schedule: files };
+    expect(set(r, A, { schedule: files })).toMatchObject({ ok: true, routine: { schedule: files, state: 'active' } });
+    expect(r.store.check({ botId: A }, fields)).toMatchObject({ ok: true });
+    const mine = r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, ...fields });
+    if (!mine.ok) throw new Error(mine.message);
+    expect(mine.routine).toMatchObject({ author: 'owner', threadId: `dm:${A}` });
+    expect(r.cards.at(-1)).toMatchObject({ threadId: `dm:${A}`, body: expect.stringContaining('changes nothing there without your approval') });
+    for (const res of [set(r, B, { schedule: files }), r.store.ownerSet({ botId: B, workspaceId: 'ws-1' }, { botId: B, ...fields }), r.store.check({ botId: A }, { ...fields, schedule: { ...files, folder: path.resolve('/d') } })]) {
+      expect(res).toMatchObject({ ok: false, message: 'not connected' });
+    }
+    expect(r.store.runNow(A, mine.routine.id)).toMatchObject({ ok: false, message: expect.stringContaining('no file waits') });
+    r.state.missed = 3;
+    expect(r.store.runNow(A, mine.routine.id)).toMatchObject({ ok: true, routine: { files: { missed: 0 } } });
+    expect(r.wakes).toEqual([]);
+    r.store.pause({ kind: 'owner' }, mine.routine.id, true);
+    r.state.missed = 3;
+    expect(r.store.runNow(A, mine.routine.id)).toMatchObject({ ok: false, message: expect.stringContaining('paused') });
+    r.events.length = 0;
+    r.store.filesCounted(A);
+    expect(r.events).toEqual([{ type: 'routines-changed', botId: A }]);
+  });
+
+  it('is read from the file, and not made where no folder can be asked for', () => {
     const r = rig();
     expect(parseSchedule({ ...files, endings: ['PDF', 'pdf'] })).toEqual(files);
     expect(parseSchedule({ kind: 'files', folder: 'in' })).toMatch(/whole path/);

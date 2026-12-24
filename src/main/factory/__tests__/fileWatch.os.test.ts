@@ -456,6 +456,58 @@ describe('a files routine', () => {
     expect(watch.counts('r-00000003')).toEqual({ waiting: 0, missed: 1 });
   });
 
+  it('the owner starts what came while nobody looked; readers are told when a count or the folder\'s trouble changes', async () => {
+    const counted = vi.fn();
+    watch.dispose();
+    let answer: unknown = null;
+    watch = make({ counted, probe: (async (q: never) => answer ?? probeFolder(q)) as typeof probeFolder });
+    watch.start();
+    put('while closed.pdf');
+    await looks(2);
+    expect(watch.counts(ID)).toEqual({ waiting: 0, missed: 1 });
+    const told = counted.mock.calls.length;
+    await looks(2);
+    expect(counted).toHaveBeenCalledTimes(told);
+    expect(watch.startMissed('r-none0000')).toBe(0);
+    expect(watch.startMissed(ID)).toBe(1);
+    await looks();
+    expect(names()).toEqual(['while closed.pdf']);
+    done();
+    await looks();
+    expect(watch.startMissed(ID)).toBe(0);
+    answer = { ok: false, code: 'EPERM' };
+    await looks();
+    expect(watch.counts(ID)).toMatchObject({ trouble: 'refused' });
+    answer = null;
+    now += FILE_WATCH.REST_MAX_MS;
+    await looks();
+    expect(watch.counts(ID)).not.toHaveProperty('trouble');
+    // A drive that wakes up may miss one look.
+    answer = { ok: false, code: 'timeout' };
+    await looks();
+    expect(watch.counts(ID)).not.toHaveProperty('trouble');
+    await looks(3);
+    expect(watch.counts(ID)).toMatchObject({ trouble: 'silent' });
+    answer = null;
+    now += FILE_WATCH.REST_MAX_MS;
+    fs.renameSync(folder, `${folder}-away`);
+    await looks();
+    expect(watch.counts(ID)).toMatchObject({ trouble: 'gone' });
+    fs.renameSync(`${folder}-away`, folder);
+    await looks();
+    expect(watch.counts(ID)).not.toHaveProperty('trouble');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says so when the system does not let wmux read the folder', async () => {
+    fs.chmodSync(folder, 0o000);
+    try {
+      await looks();
+      expect(watch.counts(ID)).toMatchObject({ trouble: 'refused' });
+    } finally {
+      fs.chmodSync(folder, 0o700);
+    }
+  });
+
   it('with none, there is no timer and no process', async () => {
     routine = { ...routine, schedule: { kind: 'interval', everyMs: 3_600_000 } };
     const probe = vi.fn();

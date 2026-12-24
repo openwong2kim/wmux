@@ -38,6 +38,7 @@ export const RENDERER_RPC_METHODS: readonly string[] = Object.freeze([
   'bot.update',
   'bot.remove',
   'routine.list',
+  'routine.ownerSet',
   'routine.ownerPause',
   'routine.ownerRemove',
   'routine.ownerRun',

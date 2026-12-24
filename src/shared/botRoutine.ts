@@ -28,9 +28,10 @@ export const ROUTINE_RPC = {
   list: 'routine.list',
   /** `routine_pause`: pause or resume one of the caller's routines. */
   pause: 'routine.pause',
-  /** The owner's routine for a bot on My Hermes (operator only): create
-   *  one, or change one the owner wrote (routineId). It runs in the bot's
-   *  1:1 chat. */
+  /** The owner's routine (operator only) for a bot on My Hermes, or one that
+   *  new files start (schedule `files`) for a bot with that folder connected:
+   *  create one, or change one the owner wrote (routineId). It runs in the
+   *  bot's 1:1 chat. */
   ownerSet: 'routine.ownerSet',
   /** The owner pauses or resumes one of a bot's routines (operator only); the bot cannot resume what the owner paused. */
   ownerPause: 'routine.ownerPause',
@@ -94,6 +95,10 @@ export type RoutinePauseReason = 'bot' | 'owner' | 'stop' | 'park' | 'off' | 're
  *  newer wmux wrote what is known of it. */
 export type RoutineFilesStop = 'disconnected' | 'switched_off' | 'many' | 'newer';
 
+/** Why a watched folder cannot be looked at now: the system does not let wmux
+ *  read it, it does not answer (a drive asleep), or it is not there. */
+export type RoutineFilesTrouble = 'refused' | 'silent' | 'gone';
+
 /** How a one-time routine ended: it fired, or its time passed unfired (the
  *  app was off for longer than the grace window, or the bot could not run). */
 export type RoutineDoneReason = 'fired' | 'missed';
@@ -121,8 +126,9 @@ export interface BotRoutine {
   lastFiredAt?: number;
   /** Of a `files` one: how many files wait to be handed to the bot, and how
    *  many came while it was not watched (wmux closed, the routine paused, the
-   *  folder away), which start nothing by themselves. */
-  files?: { waiting: number; missed: number };
+   *  folder away), which start nothing by themselves until the owner runs it.
+   *  `trouble`: why its folder cannot be looked at now; it is tried again. */
+  files?: { waiting: number; missed: number; trouble?: RoutineFilesTrouble };
   /** Main's next due time while active. */
   nextDueAt?: number;
   /** `owner`: the owner wrote it (routine.ownerSet, main's operator-only

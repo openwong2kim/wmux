@@ -14,7 +14,7 @@ import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath } from '../../
 import { setRoomWriter } from '../../../factory/roomWriter';
 import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
-import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, watchedFolder, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
+import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, filesFolderRefusal, watchedFolder, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
 import { endConversation, startConversation } from '../../../factory/conversationMarks';
 import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
@@ -293,6 +293,10 @@ describe('the owner\'s routines of a bot on My Hermes', () => {
       expect(await r.call('routine.ownerSet', { botId: A, ...params }, ctx)).toMatchObject({ ok: false, code: 'not_authorized' });
     }
     expect(await r.call('routine.ownerSet', { botId: B, ...params }, OPERATOR)).toMatchObject({ ok: false, code: 'not_authorized' });
+    // One that new files start is for any bot; the store asks for its folder.
+    const files = { ...params, schedule: { kind: 'files', folder: path.resolve('/d') } };
+    expect(await r.call('routine.ownerSet', { botId: B, ...files }, OPERATOR)).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(await r.call('routine.ownerSet', { botId: B, ...files }, asBot(B))).toMatchObject({ ok: false, code: 'not_authorized' });
     const set = await r.call('routine.ownerSet', { botId: A, ...params, threadId: 'general' }, OPERATOR);
     expect(set).toMatchObject({ ok: true, routine: { botId: A, author: 'owner', threadId: `dm:${A}` } });
     // A bot never marks one the owner's.
@@ -480,6 +484,9 @@ it('a files routine reads the folder as the bot has it now', () => {
   expect(watchedFolder(A, '/d', bot({}), () => false)).toEqual({ ok: false, why: 'switched_off' });
   for (const other of [{ connected: undefined }, { connected: [{ path: '/e', access: 'ask' }] }, { engine: { kind: 'my-hermes' } }]) expect(watchedFolder(A, '/d', bot(other), () => true)).toEqual({ ok: false, why: 'disconnected' });
   expect(watchedFolder(A, '/d', () => null, () => true)).toBeNull();
+  expect(filesFolderRefusal(A, '/d', () => ({ ok: true, noSearch: false, readOnly: false }))).toBeNull();
+  expect(filesFolderRefusal(A, '/d', () => null)).toContain('is not a folder connected to this bot');
+  expect(filesFolderRefusal(A, '/d', () => ({ ok: false, why: 'switched_off' }))).toContain('switched off');
 });
 
 describe('createRoutineModule across an app restart', () => {

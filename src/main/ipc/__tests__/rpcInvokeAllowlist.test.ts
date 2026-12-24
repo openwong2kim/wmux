@@ -67,6 +67,7 @@ describe('rpc:invoke allowlist', () => {
       'routine.ownerPause',
       'routine.ownerRemove',
       'routine.ownerRun',
+      'routine.ownerSet',
       'task.mission.list',
     ]);
     expect(Object.isFrozen(RENDERER_RPC_METHODS)).toBe(true);

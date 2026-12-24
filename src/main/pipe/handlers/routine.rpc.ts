@@ -149,7 +149,7 @@ export interface RoutineHandlerDeps {
 }
 
 /** The bot an owner routine call names, or why not. Without `anyEngine`
- *  (ownerSet) it must be on My Hermes. */
+ *  (ownerSet, but for new files) it must be on My Hermes. */
 function ownerRoutineBot(raw: Record<string, unknown>, ctx: RpcContext | undefined, deps: RoutineHandlerDeps, anyEngine = false): { ok: true; bot: BotProfile } | Refusal {
   if (ctx?.operator !== true) return refuse('not_authorized', 'only the owner, in the wmux window, manages these routines');
   const botId = raw.botId;
@@ -204,7 +204,8 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
 
   router.register(ROUTINE_RPC.ownerSet, async (raw, ctx?: RpcContext) => {
     const p = obj(raw);
-    const who = ownerRoutineBot(p, ctx, deps);
+    // New files start one for any bot that has the folder connected.
+    const who = ownerRoutineBot(p, ctx, deps, obj(p.schedule).kind === 'files');
     if (!who.ok) return who;
     const store = deps.store();
     if (!store) return NOT_STARTED;
@@ -369,6 +370,14 @@ export function watchedFolder(botId: string, folder: string, bot: (id: string) =
   return { ok: true, noSearch: f.noSearch === true, readOnly: f.access === 'read' };
 }
 
+/** Why new files in `folder` cannot start a routine of this bot, or null. */
+export function filesFolderRefusal(botId: string, folder: string, at: (botId: string, folder: string) => WatchedFolder = watchedFolder): string | null {
+  const f = at(botId, folder);
+  if (f?.ok) return null;
+  if (f?.why === 'switched_off') return 'the bot\'s file tools are switched off, so it can do nothing with new files';
+  return `${JSON.stringify(folder)} is not a folder connected to this bot; give the whole path of one that is`;
+}
+
 const watchedRoutines = (of: () => RoutineStore): FileWatchDeps['routines'] => ({
   list: (botId) => of().list(botId),
   fireFiles: (id, dueAt) => of().fireFiles(id, dueAt),
@@ -388,10 +397,12 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         folder: watchedFolder,
         changes: getFolderChanges,
         asleep: () => asleep,
+        counted: (botId) => store.filesCounted(botId),
       });
       const store: RoutineStore = new RoutineStore({
         file: routinesPath(deps.wmuxDir()),
-        watch: { changed: () => files.changed(), counts: (id) => files.counts(id) },
+        watch: { changed: () => files.changed(), counts: (id) => files.counts(id), startMissed: (id) => files.startMissed(id) },
+        filesFolder: filesFolderRefusal,
         minIntervalMs: routineMinIntervalMs(),
         bots: getBotDirectory,
         wakes: getWakeQueue,
