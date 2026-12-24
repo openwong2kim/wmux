@@ -467,6 +467,13 @@ export function placeWork(entries: readonly WorkEntry[], opts: { work?: Readonly
   return { entries: out, at };
 }
 
+/** The bot whose long skill waits to be read, by the line in the chat that
+ *  leads to it (skill.rpc.ts postSkillToReadCard); null for any other card.
+ *  It waits on the owner as an approval card does. Pure. */
+export function skillToReadBot(c: Pick<RoomCard, 'actor' | 'state' | 'notice' | 'refs'>): string | null {
+  return c.actor.kind === 'system' && c.state === 'open' && c.notice?.code === 'skill.toRead' && typeof c.refs?.botId === 'string' ? c.refs.botId : null;
+}
+
 /** The pull request each task opened, as a GitHub URL (`prUrl` for
  *  workView): a task's `pr` on a bot whose repository is on GitHub. Pure. */
 export function taskPrUrls(bots: ReadonlyArray<{ repoKey?: string; tasks?: readonly BotTaskView[] }>): Map<string, string> {
