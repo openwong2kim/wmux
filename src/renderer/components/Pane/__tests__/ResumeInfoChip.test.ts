@@ -274,6 +274,14 @@ describe('ResumeInfoChip render smoke', () => {
     expect(html).not.toContain(binding.sessionId);
   });
 
+  it('takes its place in the pane header instead of lying over the tabs, and is only its arrow without room', () => {
+    const chip = (header: 'full' | 'compact') => renderToStaticMarkup(
+      createElement(ResumeInfoChip, { ptyId: 'pty-1', binding, paneCwds: ['/Users/me/proj'], header }));
+    expect(chip('full')).not.toContain('absolute');
+    expect(chip('full')).toContain('↩ Resume Claude</button>');
+    expect(chip('compact')).toContain('↩</button>');
+  });
+
   it('renders nothing for a non-resumable agent', () => {
     const html = renderToStaticMarkup(
       createElement(ResumeInfoChip, {

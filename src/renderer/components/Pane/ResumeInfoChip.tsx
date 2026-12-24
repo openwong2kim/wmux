@@ -180,8 +180,11 @@ export default function ResumeInfoChip(props: {
   role?: string;
   /** The pane's shell, for the lost-folder line's grammar (lostFolderShell). */
   shell?: string;
+  /** Drawn in the pane header's flow, its panel under the header; `compact`:
+   *  no room for the label. Unset: over the top left of the surface. */
+  header?: 'full' | 'compact';
 }): React.ReactElement | null {
-  const { ptyId, binding, paneCwds, roleBinding, role, exactOverride, onSend, shell } = props;
+  const { ptyId, binding, paneCwds, roleBinding, role, exactOverride, onSend, shell, header } = props;
   const t = useT();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -251,10 +254,8 @@ export default function ResumeInfoChip(props: {
   return (
     <span
       style={{
-        position: 'absolute',
-        top: 4,
-        left: 6,
-        zIndex: 20,
+        // The header is not positioned, so the panel's box is the pane.
+        ...(header ? { flexShrink: 0, margin: '0 4px' } : { position: 'absolute', top: 4, left: 6, zIndex: 20 }),
         display: 'inline-flex',
         flexDirection: 'column',
         alignItems: 'flex-start',
@@ -279,16 +280,19 @@ export default function ResumeInfoChip(props: {
           backgroundColor: 'var(--bg-surface)',
           border: '1px solid color-mix(in srgb, var(--accent-cursor) 45%, transparent)',
           borderRadius: 4,
-          boxShadow: 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,0.25))',
+          boxShadow: header ? undefined : 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,0.25))',
           cursor: 'pointer',
+          whiteSpace: 'nowrap',
         }}
       >
-        ↩ {t('resume.label', { agent: agentName })}
+        ↩{header !== 'compact' && ` ${t('resume.label', { agent: agentName })}`}
       </button>
 
       {open && (
         <div
           style={{
+            // Just under the 40px header.
+            ...(header ? { position: 'absolute', top: 44, left: 6, zIndex: 20 } : {}),
             display: 'inline-flex',
             flexDirection: 'column',
             gap: 6,
@@ -463,8 +467,9 @@ export function ResumeInfoChipGate(props: {
   roleBinding?: RoleBinding;
   role?: string;
   shell?: string;
+  compact: boolean;
 }): React.ReactElement | null {
-  const { ptyId, binding, paneCwds, roleBinding, role, shell } = props;
+  const { ptyId, binding, paneCwds, roleBinding, role, shell, compact } = props;
   // The reactive decay clock — subscribing HERE (not in Pane) is the whole point.
   const agentClockMs = useStore((s) => s.agentClockMs);
   const activityAt = useStore((s) => s.surfaceActivityAt[ptyId] ?? 0);
@@ -493,6 +498,7 @@ export function ResumeInfoChipGate(props: {
       roleBinding={roleBinding}
       role={role}
       shell={shell}
+      header={compact ? 'compact' : 'full'}
     />
   );
 }

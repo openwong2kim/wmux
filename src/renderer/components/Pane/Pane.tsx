@@ -31,6 +31,7 @@ import SurfaceTabs, {
   paneActionsMode,
   paneHeaderExtraChromeWidth,
   PANE_ACTIONS_MIN_PANE_WIDTH,
+  RESUME_CHIP_FULL_WIDTH,
   USAGE_LIMIT_CHIP_FULL_WIDTH,
   showsEnforcedModelBadge,
   type PaneActionsMode,
@@ -909,6 +910,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // The full usage-limit chip needs room beyond the compact floor counted above.
   const usageLimitCompact = hasUsageLimit && stripWidth != null && stripWidth > 0
     && stripWidth < PANE_ACTIONS_MIN_PANE_WIDTH + headerExtraChrome + USAGE_LIMIT_CHIP_FULL_WIDTH;
+  const resumeChipCompact = stripWidth != null && stripWidth > 0
+    && stripWidth < PANE_ACTIONS_MIN_PANE_WIDTH + headerExtraChrome + RESUME_CHIP_FULL_WIDTH;
 
   // X8 supervision. Resolve the pane's active-surface ptyId → supervision
   // slice. The ⟳ badge itself is drawn by SurfaceTabs (it belongs to the header
@@ -1204,24 +1207,6 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
           ⤢
         </button>
       )}
-      {/* Persistent per-pane resume affordance — shown whenever this agent pane
-          carries a captured conversation binding but is NOT in the reboot-
-          recovery pill flow above (the pill takes precedence right after a
-          reboot). Reveals the conversation UUID and types the exact resume
-          command into this pane on 복구. */}
-      {resumeBinding && !resumeHint && activeSurfacePtyId && !chatV2OwnsPane && (
-        <ResumeInfoChipGate
-          ptyId={activeSurfacePtyId}
-          binding={resumeBinding}
-          roleBinding={paneRoleBinding}
-          role={paneRoleName}
-          paneCwds={[
-            pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.cwd,
-            workspace.metadata?.cwd,
-          ]}
-          shell={pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.shell}
-        />
-      )}
       {/* #645 — drop indicator. Drawn by the pane being hovered, not by the
           one being dragged, so it lands in the right coordinate space with no
           overlay layer. Steel accent (navigation), a thin edge line, no wash —
@@ -1275,6 +1260,25 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
         paneActive={isActive}
         actionsMode={actionsMode}
         usageLimitCompact={usageLimitCompact}
+        // Persistent per-pane resume affordance — shown whenever this agent pane
+        // carries a captured conversation binding but is NOT in the reboot-
+        // recovery pill flow below (the pill takes precedence right after a
+        // reboot). Reveals the conversation UUID and types the exact resume
+        // command into this pane on 복구.
+        resumeChip={resumeBinding && !resumeHint && activeSurfacePtyId && !chatV2OwnsPane ? (
+          <ResumeInfoChipGate
+            ptyId={activeSurfacePtyId}
+            binding={resumeBinding}
+            roleBinding={paneRoleBinding}
+            role={paneRoleName}
+            paneCwds={[
+              pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.cwd,
+              workspace.metadata?.cwd,
+            ]}
+            compact={resumeChipCompact}
+            shell={pane.surfaces.find((s) => s.id === pane.activeSurfaceId)?.shell}
+          />
+        ) : null}
         onSelect={(surfaceId) => setActiveSurface(pane.id, surfaceId, workspace.id)}
         onClose={handleCloseSurfaceFromTab}
         onSplitHorizontal={handleSplitHorizontal}

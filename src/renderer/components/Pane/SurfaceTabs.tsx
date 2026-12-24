@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useMemo, useCallback } from 'react';
+import { useRef, useState, useEffect, useMemo, useCallback, type ReactNode } from 'react';
 import type { AgentStatus, Surface, Workspace } from '../../../shared/types';
 import { useT } from '../../hooks/useT';
 import { displayCombo } from '../../../shared/keymap';
@@ -242,6 +242,8 @@ export const USAGE_LIMIT_CHIP_COMPACT_WIDTH = 64;
 /** Rough ceiling of the full chip (label, reset text, toggle and ×). Below
  *  `cluster + tab strip + other chrome + this`, the chip draws compact. */
 export const USAGE_LIMIT_CHIP_FULL_WIDTH = 300;
+/** Rough ceiling of the resume chip with its label; below the same sum it is only its arrow. */
+export const RESUME_CHIP_FULL_WIDTH = 130;
 
 /** Whether a pane of `width` can afford the full cluster. Kept as its own
  *  predicate because that is the question the badge offset and the tests ask;
@@ -428,6 +430,8 @@ interface SurfaceTabsProps {
   /** Draw the usage-limit chip compact (glyph + countdown). Pane.tsx decides it
    *  from the width it already measures. */
   usageLimitCompact?: boolean;
+  /** The active tab's "Resume Claude" (ResumeInfoChipGate), laid out with the other chips. */
+  resumeChip?: ReactNode;
 }
 
 export default function SurfaceTabs({
@@ -452,6 +456,7 @@ export default function SurfaceTabs({
   onSplitVerticalRemote,
   actionsMode,
   usageLimitCompact = false,
+  resumeChip,
 }: SurfaceTabsProps) {
   const t = useT();
   const chatViewEnabled = useStore((s) => s.chatViewEnabled);
@@ -1468,6 +1473,7 @@ export default function SurfaceTabs({
           by itself. Both are labels, not controls, so neither takes pointer
           events away from anything — and being in the flow, both now keep
           their own hover tooltip, which `pointer-events: none` used to eat. */}
+      {resumeChip}
       <UsageLimitChip
         ptyId={surfaces.find((sf) => sf.id === activeSurfaceId)?.ptyId}
         compact={usageLimitCompact}
