@@ -1038,7 +1038,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
      *  them (a look around, the file tools switched off). */
     const noted = async <D extends Decision | null>(toolName: string, d: D): Promise<D | Decision> => {
       if (!d?.ok || !BOT_REPO_READ_TOOLS.includes(toolName)) return d;
-      const why = await noteCoveredFolders(String(toolName === 'Read' ? d.input.file_path : d.input.path), { botId, now: () => bot.connected?.() ?? [] });
+      const why = await noteCoveredFolders(String(toolName === 'Read' ? d.input.file_path : d.input.path), { botId, now: () => bot.connected?.() ?? [], records: files?.records ?? getBotFileRecords(bot.wmuxDir) });
       return why ? { ok: false, reason: why } : d;
     };
     /** Searches in a connected folder, whose results are checked. */

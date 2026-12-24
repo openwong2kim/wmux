@@ -1,0 +1,205 @@
+// ─── The process that changes a connected folder ───────────────────────────
+//
+// folderChanges.ts decides and keeps the journal; this process alone touches
+// the owner's folder, for the same reason as folderProbe.ts: main never waits
+// for a disk that does not answer. It does one command at a time and answers
+// each, so main has the journal on disk before anything of a step happens. It
+// ends when main does (its input closes, or its parent is gone, asked before
+// every change), and a killed one may still finish the call it is stuck in:
+// `gone` says when it is really over, and nothing else starts in the folder
+// before that.
+//
+// What it does never overwrites: a new name is a hard link, which fails when
+// the name is taken; where the disk has no links, the name is first reserved: a
+// file made there by an exclusive create, which holds the step's own word (its
+// random `tmp`). Only a file that holds exactly that is replaced or removed, now
+// or after a crash. A file is
+// known by its content (`id`: sha256, or size and time when it is too big to
+// read whole).
+
+import { spawn } from 'node:child_process';
+
+export const APPLIER_LIMITS = Object.freeze({
+  OPEN_MS: 10_000,
+  /** One step, or one look at a file. */
+  STEP_MS: 120_000,
+  /** Files up to this size are compared by content. */
+  HASH_BYTES: 200 * 1024 * 1024,
+});
+
+/** A place in a connected folder: `rel` below `root`, by names. */
+export interface Place { root: string; rel: string[] }
+
+/** What the process is told of a step. */
+export interface ApplierStep {
+  op: 'put' | 'move';
+  /** put: the frozen copy, in wmux's own folder. */
+  frozen?: string;
+  from?: Place;
+  to: Place;
+  /** What the file holds. Empty while it is only looked at. */
+  id: string;
+  /** The temporary file's name, beside `to`; also what a file that reserves
+   *  `to` holds. */
+  tmp: string;
+}
+
+/** Where a step stands on the disk. 'other': neither before nor after it. */
+export type StepState = 'before' | 'after' | 'other';
+
+export type ApplierAnswer =
+  | { ok: true; state?: StepState; id?: string; size?: number; from?: string[]; to?: string[]; dirs?: number }
+  | { ok: false; code: string; what?: string };
+
+export type ApplierCommand =
+  /** The folders are there, are what they were, and are on one volume. */
+  | { cmd: 'open'; roots: string[] }
+  /** Look only: the source as it is, the target free. */
+  | { cmd: 'check'; step: ApplierStep }
+  | { cmd: 'do'; step: ApplierStep }
+  /** Undo a put that is not there whole, or say that it is ('after'). */
+  | { cmd: 'back'; step: ApplierStep }
+  /** The Trash refused it: copy the unchanged file out, then remove it. */
+  | { cmd: 'take'; step: ApplierStep; into: string }
+  /** Remove folders this change made, while they are empty: the last `dirs`
+   *  names of the target's own. */
+  | { cmd: 'tidy'; step: ApplierStep; dirs: number };
+
+/** Runs in the process, as it stands: plain Node, nothing imported from wmux.
+ *  `at` is where tests end it. */
+export const APPLIER_SCRIPT = `
+const fs=require('fs'),path=require('path'),crypto=require('crypto');
+const at=()=>{};
+const BIG=${APPLIER_LIMITS.HASH_BYTES}n,parent=process.ppid;
+const PACKAGE=/[.](app|bundle|framework|plugin|kext|pkg|mpkg|rtfd|pages|numbers|key|photoslibrary|photolibrary|aplibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|band|logicx|lrdata|lrlibrary|sparsebundle|xcodeproj|xcworkspace|playground|scptd|download)$/i;
+const PART=/[.](crdownload|part|partial|download|opdownload)$/i;
+let roots=new Map(),dev=null;
+class No extends Error{constructor(code,what){super(code);this.no=code;this.what=what}}
+function alive(){if(process.ppid!==parent)process.exit(3);try{process.kill(parent,0)}catch(e){if(e.code==='ESRCH')process.exit(3)}}
+function change(name,f){alive();at(name,0);const r=f();at(name,1);return r}
+function stat(p){try{return fs.lstatSync(p,{bigint:true})}catch(e){if(e.code==='ENOENT'||e.code==='ENOTDIR')return null;throw e}}
+function hash(p){const h=crypto.createHash('sha256'),fd=fs.openSync(p,'r'),b=Buffer.alloc(1<<20);try{for(;;){const n=fs.readSync(fd,b,0,b.length,null);if(!n)break;h.update(b.subarray(0,n))}}finally{fs.closeSync(fd)}return h.digest('hex')}
+const idOf=(p,s)=>s.size<=BIG?hash(p):'stat:'+s.size+':'+s.mtimeMs;
+function rootsStand(){for(const [r,d] of roots){let ok=false;try{ok=fs.realpathSync.native(r)===r&&fs.statSync(r,{bigint:true}).dev===d}catch{}if(!ok)throw new No('gone',r)}}
+function parentOf(p){let dir=p.root,missing=0;for(const n of p.rel.slice(0,-1)){dir=path.join(dir,n);if(missing){missing++;continue}const s=stat(dir);if(!s){missing=1;continue}if(s.isSymbolicLink())throw new No('link',n);if(!s.isDirectory())throw new No('not-folder',n);if(s.dev!==dev)throw new No('volume',n);if(PACKAGE.test(n))throw new No('package',n)}return{dir,missing}}
+const abs=p=>path.join(p.root,...p.rel);
+const real=p=>path.relative(p.root,path.join(fs.realpathSync.native(parentOf(p).dir),path.basename(fs.realpathSync.native(abs(p))))).split(path.sep);
+function source(p){parentOf(p);const f=abs(p),n=path.basename(f),s=stat(f);if(!s)throw new No('missing',n);if(s.isSymbolicLink())throw new No('link',n);if(!s.isFile())throw new No('not-file',n);if(s.nlink>1n)throw new No('hard-link',n);if(s.dev!==dev)throw new No('volume',n);if(s.size>0n&&s.blocks===0n)throw new No('not-downloaded',n);if(PART.test(n))throw new No('downloading',n);for(const l of ['~$'+n,'~$'+n.slice(2),'.~lock.'+n+'#'])if(stat(path.join(path.dirname(f),l)))throw new No('open',n);return s}
+function sync(p){const fd=fs.openSync(p,'r+');try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
+const drop=(name,p)=>{if(stat(p))change(name,()=>fs.unlinkSync(p))};
+const mine=(q,p,s)=>!!s&&s.isFile()&&s.size===BigInt(q.tmp.length)&&fs.readFileSync(p,'latin1')===q.tmp;
+// A step as three names: what is carried (the temporary file, or the source),
+// and the target.
+function names(q){const to=abs(q.to);return{to,tmp:path.join(path.dirname(to),q.tmp),from:q.op==='move'?abs(q.from):null}}
+function where(q){const n=names(q);parentOf(q.to);if(q.from)parentOf(q.from);const t=stat(n.to),c=q.op==='put'?null:stat(n.from);
+ if(q.op==='put'){if(!t)return'before';if(mine(q,n.to,t)&&stat(n.tmp))return'reserved';return t.isFile()&&idOf(n.to,t)===q.id?'after':'other'}
+ if(!c)return t&&t.isFile()&&idOf(n.to,t)===q.id?'after':'other';
+ if(!c.isFile()||idOf(n.from,c)!==q.id)return'other';
+ if(!t)return'before';if(mine(q,n.to,t))return'reserved';
+ return t.ino===c.ino&&t.dev===c.dev&&c.nlink===2n?'linked':'other'}
+function folders(p){let dir=p.root;for(const n of p.rel.slice(0,-1)){dir=path.join(dir,n);if(!stat(dir))change('mkdir',()=>{try{fs.mkdirSync(dir)}catch(e){if(e.code!=='EEXIST')throw e}})}parentOf(p)}
+function publish(q,carried,to){let linked=false;try{change('link',()=>fs.linkSync(carried,to));linked=true}catch(e){if(e.code==='EEXIST')throw new No('taken',path.basename(to));if(e.code==='EXDEV')throw new No('volume');if(e.code==='ENOENT'||e.code==='EIO'||e.code==='ENXIO'||e.code==='ENOSPC'||e.code==='EROFS')throw e}
+ if(!linked){try{change('reserve',()=>fs.writeFileSync(to,q.tmp,{flag:'wx',flush:true}))}catch(e){if(e.code==='EEXIST')throw new No('taken',path.basename(to));throw e}return fill(q)}
+ try{change('unlink',()=>fs.unlinkSync(carried))}catch(e){change('unlink-new',()=>fs.unlinkSync(to));throw e}
+ return{ok:true,state:'after'}}
+function carry(q){const n=names(q);
+ if(q.op==='move'){source(q.from);folders(q.to);return n.from}
+ folders(q.to);drop('clean',n.tmp);
+ change('copy',()=>{const out=fs.openSync(n.tmp,'wx'),src=fs.openSync(q.frozen,'r'),b=Buffer.alloc(1<<20);try{for(;;){const k=fs.readSync(src,b,0,b.length,null);if(!k)break;for(let o=0;o<k;)o+=fs.writeSync(out,b,o,k-o)}fs.fsyncSync(out)}finally{fs.closeSync(src);fs.closeSync(out)}});
+ if(hash(n.tmp)!==q.id){drop('clean',n.tmp);throw new No('changed',path.basename(n.to))}
+ return n.tmp}
+function fill(q){const n=names(q),carried=n.from||n.tmp,s=stat(carried);if(!s||idOf(carried,s)!==q.id||!mine(q,n.to,stat(n.to)))throw new No('changed',path.basename(n.to));change('rename',()=>fs.renameSync(carried,n.to));return{ok:true,state:'after'}}
+const COMMANDS={
+ open(m){roots=new Map();dev=null;for(const r of m.roots){let s;try{if(fs.realpathSync.native(r)!==r)throw new No('gone',r);s=fs.statSync(r,{bigint:true})}catch(e){if(e.no||e.code==='ENOENT')throw new No('gone',r);throw e}if(!s.isDirectory())throw new No('gone',r);if(dev!==null&&s.dev!==dev)throw new No('volume');dev=s.dev;roots.set(r,s.dev)}return{ok:true}},
+ check(m){const q=m.step,out={ok:true};if(q.from){const s=source(q.from);out.id=idOf(abs(q.from),s);out.size=Number(s.size);out.from=real(q.from)}
+  const p=parentOf(q.to);out.dirs=p.missing;if(stat(abs(q.to)))throw new No('taken',path.basename(abs(q.to)));
+  const have=q.to.rel.slice(0,-1-p.missing),rest=q.to.rel.slice(have.length),up=fs.realpathSync.native(path.join(q.to.root,...have));out.to=[...path.relative(q.to.root,up).split(path.sep).filter(Boolean),...rest];return out},
+ do(m){const q=m.step,n=names(q),w=where(q);
+  if(w==='after'){if(q.op==='put')drop('clean',n.tmp);return{ok:true,state:'after'}}
+  if(w==='linked'){change('unlink',()=>fs.unlinkSync(n.from));return{ok:true,state:'after'}}
+  if(w==='reserved')return fill(q);
+  if(w==='other')throw new No(stat(n.to)&&(q.op==='put'||stat(n.from))?'taken':'changed',path.basename(n.from||n.to));
+  return publish(q,carry(q),n.to)},
+ back(m){const q=m.step,n=names(q),w=where(q);if(q.op==='move'){if(w==='linked'){change('unlink-new',()=>fs.unlinkSync(n.to));return{ok:true,state:'before'}}if(w==='reserved')change('unlink-new',()=>fs.unlinkSync(n.to));return{ok:true,state:w==='reserved'?'before':w}}
+  if(w==='reserved')change('unlink-new',()=>fs.unlinkSync(n.to));drop('clean',n.tmp);return{ok:true,state:w==='reserved'?'before':w}},
+ take(m){const q=m.step,n=names(q);if(where(q)!=='after')throw new No('changed',path.basename(n.to));
+  change('copy-out',()=>{fs.copyFileSync(n.to,m.into,fs.constants.COPYFILE_EXCL);sync(m.into)});if(hash(m.into)!==q.id||where(q)!=='after')throw new No('changed',path.basename(n.to));
+  change('unlink-new',()=>fs.unlinkSync(n.to));return{ok:true,state:'before'}},
+ tidy(m){const own=m.step.to.rel.slice(0,-1);for(let k=0;k<m.dirs;k++){const dir=path.join(m.step.to.root,...own.slice(0,own.length-k));try{change('rmdir',()=>fs.rmdirSync(dir))}catch{break}}return{ok:true}},
+};
+function answer(m){try{if(m.cmd!=='open')rootsStand();return COMMANDS[m.cmd](m)}catch(e){
+ // A drive that is gone says "no such file" too.
+ if(m.cmd!=='open')try{rootsStand()}catch(g){return{ok:false,code:'gone',what:g.what}}
+ return e.no?{ok:false,code:e.no,what:e.what}:{ok:false,code:String(e&&e.code||'error')}}}
+let rest='';process.stdin.setEncoding('utf8').on('data',c=>{rest+=c;for(let i;(i=rest.indexOf('\\n'))>=0;){const l=rest.slice(0,i);rest=rest.slice(i+1);process.stdout.write(JSON.stringify(answer(JSON.parse(l)))+'\\n')}}).on('end',()=>process.exit(0));
+`;
+
+export interface Applier {
+  pid: number | undefined;
+  /** Never rejects. `code` 'timeout': it was killed, and may still finish what
+   *  it is stuck in; every later command is refused. */
+  ask(command: ApplierCommand, ms?: number): Promise<ApplierAnswer>;
+  /** Let it end. */
+  close(): void;
+  /** It is over, not only given up on. */
+  gone: Promise<void>;
+}
+
+/** The word its command line carries, with the change's id after it. */
+export const APPLIER_MARK = 'wmux-folder-change';
+
+export function openApplier(changeId: string, script: string = APPLIER_SCRIPT): Applier {
+  const env: NodeJS.ProcessEnv = { ELECTRON_RUN_AS_NODE: '1' };
+  for (const k of ['PATH', 'HOME', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'TMPDIR']) if (process.env[k] !== undefined) env[k] = process.env[k];
+  const child = spawn(process.execPath, ['-e', script, APPLIER_MARK, changeId], { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  let over: string | null = null;
+  let waiting: ((r: ApplierAnswer) => void) | null = null;
+  let out = '';
+  const settle = (r: ApplierAnswer): void => {
+    const w = waiting;
+    waiting = null;
+    w?.(r);
+  };
+  const end = (code: string): void => {
+    over ??= code;
+    settle({ ok: false, code: over });
+  };
+  const gone = new Promise<void>((resolve) => {
+    child.on('close', () => { end('ended'); resolve(); });
+    child.on('error', () => { end('spawn'); if (child.pid === undefined) resolve(); });
+  });
+  child.stdin.on('error', () => undefined);
+  child.stdout.setEncoding('utf8').on('data', (c: string) => {
+    out += c;
+    const i = out.indexOf('\n');
+    if (i < 0) return;
+    const line = out.slice(0, i);
+    out = out.slice(i + 1);
+    try {
+      settle(JSON.parse(line) as ApplierAnswer);
+    } catch {
+      end('error');
+      child.kill('SIGKILL');
+    }
+  });
+  return {
+    pid: child.pid,
+    gone,
+    ask(command, ms = command.cmd === 'open' ? APPLIER_LIMITS.OPEN_MS : APPLIER_LIMITS.STEP_MS) {
+      if (over || waiting) return Promise.resolve({ ok: false, code: over ?? 'busy' });
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          end('timeout');
+          child.kill('SIGKILL');
+          child.unref();
+        }, ms);
+        waiting = (r) => { clearTimeout(timer); resolve(r); };
+        child.stdin.write(`${JSON.stringify(command)}\n`);
+      });
+    },
+    close() {
+      over ??= 'ended';
+      child.stdin.end();
+    },
+  };
+}
