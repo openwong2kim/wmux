@@ -183,6 +183,23 @@ describe('connected folders', () => {
     expect(conversationNoted(BINDING.botId, 'noSearch')).toBe(true);
   });
 
+  it('in the repository, count as read by a relative path too, and in a turn that has no work folder', async () => {
+    list = [{ path: path.join(docs, 'app'), access: 'ask', noSearch: true }];
+    fs.mkdirSync(path.join(docs, 'app', 'sub'));
+    const fresh = () => startConversation(BINDING.botId, { tainted: false, signedIn: false }, { fresh: true });
+    // claude puts a relative path under the session's cwd.
+    const calls: Array<[string, Record<string, unknown>]> = [['Read', { file_path: path.join(botDir, 'app', '.eslintrc') }], ['Grep', { pattern: 'x', path: path.join(botDir, 'app', 'sub') }], ['Glob', { pattern: '*', path: path.join(botDir, 'app') }]];
+    for (const made of [null, { ok: false as const, reason: 'x' }]) {
+      folderMade = made;
+      const pre = preHook(await botOptions({ repoRoot: docs, connected: () => list }));
+      for (const [tool_name, tool_input] of made ? [['Read', { file_path: path.join(docs, 'app', '.eslintrc') }] as (typeof calls)[number], ...calls.slice(1).map(([n, i]) => [n, { ...i, path: path.join(docs, 'app') }] as (typeof calls)[number])] : calls) {
+        fresh();
+        expect(decision(await pre({ tool_name, tool_input })), tool_name).toMatchObject({ permissionDecision: 'allow' });
+        expect(conversationNoted(BINDING.botId, 'noSearch'), tool_name).toBe(true);
+      }
+    }
+  });
+
   it('are none in a turn without a work folder', async () => {
     folderMade = { ok: false, reason: 'x' };
     const o = await botOptions({ connected: () => list });

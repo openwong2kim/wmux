@@ -1031,6 +1031,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const places: Array<{ root: string; folder?: ConnectedFolder }> = [...(root ? [{ root }] : []), ...(files ? [{ root: files.folder }] : []), ...connected.map((f) => ({ root: f.path, folder: f }))];
       return deepest(given, places)?.folder ?? null;
     };
+    /** A repository read that touches connected folders leaves on the
+     *  conversation what a read there does, also in a turn that has none of
+     *  them (a look around, the file tools switched off). */
+    const noted = async <D extends Decision | null>(toolName: string, d: D): Promise<D | Decision> => {
+      if (!d?.ok || !BOT_REPO_READ_TOOLS.includes(toolName)) return d;
+      const why = await noteCoveredFolders(String(toolName === 'Read' ? d.input.file_path : d.input.path), { botId, now: () => bot.connected?.() ?? [] });
+      return why ? { ok: false, reason: why } : d;
+    };
     /** Searches in a connected folder, whose results are checked. */
     const searches = new Map<string, { folder: ConnectedFolder; path: string; file: boolean }>();
     const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];
@@ -1061,7 +1069,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       }
       const inConnected = connectedCtx && BOT_REPO_READ_TOOLS.includes(toolName) ? connectedOf(toolName, input) : null;
       if (connectedCtx && inConnected) return decideConnectedRead(toolName, input, inConnected, connectedCtx);
-      if (!files) return repoRead(toolName, input) ?? { ok: false, reason: `${toolName} is not available to bots` };
+      if (!files) return (await noted(toolName, repoRead(toolName, input))) ?? { ok: false, reason: `${toolName} is not available to bots` };
       if (toolName === 'Write' || toolName === 'Edit') {
         const d: BotFilesDecision = execEnabled() ? await decideBotFileTool(toolName, input, files) : { ok: false, reason: BOT_SWITCHED_OFF };
         logBotExecDecision(botId, toolName, d.ok ? { ok: true, layer: 'path', input: d.input } : { ok: false, layer: 'path', reason: d.reason });
@@ -1079,11 +1087,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const repo = inWork
         ? relative === null ? null : repoRead(toolName, { ...input, [toolName === 'Read' ? 'file_path' : 'path']: relative || '.' })
         : repoRead(toolName, input);
-      if (repo?.ok && connectedCtx && toolName !== 'Read') {
-        const why = await noteCoveredFolders(String(repo.input.path), connectedCtx);
-        if (why) return { ok: false, reason: why };
-      }
-      if (repo?.ok || (repo && given === undefined)) return repo;
+      if (repo?.ok || (repo && given === undefined)) return noted(toolName, repo);
       const own: BotFilesDecision = execEnabled() ? await decideBotFileTool(toolName, input, files) : { ok: false, reason: BOT_SWITCHED_OFF };
       return own.ok || !repo ? own : { ok: false, reason: `${repo.reason}; ${own.reason}` };
     };

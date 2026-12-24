@@ -98,8 +98,9 @@ export function probeFolder<Q extends ProbeRequest>(request: Q, ms: number = PRO
       resolve(r);
     };
     const timer = setTimeout(() => {
-      // One that only waited its turn says nothing about the folder.
-      if (child) place.restUntil = Date.now() + PROBE_LIMITS.REST_MS;
+      // Nor one that only waited its turn, nor a slow check of many files, says
+      // that the folder does not answer.
+      if (child && request.op === 'look') place.restUntil = Date.now() + PROBE_LIMITS.REST_MS;
       end({ ok: false, code: 'timeout' });
     }, ms);
     let child: ReturnType<typeof spawn> | null = null;

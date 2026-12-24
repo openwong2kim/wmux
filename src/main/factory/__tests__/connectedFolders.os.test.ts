@@ -138,6 +138,9 @@ describe('a read in a connected folder', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     expect(await look(dir)).toMatchObject({ ok: true });
     vi.mocked(Date.now).mockRestore();
+    // A check of many files that took too long does not close the folder.
+    expect(await probeFolder({ op: 'files', root: folder.path, paths: [], sizes: [] }, 1)).toEqual({ ok: false, code: 'timeout' });
+    expect(await look(folder.path)).toMatchObject({ ok: true });
     expect(await read(put('docs/a.md'), { ...ctx, probe: (async () => ({ ok: false, code: 'timeout' })) as unknown as typeof probeFolder })).toMatchObject({ ok: false, reason: expect.stringContaining('does not answer') });
   });
 });

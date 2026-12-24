@@ -179,12 +179,12 @@ export async function decideConnectedRead(toolName: string, input: Record<string
   return { ok: true, input: { ...input, [toolName === 'Read' ? 'file_path' : 'path']: at.real }, ...(toolName === 'Grep' && at.file ? { searchedFile: true } : {}) };
 }
 
-/** A search of the repository that takes in connected folders: what a read
- *  there leaves on the conversation, saved before it runs. Why it does not
- *  run, or null. */
-export async function noteCoveredFolders(searched: string, ctx: ConnectedContext): Promise<string | null> {
+/** A read or search by the repository's way that lies in connected folders or
+ *  takes them in: what a read there leaves on the conversation, saved before it
+ *  runs. Why it does not run, or null. */
+export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext, 'botId' | 'now' | 'mark' | 'note'>): Promise<string | null> {
   try {
-    const covered = ctx.now().filter((f) => within(searched, f.path));
+    const covered = ctx.now().filter((f) => within(at, f.path) || within(f.path, at));
     if (covered.length === 0) return null;
     await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(covered.some((f) => f.noSearch) ? ['noSearch' as const] : [])]);
     if (covered.some((f) => f.outside)) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
