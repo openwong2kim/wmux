@@ -257,6 +257,17 @@ describe('role reads — work already under way on an issue or a PR', () => {
     expect(r.inProgress.prsUnknown).toBeUndefined();
   });
 
+  it('issue_read names a bot\'s own card of an earlier marked conversation without its title', async () => {
+    const d = deps({});
+    (d.rooms() as RoomWriter).post({
+      workspaceId: 'ws-a', threadId: ISSUE_THREAD, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-a', botId: LEAD_A.id },
+      title: 'What the page said', marks: { botId: LEAD_A.id, conversation: 'earlier', tainted: true },
+    });
+    const titles = async (b: BotProfile) => ((await handleIssueRead({ issueNumber: 1 }, ctxOf(b), d)) as { inProgress: InProgressAnswer }).inProgress.cards.map((c) => c.title);
+    expect(await titles(LEAD_A)).toEqual([expect.stringContaining('earlier conversation')]);
+    expect(await titles(TRIAGE)).toEqual(['What the page said']);
+  });
+
   it('a PR a bot\'s card named that the host does not link is read fresh and kept while open', async () => {
     const readPr = vi.fn(async (_p: string, _k: string, n: number) => ({ ok: true as const, value: { ...FACTS, number: n, state: n === 4 ? 'OPEN' : 'CLOSED' } }));
     const d = deps({ linkedPrs: async () => [], readPr });

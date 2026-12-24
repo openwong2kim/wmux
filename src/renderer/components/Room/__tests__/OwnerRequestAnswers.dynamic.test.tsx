@@ -45,6 +45,8 @@ let root: Root;
 let sent: unknown[];
 let replies: unknown[];
 let declined: unknown[];
+let allowed: unknown[];
+let ruled: unknown[];
 let declineAnswer: SecretDeclineResult;
 
 const secretPort: BotSecretPort = {
@@ -62,6 +64,10 @@ const secretPort: BotSecretPort = {
   },
   state: async (name) => ({ ok: true, stored: name === 'NPM_TOKEN', connection: false }),
   decline: async (req) => { declined.push(req); return declineAnswer; },
+  allow: async (req) => { allowed.push(req); return { ok: true }; },
+  rule: async (req) => { ruled.push(req); return { ok: true, entry: { name: req.name, createdAt: 1, updatedAt: 1 } }; },
+  lock: async () => ({ ok: true, saved: true }),
+  stopHolders: async () => ({ ok: true, stopped: 0, left: 0 }),
   delete: async () => ({ ok: true }),
   login: async () => ({ ok: true as const, service: 'github' as const, signedIn: false }),
 };
@@ -69,6 +75,8 @@ const secretPort: BotSecretPort = {
 beforeEach(() => {
   sent = [];
   declined = [];
+  allowed = [];
+  ruled = [];
   declineAnswer = { ok: true };
   replies = [];
   setFactoryBotPort(botPort);
@@ -134,6 +142,42 @@ describe('OwnerRequestAnswers', () => {
     expect(container.querySelector('[data-testid="secret-request-decline"]')?.textContent).toBe('botSecret.closeRequest');
   });
 
+  it('a key stored for another bot: Allow this bot or Don\'t allow, asked for the card\'s own bot, and nothing to type', async () => {
+    const asked: unknown[] = [];
+    setBotSecretPort({ ...secretPort, state: async (name, botId) => { asked.push([name, botId]); return { ok: true, stored: true, connection: false, notAllowed: true }; } });
+    act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
+    await flush();
+    const button = (id: string) => container.querySelector(`[data-testid="secret-request-${id}"]`) as HTMLButtonElement;
+    expect(asked[0]).toEqual([card.refs?.secretName, bot.id]);
+    expect(button('enter')).toBeNull();
+    expect(button('not-allowed').textContent).toBe('botSecret.notAllowed');
+    expect(button('decline').textContent).toBe('botSecret.dontAllow');
+    await act(async () => button('allow').click());
+    await act(async () => button('decline').click());
+    const at = { workspaceId: card.workspaceId, cardId: card.id };
+    expect([allowed, declined, sent]).toEqual([[at], [at], []]);
+  });
+
+  it('allowed, but the card could not close: Allow stays to try again, with no Don\'t allow and nothing to type', async () => {
+    let changed: () => void = () => undefined;
+    let notAllowed = true;
+    let answer: SecretDeclineResult = { ok: false, code: 'not_saved', message: 'try again' };
+    setFactoryBotPort({ ...botPort, subscribe: (cb: () => void) => { changed = cb; return () => undefined; } } as never);
+    setBotSecretPort({ ...secretPort, state: async () => ({ ok: true, stored: true, connection: false, ...(notAllowed ? { notAllowed: true as const } : {}) }), allow: async (req) => { allowed.push(req); notAllowed = false; return answer; } });
+    act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
+    await flush();
+    const button = (id: string) => container.querySelector(`[data-testid="secret-request-${id}"]`) as HTMLButtonElement | null;
+    await act(async () => button('allow')!.click());
+    await act(async () => changed());
+    await flush();
+    expect(['enter', 'decline', 'not-allowed'].map(button)).toEqual([null, null, null]);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('try again');
+    answer = { ok: true };
+    await act(async () => button('allow')!.click());
+    expect(allowed).toHaveLength(2);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('Enter key → dialog with the bot and env name, the bot\'s words as plain text; the value is sent once and cleared', async () => {
     act(() => root.render(<OwnerRequestAnswers card={card} t={t} />));
     await act(async () => {
@@ -174,5 +218,67 @@ describe('OwnerRequestAnswers', () => {
     // Its Delete button is named for the key it deletes.
     const del = container.querySelector('[data-testid="factory-key-delete-NPM_TOKEN"]') as HTMLButtonElement;
     expect(del.getAttribute('aria-label')).toBe('settings.factory.keyDeleteNamed:{"name":"NPM_TOKEN"}');
+    expect(container.querySelector('[data-testid="factory-key-open-NPM_TOKEN"]')).toBeNull();
+  });
+
+  it('Settings › Bots says which bots a key is for, and one click opens it to every bot', async () => {
+    const own = { ...secretPort, list: async () => ({ ok: true as const, secrets: [{ name: 'NPM_TOKEN', createdAt: 1, updatedAt: 1, usable: true, bots: [bot.id] }] }) };
+    act(() => root.render(<BotSecretsSection t={t} port={own} now={2} />));
+    await flush();
+    expect(container.querySelector('[data-testid="factory-key-bots-NPM_TOKEN"]')?.textContent).toContain('Wmux Dev');
+    await act(async () => (container.querySelector('[data-testid="factory-key-open-NPM_TOKEN"]') as HTMLButtonElement).click());
+    expect(ruled).toEqual([{ name: 'NPM_TOKEN', bots: null }]);
+  });
+
+  it('the lock switch waits for the first read, and a failed one says so instead of showing the keys as unlocked', async () => {
+    let answer: (r: Awaited<ReturnType<BotSecretPort['list']>>) => void = () => undefined;
+    const port = (list: BotSecretPort['list']): BotSecretPort => ({ ...secretPort, list });
+    const lock = () => container.querySelector('[data-testid="factory-keys-lock"]') as HTMLButtonElement;
+    act(() => root.render(<BotSecretsSection key="slow" t={t} port={port(() => new Promise((resolve) => { answer = resolve; }))} now={2} />));
+    expect(lock().disabled).toBe(true);
+    // What the lock does not cover is said before it is used.
+    expect(container.textContent).toContain('settings.factory.keysLockScope');
+    await act(async () => answer({ ok: true, secrets: [], locked: { at: 1, saved: true, holders: 0 } }));
+    expect([lock().disabled, lock().getAttribute('aria-checked')]).toEqual([false, 'true']);
+    const failing = port(async () => { throw new Error('closed'); });
+    act(() => root.render(<BotSecretsSection key="failed" t={t} port={failing} now={2} />));
+    await flush();
+    expect(lock().disabled).toBe(true);
+    expect(container.textContent).toContain('settings.factory.keysLockUnread');
+  });
+
+  it('Lock all keys is one switch, there with no key stored too; locked, it says how many workers hold a key and what Stop did', async () => {
+    let locked: { at: number; saved: boolean; holders: number } | undefined;
+    const asked: boolean[] = [];
+    const port: BotSecretPort = {
+      ...secretPort,
+      list: async () => ({ ok: true, secrets: [], ...(locked ? { locked } : {}) }),
+      lock: async (on) => { asked.push(on); locked = on ? { at: 1, saved: false, holders: 3 } : undefined; return { ok: true, saved: false }; },
+      stopHolders: async () => { locked = { at: 1, saved: false, holders: 1 }; return { ok: true, stopped: 2, left: 1 }; },
+    };
+    act(() => root.render(<BotSecretsSection t={t} port={port} now={2} />));
+    await flush();
+    const click = (id: string) => act(async () => (container.querySelector(`[data-testid="${id}"]`) as HTMLElement).click());
+    expect(container.querySelector('[data-testid="factory-keys-holders"]')).toBeNull();
+    await click('factory-keys-lock');
+    await flush();
+    expect(container.textContent).toContain('settings.factory.keysLockScope');
+    expect(container.textContent).toContain('settings.factory.keysLockUnsaved');
+    expect(container.querySelector('[data-testid="factory-keys-holders"]')?.textContent).toContain('settings.factory.keysHeld:{"count":3}');
+    await click('factory-keys-stop');
+    await click('factory-keys-stop-confirm');
+    await flush();
+    expect(container.querySelector('[data-testid="factory-keys-stopped"]')?.textContent).toBe('settings.factory.keysStoppedSome:{"stopped":2,"left":1}');
+    // Asking, then unlocked and locked again: it does not ask by itself.
+    await click('factory-keys-stop');
+    await click('factory-keys-lock');
+    await flush();
+    await click('factory-keys-lock');
+    await flush();
+    expect(container.querySelector('[data-testid="factory-keys-stop-confirm"]')).toBeNull();
+    await click('factory-keys-lock');
+    await flush();
+    expect(asked).toEqual([true, false, true, false]);
+    expect(container.querySelector('[data-testid="factory-keys-stopped"]')).toBeNull();
   });
 });

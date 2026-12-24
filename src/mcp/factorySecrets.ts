@@ -36,7 +36,7 @@ registerToolModule({
 
     host.tool(
       'secret_list',
-      'List the stored secrets: names, which bot\'s worker used each last and when. Never values.',
+      'List the stored secrets: names, last use, and why you cannot use one. Never values.',
       {},
       async () => call(BOT_SECRET_RPC.list, {}),
     );

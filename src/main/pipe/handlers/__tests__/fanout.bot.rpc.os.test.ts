@@ -44,6 +44,7 @@ import type { BotWorkerStartOutcome } from '../../../factory/botNotices';
 import { SecretStore, setSecretStore } from '../../../factory/secretStore';
 import { ConnectorStore } from '../../../factory/connectorStore';
 import { setSecretGrantSource } from '../../../factory/secretGrants';
+import { SecretUseLog, setSecretUseLog } from '../../../factory/vaultLog';
 import type { GatewayOAuth } from '../../../connectors/workerGateway';
 import type { Connector } from '../../../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../../../shared/connectorCheck';
@@ -258,6 +259,7 @@ const errorOf = (res: Record<string, unknown>): { code: string; message: string 
 };
 
 beforeEach(() => {
+  setSecretUseLog(new SecretUseLog(nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-uses-')), 'secret-uses')));
   vi.clearAllMocks();
 });
 

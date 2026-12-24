@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, conversationMarks, conversationSignedIn, markConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -1085,6 +1085,35 @@ describe('BotRuntime', () => {
     expect(await turn(() => { markConversation(id, 'tainted'); expect(r.sessions.get(id)).toMatchObject({ sessionId: 'sess-y', tainted: true, signedIn: false }); r.runtime.interrupt(id); })).toBe('interrupted');
   });
 
+  it('a mark a call waits for is on disk before it goes on, and a failed save is told', async () => {
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    const first = r.runtime.wake(id);
+    await settle();
+    // A first turn has no saved conversation a restart could bring back.
+    await markConversationSaved(id, 'tainted');
+    r.adapters[0].end();
+    await settle(10);
+    expect(r.queue.get(first!.id)?.state).toBe('done');
+    // Its record is written with the mark when the turn ends.
+    expect(r.sessions.get(id)?.tainted).toBe(true);
+    r.runtime.newConversation(id);
+    r.sessions.set(id, { sessionId: 'sess-1', tainted: false, signedIn: false, repoPath: null, model: null, updatedAt: clock });
+    r.runtime.wake(id);
+    await settle();
+    expect(conversationTainted(id)).toBe(false);
+    await markConversationSaved(id, 'tainted');
+    const again = new BotSessionStore(botSessionsPath(dir));
+    again.load();
+    expect(again.get(id)?.tainted).toBe(true);
+    // Marked already, and the write fails: still told.
+    vi.spyOn(r.sessions, 'flush').mockRejectedValue(new Error('disk full'));
+    await expect(markConversationSaved(id, 'tainted')).rejects.toThrow('disk full');
+    r.runtime.interrupt(id);
+    await settle();
+  });
+
   it('resumes the saved session after a restart; a turn running at quit comes back interrupted (R8)', async () => {
     const r = rig();
     const id = createBot(r);
@@ -1182,6 +1211,79 @@ describe('BotRuntime', () => {
     await settle();
     expect(r.adapters[0].prompts[0]).not.toContain('THE OWNER SAID THIS TO A');
     expect(r.adapters[0].prompts[0]).toContain('SAID TO THIS BOT');
+  });
+
+  it('a conversation shown a mail\'s card with a signed-in task\'s data searches nothing, also after a restart, and is marked with nothing else', async () => {
+    let id = '';
+    let shown = false;
+    const mail = () => ({ version: 1, id: 'm1', seq: 1, workspaceId: 'ws-1', threadId: 'general', kind: 'status', at: 1, title: 'A mail came in', actor: { kind: 'bot', workspaceId: 'ws-1', botId: id }, marks: { botId: id, conversation: 'mail', tainted: true, signedIn: true, ofWake: true } });
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: shown ? [mail() as never] : [], truncated: false }) });
+    const r = rig();
+    id = createBot(r);
+    const turn = async () => { must(r.runtime.wake(id, { threadId: 'general' })); await settle(10); const maybe = conversationMaybeSignedIn(id); r.adapters.at(-1)!.end(); await settle(10); return maybe; };
+    expect(await turn()).toBe(false);
+    shown = true;
+    expect(await turn()).toBe(true);
+    expect(r.adapters.at(-1)!.prompts.at(-1)).toContain('A mail came in');
+    expect(r.sessions.get(id)).toMatchObject({ tainted: false, signedIn: false, maybeSignedIn: true });
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    shown = false;
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    expect([conversationMaybeSignedIn(id), conversationSignedIn(id)]).toEqual([true, false]);
+    again.adapters.at(-1)!.end();
+    await settle(10);
+    expect(again.runtime.newConversation(id).ok).toBe(true);
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    expect(conversationMaybeSignedIn(id)).toBe(false);
+  });
+
+  it('a new conversation is not shown what the bot wrote in a marked one, and still is shown the owner\'s words and another bot\'s', async () => {
+    let id = '';
+    const card = (n: number, by: 'me' | 'other' | 'owner', marks?: { tainted?: true; signedIn?: true; ofWake?: true }) => ({
+      version: 1, id: `c${n}`, seq: n, workspaceId: 'ws-1', threadId: 'general', kind: by === 'owner' ? 'fact' : 'status', at: 1, title: `TITLE-${n}`, body: `BODY-${n}`,
+      actor: by === 'owner' ? { kind: 'human' } : { kind: 'bot', workspaceId: 'ws-1', botId: by === 'me' ? id : 'bot-other' },
+      ...(marks ? { marks: { botId: by === 'other' ? 'bot-other' : id, conversation: 'earlier', ...marks } } : {}),
+    });
+    // The owner's answers to questions of a marked conversation: their own words, and an option of the bot's.
+    const answered = (n: number, option?: number) => ({
+      ...card(n, 'owner', { tainted: true, signedIn: true }), actor: { kind: 'system' }, notice: { code: 'handoff.sent', args: { hop: 'answer', to: 'x', title: `TITLE-${n}` } },
+      marks: { botId: id, conversation: 'earlier', tainted: true, signedIn: true, ...(option ? { option } : {}) },
+    });
+    const cards = () => [card(1, 'me'), card(2, 'me', { tainted: true }), card(3, 'other', { tainted: true }), card(4, 'other', { tainted: true, signedIn: true }), card(5, 'owner', { tainted: true }), card(6, 'me', { tainted: true, signedIn: true }), card(7, 'me', { tainted: true, ofWake: true }), answered(8), answered(9, 2)];
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: cards() as never, truncated: false }) });
+    const r = rig();
+    id = createBot(r);
+    const prompt = async () => { must(r.runtime.wake(id, { threadId: 'general' })); await settle(10); const text = String(r.adapters.at(-1)!.prompts.at(-1)); r.adapters.at(-1)!.end(); await settle(10); return text; };
+    const seen = (text: string) => [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((n) => text.includes(`BODY-${n}`));
+    const first = await prompt();
+    // 7: a mail or a look around told in the 1:1, which the owner answers.
+    expect(seen(first)).toEqual([1, 3, 5, 7, 8]);
+    expect(first).toContain('Option 2 of that question');
+    expect(first).not.toMatch(/TITLE-[89]/);
+    expect(first).toContain('3 earlier message(s)');
+    expect(first).not.toContain('TITLE-5');
+    // Being shown another bot's card marks nothing: commands and routines stay as they were.
+    expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+    // Marked by now, it still does not get what came before it started.
+    markConversation(id, 'signedIn');
+    expect(seen(await prompt())).toEqual([1, 3, 4, 5, 7, 8]);
+    // So it is after a restart, and it is shown what it wrote itself.
+    const now = conversationId(id);
+    expect(r.sessions.get(id)?.conversation).toBe(now);
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    expect(conversationId(id)).toBe(now);
+    const resumed = String(again.adapters.at(-1)!.prompts.at(-1));
+    expect(seen(resumed)).toEqual([1, 3, 4, 5, 7, 8]);
   });
 
   it('a threaded wake carries the last cards of its thread through the readThreadTail port', async () => {

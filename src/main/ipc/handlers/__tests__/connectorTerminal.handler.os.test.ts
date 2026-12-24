@@ -1,13 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { setVaultLocked } from '../../../factory/vaultLock';
 import type { BrowserWindow } from 'electron';
 import type { ConnectorOAuth } from '../../../connectors/connectorOAuth';
 import type { Connector } from '../../../../shared/botConnector';
-const mocks = vi.hoisted(() => ({ handle: vi.fn(), remove: vi.fn(), get: vi.fn(), values: vi.fn(), gateway: vi.fn(), close: vi.fn() }));
+const mocks = vi.hoisted(() => ({ handle: vi.fn(), remove: vi.fn(), get: vi.fn(), release: vi.fn(), again: vi.fn(), gateway: vi.fn(), close: vi.fn() }));
 vi.mock('../../../../daemon/config', () => ({ getWmuxDir: () => '/unused' }));
 vi.mock('../../../connectors/terminalLaunch', () => ({ createTerminalLaunch: () => ({ command: '/private/launch', close: () => undefined }) }));
 vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle, removeHandler: mocks.remove } }));
 vi.mock('../../../factory/connectorStore', () => ({ getConnectorStore: () => ({ get: mocks.get }), onConnectorLibraryChanged: () => () => undefined }));
-vi.mock('../../../factory/secretStore', () => ({ getSecretStore: () => ({ values: mocks.values }) }));
+vi.mock('../../../factory/secretStore', () => ({ getSecretStore: () => ({ release: mocks.release }) }));
 vi.mock('../../../connectors/terminalGateway', () => ({ createTerminalGateway: mocks.gateway }));
 vi.mock('../../../connectors/terminalSession', () => ({ bindTerminalSession: async () => ({ authorize: async () => undefined, ready: async () => undefined, write: () => true, watch: () => () => undefined }), terminalContext: async () => ({ workspaces: [], panes: [] }) }));
 import { registerConnectorTerminalHandlers } from '../connectorTerminal.handler';
@@ -18,7 +19,7 @@ function setup() {
   const frame = {}; const sender = { mainFrame: frame };
   const window = { isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow;
   mocks.get.mockReturnValue(connector);
-  mocks.values.mockReturnValue({ ok: true, env: { API_KEY: 'do-not-expose' } });
+  mocks.again.mockReturnValue({ API_KEY: 'do-not-expose' }); mocks.release.mockReturnValue({ ok: true, again: mocks.again });
   mocks.gateway.mockResolvedValue({ url: `http://127.0.0.1:1234/${'a'.repeat(43)}`, close: mocks.close });
   const oauth = { status: () => ({ status: 'unavailable' }), revision: () => 0 } as unknown as ConnectorOAuth;
   cleanup = registerConnectorTerminalHandlers(() => window, oauth);
@@ -29,7 +30,7 @@ it('rejects foreign frames and invalid selection before reading keys', async () 
   expect(await invoke({ ...event, senderFrame: {} }, connector.id, 'claude', 'daemon-test')).toEqual({ ok: false });
   expect(await invoke(event, '../x', 'claude')).toEqual({ ok: false });
   expect(await invoke(event, connector.id, 'sh')).toEqual({ ok: false });
-  expect(mocks.values).not.toHaveBeenCalled();
+  expect(mocks.release).not.toHaveBeenCalled();
 });
 it.skipIf(process.platform === 'win32')('keeps credentials main-side and adds an isolated server without replacing global config', async () => {
   const { event, invoke } = setup();
@@ -38,6 +39,10 @@ it.skipIf(process.platform === 'win32')('keeps credentials main-side and adds an
   expect(result).toEqual({ ok: true });
   expect(JSON.stringify(result)).not.toMatch(/command|do-not-expose|private/);
   expect(await mocks.gateway.mock.calls[0][0].headers()).toEqual({ Authorization: 'Bearer do-not-expose' });
+  // Recorded once for the lease; each request asks the rules again.
+  expect(mocks.release).toHaveBeenCalledTimes(1);
+  mocks.again.mockReturnValue(null);
+  await expect(mocks.gateway.mock.calls[0][0].headers()).rejects.toThrow();
   cleanup(); expect(mocks.close).toHaveBeenCalled();
 });
 it.skipIf(process.platform === 'win32')('refuses disabled connections, empty permissions and missing keys', async () => {
@@ -46,9 +51,15 @@ it.skipIf(process.platform === 'win32')('refuses disabled connections, empty per
   expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false });
   mocks.get.mockReturnValue({ ...connector, tools: { mode: 'listed', allowed: [] } });
   expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false });
-  mocks.get.mockReturnValue(connector); mocks.values.mockReturnValue({ ok: false });
-  expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false });
+  mocks.get.mockReturnValue(connector); mocks.release.mockReturnValue({ ok: false, refusal: { code: 'log_unwritable', names: ['API_KEY'] } });
+  expect(await invoke(event, connector.id, 'codex', 'daemon-test')).toEqual({ ok: false, reason: 'not-recorded' });
   expect(mocks.gateway).not.toHaveBeenCalled();
+});
+it.skipIf(process.platform === 'win32')('Lock all closes a lease that uses a key', async () => {
+  const { event, invoke } = setup();
+  expect(await invoke(event, connector.id, 'claude', 'daemon-test')).toEqual({ ok: true });
+  setVaultLocked(true); setVaultLocked(false);
+  expect(mocks.close).toHaveBeenCalledTimes(1);
 });
 it.skipIf(process.platform === 'win32')('expires an unused launch after two minutes', async () => {
   vi.useFakeTimers(); const { event, invoke } = setup();

@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkListener, startConversation, type ConversationMarks } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, holdSignedInForWake, markConversation, maybeSignedInNoted, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, type ConversationMarks } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -116,6 +116,12 @@ export interface BotSessionRecord {
    *  in it carried a signed-in task's fact. A record without it predates
    *  signed-in tasks reaching a conversation, and reads as not signed in. */
   signedIn?: boolean;
+  /** conversationMarks.ts conversationId. A record without it gets one when
+   *  it is resumed. */
+  conversation?: string;
+  /** It may hold a signed-in task's data, so it searches nothing
+   *  (conversationMarks.ts conversationMaybeSignedIn). */
+  maybeSignedIn?: true;
   updatedAt: number;
 }
 
@@ -132,7 +138,8 @@ export class BotSessionStore {
     this.persister = createFilePersister(file, () => ({
       version: BOT_SESSIONS_VERSION,
       sessions: Object.fromEntries(this.sessions),
-    }));
+    // A conversation's marks must outlive a power loss (saveMarksNow).
+    }), { durable: true });
   }
 
   /** Throws on another version; malformed entries are dropped. */
@@ -156,6 +163,8 @@ export class BotSessionStore {
         ...(model !== undefined ? { model } : {}),
         ...(typeof r.tainted === 'boolean' ? { tainted: r.tainted } : {}),
         ...(typeof r.signedIn === 'boolean' ? { signedIn: r.signedIn } : {}),
+        ...(typeof r.conversation === 'string' && r.conversation ? { conversation: r.conversation } : {}),
+        ...(r.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}),
         updatedAt: r.updatedAt as number,
       });
     }
@@ -422,6 +431,11 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
+function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn'> {
+  const id = conversationId(botId);
+  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}) };
+}
+
 /** The marks `rec` holds with `m` added (none taken away). */
 function withMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'> | null, m: ConversationMarks): ConversationMarks {
   const had = rec ? savedMarks(rec) : m;
@@ -553,6 +567,7 @@ export class BotRuntime {
     });
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as NodeJS.Timeout));
     setConversationMarkListener((botId, m) => this.saveMarks(botId, m));
+    setConversationMarkSaver((botId) => this.saveMarksNow(botId));
   }
 
   /** A mark set on a bot's own (not a guest's) conversation goes into its
@@ -563,7 +578,21 @@ export class BotRuntime {
     const live = this.live.get(botId);
     const rec = this.deps.sessions.get(botId);
     if (!live || live.ephemeral || !rec || live.savedAs !== rec.sessionId) return;
-    this.deps.sessions.set(botId, { ...rec, ...withMarks(rec, m) });
+    this.deps.sessions.set(botId, { ...rec, ...withMarks(rec, m), ...savedConversation(botId) });
+  }
+
+  /** The marks of a bot's live conversation, on disk once this resolves. One
+   *  that was never saved (a first turn, a wake's own conversation; a record
+   *  there may be is an older conversation's) has
+   *  nothing a restart could bring back: its record is written with its marks
+   *  when the turn ends. */
+  private async saveMarksNow(botId: string): Promise<void> {
+    const live = this.live.get(botId);
+    const m = conversationMarks(botId);
+    if (!live || !m) throw new Error('no live conversation');
+    if (live.ephemeral || !live.savedAs || live.savedAs !== this.deps.sessions.get(botId)?.sessionId) return;
+    this.saveMarks(botId, m);
+    await this.deps.sessions.flush();
   }
 
   // ── status ────────────────────────────────────────────────────────────────
@@ -1376,6 +1405,9 @@ export class BotRuntime {
     // carries its record's marks (none recorded: unknown).
     startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS, {
       fresh: !opts.ephemeral && !saved,
+      ofWake: opts.ephemeral === true,
+      ...(saved?.conversation ? { id: saved.conversation } : {}),
+      ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
     return { ok: true, live };
@@ -1406,7 +1438,14 @@ export class BotRuntime {
       if (item.threadId && !this.googleWake(item) && r.kind !== 'checkback') {
         // Only a guest-sourced wake sees guest cards in its thread.
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
-        if (tail) thread = { threadId: item.threadId, cards: tail.cards.slice(-WAKE_THREAD_TAIL_CARDS), truncated: tail.truncated, ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
+        // What this conversation has not taken in stays out of it; the owner's
+        // own words stay, without the bot's title they repeat.
+        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c.marks) === null ? [c]
+          : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
+          : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn ? c.marks : undefined) }] : []));
+        for (const c of shown) noteWordsShown(profile.id, c.marks);
+        const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length;
+        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
       }
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's
@@ -1598,7 +1637,7 @@ export class BotRuntime {
           const own = before && before.sessionId === s.live.savedAs ? before : null;
           const m = withMarks(own, conversationMarks(botId) ?? UNKNOWN_MARKS);
           s.live.savedAs = sessionId;
-          this.deps.sessions.set(botId, { sessionId, ...(accountId !== undefined ? { accountId } : {}), repoPath: profile.repo?.repoPath ?? null, model: modelPin(profile), tainted: m.tainted, signedIn: m.signedIn, updatedAt: this.now() });
+          this.deps.sessions.set(botId, { sessionId, ...(accountId !== undefined ? { accountId } : {}), repoPath: profile.repo?.repoPath ?? null, model: modelPin(profile), tainted: m.tainted, signedIn: m.signedIn, ...savedConversation(botId), updatedAt: this.now() });
         }
         // A reply to the owner the bot wrote as plain text instead of a
         // room_post would reach nobody: it becomes the bot's card, while the
@@ -1889,6 +1928,7 @@ export class BotRuntime {
     }
     for (const botId of [...this.live.keys()]) this.endSession(botId);
     setConversationMarkListener(null);
+    setConversationMarkSaver(null);
   }
 }
 

@@ -903,7 +903,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   yet"); one approved and unused for 30 days carries a neutral **Stale**
   tag (`--selection`, `--chip-radius`, 11px; no colour — it still loads,
   its tooltip says so) and stale ones sort first, longest unused first, so
-  the owner can archive them. A skill's name is a button (underlined on
+  the owner can archive them. One whose text holds the value of a key stored
+  since carries the same neutral tag, **Holds a stored key**: it still loads,
+  and its tooltip says to have the bot use the key by its name. A skill's name is a button (underlined on
   hover): it opens a Dialog (640px, Done) with the text as plain text, never
   formatted, each file under its name in 11px muted (SKILL.md, then its
   references) in a mono block on `--selection-subtle`: the approved version,
@@ -926,7 +928,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   <version>?" or "Update the skill …", its body the bot's one line, what
   Approve and Deny do, then the change as a `diff` code block (removed
   lines `- `, added `+ `), always whole: a proposal whose change would not
-  fit the card is refused to the bot, never cut.
+  fit the card is refused to the bot, never cut. In a conversation that has
+  read outside text, only a new skill the owner's own message asked for gets
+  a card: it starts with why it is asked and the owner's message, then shows
+  SKILL.md and each reference whole in fences of their own.
 - **Memory (2026-10-21):** under Skills, a Memory row shows what the bot
   keeps for its later sessions in two lists: its own notes, and About you
   (the owner's profile, shared by every bot). Each list's muted title
@@ -1085,7 +1090,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   requests for that key, and one notice in the chat says the bot is to
   go on without it. A connection's key has no Enter key; one muted-sub line says to
   enter it in Settings › Bots › Connections, and the one button is Close
-  request, stored or not. The dialog says what the key is
+  request, stored or not. A key stored for other bots has no Enter key
+  either: one muted line says so, then **Allow this bot** (the primary)
+  and **Don't allow** (secondary); nothing is typed again. Settings › Bots ›
+  Keys starts with one switch, **Lock all keys**, which acts at once both
+  ways; while it is on, one 12px sub line says how many workers already hold
+  a key, with **Stop them** (confirmed in place). The dialog says what the key is
   and what it is for first, the environment variable's name after them. A plan names each
   workspace by its name, never its id ("a workspace" when it is not one
   here). The delivery line ("Sent to Lead", "Queued for Lead") sits under a

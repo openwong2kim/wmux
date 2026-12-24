@@ -15,12 +15,11 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { BOT_SECRET_LIMITS, SECRET_GRANT_ID_RE, isBotSecretName, type SecretGrantId } from '../../shared/botSecret';
 import { isConnectionKey } from './connectorStore';
+import type { SecretStore } from './secretStore';
+import { LOCKED_MEANWHILE, secretRefusalText, type SecretRefusal } from './vaultAccess';
+import { isVaultLocked, vaultLockGeneration } from './vaultLock';
 
-export interface SecretGrantSource {
-  /** The values of `names`, or the names that are not stored. */
-  values(names: readonly string[]): { ok: true; env: Record<string, string> } | { ok: false; missing: string[] };
-  markUsed(names: readonly string[], botId: string): void;
-}
+export type SecretGrantSource = Pick<SecretStore, 'readyRefusal' | 'release' | 'markUsed' | 'launchFailed'>;
 
 interface Grant {
   botId: string;
@@ -32,6 +31,11 @@ interface Grant {
   /** The keys of the task's connections (each a connection's key, and one
    *  of the connections the spawn carries). */
   connectionNames: string[];
+  /** For the line in the log of keys' use (vaultLog.ts). */
+  title?: string;
+  resume?: true;
+  /** Lock all voids the grants minted before it (vaultLock.ts). */
+  lockGeneration: number;
   expiresAt: number;
 }
 
@@ -40,6 +44,8 @@ export type GrantResolution =
   | { ok: false; reason: string };
 
 const grants = new Map<SecretGrantId, Grant>();
+/** The use each resolved grant was recorded as, until its launch settles. */
+const uses = new Map<SecretGrantId, string>();
 let source: (() => SecretGrantSource | null) | null = null;
 let clock: () => number = Date.now;
 
@@ -61,27 +67,31 @@ export function parseSecretNames(raw: unknown): string[] | null {
   return names.length === raw.length ? names : null;
 }
 
-/** The stored-ness of `names` right now: null when all are stored, else the
- *  refusal text (the fan-out is refused before anything starts). */
-export function secretNamesRefusal(names: readonly string[]): string | null {
+/** Why the bot's worker cannot get these keys now (the fan-out is refused
+ *  before anything starts), or null. */
+export function secretNamesRefusal(ask: { botId: string; names: readonly string[]; connectionNames?: readonly string[] }): (SecretRefusal & { message: string }) | null {
   const s = source?.() ?? null;
-  if (!s) return 'the key store is not running';
-  const r = s.values(names);
-  return r.ok ? null : `not stored: ${r.missing.join(', ')} (ask the owner with secret_request first, except for a key the owner said they do not have: that one is not asked for again unless the owner brings it up)`;
+  const r: SecretRefusal | null = s ? s.readyRefusal(ask) : { code: 'not_running', names: [...ask.names] };
+  return r && { ...r, message: secretRefusalText(r, ask.connectionNames) };
 }
 
-/** Mint one single-use grant for one worker spawn. Null when a name is not
- *  stored any more (the task is then not launched). */
-export function mintSecretGrant(input: { botId: string; taskId: string; ownerWorkspaceId: string; cwd: string; names: readonly string[]; connectionNames?: readonly string[] }): SecretGrantId | null {
+/** Mint one single-use grant for one worker spawn, or say why not (the task
+ *  is then not launched). */
+export function mintSecretGrant(input: { botId: string; taskId: string; ownerWorkspaceId: string; cwd: string; names: readonly string[]; connectionNames?: readonly string[]; title?: string; resume?: true }): { ok: true; id: SecretGrantId } | { ok: false; reason: string } {
   const now = clock();
   sweep(now);
   const connectionNames = [...(input.connectionNames ?? [])];
   const all = [...input.names, ...connectionNames];
-  if (!input.botId || !input.taskId || !input.ownerWorkspaceId || !input.cwd || parseSecretNames(all) === null) return null;
+  if (!input.botId || !input.taskId || !input.ownerWorkspaceId || !input.cwd || parseSecretNames(all) === null) {
+    return { ok: false, reason: 'the keys it names are not a valid list' };
+  }
   // A connection's key never goes out as a plain secret, whenever it became
   // one; a connection's key list holds only connection keys.
-  if (input.names.some((n) => isConnectionKey(n)) || connectionNames.some((n) => !isConnectionKey(n))) return null;
-  if (secretNamesRefusal(all) !== null) return null;
+  if (input.names.some((n) => isConnectionKey(n)) || connectionNames.some((n) => !isConnectionKey(n))) {
+    return { ok: false, reason: 'a key it names changed between a bot\'s own and a connection\'s' };
+  }
+  const refusal = secretNamesRefusal({ botId: input.botId, names: input.names, connectionNames });
+  if (refusal) return { ok: false, reason: refusal.message };
   const id = `sg-${crypto.randomBytes(24).toString('base64url')}`;
   grants.set(id, {
     botId: input.botId,
@@ -90,14 +100,23 @@ export function mintSecretGrant(input: { botId: string; taskId: string; ownerWor
     cwd: path.resolve(input.cwd),
     names: [...input.names],
     connectionNames,
+    ...(input.title ? { title: input.title } : {}),
+    ...(input.resume ? { resume: true as const } : {}),
+    lockGeneration: vaultLockGeneration(),
     expiresAt: now + BOT_SECRET_LIMITS.GRANT_TTL_MS,
   });
-  return id;
+  return { ok: true, id };
 }
 
-/** Drop a grant that will not be used (the spawn failed before pty:create). */
-export function revokeSecretGrant(id: SecretGrantId | null | undefined): void {
-  if (id) grants.delete(id);
+/** Drop a grant that will not be used (the spawn failed before pty:create),
+ *  or whose launch settled. `failed`: the launch reported a failure, noted
+ *  beside the use when the keys were given out. */
+export function revokeSecretGrant(id: SecretGrantId | null | undefined, failed = false): void {
+  if (!id) return;
+  grants.delete(id);
+  const useId = uses.get(id);
+  uses.delete(id);
+  if (failed && useId) source?.()?.launchFailed(useId);
 }
 
 /**
@@ -116,6 +135,7 @@ export function resolveSecretGrant(
   const now = clock();
   sweep(now);
   if (!grant) return { ok: false, reason: 'the secret grant is unknown or already used' };
+  if (grant.lockGeneration !== vaultLockGeneration() && !isVaultLocked()) return { ok: false, reason: LOCKED_MEANWHILE };
   if (grant.expiresAt <= now) return { ok: false, reason: 'the secret grant expired' };
   if (!spawn.strictBotWorker) return { ok: false, reason: 'secrets go only to a bot worker\'s fan-out launch' };
   if (spawn.fanoutTaskOf !== grant.ownerWorkspaceId) return { ok: false, reason: 'the secret grant is for another workspace' };
@@ -133,8 +153,12 @@ export function resolveSecretGrant(
   const s = source?.() ?? null;
   if (!s) return { ok: false, reason: 'the key store is not running' };
   const names = [...grant.names, ...grant.connectionNames];
-  const r = s.values(names);
-  if (!r.ok) return { ok: false, reason: `not stored: ${r.missing.join(', ')}` };
+  const r = s.release(
+    { botId: grant.botId, names: grant.names, connectionNames: grant.connectionNames },
+    { actor: 'bot', taskId: grant.taskId, purpose: grant.resume ? 'resume' : 'worker', ...(grant.title ? { title: grant.title } : {}) },
+  );
+  if (!r.ok) return { ok: false, reason: secretRefusalText(r.refusal, grant.connectionNames) };
+  uses.set(id, r.useId);
   try {
     s.markUsed(names, grant.botId);
   } catch { /* use is best effort; the spawn goes on */ }
@@ -144,6 +168,7 @@ export function resolveSecretGrant(
 /** Test-only. */
 export function __resetSecretGrantsForTesting(now?: () => number): void {
   grants.clear();
+  uses.clear();
   clock = now ?? Date.now;
 }
 

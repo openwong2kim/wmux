@@ -30,12 +30,19 @@ export interface RefDescriptor {
   name: string;
   /** Position among that snapshot's elements sharing this role+name. */
   kindIndex: number;
+  /** How many the page had of this role and name, when the listing counted. */
+  kindTotal?: number;
 }
 
 /** Anything a descriptor can be computed from. */
 export interface DescribableElement {
   role: string;
   name: string;
+  /** Its position among ALL the page's elements of this role and name, and how
+   *  many there are: given by a listing that leaves some of them out, where
+   *  counting the listed ones would hand one's number to another. */
+  kindIndex?: number;
+  kindTotal?: number;
 }
 
 /**
@@ -68,21 +75,22 @@ export function assignStableRefs(
   for (let i = 0; i < current.length; i++) {
     const g = groupKey(current[i].role, current[i].name);
     const n = counts[g] === undefined ? 0 : counts[g];
-    kinds.push(n);
+    const known = current[i].kindIndex;
+    kinds.push(known === undefined ? n : known);
     counts[g] = n + 1;
   }
 
   // Newest generation wins for a given descriptor: `prior` arrives newest
   // first, so only the first occurrence of a key is kept.
   const byExact: Record<string, number> = {};
-  const byGroup: Record<string, number[]> = {};
+  const byGroup: Record<string, { ref: number; k: number }[]> = {};
   for (let p = 0; p < prior.length; p++) {
     const e = prior[p];
     const ek = exactKey(e.role, e.name, e.kindIndex);
     if (byExact[ek] === undefined) byExact[ek] = e.ref;
     const gk = groupKey(e.role, e.name);
     if (byGroup[gk] === undefined) byGroup[gk] = [];
-    byGroup[gk].push(e.ref);
+    byGroup[gk].push({ ref: e.ref, k: e.kindIndex });
   }
 
   const refs: number[] = new Array(current.length);
@@ -113,9 +121,12 @@ export function assignStableRefs(
   for (let c = 0; c < groups.length; c++) {
     const slots = pending[groups[c]];
     const candidates = byGroup[groups[c]] === undefined ? [] : byGroup[groups[c]];
+    // One still on the page but not listed keeps its number for itself.
+    const total = current[slots[0]].kindTotal;
     const free: number[] = [];
     for (let d = 0; d < candidates.length; d++) {
-      if (used[String(candidates[d])] !== true) free.push(candidates[d]);
+      if (total !== undefined && candidates[d].k < total) continue;
+      if (used[String(candidates[d].ref)] !== true) free.push(candidates[d].ref);
     }
     if (slots.length === 1 && free.length === 1) {
       refs[slots[0]] = free[0];
@@ -155,16 +166,18 @@ export const STABLE_REF_ASSIGNMENT_JS = String(assignStableRefs);
  * is to survive a listing that grew or shrank around the element. That makes
  * the rule deliberately strict in the other direction: several same-role,
  * same-name candidates are ambiguous and resolve to nothing, so two identical
- * siblings can never be told apart by a coin flip.
+ * siblings can never be told apart by a coin flip. That holds for a look-alike
+ * the listing left out too, then or now (`kindTotal`).
  */
 export function uniqueDescriptorMatch<T extends DescribableElement>(
-  descriptor: { role: string; name: string },
+  descriptor: { role: string; name: string; kindTotal?: number },
   candidates: readonly T[],
 ): T | null {
+  if ((descriptor.kindTotal ?? 1) > 1) return null;
   const matches = candidates.filter(
     (candidate) => candidate.role === descriptor.role && candidate.name === descriptor.name,
   );
-  return matches.length === 1 ? matches[0] : null;
+  return matches.length === 1 && (matches[0].kindTotal ?? 1) === 1 ? matches[0] : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -248,7 +261,8 @@ export function nextRefFor(surfaceKey: string, base: number): number {
  * Remember what this generation's refs meant, and how far the number space has
  * been spent. Trims to the last DESCRIPTOR_GENERATIONS listings.
  *
- * `kindIndex` is recomputed here rather than trusted from the caller so the
+ * `kindIndex` is recomputed here, unless the listing counted elements it left
+ * out (DescribableElement.kindIndex), so the
  * stored descriptors are always the ones `assignStableRefs` will compare
  * against — the two must be derived by the same rule or a re-snapshot of an
  * unchanged page would renumber everything and show every line as changed.
@@ -262,9 +276,13 @@ export function recordRefGeneration(
   const counts = new Map<string, number>();
   const generation: RefDescriptor[] = elements.map((element) => {
     const key = `${element.role}\u0000${element.name}`;
-    const kindIndex = counts.get(key) ?? 0;
-    counts.set(key, kindIndex + 1);
-    return { ref: element.ref, role: element.role, name: element.name, kindIndex };
+    const counted = counts.get(key) ?? 0;
+    counts.set(key, counted + 1);
+    const kindIndex = element.kindIndex ?? counted;
+    return {
+      ref: element.ref, role: element.role, name: element.name, kindIndex,
+      ...(element.kindTotal !== undefined && { kindTotal: element.kindTotal }),
+    };
   });
   history.generations.push(generation);
   while (history.generations.length > DESCRIPTOR_GENERATIONS) history.generations.shift();

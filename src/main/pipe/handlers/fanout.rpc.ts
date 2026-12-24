@@ -143,6 +143,7 @@ import { WAKE_LIMITS, botFanoutIdempotencyKey, type HeldFanoutArgs, type HeldWak
 import { getBotStore } from '../../factory/botStore';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
 import { parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
+import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
 import { conversationMarks, conversationSignedIn, conversationTainted, signedInRefusal } from '../../factory/conversationMarks';
@@ -1838,8 +1839,8 @@ export function registerFanOutRpc(
       // A connection's key reaches a worker only through its connection.
       const owned = names.filter((n) => isConnectionKey(n));
       if (owned.length > 0) return deny('INVALID_ARGUMENT', `not a key you can hand to a worker: ${owned.join(', ')}`);
-      const missing = secretNamesRefusal(names);
-      if (missing) return deny('INVALID_ARGUMENT', missing);
+      const refusal = secretNamesRefusal({ botId: bot.botId, names });
+      if (refusal) return deny('INVALID_ARGUMENT', refusal.message);
       secretNames = names;
     }
     // A bot's connections for its workers (shared/botConnector.ts): names it
@@ -1879,8 +1880,8 @@ export function registerFanOutRpc(
         return deny('INVALID_ARGUMENT', `a task carries at most ${BOT_SECRET_LIMITS.NAMES_PER_FANOUT} keys, its connections' (and one per signed-in connection) included`);
       }
       if (keys.length > 0) {
-        const missing = secretNamesRefusal(keys);
-        if (missing) return deny('FAILED_PRECONDITION', `a connection's key is not stored: ask the owner to add it in Settings › Bots › Connections (${missing})`);
+        const refusal = secretNamesRefusal({ botId: bot.botId, names: [], connectionNames: keys });
+        if (refusal) return deny('FAILED_PRECONDITION', refusal.message);
       }
       // Its tools return outside text: the task counts as started from it.
       botWakeTainted = true;
@@ -2322,7 +2323,8 @@ export function registerFanOutRpc(
         connectors: gatewayConnectors,
         oauth: (deps.gatewayOAuth ?? workerGatewayOAuth)(),
         sandbox: deps.gatewaySandbox ?? (() => probeBotExecSupport(resolveClaudeExecutable())),
-        listTools: deps.gatewayListTools ?? ((c, headers) => checkConnector(c, headers)),
+        listTools: deps.gatewayListTools ?? ((c, headers, signal) => checkConnector(c, headers, signal)),
+        recordUse: (c) => recordSignInUse({ actor: 'bot', purpose: 'tool_list', ...(bot ? { botId: bot.botId } : {}), signIns: [c.name] }),
       });
       if (notReady) {
         pending.delete(key);

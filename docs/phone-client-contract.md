@@ -2858,6 +2858,13 @@ listed `capabilities: ["botPromptPush"]`**. Sealed plaintext:
   `Asks you to log in to a website` (the URL stays on the card);
   `Asks for the secret <NAME>`. A secret request names the secret and never
   carries a value; the card holds none either.
+- A `secret_request` is answered on the computer only: no route takes the
+  answer, and the phone must not offer a field for a value. The owner either
+  enters the key there or, when it is stored already but not for this bot,
+  allows it or not. Which of the two it is cannot be told from the push or
+  the card (`refs.secretName` is the only field about the key, and the card
+  does not change when the key's rules do), so word it for both, such as
+  "Answer on your computer".
 - No `risk`: presence holds these like a `normal` approval.
 - `botId` may be absent.
 - APNs collapse id: `botprompt-<botPromptId>`.
@@ -5177,8 +5184,8 @@ arrival order (`seq`, increasing; never sort by `at`).
     asks the owner; answered through the approvals inbox), `approval` (a bot
     asking the owner for an act, `refs.approvalId`; see
     [Bot approvals](#bot-approvals-apibot-approvals)), `secret_request` (a bot
-    asks for a named secret, `refs.secretName`; the value is entered on the
-    desktop and never appears in a room), `login_request` (a bot asks the
+    asks for a named secret, `refs.secretName`; answered on the desktop only, a
+    value never appears in a room; see [Bot prompts](#bot-prompts--a-question-a-login-or-a-secret-a-bot-is-waiting-on)), `login_request` (a bot asks the
     owner to log in, `refs.label` the service and, for a website, `refs.url`
     the login page), `routine` (a routine created or changed,
     `refs.routineId`; `actor` may also be the owner or the system), `job_changed` (a bot's
@@ -5377,6 +5384,8 @@ worded (the values listed); a value not listed means the English `title`.
 | `memory.tidyOff` | — | `Stopped tidying its notes after several failed runs; turn it on again in Memory upkeep.` | — |
 | `secret.deleted` | `name` string | `Key deleted: {name}` | `name`: the key's name (never its value). |
 | `secret.declined` | `name` string | `Key not available: {name}` | `name`: the key's name. The owner said on the computer that they do not have the key a bot asked for; the `secret_request` card (and the same bot's other open ones for that name) turns `resolved`, as when a key is saved. |
+| `secret.allowed` | `name` string | `Allowed to use the key: {name}` | `name`: the key's name. A key the bot asked for was already stored on the computer but not for that bot, and the owner let it use the key; the open `secret_request` cards of that bot for that name turn `resolved`. |
+| `secret.refused` | `name` string | `Not allowed to use the key: {name}` | `name`: the key's name. As above, but the owner did not let the bot use it. |
 | `wake.refused` | `refusal` string | `My Hermes runs only routines you set for it yourself; a bot wrote this one, so it is paused.`<br>`My Hermes runs routines only in its 1:1 chat, so this one is paused.`<br>`wmux could not check that this conversation is clean, so this run of the routine was not sent to My Hermes.`<br>`This conversation has taken in outside text, so wmux paused this routine; start a new conversation with My Hermes, then resume it.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes. The routine is paused.`<br>`My Hermes answers only your own messages in its 1:1 chat, so this was not sent to it.`<br>`My Hermes talks with you one to one, so a message outside its 1:1 chat was not sent to it.`<br>`wmux could not confirm this message is yours alone, so it was not sent to My Hermes.`<br>`wmux could not read this chat to check who wrote in it, so this was not sent to My Hermes.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes.` | A bot on My Hermes was not sent a wake. One title per `refusal`, in this order: `routineBotWritten`, `routineOutsideDm`, `routineCleanUnknown`, `routineTainted`, `roomDirtyPaused`, `notOwnerMessage`, `outsideDm`, `notAttended`, `roomUnreadable`, `roomDirty`. |
 | `turn.unsettled` | — | `My Hermes did not stop the last turn cleanly, so wmux closed its connection to Hermes. Your next message reconnects, in a new conversation if this one cannot resume.` | A bot on My Hermes: its stopped turn did not end within wmux's bound, so wmux closed the Hermes process it started for the bot (never the owner's gateway). |
 

@@ -380,6 +380,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     ...(googleRules?.length ? { googleRules } : {}),
     ...(askers && !isDefaultAskers(askers) ? { askers } : {}),
     ...(browser ? { browser } : {}),
+    ...(r.web === true ? { web: true as const } : {}),
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
   };
@@ -466,6 +467,8 @@ export interface BotCreateInput {
   askers?: unknown;
   /** Its browser (update only; null turns it off). */
   browser?: unknown;
+  /** Its own web searches, on or off (update only). */
+  web?: unknown;
   /** Settings' Add bot only (botCreate.ts); bot.create never passes it. */
   avatar?: unknown;
   /** Add bot's recipe (shared/botRecipes.ts), display only; Add bot only. */
@@ -483,7 +486,7 @@ export interface BotCreateInput {
  *  `job: null` clears the job, `workerAgent: null` puts the workers back on
  *  the presets' engine; `template` changes what the bot is shown as
  *  and, for the Coordinator, its reads in other workspaces. */
-export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'browser', 'fromFileConfirmed'] as const;
+export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'browser', 'web', 'fromFileConfirmed'] as const;
 
 export interface BotStoreOptions {
   now?: () => number;
@@ -911,6 +914,11 @@ export class BotStore implements BotDirectoryApi {
         if (!browser || browser.source !== 'bot') return refuse('invalid_argument', 'browser must be { enabled, source: "bot" }');
         next.browser = browser;
       }
+    }
+    if (patch.web !== undefined) {
+      if (typeof patch.web !== 'boolean') return refuse('invalid_argument', 'web must be true or false');
+      if (patch.web) next.web = true;
+      else delete next.web;
     }
     // A person granted the right to ask wakes it with outside text: only an
     // engine that holds its tools back per call, and never My Hermes on the

@@ -23,7 +23,7 @@ import { LEDGER_SUMMARY_MAX_BYTES, truncateHead, type TaskLedger } from '../../.
 import { reportOnEndedTask } from '../../factory/endedTaskReport';
 import type { NoChangesVerdict } from '../../factory/noChangesCheck';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
-import { conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
+import { conversationSignedIn, markConversation, signedInRefusal } from '../../factory/conversationMarks';
 
 type GetWindow = () => BrowserWindow | null;
 
@@ -193,6 +193,12 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
       // cannot set verifiedItemCount). Criteria stay on dispatch.
       ...(params.evidence !== undefined ? { evidence: params.evidence } : {}),
     });
+    // The row a bot gets back holds what a signed-in task's worker wrote, once
+    // it reported; not the words this call wrote itself.
+    const row = res.entry;
+    const wrote = res.ok && res.noop !== true;
+    const reported = (!!row?.summary && !(wrote && text(params.summary))) || (!!row?.evidence && !(wrote && params.evidence !== undefined)) || !!row?.gate?.tail;
+    if (ctx?.bot && row && taskSignedIn(row) && reported) markConversation(ctx.bot.botId, 'signedIn');
     if (!res.ok) {
       refusedOnOwnTask(ledgerOf().get(taskId));
       // A worker that named a task that is not its own is told which one is.
