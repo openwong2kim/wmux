@@ -467,7 +467,7 @@ export function ResumeInfoChipGate(props: {
   roleBinding?: RoleBinding;
   role?: string;
   shell?: string;
-  compact: boolean;
+  compact?: boolean;
 }): React.ReactElement | null {
   const { ptyId, binding, paneCwds, roleBinding, role, shell, compact } = props;
   // The reactive decay clock — subscribing HERE (not in Pane) is the whole point.
