@@ -2009,7 +2009,7 @@ export class FanOutService {
       const minted = !withKeys
         ? !isVaultLocked() && getSecretUseLog()?.writable() ? { ok: true as const, id: null } : { ok: false as const, reason: signInNotUsed() }
         : botId
-        ? mintSecretGrant({ botId, taskId, ownerWorkspaceId: ctx.verifiedWorkspaceId, cwd, names: ctx.secretNames ?? [], connectionNames: connectorKeys, title: ctx.title, ...(ctx.keyPermit ? { keyPermit: ctx.keyPermit } : {}) })
+        ? mintSecretGrant({ botId, taskId, ownerWorkspaceId: ctx.verifiedWorkspaceId, cwd, names: ctx.secretNames ?? [], connectionNames: connectorKeys, title: ctx.title, connections: connectors, ...(ctx.keyPermit ? { keyPermit: ctx.keyPermit } : {}) })
         : { ok: false as const, reason: 'only a bot\'s worker gets keys' };
       if (minted.ok) secretGrant = minted.id;
       else {
@@ -2579,7 +2579,7 @@ export class FanOutService {
     const origin: FanoutOrigin = { kind: 'bot', botId: input.botId, tainted: input.tainted || connectors.length > 0, guest: false, ...(gatewayConnectors.length > 0 ? { gatewayConnectors: [...gatewayConnectors] } : {}) };
     const keys = [...new Set(connectors.flatMap((c) => c.secrets.map((s) => s.secret)))];
     const minted = keys.length > 0
-      ? mintSecretGrant({ botId: input.botId, taskId: input.taskId, ownerWorkspaceId: input.ownerWorkspaceId, cwd: input.cwd, names: [], connectionNames: keys, title: input.title, resume: true, resumedBy: input.resumedBy ?? 'bot' })
+      ? mintSecretGrant({ botId: input.botId, taskId: input.taskId, ownerWorkspaceId: input.ownerWorkspaceId, cwd: input.cwd, names: [], connectionNames: keys, title: input.title, resume: true, resumedBy: input.resumedBy ?? 'bot', connections: connectors })
       : null;
     if (minted && !minted.ok) return { error: minted.reason };
     const secretGrant = minted?.ok ? minted.id : null;

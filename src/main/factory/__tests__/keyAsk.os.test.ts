@@ -108,11 +108,11 @@ function pending(svc: ApprovalService) {
 }
 
 /** What the fan-out does with a permit: takes it, then launches one task. */
-function launch(permit: string | null, taskId = 'wtask-1', extra: { resume?: true; resumedBy?: 'owner' | 'phone' | 'bot'; connection?: true } = {}) {
+function launch(permit: string | null, taskId = 'wtask-1', extra: { resume?: true; resumedBy?: 'owner' | 'phone' | 'bot'; connection?: true; as?: Connector } = {}) {
   const connection = extra.connection === true;
   const minted = mintSecretGrant({
     botId: BOT.botId, taskId, ownerWorkspaceId: WS, cwd: '/w', names: connection ? [] : ['NPM_TOKEN'], connectionNames: connection ? ['MAIL_TOKEN'] : [], title: 'Publish the package',
-    ...(permit ? { keyPermit: permit } : {}), ...(extra.resume ? { resume: true as const, resumedBy: extra.resumedBy } : {}),
+    ...(connection ? { connections: [extra.as ?? mail] } : {}), ...(permit ? { keyPermit: permit } : {}), ...(extra.resume ? { resume: true as const, resumedBy: extra.resumedBy } : {}),
   });
   if (!minted.ok) return minted;
   return resolveSecretGrant(minted.id, { strictBotWorker: true, fanoutTaskOf: WS, cwd: '/w', spawns: [{ botId: BOT.botId, taskId, connectors: connection ? [mail] : [] }] });
@@ -152,7 +152,7 @@ describe('a key that asks first', () => {
     expect(asks.permitFor(q)).toBeNull();
     expect(asks.ask(q)).toContain('End the turn');
     const [card] = pending(svc);
-    expect(card).toMatchObject({ keyUse: { keys: [{ name: 'NPM_TOKEN' }], tasks: [{ title: 'Publish the package', text: 'Run npm publish.' }] } });
+    expect(card).toMatchObject({ keyUse: { keys: [{ name: 'NPM_TOKEN' }], tasks: [{ title: 'Publish the package', text: 'Run npm publish.' }], preset: 'default' } });
     expect(r.rooms.get(WS, card.cardId as string)).toMatchObject({ kind: 'approval', state: 'open', notice: { code: 'key.ask', args: { keys: 'NPM_TOKEN' } } });
     // The same again is the same card.
     expect(asks.ask(q)).toContain('already');
@@ -332,7 +332,12 @@ describe('a key that asks first', () => {
     const [card] = pending(svc);
     svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
     asks.ask(r.input({ prompt: 'another' }));
+    // Stopped while the fan-out that took it is starting: it is not given back.
+    const permit = asks.permitFor(r.input()) as string;
+    useKeyPermit(permit, 'k-1');
     asks.botStopped(BOT.botId);
+    expect(launch(permit)).toMatchObject({ ok: false });
+    giveBackKeyPermit(permit);
     expect(pending(svc)).toEqual([]);
     expect(asks.permitFor(r.input())).toBeNull();
     expect(r.notices).toEqual([]);
@@ -382,8 +387,12 @@ describe('a key that asks first', () => {
     svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
     const permit = asks.permitFor(q) as string;
     useKeyPermit(permit, 'k');
+    // The library changed while the task waited for its slot: the yes was to another address.
+    const moved = { ...mail, remote: { url: 'https://other.dev/mcp', headers: {} } };
+    expect(launch(permit, 'wtask-7', { connection: true, as: moved })).toMatchObject({ ok: false });
     expect(launch(permit, 'wtask-7', { connection: true })).toMatchObject({ ok: true });
     expect(again('bot')).toMatchObject({ ok: true });
+    expect(launch(null, 'wtask-7', { resume: true, resumedBy: 'bot', connection: true, as: moved })).toMatchObject({ ok: false });
     r.store.lock(true);
     r.store.lock(false);
     expect(again('bot')).toMatchObject({ ok: false });

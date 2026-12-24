@@ -1508,7 +1508,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the comment or issue) or "Not done: <why, in words>" in
   `--accent-red`. Colour carries the state only: no wash, no tinted card.
 - **A key that asks first, on its approval card (2026-12-25):** the card
-  names the keys (mono), each connection the task gets with the address or
+  names the keys (mono), the kind of worker, each connection the task gets with the address or
   program it leads to, and the tasks. Each task's whole text is folded under
   its title behind "Show the text" (a text button), opens as plain text in a
   bordered box (320px, then it scrolls), and is marked as the bot's words;

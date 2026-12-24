@@ -16,6 +16,7 @@ import path from 'node:path';
 import { BOT_SECRET_LIMITS, SECRET_GRANT_ID_RE, isBotSecretName, type SecretGrantId } from '../../shared/botSecret';
 import { isConnectionKey } from './connectorStore';
 import { keyPermitAllowedAt, keyPermitCovers, noteKeyGiven, taskKeyAllowed } from './keyPermits';
+import type { Connector } from '../../shared/botConnector';
 import type { SecretStore } from './secretStore';
 import { LOCKED_MEANWHILE, secretRefusalText, type SecretRefusal } from './vaultAccess';
 import { isVaultLocked, vaultLockGeneration } from './vaultLock';
@@ -43,6 +44,8 @@ interface Grant {
   resumedBy?: ResumedBy;
   /** The owner's yes the fan-out took (keyPermits.ts). */
   keyPermit?: string;
+  /** The connections the worker launches with. */
+  connections?: readonly Connector[];
   /** Lock all voids the grants minted before it (vaultLock.ts). */
   lockGeneration: number;
   expiresAt: number;
@@ -77,8 +80,8 @@ export function parseSecretNames(raw: unknown): string[] | null {
 }
 
 /** Whether the owner said yes to this worker's use of a key. */
-function allowedFor(g: Pick<Grant, 'botId' | 'taskId' | 'resumedBy' | 'keyPermit'>): (name: string) => boolean {
-  return (name) => g.resumedBy === 'owner' || keyPermitCovers(g.keyPermit, g.botId, name) || (g.resumedBy !== undefined && taskKeyAllowed(g.taskId, g.botId, name));
+function allowedFor(g: Pick<Grant, 'botId' | 'taskId' | 'resumedBy' | 'keyPermit' | 'connections'>): (name: string) => boolean {
+  return (name) => g.resumedBy === 'owner' || keyPermitCovers(g.keyPermit, g.botId, name, g.connections) || (g.resumedBy !== undefined && taskKeyAllowed(g.taskId, g.botId, name, g.connections));
 }
 
 /** Why a worker with a key that is asked about first is not started again
@@ -106,7 +109,7 @@ export function secretNamesRefusal(ask: { botId: string; names: readonly string[
 
 /** Mint one single-use grant for one worker spawn, or say why not (the task
  *  is then not launched). */
-export function mintSecretGrant(input: { botId: string; taskId: string; ownerWorkspaceId: string; cwd: string; names: readonly string[]; connectionNames?: readonly string[]; title?: string; resume?: true; resumedBy?: ResumedBy; keyPermit?: string }): { ok: true; id: SecretGrantId } | { ok: false; reason: string } {
+export function mintSecretGrant(input: { botId: string; taskId: string; ownerWorkspaceId: string; cwd: string; names: readonly string[]; connectionNames?: readonly string[]; title?: string; resume?: true; resumedBy?: ResumedBy; keyPermit?: string; connections?: readonly Connector[] }): { ok: true; id: SecretGrantId } | { ok: false; reason: string } {
   const now = clock();
   sweep(now);
   const connectionNames = [...(input.connectionNames ?? [])];
@@ -132,6 +135,7 @@ export function mintSecretGrant(input: { botId: string; taskId: string; ownerWor
     ...(input.title ? { title: input.title } : {}),
     ...(input.resume ? { resume: true as const, resumedBy: input.resumedBy ?? 'bot' } : {}),
     ...(input.keyPermit ? { keyPermit: input.keyPermit } : {}),
+    ...(input.connections ? { connections: input.connections } : {}),
     lockGeneration: vaultLockGeneration(),
     expiresAt: now + BOT_SECRET_LIMITS.GRANT_TTL_MS,
   });

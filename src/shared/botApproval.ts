@@ -270,6 +270,10 @@ export interface ApprovalKeyUse {
   keys: Array<{ name: string; connection?: string }>;
   connections: Array<{ name: string; address: string }>;
   tasks: Array<{ title: string; text: string; files?: string[] }>;
+  /** The fan-out preset the bot picked: how its workers run. '' : not kept. */
+  preset: string;
+  /** The thread the bot named for the tasks. */
+  thread?: string;
   /** The commit (and review) the tasks start from, when the bot named one. */
   checkout?: string;
   closed?: KeyUseClosed;

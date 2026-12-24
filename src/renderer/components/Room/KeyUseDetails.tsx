@@ -63,6 +63,12 @@ export function KeyUseDetails({ use, t }: { use: ApprovalKeyUse; t: T }): React.
             {t('room.approval.keyUse.connection', { name: c.name })} <span className="font-mono">{c.address}</span>
           </li>
         ))}
+        {use.preset && (
+          <li data-key-use-preset className="break-words">
+            {t('room.approval.keyUse.preset')} <span className="font-mono">{use.preset}</span>{use.preset === 'research' ? ` · ${t('room.approval.keyUse.presetResearch')}` : ''}
+          </li>
+        )}
+        {use.thread && <li className="break-all">{t('room.approval.keyUse.thread')} <span className="font-mono">{use.thread}</span></li>}
         {use.checkout && <li className="break-all">{t('room.approval.keyUse.checkout')} <span className="font-mono">{use.checkout}</span></li>}
       </ul>
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0">

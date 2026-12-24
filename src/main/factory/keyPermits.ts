@@ -9,7 +9,8 @@
 // Lock all voids it, and it lasts PERMIT_MS. Kept in memory only: after a
 // restart the owner is asked again.
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import type { Connector } from '../../shared/botConnector';
 import { vaultLockGeneration } from './vaultLock';
 
 export const PERMIT_MS = 24 * 3600_000;
@@ -17,9 +18,23 @@ export const PERMIT_MS = 24 * 3600_000;
 /** What a permit is for: a stored key, by its name. */
 export interface PermitItem { kind: 'key'; id: string }
 
+/** A connection as the owner read it on the card: where it leads and what it
+ *  is given. Pure. */
+export function connectionDigest(c: Connector): string {
+  return createHash('sha256').update(JSON.stringify([c.id, c.name, c.transport, c.remote ?? null, c.stdio ?? null, c.secrets, c.tools])).digest('hex');
+}
+
+type Connections = readonly Connector[];
+
+function asShown(shown: ReadonlySet<string>, now: Connections | undefined): boolean {
+  return (now ?? []).every((c) => shown.has(connectionDigest(c)));
+}
+
 interface Permit {
   botId: string;
   items: PermitItem[];
+  /** The connections the card showed (connectionDigest). */
+  connections: Set<string>;
   fingerprint: string;
   allowedAt: number;
   lockGeneration: number;
@@ -32,7 +47,7 @@ interface Permit {
 const permits = new Map<string, Permit>();
 /** Tasks whose worker was given keys under a permit in this run: starting
  *  such a worker again asks nothing new. */
-const allowedTasks = new Map<string, { botId: string; names: Set<string>; lockGeneration: number }>();
+const allowedTasks = new Map<string, { botId: string; names: Set<string>; connections: ReadonlySet<string>; lockGeneration: number }>();
 let clock: () => number = Date.now;
 
 function standing(p: Permit | undefined): p is Permit {
@@ -40,10 +55,10 @@ function standing(p: Permit | undefined): p is Permit {
 }
 
 /** The owner allowed this fan-out of the bot. */
-export function grantKeyPermit(input: { botId: string; items: readonly PermitItem[]; fingerprint: string }): string {
+export function grantKeyPermit(input: { botId: string; items: readonly PermitItem[]; fingerprint: string; connections?: Connections }): string {
   for (const [id, p] of permits) if (!standing(p) || (!p.usedBy && p.botId === input.botId && p.fingerprint === input.fingerprint)) permits.delete(id);
   const id = `kp-${randomBytes(12).toString('hex')}`;
-  permits.set(id, { botId: input.botId, items: [...input.items], fingerprint: input.fingerprint, allowedAt: clock(), lockGeneration: vaultLockGeneration() });
+  permits.set(id, { botId: input.botId, items: [...input.items], connections: new Set((input.connections ?? []).map(connectionDigest)), fingerprint: input.fingerprint, allowedAt: clock(), lockGeneration: vaultLockGeneration() });
   return id;
 }
 
@@ -68,10 +83,11 @@ export function giveBackKeyPermit(id: string | null | undefined): void {
   if (p && !p.given) delete p.usedBy;
 }
 
-/** Whether the owner's yes covers this key for the fan-out that took the permit. */
-export function keyPermitCovers(id: string | null | undefined, botId: string, name: string): boolean {
+/** Whether the owner's yes covers this key for the fan-out that took the
+ *  permit. `connections`: the launch's, each still as the card showed it. */
+export function keyPermitCovers(id: string | null | undefined, botId: string, name: string, connections?: Connections): boolean {
   const p = id ? permits.get(id) : undefined;
-  return standing(p) && !!p.usedBy && p.botId === botId && p.items.some((i) => i.kind === 'key' && i.id === name);
+  return standing(p) && !!p.usedBy && p.botId === botId && p.items.some((i) => i.kind === 'key' && i.id === name) && asShown(p.connections, connections);
 }
 
 /** When the owner said yes, for the log of the keys' use. */
@@ -84,18 +100,20 @@ export function noteKeyGiven(id: string, taskId: string): void {
   const p = permits.get(id);
   if (!p) return;
   p.given = true;
-  allowedTasks.set(taskId, { botId: p.botId, names: new Set(p.items.map((i) => i.id)), lockGeneration: p.lockGeneration });
+  allowedTasks.set(taskId, { botId: p.botId, names: new Set(p.items.map((i) => i.id)), connections: p.connections, lockGeneration: p.lockGeneration });
 }
 
-/** Whether the owner said yes to this key for this task in this run. */
-export function taskKeyAllowed(taskId: string, botId: string, name: string): boolean {
+/** Whether the owner said yes to this key for this task in this run, and
+ *  the connections it starts with now are the ones they saw. */
+export function taskKeyAllowed(taskId: string, botId: string, name: string, connections?: Connections): boolean {
   const t = allowedTasks.get(taskId);
-  return !!t && t.botId === botId && t.lockGeneration === vaultLockGeneration() && t.names.has(name);
+  return !!t && t.botId === botId && t.lockGeneration === vaultLockGeneration() && t.names.has(name) && asShown(t.connections, connections);
 }
 
-/** Drop the unused permits `gone` says so of. */
+/** End the permits `gone` says so of, one a fan-out took included: what it
+ *  has not launched yet gets no key, and nothing is given back. */
 export function dropKeyPermits(gone: (p: { botId: string; names: string[] }) => boolean): void {
-  for (const [id, p] of permits) if (!p.usedBy && gone({ botId: p.botId, names: p.items.map((i) => i.id) })) permits.delete(id);
+  for (const [id, p] of permits) if (gone({ botId: p.botId, names: p.items.map((i) => i.id) })) permits.delete(id);
 }
 
 /** Test-only. */

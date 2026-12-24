@@ -361,7 +361,7 @@ export function parsePhoneRoomCard(value: unknown): PhoneRoomCard | null {
   const refs = parseRefs(value.refs);
   const replyTo = cardId(value.replyTo);
   const clientMessageId = kind === 'human' && actor.kind === 'human' ? phoneMessageId(value.clientMessageId) : undefined;
-  const notice = actor.kind === 'system' ? parsePhoneRoomNotice(value.notice) : undefined;
+  const notice = actor.kind === 'system' || kind === 'approval' ? parsePhoneRoomNotice(value.notice) : undefined;
   const approvalAction = kind === 'approval' && typeof value.approvalAction === 'string' && APPROVAL_ACTION_RE.test(value.approvalAction) ? value.approvalAction : undefined;
   const attachments = kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(value.attachments, { keepUpload: false }) : undefined;
   const resumable = value.resumable === true && !!notice && RESUMABLE_NOTICE_CODES.has(notice.code) && !!refs?.taskId;

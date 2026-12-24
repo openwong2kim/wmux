@@ -32,7 +32,7 @@ import { atomicReadJSONSync, atomicWriteJSONSync } from '../../daemon/util/atomi
 import type { ApprovalService, StoredApproval } from './approvals';
 import type { BotNoticeInput } from './botNotices';
 import { HELD_ARGS_MAX_BYTES, sanitizeHeldFanoutArgs } from './heldFanouts';
-import { dropKeyPermits, findKeyPermit, grantKeyPermit } from './keyPermits';
+import { connectionDigest, dropKeyPermits, findKeyPermit, grantKeyPermit } from './keyPermits';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import type { SecretStore } from './secretStore';
 import type { SecretUseLog } from './vaultLog';
@@ -56,7 +56,7 @@ type Fingerprinted = Pick<KeyAskInput, 'keys' | 'connectors'> & { botId: string;
 
 /** What the owner's yes is for (sha256). Pure. */
 export function keyAskFingerprint(a: Fingerprinted): string {
-  const connectors = a.connectors.map((c) => [c.id, c.name, c.transport, c.remote ?? null, c.stdio ?? null, c.secrets, c.tools]);
+  const connectors = a.connectors.map(connectionDigest);
   // The white space around a text is no part of the task (fanout.rpc trims it).
   const args = JSON.stringify(a.args, (_k, v: unknown) => (typeof v === 'string' ? v.trim() : v));
   return createHash('sha256').update(JSON.stringify([a.botId, args, [...a.keys].sort(), connectors])).digest('hex');
@@ -132,6 +132,8 @@ export class KeyAsks {
       keys: a.keys.map((name) => ({ name, ...(of(name) ? { connection: of(name)?.name } : {}) })),
       connections: a.connectors.map((c) => ({ name: c.name, address: connectorAddress(c) })),
       tasks: a.tasks.map((t) => ({ ...t })),
+      preset: args.preset?.trim() || 'default',
+      ...(args.thread_id ? { thread: args.thread_id } : {}),
       ...(args.checkout ? { checkout: args.checkout.fetch_ref ? `${args.checkout.fetch_ref} (${args.checkout.sha})` : args.checkout.sha } : {}),
     };
     const r = approvals.askKeyUse(a.bot, { keyUse, payloadHash: fingerprint });
@@ -156,7 +158,7 @@ export class KeyAsks {
     if (!a) return { ok: false, why: 'wmux was started again since: the bot asks again', closed: 'restart' };
     const closed = this.closedNow(a);
     if (closed) return { ok: false, why: closed === 'changed' ? 'a connection of this task changed since the card was written: the bot asks again' : 'the key cannot be used now', closed };
-    grantKeyPermit({ botId: a.bot.botId, items: a.keys.map((id) => ({ kind: 'key' as const, id })), fingerprint: a.fingerprint });
+    grantKeyPermit({ botId: a.bot.botId, items: a.keys.map((id) => ({ kind: 'key' as const, id })), fingerprint: a.fingerprint, connections: a.connectors });
     this.forget(r.requestId);
     let held = false;
     try {
@@ -211,7 +213,7 @@ export class KeyAsks {
     }
     const left = (Array.isArray(raw?.asks) ? raw.asks : []).map(parseRecord).filter((r): r is AskRecord => r !== null);
     for (const r of left) {
-      const keyUse: ApprovalKeyUse = { keys: r.keys.map((name) => ({ name })), connections: [], tasks: r.titles.map((title) => ({ title, text: '' })), closed: 'restart' };
+      const keyUse: ApprovalKeyUse = { keys: r.keys.map((name) => ({ name })), connections: [], preset: '', tasks: r.titles.map((title) => ({ title, text: '' })), closed: 'restart' };
       this.ports.approvals()?.lapsedKeyUse({ ...r, keyUse });
       this.ended({ ...r, keyUse }, 'restart');
     }
