@@ -17,9 +17,12 @@ import type { DaemonClient } from '../../DaemonClient';
 import { bindTerminalSession, terminalContext } from '../../connectors/terminalSession';
 
 export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow | null, source: ConnectorOAuth | (() => Promise<ConnectorOAuth>), getDaemon: () => DaemonClient | null = () => null): () => void {
-  const leases = new Set<() => void>();
-  const closeAll = () => { for (const close of leases) close(); };
-  const unsubscribeLibrary = onConnectorLibraryChanged(closeAll);
+  // Each open lease's close, with the check a library change makes: it ends
+  // when its own connection changed or its terminal lost access, not when
+  // another connection, or who else gets this one, did.
+  const leases = new Map<() => void, () => void>();
+  const closeAll = () => { for (const close of [...leases.keys()]) close(); };
+  const unsubscribeLibrary = onConnectorLibraryChanged(() => { for (const check of [...leases.values()]) check(); });
   // The leases that use a key or a sign-in: Lock all closes them.
   const keyed = new Set<() => void>();
   const offLock = onVaultLocked(() => { for (const close of [...keyed]) close(); });
@@ -42,8 +45,9 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       if (!selected?.enabled || selected.transport !== 'http' || (selected.tools.mode === 'listed' && !selected.tools.allowed.length)) return { ok: false };
       const session = await bindTerminalSession(id, ptyId, getWindow, getDaemon);
       const oauth = typeof source === 'function' ? await source() : source;
-      const { createTerminalGateway } = await import('../../connectors/terminalGateway');
-      const fingerprint = JSON.stringify(selected);
+      const { connectorLeaseKey, createTerminalGateway } = await import('../../connectors/terminalGateway');
+      const leaseKey = connectorLeaseKey(selected);
+      const changed = () => connectorLeaseKey(getConnectorStore()?.get(id)) !== leaseKey;
       // One line for the lease; every request then asks the rules again.
       const signedInAt = oauth.status(id).status;
       const signedIn = signedInAt === 'authorized' || signedInAt === 'expired';
@@ -56,7 +60,7 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       if (!keys) return { ok: false, reason: 'missing-key' };
       if (!keys.ok) return { ok: false, reason: connectorKeyRefusal(keys.refusal.code) };
       const headers = async () => {
-        if (JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint) throw new Error('Connection changed');
+        if (changed()) throw new Error('Connection changed');
         const env = keys.again();
         if (!env) throw new Error('Key refused');
         const result = { ...selected.remote?.headers };
@@ -82,7 +86,7 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       let expiry = setTimeout(() => release(), 120_000); expiry.unref();
       let released = false;
       const release = () => { if (released) return; released = true; keyed.delete(release); clearTimeout(expiry); stopWatching(); lease.close(); leases.delete(release); try { launchFile.close(); } catch { /* expired credentials no longer authorize */ } };
-      leases.add(release);
+      leases.set(release, () => { if (changed()) release(); else void session.authorize().catch(release); });
       if (selected.secrets.length || signedIn) keyed.add(release);
       let used = false;
       markUsed = () => { if (used || released) return; used = true; clearTimeout(expiry); expiry = setTimeout(release, 3600_000); expiry.unref(); };
@@ -90,7 +94,7 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       try {
         await session.ready();
         await headers();
-        if (disposed || released || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint || !await session.write(launch.command)) throw new Error('Launch refused');
+        if (disposed || released || changed() || !await session.write(launch.command)) throw new Error('Launch refused');
       } catch (error) { release(); throw error; }
       return { ok: true };
     } catch { gateway?.close(); try { launch?.close(); } catch { /* closed lease */ } return { ok: false }; }
