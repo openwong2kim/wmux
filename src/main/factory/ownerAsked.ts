@@ -93,7 +93,7 @@ export function ownerWordsOf(
 ): string {
   try {
     const r = item?.reason;
-    if (item && r?.kind === 'human' && !r.suggestion) {
+    if (item && r?.kind === 'human' && !r.suggestion && !r.drafted) {
       for (const id of new Set([r.clientMessageId, humanCardIdOfRun(r.runId)])) {
         const card = typeof id === 'string' && id ? writer?.get(item.workspaceId, id) : null;
         if (card && card.kind === 'human' && card.actor.kind === 'human') return cardWakes(card.id, wakes) === 'suggestion' ? '' : cardWords(card);

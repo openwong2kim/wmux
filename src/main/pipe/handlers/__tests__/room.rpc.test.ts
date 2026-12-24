@@ -740,6 +740,20 @@ describe('a bot\'s reply links the owner message its wake answers', () => {
     expect(r.wakes.at(-1)?.reason).not.toHaveProperty('suggestion');
     await r.owner('pls: Review PR #12 and say what blocks it', { threadId: `dm:${dev.id}` });
     expect(r.wakes.at(-1)?.reason).toMatchObject({ suggestion: 'sg-1' });
+    expect(r.wakes.at(-1)?.reason).not.toHaveProperty('drafted');
+  });
+
+  it('a message to two bots drafted from the suggestion of one says so on the other\'s wake', async () => {
+    const lead = bot('ws1', 'lead');
+    const dev = bot('ws1', 'maintainer');
+    const r = rig([lead, dev]);
+    setPendingSuggestion(dev.id, 'sg-1', 'Review PR #12 and say what blocks it');
+    await r.owner('Review PR #12 and say what blocks it', { mentions: [lead.id, dev.id] });
+    clearPendingSuggestion(dev.id);
+    const by = new Map(r.wakes.map((w) => [w.botId, w.reason]));
+    expect(by.get(dev.id)).toMatchObject({ suggestion: 'sg-1' });
+    expect(by.get(lead.id)).toMatchObject({ drafted: true });
+    expect(by.get(lead.id)).not.toHaveProperty('suggestion');
   });
 
   it('two owner messages back to back: each wake\'s cards answer its own message', async () => {

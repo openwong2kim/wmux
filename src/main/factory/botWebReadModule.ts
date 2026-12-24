@@ -55,7 +55,7 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     const conversation = conversationId(bot.botId);
     const over = (): boolean => !wakeId || !conversation || (deps.stopped ?? isWakeStoppedByOwner)(wakeId)
       || deps.turn(bot.botId)?.wakeId !== wakeId || conversationId(bot.botId) !== conversation;
-    const why = (): string | null => (over() ? 'this turn is over' : webRefusal(bot.botId, () => {
+    const why = (): string | null => (over() ? 'this turn is over' : deps.profile(bot.botId)?.engine.kind === 'acp' ? 'it is for bots on Claude; use your own web tools' : webRefusal(bot.botId, () => {
       const p = deps.profile(bot.botId);
       return p?.web === true && p.engine.kind === 'claude-sdk';
     }, 'read web pages'));
