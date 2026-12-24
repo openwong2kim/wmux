@@ -63,7 +63,7 @@ describe('BotSkills', () => {
   });
 
   it('Ready-made skills: Offer sends one request, a waiting one leads to the chat, one the bot has is tried from the chat box', async () => {
-    let skills: BotSkillView[] = [{ name: 'text-summary', state: 'approved', version: '1.0.0', updatedAt: 1 }, { name: 'table-check', state: 'archived', updatedAt: 1 }];
+    let skills: BotSkillView[] = [{ name: 'text-summary', state: 'approved', version: '1.0.0', updatedAt: 1 }, { name: 'table-check', state: 'archived', updatedAt: 1 }, { name: 'meeting-prep', state: 'approved', version: '1.0.0', changed: true, updatedAt: 1 }];
     let changed: () => void = () => undefined;
     setFactoryBotPort({ subscribe: (f: () => void) => { changed = f; return () => undefined; } } as unknown as FactoryBotPort);
     let answer: (r: SkillOfferResult) => void = () => undefined;
@@ -76,6 +76,9 @@ describe('BotSkills', () => {
     expect(document.querySelectorAll('[data-everyday-skill]')).toHaveLength(6);
     expect(q('everyday-offer-text-summary')).toBeNull();
     expect(q('everyday-offer-table-check')).not.toBeNull();
+    // Changed on disk: it does not load, so it is offered, not tried.
+    expect(q('everyday-offer-meeting-prep')).not.toBeNull();
+    expect(q('everyday-try-meeting-prep')).toBeNull();
     expect(q('everyday-open-chat')).toBeNull();
     act(() => { q('everyday-offer-inbox-summary')?.click(); q('everyday-offer-reply-draft')?.click(); });
     expect(offer.mock.calls).toEqual([[{ botId: 'bot-0000000a', name: 'inbox-summary' }]]);

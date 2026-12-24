@@ -193,17 +193,18 @@ function EverydaySkillsDialog({ row, skills, port: p, t, onClose }: { row: Facto
       <DialogBody>
         <ul className="m-0 flex list-none flex-col gap-3 p-0">
           {BOT_EVERYDAY_SKILL_NAMES.map((name) => {
-            const has = skills.find((s) => s.name === name && s.state !== 'archived') ?? skills.find((s) => s.name === name && s.proposed);
-            const approved = has?.state === 'approved';
+            const s = skills.find((x) => x.name === name);
+            // One whose files changed on disk does not load: it is offered again.
+            const approved = s?.state === 'approved' && !s.changed;
             return (
               <li key={name} data-everyday-skill={name} className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <p className="m-0 text-[13px] text-[var(--text-main)]">{t(`bots.everyday.${name}.title`)}</p>
                   <p className="m-0 text-[12px] text-[var(--text-sub)]">{t(`bots.everyday.${name}.line`)}</p>
                 </div>
-                {has && !approved && <span className="shrink-0 py-1 text-[12px] text-[var(--text-muted)]">{t('bots.skills.offered')}</span>}
-                {approved && <Button size="sm" variant="ghost" data-testid={`everyday-try-${name}`} title={t('bots.skills.tryHint')} onClick={() => openChat(t(`bots.everyday.${name}.try`))}>{t('bots.skills.try')}</Button>}
-                {!has && <Button size="sm" variant="secondary" data-testid={`everyday-offer-${name}`} disabled={busy !== null} aria-label={t('bots.skills.offerNamed', { skill: t(`bots.everyday.${name}.title`) })} onClick={() => offer(name)}>{t('bots.skills.offer')}</Button>}
+                {s?.proposed && <span className="shrink-0 py-1 text-[12px] text-[var(--text-muted)]">{t('bots.skills.offered')}</span>}
+                {!s?.proposed && approved && <Button size="sm" variant="ghost" data-testid={`everyday-try-${name}`} title={t('bots.skills.tryHint')} onClick={() => openChat(t(`bots.everyday.${name}.try`))}>{t('bots.skills.try')}</Button>}
+                {!s?.proposed && !approved && <Button size="sm" variant="secondary" data-testid={`everyday-offer-${name}`} disabled={busy !== null} aria-label={t('bots.skills.offerNamed', { skill: t(`bots.everyday.${name}.title`) })} onClick={() => offer(name)}>{t('bots.skills.offer')}</Button>}
               </li>
             );
           })}

@@ -342,7 +342,8 @@ function offerBundledSkill(
 /** An everyday skill (shared/botEverydaySkills.ts) the owner picked for a bot
  *  in the main window: one approval card in the bot's 1:1, in the app's
  *  language. Takes only a name; the text is wmux's own. One the bot has or
- *  that waits for approval is refused; an archived one is offered again. */
+ *  that waits for approval is refused; an archived one
+ *  is offered again, as is one whose files changed on disk (it does not load). */
 export function offerEverydaySkill(
   deps: { store: () => BotSkillStore | null; approvals: () => Pick<ApprovalService, 'proposeTemplateSkill' | 'withdraw'> | null; bot: (botId: string) => BotProfile | null; locale: () => string; emit: (payload: BotEventPayload) => void },
   p: { botId?: unknown; name?: unknown },
@@ -357,7 +358,7 @@ export function offerEverydaySkill(
   if (!bot || isOwnHermesEngine(bot.engine)) return { ok: false, error: 'this bot takes no skills from wmux' };
   const has = store.list(bot.id).find((s) => s.name === name);
   if (has?.proposed) return { ok: false, error: `${name} already waits for your approval` };
-  if (has?.state === 'approved') return { ok: false, error: `the bot already has ${name}` };
+  if (has?.state === 'approved' && !has.changed) return { ok: false, error: `the bot already has ${name}` };
   const res = offerBundledSkill(store, approvals, { botId: bot.id, workspaceId: bot.workspaceId }, { name, content: everydaySkillText(name, deps.locale()), reason: 'The owner picked it from the skills that come with wmux.' });
   if (!res.ok) return { ok: false, error: res.message };
   try {

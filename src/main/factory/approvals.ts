@@ -831,11 +831,16 @@ const TEMPLATE_SKILL_REASON = 'This skill comes with the recipe you picked. Noth
 const EVERYDAY_SKILL_REASON = 'You picked this skill for the bot. Nothing loads until you approve it.';
 
 /** A skill text wmux ships, by its name and hash; null when it ships none. */
-function bundledSkill(name: string, hash: string): { content: string; reason: string } | null {
+function bundledSkill(name: string, hash: string): { content: string; reason: string; picked?: true } | null {
   const texts = isEverydaySkill(name)
-    ? Object.values(BOT_EVERYDAY_SKILLS[name]).map((content: string) => ({ content, reason: EVERYDAY_SKILL_REASON }))
+    ? Object.values(BOT_EVERYDAY_SKILLS[name]).map((content: string) => ({ content, reason: EVERYDAY_SKILL_REASON, picked: true as const }))
     : Object.prototype.hasOwnProperty.call(BOT_TEMPLATE_SKILLS, name) ? [{ content: BOT_TEMPLATE_SKILLS[name as BotTemplateSkillName], reason: TEMPLATE_SKILL_REASON }] : [];
   return texts.find((t) => skillHash({ content: t.content, references: [] }) === hash) ?? null;
+}
+
+/** Where a skill wmux ships came from, after the skill's name. Pure. */
+function bundledFromWords(skill: { picked?: true }): string {
+  return skill.picked ? 'they picked for you' : 'that came with your recipe';
 }
 
 /** The first line of an approval card's body. */
@@ -1349,11 +1354,12 @@ export class ApprovalService {
     } catch {
       profile = null;
     }
-    if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
     // Only a bundled template skill, exactly as bundled: no caller passes
     // other text through this untainted, wake-free path.
     // The card's diff and version come from that text too, never a caller.
     const bundled = bundledSkill(input.name, input.hash);
+    // A bot that is off may be given one the owner picks, as an imported one.
+    if (!profile || (!profile.enabled && !bundled?.picked) || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
     const files = bundled && { content: bundled.content, references: [] };
     const fm = bundled && parseSkillFrontmatter(bundled.content);
     if (!bundled || !files || !fm?.ok) return refuse('invalid', `${input.name} is not a template skill as wmux ships it`);
@@ -1373,7 +1379,7 @@ export class ApprovalService {
       action: 'skill',
       repoKey: normalizeRepoKey(profile.repo?.repoKey) ?? '',
       repoPath: '',
-      skill: { name: input.name, hash: input.hash, version, update: false, template: true },
+      skill: { name: input.name, hash: input.hash, version, update: false, template: true, ...(bundled.picked ? { picked: true as const } : {}) },
       botId: bot.botId,
       workspaceId: bot.workspaceId,
       threadId: dmThreadId(bot.botId),
@@ -1926,7 +1932,7 @@ export class ApprovalService {
         this.changed(next.workspaceId);
         // A native tool hears the answer in its own turn.
         if (next.action === 'native_tool') this.answerNativeTool(next, false);
-        else if (next.skill?.template) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with your recipe.`, 'Do not propose it yourself unless the owner asks for it.');
+        else if (next.skill?.template) this.tellDecided(next, `The owner turned down the skill ${subject(next)} ${bundledFromWords(next.skill)}.`, 'Do not propose it yourself unless the owner asks for it.');
         else if (next.skill?.imported) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.`, 'Do not propose it yourself unless the owner asks for it.');
         else this.tellDecided(next, `The owner denied: ${ACTION_TITLE[next.action]} ${subject(next)}.`, 'Do not ask for it again unless the owner says so.');
         return { ok: true, request: approvalView(next) };
@@ -2038,7 +2044,7 @@ export class ApprovalService {
     this.changed(next.workspaceId);
     // A merge is told once it ran (merged, or refused); any other act now.
     if (next.action === 'skill') {
-      this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} that came with your recipe.` : next.skill?.imported ? `The owner approved the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
+      this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} ${bundledFromWords(next.skill)}.` : next.skill?.imported ? `The owner approved the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
     } else if (next.action === 'owner_profile') {
       this.tellDecided(next, 'The owner approved the change to their profile.', 'Every bot\'s next session starts with it.');
     } else if (next.action === 'bot_memory') {

@@ -1285,6 +1285,8 @@ describe('an everyday skill the owner offers to a bot', () => {
     const body = r.writer.get(WS, req.cardId as string)?.body ?? '';
     expect(body.startsWith('You picked this skill for the bot.')).toBe(true);
     expect(body).toContain('답장 초안');
+    expect(req.skill).toMatchObject({ template: true, picked: true });
+    expect(wakeApprovals({ approvals: () => r.svc.listForOperator(WS), skills: () => r.skills, botName: () => null } as never, profile(A), 5_000).map((a) => a.askedBy)).toEqual(['the owner, from the ready-made skills']);
     expect(r.skills.index(A)).toEqual([]);
     // It waits: not offered twice, in either language.
     for (const l of ['ko', 'en']) expect(offer(r, { botId: A, name: 'reply-draft' }, l)).toMatchObject({ ok: false });
@@ -1292,10 +1294,24 @@ describe('an everyday skill the owner offers to a bot', () => {
     expect(r.skills.approve(A, 'reply-draft', req.skill?.hash as string)).toMatchObject({ ok: true });
     expect(r.skills.index(A).map((s) => s.name)).toEqual(['reply-draft']);
     expect(offer(r, { botId: A, name: 'reply-draft' })).toMatchObject({ ok: false });
-    // One the owner archived may come again.
-    r.skills.archive(A, 'reply-draft');
+    // Its files changed on disk: it does not load, and may come again.
+    fs.appendFileSync(path.join(botSkillsRoot(wmuxDir, A), 'reply-draft', 'SKILL.md'), 'x');
     r.svc.withdraw(req.requestId);
     expect(offer(r, { botId: A, name: 'reply-draft' })).toEqual({ ok: true });
+    const again = r.svc.listForOperator(WS).find((x) => x.state === 'pending');
+    expect(r.skills.approve(A, 'reply-draft', again?.skill?.hash as string)).toMatchObject({ ok: true });
+    r.svc.withdraw(again?.requestId as string);
+    // One the owner archived too.
+    r.skills.archive(A, 'reply-draft');
+    expect(offer(r, { botId: A, name: 'reply-draft' })).toEqual({ ok: true });
+  });
+
+  it('a bot that is off may be given one; a recipe\'s skill still needs it on', () => {
+    const r = approvalRig();
+    const svc = r.svc as unknown as { ports: object };
+    svc.ports = { ...svc.ports, bots: () => ({ listEnabled: () => [], get: (id: string) => (id === A ? { ...profile(A), enabled: false } : null) }) };
+    expect(r.svc.proposeTemplateSkill(binding(A), { name: 'status-brief', hash: skillHash({ content: BOT_TEMPLATE_SKILLS['status-brief'], references: [] }) })).toMatchObject({ ok: false, code: 'not_bot' });
+    expect(offer(r, { botId: A, name: 'reply-draft' }, 'en', { enabled: false })).toEqual({ ok: true });
   });
 
   it('takes a name of its own only, for a bot that takes skills', () => {
