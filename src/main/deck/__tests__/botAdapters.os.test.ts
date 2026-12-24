@@ -422,6 +422,7 @@ describe('ClaudeSdkAdapter bot mode with a repository', () => {
       expect(await said('Grep')).toMatchObject({ mode: 'content', filenames: [], content: withheld });
       expect(await said('Glob')).toMatchObject({ filenames: [withheld], numFiles: 1 });
       expect(await said('Bash')).toMatchObject({ stdout: withheld, stderr: '', interrupted: false });
+      expect(await said('WebSearch')).toMatchObject({ query: '', results: [withheld], durationSeconds: 0 });
       expect(await said('mcp__wmux_repo__git_show')).toEqual(withheld);
       // Of a write the model is told no content.
       expect(await said('Write')).toBeUndefined();
