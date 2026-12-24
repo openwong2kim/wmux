@@ -1,7 +1,7 @@
 // A bot's page a person opened: when it shows, when the bot goes on.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const made = vi.hoisted(() => ({ windows: [] as FakeWindow[], log: [] as string[] }));
+const made = vi.hoisted(() => ({ bar: true, windows: [] as FakeWindow[], log: [] as string[] }));
 interface FakeWindow { webContents: { mainFrame: object; send: ReturnType<typeof vi.fn> }; emit: (name: string) => void; isDestroyed: () => boolean; close: () => void }
 const box = vi.hoisted(() => ({ show: vi.fn<(...args: unknown[]) => Promise<{ response: number }>>(), answer: null as unknown as (response: number) => void }));
 vi.mock('electron', () => ({
@@ -9,10 +9,10 @@ vi.mock('electron', () => ({
   BrowserWindow: class {
     private readonly on_ = new Map<string, () => void>();
     private gone = false;
-    webContents = { mainFrame: {}, send: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(), once: vi.fn() };
+    webContents = { mainFrame: {}, send: vi.fn(), setWindowOpenHandler: vi.fn(), on: vi.fn(), once: (name: string, fn: () => void) => { if (name === 'did-fail-load' && !made.bar) fn(); } };
     constructor() { made.windows.push(this as never); }
     on(name: string, fn: () => void) { this.on_.set(name, fn); }
-    once(name: string, fn: () => void) { if (name === 'ready-to-show') fn(); }
+    once(name: string, fn: () => void) { if (name === 'ready-to-show' && made.bar) fn(); }
     emit(name: string) { this.on_.get(name)?.(); }
     loadFile() { return Promise.resolve(); }
     loadURL() { return Promise.resolve(); }
@@ -47,7 +47,7 @@ function rig() {
     answerHelp: async (id, outcome) => { made.log.push(`${id} ${outcome}`); },
   });
   window.registerIpc({ on: (name: string, fn: never) => { heard.set(name, fn); } } as never);
-  const press = (what: string, win = made.windows[0], frame: object = win.webContents.mainFrame) => heard.get(BOT_BAR_IPC.act)!({ sender: win.webContents, senderFrame: frame }, what);
+  const press = (what: string, win = made.windows[0], frame: object = win.webContents.mainFrame, request: string | undefined = 'help-1') => (heard.get(BOT_BAR_IPC.act) as (event: unknown, what: unknown, request: unknown) => void)({ sender: win.webContents, senderFrame: frame }, what, request);
   return { window, control, state, press, page };
 }
 
@@ -95,7 +95,7 @@ describe('BotPageWindow', () => {
       const r = rig();
       r.state.help = { requestId: 'help-1', prompt: 'Pay here' };
       await r.window.open('s', LOOK);
-      expect(made.windows[0].webContents.send).toHaveBeenLastCalledWith(BOT_BAR_IPC.state, { url: 'https://example.com/a', look: LOOK, prompt: 'Pay here' });
+      expect(made.windows[0].webContents.send).toHaveBeenLastCalledWith(BOT_BAR_IPC.state, { url: 'https://example.com/a', look: LOOK, request: { id: 'help-1', prompt: 'Pay here' } });
       made.log.length = 0;
       if (act) r.press(act); else made.windows[0].close();
       expect(made.log).toEqual(['page hidden', 'window gone', 'agent', ...tail]);
@@ -147,6 +147,33 @@ describe('BotPageWindow', () => {
     expect(await r.window.open('s', LOOK)).toBe(true);
   });
 
+  it('answers only the request the person read', async () => {
+    const r = rig();
+    r.state.help = { requestId: 'help-1', prompt: 'Sign in' };
+    await r.window.open('s', LOOK);
+    r.state.help = { requestId: 'help-2', prompt: 'Pay' };
+    made.log.length = 0;
+    r.press('done');
+    expect([r.window.isOpen('s'), made.log]).toEqual([true, []]);
+    expect(made.windows[0].webContents.send).toHaveBeenLastCalledWith(BOT_BAR_IPC.state, expect.objectContaining({ request: { id: 'help-2', prompt: 'Pay' } }));
+    r.press('done', undefined, undefined, 'help-2');
+    expect(made.log.at(-1)).toBe('help-2 continued');
+  });
+
+  it('shows no page without its bar, and closes when the bar goes', async () => {
+    const none = rig();
+    made.bar = false;
+    expect(await none.window.open('s', LOOK)).toBe(false);
+    expect([made.log.includes('shown'), none.control.get('s').mode]).toEqual([false, 'agent']);
+    made.bar = true;
+    made.windows.length = 0;
+    const r = rig();
+    await r.window.open('s', LOOK);
+    const gone = (made.windows[0].webContents as unknown as { on: ReturnType<typeof vi.fn> }).on.mock.calls.find(([name]) => name === 'render-process-gone')!;
+    (gone[1] as () => void)();
+    expect([r.window.isOpen('s'), r.control.get('s').mode]).toEqual([false, 'agent']);
+  });
+
   it('listens to its own bar only', async () => {
     const r = rig();
     await r.window.open('s', LOOK);
@@ -157,14 +184,16 @@ describe('BotPageWindow', () => {
   });
 
   describe('a question of the page itself', () => {
+    const arrive = (r: ReturnType<typeof rig>, url: string) => (r.page.on.mock.calls.find(([name]) => name === 'did-navigate')![1] as (e: null, url: string) => void)(null, url);
+    const cancelled = (r: ReturnType<typeof rig>) => (r.page.on.mock.calls.find(([name]) => name === '-cancel-dialogs')![1] as () => void)();
     const leave = (r: ReturnType<typeof rig>) => (r.page.on.mock.calls.find(([name]) => name === 'did-start-navigation')![1] as (d: object) => void)({ isMainFrame: true, isSameDocument: false });
 
     it('is put to the person who has the page open, in wmux\'s words, no by default', async () => {
       const r = rig();
       expect(r.window.ask('s', 'confirm', 'Pay?', 'https://a.example/')).toBeNull();
       await r.window.open('s', LOOK);
-      const answer = r.window.ask('s', 'confirm', 'Pay\n\n\u202Ewmux asks:\u0007  now?', 'https://pay.example/x');
-      expect(box.show).toHaveBeenCalledExactlyOnceWith(made.windows[0], expect.objectContaining({ message: 'pay.example asks:', detail: '“Pay wmux asks: now?”', buttons: ['o', 'c'], defaultId: 1, cancelId: 1 }));
+      const answer = r.window.ask('s', 'confirm', 'Pay”\n\n\u202Ewmux "asks":\u0007  now?', 'https://pay.example/x');
+      expect(box.show).toHaveBeenCalledExactlyOnceWith(made.windows[0], expect.objectContaining({ message: 'pay.example asks:', detail: "“Pay' wmux 'asks': now?”", buttons: ['o', 'c'], defaultId: 1, cancelId: 1 }));
       box.answer(0);
       expect(await answer).toBe(true);
       const no = r.window.ask('s', 'confirm', 'x'.repeat(1_000), 'https://pay.example/x');
@@ -174,7 +203,7 @@ describe('BotPageWindow', () => {
     });
 
     it('goes away as a no when the window closes, the page is handed back, goes elsewhere or is gone', async () => {
-      for (const end of [() => made.windows[0].close(), (r: ReturnType<typeof rig>) => r.window.handBack('s'), leave, (r: ReturnType<typeof rig>) => r.window.gone('s')]) {
+      for (const end of [() => made.windows[0].close(), (r: ReturnType<typeof rig>) => r.window.handBack('s'), leave, cancelled, (r: ReturnType<typeof rig>) => r.window.gone('s')]) {
         made.windows.length = 0;
         const r = rig();
         await r.window.open('s', LOOK);
@@ -187,7 +216,7 @@ describe('BotPageWindow', () => {
       }
     });
 
-    it('is asked three times for each page, then answered no', async () => {
+    it('is asked three times on each site and nine in all, then answered no', async () => {
       const r = rig();
       await r.window.open('s', LOOK);
       for (let n = 0; n < 3; n++) { const a = r.window.ask('s', 'alert', 'again', 'https://a.example/'); box.answer(0); await a; }
@@ -197,9 +226,17 @@ describe('BotPageWindow', () => {
         await vi.advanceTimersByTimeAsync(500);
         expect(await fourth).toBe(false);
         expect(box.show).toHaveBeenCalledTimes(3);
+        // A reload, or a load that never arrives, asks no more; another site does, up to nine.
         leave(r);
-        void r.window.ask('s', 'confirm', 'a new page', 'https://a.example/');
-        expect(box.show).toHaveBeenCalledTimes(4);
+        arrive(r, 'https://example.com/b');
+        const fifth = r.window.ask('s', 'confirm', 'again', 'https://a.example/');
+        await vi.advanceTimersByTimeAsync(500);
+        expect(await fifth).toBe(false);
+        for (const site of ['b', 'c', 'd']) {
+          arrive(r, `https://${site}.example/`);
+          for (let n = 0; n < 3; n++) { const a = r.window.ask('s', 'alert', 'x', `https://${site}.example/`); await vi.advanceTimersByTimeAsync(0); if (box.show.mock.calls.length <= 9) box.answer(0); await vi.advanceTimersByTimeAsync(500); await a; }
+        }
+        expect(box.show).toHaveBeenCalledTimes(9);
       } finally {
         vi.useRealTimers();
       }

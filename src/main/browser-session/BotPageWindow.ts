@@ -20,9 +20,11 @@ import type { BrowserAgentControl } from './BrowserAgentControl';
 const INPUT_END_MS = 5_000;
 /** Questions of one page put to the person; what it asks after that is answered no. */
 const MAX_QUESTIONS = 3;
+/** And of all pages while the window is open. */
+const MAX_QUESTIONS_IN_ALL = 9;
 /** How long a page waits for each no after that. */
 const UNASKED_MS = 500;
-/** The page is shown without its bar rather than not at all. */
+/** Without its bar, which says whose page it is, the page is not shown. */
 const BAR_PAINT_MS = 5_000;
 
 export interface BotPageWindowDeps {
@@ -45,11 +47,22 @@ interface Shown {
   onKey: (event: { preventDefault: () => void }, input: Electron.Input) => void;
   page: WebContents;
   after?: () => void;
-  /** Questions the page has put since it was opened or went here. */
+  /** Questions put on this host, and since the window opened. */
   asked: number;
+  askedInAll: number;
+  host: string;
   /** Takes the box that is open away, as a no. */
   dismiss?: () => void;
   onLeave: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void;
+  onArrive: (event: unknown, url: string) => void;
+  onFrameGone: () => void;
+}
+
+/** Electron's own event: the frame that asked is gone, or its page is. */
+const CANCELLED = '-cancel-dialogs';
+
+function hostOf(url: string): string {
+  try { return new URL(url).host; } catch { return ''; }
 }
 
 export class BotPageWindow {
@@ -114,19 +127,19 @@ export class BotPageWindow {
 
   private async fill(surfaceId: string, look: BotPageLook, before: BrowserAgentControlMode, win: BrowserWindow): Promise<boolean> {
     const { control, pages } = this.deps;
-    const painted = new Promise<void>((resolve) => {
-      win.once('ready-to-show', () => resolve());
-      win.webContents.once('did-fail-load', () => resolve());
-      win.webContents.once('render-process-gone', () => resolve());
-      win.once('closed', () => resolve());
-      setTimeout(resolve, BAR_PAINT_MS).unref?.();
+    const painted = new Promise<boolean>((resolve) => {
+      win.once('ready-to-show', () => resolve(true));
+      win.webContents.once('did-fail-load', () => resolve(false));
+      win.webContents.once('render-process-gone', () => resolve(false));
+      win.once('closed', () => resolve(false));
+      setTimeout(() => resolve(false), BAR_PAINT_MS).unref?.();
     });
     const devUrl = normalizeDevServerUrl(MAIN_WINDOW_VITE_DEV_SERVER_URL);
     if (devUrl) void win.loadURL(new URL('botPage.html', devUrl).toString());
     else void win.loadFile(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/botPage.html`));
 
     const ready = await this.deps.awake(surfaceId).catch(() => false);
-    await painted;
+    if (!(await painted)) return false;
     for (const end = Date.now() + INPUT_END_MS; ready && this.deps.busy(surfaceId) && Date.now() < end;) {
       await new Promise((resolve) => { setTimeout(resolve, 30); });
     }
@@ -135,12 +148,18 @@ export class BotPageWindow {
     const page = ready && mine && !win.isDestroyed() ? pages.show(surfaceId, win) : null;
     if (!page) return false;
     const entry: Shown = {
-      win, look, before, page, asked: 0,
+      win, look, before, page, asked: 0, askedInAll: 0, host: hostOf(pages.urlOf(surfaceId)),
       onLeave: ({ isMainFrame, isSameDocument }) => {
         if (!isMainFrame || isSameDocument) return;
         entry.dismiss?.();
+      },
+      // Another site may ask anew; a reload, or a load that never arrives, may not.
+      onArrive: (_event, url) => {
+        if (hostOf(url) === entry.host) return;
+        entry.host = hostOf(url);
         entry.asked = 0;
       },
+      onFrameGone: () => entry.dismiss?.(),
       // Cmd/Ctrl+W is no menu item (appMenu.ts); here it closes this window.
       onKey: (event, input) => {
         if (input.type !== 'keyDown' || input.key.toLowerCase() !== 'w' || input.shift || input.alt || !(process.platform === 'darwin' ? input.meta : input.control)) return;
@@ -151,6 +170,9 @@ export class BotPageWindow {
     this.shown.set(surfaceId, entry);
     page.on('before-input-event', entry.onKey);
     page.on('did-start-navigation', entry.onLeave);
+    page.on('did-navigate', entry.onArrive);
+    (page as unknown as NodeJS.EventEmitter).on(CANCELLED, entry.onFrameGone);
+    win.webContents.on('render-process-gone', () => this.close(surfaceId));
     win.webContents.on('before-input-event', entry.onKey);
     win.on('resize', () => this.place(surfaceId));
     // The person's own close button: the page goes back before the window does.
@@ -206,13 +228,12 @@ export class BotPageWindow {
     const entry = this.shown.get(surfaceId);
     if (!entry || entry.win.isDestroyed() || this.deps.control.get(surfaceId).mode !== 'user') return null;
     // wmux has no box with a text field for a page's prompt().
-    if (type === 'prompt' || entry.dismiss || entry.asked >= MAX_QUESTIONS) {
+    if (type === 'prompt' || entry.dismiss || entry.asked >= MAX_QUESTIONS || entry.askedInAll >= MAX_QUESTIONS_IN_ALL) {
       return new Promise((resolve) => { setTimeout(() => resolve(false), UNASKED_MS); });
     }
     entry.asked++;
+    entry.askedInAll++;
     const { words } = entry.look;
-    let host = '';
-    try { host = new URL(url).host; } catch { /* a page without an address */ }
     const only = type === 'alert';
     const gone = new AbortController();
     return new Promise<boolean>((resolve) => {
@@ -221,7 +242,7 @@ export class BotPageWindow {
       dialog.showMessageBox(entry.win, {
         type: 'none',
         title: 'wmux',
-        message: words.asks.replace('{host}', () => plainPageText(host || 'about:blank', 120)),
+        message: words.asks.replace('{host}', () => plainPageText(hostOf(url) || 'about:blank', 120)),
         detail: `“${plainPageText(message)}”`,
         buttons: only ? [words.ok] : [words.ok, words.cancel],
         defaultId: only ? 0 : 1,
@@ -236,12 +257,14 @@ export class BotPageWindow {
     const from = (event: Pick<IpcMainEvent, 'sender' | 'senderFrame'>): string | undefined => [...this.shown]
       .find(([, { win }]) => !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame)?.[0];
     ipcMain.on(BOT_BAR_IPC.ready, (event) => { const id = from(event); if (id) this.place(id); });
-    ipcMain.on(BOT_BAR_IPC.act, (event, what: unknown) => {
+    ipcMain.on(BOT_BAR_IPC.act, (event, what: unknown, shown: unknown) => {
       const id = from(event);
       if (!id) return;
       if (what === 'handBack') { this.handBack(id); return; }
       if (what !== 'done' && what !== 'cancel') return;
       const request = this.deps.help(id);
+      // Another request than the one they read: they get to read it first.
+      if (request && request.requestId !== shown) { this.place(id); return; }
       // Told only once the page is the bot's again: its next call must not be refused.
       this.handBack(id, () => { if (request) void this.deps.answerHelp(request.requestId, what === 'done' ? 'continued' : 'cancelled'); });
     });
@@ -251,10 +274,10 @@ export class BotPageWindow {
   private place(surfaceId: string): void {
     const entry = this.shown.get(surfaceId);
     if (!entry || entry.win.isDestroyed()) return;
-    const prompt = this.deps.help(surfaceId)?.prompt;
-    const state: BotBarState = { url: this.deps.pages.urlOf(surfaceId), look: entry.look, ...(prompt !== undefined && { prompt }) };
+    const help = this.deps.help(surfaceId);
+    const state: BotBarState = { url: this.deps.pages.urlOf(surfaceId), look: entry.look, ...(help && { request: { id: help.requestId, prompt: help.prompt } }) };
     entry.win.webContents.send(BOT_BAR_IPC.state, state);
-    this.deps.pages.show(surfaceId, entry.win, prompt === undefined ? BOT_BAR_HEIGHT : 2 * BOT_BAR_HEIGHT);
+    this.deps.pages.show(surfaceId, entry.win, help ? 2 * BOT_BAR_HEIGHT : BOT_BAR_HEIGHT);
   }
 
   private takeBack(surfaceId: string): void {
@@ -264,6 +287,8 @@ export class BotPageWindow {
     if (!entry.page.isDestroyed()) {
       entry.page.removeListener('before-input-event', entry.onKey);
       entry.page.removeListener('did-start-navigation', entry.onLeave);
+      entry.page.removeListener('did-navigate', entry.onArrive);
+      (entry.page as unknown as NodeJS.EventEmitter).removeListener(CANCELLED, entry.onFrameGone);
     }
     this.deps.pages.hide(surfaceId);
   }

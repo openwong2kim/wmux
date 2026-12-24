@@ -38,9 +38,9 @@ export function readBotTabs(raw: unknown): BotTab[] {
 export interface BotPageWords { held: string; handBack: string; done: string; cancel: string; asks: string; ok: string }
 
 /** Page text for a box of wmux's: one run of plain characters, so that it
- *  cannot look like the box's own words or turn their direction. */
+ *  cannot look like the box's own words, end its quotation or turn direction. */
 export function plainPageText(raw: string, max = 300): string {
-  const plain = raw.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+  const plain = raw.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').replace(/["“”„‟«»＂]/g, "'").trim();
   const chars = Array.from(plain);
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : plain;
 }
@@ -68,7 +68,7 @@ export interface BotBarState {
   url: string;
   look: BotPageLook;
   /** What the bot asks of the person, when it asks. */
-  prompt?: string;
+  request?: { id: string; prompt: string };
 }
 
 export type BotBarAct = 'done' | 'cancel' | 'handBack';
@@ -79,3 +79,8 @@ export const BOT_BAR_IPC = {
   /** main → the bar. */
   state: 'browser:bot-bar:state',
 } as const;
+
+/** An address without what may carry a person's data: its query and fragment. */
+export function addressWithoutQuery(url: string): string {
+  return url.replace(/[?#].*$/s, '');
+}

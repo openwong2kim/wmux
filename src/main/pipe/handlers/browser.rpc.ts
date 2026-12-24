@@ -121,6 +121,7 @@ import { validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
 import { isPasteKey, parsePageKey } from './cdpKeys';
 import { botPagesSupported } from '../../browser-session/BotPages';
+import { addressWithoutQuery } from '../../../shared/botPages';
 import { frameSessionsOf, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
@@ -2744,6 +2745,9 @@ export function registerBrowserRpc(
   // already in the buffer by the time it asks. ensure() is idempotent, so the
   // dom-ready re-registration is a no-op. Fire-and-forget: registration must
   // not wait on (or fail with) the CDP domain enable.
+  // A bot's page a person has: ordinary tabs are as before.
+  const personHas = (surfaceId: string): boolean => !!webviewCdpManager.botOfTab?.(surfaceId) && agentControl?.get?.(surfaceId).mode === 'user';
+  captureManager.personHolds = (webContentsId) => webviewCdpManager.listTargets().some((t) => t.webContentsId === webContentsId && personHas(t.surfaceId));
   webviewCdpManager.setDialogNoteSink?.((webContentsId, note) => captureManager.noteDialog(webContentsId, note));
   webviewCdpManager.setCaptureAttach((webContentsId) => {
     void captureManager.ensure(webContentsId).catch(() => {
@@ -3920,9 +3924,10 @@ export function registerBrowserRpc(
     });
     // A bot's tabs are listed to that bot's worker and the owner, and the
     // worker sees no other.
-    const listed = (rendered as { tabs?: Array<{ botId?: unknown }> } | null | undefined)?.tabs;
+    const listed = (rendered as { tabs?: Array<{ botId?: unknown; surfaceId?: unknown; url?: unknown }> } | null | undefined)?.tabs;
     if (action === 'list' && ctx?.operator !== true && Array.isArray(listed)) {
-      return applyBuiltinOpeners({ ...(rendered as object), tabs: listed.filter((t) => t.botId === ctx?.browserWorker?.botId) }, openerKeyOf(params));
+      return applyBuiltinOpeners({ ...(rendered as object), tabs: listed.filter((t) => t.botId === ctx?.browserWorker?.botId)
+        .map((t) => (typeof t.surfaceId === 'string' && typeof t.url === 'string' && personHas(t.surfaceId) ? { ...t, url: addressWithoutQuery(t.url) } : t)) }, openerKeyOf(params));
     }
     // The renderer owns the pane tree; main owns who opened what. Stamping the
     // opener on the way back is what lets `browser_tabs list` mark a row as the
