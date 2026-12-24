@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ConnectorOAuthAction, ConnectorOAuthStatus, ConnectorOAuthResult } from '../../../shared/connectorOAuth';
 import { useT } from '../../hooks/useT';
 import Button from '../ui/Button';
+import Checkbox from '../ui/Checkbox';
 import OAuthClientFields, { initialOAuthClient } from './OAuthClientFields';
 import { parseConnectorOAuthClient } from '../../../shared/connectorOAuth';
 import { connectorServiceAt } from '../../../shared/connectorServices';
@@ -86,7 +87,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
     <span role="status">{t(`connectors.oauth.${status}`)}</span>
     {!!held.wider?.length && (status === 'authorized' || status === 'expired') && <p className="w-full break-words" data-testid="connector-wider">{t(held.widerMore ? 'connectors.oauth.widerMore' : 'connectors.oauth.wider', { rights: held.wider.join(', '), count: held.widerMore ?? 0 })}</p>}
     {held.older && (status === 'authorized' || status === 'expired') && <p className="w-full" data-testid="connector-older">{t('connectors.oauth.older')}</p>}
-    {canNarrow && (!autoStart || held.changes) && status !== 'authorizing' && status !== 'confirm' && <label className="flex w-full items-center gap-2"><input type="checkbox" data-testid="connector-changes" checked={askChanges} onChange={(e) => setChanges(e.target.checked)} />{t('connectors.oauth.changes')}</label>}
+    {canNarrow && (!autoStart || held.changes) && status !== 'authorizing' && status !== 'confirm' && <label className="flex w-full cursor-pointer items-center gap-2"><Checkbox data-testid="connector-changes" aria-label={t('connectors.oauth.changes')} checked={askChanges} onCheckedChange={setChanges} />{t('connectors.oauth.changes')}</label>}
     {status === 'confirm' && consent && <div className="w-full break-all" role="alert">
       <p>{t('connectors.oauth.consent')}</p>
       <p>{t('connectors.oauth.resource')}: {consent.resource}</p>
