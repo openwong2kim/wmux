@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @wmux-lane unit — `win32` here is only what the stubbed electronAPI answers.
 // A bot's settings page: every setting the profile popover and the Settings
 // › Bots row editor held is on it and saves through the same call (one
 // bot.update patch, then setAvatar, then the commands switch) with one Save;
