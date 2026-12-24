@@ -82,17 +82,11 @@ export const SKILL_PENDING = 'Waiting for the owner: this conversation has read 
 /** Why an approved skill is not updated from such a conversation. */
 export const SKILL_CHANGE_REFUSED = 'this conversation has taken in outside text, so it changes no skill you have, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
 
-/** Claude Code's inline command syntax: a command it runs as it loads a
- *  skill, before any tool call. */
-const SKILL_COMMAND_RE = /!`|(?:`{3,}|~{3,})[^\S\n]*!/;
-
 /** Why another proposal of that name, not asked for here, is left waiting. */
 const SKILL_NAME_WAITS = 'another proposal of this skill already waits for the owner; give this one another name, or tell the owner to answer that card first';
 
 /** The card shows SKILL.md as written, so its description reads as it loads. */
 const SKILL_DESCRIPTION_REFUSED = 'write the description on its own line as plain words, with no escapes, so the owner\'s card shows it as it loads';
-
-const SKILL_COMMAND_REFUSED = 'a skill proposed from a conversation that has read outside text holds no inline command (an exclamation mark before a backtick, or a code block opened with one); write the command as plain text or in an ordinary code block';
 
 /** The card an Archive posts in the bot's conversation thread: worded from
  *  its notice code (`skill.archived`) in the reader's language. */
@@ -197,7 +191,6 @@ function proposeOwnerAskedSkill(
     if (!prep.ok) return prep;
     if (prep.update) return heldBack(refuse('not_authorized', SKILL_CHANGE_REFUSED));
     const files = prep.prepared.files;
-    if ([files.content, ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t))) return heldBack(refuse('invalid', SKILL_COMMAND_REFUSED));
     if (!descriptionReadsAsWritten(files.content, prep.description)) return refuse('invalid', SKILL_DESCRIPTION_REFUSED);
     // A proposal waiting from elsewhere (a recipe's, a clean conversation's,
     // another message of the owner's) is not replaced from here.

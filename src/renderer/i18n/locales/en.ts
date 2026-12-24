@@ -3549,6 +3549,8 @@ export const en = {
   'bots.skills.staleHint': "Not used for 30 days. It still loads; archive it if the bot no longer needs it.",
   'bots.skills.holdsKey': "Holds a stored key",
   'bots.skills.holdsKeyHint': "Its text contains the value of a key you stored. It still loads; ask the bot to propose it again with the key's name instead.",
+  'bots.skills.notForWorkers': "Not given to workers",
+  'bots.skills.notForWorkersHint': "It contains an inline command. The bot still reads it; ask the bot to propose it again with the command as plain text.",
   'bots.skills.teach': "Teach a skill",
   'bots.skills.teachHint': "Opens the chat with a first sentence to finish. Nothing is sent until you send it.",
   'bots.skills.teachStart': "Learn this as a skill, and do it this way every time: ",

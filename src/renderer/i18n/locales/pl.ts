@@ -3494,6 +3494,8 @@ export const pl = {
   'bots.skills.staleHint': "Nieużywana od 30 dni. Nadal jest wczytywana; zarchiwizuj ją, jeśli bot już jej nie potrzebuje.",
   'bots.skills.holdsKey': "Zawiera zapisany klucz",
   'bots.skills.holdsKeyHint': "Jej treść zawiera wartość zapisanego klucza. Nadal jest wczytywana; poproś bota, aby zaproponował ją ponownie z nazwą klucza zamiast wartości.",
+  'bots.skills.notForWorkers': "Nie trafia do pracowników",
+  'bots.skills.notForWorkersHint': "Zawiera polecenie wbudowane w tekst. Bot nadal ją czyta; poproś go, aby zaproponował ją ponownie z poleceniem zapisanym zwykłym tekstem.",
   'bots.skills.teach': "Naucz umiejętności",
   'bots.skills.teachHint': "Otwiera czat z pierwszym zdaniem do dokończenia. Nic nie zostanie wysłane bez Twojej decyzji.",
   'bots.skills.teachStart': "Naucz się tego jako umiejętności i zawsze rób to tak: ",

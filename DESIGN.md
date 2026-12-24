@@ -904,7 +904,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   its tooltip says so) and stale ones sort first, longest unused first, so
   the owner can archive them. One whose text holds the value of a key stored
   since carries the same neutral tag, **Holds a stored key**: it still loads,
-  and its tooltip says to have the bot use the key by its name. A skill's name is a button (underlined on
+  and its tooltip says to have the bot use the key by its name. One that holds
+  an inline command carries the same neutral tag, **Not given to workers**: the
+  bot still reads it. A skill's name is a button (underlined on
   hover): it opens a Dialog (640px, Done) with the text as plain text, never
   formatted, each file under its name in 11px muted (SKILL.md, then its
   references) in a mono block on `--selection-subtle`: the approved version,
