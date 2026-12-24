@@ -49,6 +49,14 @@ describe('release.yml bundle check', () => {
     expect(cap('linux')).toBe('30');
   });
 
+  // Forge builds main, preload and renderer at once in one process, which
+  // needs more than the 2 GB Node 22 allows itself on the 7 GB macOS runner.
+  it('gives each make step the same 4 GB heap limit', () => {
+    for (const { steps } of withMake) {
+      expect(steps.find(isMake)).toMatch(/\n {10}NODE_OPTIONS: --max-old-space-size=4096\n/);
+    }
+  });
+
   it('gates every upload after it: an always() upload waits on its outcome, the rest on success', () => {
     let uploads = 0;
     for (const { steps } of withMake) {
