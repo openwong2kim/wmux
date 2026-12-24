@@ -82,7 +82,7 @@ export interface PendingDelivery {
   takenBack?: number;
   /** Its paste sits in the agent's input box: that paste's id. */
   inBox?: string;
-  /** The same text was sent again while it sat there: that waits for the pane too. */
+  /** Another message on its task was sent while it sat there: it is typed again without waiting for more. */
   wanted?: boolean;
   /** When the pane first read as gone, while that lasts. */
   goneSince?: number;

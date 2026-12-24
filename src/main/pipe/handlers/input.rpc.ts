@@ -3181,8 +3181,8 @@ export function registerInputRpc(
     keep?: (refusal: GatedSubmitRefusal) => Promise<boolean>;
     /** Its paste stays in the input box and the daemon holds the pane for it by this id: keep the message with it, before the next delivery gets the pane. */
     leftInBox?: (refusal: GatedSubmitRefusal, pasteId: string) => Promise<boolean>;
-    /** A live message only: an earlier one of the task sits in the box and is typed first, so this one waits behind it. Asked before anything is taken out. */
-    waitsForBox?: () => Promise<boolean>;
+    /** A live message only: an earlier one of the task sits in the box and is typed first, so this one is refused, with this detail. Asked before anything is taken out. */
+    waitsForBox?: () => Promise<string | null>;
     /** A stored message whose own paste was in the box, asked once an earlier paste was taken back: why it is not typed, or null. */
     boxOpened?: (state: Awaited<ReturnType<DaemonClient['getAgentState']>>) => GatedSubmitRefusal | null;
   }
@@ -3347,7 +3347,8 @@ export function registerInputRpc(
     const openPane = async (): Promise<GatedSubmitRefusal | { ok: true; keysBefore: number | undefined }> => {
       const late = await onLocked();
       if (late) return late;
-      if (await order?.waitsForBox?.()) return { ok: false, reason: 'fresh_context_busy', detail: 'delivery: an earlier message on this task is still in the input box and is typed first; nothing was written' };
+      const boxed = await order?.waitsForBox?.();
+      if (boxed) return { ok: false, reason: 'fresh_context_busy', detail: boxed };
       let before = await readStateForHold(unsentPort !== undefined);
       if (before?.unsentPasteHeld === true && (await unsentPort?.takeBack()) === 'gone') {
         logLine(`[delivery] pane ${JSON.stringify(ptyId)}: the earlier unsent paste is out of the input box`);
@@ -3896,11 +3897,15 @@ export function registerInputRpc(
         },
         waitsForBox: async () => {
           const boxed = pending.inBoxFor(ptyId, orderTask);
-          if (!boxed) return false;
-          waited = (await pending.goesFirst(boxed)) && !!taskId && pending.hasRoom(ptyId, taskId, text);
-          // It goes in now, taking that one out of the box, and that one is typed after it.
-          if (!waited) passed = boxed;
-          return waited;
+          if (!boxed) return null;
+          waited = await pending.goesFirst(boxed);
+          if (!waited) {
+            passed = boxed;
+            return null;
+          }
+          // Typed as soon as the pane is free, also when this one cannot be kept behind it.
+          boxed.wanted = true;
+          return `delivery: an earlier message on task ${JSON.stringify(orderTask)} is still in the input box and is typed first; nothing was written${taskId ? '' : '. This one is too long to keep behind it: send it again in a moment'}`;
         },
         opened: (now) => {
           pastedFor = now && { agentName: now.agentName, incarnationId: now.incarnationId, ends: agentEnds.get(ptyId) ?? 0, start: deps.readSessionStart?.(ptyId) };
@@ -3919,9 +3924,9 @@ export function registerInputRpc(
       // Anything a person or a dialog is part of is not, and neither is a
       // pane with no verified agent (agent_unverified).
       const keep = taskId && !result.pasted && (STORE_ON_REFUSAL.has(result.reason) || result.composerNotPlain === true);
-      if (!keep || !(await storeForLater(ptyId, taskId, text, agent, opts, result.reason, result.freshContextApplied === true))) return result;
+      const stored = keep && (await storeForLater(ptyId, taskId, text, agent, opts, result.reason, result.freshContextApplied === true));
       if (waited) void pending.retry(ptyId, 'queued');
-      return { ...result, stored: true };
+      return stored ? { ...result, stored: true } : result;
     },
     retryPendingDeliveries: (ptyId) => pending.retry(ptyId),
     agentEnded: (ptyId) => {

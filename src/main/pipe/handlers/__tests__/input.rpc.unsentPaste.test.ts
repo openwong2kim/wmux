@@ -883,13 +883,17 @@ describe('a message left in the box and erased later is typed again', () => {
     expect(written()).toEqual([paste('A')]);
   });
 
-  it('a message too long to store goes in directly as before, and A after it', async () => {
+  it('a message too long to store is refused with the reason and never overtakes A; A is typed, and it goes in when sent again', async () => {
     const wiring = harness();
     const long = 'x'.repeat(PENDING_TEXT_MAX + 1);
     await leave(wiring, 'A');
+    const res = await wiring.gatedSubmit('pty-a', long, 'Claude Code', T1);
+    expect(res).toMatchObject({ ok: false, detail: expect.stringMatching(/typed first; nothing was written\. This one is too long.*send it again/) });
+    expect(res).not.toHaveProperty('stored');
+    await vi.waitFor(() => expect(written()).toEqual([paste('A'), paste('A'), '\r']), { timeout: 5_000 });
+    await vi.waitFor(() => expect(wiring.heldCounts()).toEqual([]), { timeout: 5_000 });
     expect(await wiring.gatedSubmit('pty-a', long, 'Claude Code', T1)).toMatchObject({ ok: true });
-    await wiring.retryPendingDeliveries('pty-a');
-    expect(written()).toEqual([paste('A'), paste(long), '\r', paste('A'), '\r']);
+    expect(written().slice(3)).toEqual([paste(long), '\r']);
   });
 
   it('a take-back whose answer is lost still resolves', async () => {
