@@ -8,6 +8,7 @@ import { dialog, ipcMain, type BrowserWindow, type OpenDialogOptions } from 'ele
 import { BOT_SKILL_IPC, type SkillKeepResult, type SkillLibraryResult, type SkillPickResult } from '../../../shared/botSkill';
 import { SkillDrafts, readSkillSource, type SkillLibrary } from '../../factory/skillLibrary';
 import { isMainWindowSender } from '../mainWindowSender';
+import { wrapHandler } from '../wrapHandler';
 
 export interface SkillLibraryDeps {
   library: () => SkillLibrary | null;
@@ -34,7 +35,7 @@ export function registerSkillLibraryIpc(getWindow: () => BrowserWindow | null, d
   const channels = [BOT_SKILL_IPC.library, BOT_SKILL_IPC.libraryPick, BOT_SKILL_IPC.libraryKeep, BOT_SKILL_IPC.libraryRemove];
   for (const c of channels) ipcMain.removeHandler(c);
   const handle = <R>(channel: string, run: (lib: SkillLibrary, req: Record<string, unknown>, sender: number) => R | Promise<R>): void => {
-    ipcMain.handle(channel, async (e, req: unknown) => {
+    ipcMain.handle(channel, wrapHandler(channel, async (e, req: unknown) => {
       if (!isMainWindowSender(e, getWindow())) return DENIED;
       const lib = deps.library();
       if (!lib) return NOT_STARTED;
@@ -44,7 +45,7 @@ export function registerSkillLibraryIpc(getWindow: () => BrowserWindow | null, d
         console.warn(`[factory] ${channel}: ${String(err)}`);
         return { ok: false, error: 'The request failed.' };
       }
-    });
+    }));
   };
   handle<SkillLibraryResult>(BOT_SKILL_IPC.library, (lib) => ({ ok: true, skills: lib.list(), ...(lib.unread > 0 ? { unread: lib.unread } : {}) }));
   handle<SkillPickResult>(BOT_SKILL_IPC.libraryPick, async (lib, req, sender) => {
