@@ -165,7 +165,7 @@ import { setPrFixCycleCap } from './metadata/prFixCycleSetting';
 import { setReviewNudgeHoldMinutes } from './deck/reviewNudgeHold';
 import { registerPreviewProtocol } from './preview/previewProtocol';
 import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtml';
-import { pageZoomKey, stepPageZoom } from '../shared/browserZoom';
+import { applyGuestRules } from './browser-session/guestPage';
 import { registerPluginHostHandlers } from './ipc/handlers/pluginHost.handler';
 import { registerProjectConfigHandlers } from './ipc/handlers/projectConfig.handler';
 import { getWorkspacePrepCards } from './worktask/workspacePrepCards';
@@ -3837,19 +3837,7 @@ app.on('ready', async () => {
 // browser panes and keep their own policy (main/preview/previewHtml.ts).
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview' || isHtmlPreviewContents(contents)) return;
-  contents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
-      void contents.loadURL(url);
-    }
-    return { action: 'deny' };
-  });
-  // Cmd/Ctrl + = / - / 0 inside the page zoom the page (browserZoom.ts).
-  contents.on('before-input-event', (event, input) => {
-    const step = pageZoomKey(input, process.platform);
-    if (!step) return;
-    event.preventDefault();
-    contents.setZoomFactor(stepPageZoom(contents.getZoomFactor(), step));
-  });
+  applyGuestRules(contents);
 });
 
 app.on('window-all-closed', () => {
