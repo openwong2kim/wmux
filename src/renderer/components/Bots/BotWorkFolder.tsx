@@ -11,7 +11,7 @@ import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { timeAgo } from '../../utils/timeAgo';
-import type { BotWorkFolderPutRequest, BotWorkFolderPutResult, BotWorkFolderSimpleResult, BotWorkFolderView } from '../../../shared/botWorkFolder';
+import type { BotWorkPreview, BotWorkFolderPutRequest, BotWorkFolderPutResult, BotWorkFolderSimpleResult, BotWorkFolderView } from '../../../shared/botWorkFolder';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -19,6 +19,8 @@ export interface BotWorkFolderPort {
   readonly available: boolean;
   read(botId: string): Promise<BotWorkFolderView>;
   open(botId: string): Promise<BotWorkFolderSimpleResult>;
+  /** The folder a bot of this name would get. */
+  preview?(name: string): Promise<BotWorkPreview>;
   put(req: BotWorkFolderPutRequest): Promise<BotWorkFolderPutResult>;
   restore(req: { botId: string; id: string }): Promise<BotWorkFolderSimpleResult>;
 }
@@ -26,22 +28,29 @@ export interface BotWorkFolderPort {
 const UNAVAILABLE = { ok: false as const, error: 'Work folders are not available in this build.' };
 
 let port: BotWorkFolderPort | null = null;
+let bridged: BotWorkFolderPort | null = null;
 
 export function getBotWorkFolderPort(): BotWorkFolderPort {
   if (port) return port;
+  if (bridged) return bridged;
   const b = (globalThis as { electronAPI?: { factory?: { workFolder?: Partial<BotWorkFolderPort> } } }).electronAPI?.factory?.workFolder;
-  return {
+  const made: BotWorkFolderPort = {
     available: !!b?.read && !!b.open && !!b.put && !!b.restore,
     read: (botId) => b?.read?.(botId) ?? Promise.resolve(UNAVAILABLE),
     open: (botId) => b?.open?.(botId) ?? Promise.resolve(UNAVAILABLE),
     put: (req) => b?.put?.(req) ?? Promise.resolve(UNAVAILABLE),
     restore: (req) => b?.restore?.(req) ?? Promise.resolve(UNAVAILABLE),
+    ...(b?.preview ? { preview: b.preview } : {}),
   };
+  // Kept once there is a bridge: its functions are effect dependencies.
+  if (b) bridged = made;
+  return made;
 }
 
 /** Tests, or a host that wires it another way. */
 export function setBotWorkFolderPort(next: BotWorkFolderPort | null): void {
   port = next;
+  bridged = null;
 }
 
 /** How many kept versions show before Show more, and how many more it adds. */
@@ -61,19 +70,25 @@ export async function putDrop(botId: string, name: string, registerDrop: () => P
   return r.put.length > 0 ? { message: t('bots.folder.put', { name, files: r.put.join(', ') }), level: 'info' } : null;
 }
 
-export function BotWorkFolder({ botId, t, Row, port: p = getBotWorkFolderPort() }: {
-  botId: string; t: T; port?: BotWorkFolderPort;
+export function BotWorkFolder({ botId, name, t, Row, port: p = getBotWorkFolderPort() }: {
+  botId: string; name: string; t: T; port?: BotWorkFolderPort;
   Row: (props: { label: string; testId?: string; hint?: React.ReactNode; children: React.ReactNode }) => React.ReactElement;
 }): React.ReactElement | null {
   const [view, setView] = useState<Extract<BotWorkFolderView, { ok: true }> | null>(null);
+  const [next, setNext] = useState<string | null>(null);
   const [shown, setShown] = useState(KEPT_PAGE);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const reload = useCallback(() => {
     if (!p.available) return;
-    p.read(botId).then((r) => { if (r?.ok) setView(r); }, () => undefined);
-  }, [p, botId]);
+    p.read(botId).then((r) => {
+      if (!r?.ok) return;
+      setView(r);
+      // None yet: where it will be.
+      if (!r.path && r.available) p.preview?.(name).then((n) => { if (n.ok) setNext(n.path); }, () => undefined);
+    }, () => undefined);
+  }, [p, botId, name]);
   useEffect(() => {
     reload();
     return getFactoryBotPort().subscribe(reload);
@@ -94,7 +109,7 @@ export function BotWorkFolder({ botId, t, Row, port: p = getBotWorkFolderPort() 
   return (
     <Row label={t('bots.folder.label')} testId="work-folder" hint={t('bots.folder.hint')}>
       <div className="flex items-center gap-2" data-bot-work-folder>
-        <span className={`min-w-0 flex-1 truncate text-[12px] ${view.path ? 'font-mono text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`} title={view.path ?? undefined}>{view.path ?? t('bots.folder.none')}</span>
+        <span className={`min-w-0 flex-1 truncate text-[12px] ${view.path || next ? 'font-mono text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`} title={view.path ?? t('bots.folder.none')}>{view.path ?? next ?? t('bots.folder.none')}</span>
         <Button size="sm" variant="secondary" disabled={busy} data-testid="bot-work-folder-open" onClick={() => act(() => p.open(botId), t('bots.folder.openFailed'))}>{t('bots.folder.open')}</Button>
       </div>
       {view.kept.length > 0 && (

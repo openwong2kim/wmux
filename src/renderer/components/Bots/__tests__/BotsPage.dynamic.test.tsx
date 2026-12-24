@@ -2297,7 +2297,7 @@ describe('Bots page', () => {
     expect(update).toHaveBeenCalledTimes(2);
   });
 
-  it('the settings page of a bot with no repository says what a repository must be, in the Add bot dialog\'s words', async () => {
+  it('the settings page of a bot with no repository says what a repository is for, in the Add bot dialog\'s words', async () => {
     setFactoryBotPort({ ...port, update: vi.fn(async () => ({ ok: true })) } as unknown as FactoryBotPort);
     bots = bots.map((r) => (r.bot.id === LEAD ? { ...r, bot: { ...r.bot, repo: undefined } } : r));
     seedRooms();
@@ -2305,9 +2305,10 @@ describe('Bots page', () => {
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
     act(() => q('[data-bots-pill]')!.click());
     const page = q(`[data-bot-settings="${LEAD}"]`)!;
-    expect(page.querySelector('[data-bots-profile-repo-key]')?.textContent).toBe('None');
+    expect(page.querySelector('[data-bots-profile-repo-key]')).toBeNull();
+    expect(page.querySelector('[data-testid="bots-profile-repo-change"]')?.textContent).toBe('Connect a code repository (optional)…');
     const hint = page.querySelector('[data-bots-profile-repo-hint]')?.textContent ?? '';
-    expect(hint).toBe('A git checkout; its origin remote names the repository the bot works on.');
+    expect(hint).toBe('Only for work on code: the bot\'s workers change it there and open pull requests. It works without one.');
     expect(en['settings.factory.addBotRepoHint']).toContain(hint);
   });
 

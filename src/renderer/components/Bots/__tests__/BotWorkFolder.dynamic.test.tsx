@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotWorkFolderView } from '../../../../shared/botWorkFolder';
 import { BotRootSetting } from '../../Settings/BotRootSetting';
+import { WorksIn } from '../WorksIn';
 import { BotWorkFolder, KEPT_PAGE, putDrop, type BotWorkFolderPort } from '../BotWorkFolder';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -40,25 +41,28 @@ function fakePort(view: Partial<Extract<BotWorkFolderView, { ok: true }>> = {}, 
 
 describe('BotWorkFolder', () => {
   it('shows nothing for a bot that keeps no files', async () => {
-    await act(async () => root.render(<BotWorkFolder botId={BOT} t={t} Row={Row} port={fakePort({ available: false })} />));
+    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} Row={Row} port={fakePort({ available: false })} />));
     expect(host.innerHTML).toBe('');
   });
 
   it('shows the path, or that there is none yet, and opens it', async () => {
     const port = fakePort();
-    await act(async () => root.render(<BotWorkFolder botId={BOT} t={t} Row={Row} port={port} />));
+    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} Row={Row} port={port} />));
     expect($('[data-bot-work-folder]')?.textContent).toContain('/h/wmux/bots/Desk');
     expect($('[data-bot-kept-files]')).toBeNull();
     await act(async () => $('[data-testid="bot-work-folder-open"]')!.click());
     expect(port.open).toHaveBeenCalledWith(BOT);
-    await act(async () => root.render(<BotWorkFolder key="none" botId={BOT} t={t} Row={Row} port={fakePort({ path: null })} />));
+    await act(async () => root.render(<BotWorkFolder key="none" botId={BOT} name="Desk" t={t} Row={Row} port={fakePort({ path: null })} />));
     expect($('[data-bot-work-folder]')?.textContent).toContain('bots.folder.none');
+    // Where it will be, when main can say.
+    await act(async () => root.render(<BotWorkFolder key="next" botId={BOT} name="Desk" t={t} Row={Row} port={fakePort({ path: null }, { preview: async (n) => ({ ok: true, path: `~/wmux/bots/${n}` }) })} />));
+    expect($('[data-bot-work-folder]')?.textContent).toContain('~/wmux/bots/Desk');
   });
 
   it('lists kept versions a page at a time and puts one back; a refusal is said', async () => {
     const kept = Array.from({ length: KEPT_PAGE + 2 }, (_, i) => ({ id: `k${i}`, path: `f${i}.md`, size: 1, at: Date.now() }));
     const port = fakePort({ kept });
-    await act(async () => root.render(<BotWorkFolder botId={BOT} t={t} Row={Row} port={port} />));
+    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} Row={Row} port={port} />));
     expect(host.querySelectorAll('[data-bot-kept-file]')).toHaveLength(KEPT_PAGE);
     await act(async () => $('[data-testid="bot-kept-more"]')!.click());
     expect(host.querySelectorAll('[data-bot-kept-file]')).toHaveLength(KEPT_PAGE + 2);
@@ -93,4 +97,18 @@ it('the place of the folders: Use default only once another was picked; a refusa
   await act(async () => $('[data-testid="bot-root-reset"]')!.click());
   expect($('[role="alert"]')?.textContent).toBe('No.');
   expect(host.textContent).toContain('/d/wmux-bots');
+});
+
+it('says where a new bot works, for the name as it is typed; a late answer for an older name is dropped', async () => {
+  const answers = new Map<string, (r: { ok: true; path: string }) => void>();
+  const preview = vi.fn((n: string) => new Promise<{ ok: true; path: string }>((done) => { answers.set(n, done); }));
+  const port = { preview };
+  await act(async () => root.render(<WorksIn name="Ad" t={t} port={port} />));
+  await act(async () => root.render(<WorksIn name="Ada" t={t} port={port} />));
+  await act(async () => answers.get('Ada')!({ ok: true, path: '~/wmux/bots/Ada' }));
+  await act(async () => answers.get('Ad')!({ ok: true, path: '~/wmux/bots/Ad' }));
+  expect(host.textContent).toBe('bots.folder.worksIn~/wmux/bots/Ada');
+  await act(async () => root.render(<WorksIn name={null} t={t} port={port} />));
+  await act(async () => answers.get('')!({ ok: true, path: '~/wmux/bots' }));
+  expect(host.textContent).toBe('bots.folder.worksInOwn~/wmux/bots');
 });

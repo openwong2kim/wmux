@@ -45,6 +45,8 @@ import BotAvatar from '../Room/BotAvatar';
 import { botKindLabel, templateLabel } from '../Room/roomFormat';
 import { SettingsSection, SettingRow, SettingNote } from './SettingsLayout';
 import { ApprovalRules } from './ApprovalRules';
+import { getBotWorkFolderPort } from '../Bots/BotWorkFolder';
+import { WorksIn } from '../Bots/WorksIn';
 import { BotRootSetting } from './BotRootSetting';
 import Button from '../ui/Button';
 import Switch from '../ui/Switch';
@@ -173,16 +175,16 @@ export function workspaceRepoOf(rows: readonly FactoryBotRow[], workspaceId: str
 /** What "Add bot" shows for the repository: the workspace's (inherited, no
  *  picker), main's suggestion (with Change…), the folder the owner picked,
  *  main's answer still on its way (`checking`: nothing can be added yet), or
- *  none: with why main's suggestion was refused (`reason`, its fix in
- *  main's words), `remembered` when the owner chose no repository for the
- *  workspace before, or `unchecked` when main could not be asked (`failed`)
- *  or did not answer in time (`slow`). */
+ *  none: with why the folder the owner picked does not fit (`reason`, its
+ *  fix in main's words; a folder nobody picked is never judged), or
+ *  `unchecked` when main could not be asked (`failed`) or did not answer in
+ *  time (`slow`). */
 export type AddBotRepoView =
   | { kind: 'inherited'; repoKey: string; root: string; displayRoot: string }
   | { kind: 'suggested'; repoKey: string; root: string; displayRoot: string }
-  | { kind: 'picked'; folder: string }
-  | { kind: 'checking' }
-  | { kind: 'none'; reason?: string; reasonCode?: string; originSet?: boolean; remembered?: boolean; unchecked?: 'failed' | 'slow' };
+  | { kind: 'picked'; folder: string; repoKey?: string; displayRoot?: string }
+  | { kind: 'checking'; folder?: string }
+  | { kind: 'none'; folder?: string; reason?: string; reasonCode?: string; originSet?: boolean; unchecked?: 'failed' | 'slow' };
 
 export function addBotRepoView(
   rows: readonly FactoryBotRow[],
@@ -196,6 +198,9 @@ export function addBotRepoView(
   pending = false,
   /** Main could not be asked, or did not answer in time. */
   unchecked: 'failed' | 'slow' | null = null,
+  /** What main says of `folder`: null when it was not asked or could not
+   *  say (it does at the add), 'pending' while it looks. */
+  checked: FactoryBotRepoSuggestion | 'pending' | null = null,
 ): AddBotRepoView {
   const s = suggestion?.ok ? suggestion : null;
   const own = workspaceRepoOf(rows, workspaceId);
@@ -205,14 +210,14 @@ export function addBotRepoView(
   }
   if (s?.inherited) return { kind: 'inherited', repoKey: s.repoKey, root: s.root, displayRoot: s.displayRoot };
   if (none) return { kind: 'none' };
-  if (folder) return { kind: 'picked', folder };
+  if (folder) {
+    if (checked === 'pending') return { kind: 'checking', folder };
+    if (checked && !checked.ok && checked.message) return { kind: 'none', folder, reason: checked.message, reasonCode: checked.code, ...(checked.originSet ? { originSet: true } : {}) };
+    return { kind: 'picked', folder, ...(checked?.ok ? { repoKey: checked.repoKey, displayRoot: checked.displayRoot } : {}) };
+  }
   if (s) return { kind: 'suggested', repoKey: s.repoKey, root: s.root, displayRoot: s.displayRoot };
   if (unchecked) return { kind: 'none', unchecked };
   if (pending) return { kind: 'checking' };
-  if (suggestion && !suggestion.ok) {
-    if (suggestion.code === 'none') return { kind: 'none', remembered: true };
-    if (suggestion.message) return { kind: 'none', reason: suggestion.message, reasonCode: suggestion.code, ...(suggestion.originSet ? { originSet: true } : {}) };
-  }
   return { kind: 'none' };
 }
 
@@ -264,32 +269,34 @@ export function addBotBlockedReason(p: { canCreate: boolean; workspaceId: string
   return null;
 }
 
-/** "Works on acme/app · ~/code/app" with Change and None, or "No
- *  repository" with Choose folder…: what a new bot will work on, always in
- *  view (addBotRepoView). Shared with the Bots page's first screen. */
-export function AddBotRepoRow({ view, t, busy, onChoose, onNone, onRecheck }: {
+/** The code repository, an extra under where the bot works (WorksIn.tsx):
+ *  "Code repository acme/app · ~/code/app" with Change and None, or one
+ *  button that connects one (addBotRepoView). Shared with the Bots page's
+ *  first screen; `labelled`: the label stands in the form's own column. */
+export function AddBotRepoRow({ view, t, busy, onChoose, onNone, onRecheck, labelled = false }: {
   view: AddBotRepoView;
   t: T;
   busy: boolean;
   onChoose: () => void;
   onNone: () => void;
-  /** Ask main for the workspace's folder again (after its origin is fixed). */
+  /** Ask main for the picked folder again (after its origin is fixed). */
   onRecheck?: () => void;
+  labelled?: boolean;
 }): React.ReactElement {
   const works = view.kind !== 'none' && view.kind !== 'checking';
   return (
-    <div data-testid="factory-add-bot-repo-row" data-repo-kind={view.kind} data-repo-remembered={view.kind === 'none' && view.remembered ? 'true' : undefined} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-      {works && <span className="shrink-0 text-[12px] text-[var(--text-sub)]">{t('settings.factory.addBotWorksOn')}</span>}
+    <div data-testid="factory-add-bot-repo-row" data-repo-kind={view.kind} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+      {works && !labelled && <span className="shrink-0 text-[12px] text-[var(--text-sub)]">{t('settings.factory.addBotRepo')}</span>}
       {(view.kind === 'inherited' || view.kind === 'suggested') && (
         <RepoLine repoKey={view.repoKey} folder={view.displayRoot} testId="factory-add-bot-repo" />
       )}
-      {view.kind === 'picked' && <span data-testid="factory-add-bot-path" className="min-w-0 truncate font-mono text-[11px] text-[var(--text-main)]" title={view.folder}>{view.folder}</span>}
-      {view.kind === 'checking' && <span data-testid="factory-add-bot-repo-checking" className="shrink-0 text-[12px] text-[var(--text-muted)]">{t('settings.factory.addBotRepoChecking')}</span>}
-      {view.kind === 'none' && <span data-testid="factory-add-bot-no-repo" className="shrink-0 text-[13px] text-[var(--text-main)]">{t('settings.factory.addBotNoRepo')}</span>}
+      {view.kind === 'picked' && view.repoKey && <RepoLine repoKey={view.repoKey} folder={view.displayRoot ?? view.folder} testId="factory-add-bot-repo" />}
+      {view.kind === 'picked' && !view.repoKey && <span data-testid="factory-add-bot-path" className="min-w-0 truncate font-mono text-[11px] text-[var(--text-main)]" title={view.folder}>{view.folder}</span>}
+      {view.kind === 'checking' && <span data-testid="factory-add-bot-repo-checking" className="shrink-0 text-[12px] text-[var(--text-muted)]">{t(view.folder ? 'settings.factory.addBotRepoCheckingPicked' : 'settings.factory.addBotRepoChecking')}</span>}
       {view.kind !== 'inherited' && (
         <span className="flex shrink-0 items-center gap-1">
           <Button size="sm" variant="secondary" data-testid="factory-add-bot-folder" onClick={onChoose} disabled={busy}>
-            {t(works ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotChooseFolder')}
+            {t(works ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotConnectRepo')}
           </Button>
           {works && (
             <Button size="sm" variant="ghost" data-testid="factory-add-bot-repo-none" onClick={onNone} disabled={busy}>
@@ -311,9 +318,9 @@ export function AddBotRepoRow({ view, t, busy, onChoose, onNone, onRecheck }: {
       {view.kind === 'none' && !view.unchecked && view.reasonCode === 'no_remote' && view.reason && (
         <RepoNoRemoteNote reason={view.reason} originSet={view.originSet} onRecheck={onRecheck} t={t} />
       )}
-      {view.kind === 'none' && !view.unchecked && view.reasonCode !== 'no_remote' && (view.reason || view.remembered) && (
+      {view.kind === 'none' && !view.unchecked && view.reasonCode !== 'no_remote' && view.reason && (
         <p data-testid="factory-add-bot-repo-reason" className="basis-full text-[11px] leading-snug text-[var(--text-muted)]">
-          {view.reason ?? t('settings.factory.addBotRepoRemembered')}
+          {view.reasonCode === 'not_a_repo' && view.folder ? t('settings.factory.addBotRepoNotOne', { folder: view.folder }) : view.reason}
         </p>
       )}
     </div>
@@ -408,13 +415,29 @@ export function useAddBotRepo(port: FactoryBotPort, rows: readonly FactoryBotRow
   }, [port, workspaceId, ask]);
   const asked = !!port.suggestRepo && !!workspaceId;
   const current = answer?.ask === ask ? answer : null;
-  const view = addBotRepoView(rows, workspaceId, current?.suggestion ?? null, folder, none, asked && !current, current?.unchecked ?? null);
+  // The picked folder is looked at once, when it is picked (and at Check
+  // again), so what does not fit is said there and not at the add.
+  const checkRepo = port.checkRepo;
+  const pick = folder ? [workspaceId, folder, recheckSeq].join('\0') : '';
+  const [looked, setLooked] = useState<{ pick: string; answer: FactoryBotRepoSuggestion | null } | null>(null);
+  useEffect(() => {
+    if (!checkRepo || !pick) return;
+    const at = pick.split('\0')[1];
+    let live = true;
+    const settle = (a: FactoryBotRepoSuggestion | null) => { if (live) setLooked((l) => (l?.pick === pick ? l : { pick, answer: a })); };
+    checkRepo(at).then(settle, () => settle(null));
+    const timer = setTimeout(() => settle(null), REPO_SUGGEST_TIMEOUT_MS);
+    return () => { live = false; clearTimeout(timer); };
+  }, [checkRepo, pick]);
+  const checked = !checkRepo || !pick ? null : looked?.pick === pick ? looked.answer : 'pending';
+  const view = addBotRepoView(rows, workspaceId, current?.suggestion ?? null, folder, none, asked && !current, current?.unchecked ?? null, checked);
   const repoFolder = view.kind === 'picked' ? view.folder : view.kind === 'suggested' ? view.root : undefined;
   const request: { repoFolder?: string; noRepo?: true; noInherit?: true } = repoFolder
     ? { repoFolder }
     : view.kind === 'none' && none
       ? { noRepo: true }
-      : view.kind === 'none' && view.unchecked
+      // Picked and refused: the bot gets none, nor one it was not shown.
+      : view.kind === 'none' && (view.unchecked || view.reason)
         ? { noInherit: true }
         : {};
   const choose = async () => {
@@ -681,11 +704,18 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
       </label>
       <div className="pl-[128px] text-[11px] text-[var(--text-muted)]">{t('settings.factory.addBotJobHint')}</div>
       </>)}
+      {/* Where it works first; what else it may be given goes below. */}
+      {(teamMode || engine.engine === 'claude-sdk') && getBotWorkFolderPort().preview && (
+        <div className="flex items-baseline gap-2 text-[12px] text-[var(--text-sub)]">
+          <span className="w-[120px] shrink-0">{t('bots.folder.worksIn')}</span>
+          <WorksIn name={teamMode ? null : name} t={t} labelled />
+        </div>
+      )}
       <div className="flex items-center gap-2 text-[12px] text-[var(--text-sub)]">
         <span className="w-[120px] shrink-0">{t('settings.factory.addBotRepo')}</span>
-        <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
+        <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} labelled />
       </div>
-      <div className="text-[11px] text-[var(--text-muted)]">
+      <div className="pl-[128px] text-[11px] text-[var(--text-muted)]">
         {t(repo.view.kind === 'inherited' ? 'settings.factory.addBotRepoInherited' : 'settings.factory.addBotRepoHint')}
       </div>
       {!teamMode && <AddBotEngineRow value={engine} onPick={setEngine} t={t} port={props.hermesPort} disabled={busy} />}

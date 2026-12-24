@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOT_FILE_COPY_LIMITS, keepOwnersVersion, sweepOwnersVersions } from '../botFileCopies';
 import { BotFileRecords, contentHash } from '../botFileRecords';
-import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, workFolderName } from '../botWorkFolder';
+import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, nextWorkFolder, workFolderName } from '../botWorkFolder';
 
 let dir: string;
 beforeEach(() => { dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wp2-work-'))); });
@@ -212,4 +212,16 @@ describe('the owner\'s version of a file a bot changes', () => {
     expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toContain('too big');
     expect(contents()).toEqual([]);
   });
+});
+
+it('names the folder a new bot would get, as it is then made, and makes none', () => {
+  const root = path.join(dir, 'preview');
+  expect([nextWorkFolder('', root), nextWorkFolder('Ada', root)]).toEqual([root, path.join(root, 'Ada')]);
+  expect(fs.existsSync(root)).toBe(false);
+  for (const name of ['Ada', 'Ada', 'a/b: c']) {
+    const next = nextWorkFolder(name, root);
+    const made = ensureBotWorkFolder({ name }, () => true, root, [root]) as { path: string };
+    expect(path.basename(made.path)).toBe(path.basename(next));
+  }
+  expect(path.basename(nextWorkFolder('Ada', root))).toBe('Ada-3');
 });

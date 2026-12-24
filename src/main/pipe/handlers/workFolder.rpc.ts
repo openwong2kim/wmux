@@ -9,15 +9,17 @@
 // The module also says a routine's refused write to the owner, one line per
 // run (botFiles.ts setRoutineWriteNotice).
 
+import os from 'node:os';
 import { dialog, ipcMain, shell, type BrowserWindow, type OpenDialogOptions, type WebContents } from 'electron';
 import { BOT_ID_RE, type BotProfile } from '../../../shared/bot';
-import { BOT_WORK_FOLDER_IPC, FOLDER_RPC, type BotWorkFolderPutResult, type BotWorkFolderSimpleResult, type BotWorkFolderView, type BotWorkRootView, type FolderMoveResult } from '../../../shared/botWorkFolder';
+import { BOT_WORK_FOLDER_IPC, FOLDER_RPC, type BotWorkFolderPutResult, type BotWorkFolderSimpleResult, type BotWorkFolderView, type BotWorkPreview, type BotWorkRootView, type FolderMoveResult } from '../../../shared/botWorkFolder';
 import { dataSuffix } from '../../../shared/constants';
 import { dmThreadId } from '../../../shared/room';
 import { accountConfigDirsDefault } from '../../agents/botWorkerFence';
 import type { RpcContext } from '../../../shared/rpc';
 import { botCwd } from '../../factory/BotRuntime';
 import { BOT_SWITCHED_OFF, logBotExecDecision } from '../../factory/botExec';
+import { homeShortPath } from '../../factory/botCreate';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { getBotFileRecords } from '../../factory/botFileRecords';
 import { sayRoutineRefusal, setRoutineWriteNotice } from '../../factory/botFiles';
@@ -27,7 +29,7 @@ import { botSandboxDenyRead } from '../../factory/botExecSandbox';
 import { moveInFolder } from '../../factory/botFolderMove';
 import { noticeBot } from '../../factory/botNotices';
 import { getBotStore } from '../../factory/botStore';
-import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, type WorkFolder } from '../../factory/botWorkFolder';
+import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, nextWorkFolder, type WorkFolder } from '../../factory/botWorkFolder';
 import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/factoryHost';
 import { getFactLog } from '../../factory/factLog';
 import { guestGateProvenance, lookGate } from '../../factory/wakeTaint';
@@ -115,6 +117,16 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
     }
   };
   return {
+    preview: async (e: Sender, req: unknown): Promise<BotWorkPreview> => {
+      if (!isMainWindowSender(e, getWindow())) return DENIED;
+      const name = req && typeof req === 'object' ? (req as { name?: unknown }).name : undefined;
+      if (typeof name !== 'string' || name.length > 200) return { ok: false, error: 'name must be a short text' };
+      try {
+        return { ok: true, path: homeShortPath(nextWorkFolder(name, botWorkRoot(undefined, undefined, deps.wmuxDir())), os.homedir()) };
+      } catch {
+        return { ok: false, error: 'The place of the bots\' files could not be read.' };
+      }
+    },
     root: async (e: Sender): Promise<BotWorkRootView> => (isMainWindowSender(e, getWindow()) ? rootView() : DENIED),
     chooseRoot: async (e: Sender): Promise<BotWorkRootView> => {
       if (!isMainWindowSender(e, getWindow())) return DENIED;
@@ -176,6 +188,7 @@ function registerWorkFolderIpc(getWindow: () => BrowserWindow | null, deps: Work
   ipcMain.handle(BOT_WORK_FOLDER_IPC.open, h.open);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.put, h.put);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.restore, h.restore);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.preview, h.preview);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.root, h.root);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.chooseRoot, h.chooseRoot);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.resetRoot, h.resetRoot);

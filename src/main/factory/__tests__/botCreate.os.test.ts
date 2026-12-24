@@ -20,7 +20,7 @@ import { botRepoFromFolder, createBotFromFolder, createTeamFromFolder, greetNewB
 import { WorkspaceRepoStore, workspaceReposPath } from '../workspaceRepos';
 import { persisterWritesSettled } from '../versionedFile';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettings';
-import { factoryBotClearRemovedHandler, factoryBotCreateHandler, factoryBotCreateTeamHandler, factoryBotSuggestRepoHandler, factorySettingsSetHandler } from '../../ipc/handlers/factory.handler';
+import { factoryBotClearRemovedHandler, factoryBotCreateHandler, factoryBotCreateTeamHandler, factoryBotCheckRepoHandler, factoryBotSuggestRepoHandler, factorySettingsSetHandler } from '../../ipc/handlers/factory.handler';
 import type { WorkspaceListEntry } from '../../../shared/workspaceMirror';
 import type { FactorySettingsStore } from '../factorySettings';
 import type { GitResult } from '../../git/git';
@@ -364,7 +364,7 @@ describe('suggestBotRepo', () => {
     const NOTES = path.join(HOME, 'notes');
     const cwdOf = () => NOTES;
     expect(await suggestBotRepo(store, 'ws-1', { ...base, git: fakeGit(fail, fail), entries: entries(), cwdOf }))
-      .toEqual({ ok: false, code: 'not_a_repo', message: `${NOTES} is not a git checkout.` });
+      .toEqual({ ok: false, code: 'not_a_repo', message: `${NOTES} is not a code repository. A bot needs one only to change code and open pull requests; it works without one.` });
     const noOrigin = await suggestBotRepo(store, 'ws-1', { ...base, git: fakeGit(ok(`${NOTES}\n`), fail), entries: entries(), cwdOf });
     expect(noOrigin).toMatchObject({ ok: false, code: 'no_remote' });
     if (noOrigin.ok) throw new Error('unreachable');
@@ -493,7 +493,7 @@ describe('the workspace\'s repository is asked once (workspace-repos.json)', () 
     });
     const deps = { realpath: (p: string) => p, homeDir: HOME, records, git };
     expect(await suggestBotRepo(store, 'ws-1', { ...deps, entries: entries({ startupCwd: NOTES }), cwdOf: () => APP }))
-      .toEqual({ ok: false, code: 'not_a_repo', message: `${NOTES} is not a git checkout.` });
+      .toEqual({ ok: false, code: 'not_a_repo', message: `${NOTES} is not a code repository. A bot needs one only to change code and open pull requests; it works without one.` });
     expect(git.mock.calls.map((c) => c[1])).toEqual([NOTES]);
     // A workspace opened on no folder still falls back to its panes.
     expect(await suggestBotRepo(store, 'ws-1', { ...deps, entries: entries(), cwdOf: () => APP })).toMatchObject({ ok: true, root: APP });
@@ -726,6 +726,22 @@ describe('factoryBotSuggestRepoHandler (IPC guard)', () => {
       .toEqual({ ok: true, repoKey: 'github.com/acme/app', root: '/src/app', displayRoot: '/src/app', inherited: false });
     expect(cwdOf).toHaveBeenCalledWith('pty-a');
     expect(git).toHaveBeenCalledWith(['rev-parse', '--show-toplevel'], '/src/app');
+  });
+});
+
+describe('factoryBotCheckRepoHandler (IPC guard)', () => {
+  const mainFrame = { id: 'top' };
+  const webContents = { mainFrame };
+  const win = { isDestroyed: () => false, webContents } as unknown as Electron.BrowserWindow;
+
+  it('answers only the main window\'s top frame: the picked folder\'s repository, or why it does not fit', async () => {
+    const git = fakeGit(ok('/home/me/app\n'), ok('git@github.com:acme/app.git\n'));
+    const handler = factoryBotCheckRepoHandler(() => win, { git, realpath: (p) => p, homeDir: '/home/me', platform: 'linux' });
+    expect(await handler({ sender: {}, senderFrame: mainFrame }, { folder: '/home/me/app' })).toEqual({ ok: false, code: 'operator_only' });
+    expect(git).not.toHaveBeenCalled();
+    const owner = { sender: webContents, senderFrame: mainFrame };
+    expect(await handler(owner, { folder: '/home/me/app' })).toEqual({ ok: true, repoKey: 'github.com/acme/app', root: '/home/me/app', displayRoot: '~/app', inherited: false });
+    for (const req of [null, {}, { folder: 'app' }]) expect(await handler(owner, req)).toMatchObject({ ok: false, code: 'invalid_argument' });
   });
 });
 

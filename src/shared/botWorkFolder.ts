@@ -44,6 +44,8 @@ export const BOT_WORK_FOLDER_IPC = {
   put: 'factory:work-folder:put',
   /** Put a kept version back ({ botId, id }). */
   restore: 'factory:work-folder:restore',
+  /** Where a bot of this name would work ({ name } → BotWorkPreview). */
+  preview: 'factory:work-folder:preview',
   /** Where new work folders are made (→ BotWorkRootView). */
   root: 'factory:work-folder:root',
   /** Ask the owner for another place, in the system's own dialog. */
@@ -88,6 +90,9 @@ export interface BotWorkFolderPutRequest {
 export type BotWorkFolderPutResult =
   | { ok: true; put: string[]; refused: Array<{ name: string; reason: 'folder' | 'size' | 'count' | 'failed' }> }
   | { ok: false; error: string };
+
+/** `path` is for showing: the home folder is `~`. */
+export type BotWorkPreview = { ok: true; path: string } | { ok: false; error: string };
 
 export type BotWorkRootView = { ok: true; path: string; chosen: boolean } | { ok: false; error: string };
 

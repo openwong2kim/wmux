@@ -806,11 +806,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   hidden under a 640px page) beside the scrolling sections, each a 13px
   `--text-sub` heading over 140px-label rows: **Basics** (name and
   picture, job — one value: its own, else its template's starting job with
-  a hint naming the template — workspace, read-only, and repository, Add
+  a hint naming the template — workspace, read-only, its work folder
+  (below), and repository, Add
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  its work folder (below), the commands switch with its log and rules, Look around (below), Who can ask
+  the commands switch with its log and rules, Look around (below), Who can ask
   (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
@@ -1017,8 +1018,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   schedule while a signed-in task can run only once per bot conversation.
   The first-run panel offers the same form under its repository line, as
   the muted text button "Start from a recipe…".
-- **Work folder:** the path on a main-text mono line (muted "Made when it
-  is first needed" before there is one) with a secondary Open folder at its
+- **Work folder:** the path on a main-text mono line (where it will
+  be, before there is one) with a secondary Open folder at its
   end, and a muted hint. Under it, only when there are any, "Your versions,
   kept before the bot changed them": a mono line each with a muted time and
   a muted Restore, five at a time with Show more. Restore acts at once and
@@ -1493,9 +1494,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   name (required), picture, "Start from" template chips (the composer's
   chip style; one pressed at most) that prefill the job — a chip replaces
   only its own prefill, never words the owner typed — the job (an optional
-  plain textarea) and the repository, always shown as one line — "Works on
-  owner/repo" with Change and None (inherited, suggested, or a picked
-  folder; None works on no repository), never attached silently. A
+  plain textarea), then **where it works**: "Works in" and its own folder
+  on a mono line (`~/wmux/bots/Ada`, following the name as it is typed;
+  Add team: "A folder of its own in" and the place), and under it what it
+  is given besides, one line each. The code repository is such an extra:
+  "Code repository owner/repo" with Change and None (inherited, suggested,
+  or a picked folder; None works on no repository), never attached
+  silently, or one button, "Connect a code repository (optional)…", with a
+  muted hint that it is only for work on code. A
   workspace's repository is asked once (owner decision 2026-10-25): the
   suggestion reads the folder the workspace was opened on, and only a
   workspace opened on no folder falls back to its panes' folders; while
@@ -1503,16 +1509,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   folder…" and Add, Add team and the first-run Start wait, for ten seconds
   at most; when main cannot be asked (one red line) or does not answer in
   time (one muted line) Add makes the bot without a repository and
-  remembers nothing; a refused folder shows "No repository" with one muted
-  line saying why and how to fix it (a folder with no origin remote a bot
+  remembers nothing. A folder the owner did not pick is never judged: when
+  the workspace's holds no usable repository, only the button shows. A
+  picked folder is checked when it is picked; one that does not fit gets
+  one muted line saying so, what a repository is for and that the bot
+  works without one (a folder with no origin remote a bot
   can push to: one plain line, then Copy command — `git remote add origin
   <address>`, or `set-url` when origin is set but names no host; a copy the
   clipboard refused shows the command to select instead of Copied — Check
   again, which asks main for the folder once more, and Show details, which
   holds main's full reason with the folder's path), and an add from there remembers
-  nothing, so the folder is offered again once it is fixed; None is
-  remembered for the workspace ("You chose no repository for this
-  workspace…", with Choose folder…), so later adds and Add team do not ask
+  nothing; None is
+  remembered for the workspace (only the button shows), so later adds and Add team do not ask
   again. The workspace's repository is checked again before every new bot
   takes it: one no bot holds is offered with Change and forgotten when it
   no longer resolves to the same repository (a picked folder replaces it);
@@ -1577,8 +1585,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   exist) says workers run in WSL (<distro>) and use the Claude Code signed
   in there. When both apply on this screen they are one line: found in WSL
   (<distro>), Bots also need it installed on Windows, and their workers
-  will then use the one in WSL. Under it the
-  repository line of Add bot, with its Checking state and its reason line;
+  will then use the one in WSL. Under it Add
+  bot's lines: where it works, then the repository, with its Checking state
+  and its reason line;
   then one muted line of text links: **Add a team (lead + 4 roles)**, which
   does the same for the five-bot team (no name to type), opens the lead's
   chat and offers the group chat row (Add bot, above), and Start from a

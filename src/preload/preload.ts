@@ -1755,6 +1755,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_BOT_SET_AVATAR, { botId, avatar }) as Promise<import('../shared/botCreate').FactoryBotAvatarSetResult>,
     suggestBotRepo: (workspaceId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_SUGGEST_REPO, { workspaceId }) as Promise<import('../shared/botCreate').FactoryBotRepoSuggestion>,
+    checkBotRepo: (folder: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_CHECK_REPO, { folder }) as Promise<import('../shared/botCreate').FactoryBotRepoSuggestion>,
     clearRemovedBot: (botId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_CLEAR_REMOVED, { botId }) as Promise<import('../shared/botCreate').FactoryBotClearRemovedResult>,
     getSettings: () => ipcRenderer.invoke(IPC.FACTORY_SETTINGS_GET) as Promise<import('../shared/factorySettings').FactorySettings>,
@@ -1963,6 +1965,7 @@ const electronAPI = {
       open: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.open, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
       put: (req: import('../shared/botWorkFolder').BotWorkFolderPutRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.put, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
       restore: (req: { botId: string; id: string }) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.restore, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+      preview: (name: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.preview, { name }) as Promise<import('../shared/botWorkFolder').BotWorkPreview>,
       root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,

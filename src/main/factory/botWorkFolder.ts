@@ -56,6 +56,18 @@ export function workFolderName(name: string): string {
   return isWin32UnsafeName(cut) ? `${cut.replace(/\./g, '-')}-bot` : cut;
 }
 
+/** The folder a bot of this name would get now, made by nobody yet; without a
+ *  name the place itself. */
+export function nextWorkFolder(name: string, root: string = botWorkRoot()): string {
+  if (!name.trim()) return root;
+  const base = workFolderName(name);
+  for (let n = 1; n <= TRIES; n += 1) {
+    const folder = path.join(root, n === 1 ? base : `${base}-${n}`);
+    if (!fs.lstatSync(folder, { throwIfNoEntry: false })) return folder;
+  }
+  return path.join(root, base);
+}
+
 export type WorkFolder =
   /** `made`: a new folder, or one made again where the owner's had gone. */
   | { ok: true; path: string; made?: 'new' | 'again' }

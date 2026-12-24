@@ -385,13 +385,14 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 />
               </Row>
               <Row label={t('botsPage.profile.workspace')}><span data-bot-settings-workspace className="wmux-bot-settings-value">{workspaceName}</span></Row>
+              <BotWorkFolder botId={bot.id} name={bot.name} t={t} Row={Row} />
               <Row label={t('botsPage.profile.repo')} testId="repo" hint={bot.repo ? undefined : <span data-bots-profile-repo-hint>{t('botsPage.profile.repoHint')}</span>}>
                 <div className="flex min-w-0 items-center gap-2 text-[13px]" data-bots-profile-repo>
-                  <span data-bots-profile-repo-key className="wmux-bot-settings-value min-w-0 truncate" title={form.repoFolder ?? bot.repo?.repoPath}>
-                    {form.repoFolder ?? (bot.repo ? repoKeyLabel(bot.repo.repoKey) : t('botsPage.profile.noRepo'))}
-                  </span>
-                  <Button size="sm" variant="ghost" data-testid="bots-profile-repo-change" onClick={() => void pickRepo()}>
-                    {t(bot.repo || form.repoFolder ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotChooseFolder')}
+                  {(form.repoFolder || bot.repo) && <span data-bots-profile-repo-key className="wmux-bot-settings-value min-w-0 truncate" title={form.repoFolder ?? bot.repo?.repoPath}>
+                    {form.repoFolder ?? (bot.repo ? repoKeyLabel(bot.repo.repoKey) : '')}
+                  </span>}
+                  <Button size="sm" variant={bot.repo || form.repoFolder ? 'ghost' : 'secondary'} data-testid="bots-profile-repo-change" onClick={() => void pickRepo()}>
+                    {t(bot.repo || form.repoFolder ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotConnectRepo')}
                   </Button>
                 </div>
               </Row>
@@ -423,7 +424,6 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 <Row label={t('botsPage.models.workerModel')}>
                   <WorkerModelFields agent={form.workerAgent} model={form.workerModel} effort={form.workerEffort} onModel={(m) => edit({ workerModel: m })} onEffort={(e) => edit({ workerEffort: e })} t={t} />
                 </Row>
-                <BotWorkFolder botId={bot.id} t={t} Row={Row} />
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
                 <LookRows botId={bot.id} t={t} />
                 <Row label={t('botsPage.askers.title')} testId="askers">

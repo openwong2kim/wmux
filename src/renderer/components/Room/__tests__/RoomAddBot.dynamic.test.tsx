@@ -276,7 +276,7 @@ describe('Add bot: the repository comes from the workspace', () => {
     await typeInto('factory-add-bot-name', 'Dev');
     expect(q('factory-add-bot-repo')).toBeNull();
     const choose = q<HTMLButtonElement>('factory-add-bot-folder')!;
-    expect(choose.textContent).toBe('settings.factory.addBotChooseFolder');
+    expect(choose.textContent).toBe('settings.factory.addBotConnectRepo');
     const submit = q<HTMLButtonElement>('factory-add-bot-submit')!;
     expect(submit.disabled).toBe(false);
     await act(async () => submit.click());
@@ -328,9 +328,9 @@ describe('Add bot: the repository comes from the workspace', () => {
     await choose(WS);
     expect(q('factory-add-bot-repo')!.textContent).toBe('acme/app·/r/app');
     await act(async () => q<HTMLButtonElement>('factory-add-bot-repo-none')!.click());
-    expect(q('factory-add-bot-no-repo')).not.toBeNull();
+    expect(q('factory-add-bot-repo-row')!.getAttribute('data-repo-kind')).toBe('none');
     await choose('ws-b');
-    expect(q('factory-add-bot-no-repo')).toBeNull();
+    expect(q('factory-add-bot-repo-row')!.getAttribute('data-repo-kind')).not.toBe('none');
     expect(q('factory-add-bot-repo')!.textContent).toBe('acme/api·/r/api');
     await typeInto('factory-add-bot-name', 'Dev');
     await act(async () => q<HTMLButtonElement>('factory-add-bot-submit')!.click());
@@ -426,20 +426,33 @@ describe('Add bot: the repository comes from the workspace', () => {
     expect(suggestRepo).toHaveBeenCalledTimes(2);
   });
 
-  it('a refused folder says why in one muted line; adding past it remembers nothing, so a folder fixed later is offered again', async () => {
-    const why = '/src/notes is not a git checkout.';
-    const { port, create } = formPort([], async () => ({ ok: false, code: 'not_a_repo', message: why }));
-    await renderForm(port, []);
-    await typeInto('factory-add-bot-name', 'Dev');
-    expect(q('factory-add-bot-no-repo')).not.toBeNull();
-    expect(q('factory-add-bot-repo-reason')!.textContent).toBe(why);
-    await act(async () => q<HTMLButtonElement>('factory-add-bot-submit')!.click());
-    expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev' });
-    // A folder picked after the refusal is sent instead.
+  it('says nothing about a workspace folder that is no repository, for any reason; one picked by hand is sent', async () => {
+    for (const code of ['not_a_repo', 'no_remote', 'repo_untrusted'] as const) {
+      const { port, create } = formPort([], async () => ({ ok: false, code, message: 'why' }));
+      await renderForm(port, []);
+      await typeInto('factory-add-bot-name', 'Dev');
+      expect(q('factory-add-bot-repo-reason')).toBeNull();
+      expect(q('factory-add-bot-repo-row')!.textContent).toBe('settings.factory.addBotConnectRepo');
+      await act(async () => q<HTMLButtonElement>('factory-add-bot-submit')!.click());
+      expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev' });
+    }
     await act(async () => q<HTMLButtonElement>('factory-add-bot-folder')!.click());
-    expect(q('factory-add-bot-repo-reason')).toBeNull();
+    expect(q('factory-add-bot-path')!.textContent).toBe('/src/picked');
+  });
+
+  it('a picked folder is looked at when it is picked: its repository, or that it is none, and the bot is added without one', async () => {
+    const { port, create } = formPort([], async () => ({ ok: false, code: 'no_folder' }));
+    let answer: (a: FactoryBotRepoSuggestion) => void = () => undefined;
+    const checkRepo = vi.fn(() => new Promise<FactoryBotRepoSuggestion>((done) => { answer = done; }));
+    await renderForm({ ...port, checkRepo }, []);
+    await typeInto('factory-add-bot-name', 'Dev');
+    await act(async () => q<HTMLButtonElement>('factory-add-bot-folder')!.click());
+    expect(checkRepo).toHaveBeenCalledWith('/src/picked');
+    expect(q('factory-add-bot-repo-row')!.getAttribute('data-repo-kind')).toBe('checking');
+    await act(async () => answer({ ok: false, code: 'not_a_repo', message: 'main\'s words' }));
+    expect(q('factory-add-bot-repo-reason')!.textContent).toBe('settings.factory.addBotRepoNotOne(folder=/src/picked)');
     await act(async () => q<HTMLButtonElement>('factory-add-bot-submit')!.click());
-    expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev', repoFolder: '/src/picked' });
+    expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev', noInherit: true });
   });
 
   it('a folder with no origin remote: one plain line, Copy command, and main\'s reason behind Show details; adding still works', async () => {
@@ -447,8 +460,9 @@ describe('Add bot: the repository comes from the workspace', () => {
     const writeText = vi.fn(async () => undefined);
     (window as unknown as { clipboardAPI?: unknown }).clipboardAPI = { writeText };
     try {
-      const { port, create } = formPort([], async () => ({ ok: false, code: 'no_remote', message: why }));
-      await renderForm(port, []);
+      const { port, create } = formPort([], async () => ({ ok: false, code: 'no_folder' }));
+      await renderForm({ ...port, checkRepo: async () => ({ ok: false, code: 'no_remote', message: why }) }, []);
+      await act(async () => q<HTMLButtonElement>('factory-add-bot-folder')!.click());
       await typeInto('factory-add-bot-name', 'Dev');
       const note = q('factory-add-bot-repo-reason')!;
       expect(note.getAttribute('data-repo-reason')).toBe('no_remote');
@@ -463,7 +477,7 @@ describe('Add bot: the repository comes from the workspace', () => {
       expect(writeText).toHaveBeenCalledWith('git remote add origin <address>');
       expect(q('factory-add-bot-repo-copy')!.textContent).toBe('git.connect.copied');
       await act(async () => q<HTMLButtonElement>('factory-add-bot-submit')!.click());
-      expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev' });
+      expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev', noInherit: true });
     } finally {
       delete (window as unknown as { clipboardAPI?: unknown }).clipboardAPI;
     }
@@ -474,8 +488,9 @@ describe('Add bot: the repository comes from the workspace', () => {
     const writeText = vi.fn(async () => { throw new Error('denied'); });
     (window as unknown as { clipboardAPI?: unknown }).clipboardAPI = { writeText };
     try {
-      const { port } = formPort([], async () => ({ ok: false, code: 'no_remote', message: why, originSet: true }));
-      await renderForm(port, []);
+      const { port } = formPort([], async () => ({ ok: false, code: 'no_folder' }));
+      await renderForm({ ...port, checkRepo: async () => ({ ok: false, code: 'no_remote', message: why, originSet: true }) }, []);
+      await act(async () => q<HTMLButtonElement>('factory-add-bot-folder')!.click());
       expect(q('factory-add-bot-repo-copy')!.getAttribute('title')).toBe('git remote set-url origin <address>');
       await act(async () => q<HTMLButtonElement>('factory-add-bot-repo-copy')!.click());
       expect(writeText).toHaveBeenCalledWith('git remote set-url origin <address>');
@@ -492,24 +507,25 @@ describe('Add bot: the repository comes from the workspace', () => {
       { ok: true, repoKey: 'github.com/acme/notes', root: '/src/notes', displayRoot: '~/src/notes', inherited: false },
     ];
     let n = 0;
-    const { port, create, suggestRepo } = formPort([], async () => answers[Math.min(n++, 1)]);
-    await renderForm(port, []);
+    const { port, create } = formPort([], async () => ({ ok: false, code: 'no_folder' }));
+    const checkRepo = vi.fn(async () => answers[Math.min(n++, 1)]);
+    await renderForm({ ...port, checkRepo }, []);
     await typeInto('factory-add-bot-name', 'Dev');
-    expect(q('factory-add-bot-no-repo')).not.toBeNull();
+    await act(async () => q<HTMLButtonElement>('factory-add-bot-folder')!.click());
+    expect(q('factory-add-bot-repo-row')!.getAttribute('data-repo-kind')).toBe('none');
     await act(async () => q<HTMLButtonElement>('factory-add-bot-repo-recheck')!.click());
-    expect(suggestRepo).toHaveBeenCalledTimes(2);
-    expect(q('factory-add-bot-repo-row')!.getAttribute('data-repo-kind')).toBe('suggested');
+    expect(checkRepo).toHaveBeenCalledTimes(2);
+    expect(q('factory-add-bot-repo')!.textContent).toBe('acme/notes·~/src/notes');
     await act(async () => q<HTMLButtonElement>('factory-add-bot-submit')!.click());
-    expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev', repoFolder: '/src/notes' });
+    expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev', repoFolder: '/src/picked' });
   });
 
-  it('a remembered None: no repository, the remembered line and Choose folder…, never a suggestion', async () => {
+  it('a remembered None: only the button that connects one, never a suggestion', async () => {
     const { port, create } = formPort([], async () => ({ ok: false, code: 'none' }));
     await renderForm(port, []);
     await typeInto('factory-add-bot-name', 'Dev');
-    expect(q('factory-add-bot-repo-row')!.getAttribute('data-repo-remembered')).toBe('true');
-    expect(q('factory-add-bot-repo-reason')!.textContent).toBe('settings.factory.addBotRepoRemembered');
-    expect(q('factory-add-bot-folder')!.textContent).toBe('settings.factory.addBotChooseFolder');
+    expect(q('factory-add-bot-repo-reason')).toBeNull();
+    expect(q('factory-add-bot-folder')!.textContent).toBe('settings.factory.addBotConnectRepo');
     await act(async () => q<HTMLButtonElement>('factory-add-bot-submit')!.click());
     expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev' });
   });
@@ -531,8 +547,8 @@ describe('Add bot: the repository comes from the workspace', () => {
     expect(addBotRepoView(own, 'ws-b', sug, null)).toMatchObject({ kind: 'suggested', root: '/r/api' });
     expect(addBotRepoView([], WS, sug, '/x')).toEqual({ kind: 'picked', folder: '/x' });
     expect(addBotRepoView([], WS, { ok: false, code: 'no_remote' }, null)).toEqual({ kind: 'none' });
-    expect(addBotRepoView([], WS, { ok: false, code: 'no_remote', message: 'why' }, null)).toEqual({ kind: 'none', reason: 'why', reasonCode: 'no_remote' });
-    expect(addBotRepoView([], WS, { ok: false, code: 'none' }, null)).toEqual({ kind: 'none', remembered: true });
+    expect(addBotRepoView([], WS, { ok: false, code: 'no_remote', message: 'why' }, null)).toEqual({ kind: 'none' });
+    expect(addBotRepoView([], WS, { ok: false, code: 'none' }, null)).toEqual({ kind: 'none' });
     expect(addBotRepoView([], WS, null, null, false, true)).toEqual({ kind: 'checking' });
     // A picked folder or None does not wait for main.
     expect(addBotRepoView([], WS, null, '/x', false, true)).toEqual({ kind: 'picked', folder: '/x' });

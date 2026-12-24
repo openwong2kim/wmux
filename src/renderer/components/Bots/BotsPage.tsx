@@ -58,6 +58,7 @@ import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
 import { confirmBotsAlreadyOn, useBotsPlanConsent } from './BotsPlanConsent';
 import { showWorkspaces } from '../../utils/showWorkspaces';
 import { selectBotTaskOwners, withoutBotTasks } from '../Sidebar/botTasks';
+import { WorksIn } from './WorksIn';
 import { FirstBotEngine, pushAwayToast } from './FirstBotEngine';
 import { bridgeClaudeAuthPort, type ClaudeAuthPort } from '../Settings/ClaudeAuthSection';
 import { blocksStart, bridgeEnginePort, useEngineReadiness, type EnginePort } from './botsEngine'
@@ -410,7 +411,10 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
           </Button>
         </form>
         {workspace && (
-          <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
+          <div className="flex flex-col gap-2" data-bots-first-places>
+            <WorksIn name={name} t={t} />
+            <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
+          </div>
         )}
         {/* The other ways to begin are quiet links, so Start stays the one
             action the card leads with. */}

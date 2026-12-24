@@ -643,6 +643,7 @@ export const IPC = {
   FACTORY_BOT_SET_AVATAR: 'factory:bot:setAvatar',
   // "Add bot"'s repository for a workspace (shared/botCreate.ts); main window only.
   FACTORY_BOT_SUGGEST_REPO: 'factory:bot:suggestRepo',
+  FACTORY_BOT_CHECK_REPO: 'factory:bot:checkRepo',
   // Take a deleted bot's 1:1 out of the Bots page's Archive
   // (shared/botCreate.ts); main window only.
   FACTORY_BOT_CLEAR_REMOVED: 'factory:bot:clearRemoved',
