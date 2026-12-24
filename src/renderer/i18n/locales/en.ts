@@ -3045,7 +3045,7 @@ export const en = {
   'room.notice.workers.off': "{bot} started no workers: its worker limit is 0",
   'room.notice.workers.off.body': "Nothing was started, pushed or opened as a pull request. Allow workers in its settings, then ask it again.",
   'room.notice.key.ask': "Let a bot's task use {keys}?",
-  'room.notice.key.ask.body': "The key is for this one start only. Read the task in wmux on your computer, then allow or deny it.",
+  'room.notice.key.ask.body': "The key is for one start only. Answer in wmux on your computer, where the whole task is shown.",
   'room.notice.bot.usageLimit': "{bot} hit its usage limit; it picks up again at {time}",
   'room.notice.budget.held': "Queued: {bot} is out of turns",
   'room.notice.budget.held.at': "Your message runs at {time}, or now if you resume {bot} in its profile.",

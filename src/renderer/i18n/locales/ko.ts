@@ -2430,7 +2430,7 @@ export const ko = {
   'room.notice.workers.off': "{bot}은(는) worker를 시작하지 않았습니다: worker 한도가 0입니다",
   'room.notice.workers.off.body': "아무것도 시작하거나 푸시하거나 PR로 열지 않았습니다. 설정에서 worker를 허용한 뒤 다시 요청하세요.",
   'room.notice.key.ask': "봇의 작업에 {keys} 사용을 허용할까요?",
-  'room.notice.key.ask.body': "이번 시작에만 키를 줍니다. 컴퓨터의 wmux에서 작업 내용을 읽고 허용하거나 거절하세요.",
+  'room.notice.key.ask.body': "키는 이번 시작에만 쓰입니다. 전체 작업 내용은 컴퓨터의 wmux에 나오고, 답도 거기서 합니다.",
   'room.notice.bot.usageLimit': "{bot}: 사용량 한도에 도달해 {time}에 다시 시작합니다",
   'room.notice.budget.held': "대기 중: {bot}의 턴이 소진됐습니다",
   'room.notice.budget.held.at': "메시지는 {time}에 실행됩니다. {bot} 프로필에서 재개하면 바로 실행됩니다.",

@@ -2990,7 +2990,7 @@ export const pl = {
   'room.notice.workers.off': "{bot} nie uruchomił żadnych workerów: jego limit workerów wynosi 0",
   'room.notice.workers.off.body': "Nic nie zostało uruchomione, wypchnięte ani otwarte jako pull request. Zezwól na workery w jego ustawieniach, a potem poproś ponownie.",
   'room.notice.key.ask': "Pozwolić zadaniu bota użyć {keys}?",
-  'room.notice.key.ask.body': "Klucz jest tylko na to jedno uruchomienie. Przeczytaj zadanie w wmux na komputerze, a potem zezwól lub odrzuć.",
+  'room.notice.key.ask.body': "Klucz jest tylko na jedno uruchomienie. Całe zadanie i odpowiedź są w wmux na komputerze.",
   'room.notice.bot.usageLimit': "{bot} osiągnął limit użycia; wznowi pracę o {time}",
   'room.notice.budget.held': "W kolejce: {bot} nie ma już tur",
   'room.notice.budget.held.at': "Twoja wiadomość zostanie obsłużona o {time} albo od razu, jeśli wznowisz bota {bot} w jego profilu.",

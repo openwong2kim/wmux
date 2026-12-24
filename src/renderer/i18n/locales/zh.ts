@@ -3179,7 +3179,7 @@ export const zh = {
   'room.notice.workers.off': "{bot} 没有启动任何 worker：它的 worker 上限为 0",
   'room.notice.workers.off.body': "没有启动、推送任何内容，也没有打开拉取请求。请在它的设置中允许 worker，然后再次请求。",
   'room.notice.key.ask': "允许机器人的任务使用 {keys} 吗？",
-  'room.notice.key.ask.body': "密钥仅用于这一次启动。请在电脑上的 wmux 中阅读任务内容，然后允许或拒绝。",
+  'room.notice.key.ask.body': "密钥只用于一次启动。完整的任务内容和答复都在电脑上的 wmux 中。",
   'room.notice.bot.usageLimit': "{bot} 已达使用限额；将于 {time} 继续",
   'room.notice.budget.held': "已排队：{bot} 的回合已用完",
   'room.notice.budget.held.at': "你的消息将于 {time} 处理；在 {bot} 的资料中恢复即可立即处理。",
