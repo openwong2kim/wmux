@@ -2935,7 +2935,7 @@ export const ko = {
   'bots.skills.holdsKey': "저장된 키 포함",
   'bots.skills.holdsKeyHint': "스킬 내용에 저장된 키의 값이 들어 있습니다. 계속 불러오지만, 값 대신 키 이름을 쓰도록 봇에게 다시 제안해 달라고 하세요.",
   'bots.skills.notForWorkers': "워커에게 주지 않음",
-  'bots.skills.notForWorkersHint': "스킬을 불러올 때 바로 실행되는 명령이 들어 있습니다. 봇은 계속 읽습니다. 명령을 일반 글로 적어 다시 제안해 달라고 봇에게 말하세요.",
+  'bots.skills.notForWorkersHint': "인라인 명령이 들어 있습니다. 봇은 계속 읽습니다. 명령을 일반 글로 적어 다시 제안해 달라고 봇에게 말하세요.",
   'bots.skills.teach': "스킬 가르치기",
   'bots.skills.teachHint': "첫 문장이 적힌 채팅이 열립니다. 직접 보내기 전에는 아무것도 전송되지 않습니다.",
   'bots.skills.teachStart': "이걸 스킬로 배워서 앞으로 항상 이렇게 해 줘: ",

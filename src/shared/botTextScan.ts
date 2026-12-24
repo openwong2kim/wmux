@@ -33,26 +33,29 @@ const FORM_OPTION = /^(?:-F|--form)$/;
 const UPLOAD_OPTION = /^(?:-T|--upload-file)$/;
 
 // The one list of characters bot text may not carry: C0 and C1 controls with
-// DEL, the Bidi_Control set, line and paragraph separators, and characters
-// that show nothing (zero width, word joiners, fillers, variation selectors,
-// tags). Escaped, since they are invisible.
-const HIDDEN = '[\\u034f\\u180b-\\u180f\\ufe00-\\ufe0f\\u{e0100}-\\u{e01ef}\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u115f\\u1160\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\u{e0000}-\\u{e007f}]';
+// DEL, line and paragraph separators, bidi marks and overrides, and what shows
+// nothing (Unicode's default ignorables, annotation marks, the blank braille
+// cell). Escaped, since they are invisible.
+const HIDDEN = '[\\p{Default_Ignorable_Code_Point}\\u0000-\\u001f\\u007f-\\u009f\\u2028-\\u202e\\u2800\\ufff9-\\ufffb\\u{1d173}-\\u{1d17a}]';
 // Where writing needs one of them: an emoji's style, keycap and joiner, the
-// three subdivision flags, a joiner between letters of joined scripts or after
-// a virama, a break between words of scripts without spaces, and the variants
-// of Mongolian letters and Han characters.
+// three subdivision flags, a joiner after a letter of a joined script, a
+// direction mark near right-to-left text, a break beside scripts without
+// spaces, and the variants of Mongolian letters and Han characters.
 const scx = (names: string): string => `[${names.split(' ').map((n) => `\\p{Script_Extensions=${n}}`).join('')}]`;
 const JOINED = scx('Arabic Syriac Nko Devanagari Bengali Gurmukhi Gujarati Oriya Tamil Telugu Kannada Malayalam Sinhala Khmer Myanmar');
 const UNSPACED = scx('Khmer Thai Lao Myanmar');
+const RTL = scx('Arabic Hebrew Syriac Thaana Nko Adlam');
+const BETWEEN = '[^\\p{Default_Ignorable_Code_Point}\\n]{0,8}';
 const NEEDED = [
   '(?<=\\p{Extended_Pictographic})[\\ufe0e\\ufe0f]',
   '(?<=[0-9#*])\\ufe0f(?=\\u20e3)',
   '(?<=\\p{Extended_Pictographic}(?:\\ufe0f|\\p{Emoji_Modifier})?)\\u200d(?=\\p{Extended_Pictographic})',
   '(?<=\\u{1f3f4})\\u{e0067}\\u{e0062}(?:\\u{e0065}\\u{e006e}\\u{e0067}|\\u{e0073}\\u{e0063}\\u{e0074}|\\u{e0077}\\u{e006c}\\u{e0073})\\u{e007f}',
-  `(?<=${JOINED})[\\u200c\\u200d](?=${JOINED})`,
-  '(?<=\\u094d|\\u09cd|\\u0a4d|\\u0acd|\\u0b4d|\\u0bcd|\\u0c4d|\\u0ccd|\\u0d4d|\\u0dca)[\\u200c\\u200d]',
-  `(?<=${UNSPACED})\\u200b(?=${UNSPACED})`,
-  '(?<=\\p{Script=Mongolian})[\\u180b-\\u180f]',
+  `(?<=${JOINED})[\\u200c\\u200d]`,
+  `(?<=${RTL}${BETWEEN})[\\u061c\\u200e\\u200f]|[\\u061c\\u200e\\u200f](?=${BETWEEN}${RTL})`,
+  `(?<=${UNSPACED})\\u200b|\\u200b(?=${UNSPACED})`,
+  '(?<=\\p{Script=Mongolian})[\\u180b-\\u180d\\u180f]',
+  '(?<=(?=\\p{L})\\p{Script=Mongolian})\\u180e',
   '(?<=\\p{Script=Han})(?:[\\ufe00-\\ufe02]|[\\u{e0100}-\\u{e01ef}])',
 ].join('|');
 const NEEDED_OR_HIDDEN = new RegExp(`(${NEEDED})|${HIDDEN}`, 'gu');
@@ -112,9 +115,9 @@ export function hasHiddenText(value: string): boolean {
 }
 
 /** The text with each such character replaced by a space (newlines and
- *  tabs kept). Pure. */
+ *  tabs kept; a soft hyphen, which stands inside a word, taken out). Pure. */
 export function withoutHiddenText(value: string): string {
-  return value.replace(NEEDED_OR_HIDDEN, (c, needed: string | undefined) => (needed !== undefined || c === '\n' || c === '\t' ? c : ' '));
+  return value.replace(NEEDED_OR_HIDDEN, (c, needed: string | undefined) => (needed !== undefined || c === '\n' || c === '\t' ? c : c === '\u00ad' ? '' : ' '));
 }
 
 const WARNINGS: Array<[BotTextFlagKind, (words: readonly string[], line: string) => boolean]> = [

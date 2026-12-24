@@ -309,11 +309,11 @@ describe('skill store: writing and path containment', () => {
 
   it('refuses an inline command and invisible characters in every proposal, and again when one that waits is approved', () => {
     const s = store();
-    for (const body of ['State: !`git status`\n', '```!\ngit status\n```\n', '~~~~!\ngit status\n~~~~\n', '    ```!\n    git status\n    ```\n', '```!sh\ngit status\n```\n', 'a\u200bb\n', 'a\u{e0041}b\n', 'a\r\n']) {
+    for (const body of ['State: !`git status`\n', '```!\ngit status\n```\n', '~~~~!\ngit status\n~~~~\n', '    ```!\n    git status\n    ```\n', '```!sh\ngit status\n```\n', 'a$1!`git status`\n', '$ARGUMENTS!`git status`\n', '$ARGUMENTS[0]!`git status`\n', '${CLAUDE_SKILL_DIR}!`git status`\n', '!$1`git status`\n', 'a$2!$1`git status`\n', '``$1`!\ngit status\n```\n', '$ARGU$1MENTS!`git status`\n', 'a\u200bb\n', 'a\u{e0041}b\n', 'a\r\n']) {
       expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', body), reason: 'r' }), JSON.stringify(body)).toMatchObject({ ok: false, code: 'invalid' });
       expect(s.propose(A, { name: 'report', content: skillMd('report'), references: [{ name: 'a.md', content: body }], reason: 'r' }), JSON.stringify(body)).toMatchObject({ ok: false, code: 'invalid' });
     }
-    expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', 'Done \u2705\ufe0f! Use `!` to negate, `Hi!` to greet.\n\n```sh\ngit status\n```\n'), reason: 'r' })).toMatchObject({ ok: true });
+    expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', 'Done \u2705\ufe0f! Use `!` to negate, `Hi!` to greet, $1 for the name, `$HOME` as it is.\n\n```sh\ngit status\n```\n'), reason: 'r' })).toMatchObject({ ok: true });
     // Written another way in the description, it reads the same.
     for (const d of ['"Report !\\x60git status\\x60"', '"a\\u200bb"']) expect(s.propose(A, { name: 'other', content: skillMd('other', '1.0.0', undefined, d), reason: 'r' }), d).toMatchObject({ ok: false, code: 'invalid' });
     for (const [name, body] of [['command', 'State: !`git status`\n'], ['hidden', 'a\u200bb\n']]) {
