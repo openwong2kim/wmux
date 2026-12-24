@@ -56,7 +56,7 @@ describe('browser_evaluate dangerous-pattern boundaries', () => {
 });
 
 describe('sensitive sites', () => {
-  it.each(['outlook.live.com', 'outlook.office.com', 'outlook.office365.com'])('%s is one, with the cookies of its parent domain', (host) => {
+  it.each(['outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft'])('%s is one, with the cookies of its parent domain', (host) => {
     expect(matchSensitiveDomain(`https://${host}/mail/`)).toBe(host);
     const parent = host.slice(host.indexOf('.') + 1);
     expect(matchSensitiveCookieDomain(parent)).toBe(parent);

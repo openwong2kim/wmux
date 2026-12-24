@@ -39,6 +39,7 @@ const SENSITIVE_DOMAIN_PATTERNS: RegExp[] = [
   /(^|\.)outlook\.live\.com$/i,
   /(^|\.)outlook\.office\.com$/i,
   /(^|\.)outlook\.office365\.com$/i,
+  /(^|\.)outlook\.cloud\.microsoft$/i,
   /(^|\.)hotmail\.com$/i,
   /(^|\.)mail\.naver\.com$/i,
   /(^|\.)mail\.daum\.net$/i,
