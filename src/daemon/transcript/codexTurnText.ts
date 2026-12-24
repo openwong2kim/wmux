@@ -69,7 +69,7 @@ export interface CodexTurnTextOptions {
 }
 
 /** The turn a Codex Stop names: `turn-id` from the notify bridge, `turn_id` from the hooks bridge. */
-function turnIdOf(signal: Pick<AgentSignal, 'payload'>): string | undefined {
+export function turnIdOf(signal: Pick<AgentSignal, 'payload'>): string | undefined {
   const id = signal.payload?.['turn-id'] ?? signal.payload?.['turn_id'];
   return typeof id === 'string' && id ? id : undefined;
 }

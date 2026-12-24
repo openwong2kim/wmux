@@ -655,7 +655,7 @@ export function buildToastEntryRemovalScript(rootDir: string, loc: ToastEntryLoc
   ].join('\n');
 }
 
-/** The uninstall pass's budget: it runs while Update.exe --removeShortcut does. */
+/** The most the uninstall pass may take; the hook passes less when it has less left. */
 const TOAST_ENTRY_BUDGET_MS = 8_000;
 
 /**
@@ -666,9 +666,10 @@ const TOAST_ENTRY_BUDGET_MS = 8_000;
 export function removeToastEntries(
   execPath: string,
   locations?: ToastEntryLocations,
+  budgetMs = TOAST_ENTRY_BUDGET_MS,
 ): RepairPassResult {
   return runPassSync('toast entry removal', () => {
     const loc = locations ?? defaultToastEntryLocations(appDataOrThrow());
     return buildToastEntryRemovalScript(rootFromExecPath(execPath), loc);
-  }, TOAST_ENTRY_BUDGET_MS);
+  }, Math.min(budgetMs, TOAST_ENTRY_BUDGET_MS));
 }

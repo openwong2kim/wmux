@@ -143,7 +143,7 @@ describe('bot options with commands', () => {
     const o = await botOptions({ exec: true });
     expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
     expect((o.allowedTools as string[]).every((t) => t.startsWith('mcp__wmux__'))).toBe(true);
-    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch']);
+    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read']);
     expect(o.disallowedTools).toEqual(expect.arrayContaining(['Agent', 'Task', 'NotebookEdit', 'WebFetch', 'WebSearch']));
     expect(o.cwd).toBe(botDir);
     const sandbox = o.sandbox as SandboxShape;
@@ -252,7 +252,7 @@ describe('bot options with commands', () => {
     try {
       const o = await botOptions({ exec: true, repoRoot: repo });
       expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
-      expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch']);
+      expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read']);
       const pre = preHook(o);
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: 'a.ts' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { file_path: path.join(repo, 'a.ts') } } });
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(botDir, 'notes.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
@@ -345,9 +345,16 @@ describe('bot options with commands', () => {
     expect(await pre({ tool_name: 'Grep', tool_input: { pattern: 'x' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('work folders') } });
     expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(dir, 'work', 'Other.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
     expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(work, 'a.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
-    expect(JSON.stringify(o.settings)).toContain(`${work}/**/.env`);
+    // As a rule writes a path: `//c/Users/…` on Windows.
+    const asRule = work.replace(/^([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}`).replace(/\\/g, '/');
+    expect(JSON.stringify(o.settings)).toContain(`${asRule}/**/.env`);
+    expect(o.allowedTools).toContain('mcp__wmux__folder_move');
     folderMade = { ok: false, reason: 'no' };
-    expect((await botOptions({ exec: true })).tools).toEqual([]);
+    const none = await botOptions({ exec: true });
+    expect(none.tools).toEqual([]);
+    // Nor the tool that sorts it.
+    expect(none.allowedTools).not.toContain('mcp__wmux__folder_move');
+    expect(none.disallowedTools).toContain('mcp__wmux__folder_move');
   });
 
   it('the sandbox\'s network request and any tool the bot does not hold are refused, and logged', async () => {
@@ -374,7 +381,8 @@ describe('bot options with commands', () => {
     ] as WakeReason[]) {
       running = wake(reason);
       expect(await pre({ tool_name: 'Bash', tool_input: { command: 'ls' } }), reason.kind).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/owner started/) } });
-      expect(await canUse(o)('Write', { file_path: 'a.md', content: '' }), reason.kind).toMatchObject({ behavior: 'deny' });
+      // A routine saves files (botFiles.ts); nothing else unattended does.
+      expect(await canUse(o)('Write', { file_path: 'a.md', content: '' }), reason.kind).toMatchObject({ behavior: reason.kind === 'routine' ? 'allow' : 'deny' });
     }
     running = wake({ kind: 'manual', by: 'human' });
     expect(await pre({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });

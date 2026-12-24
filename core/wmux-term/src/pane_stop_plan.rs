@@ -18,6 +18,10 @@
 //! is always stopped; the caller ends it and closes the pseudoconsole first,
 //! so programs attached to the pane's console get its close event, as in a
 //! terminal's tab close.
+//!
+//! With the "keep background processes" setting on, the close event is all
+//! they get, and every other member is left running. After a daemon crash the
+//! console is gone and sends none, so the stop ends those programs itself.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -214,6 +218,9 @@ pub(crate) trait StopOps {
     /// Terminate a member, only while `pid` still names the process created
     /// at `created`. Whether it was terminated.
     fn terminate(&mut self, pid: u32, created: u64) -> bool;
+    /// Whether the pane's console ended with a crashed daemon: `end_shell`
+    /// then has none to close, and no member gets its close event.
+    fn console_gone(&self) -> bool;
 }
 
 // Read by the tests; the transport has no log line for it yet.
@@ -230,8 +237,9 @@ pub(crate) struct StopReport {
     pub listed: bool,
 }
 
-/// Stop one pane's job. `keep`: end only the shell (the "keep background
-/// processes" setting, or a clean daemon exit).
+/// Stop one pane's job. `keep`: end only the shell and, by the console's close
+/// event, what is attached to it (the "keep background processes" setting, or
+/// a clean daemon exit).
 pub(crate) fn run_stop(ops: &mut dyn StopOps, shell: u32, keep: bool) -> StopReport {
     let mut report = StopReport {
         limit_cleared: ops.clear_kill_on_close(),
@@ -244,12 +252,23 @@ pub(crate) fn run_stop(ops: &mut dyn StopOps, shell: u32, keep: bool) -> StopRep
         let members = ops.read_members();
         ops.end_shell();
         report.listed = members.is_some();
-        report.spared = members
-            .unwrap_or_default()
-            .iter()
-            .filter(|m| m.pid != shell)
-            .map(|m| (m.pid, SpareReason::Kept))
-            .collect();
+        let members = members.unwrap_or_default();
+        // After a crash the close event never comes: end what it would have
+        // ended, but nothing a stop with the setting off leaves running.
+        let stoppable = if ops.console_gone() {
+            plan_stop(&members, shell).stop
+        } else {
+            Vec::new()
+        };
+        for m in members.iter().filter(|m| m.pid != shell) {
+            if m.console != Some(Console::Pane) || !stoppable.contains(&m.pid) {
+                report.spared.push((m.pid, SpareReason::Kept));
+            } else if ops.terminate(m.pid, m.created) {
+                report.stopped.push(m.pid);
+            } else {
+                report.spared.push((m.pid, SpareReason::Unreadable));
+            }
+        }
         return report;
     }
     // Classified before the shell ends: a member's parent link to the shell
@@ -545,6 +564,7 @@ mod tests {
     #[derive(Default)]
     struct FakeOps {
         clear_ok: bool,
+        console_gone: bool,
         reads: Vec<Option<Vec<Member>>>,
         refuse_terminate: Vec<u32>,
         log: Vec<String>,
@@ -577,6 +597,9 @@ mod tests {
         fn terminate(&mut self, pid: u32, _created: u64) -> bool {
             self.log.push(format!("terminate {pid}"));
             !self.refuse_terminate.contains(&pid)
+        }
+        fn console_gone(&self) -> bool {
+            self.console_gone
         }
     }
 
@@ -663,6 +686,61 @@ mod tests {
             report.spared,
             vec![(300, SpareReason::Kept), (200, SpareReason::Kept)]
         );
+    }
+
+    #[test]
+    fn keep_after_a_crash_ends_what_is_on_the_pane_console_and_nothing_else() {
+        let mut windowed = console_app(700, SHELL, 70);
+        windowed.visible_window = Some(true);
+        let mut unread = console_app(800, SHELL, 80);
+        unread.console = None;
+        let members = vec![
+            shell(),
+            // An agent at its prompt and a server it started; 320 refuses.
+            console_app(300, SHELL, 30),
+            console_app(310, 300, 31),
+            console_app(320, 300, 32),
+            // In the background: detached, hidden, or with a window.
+            member(400, SHELL, 40, 3, Console::Detached),
+            member(500, SHELL, 50, 3, Console::Own { shown: false }),
+            gui(600, SHELL, 60),
+            console_app(610, 600, 61),
+            windowed,
+            unread,
+        ];
+        let mut ops = FakeOps {
+            clear_ok: true,
+            console_gone: true,
+            reads: vec![Some(members)],
+            refuse_terminate: vec![320],
+            ..FakeOps::default()
+        };
+        let report = run_stop(&mut ops, SHELL, true);
+        assert_eq!(
+            ops.log,
+            vec![
+                "clear",
+                "read",
+                "end_shell",
+                "terminate 300",
+                "terminate 310",
+                "terminate 320"
+            ]
+        );
+        assert_eq!(report.stopped, vec![300, 310]);
+        assert_eq!(
+            report.spared,
+            vec![
+                (320, SpareReason::Unreadable),
+                (400, SpareReason::Kept),
+                (500, SpareReason::Kept),
+                (600, SpareReason::Kept),
+                (610, SpareReason::Kept),
+                (700, SpareReason::Kept),
+                (800, SpareReason::Kept),
+            ]
+        );
+        assert!(report.listed);
     }
 
     #[test]

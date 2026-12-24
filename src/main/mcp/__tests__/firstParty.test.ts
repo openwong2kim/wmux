@@ -185,6 +185,7 @@ describe('FIRST_PARTY_METHODS source invariant', () => {
       'bot.stopMyWork',
       'bot.resumeWorker',
       'bot.workerMessage',
+      'bot.webRead',
       'bot.paneSend',
       'bot.questionClose',
       'routine.set',
@@ -204,6 +205,8 @@ describe('FIRST_PARTY_METHODS source invariant', () => {
       'skill.read',
       // A bot's own notes and the owner's profile: gated by the wake.
       'memory.update',
+      // Moves in a bot's work folder: gated by the wake.
+      'folder.move',
       // A look around's suggestion: a look turn only (lookGate).
       'look.suggest',
       // `company.a2a.*` was here for the six company_a2a_* tools; both the

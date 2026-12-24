@@ -13,6 +13,7 @@ import { PENDING_PER_PANE_CAP, PENDING_TEXT_MAX } from '../../../../shared/heldD
 import type { BrowserWindow } from 'electron';
 import type { PTYManager } from '../../../pty/PTYManager';
 import { sendToRenderer } from '../_bridge';
+import { mentionNudgeSettled } from '../../../../renderer/hooks/channelMentionFlush';
 
 vi.mock('../_bridge', () => ({ sendToRenderer: vi.fn() }));
 
@@ -52,7 +53,7 @@ let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; to
   /** A take-back takes this long. */
   erasing?: Promise<void>;
   /** It names main's pastes by id (absent: an older daemon): what the box holds and what it erased. */
-  ids?: Record<string, { held?: string; erased: string[] }>;
+  ids?: Record<string, { held?: string; erased: string[]; watched?: string; handled?: string[] }>;
   /** Its next take-back erases, but the answer is lost. */
   loseAnswer?: boolean } | null;
 /** The state of every task (null: it cannot be read). */
@@ -972,5 +973,114 @@ describe('a message left in the box and erased later is typed again', () => {
     }
     expect(count('A')).toBe(5);
     expect(wiring.heldCounts()).toEqual([]);
+  });
+});
+
+describe('a channel mention\'s notice left in the box', () => {
+  const NOTICE = '[wmux-channel] mention in #ops';
+  const M1 = { senderMentions: [{ channelId: 'ch-1', seq: 4 }] };
+  const PASTE = `\x1b[200~${NOTICE}\x1b[201~`;
+  const send = (wiring: ReturnType<typeof harness>, opts: Record<string, unknown> = M1) => wiring.gatedSubmit('pty-a', NOTICE, 'Claude Code', opts as never);
+  const leave = async (wiring: ReturnType<typeof harness>, opts: Record<string, unknown> = M1): Promise<void> => {
+    answers = [PROCESS, PROCESS, NOT_SHOWN];
+    const res = await send(wiring, opts);
+    // Not a delivery yet for the renderer, which sends it again.
+    expect(res).toMatchObject({ ok: false, pasted: true });
+    expect(mentionNudgeSettled(res as never)).toBe(false);
+    answers = [PROCESS];
+  };
+  /** The hold ends; `how` is what the daemon knows of the paste. */
+  const out = (how: 'handled' | 'watched' | 'erased' | 'unknown'): void => {
+    const { held, erased } = daemonHold!.ids!['pty-a'];
+    const id = held as string;
+    daemonHold!.ids!['pty-a'] = { erased: [...erased, ...(how === 'erased' ? [id] : [])], handled: how === 'handled' ? [id] : [], ...(how === 'watched' ? { watched: id } : {}) };
+    daemonHold!.held['pty-a'] = false;
+    keys['pty-a'] = (keys['pty-a'] ?? 0) + 1;
+  };
+
+  beforeEach(() => {
+    daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+  });
+
+  it('submitted or cleared by the person: not typed again, it counts as delivered for the renderer, and the pane is free', async () => {
+    const wiring = harness();
+    await leave(wiring);
+    out('handled');
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
+    expect(written()).toEqual([PASTE]);
+    // That try pasted nothing: the daemon is told of no paste.
+    expect(daemonHold!.reports).toHaveLength(1);
+    expect(daemonHold!.held['pty-a']).toBe(false);
+    // The next mention is a new notice.
+    expect(await send(wiring, { senderMentions: [{ channelId: 'ch-1', seq: 5 }] })).toMatchObject({ ok: true });
+    expect(written()).toEqual([PASTE, PASTE, '\r']);
+  });
+
+  it('just out of the box, its end not known yet: refused and tried again, not typed', async () => {
+    const wiring = harness();
+    await leave(wiring);
+    out('watched');
+    const res = await send(wiring);
+    expect(res).toMatchObject({ ok: false, composerNotPlain: true });
+    expect(mentionNudgeSettled(res as never)).toBe(false);
+    const { watched } = daemonHold!.ids!['pty-a'];
+    daemonHold!.ids!['pty-a'] = { erased: [], handled: [watched as string] };
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
+    expect(written()).toEqual([PASTE]);
+  });
+
+  it('erased by wmux, before this try or for it, or its end never known: typed again, once', async () => {
+    for (const before of [() => out('erased'), () => undefined, () => out('unknown')]) {
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+      writes = [];
+      keys = {};
+      const wiring = harness();
+      await leave(wiring);
+      before();
+      expect(await send(wiring)).toMatchObject({ ok: true });
+      expect(written()).toEqual([PASTE, PASTE, '\r']);
+    }
+  });
+
+  it('two mentions in one notice, then one of them alone: not typed again; a new one beside an old one is', async () => {
+    const wiring = harness();
+    const two = { senderMentions: [{ channelId: 'ch-1', seq: 4 }, { channelId: 'ch-1', seq: 5 }] };
+    await leave(wiring, two);
+    out('handled');
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
+    expect(written()).toEqual([PASTE]);
+    expect(await send(wiring, { senderMentions: [{ channelId: 'ch-1', seq: 5 }, { channelId: 'ch-1', seq: 6 }] })).toMatchObject({ ok: true });
+  });
+
+  it('still there and not taken back: refused, and tried again later', async () => {
+    const wiring = harness();
+    await leave(wiring);
+    daemonHold!.takeBack = 'left';
+    const res = await send(wiring);
+    expect(res).toMatchObject({ ok: false, composerNotPlain: true });
+    expect(mentionNudgeSettled(res as never)).toBe(false);
+    out('handled');
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
+  });
+
+  it('typed for an agent started since, for a pane torn down, and with an older daemon', async () => {
+    for (const change of [(w: ReturnType<typeof harness>) => { w.agentEnded('pty-a'); }, () => { dropped('pty-a'); }]) {
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+      writes = [];
+      keys = {};
+      const wiring = harness();
+      await leave(wiring);
+      out('handled');
+      change(wiring);
+      expect(await send(wiring)).toMatchObject({ ok: true });
+    }
+    daemonHold = { held: {}, reports: [], accept: true };
+    writes = [];
+    keys = {};
+    const wiring = harness();
+    await leave(wiring);
+    daemonHold.held['pty-a'] = false;
+    keys['pty-a'] = 1;
+    expect(await send(wiring)).toMatchObject({ ok: true });
   });
 });

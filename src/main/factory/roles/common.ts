@@ -88,6 +88,7 @@ export const COMMON_POWERS: Readonly<Record<string, string>> = {
   skill_read: 'read one of your approved skills (the wake block lists them; with no name it lists them all) before work it covers.',
   look_suggest: 'in a look around (a read-only turn) only: suggest one next step for the owner, with why and the ask they would send you; they start or dismiss it.',
   memory_update: 'keep a short note for your later sessions: your own (target memory, saved at once) or about the owner (target user, which waits for the owner\'s approval card); both load when a session starts, and the owner sees them.',
+  folder_move: 'sort, rename and put away files in your own work folder: it makes the folders on the way, overwrites nothing, and what goes, goes to the Trash.',
   fanout_start: 'start workers in fresh worktrees of your repository: each implements, gates and reports in its ledger row, and the preset decides what it is for ("default" to implement and open a pull request, "repro" to reproduce an issue, "verify" to grade one PR head, "maintain" to keep the feature map current). A question that needs no code takes preset "research": a scratch folder instead of a worktree, so it runs without a repository too; so does making files the owner opens (an image, a document, a video, a spreadsheet; not code, scripts or patches for a repository), which you then hand the owner with room_post `files`. ' + WORKER_FRESH_MAIN,
   ledger_update: `settle a task you have read: completed once its system gate passed, failed or cancelled otherwise, input_required to send it back with a note. ${NO_CHANGES_SETTLE}`,
   terminal_read: 'read the pane of a worker you started when its ledger row or question needs more context, or a pane your owner handed you (by its #tag).',
@@ -169,7 +170,8 @@ function bullet(lines: readonly string[]): string {
  *  after the repository's folder). */
 export function renderBotPrompt(def: TemplateDefinition, profile: Pick<BotProfile, 'name' | 'job' | 'workspaceId' | 'repo' | 'engine'>, workspaceName?: string | null): string {
   const texts = templateTextsFor(def, profile);
-  const powers = SHARED_SURFACE_TOOLS.map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
+  // web_read is told with the web switch on only (botWeb.ts BOT_WEB_PROMPT).
+  const powers = SHARED_SURFACE_TOOLS.filter((tool) => tool !== 'web_read').map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
   // The same predicate decides whether the bot's session holds the read tools.
   const readRoot = botRepoReadRoot(profile);
   if (readRoot) {

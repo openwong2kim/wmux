@@ -121,6 +121,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/factory/approvals.ts#ApprovalService.reopenCard': { kind: 'one-workspace', why: 'the request\'s own card' },
   'src/main/factory/approvals.ts#ApprovalService.speakersAfter': { kind: 'guest-skip', why: 'a request\'s room or a repo watcher\'s (guest workspaces skipped)' },
   'src/main/factory/approvals.ts#ApprovalService.tellDecided': { kind: 'one-workspace', why: 'the request\'s own card' },
+  'src/main/factory/ownerAsked.ts#ownerWordsOf': { kind: 'one-workspace', why: 'the owner\'s card the bot\'s own wake runs on' },
   'src/main/factory/factoryWiring.ts#contextPorts': { kind: 'one-workspace', why: 'the woken bot\'s own room' },
   'src/main/factory/factoryWiring.ts#factoryPhoneMessage': { kind: 'owner', why: 'the owner\'s phone message, in its target room' },
   'src/main/factory/factoryWiring.ts#start': { kind: 'one-workspace', why: 'a bot\'s own card for its turn text' },

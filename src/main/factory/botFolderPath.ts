@@ -114,9 +114,10 @@ export type BotFolderCheck = { ok: true; real: string } | { ok: false; reason: s
  * existing parent resolved, the rest appended). Fails closed: an unreadable
  * folder or an unexpected error is a refusal. With `directory`, an existing
  * folder (never a symlink) passes too. `hidden`: the folder is the bot's
- * hidden one, where `research` and `skills` are not the bot's.
+ * hidden one, where `research` and `skills` are not the bot's. `linked`: a hard link
+ * passes, for a caller that looks at it itself.
  */
-export function checkBotFolderPath(requested: unknown, botDir: string, deps: BotFolderDeps = defaultDeps, opts: { directory?: boolean; hidden?: boolean } = {}): BotFolderCheck {
+export function checkBotFolderPath(requested: unknown, botDir: string, deps: BotFolderDeps = defaultDeps, opts: { directory?: boolean; hidden?: boolean; linked?: boolean } = {}): BotFolderCheck {
   if (typeof requested !== 'string' || requested.length === 0) return { ok: false, reason: 'a file path is required' };
   if (requested.includes('\0')) return { ok: false, reason: 'the path is malformed' };
   // `..` is refused outright: resolved by text it would skip a symlink the
@@ -169,7 +170,7 @@ export function checkBotFolderPath(requested: unknown, botDir: string, deps: Bot
     if (st.isSymbolicLink()) return { ok: false, reason: 'it is a symbolic link' };
     if (!st.isFile() && !(opts.directory && st.isDirectory())) return { ok: false, reason: 'it is not a regular file' };
     // The same file has another name, maybe outside the folder.
-    if (st.isFile() && Number(st.nlink) > 1) return { ok: false, reason: 'it is a hard link' };
+    if (!opts.linked && st.isFile() && Number(st.nlink) > 1) return { ok: false, reason: 'it is a hard link' };
   }
   return { ok: true, real };
 }

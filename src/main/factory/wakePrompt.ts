@@ -16,6 +16,7 @@ import { botRepo } from '../../shared/repoKey';
 import { GROUP_ROUND_LIMITS, REACTION_EMOJI } from '../../shared/botGroupProtocol';
 import { effectiveJob } from './roles/templates';
 import type { StartedItem } from './earlierRuns';
+import type { OwnerAddresses } from './webAddresses';
 import type { Fact } from '../../shared/facts';
 import { isGuestSourcedCard, type RoomCard, type ThreadId } from '../../shared/room';
 import { botFanoutIdempotencyKey, type WakeItem } from '../../shared/wake';
@@ -315,6 +316,8 @@ export interface WakeRoutineSummary {
   botId?: string;
   workspaceId?: string;
   threadId?: ThreadId;
+  /** The owner's addresses its runs may open (webAddresses.ts); not shown. */
+  web?: OwnerAddresses;
 }
 
 const DATA_MAX_CHARS = 4_000;

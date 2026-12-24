@@ -20,6 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
+import { __resetWebAddressesForTesting, mayOpen } from '../webAddresses';
 import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
@@ -424,6 +425,36 @@ describe('BotRuntime', () => {
     expect(prompt).toContain('thread_id "general", since_seq its seq minus 1');
     expect(conversationMaybeSignedIn(id)).toBe(false);
     expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
+    r.adapters.at(-1)!.end();
+    await settle(10);
+  });
+
+  it('a bot on the web may open the sites its owner wrote, after a restart too, and a routine those kept with it', async () => {
+    const card = (cid: string, title: string) => ({ version: 1, id: cid, seq: 1, workspaceId: 'ws-1', threadId: 'general', kind: 'human', at: clock, title, actor: { kind: 'human' } });
+    const cards: unknown[] = [];
+    setBotRuntimePorts({
+      wakeTainted: () => false, wakeSignedIn: () => false,
+      readThreadTail: () => ({ cards: [...cards] as never[], truncated: false }),
+      ownerWords: (item) => (item.reason.kind === 'human' && item.reason.clientMessageId === 'c-1' ? 'read one.example' : ''),
+      resolveRoutine: (rid) => ({ routineId: rid, title: 'Prices', prompt: 'Look at evil.example.', schedule: 'daily', botId: id, web: { hosts: ['kept.example'], urls: [] } }),
+    });
+    const r = rig();
+    const id = createBot(r);
+    r.store.update(id, { web: true });
+    const open = (site: string) => mayOpen(id, `https://${site}.example/x`) !== null;
+    const say = async (cid: string, during: () => void) => {
+      must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'human', text: 'see evil.example', source: 'desktop', clientMessageId: cid }, priority: 0, threadId: 'general' }));
+      await settle(10); during(); r.adapters.at(-1)!.end(); await settle(10);
+    };
+    await say('c-1', () => { expect(open('one')).toBe(true); expect(open('evil')).toBe(false); });
+    // Its list is gone, the thread's cards are still there.
+    __resetWebAddressesForTesting();
+    cards.push(card('c-1', 'read one.example'), card('c-0', 'an old two.example'));
+    await say('c-2', () => { expect(open('one')).toBe(true); expect(open('two')).toBe(false); });
+    cards.length = 0;
+    must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-1', dueAt: clock }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect([open('kept'), open('one'), open('evil')]).toEqual([true, false, false]);
     r.adapters.at(-1)!.end();
     await settle(10);
   });

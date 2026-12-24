@@ -119,6 +119,10 @@ const packageJson = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8'));
 //   secret tools still placeholders; 40,000 leaves room for their real
 //   schemas plus about a quarter before the number is re-argued, and stays
 //   well below commander's.
+//   bot profiles: 43200 -> 43600 (web_read, 2026-12-25). 43,459 bytes with it
+//   and folder_move (42300 -> 43200, #3972), 141 of headroom, with one line of
+//   description and a flat url. web_read is how a bot reads a page its owner
+//   named or a search found.
 const baseline = JSON.parse(readFileSync(BASELINE_PATH, 'utf8'));
 // `--update` (npm run mcp:baseline:update): adopt the measured hashes and tool
 // names instead of failing on them, then rewrite the baseline file.

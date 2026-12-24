@@ -118,6 +118,9 @@ export interface BotRoutine {
    *  drops it when it rewrites routines.json, so after a downgrade and a
    *  re-upgrade those routines read as the bot's and are refused. */
   author?: 'owner';
+  /** Main-written: the sites and addresses the owner had named when it was
+   *  set; its runs may open them (main/factory/webAddresses.ts). */
+  web?: { hosts: string[]; urls: string[] };
 }
 
 /** `routine.set` params (the bot and workspace come from the binding). */

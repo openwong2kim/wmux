@@ -70,6 +70,15 @@ export function settingsForm(bot: BotProfile, startingJob: string, commands: boo
   };
 }
 
+/** The edits that still stand on `base`: the web switch's not once the bot
+ *  moved to an engine without one (the page stays open over the move). Pure. */
+export function settingsEdits(base: BotSettingsForm, edits: Partial<BotSettingsForm>): Partial<BotSettingsForm> {
+  if (base.web !== null || edits.web === undefined) return edits;
+  const kept = { ...edits };
+  delete kept.web;
+  return kept;
+}
+
 /** The fields the owner changed from `base`. Pure. */
 export function changedFields(base: BotSettingsForm, edits: Partial<BotSettingsForm>): Array<keyof BotSettingsForm> {
   return (Object.keys(edits) as Array<keyof BotSettingsForm>).filter((k) => (k === 'askers'

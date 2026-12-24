@@ -638,8 +638,9 @@ tree before the close (`setsid`, or a daemon that forked away). On Windows the
 programs attached to the pane's console get its close event, and background
 programs still running 2 seconds later are stopped. A program with a window, or
 with a console window of its own, is left running, with everything it started.
-With the setting on, only the shell ends. The answer comes before the stop
-finishes.
+With the setting on, background programs are left running too: only the shell
+ends, and what is attached to the pane's terminal gets its hangup (on Windows
+its close event). The answer comes before the stop finishes.
 
 `POST` answers with a single session row in the same shape `/api/sessions`
 returns, so append it to the list rather than refetching. Omit `cwd` for the
