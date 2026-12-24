@@ -432,7 +432,10 @@ for input that may be real (`foreground: 'allow'`). Background input goes on.
 - **Limits.** Typing of theirs while the helper itself is typing shows only
   when that ends; a moved mouse shows at once. An app that comes forward
   again later is not sent back. A step that has begun to bring an app forward
-  finishes that (half a second at most) before it stops.
+  finishes that (half a second at most) before it stops; `openApp` starts the
+  app in the background then, and an app that activates itself keeps the front
+  until it has started. wmux quitting while the screen is locked leaves the
+  front as it is.
 
 ## openApp
 

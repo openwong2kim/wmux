@@ -79,13 +79,14 @@ internal static unsafe class Input
     /// <remarks>
     /// `watch`: from GiveBack's watch after posted input, sent only while that
     /// watch is still the current one, checked and sent under GiveBack's lock
-    /// so a new request cannot begin in between.
+    /// so a new request cannot begin in between. `leaving`: shutdown gives the
+    /// front back after everything else has stopped.
     /// </remarks>
-    public static bool SendNoOpKeyPair(int? watch = null)
+    public static bool SendNoOpKeyPair(int? watch = null, bool leaving = false)
     {
         lock (Lock)
         {
-            if (stopping) return false;
+            if (stopping && !leaving) return false;
             return watch is { } w ? GiveBack.IfWatchCurrent(w, SendNoOpKeyPairLocked) : SendNoOpKeyPairLocked();
         }
     }

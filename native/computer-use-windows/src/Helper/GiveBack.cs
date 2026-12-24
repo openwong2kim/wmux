@@ -166,6 +166,7 @@ internal static unsafe class GiveBack
         if (awayMs == 0 || !PersonAway(awayMs)) AwayFront.Back();
         if (awayMs > 0)
         {
+            AwayFront.Used = true;
             if (PersonAway(awayMs))
             {
                 scope.AwayMs = awayMs;
@@ -176,7 +177,8 @@ internal static unsafe class GiveBack
             // With the person there it works as if they never lend the front.
             else p.Raw["neverFront"] = true;
         }
-        if (!refuseForeground) WaitForUser();
+        // Nobody to wait for: RequireAway stops the action at their first input.
+        if (!refuseForeground && awayMs == 0) WaitForUser();
         Input.ForgetPointerEnd();
         lock (Lock)
         {

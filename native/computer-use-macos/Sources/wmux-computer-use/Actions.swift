@@ -760,6 +760,7 @@ enum Actions {
             marker, verb: .scrolling, window: try? snap.windowFrame(), windowID: target.windowID,
             pointer: point, realInput: true, wait: true
         )
+        try AwayFront.shared.require()
         // Re-run the hit-test before every notch (the first one included,
         // after the cursor glide): a window that moves over the point
         // mid-scroll must not receive the rest. The window list alone, no AX

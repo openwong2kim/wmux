@@ -19,11 +19,15 @@ final class AwayFront: @unchecked Sendable {
     /// An action runs; `needsAway`: it may use real input, so it stops once the person is back.
     private var acting = false
     private var needsAway = false
+    /// An action asked for it once: from then on the helper stays, so that
+    /// somebody is there when the person comes back. Main actor only.
+    private(set) var used = false
 
     /// Before an input method or openApp. With the person there: background
     /// input goes on as ever, anything that may take the front is refused.
     func begin(_ p: JSON, mayTakeFront: Bool) throws {
         let wanted = max(0, p.double("awayMs") ?? 0) / 1000
+        if wanted > 0 { used = true }
         guard wanted > 0, Input.shared.personAway(for: wanted) else {
             back()
             if wanted > 0, mayTakeFront {
@@ -70,6 +74,13 @@ final class AwayFront: @unchecked Sendable {
         let wanted = needsAway ? seconds : 0
         lock.unlock()
         return wanted > 0 && !Input.shared.personAway(for: wanted)
+    }
+
+    /// The running action may go on only without the person.
+    var onlyWhileAway: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return needsAway
     }
 
     /// Before real input, and before anything that brings an app forward.

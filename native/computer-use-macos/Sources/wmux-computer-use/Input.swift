@@ -89,7 +89,8 @@ final class Input: @unchecked Sendable {
         readPerson()
         let at = ProcessInfo.processInfo.systemUptime
         posts.note(at)
-        for kind in PersonInput.Kind.allCases { person.note(kind, at) }
+        person.note(.keys, at)
+        person.note(.pointer, at)
         sentCount += 1
         lock.unlock()
     }

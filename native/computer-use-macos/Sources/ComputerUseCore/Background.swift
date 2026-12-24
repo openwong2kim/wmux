@@ -214,7 +214,8 @@ public struct OwnPosts: Equatable {
 /// also that of a helper that ran before this one. Keys and pointer are kept
 /// apart: a moved mouse shows at once also while the helper types.
 public struct PersonInput {
-    public enum Kind: CaseIterable, Sendable { case keys, pointer }
+    /// `any`: all HID input, also volume keys and trackpad gestures.
+    public enum Kind: CaseIterable, Sendable { case keys, pointer, any }
 
     private struct Clock {
         var posts = OwnPosts()
@@ -223,13 +224,13 @@ public struct PersonInput {
         var ours: Double?
     }
 
-    private var clocks: [Kind: Clock] = [.keys: Clock(), .pointer: Clock()]
+    private var clocks = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, Clock()) })
 
     public init() {}
 
     /// The helper posts input of this kind at `time`.
     public mutating func note(_ kind: Kind, _ time: Double) {
-        clocks[kind]!.posts.note(time)
+        for one in Set([kind, .any]) { clocks[one]!.posts.note(time) }
     }
 
     /// `hid`: when the latest HID input of this kind came, on the clock of `note`.

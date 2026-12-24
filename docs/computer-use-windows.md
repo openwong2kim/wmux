@@ -907,8 +907,10 @@ the user had in front gets it back once the action is done (Core
     after they left. At their first input it gives that window the front, if a
     program an agent worked in has it: within 50 ms between two actions, or as
     soon as the running one has stopped. `FrontKeeper` then watches for 3 s.
-    A helper that ends gives the front back as well.
-  - Limits: a single press of theirs during an accessibility call reads as the
+    The helper stays as long as wmux does once it was used like this, since
+    the person may be away for hours, and gives the front back when it ends.
+  - Limits: wmux quitting while the screen is locked leaves the front as it is.
+    A single press of theirs during an accessibility call reads as the
     call's own; the next one counts. Their first key can still go to the
     agent's program.
 

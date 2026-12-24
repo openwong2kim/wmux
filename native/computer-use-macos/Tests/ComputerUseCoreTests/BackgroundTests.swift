@@ -275,6 +275,16 @@ final class BackgroundTests: XCTestCase {
         XCTAssertFalse(person.away(for: 180, now: 300.2))
     }
 
+    func testAVolumeKeyIsThePersonsAndAPostOfOursIsNot() {
+        var person = PersonInput()
+        for kind in PersonInput.Kind.allCases { person.read(kind, hid: 100) }
+        person.note(.pointer, 300)
+        person.read(.any, hid: 300.01)
+        XCTAssertTrue(person.away(for: 180, now: 301))
+        person.read(.any, hid: 302)
+        XCTAssertFalse(person.away(for: 180, now: 303))
+    }
+
     func testInputNobodyCanTellApartIsThePersons() {
         var person = PersonInput()
         XCTAssertFalse(person.away(for: 180, now: 1_000))

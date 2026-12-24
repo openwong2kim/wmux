@@ -70,6 +70,8 @@ final class Server {
 
     private func armIdle() {
         idleTimer?.invalidate()
+        // Main keeps it too: the person may be away for hours.
+        if AwayFront.shared.used { return }
         idleTimer = Timer.scheduledTimer(withTimeInterval: idleExitSeconds, repeats: false) { _ in
             Wire.log("idle for \(Int(idleExitSeconds)) s; exiting")
             shutdown()
@@ -321,8 +323,8 @@ func shutdown(code: Int32 = 0) -> Never {
     }
     shuttingDown = true
     shutdownLock.unlock()
-    AwayFront.shared.back()
     Input.shared.stopPosting()
     Input.shared.releaseAll(releasing: true)
+    AwayFront.shared.back()
     exit(code)
 }

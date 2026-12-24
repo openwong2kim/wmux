@@ -797,6 +797,30 @@ describe.each(HELPER_OSES)('Settings › Bring windows to the front ($os helper)
       await step;
     });
 
+    it('says Never when the setting became that while the step waited', async () => {
+      const { service, request, pending, setting, snapshotId } = await away();
+      const step = track(service.control(AGENT_A, fg(snapshotId)));
+      await settle();
+      setting.value = 'never';
+      let thrown: unknown;
+      try { request.mock.calls[0][2]?.(); } catch (e) { thrown = e; }
+      oldest(pending).reject(thrown as Error);
+      await settle();
+      expect(step.error).toMatchObject({ ...refused, message: expect.stringContaining('does not let agents bring windows') });
+    });
+
+    it('asks the next helper when the one before it is gone', async () => {
+      const { service, helper, controlCalls, pending, done, snapshotId } = await away();
+      const { hello } = helper;
+      Object.assign(helper, { hello: null });
+      const step = service.control(AGENT_A, fg(snapshotId));
+      await settle();
+      expect(controlCalls).toHaveLength(1);
+      Object.assign(helper, { hello });
+      done(oldest(pending), 'foreground');
+      await step;
+    });
+
     it('is as Never with a helper that cannot tell', async () => {
       const { service, controlCalls, snapshotId } = await away(false);
       await expect(service.control(AGENT_A, fg(snapshotId))).rejects.toMatchObject(refused);

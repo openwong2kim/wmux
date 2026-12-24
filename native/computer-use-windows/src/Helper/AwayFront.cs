@@ -23,6 +23,9 @@ internal static class AwayFront
     private static int awayMs;
     private static bool acting;
 
+    /// <summary>An action asked for it once: from then on the helper stays, so that somebody is there when the person comes back.</summary>
+    public static volatile bool Used;
+
     /// <summary>Before an action while the person is away.</summary>
     public static void Begin(ControlTarget target, int ms)
     {
@@ -68,7 +71,7 @@ internal static class AwayFront
     /// The person is back, or agents stop working like this: ends the watch
     /// and takes an agent's program out of the front. Returns what to say, or null.
     /// </summary>
-    public static string? Back()
+    public static string? Back(bool leaving = false)
     {
         lock (Lock)
         {
@@ -76,7 +79,8 @@ internal static class AwayFront
             timer.Dispose();
             timer = null;
             acting = false;
-            var said = Return();
+            var said = Return(leaving);
+            if (leaving) return said;
             // A program may take the front once more, a moment later.
             foreach (var agent in Agents)
             {
@@ -88,7 +92,7 @@ internal static class AwayFront
         }
     }
 
-    private static string? Return()
+    private static string? Return(bool leaving)
     {
         if (person is not { } theirs || !FrontKeeper.CanTake(theirs)) return null;
         var front = Win.Root(PInvoke.GetForegroundWindow());
@@ -96,7 +100,7 @@ internal static class AwayFront
         PInvoke.SetForegroundWindow(theirs.Handle);
         // Windows refuses the change to a process that did not send the last
         // input, which was the person's: the no-op key pair, as in GiveBack.
-        if (!FrontKeeper.Arrived(theirs.Handle) && Input.SendNoOpKeyPair())
+        if (!FrontKeeper.Arrived(theirs.Handle) && Input.SendNoOpKeyPair(leaving: leaving))
         {
             PInvoke.SetForegroundWindow(theirs.Handle);
             if (!FrontKeeper.Arrived(theirs.Handle)) return ForegroundReturn.Describe(ReturnDecision.ReturnRefused);

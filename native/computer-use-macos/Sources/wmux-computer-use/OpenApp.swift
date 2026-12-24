@@ -103,7 +103,8 @@ enum OpenApp {
     /// bundle that is already running by then is used instead of failing.
     private static func launch(_ url: URL, name: String) async throws -> NSRunningApplication {
         let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
+        // The person may come back while it starts; `open` brings it forward itself.
+        config.activates = !AwayFront.shared.onlyWhileAway
         config.addsToRecentItems = false
         config.promptsUserIfNeeded = false
         let result: Result<NSRunningApplication, HelperError> = await withCheckedContinuation { cont in
@@ -158,7 +159,7 @@ enum OpenApp {
     private static func waitUntil(_ deadline: Date, _ condition: () -> Bool) async -> Bool {
         while true {
             if condition() { return true }
-            if Date() >= deadline { return false }
+            if Date() >= deadline || AwayFront.shared.personIsBack { return false }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }

@@ -1346,6 +1346,11 @@ internal static unsafe class Actions
             tail->MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start, now, TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start);
             return Verify.OnlyLineBreaks(Uia.Take(tail->GetText(64)));
         }
+        catch (HelperError e) when (e.Code == "front_not_allowed")
+        {
+            // The person is back: the value is set all the same.
+            return false;
+        }
         catch (Exception e) when (e is not HelperError)
         {
             return false;

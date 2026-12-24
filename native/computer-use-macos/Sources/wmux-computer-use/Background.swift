@@ -85,8 +85,8 @@ enum Background {
 
     /// Seconds since the last HID input of that kind.
     static func hidIdle(_ kind: PersonInput.Kind) -> Double {
-        let types: [CGEventType] = kind == .keys
-            ? [.keyDown, .keyUp, .flagsChanged]
+        let types: [CGEventType] = kind == .any ? [anyInput].compactMap { $0 }
+            : kind == .keys ? [.keyDown, .keyUp, .flagsChanged]
             : [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
                .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel, .tabletPointer]
         return types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0

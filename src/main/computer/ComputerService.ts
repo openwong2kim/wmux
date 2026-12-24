@@ -1074,7 +1074,7 @@ export class ComputerService {
     } catch (err) {
       sentNothing = err instanceof ComputerError && err.disposition === 'not_delivered';
       // Only the helper can tell whether the person is away (protocol `awayMs`).
-      if (sentNothing && (err as ComputerError).code === 'front_not_allowed') failFront('away', wayOn);
+      if (sentNothing && (err as ComputerError).code === 'front_not_allowed') failFront(this.frontSetting() === 'never' ? 'never' : 'away', wayOn);
       throw needsForegroundAsInternal(err, sent);
     } finally {
       this.lease.touch(ticket, this.now(), sentNothing);
@@ -1095,7 +1095,9 @@ export class ComputerService {
   /** The setting of this moment. A helper that cannot tell whether the person is away never gets the front. */
   private frontSetting(): BringToFront {
     const setting = this.deps.bringToFront?.() ?? 'always';
-    return setting === 'away' && this.helper?.hello?.capabilities.input?.whenAway !== true ? 'never' : setting;
+    const hello = this.helper?.hello;
+    // With no helper up nothing is known yet; it is asked again once the request's turn has come.
+    return setting === 'away' && hello && hello.capabilities.input?.whenAway !== true ? 'never' : setting;
   }
 
   /**

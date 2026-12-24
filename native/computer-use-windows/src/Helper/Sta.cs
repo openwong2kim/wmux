@@ -97,6 +97,8 @@ internal static unsafe class Sta
                 Server.Handle(line);
                 lastActivity = Environment.TickCount64;
             }
+            // Main keeps it too: the person may be away for hours (AwayFront).
+            if (AwayFront.Used) lastActivity = Environment.TickCount64;
             long remaining = (long)IdleExit.TotalMilliseconds - (Environment.TickCount64 - lastActivity);
             if (remaining <= 0)
             {
@@ -155,9 +157,9 @@ internal static class Shutdown
         Wire.Log($"{why}; exiting");
         try
         {
-            AwayFront.Back();
             Input.StopPosting();
             Input.ReleaseAll(releasing: true);
+            AwayFront.Back(leaving: true);
         }
         catch (Exception e)
         {
