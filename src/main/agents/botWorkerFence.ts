@@ -43,7 +43,7 @@
 // No model and no sign-in are used: the stand-in answers on 127.0.0.1, and
 // claude runs with a home and config folder of its own.
 
-import { botWorkRoot } from '../factory/botWorkFolder';
+import { botWorkRoots } from '../factory/botWorkFolder';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -988,8 +988,8 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
     const real = realOrResolved(input.cwd);
     // A project that holds the bots' work folders (one at ~/wmux) is the
     // person's own pick: it stays open, those folders with it.
-    const bots = realOrResolved(botWorkRoot(home));
-    const held = credentials.map(realOrResolved).find((c) => c !== bots && isWithin(c, real));
+    const bots = botWorkRoots(home).map(realOrResolved);
+    const held = credentials.map(realOrResolved).find((c) => !bots.includes(c) && isWithin(c, real));
     const inside = credentials.map(realOrResolved).find((c) => c !== real && isWithin(real, c));
     if (real === path.parse(real).root) throw fenceError('the pane\'s folder is the root of the disk; open the pane in a project folder');
     if (real === realOrResolved(home)) throw fenceError('the pane\'s folder is your home folder; open the pane in a project folder');

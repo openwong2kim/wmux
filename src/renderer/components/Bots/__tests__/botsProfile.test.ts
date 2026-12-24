@@ -8,9 +8,9 @@ import { ROOM_POST_SURFACE_TOOLS, SHARED_SURFACE } from '../../../../shared/botS
 import { en } from '../../../i18n/locales/en';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BOT_ROLES, myHermesEngine, type BotEngine } from '../../../../shared/bot';
+import { BOT_ROLES, HERMES_BOT_ENGINE, myHermesEngine, type BotEngine } from '../../../../shared/bot';
 import { BrainModelFields } from '../BotModelLines';
-import { CAN_DO_COORDINATOR, CAN_DO_MY_HERMES, CAN_DO_PHRASES, CAN_DO_UNLISTED, CANNOT_DO_MY_HERMES, botCanDo, botModelSummary, brainEngine, unusableBrainModel, workerAgentPick } from '../botsProfile';
+import { CAN_DO_COORDINATOR, CAN_DO_FILES_HERMES, CAN_DO_MY_HERMES, CAN_DO_PHRASES, CAN_DO_UNLISTED, CANNOT_DO_MY_HERMES, botCanDo, botModelSummary, brainEngine, unusableBrainModel, workerAgentPick } from '../botsProfile';
 
 describe('bot profile: can do', () => {
   it('every tool on the surface has an owner phrase or is an event feed', () => {
@@ -47,6 +47,10 @@ describe('bot profile: can do', () => {
   it('only a Coordinator (template, or a legacy Moa) reads every workspace', () => {
     expect(en[CAN_DO_COORDINATOR as keyof typeof en]).toBeTruthy();
     expect(botCanDo({ role: 'lead' })).not.toContain(CAN_DO_COORDINATOR);
+    // A Hermes bot sorts files, and reads or writes none.
+    expect(botCanDo({ role: 'lead' })).toContain('botsPage.canDo.files');
+    const hermes = botCanDo({ role: 'lead', engine: HERMES_BOT_ENGINE });
+    expect([hermes.includes(CAN_DO_FILES_HERMES), hermes.includes('botsPage.canDo.files')]).toEqual([true, false]);
     expect(botCanDo({ role: 'lead', template: 'coordinator' })).toContain(CAN_DO_COORDINATOR);
     expect(botCanDo({ role: 'moa' })).toContain(CAN_DO_COORDINATOR);
     expect(botCanDo({ role: 'moa', template: 'developer' })).not.toContain(CAN_DO_COORDINATOR);

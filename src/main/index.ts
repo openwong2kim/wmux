@@ -97,6 +97,8 @@ import { registerWorkspaceRpc } from './pipe/handlers/workspace.rpc';
 import { registerSurfaceRpc } from './pipe/handlers/surface.rpc';
 import { registerPaneRpc } from './pipe/handlers/pane.rpc';
 import { registerInputRpc, makeRoleBindingResolver } from './pipe/handlers/input.rpc';
+import { UnsentBoxes } from './pipe/handlers/unsentBoxes';
+import type { HeldDeliveryCount } from '../shared/heldDelivery';
 import { gatedSubmitSenders, gatedSubmitTaskContext } from './pipe/handlers/a2aOpenTasks';
 import { registerGitHandoffHandlers } from './ipc/handlers/gitHandoff.handler';
 import { registerHandOutHandlers } from './ipc/handlers/handOut.handler';
@@ -1344,6 +1346,16 @@ localCompletionAlarm = new CompletionAlarm({
 registerWorkspaceRpc(rpcRouter, () => mainWindow, { agentControl: browserAgentControl });
 registerSurfaceRpc(rpcRouter, () => mainWindow, browserAgentControl);
 registerPaneRpc(rpcRouter, () => mainWindow, { agentControl: browserAgentControl }, () => daemonClient);
+const unsentBoxes = new UnsentBoxes(
+  () => { sendHeld(); },
+  // Submitted or erased: a stored message that sat there is dropped, or waits to be typed again, now.
+  (ptyId) => { void inputRpc.retryPendingDeliveries(ptyId); },
+);
+/** What the held chips show: the stored messages, and the panes whose input box holds wmux's unsent text. */
+const heldList = (): HeldDeliveryCount[] => unsentBoxes.merge(inputRpc.heldCounts(), inputRpc.heldInBox);
+function sendHeld(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.HELD_DELIVERIES_CHANGED, heldList());
+}
 const inputRpc = registerInputRpc(
   rpcRouter,
   ptyManager,
@@ -1355,12 +1367,14 @@ const inputRpc = registerInputRpc(
     readTurnStartedAt: (ptyId) => hookSignalRouter?.promptSubmitAtFor(ptyId),
     readSessionStart: (ptyId) => hookSignalRouter?.sessionStartFor(ptyId),
     // The held chips: the whole list each time what is held changes.
-    onHeldChange: (counts) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.HELD_DELIVERIES_CHANGED, counts);
-    },
+    onHeldChange: () => { sendHeld(); },
   },
 );
-ipcMain.handle(IPC.HELD_DELIVERIES_LIST, () => inputRpc.heldCounts());
+ipcMain.handle(IPC.HELD_DELIVERIES_LIST, () => {
+  // Asked on mount and on each daemon connect: what the daemon holds by now follows as a push.
+  if (daemonClient) void unsentBoxes.refresh(daemonClient).then((changed) => { if (changed) sendHeld(); });
+  return heldList();
+});
 // Non-operator deliveries (A2A, channel mention nudges) are pasted
 // and submitted here, behind the same approval guard as `input.send`, checked
 // again right before the Enter. Registered once, beside the router, so
@@ -3059,6 +3073,7 @@ app.on('ready', async () => {
     createClient: (pipeName, token) => new DaemonClient(pipeName, token),
     onInstall: async (client) => {
       daemonClient = client;
+      unsentBoxes.attach(client);
       // A pane's agent process ended: what main stored to type into it is dropped.
       client.on('session:agentProcessExit', ({ sessionId }: { sessionId: string }) => {
         inputRpc.agentEnded(sessionId);
