@@ -24,7 +24,7 @@ import { getRoomWriter } from '../../factory/roomWriter';
 import { BOT_EVENT, type BotEventPayload } from '../../../shared/bot';
 import { dmThreadId } from '../../../shared/room';
 import { deliverHandSend, type HandSendPorts } from '../../factory/handSend';
-import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceFactsFeed';
+import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceAutonomy';
 import { turnOnOwnerWords } from './routine.rpc';
 import { sessionRunsBypassClaude } from '../../worktask/fanoutInheritedMode';
 import type { DaemonClient } from '../../DaemonClient';

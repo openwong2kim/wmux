@@ -13,7 +13,6 @@ import { isReclaimableEnd, reclaimWorker, type WorkerReclaimPorts } from '../wor
 import { stopTaskWorker } from '../factoryWiring';
 import { WorkerMessageLimiter, deliverWorkerMessage, type WorkerMessagePorts } from '../workerMessage';
 import { botTaskView } from '../botTasks';
-import { buildWorkspaceFacts } from '../../workspace/workspaceFactsFeed';
 import type { TaskLedger } from '../../../daemon/ledger/TaskLedger';
 
 const SPAWN = 'sp-0f6c1d2e-3a4b-4c5d-8e9f-0123456789ab';
@@ -59,11 +58,5 @@ describe('a remote task row in readers of local tasks', () => {
     const msgPorts = { row: () => REMOTE, livePane: async () => { throw new Error('not reached'); } } as unknown as WorkerMessagePorts;
     expect(await deliverWorkerMessage(msgPorts, new WorkerMessageLimiter(), 'bot-0000000b', { taskId: 'wtask-r1', text: 'hi' })).toMatchObject({ ok: false, code: 'not_found' });
     expect(botTaskView(REMOTE, null)).toBeNull();
-  });
-
-  it('publishes no workspace fact', () => {
-    const ledger = { list: () => [REMOTE] } as unknown as TaskLedger;
-    const rows = buildWorkspaceFacts({ push: async () => undefined, ledger: () => ledger, autonomy: () => ({}) });
-    expect(rows.some((r) => JSON.stringify(r).includes('remote:'))).toBe(false);
   });
 });

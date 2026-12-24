@@ -48,7 +48,7 @@
 // "A menu with a cursor row and an Enter/Esc footer" also describes an
 // AskUserQuestion prompt and a permission gate — the two things that must NEVER
 // be answered by a blind keystroke from main (that is what the approval
-// registry, its hook provenance and `decideApprovalPress` exist for). So the
+// registry and its hook provenance exist for). So the
 // detector requires a known first-run HEADLINE as well. A new Claude Code
 // release that invents a new interstitial therefore falls through to "stuck",
 // which reports and waits: the safe direction.
