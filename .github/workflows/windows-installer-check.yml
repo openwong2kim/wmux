@@ -21,7 +21,7 @@ env:
   REHEARSAL_RUN: '51475797069'
   REHEARSAL_SHA256: 86a0703affa0905f24542700c8c41f407b91c59c8fe45bd140db02354f43c6af
   # What the "branch" cases install: the first branch with the others merged in.
-  BRANCHES_UNDER_TEST: fix/windows-crash-stop-like-close fix/windows-uninstall-whole-ms
+  BRANCHES_UNDER_TEST: main fix/git-page-read-settings fix/found-merge-waits
 
 jobs:
   # Released builds, and a signed rehearsal build from an earlier run.
@@ -33,14 +33,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: a, released: 4.13.0, rehearsal: true }
-          - { case: b, released: 4.20.0, rehearsal: true }
-          - { case: c, released: 4.20.0, rehearsal: true }
-          - { case: c-shutdown-first, released: 4.20.0, rehearsal: true }
-          - { case: d, rehearsal: true }
-          - { case: d-waiting, rehearsal: true }
-          - { case: e-keep-off, rehearsal: true }
-          - { case: e-keep-on, rehearsal: true }
+          - { case: repositories-released, released: 4.20.0 }
+          - { case: mapped-drive-released, released: 4.20.0 }
     steps: &case
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,7 +93,6 @@ jobs:
   # An installer of the branches under test, made as release.yml makes it but
   # unsigned and with no secrets. The native helper is in it, as in a release.
   build:
-    if: ${{ false }} # Switched on to try branches before a rehearsal has them.
     name: build the branches under test
     runs-on: windows-latest
     timeout-minutes: 30
@@ -167,7 +160,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: e-keep-on-branch, branch: true }
-          - { case: e-keep-off-branch, branch: true }
-          - { case: d-branch-many, branch: true }
+          - { case: repositories-branch, branch: true }
+          - { case: mapped-drive-branch, branch: true }
     steps: *case

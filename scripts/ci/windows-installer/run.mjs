@@ -28,6 +28,10 @@
 //      4.20.0, and with an installer built from a branch
 //   stops, stops-no-helper  what three ways of stopping the daemon leave of its
 //      panes, with the pane reaper and without
+//   repositories, repositories-released, repositories-branch  what the sidebar
+//      says about a pane in a repository on C: and one in a worktree of it
+//   mapped-drive, mapped-drive-released, mapped-drive-branch  the same for a
+//      repository on a mapped network drive and two worktrees of it
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,6 +39,7 @@ import {
   HOME, ROOT, STAGES, USER_DATA, WMUX_HOME, appDir, beats, cli, cliByInstalledExe, cliJson, collectLogs, daemonStatus, desktopShot, evaluate, jsonLines, keyOf,
   listPanes, log, logTail, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
 } from './lib.mjs';
+import { change, checkPlace, onDisk, onDrive } from './repositories.mjs';
 
 /** Each build's Setup by its SHA-256. */
 const DIGESTS = {
@@ -482,7 +487,29 @@ const CASES = {
   'e-keep-on-branch': () => daemonKilled('branch', true),
   stops: () => stops({ helper: true }),
   'stops-no-helper': () => stops({ helper: false }),
+  repositories: () => repositories('rehearsal', onDisk),
+  'repositories-released': () => repositories('4.20.0', onDisk),
+  'repositories-branch': () => repositories('branch', onDisk),
+  'mapped-drive': () => repositories('rehearsal', onDrive),
+  'mapped-drive-released': () => repositories('4.20.0', onDrive),
+  'mapped-drive-branch': () => repositories('branch', onDrive),
 };
+
+/** One pane in each of the places, and what the sidebar says about it. */
+async function repositories(build, makePlaces) {
+  const places = await makePlaces();
+  await setUp(build, [places[0].go]);
+  const again = [];
+  for (const [i, place] of places.entries()) {
+    if (i > 0) await change(place);
+    const pty = i > 0 ? await openPane(place.go) : [...typed.keys()][0];
+    if (i === 0) await change(place);
+    again.push(await checkPlace(place, pty, expect));
+  }
+  await read('repositories');
+  for (const look of again) await look();
+  for (const line of logTail('main', 400).filter((l) => /git|net use|refus/i.test(l)).slice(-20)) log(`  main log  ${line.slice(0, 300)}`);
+}
 
 /** Seven panes: an agent that waits at its prompt, a silent job, a window, a job with a hidden window, a printing program. */
 function waiting() {
