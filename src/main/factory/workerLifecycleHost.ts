@@ -31,6 +31,7 @@ import { lastUserInputAt } from '../notification/idleSuppression';
 import { botWorkerSessionRecord, guardSessionLaunch, noteGuardedLaunchTyped } from '../agents/botWorkerMergeGuard';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotRuntime } from './BotRuntime';
+import { keepResultsForBot } from './botResearchResults';
 import { getBotStore } from './botStore';
 import { getFactorySettings } from './factorySettings';
 import { getRoomWriter } from './roomWriter';
@@ -592,6 +593,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       },
       gateRunning: (taskId: string) => getSharedTaskGateRunner()?.isRunning(taskId) === true,
       changed,
+      keepResults: (entry: LedgerEntry, folder: string): Promise<boolean> => keepResultsForBot(getBotStore(), entry, folder),
       // A kept folder removed after its TTL: one card in the task's thread
       // (recorded when it was kept), else the bot's 1:1 in its room.
       keptFolderCleaned: (c: KeptFolderCleaned) => {

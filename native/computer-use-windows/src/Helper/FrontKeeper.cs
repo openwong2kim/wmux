@@ -16,7 +16,7 @@ internal static unsafe class FrontKeeper
     public enum Outcome { Nothing, Returned, Refused, Followed }
 
     /// <summary>`App`: the program inside, where the window belongs to a frame host.</summary>
-    private readonly record struct Seen(HWND Handle, uint Pid, uint App, string Class);
+    public readonly record struct Seen(HWND Handle, uint Pid, uint App, string Class);
 
     /// <summary>A window an agent works in. `Until`: 0 before its first action sent anything.</summary>
     private sealed class Worked(HWND window, uint pid)
@@ -188,7 +188,7 @@ internal static unsafe class FrontKeeper
     }
 
     /// <summary>The window is in front, or gets there within a few clock ticks.</summary>
-    private static bool Arrived(HWND window)
+    public static bool Arrived(HWND window)
     {
         for (int i = 0; ; i++)
         {
@@ -251,17 +251,20 @@ internal static unsafe class FrontKeeper
         return Classify(Win.Root(PInvoke.WindowFromPoint(at)), out _) != FrontKind.Persons;
     }
 
-    private static Seen? See(HWND window) => window == HWND.Null ? null : new Seen(window, Win.OwnerPid(window), Win.EffectivePid(window), Win.ClassName(window));
+    public static Seen? See(HWND window) => window == HWND.Null ? null : new Seen(window, Win.OwnerPid(window), Win.EffectivePid(window), Win.ClassName(window));
 
     /// <summary>The window to give the front back to, if it can take it.</summary>
     private static HWND? Theirs()
     {
         foreach (var seen in new[] { other, person })
         {
-            // The class and the process too: a handle can name another window by now.
-            if (seen is { } s && PInvoke.IsWindow(s.Handle) && Win.OwnerPid(s.Handle) == s.Pid && Win.ClassName(s.Handle) == s.Class && Win.IsShown(s.Handle)
-                && !PInvoke.IsIconic(s.Handle) && !Integrity.IsAboveSelf(s.Pid)) return s.Handle;
+            if (seen is { } s && CanTake(s)) return s.Handle;
         }
         return null;
     }
+
+    /// <summary>It is still that window (a handle can name another one by now), and it can have the front.</summary>
+    public static bool CanTake(Seen s) =>
+        PInvoke.IsWindow(s.Handle) && Win.OwnerPid(s.Handle) == s.Pid && Win.ClassName(s.Handle) == s.Class && Win.IsShown(s.Handle)
+        && !PInvoke.IsIconic(s.Handle) && !Integrity.IsAboveSelf(s.Pid);
 }

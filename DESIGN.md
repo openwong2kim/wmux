@@ -806,7 +806,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   hidden under a 640px page) beside the scrolling sections, each a 13px
   `--text-sub` heading over 140px-label rows: **Basics** (name and
   picture, job — one value: its own, else its template's starting job with
-  a hint naming the template — workspace, read-only, and repository, Add
+  a hint naming the template — workspace, read-only, its work folder
+  (below), and repository, Add
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
@@ -1050,11 +1051,23 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   schedule while a signed-in task can run only once per bot conversation.
   The first-run panel offers the same form under its repository line, as
   the muted text button "Start from a recipe…".
-- **Commands (2026-10-21):** under Memory, only where the bot runs
-  commands at all (a Claude SDK bot, the OS sandbox present, a new enough
-  Claude Code), a Commands row: first "Let this bot run commands" with a
-  Switch (on by default; off, the bot holds none of the command tools) and
-  a muted hint; then Recent, main's decisions newest first, 20 at a time
+- **Work folder:** the path on a main-text mono line (where it will
+  be, before there is one) with a secondary Open folder at its
+  end, and a muted hint. Under it, only when there are any, "Your versions,
+  kept before the bot changed them": a mono line each with a muted time and
+  a muted Restore, five at a time with Show more. Restore acts at once and
+  says so in one muted line, since the replaced version is kept too; a
+  refusal is one red line. Files dropped on the bot's chat go
+  into the folder and a toast names them, and what was left out and why.
+  Photos alone, up to what a message takes, are staged on the message with
+  a secondary "Put in its folder" beside them. Delete bot's confirm
+  says the folder stays. No fills, no chips.
+- **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
+  "Let this bot run commands and keep files" with a
+  Switch (on by default; off, the bot holds neither the command nor the file
+  tools) and
+  a muted hint; where the bot runs no commands (no OS sandbox, an older
+  Claude Code) the row is Files, "Let this bot keep files", without the rules; then Recent, main's decisions newest first, 20 at a time
   with a muted Show more: the command or path on a main-text mono line,
   under it one muted line — Allowed, or Refused in the danger red (the
   word only), the time, the tool, where it was decided (a reviewer
@@ -1069,7 +1082,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   folder.", with Allow anyway and Cancel. A rule covers only a line that
   is that one command, with no redirect. Main's refusal shows as one red
   line. The reviewer itself is one factory-wide switch in Settings ›
-  Bots, "Review unlisted bot commands" (on by default).
+  Bots, "Review unlisted bot commands" (on by default). Above it, "Bots'
+  files": the place of the work folders on a mono line, a ghost Use default
+  once another was picked, and a secondary Choose….
   Last, Your rules, one mono line each with a muted Remove that acts at
   once; empty lists are one muted line. No fills, no chips.
 - **Messages in runs (owner decision 2026-12-22, replacing the 2026-10-14
@@ -1383,7 +1398,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   counts in the "N new" pill. A group chat shows none.
 - **Empty 1:1:** the bot's 48px face, "Start your chat with <name>", its
   job in one muted line, and three first messages as chips (the composer's
-  chip style) that fill the composer (they never send by themselves).
+  chip style; without a repository they and the placeholder speak of its
+  files, not of issues) that fill the composer (they never send by themselves).
 - **Composer:** one rounded pill at the foot (22px radius, a `--line`
   hairline, `--line-strong` while focused): "+" on the left — a menu of
   first messages to put in the box and, in a group, the bots to address —
@@ -1445,7 +1461,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   in These people, a ghost "Copy the trusted authors". One muted 11px
   notes line closes the group: Save asks first when it lets someone new in;
   guests are set in their own conversations; bots it hands work to wake
-  even when set to Only me. A bot whose engine cannot hold its tools back
+  even when set to Only me. Without a repository only the control stays,
+  over one line: issues and pull requests can ask it once one is
+  connected. A bot whose engine cannot hold its tools back
   (or the owner's own Hermes) shows one muted line saying so, keeps Trusted
   authors and Only me, and offers no add field. Part of the page's draft:
   the footer's Save sends it. A Save that lets anyone new ask opens the
@@ -1529,9 +1547,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   name (required), picture, "Start from" template chips (the composer's
   chip style; one pressed at most) that prefill the job — a chip replaces
   only its own prefill, never words the owner typed — the job (an optional
-  plain textarea) and the repository, always shown as one line — "Works on
-  owner/repo" with Change and None (inherited, suggested, or a picked
-  folder; None works on no repository), never attached silently. A
+  plain textarea), then **where it works**: "Works in" and its own folder
+  on a mono line (`~/wmux/bots/Ada`, following the name as it is typed;
+  Add team: "A folder of its own in" and the place), and under it what it
+  is given besides, one line each. The code repository is such an extra:
+  "Code repository owner/repo" with Change and None (inherited, suggested,
+  or a picked folder; None works on no repository), never attached
+  silently, or one button, "Connect a code repository (optional)…", with a
+  muted hint that it is only for work on code. A
   workspace's repository is asked once (owner decision 2026-10-25): the
   suggestion reads the folder the workspace was opened on, and only a
   workspace opened on no folder falls back to its panes' folders; while
@@ -1539,16 +1562,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   folder…" and Add, Add team and the first-run Start wait, for ten seconds
   at most; when main cannot be asked (one red line) or does not answer in
   time (one muted line) Add makes the bot without a repository and
-  remembers nothing; a refused folder shows "No repository" with one muted
-  line saying why and how to fix it (a folder with no origin remote a bot
+  remembers nothing. A folder the owner did not pick is never judged: when
+  the workspace's holds no usable repository, only the button shows. A
+  picked folder is checked when it is picked; one that does not fit gets
+  one muted line saying so, what a repository is for and that the bot
+  works without one (a folder with no origin remote a bot
   can push to: one plain line, then Copy command — `git remote add origin
   <address>`, or `set-url` when origin is set but names no host; a copy the
   clipboard refused shows the command to select instead of Copied — Check
   again, which asks main for the folder once more, and Show details, which
   holds main's full reason with the folder's path), and an add from there remembers
-  nothing, so the folder is offered again once it is fixed; None is
-  remembered for the workspace ("You chose no repository for this
-  workspace…", with Choose folder…), so later adds and Add team do not ask
+  nothing; None is
+  remembered for the workspace (only the button shows), so later adds and Add team do not ask
   again. The workspace's repository is checked again before every new bot
   takes it: one no bot holds is offered with Change and forgotten when it
   no longer resolves to the same repository (a picked folder replaces it);
@@ -1613,8 +1638,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   exist) says workers run in WSL (<distro>) and use the Claude Code signed
   in there. When both apply on this screen they are one line: found in WSL
   (<distro>), Bots also need it installed on Windows, and their workers
-  will then use the one in WSL. Under it the
-  repository line of Add bot, with its Checking state and its reason line;
+  will then use the one in WSL. Under it Add
+  bot's lines: where it works, then the repository, with its Checking state
+  and its reason line;
   then one muted line of text links: **Add a team (lead + 4 roles)**, which
   does the same for the five-bot team (no name to type), opens the lead's
   chat and offers the group chat row (Add bot, above), and Start from a

@@ -30,6 +30,9 @@ internal static unsafe class GiveBack
     // Keys went to a Chromium window: when the front may go back.
     private static long keysSettleUntil;
 
+    // `awayMs` of the running action, if it may use real input: it stops once the person is back.
+    private static int requiredAway;
+
     // The action delivered posted input (Input.PostMessages).
     private static bool actionPosted;
 
@@ -54,7 +57,34 @@ internal static unsafe class GiveBack
     /// </summary>
     public static void NoteOwnInput(bool call, uint? lastBefore = null)
     {
+        if (call) RequireAway();
         lock (Lock) Own.Note(call, Now, lastBefore ?? LastInput());
+    }
+
+    /// <summary>The person has not used the keyboard or the mouse for `ms`; the helper's own input does not count.</summary>
+    public static bool PersonAway(int ms)
+    {
+        lock (Lock) return Own.PersonIdle(LastInput(), Now) is { } idle && idle >= ms;
+    }
+
+    /// <summary>
+    /// Before real input, and before anything that brings a window forward:
+    /// throws once the person is back, if the action may only go on without them.
+    /// </summary>
+    public static void RequireAway()
+    {
+        int ms;
+        lock (Lock) ms = requiredAway;
+        if (ms == 0) return;
+        // Between batches a few milliseconds apart GetLastInputInfo shows only our own.
+        if (Input.PersonActs())
+        {
+            lock (Lock) Own.PersonSeen(Now);
+        }
+        if (!PersonAway(ms))
+        {
+            throw new HelperError("front_not_allowed", "the user came back to the computer, and lets agents bring windows to the front only when away, so the step was stopped. Part of it may have arrived: look at the app before going on");
+        }
     }
 
     /// <summary>
@@ -111,6 +141,8 @@ internal static unsafe class GiveBack
         public bool Refuse;
         /// <summary>The user never lends the front: FrontKeeper looks after it instead.</summary>
         public bool Kept;
+        /// <summary>The person is away, for at least this long; 0: not asked.</summary>
+        public int AwayMs;
         public uint Since;
         public HashSet<HWND> TargetWindowsBefore = [];
         public System.Drawing.Point? CursorBefore;
@@ -125,6 +157,7 @@ internal static unsafe class GiveBack
     public static Scope Begin(Params p, bool refuseForeground)
     {
         CancelRecheck();
+        lock (Lock) requiredAway = 0;
         var scope = new Scope();
         ControlTarget target;
         try
@@ -135,10 +168,27 @@ internal static unsafe class GiveBack
         {
             return scope;
         }
-        if (!refuseForeground) WaitForUser();
+        int awayMs = Math.Max(0, p.Int("awayMs") ?? 0);
+        if (awayMs == 0 || !PersonAway(awayMs)) AwayFront.Back();
+        if (awayMs > 0)
+        {
+            AwayFront.Used = true;
+            if (PersonAway(awayMs))
+            {
+                scope.AwayMs = awayMs;
+                AwayFront.Begin(target, awayMs);
+            }
+            else if (!refuseForeground) throw new HelperError("front_not_allowed", "the user is at the computer, and lets agents bring windows to the front only when away; nothing was sent");
+            // With the person there it works as if they never lend the front.
+            else p.Raw["neverFront"] = true;
+        }
+        // Nobody to wait for: RequireAway stops the action at their first input.
+        if (!refuseForeground && awayMs == 0) WaitForUser();
         Input.ForgetPointerEnd();
+        if (scope.AwayMs > 0 && !refuseForeground) Input.WatchPerson();
         lock (Lock)
         {
+            requiredAway = refuseForeground ? 0 : scope.AwayMs;
             keysSettleUntil = 0;
             actionPosted = false;
             scope.Since = LastInput();
@@ -215,6 +265,12 @@ internal static unsafe class GiveBack
     {
         // The action is over (it may have thrown inside a UIA call).
         CallDone();
+        lock (Lock) requiredAway = 0;
+        if (scope.AwayMs > 0)
+        {
+            AwayFront.End();
+            if (!PersonAway(scope.AwayMs)) return AwayFront.Back();
+        }
         if (scope.Kept)
         {
             bool anything;

@@ -95,6 +95,17 @@ async function mount(r: FactoryBotRow, port: BotSettingsPort, extra: { onBack?: 
 }
 
 describe('BotSettingsPage', () => {
+  it('where a bot only keeps files, its switch turned on and off again is no change', async () => {
+    setBotCommandPort({ ...commandPort(true), read: async () => ({ ok: true, available: false, files: true, enabled: true, entries: [], rules: [] }) });
+    const onDirtyChange = vi.fn();
+    const port: BotSettingsPort = { update: vi.fn(async () => ({ ok: true })), act: vi.fn(async () => ({ ok: true })), remove: vi.fn(async () => ({ ok: true })) };
+    await mount(row(), port, { onDirtyChange });
+    for (const dirty of [true, false]) {
+      await act(async () => q<HTMLButtonElement>('[data-testid="bot-commands-switch"]')!.click());
+      expect(onDirtyChange).toHaveBeenLastCalledWith(dirty);
+    }
+  });
+
   it('holds every setting of the bot and saves the form fields with one Save, through the calls the profile and the Settings row used', async () => {
     const commands = commandPort(true);
     setBotCommandPort(commands);

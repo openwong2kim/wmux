@@ -464,6 +464,7 @@ export class PlaywrightEngine {
     if (info.workspaceBackend) {
       this.workspaceBackend = info.workspaceBackend;
     }
+    if (info.targetsScoped) this.mainNamesTargets = true;
     // Same rule for the live write-scope marker: only a present value moves it.
     // It is the ONE signal that tells this lane it is on Live Chrome and has a
     // gate to apply — wsEndpoint cannot serve, because main withholds that from
@@ -474,6 +475,13 @@ export class PlaywrightEngine {
     }
     if (typeof info.profile === 'string') this.mainReportsProfile = true;
   }
+
+  /**
+   * Main answers with the caller's own targets. A page it does not name is then
+   * somebody else's (another workspace's, a bot's, a window of the app), so
+   * "the first page that is not the shell" is no longer a way to find one.
+   */
+  private mainNamesTargets = false;
 
   /** The live write-scope policy as main last reported it. undefined until a
    *  cdp.info response has said, and on every non-live backend. */
@@ -1056,7 +1064,7 @@ export class PlaywrightEngine {
       const fresh = all.filter((p) => !seen.has(p));
       for (const p of fresh) seen.add(p);
       if (fresh.length === 0) return null;
-      return surfaceId
+      return surfaceId || this.mainNamesTargets
         ? this.matchPinnedPage(fresh, targetId, url)
         : fresh.find((p) => !this.isShellPage(p.url())) ?? null;
     };
@@ -1633,7 +1641,7 @@ export class PlaywrightEngine {
         // only produced by the old lenient 'unscoped' outcome — so this
         // workspace-blind pick is unreachable. Kept as the last line of defense
         // if a future context shape reintroduces it.
-        if (!surfaceId) {
+        if (!surfaceId && !this.mainNamesTargets) {
           const allPages = this.getAllPages();
           console.error(`[PlaywrightEngine] Attempt ${attempt}: ${allPages.length} pages in ${this.browser?.contexts().length ?? 0} contexts`);
 
@@ -1919,7 +1927,7 @@ export class PlaywrightEngine {
         // Fallback: find any page target that isn't the Electron shell.
         // Strict surface targeting (#517): only when NO explicit surfaceId was
         // requested — an explicit surface must match by targetId or fail.
-        if (!webviewTarget && !surfaceId) {
+        if (!webviewTarget && !surfaceId && !this.mainNamesTargets) {
           webviewTarget = targetInfos.find(
             (t) => t.type === 'page' && !this.isShellPage(t.url) && t.url !== 'about:blank',
           );
@@ -2047,7 +2055,7 @@ export class PlaywrightEngine {
 
       // Strict surface targeting (#517): the any-non-shell fallback only runs
       // when no explicit surfaceId was requested.
-      if (!jsonTarget && !surfaceId) {
+      if (!jsonTarget && !surfaceId && !this.mainNamesTargets) {
         jsonTarget = targets.find(
           (t) => t.type === 'page' && !this.isShellPage(t.url) && t.url !== 'about:blank',
         );

@@ -92,6 +92,21 @@ export function contentHash(data: string | Buffer): string {
 const HASH_RE = /^[0-9a-f]{64}$/;
 const isHash = (v: unknown): v is string | null => v === null || (typeof v === 'string' && HASH_RE.test(v));
 
+/** As readContent, for a file too big to read on main's thread. */
+export async function readContentAsync(abs: string): Promise<{ hash: string; size: number } | null> {
+  try {
+    const h = createHash('sha256');
+    let size = 0;
+    for await (const chunk of fs.createReadStream(abs)) {
+      h.update(chunk as Buffer);
+      size += (chunk as Buffer).length;
+    }
+    return { hash: h.digest('hex'), size };
+  } catch {
+    return null;
+  }
+}
+
 /** What a file holds now; null: nothing is there, or it cannot be read. */
 export function readContent(abs: string): { hash: string; size: number } | null {
   try {
@@ -216,10 +231,11 @@ export class BotFileRecords {
   }
 
   /** Record a write that is about to run. `content`: the file's whole content
-   *  after it, as far as main can tell (an Edit's is worked out); `clean`:
+   *  after it, as far as main can tell (an Edit's is worked out), or `holds`
+   *  what that is by hash; `clean`:
    *  that is what the bot wrote whole, from a conversation without outside
    *  text. Null: it may not run. The mark only goes on here. */
-  writing(botId: string, rel: string, abs: string, w: { outside: boolean; content?: string; clean?: boolean }): PendingWrite | null {
+  writing(botId: string, rel: string, abs: string, w: { outside: boolean; content?: string; holds?: { hash: string; size: number }; clean?: boolean }): PendingWrite | null {
     const d = this.load();
     if (!d || !BOT_ID_RE.test(botId)) return null;
     const before = this.get(botId, rel);
@@ -227,20 +243,21 @@ export class BotFileRecords {
     // both is not known then.
     const { pending: unfinished, ...rest } = before ?? ({} as BotFileRecord);
     const prior: BotFileRecord | null = !before ? null : unfinished ? { path: rest.path, hash: null, outside: rest.outside, at: rest.at } : before;
-    const next = w.content === undefined ? null : { hash: contentHash(w.content), size: Buffer.byteLength(w.content) };
+    const next = w.holds ? w.holds : w.content === undefined ? null : { hash: contentHash(w.content), size: Buffer.byteLength(w.content) };
     const pending: PendingWrite = { was: readContent(abs)?.hash ?? null, next: next?.hash ?? null, ...(w.clean && next ? { clean: true as const } : {}), prior };
     const outside = w.outside || before?.outside === true;
     const data = this.put(d, botId, { path: rel.split(path.sep).join('/'), hash: null, outside, at: this.now(), pending }, !w.clean && outside && next ? next : undefined);
     return data !== null && this.save(data) ? pending : null;
   }
 
-  /** The write `call` ended: the record follows what the file holds now. */
-  ended(botId: string, rel: string, abs: string, call: PendingWrite, how: WriteEnd): void {
+  /** The write `call` ended: the record follows what the file holds now
+   *  (`holds`, when the caller read it already). */
+  ended(botId: string, rel: string, abs: string, call: PendingWrite, how: WriteEnd, holds?: { hash: string; size: number } | null): void {
     const d = this.load();
     const r = this.get(botId, rel);
     // A later write of the same file runs: its end decides.
     if (!d || !r || r.pending !== call) return;
-    const now = readContent(abs);
+    const now = holds === undefined ? readContent(abs) : holds;
     const landed = how === 'done' || (now !== null && now.hash === call.next && now.hash !== call.was);
     if (!landed && (now?.hash ?? null) === call.was) {
       const bots = new Map(d.bots);
@@ -344,6 +361,17 @@ export class BotFileRecords {
    *  outside text is there already, by content (remember). */
   saveMoved(): boolean {
     return !this.unsaved || !this.data || this.save(this.data);
+  }
+
+  /** The file is the owner's again (they put their version back): nothing is
+   *  recorded at its path. */
+  release(botId: string, rel: string): void {
+    const d = this.load();
+    const files = d?.bots.get(botId);
+    if (!d || !files?.has(keyOf(rel))) return;
+    const next = new Map(files);
+    next.delete(keyOf(rel));
+    this.save({ ...d, bots: new Map(d.bots).set(botId, next) });
   }
 
   /** What the bot made takes up: of what is still where it is recorded, and
