@@ -2607,7 +2607,7 @@ export const ko = {
   'room.notice.bot.error': "{bot}: 오류가 발생했습니다",
   'room.notice.bot.signedOut': "{bot}: Claude에 로그인되어 있지 않습니다",
   'room.notice.conversation.refused': "{bot}: 이 대화에서는 일부를 하지 못했습니다",
-  'room.notice.conversation.refused.body': "이 대화는 외부 글이나 로그인된 데이터를 읽어서 일부 작업이 막혀 있습니다. 새 대화는 그 내용 없이 시작해 보낸 메시지를 다시 받습니다. 지금 대화는 잊습니다.",
+  'room.notice.conversation.refused.body': "여기서 외부 글이나 로그인된 데이터를 읽어서 일부 작업을 하지 않습니다. 새 대화에서는 읽은 내용 없이 보낸 메시지를 다시 받습니다. 이 채팅은 그대로 남습니다.",
   'room.signIn': "로그인",
   'room.notice.worker.reportAfterEnd': "\"{title}\" 워커가 작업이 끝난 뒤 보고했어요",
   'room.notice.worker.reportAfterEnd.body': "작업이 이미 끝나서 보고가 기록되지 않았고 작업은 그대로예요. 작업을 시작한 봇에게 워커의 메시지와 함께 알렸어요.",

@@ -3354,7 +3354,7 @@ export const zh = {
   'room.notice.bot.error': "{bot} 出错了",
   'room.notice.bot.signedOut': "{bot} 未登录 Claude",
   'room.notice.conversation.refused': "{bot} 在此对话中无法完成全部内容",
-  'room.notice.conversation.refused.body': "此对话读取过外部文本或登录后的数据，因此部分操作受到限制。新对话会重新收到你的消息，并且不含这些内容；当前对话随后会被遗忘。",
+  'room.notice.conversation.refused.body': "它在这里读取过外部文本或登录后的数据，因此有些操作不会执行。在新对话中，它会重新收到你的消息，但不带读过的内容。此聊天会保留。",
   'room.signIn': "登录",
   'room.notice.worker.reportAfterEnd': "“{title}”的工作者在任务结束后提交了报告",
   'room.notice.worker.reportAfterEnd.body': "任务已结束，因此报告未被记录，任务保持原样。已唤醒启动该任务的机器人，并附上工作者的消息。",

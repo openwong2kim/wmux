@@ -439,6 +439,7 @@ export function runningWakeOf(botId: string): RunningWake | null {
     reasonKind: r.kind,
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
     ...(ownerCardId ? { ownerCardId } : {}),
+    ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),
   };
 }
 
@@ -870,7 +871,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     wakeGuest: (item) => getWakeTaint()?.wakeGuest(item) ?? 'unknown',
     wakeContext: (profile, item) => wakeContext(contextPorts(profile.id), profile, item),
     wakeImages: (profile, item) => wakeImagesOf(getRoomWriter(), getRoomAttachmentStore(), profile, item),
-    offerFreshRun: (profile, item) => offerFreshRun(getRoomWriter(), profile, item),
+    offerFreshRun: (profile, item, conversation) => offerFreshRun(getRoomWriter(), profile, item, conversation),
     onTurnDone: (profile, item) => getHandoffRouter()?.closeAnsweredInChat(profile.id, item),
     // The runtime starts before these modules (modules.ts): a wake restored
     // at launch waits for its handoff, thread and routine to be readable.

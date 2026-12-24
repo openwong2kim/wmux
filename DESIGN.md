@@ -1177,8 +1177,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   signed-in data, one system card says so and takes one secondary **Run it in
   a new conversation** under the text. It sends the owner's message again,
   photos with it, to a new conversation; the card then reads "Sent again in a
-  new conversation" and takes no second press. A message already sent again
-  gets no such card. Refusals and read-only as for Run again above.
+  new conversation" and takes no second press. No card when a new
+  conversation would be held back the same way. Refusals and read-only as for
+  Run again above.
 - **Working rail (owner decision 2026-10-14):** what is happening now sits
   in one rail right above the composer, never at the end of the history.
   Each bot whose turn runs, on one line: a steady 6px muted dot, "<name>

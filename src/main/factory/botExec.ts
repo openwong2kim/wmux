@@ -97,7 +97,7 @@ function unattendedReason(botId: string): string {
   const live = conversationMarks(botId) !== null;
   if (live && conversationSignedIn(botId)) return signedInRefusal('run commands or edit files', botId);
   if (live && conversationTainted(botId)) {
-    noteMarkRefusal(botId);
+    noteMarkRefusal(botId, 'tainted');
     return 'this conversation has taken in outside text, so commands and file edits do not run in it';
   }
   return UNATTENDED;

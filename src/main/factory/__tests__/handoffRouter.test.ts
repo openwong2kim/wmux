@@ -1140,6 +1140,8 @@ describe('closing questions nobody needs to answer (A5)', () => {
     // Nor do words to the room that only its coordinator got.
     expect(await h.router.closeAnsweredInChat(other.id, { ...ownerWake('general', now), reason: { kind: 'human', text: 'Hi', source: 'desktop', lead: true } })).toEqual([]);
     expect(await h.router.closeAnsweredInChat(other.id, ownerWake('general', now))).toEqual([greeting.handoffId]);
+    // Nor does a message sent again (freshRun.ts), whose words are older.
+    expect(await h.router.closeAnsweredInChat(lead.id, { ...ownerWake('pr:github.com/acme/app#2', now + 10), reason: { kind: 'human', text: 'Hi', source: 'desktop', fresh: 'conv-1' } })).toEqual([]);
     // A wake that is not the owner's words closes nothing.
     expect(await h.router.closeAnsweredInChat(lead.id, { ...ownerWake('pr:github.com/acme/app#2', now + 10), reason: { kind: 'manual', by: 'human' } })).toEqual([]);
     expect(h.wakes).toEqual([]);

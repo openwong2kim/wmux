@@ -1728,7 +1728,8 @@ export class HandoffRouter {
    *  Returns the handoff ids closed or answered. */
   closeAnsweredInChat(botId: string, item: Pick<WakeItem, 'reason' | 'threadId' | 'workspaceId' | 'enqueuedAt'>): Promise<string[]> {
     const r = item.reason;
-    if (r.kind !== 'human') return Promise.resolve([]);
+    // A message sent again (freshRun.ts) answers nothing asked since.
+    if (r.kind !== 'human' || r.fresh) return Promise.resolve([]);
     const said = item.threadId ?? 'general';
     // Words to the whole room (every bot, or its coordinator for it) are
     // not a 1:1 answer.

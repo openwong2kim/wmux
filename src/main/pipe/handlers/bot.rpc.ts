@@ -326,7 +326,7 @@ export function registerBotRpcHandlers(
       // Nor from a conversation that took in outside text: the owner's words
       // in it do not make what it read clean.
       if ((setJobPorts.conversationTainted ?? conversationTainted)(botId) !== false) {
-        noteMarkRefusal(botId);
+        noteMarkRefusal(botId, 'tainted');
         return refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
       }
     }

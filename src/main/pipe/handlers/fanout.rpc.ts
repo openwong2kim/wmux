@@ -2048,7 +2048,7 @@ export function registerFanOutRpc(
       conversationTainted: gatewayConversationTainted,
     });
     if (gatewayRefusal) {
-      if (bot && gatewayConversationTainted && !gatewayWakeTainted) noteMarkRefusal(bot.botId);
+      if (bot && gatewayConversationTainted && !gatewayWakeTainted) noteMarkRefusal(bot.botId, 'tainted');
       return deny('FAILED_PRECONDITION', gatewayRefusal);
     }
 

@@ -48,7 +48,7 @@ export function handWakeVerdict(botId: string): ReturnType<HandSendPorts['wake']
   if (!item) return { ok: false, code: 'not_owner_words', message: 'only a turn your owner started may send to a pane' };
   const signedInByHandedRead = !signedInHeldForWake(botId) && conversationMarks(botId)?.signedIn === true && getHandReads().onlyHandedMarks(botId);
   if (runningWakeTainted(botId) || (conversationSignedIn(botId) && !signedInByHandedRead)) {
-    if (!runningWakeTainted(botId)) noteMarkRefusal(botId);
+    if (!runningWakeTainted(botId)) noteMarkRefusal(botId, 'signedIn');
     return { ok: false, code: 'tainted', message: 'this turn carries outside text, so it sends nothing to a pane' };
   }
   // The owner's own message, an answered handoff, or the owner's Run.

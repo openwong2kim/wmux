@@ -524,11 +524,14 @@ export function groupRoundRefusal(writer: RoomWriter, ports: Partial<FactoryRoom
   let lines = 0;
   let own = 0;
   let after = Date.now();
+  const again = runningWake(ports, bot.botId)?.sentAgainAt;
   // A scan, newest first, that stops at the owner's last message there, or
   // at a quiet gap (GROUP_ROUND_LIMITS.QUIET_MS) before the next card.
   writer.find(bot.workspaceId, (c) => {
     if (c.threadId !== threadId) return false;
     if (after - c.at > GROUP_ROUND_LIMITS.QUIET_MS) return true;
+    // The owner's message sent again opens a round of its own.
+    if (again !== undefined && c.at < again) return true;
     after = c.at;
     if (c.kind === 'human' && c.actor.kind === 'human') return true;
     if (c.groupTurn === true && c.actor.kind === 'bot') {

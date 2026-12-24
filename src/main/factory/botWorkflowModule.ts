@@ -79,7 +79,7 @@ export function registerWorkflowRpc(router: FactoryRouter, p: WorkflowPorts): vo
     // Nor from a conversation that took in outside text, on any words.
     const tainted = (): boolean => (p.conversationTainted ?? conversationTainted)(bot.id) !== false;
     if (tainted()) {
-      noteMarkRefusal(bot.id);
+      noteMarkRefusal(bot.id, 'tainted');
       return refuse('FAILED_PRECONDITION', `workflow.create: ${TAINTED_CONVERSATION_SAVES_NOTHING}`);
     }
     if (!validateWorkflowInput(params)) return refuse('INVALID_ARGUMENT', 'provide a stable clientWorkflowId, title and one to eight titled step prompts');

@@ -9,7 +9,7 @@
 // when the attempt ends; its PreToolUse hook and canUseTool both ask it.
 
 import { GUEST_TURN_SURFACE_REFUSAL, LOOK_TURN_SURFACE_REFUSAL } from '../../shared/botSurface';
-import { conversationMaybeSignedIn, markConversationSaved, signedInRefusal } from './conversationMarks';
+import { conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import { redactStoredSecrets } from './secretRedaction';
 import { guestGateProvenance, lookGate } from './wakeTaint';
 
@@ -102,7 +102,10 @@ export class BotWebGate {
     }
     if (!on) return 'the owner switched web search off for this bot';
     // Unknown reads as signed in, also after the wake that could not be told.
-    if (conversationMaybeSignedIn(this.botId)) return signedInRefusal('search the web', this.botId);
+    if (conversationMaybeSignedIn(this.botId)) {
+      noteMarkRefusal(this.botId, 'maybeSignedIn');
+      return signedInRefusal('search the web', this.botId);
+    }
     return null;
   }
 

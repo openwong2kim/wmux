@@ -1221,26 +1221,32 @@ describe('BotRuntime', () => {
     const say = (n: number, more: object = {}) => r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 0, reason: { kind: 'human', text: `do ${n}`, source: 'desktop', clientMessageId: `m-${n}`, runId: `run-${n}`, ...more } })!;
     const turn = async (item: { id: string }, during: () => void) => { await settle(); during(); r.adapters.at(-1)!.end(); await settle(10); return r.queue.get(item.id)?.state; };
     // Marked and refused in one turn: a new conversation would end the same way.
-    expect(await turn(say(1), () => { markConversation(id, 'tainted'); noteMarkRefusal(id); })).toBe('done');
+    expect(await turn(say(1), () => { markConversation(id, 'tainted'); noteMarkRefusal(id, 'tainted'); })).toBe('done');
     expect(offered).toEqual([]);
     // Marked before it, but nothing refused; then refused.
     expect(await turn(say(2), () => undefined)).toBe('done');
+    // Refused by a mark this turn brought in itself, not by the one held before it.
+    expect(await turn(say(4), () => { markConversation(id, 'signedIn'); signedInRefusal('run commands or edit files', id); })).toBe('done');
+    expect(offered).toEqual([]);
     const refused = say(3);
     expect(await turn(refused, () => { signedInRefusal('run commands or edit files', id); })).toBe('done');
     expect(offered).toEqual([refused.id]);
     const old = conversationId(id);
     // Sent again: a clean conversation, the same message, and no second offer.
-    const again = say(3, { fresh: true });
+    const again = say(3, { fresh: old });
     expect(again.id).not.toBe(refused.id);
-    expect(say(3, { fresh: true }).id).toBe(again.id);
+    expect(say(3, { fresh: old }).id).toBe(again.id);
     expect(await turn(again, () => {
       expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
       expect(conversationId(id)).not.toBe(old);
-      noteMarkRefusal(id);
+      noteMarkRefusal(id, 'tainted');
     })).toBe('done');
     expect(r.adapters.at(-1)!.started?.resumeSessionId).toBeUndefined();
     expect(r.adapters.at(-1)!.prompts.at(-1)).toMatch(/do 3[\s\S]*check before you do anything twice/);
     expect(offered).toEqual([refused.id]);
+    // An older card pressed later ends no other conversation than its own.
+    const next = conversationId(id);
+    expect(await turn(say(2, { fresh: old }), () => { expect(conversationId(id)).toBe(next); })).toBe('done');
   });
 
   it('a conversation shown a mail\'s card with a signed-in task\'s data searches nothing, also after a restart, and is marked with nothing else', async () => {

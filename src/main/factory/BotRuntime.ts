@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, holdSignedInForWake, markConversation, maybeSignedInNoted, noteMarkRefusal, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusal, type ConversationMarks } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, markConversation, maybeSignedInNoted, noteMarkRefusal, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -360,7 +360,7 @@ export interface BotRuntimePorts {
   /** A turn on the owner's message ended in which the bot was refused
    *  something because of what its conversation held before that turn: offer
    *  the message again in a new one (freshRun.ts). */
-  offerFreshRun?: (profile: BotProfile, item: WakeItem) => void;
+  offerFreshRun?: (profile: BotProfile, item: WakeItem, conversation: string) => void;
   /** The photos of the owner message a `human` wake answers (its card in
    *  the room's store, roomAttachments.ts): base64 JPEG, and how many are
    *  gone. Null or absent: none. */
@@ -558,6 +558,9 @@ export class BotRuntime {
   private disposed = false;
   /** Held wakes the owner let through by resuming their bot (this app run). */
   private readonly released = new Set<string>();
+  /** What the bot's conversation held before each wake's first attempt
+   *  (this app run): a new one is without it. */
+  private readonly heldAtStart = new Map<string, ReadonlySet<HeldBack>>();
   /** Network retries spent per wake (this app run). */
   private readonly transientRetries = new Map<string, number>();
 
@@ -1449,7 +1452,9 @@ export class BotRuntime {
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
         // What this conversation has not taken in stays out of it; the owner's
         // own words stay, without the bot's title they repeat.
-        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c.marks) === null ? [c]
+        // Sent again to a new conversation: nor what would keep it off the web.
+        const bringsBack = (c: RoomCard): boolean => r.kind === 'human' && !!r.fresh && c.marks?.botId === profile.id && !!c.marks.ofWake && !!c.marks.signedIn;
+        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (bringsBack(c) ? [] : cardMarkNews(profile.id, c.marks) === null ? [c]
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
           : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn ? c.marks : undefined) }] : []));
         for (const c of shown) noteWordsShown(profile.id, c.marks);
@@ -1522,8 +1527,6 @@ export class BotRuntime {
     const ownConversation = guestWake || this.googleWake(item) || look;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
-    // What the conversation held before this turn: a new one is without it.
-    let heldBefore = false;
     // A look that reached the model (its end is recorded; one dropped
     // before, by the engine re-check, is not).
     let lookRan = false;
@@ -1552,8 +1555,10 @@ export class BotRuntime {
         outcome = 'done';
         return;
       }
-      takeMarkRefusal(botId);
-      if (item.reason.kind === 'human' && item.reason.fresh && !ownConversation) this.forgetConversation(botId);
+      takeMarkRefusals(botId);
+      // Once: by a retry the bot is in the new one.
+      if (item.reason.kind === 'human' && item.reason.fresh && !ownConversation
+        && item.reason.fresh === (conversationId(botId) ?? this.deps.sessions.get(botId)?.conversation)) this.forgetConversation(botId);
       const s = this.session(profile, { ephemeral: ownConversation });
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
@@ -1562,8 +1567,7 @@ export class BotRuntime {
         return;
       }
       if (run) run.adapter = s.live.adapter;
-      const held = conversationMarks(botId);
-      heldBefore = !s.live.ephemeral && (held?.tainted === true || held?.signedIn === true || maybeSignedInNoted(botId));
+      if (!this.heldAtStart.has(item.id)) this.heldAtStart.set(item.id, heldBack(botId));
       const signedIn = this.wakeSignedIn(item);
       // My Hermes: the owner's own message only, checked on every turn
       // (myHermesTurn.ts) before the wake marks the conversation: a refused
@@ -1588,7 +1592,7 @@ export class BotRuntime {
           routine,
         });
         if (refusal) {
-          if (refusal.code === 'notAttended') noteMarkRefusal(botId);
+          if (refusal.code === 'notAttended' && ports.ownHermesRoomClean?.(profile) === true) for (const by of heldBack(botId)) noteMarkRefusal(botId, by);
           // A routine refused until the owner acts is paused, so its note is
           // posted once, not at every slot: a wake of one already paused for
           // that tells nothing new.
@@ -1702,10 +1706,11 @@ export class BotRuntime {
       else errorMessage = String(err);
     } finally {
       releaseWakeHold(botId);
-      const refused = takeMarkRefusal(botId);
-      if (refused && heldBefore && outcome === 'done' && item.reason.kind === 'human' && !item.reason.fresh && !item.reason.suggestion) {
+      const refused = takeMarkRefusals(botId);
+      const conversation = conversationId(botId);
+      if (conversation && outcome === 'done' && item.reason.kind === 'human' && !item.reason.suggestion && [...refused].some((by) => this.heldAtStart.get(item.id)?.has(by))) {
         try {
-          ports.offerFreshRun?.(profile, item);
+          ports.offerFreshRun?.(profile, item, conversation);
         } catch (err) {
           console.warn(`[factory] ${item.id} was not offered again: ${String(err)}`);
         }
@@ -1721,6 +1726,7 @@ export class BotRuntime {
         }
       }
       this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true);
+      if (this.deps.queue.get(item.id)?.state !== 'queued') this.heldAtStart.delete(item.id);
     }
   }
 

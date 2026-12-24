@@ -59,7 +59,7 @@ let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
  *  conversation starts, and of every taint that is not a handed read's own. */
-let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => void; other?: (botId: string) => void } | null = null;
+let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => void; other?: (botId: string) => void; blocked?: (botId: string) => boolean } | null = null;
 
 /** A conversation starts (or is resumed) for `botId`. `fresh`: a new
  *  conversation of the bot's own (not a resumed one, not a guest's), the
@@ -239,31 +239,41 @@ export function conversationTainted(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.tainted !== false;
 }
 
-/** Bots refused something in their running turn because of what their
- *  conversation holds, not of the turn itself: a new conversation could do it
- *  (freshRun.ts). */
-const refusedByMark = new Set<string>();
+/** What a conversation may hold that refuses something: its marks, the web
+ *  gate's note (conversationMaybeSignedIn), or panes it read (handGrants.ts). */
+export type HeldBack = keyof ConversationMarks | 'maybeSignedIn' | 'reads';
 
-export function noteMarkRefusal(botId: string): void {
-  refusedByMark.add(botId);
+/** What refused each bot something in its running turn, when it was what its
+ *  conversation holds and not the turn itself (freshRun.ts). */
+const refusedBy = new Map<string, Set<HeldBack>>();
+
+export function noteMarkRefusal(botId: string, by: HeldBack): void {
+  refusedBy.set(botId, (refusedBy.get(botId) ?? new Set()).add(by));
 }
 
-/** What a marked conversation is answered, noted when it is a refusal
- *  (`not_authorized`) and not an approval card or a mistake in the call. */
-export function notingRefusal(botId: string, answer: unknown): unknown {
-  if ((answer as { code?: unknown } | null)?.code === 'not_authorized') noteMarkRefusal(botId);
-  return answer;
+/** What noteMarkRefusal was told since this was last asked. */
+export function takeMarkRefusals(botId: string): ReadonlySet<HeldBack> {
+  const out = refusedBy.get(botId) ?? new Set<HeldBack>();
+  refusedBy.delete(botId);
+  return out;
 }
 
-/** Whether noteMarkRefusal was called since the last time this was asked. */
-export function takeMarkRefusal(botId: string): boolean {
-  return refusedByMark.delete(botId);
+/** What the bot's own live conversation holds now; nothing for a wake's own. */
+export function heldBack(botId: string): ReadonlySet<HeldBack> {
+  const out = new Set<HeldBack>();
+  const m = marks.get(botId);
+  if (!m || ofWake.has(botId)) return out;
+  if (m.tainted) out.add('tainted');
+  if (m.signedIn) out.add('signedIn');
+  if (maybeSignedIn.has(botId)) out.add('maybeSignedIn');
+  if (handHooks?.blocked?.(botId) !== false) out.add('reads');
+  return out;
 }
 
 /** What bot `botId` is told when its conversation, holding data from a
  *  signed-in task, asks to move it somewhere: `what` names the refused act. */
 export function signedInRefusal(what: string, botId: string): string {
-  noteMarkRefusal(botId);
+  noteMarkRefusal(botId, 'signedIn');
   return `this conversation holds data from a signed-in task, so it can't ${what}; reply to the owner in your 1:1 instead (room_post with thread_id "dm:${botId}")`;
 }
 
@@ -295,6 +305,6 @@ export function __resetConversationMarksForTesting(): void {
   ids.clear();
   ofWake.clear();
   maybeSignedIn.clear();
-  refusedByMark.clear();
+  refusedBy.clear();
   listener = null;
 }

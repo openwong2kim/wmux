@@ -98,7 +98,7 @@ export function workItemTextRefusal(botId: string, p: Pick<WorkItemPorts, 'guest
     if (p.guestSourced(botId) !== false) return GUEST_TURN_STARTS_NO_WORKERS;
     if (p.wakeTainted(botId) !== false) return WORK_ITEM_TEXT_REFUSAL;
     if (p.conversationTainted(botId) !== false) {
-      noteMarkRefusal(botId);
+      noteMarkRefusal(botId, 'tainted');
       return `${WORK_ITEM_TEXT_REFUSAL} (${TAINTED_CONVERSATION_SAVES_NOTHING})`;
     }
     return null;

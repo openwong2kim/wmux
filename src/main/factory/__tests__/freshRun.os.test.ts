@@ -4,22 +4,31 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ThreadId } from '../../../shared/room';
 import { offerFreshRun, runFromCard } from '../freshRun';
+import { humanRunId } from '../humanMessage';
 import { RoomWriter } from '../roomWriter';
 import { WakeQueue, wakeQueuePath } from '../wakeQueue';
 
 const BOT = { id: 'bot-0a1b2c3d', name: 'Ada', workspaceId: 'ws1' };
 let dir = '';
+let queues: WakeQueue[] = [];
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-fresh-run-')); });
-afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => {
+  // Its writes end before the folder goes.
+  await Promise.all(queues.map((q) => q.flush()));
+  queues = [];
+  fs.rmSync(dir, { recursive: true, force: true });
+});
 
 function rig(enabled = () => true) {
   const writer = new RoomWriter({ dir: path.join(dir, 'rooms'), log: () => undefined });
   const queue = new WakeQueue(wakeQueuePath(dir), { isBotEnabled: enabled });
+  queues.push(queue);
   const threadId = `dm:${BOT.id}` as ThreadId;
-  const item = queue.enqueue({ botId: BOT.id, workspaceId: 'ws1', threadId, priority: 0, reason: { kind: 'human', text: 'Run the tests', source: 'desktop', clientMessageId: 'm-1', runId: 'run-c-1' } })!;
-  offerFreshRun(writer, BOT, item);
-  offerFreshRun(writer, BOT, item);
-  const cards = writer.read('ws1', { threadId }).cards;
+  const owner = writer.append({ workspaceId: 'ws1', threadId, kind: 'human', actor: { kind: 'human' }, title: 'Run the tests' })!;
+  const item = queue.enqueue({ botId: BOT.id, workspaceId: 'ws1', threadId, priority: 0, reason: { kind: 'human', text: 'Run the tests', source: 'desktop', clientMessageId: 'm-1', runId: humanRunId(owner.id) } })!;
+  offerFreshRun(writer, BOT, item, 'conv-1');
+  offerFreshRun(writer, BOT, item, 'conv-1');
+  const cards = writer.read('ws1', { threadId }).cards.filter((c) => c.kind !== 'human');
   return { writer, queue, item, cards };
 }
 
@@ -34,7 +43,7 @@ describe('Run it in a new conversation', () => {
     expect(writer.get('ws1', cards[0].id)?.state).toBe('resolved');
     const again = queue.list({ botId: BOT.id }).filter((w) => w.id !== item.id);
     expect(again).toHaveLength(1);
-    expect(again[0]).toMatchObject({ threadId: item.threadId, reason: { ...item.reason, fresh: true } });
+    expect(again[0]).toMatchObject({ threadId: item.threadId, reason: { ...item.reason, fresh: 'conv-1' } });
   });
 
   it('a bot switched off, or another card, sends nothing, and the card stays', async () => {
@@ -47,5 +56,24 @@ describe('Run it in a new conversation', () => {
     expect(await runFromCard(writer, queue, 'ws1', other.id)).toMatchObject({ ok: false, code: 'not_found' });
     // Its wake's record is gone.
     expect(await runFromCard(writer, { enqueue: () => null, get: () => null }, 'ws1', cards[0].id)).toMatchObject({ ok: false, code: 'not_found' });
+  });
+
+  it('words main sent as the owner\'s, with no message of theirs behind them, are not offered', () => {
+    const { writer, queue, item } = rig();
+    const before = writer.read('ws1', { threadId: item.threadId }).cards.length;
+    for (const runId of [undefined, 'run-c-gone']) {
+      const made = queue.enqueue({ botId: BOT.id, workspaceId: 'ws1', threadId: item.threadId, priority: 0, reason: { kind: 'human', text: 'Approved: a bot wrote this', source: 'desktop', ...(runId ? { runId } : {}) } })!;
+      offerFreshRun(writer, BOT, made, 'conv-1');
+    }
+    expect(writer.read('ws1', { threadId: item.threadId }).cards).toHaveLength(before);
+  });
+
+  it('a press that could not be saved keeps its button, and pressed again is still one message', async () => {
+    const { writer, queue, cards } = rig();
+    const flaky = { enqueue: (i: Parameters<WakeQueue['enqueue']>[0]) => queue.enqueue(i), get: (id: string) => queue.get(id), flush: () => Promise.reject(new Error('disk full')) };
+    expect(await runFromCard(writer, flaky, 'ws1', cards[0].id)).toMatchObject({ ok: false, code: 'not_started' });
+    expect(writer.get('ws1', cards[0].id)?.state).toBeUndefined();
+    expect(await runFromCard(writer, queue, 'ws1', cards[0].id)).toEqual({ ok: true });
+    expect(queue.list({ botId: BOT.id }).filter((w) => w.reason.kind === 'human' && w.reason.fresh)).toHaveLength(1);
   });
 });

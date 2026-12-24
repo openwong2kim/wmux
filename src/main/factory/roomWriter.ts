@@ -136,6 +136,8 @@ export interface RunningWake {
   /** An owner-message wake: the owner's `human` card that started it, which
    *  the cards the bot writes in its turn answer (wakeReplyTo). */
   ownerCardId?: string;
+  /** The owner's message sent again (freshRun.ts): when. */
+  sentAgainAt?: number;
 }
 
 type RoomPortsResolver = () => Partial<FactoryRoomPorts> | null;

@@ -72,7 +72,7 @@ import { fanoutTaskShortId } from '../../shared/fanoutCallerNudge';
 import type { WorkerSlots } from './workerSlots';
 import { getAgentSlots, type AgentSlots } from './agentSlots';
 import type { BotNoticeInput } from './botNotices';
-import { signedInRefusal } from './conversationMarks';
+import { noteMarkRefusal, signedInRefusal } from './conversationMarks';
 
 export const RECLAIMED_WORKERS_FILENAME = 'reclaimed-workers.json';
 export const RECLAIMED_WORKERS_VERSION = 1 as const;
@@ -1856,6 +1856,7 @@ async function resumeOnce(
     // a wake, and a conversation, that took in no outside text.
     if (ports.gatewayTask?.(taskId) === true
       && ((ports.senderTainted?.(by.botId) ?? true) !== false || (ports.senderConversationTainted?.(by.botId) ?? true) !== false)) {
+      noteMarkRefusal(by.botId, 'tainted');
       return refuse('not_now', 'a task with a signed-in connection resumes only from a wake and conversation that took in no outside text; the owner can resume it');
     }
     // What a signed-in task read stays in this conversation: no other
@@ -1865,6 +1866,7 @@ async function resumeOnce(
     }
     if (text && (ports.taskTainted?.(taskId) ?? true) === false
       && ((ports.senderTainted?.(by.botId) ?? true) !== false || (ports.senderConversationTainted?.(by.botId) ?? true) !== false)) {
+      noteMarkRefusal(by.botId, 'tainted');
       return refuse('not_now', 'a message from a wake or conversation that carried outside text goes only to a task started from outside text; resume without a message, or write it from a clean wake and conversation');
     }
     let budget: string | null = null;

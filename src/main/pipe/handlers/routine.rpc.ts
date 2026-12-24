@@ -59,7 +59,7 @@ import { ROUTINE_RPC, ROUTINE_LIMITS, type RoutineOwnerSetParams, type RoutineSe
 import { dmThreadId, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, notingRefusal } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
@@ -168,7 +168,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     // A routine runs later as clean work: none is saved from a conversation
     // that took in outside text, whatever the owner answered in it, but the
     // owner's own message there may have it proposed on their card.
-    if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return notingRefusal(bot.botId, proposeRoutine(bot, store, p, deps));
+    if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return proposeRoutine(bot, store, p, deps);
     const key = p.clientRoutineId ?? deps.defaultKey?.(bot.botId);
     return store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) });
   });
@@ -257,20 +257,25 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
  *  anything else is refused as before. Fails closed. */
 function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<RoutineSetParams>, deps: RoutineHandlerDeps): unknown {
   const refused = refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
+  // Refused by what the conversation holds (freshRun.ts).
+  const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' = 'tainted'): R => {
+    noteMarkRefusal(bot.botId, by);
+    return answer;
+  };
   try {
     // Before any card: a turn started from outside text, and a conversation
     // holding what a signed-in task read (a prompt could carry it out), or
     // none at all, save nothing.
     if ((deps.wakeTainted ?? runningWakeTainted)(bot.botId) !== false) return refused;
-    if ((deps.conversationSignedIn ?? conversationSignedIn)(bot.botId) !== false) return refused;
+    if ((deps.conversationSignedIn ?? conversationSignedIn)(bot.botId) !== false) return heldBack(refused, 'signedIn');
     const proof = (deps.ownerCard ?? runningOwnerCardProof)(bot.botId);
-    if (!proof) return refused;
+    if (!proof) return heldBack(refused);
     // Rewriting a routine the owner already trusts is not proposed.
-    if (p.routineId !== undefined) return refuse('not_authorized', ROUTINE_CHANGE_REFUSED);
+    if (p.routineId !== undefined) return heldBack(refuse('not_authorized', ROUTINE_CHANGE_REFUSED));
     // Left out, it runs where the owner asked, written into the routine so
     // the card and what is saved name the same thread.
     const thread = p.threadId === undefined ? proof.threadId : parseThreadId(p.threadId);
-    if (thread !== null && thread !== dmThreadId(bot.botId) && thread !== proof.threadId) return refuse('not_authorized', ROUTINE_THREAD_REFUSED);
+    if (thread !== null && thread !== dmThreadId(bot.botId) && thread !== proof.threadId) return heldBack(refuse('not_authorized', ROUTINE_THREAD_REFUSED));
     const checked = store.check(bot, { ...p, threadId: thread ?? p.threadId } as RoutineSetParams);
     if (!checked.ok) return checked;
     const service = (deps.approvals ?? getApprovalService)();

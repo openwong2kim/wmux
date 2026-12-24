@@ -631,7 +631,7 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
   // A plan the owner approves starts work later: none from a conversation
   // that took in outside text.
   if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) {
-    noteMarkRefusal(bot.botId);
+    noteMarkRefusal(bot.botId, 'tainted');
     return refusal('not_authorized', `plan.propose: ${TAINTED_CONVERSATION_SAVES_NOTHING}`);
   }
   const anyWorkspace = isCoordinatorBot(own);

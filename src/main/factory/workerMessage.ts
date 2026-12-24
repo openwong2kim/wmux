@@ -28,7 +28,7 @@ import { BOT_WORKER_MESSAGE_LIMITS, type BotWorkerMessageResult } from '../../sh
 import { isRemoteTask, type LedgerEntry } from '../../shared/ledger';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
 import { currentWakeId } from './wakeQueue';
-import { conversationMarks, conversationSignedIn, signedInRefusal } from './conversationMarks';
+import { conversationMarks, conversationSignedIn, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 
 export const WORKER_MESSAGE_TASK_RE = /^wtask-[A-Za-z0-9_-]{1,80}$/;
 
@@ -145,6 +145,7 @@ export async function deliverWorkerMessage(
     } catch {
       clean = false;
     }
+    if (!clean) noteMarkRefusal(botId, 'tainted');
     if (!clean) return refuse('not_now', 'a task with a signed-in connection takes messages only from a wake and conversation that took in no outside text');
   } else {
     // What a signed-in task read stays in this conversation: no other
@@ -166,6 +167,7 @@ export async function deliverWorkerMessage(
       tainted = true;
     }
     if (tainted) {
+      noteMarkRefusal(botId, 'tainted');
       return refuse('not_now', 'this task was started from clean input, and this wake or its conversation carried outside text: it takes messages only from a clean wake and conversation');
     }
   }

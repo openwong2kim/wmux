@@ -150,7 +150,7 @@ function proposeToOwner(bot: BotBinding, change: MemoryChange): ReturnType<NonNu
 }
 
 function refuseConversation(botId: string): Refusal {
-  noteMarkRefusal(botId);
+  noteMarkRefusal(botId, 'tainted');
   return refuse('not_authorized', MEMORY_CONVERSATION_REFUSAL);
 }
 

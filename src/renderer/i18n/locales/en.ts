@@ -3220,7 +3220,7 @@ export const en = {
   'room.notice.bot.error': "{bot} hit an error",
   'room.notice.bot.signedOut': "{bot} is signed out of Claude",
   'room.notice.conversation.refused': "{bot} could not do all of this here",
-  'room.notice.conversation.refused.body': "This conversation has read outside text or signed-in data, so some things are held back in it. A new conversation gets your message again and starts without that; this one is then forgotten.",
+  'room.notice.conversation.refused.body': "It has read outside text or signed-in data here, so it holds some things back. In a new conversation it gets your message again without what it read. This chat stays.",
   'room.signIn': "Sign in",
   'room.notice.worker.reportAfterEnd': "Worker of \"{title}\" reported after its task ended",
   'room.notice.worker.reportAfterEnd.body': "Its task had already ended, so the report was not recorded and the task stays as it was. The bot that started it was woken with the worker's message.",

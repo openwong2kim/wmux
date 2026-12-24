@@ -1319,7 +1319,8 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const signInBot = card.actor.kind === 'system' && card.notice?.code === 'bot.signedOut' && !readOnly && typeof card.refs?.botId === 'string' ? card.refs.botId : null;
   const [reviewing, setReviewing] = useState(false);
   const { title, body } = ownerCardText(card, botNames, undefined, t);
-  const foldable = body.length > SYSTEM_FOLD_CHARS || body.includes('\n');
+  // What the button of a held-back bot's card does shows whole.
+  const foldable = !isRerunCard(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
   const chip = !isConversationThread(card.threadId) && card.threadId !== hideThread;
   // One alignment per line: a bare line is centred; one with evidence under
