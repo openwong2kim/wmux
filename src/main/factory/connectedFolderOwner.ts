@@ -18,7 +18,10 @@ import { probeFolder } from './folderProbe';
 
 export interface ConnectedOwnerDeps {
   bot: (botId: string) => BotProfile | null;
+  /** In force at once. */
   save: (botId: string, folders: readonly ConnectedFolder[]) => boolean;
+  /** Resolves once that is on disk; rejects when it could not be written. */
+  saved: () => Promise<void>;
   /** The folder the owner picks; null: none. */
   pick: () => Promise<string | null>;
   places: () => Pick<PlaceContext, 'secrets' | 'workRoots' | 'platform'>;
@@ -54,7 +57,15 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
     const bot = typeof r.botId === 'string' && BOT_ID_RE.test(r.botId) ? deps.bot(r.botId) : null;
     return bot ? { bot, req: r } : { ok: false, error: 'no such bot' };
   };
-  const keep = (botId: string, folders: readonly ConnectedFolder[], note?: 'downloads' | 'repository'): BotConnectedView => (deps.save(botId, folders) ? view(botId, note) : fail('It could not be saved.'));
+  /** Set them, and answer once that is on disk. A write that fails takes
+   *  nothing back: what the owner closed stays closed, and the answer says
+   *  that a restart may bring the old state again. */
+  const keep = async (botId: string, folders: readonly ConnectedFolder[], note?: 'downloads' | 'repository'): Promise<BotConnectedView> => {
+    if (!deps.save(botId, folders)) return fail('It could not be saved.');
+    const unsaved = await deps.saved().then(() => false, () => true);
+    const v = view(botId, note);
+    return v.ok && unsaved ? { ...v, unsaved: true } : v;
+  };
   type Picked = { ok: true; real: string; git: boolean };
   /** Picked for a bot that is not made yet: until used, or crowded out. */
   const picks = new Map<string, Picked>();
@@ -81,7 +92,7 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
   };
   /** Connect each that may be, as the bot is now, and say why another is not
    *  (`named`: with its path). */
-  const add = (botId: string, found: readonly Picked[], named = false): BotConnectedView => {
+  const add = async (botId: string, found: readonly Picked[], named = false): Promise<BotConnectedView> => {
     const bot = deps.bot(botId);
     if (!bot) return fail('no such bot');
     const next = [...(bot.connected ?? [])];
@@ -96,7 +107,7 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
       note = noteOf(at);
       next.push({ path: at.real, access: 'ask', ...(note === 'downloads' ? { outside: true as const } : {}) });
     }
-    const saved = next.length > (bot.connected ?? []).length ? keep(botId, next, note) : null;
+    const saved = next.length > (bot.connected ?? []).length ? await keep(botId, next, note) : null;
     return saved && !saved.ok ? saved : why.length > 0 ? fail(why.join(' ')) : saved ?? view(botId);
   };
   return {
@@ -143,7 +154,7 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
         if (!p) lost.push(k);
         return p ? [p] : [];
       });
-      const r = found.length > 0 ? add(n.bot.id, found, true) : view(n.bot.id);
+      const r = found.length > 0 ? await add(n.bot.id, found, true) : view(n.bot.id);
       // Only the form still knows their names.
       return lost.length > 0 ? { ok: false, error: r.ok ? '' : r.error, lost } : r;
     },
@@ -166,9 +177,10 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
     disconnect: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
       const n = named(e, req);
       if ('error' in n) return n;
-      const r = keep(n.bot.id, (n.bot.connected ?? []).filter((f) => f.path !== n.req.path));
-      if (r.ok && typeof n.req.path === 'string') deps.disconnected?.(n.bot.id, n.req.path);
-      return r;
+      const done = keep(n.bot.id, (n.bot.connected ?? []).filter((f) => f.path !== n.req.path));
+      // In force already: what came from it goes now, whatever the disk says.
+      if (typeof n.req.path === 'string' && !deps.bot(n.bot.id)?.connected?.some((f) => f.path === n.req.path)) deps.disconnected?.(n.bot.id, n.req.path);
+      return done;
     },
   };
 }

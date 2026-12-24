@@ -91,7 +91,8 @@ export interface LookRun {
 export interface LookView {
   settings: LookSettings;
   /** Why it cannot be turned on for this bot, or null (`no_repo`: it has
-   *  neither a repository nor a connected folder). */
+   *  no repository, and no connected folder it may read: none is connected, or
+   *  its file tools are switched off). */
   unavailable: null | 'engine' | 'no_repo' | 'guest';
   running: boolean;
   lastRun?: LookRun;

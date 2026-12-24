@@ -39,6 +39,8 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
   const [view, setView] = useState<Shown | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  /** What is in force but not on disk. */
+  const [unsaved, setUnsaved] = useState<'disconnected' | 'changed' | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   useEffect(() => {
@@ -47,17 +49,19 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
     return () => { live = false; };
   }, [p, botId]);
   if (!p || !view?.available) return null;
-  const act = (run: () => Promise<BotConnectedView>, done?: (next: Shown) => void): void => {
+  const act = (run: () => Promise<BotConnectedView>, done?: (next: Shown) => void, what: 'disconnected' | 'changed' = 'changed'): void => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setFailed(null);
+    setUnsaved(null);
     run().then((r) => {
       if (!r.ok) {
         setFailed(r.error);
         return;
       }
       setView(r);
+      if (r.unsaved) setUnsaved(what);
       done?.(r);
     }, () => setFailed(t('bots.connected.failed'))).finally(() => {
       inFlight.current = false;
@@ -84,7 +88,7 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
                 <div className="flex items-center gap-3">
                   <span className="min-w-0 flex-1 truncate font-mono text-[var(--text-main)]" title={f.path}>{f.shown}</span>
                   <button type="button" aria-expanded={open === f.path} aria-label={t('bots.connected.rulesOf', { folder: f.shown })} data-testid="bot-connected-rules" className={textButton} onClick={() => setOpen(open === f.path ? null : f.path)}>{t('bots.connected.rules')}</button>
-                  <button type="button" disabled={busy} aria-label={t('bots.connected.disconnectOf', { folder: f.shown })} data-testid="bot-connected-disconnect" className={textButton} onClick={() => act(() => p.disconnect({ botId, path: f.path }))}>{t('bots.connected.disconnect')}</button>
+                  <button type="button" disabled={busy} aria-label={t('bots.connected.disconnectOf', { folder: f.shown })} data-testid="bot-connected-disconnect" className={textButton} onClick={() => act(() => p.disconnect({ botId, path: f.path }), undefined, 'disconnected')}>{t('bots.connected.disconnect')}</button>
                 </div>
                 {open === f.path && (
                   <div className="mb-2 mt-1.5 space-y-2" data-bot-connected-switches>
@@ -122,7 +126,7 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
           {t('bots.connected.add')}
         </Button>
         {view.note && <p role="status" className="mt-1 text-[11px] text-[var(--text-muted)]">{t(`bots.connected.note.${view.note}`)}</p>}
-        {failed && <p role="alert" className="mt-1 text-[11px] text-[var(--accent-red)]">{failed}</p>}
+        {(failed ?? unsaved) && <p role="alert" className="mt-1 text-[11px] text-[var(--accent-red)]">{failed ?? t(`bots.connected.unsaved.${unsaved}`)}</p>}
       </div>
     </Row>
   );
@@ -158,7 +162,7 @@ export function useNewBotFolders(t: T, port: BotConnectedPort | null = getBotCon
   const attach = useCallback(async (botId: string): Promise<string | null> => {
     if (!port?.attach || folders.length === 0) return null;
     const r = await port.attach({ botId, tokens: folders.map((f) => f.token) }).catch(() => null);
-    if (r?.ok) return null;
+    if (r?.ok) return r.unsaved ? t('bots.connected.unsaved.changed') : null;
     const lost = folders.filter((f) => r?.lost?.includes(f.token)).map((f) => f.shown).join(', ');
     return [r?.error, lost && t('bots.connected.pickAgain', { folders: lost })].filter(Boolean).join(' ') || t('bots.connected.failed');
   }, [port, folders, t]);

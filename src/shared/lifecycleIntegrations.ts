@@ -4,6 +4,7 @@ import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import { NATIVE_HOOKS_MARKER } from './hooks/hookFlavours';
 import { findNativeHooksSource } from './hooks/compatHookInstall';
+import { readClaudeRuntime } from './hooks/claudeNativeHook';
 import { CODEX_NOTIFY_BASENAME, CODEX_HOOKS_BRIDGE_BASENAME, findCodexHooksBlock } from './configIO';
 import { dataSuffix } from './constants';
 import { getMcpTarget } from './mcpTargets';
@@ -355,13 +356,15 @@ export interface LifecycleIntegrationsInstallOutcome {
    *  were given (null: node; undefined: not checked, the form in place
    *  stays), with why not when they run node. `selfTestTimedOut`: the copy
    *  could not be checked, so an entry already on it stays there, and
-   *  `reason` says what follows. */
+   *  `reason` says what follows. `runtimeNode`: the operator chose node
+   *  (`wmux setup-hooks --runtime node`). */
   codexNative: {
     copy: LifecycleAssetInstallOutcome | null;
     hooks: string | null | undefined;
     notify: string | null | undefined;
     reason: string | null;
     selfTestTimedOut?: true;
+    runtimeNode?: true;
   };
   codexBridge: LifecycleAssetInstallOutcome;
   codexNotify: RegisterNotifyResult | null;
@@ -421,6 +424,11 @@ export function installLifecycleIntegrations(
   if (codexNative.notify !== undefined || timedOut) {
     codexNative.notify = readCodexNotifyStatus(paths.home).native ?? null;
   }
+  if (codexNative.runtimeNode && codexNative.hooks) {
+    codexNative.reason += `; the Codex hooks stay on ${codexNative.hooks}: they work, and Codex would run changed ones only after you approve them again. `
+      + `To move them too, delete the block between the two "${CODEX_HOOKS_MANAGED_MARKER}" lines in ${getMcpTarget('codex')?.configPath(paths.home)}, `
+      + 'run `wmux setup-hooks --runtime node` again, then start Codex and approve the wmux hooks';
+  }
   if (timedOut && paths.codexNative) {
     if (codexNative.notify && normalizePath(codexNative.notify) === normalizePath(paths.codexNative.destinationPath)) {
       codexNative.reason += '; notify stays on the native copy, and the next wmux start tests it again';
@@ -477,6 +485,13 @@ function prepareCodexNative(paths: LifecycleIntegrationPaths, selfTestTimeoutMs?
   if (!spec) return { copy: null, hooks: null, notify: null, reason: 'not shipped with this build' };
   const codexConfig = getMcpTarget('codex')?.configPath(paths.home);
   if (!codexConfig || !fs.existsSync(codexConfig)) return { copy: null, hooks: null, notify: null, reason: 'Codex is not set up' };
+  // One choice for every agent's entries (`wmux setup-hooks --runtime node`).
+  if (readClaudeRuntime(path.dirname(spec.destinationPath)) === 'node') {
+    // Hooks that stay on the copy (see registerCodexHooks) still get its newer builds.
+    const hooks = writtenHooksNative(codexConfig);
+    const copy = hooks && normalizePath(hooks) === normalizePath(spec.destinationPath) ? installLifecycleAsset(spec) : null;
+    return { copy, hooks: null, notify: null, reason: 'node was chosen with `wmux setup-hooks --runtime node`', runtimeNode: true };
+  }
   const copy = installLifecycleAsset(spec);
   // Never run a file wmux does not own (no marker): it is not wmux's copy.
   // Checked on the file itself, since an install that had no source to

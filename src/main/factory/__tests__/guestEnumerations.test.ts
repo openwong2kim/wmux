@@ -110,6 +110,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/routine.rpc.ts#registerRoutineHandlers': { kind: 'not-bots', why: 'the routine store, by one bot' },
   'src/main/pipe/handlers/skill.rpc.ts#registerSkillHandlers': { kind: 'not-bots', why: 'the skill store, by one bot' },
   'src/main/pipe/handlers/skill.rpc.ts#registerSkillIpc': { kind: 'not-bots', why: 'the skill store, by one bot' },
+  'src/main/pipe/handlers/skill.rpc.ts#offerEverydaySkill': { kind: 'not-bots', why: 'the skill store, by one bot' },
   'src/main/pipe/handlers/skill.rpc.ts#offerTemplateSkills': { kind: 'not-bots', why: 'the skill store, by one bot' },
 };
 
