@@ -55,6 +55,9 @@ it('the addresses of a page\'s frames are read, inside an open shadow root too',
 
 describe('a filled card field', () => {
   const holds = (html: string) => { document.body.innerHTML = html; return cardFieldsIn(document).card; };
+  it('is not told of a box to tick or a button beside empty fields', () => {
+    expect(holds('<input autocomplete="cc-number"><input name="cvc"><label><input type="checkbox"> Save card number for next time</label><input type="submit" name="card-number" value="Pay">')).toBe('empty');
+  });
   it('is told, shown or not, in either field of a pair', () => {
     expect(holds('<input autocomplete="cc-number" value="4242">')).toBe('filled');
     expect(holds('<div data-hidden><input autocomplete="cc-csc" value="123"></div>')).toBe('filled');

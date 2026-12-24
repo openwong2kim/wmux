@@ -1008,8 +1008,10 @@ const browserAgentControl = new BrowserAgentControl({
   // Quitting closes every page, which is not the owner closing the tab.
   onHolds: (holds) => {
     if (isQuitting) return;
+    const before = botBrowserState.holds();
     botBrowserState.saveHolds(holds, (id) => webviewCdpManager.botOfTab(id) !== undefined);
-    for (const [id, mode] of holds) if (mode === 'user') noteOwnerActedInTab(id);
+    // Only a tab just taken over: another one's change says nothing about it.
+    for (const [id, mode] of holds) if (mode === 'user' && before.get(id) !== 'user') noteOwnerActedInTab(id);
   },
   emit: (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) {

@@ -373,7 +373,7 @@ describe('HelpRequests on the phone', () => {
     expect((await h.store.status(info.requestId, 'ws-1'))?.state).toBe('cancelled');
   });
 
-  it('a payment request is main\'s own: found by its tab while open, shown as one, and never told as an owner\'s sign-in', async () => {
+  it('a payment request is main\'s own: found by its tab while open, shown as one, and told as the owner\'s own step like any other', async () => {
     const h = harness();
     const finished: string[] = [];
     const store = new HelpRequests({ open: () => undefined, close: () => undefined, finished: (id) => finished.push(id) });
@@ -388,7 +388,7 @@ describe('HelpRequests on the phone', () => {
     for (const [args, outcome] of [[{ kind: 'payment' as const }, 'continued'], [{}, 'cancelled'], [{}, 'continued']] as const) {
       await store.resolveFromRenderer(store.create({ ...base, ...args }).requestId, outcome);
     }
-    expect(finished).toEqual(['surf-1']);
+    expect(finished).toEqual(['surf-1', 'surf-1']);
   });
 
   it('onChange fires on open and on settle, after the change is visible', async () => {

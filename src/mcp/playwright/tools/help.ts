@@ -136,9 +136,9 @@ export function createHelpToolCatalog(deps: BrowserToolDeps) {
           BROWSER_HELP_MAX_TIMEOUT_MS,
         );
 
-        let opened: { requestId?: unknown; highlighted?: unknown };
+        let opened: { requestId?: unknown; highlighted?: unknown; deadlineAt?: unknown };
         try {
-          opened = await sendScopedBrowserRpc<{ requestId?: unknown; highlighted?: unknown }>(
+          opened = await sendScopedBrowserRpc<{ requestId?: unknown; highlighted?: unknown; deadlineAt?: unknown }>(
             'browser.help.request',
             scope,
             {
@@ -190,7 +190,8 @@ export function createHelpToolCatalog(deps: BrowserToolDeps) {
         // The local deadline is a backstop only — main owns the real one and
         // answers `timed_out` — so it is given a generous margin rather than
         // racing main's clock and reporting a timeout main disagrees with.
-        const localDeadline = Date.now() + budget + 30_000;
+        // A request main had opened already (a payment) has a deadline of its own.
+        const localDeadline = Math.max(Date.now() + budget, typeof opened.deadlineAt === 'number' ? opened.deadlineAt : 0) + 30_000;
         let lastUrl: string | undefined;
         for (;;) {
           await sleep(STATUS_POLL_MS);

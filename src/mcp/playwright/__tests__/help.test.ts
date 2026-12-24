@@ -169,6 +169,19 @@ describe('browser_request_help terminal states', () => {
     expect(text).toContain('help_state: cancelled');
   });
 
+  it('waits on a request main had opened already until that one\'s own deadline', async () => {
+    let state = 'pending';
+    const deadlineAt = Date.now() + 15 * 60_000;
+    mockSendRpc.mockImplementation(async (method: string) => (method === 'browser.help.request' ? { requestId: 'req-1', highlighted: null, deadlineAt } : { state }));
+    let text: string | undefined;
+    void requestHelp({ prompt: 'Pay' }).then((r) => { text = textOf(r); });
+    await vi.advanceTimersByTimeAsync(8 * 60_000);
+    expect(text).toBeUndefined();
+    state = 'continued';
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(text).toContain('help_state: continued');
+  });
+
   it('reports `timed_out` when nobody answers before main\'s deadline', async () => {
     scriptStatuses([{ state: 'timed_out', url: 'https://example.test/login' }]);
     const text = textOf(await runHelp({ prompt: 'Sign in' }));

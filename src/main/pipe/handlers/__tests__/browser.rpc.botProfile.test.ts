@@ -296,6 +296,44 @@ describe('a browser worker\'s tabs', () => {
       expect(sentInput().some(([, p]) => (p as unknown as { type: string }).type === 'mousePressed')).toBe(true);
     });
 
+    it('a page that came up while the pointer was on its way is not pressed, and not waited for', async () => {
+      looks({ card: 'none', ageMs: 9_000 }, { card: 'none', ageMs: 3_900 });
+      expect(error(await send(WORKER, 'browser.click.cdp', { selector: '#go', surfaceId: 'own' }))).toContain('BROWSER_PAGE_BUSY');
+      expect(sentInput().some(([, p]) => (p as unknown as { type: string }).type === 'mousePressed')).toBe(false);
+    });
+
+    it('a page that keeps changing is answered before the caller gives up, and gets no input afterwards', async () => {
+      vi.useFakeTimers();
+      try {
+        looks({ card: 'none', ageMs: 100 });
+        let answer: unknown;
+        void send(WORKER, 'browser.type.cdp', { text: 'x', surfaceId: 'own' }).then((r) => { answer = r; });
+        await vi.advanceTimersByTimeAsync(6_100);
+        expect(error(answer as never)).toContain('BROWSER_PAGE_BUSY');
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(sentInput()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('reads the address again after the wait: a page that led elsewhere meanwhile gets nothing', async () => {
+      vi.useFakeTimers();
+      vi.mocked(validateResolvedNavigationUrl).mockImplementation(async (url) => (String(url).startsWith('http://10.') ? { valid: false, reason: 'private address' } : { valid: true }) as never);
+      try {
+        looks({ card: 'none', ageMs: 500 }, { card: 'none', ageMs: 4_100 });
+        const typed = send(WORKER, 'browser.type.cdp', { text: 'x', surfaceId: 'own' });
+        await vi.advanceTimersByTimeAsync(1_000);
+        contents.get(1)!.getURL = () => 'http://10.0.0.7/admin';
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(error(await typed)).toContain('BROWSER_ADDRESS_REFUSED');
+        expect(sentInput()).toEqual([]);
+      } finally {
+        vi.mocked(validateResolvedNavigationUrl).mockImplementation(async () => ({ valid: true }) as never);
+        vi.useRealTimers();
+      }
+    });
+
     it('a page that does not answer gets no input either', async () => {
       contents.get(1)!.debugger.sendCommand.mockImplementation(async () => { throw new Error('gone'); });
       expect(error(await send(WORKER, 'browser.type.cdp', { text: 'x', surfaceId: 'own' }))).toContain('BROWSER_PAGE_BUSY');

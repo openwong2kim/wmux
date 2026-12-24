@@ -1303,6 +1303,16 @@ const BOT_LEAVE_METHODS: ReadonlySet<string> = new Set(['browser.navigate', 'bro
 const ADDRESS_VERDICT_MS = 30_000;
 /** How long a page has been there before a browser worker acts on it. */
 const PAGE_SETTLE_MS = 4_000;
+/** The longest a worker's call is held before its input is sent, and once more
+ *  before a press: together well inside the MCP client's 10 s, after which the
+ *  worker would try again what main still does. */
+const WORKER_STOP_MS = 6_000;
+const PRESS_STOP_MS = 1_500;
+const settlesBy = <T>(until: number, p: Promise<T>, late: T): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([p, new Promise<T>((resolve) => { timer = setTimeout(() => resolve(late), Math.max(0, until - Date.now())); })])
+    .finally(() => clearTimeout(timer));
+};
 const BOT_LOOK_METHODS: ReadonlySet<string> = new Set(['browser.evaluate', 'browser.frames.read', 'browser.screenshot']);
 
 /** The frame a call names, from its params, or undefined for the top document. */
@@ -2251,7 +2261,7 @@ export function registerBrowserRpc(
    *  not look at the tab while they do, nor while a card field holds
    *  something, and takes no picture of such a page (a payment form of
    *  another site cannot be read, so whether it is filled is not known). */
-  const paymentStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext): Promise<void> => {
+  const paymentStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext, until = Date.now() + WORKER_STOP_MS, wait = true): Promise<void> => {
     const input = BOT_INPUT_METHODS.has(method) || (method === 'browser.evaluate' && params['input'] === true);
     // Leaving or closing the page would cut the owner's payment off half way.
     const leaves = BOT_LEAVE_METHODS.has(method) || (method === 'browser.tabs' && params['action'] === 'close');
@@ -2265,22 +2275,23 @@ export function registerBrowserRpc(
     const wc = target ? webContents.fromId(target.webContentsId) : undefined;
     if (!wc || wc.isDestroyed()) return; // the handler says so
     const send = cdpSendOf(wc);
-    const look = () => paymentPageOf({
+    const look = () => settlesBy(until, paymentPageOf({
       addresses: () => wc.mainFrame.framesInSubtree.map((f) => f.url),
       topFrameId: async () => ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id,
       send,
       worlds: frameWorldsOf(wc),
-    });
+    }), { found: 'unknown' as const, ageMs: 0 });
     let { found, ageMs } = await look();
     // A payment form is often added a moment after the page: input waits until
-    // the page has been there a while, then looks again.
-    for (let i = 0; input && found === 'none' && ageMs < PAGE_SETTLE_MS && i < 2; i++) {
+    // the page has been there a while, then looks again. Past `until` nothing
+    // is sent: the caller may have given up on this call and try again.
+    while (wait && input && found === 'none' && ageMs < PAGE_SETTLE_MS && Date.now() + PAGE_SETTLE_MS - ageMs < until) {
       await new Promise((resolve) => setTimeout(resolve, PAGE_SETTLE_MS - ageMs));
       ({ found, ageMs } = await look());
     }
     if (input && found === 'none' && ageMs < PAGE_SETTLE_MS) found = 'unknown';
     if (found === 'none' || (found === 'payment' && !input && method !== 'browser.screenshot')) return;
-    if (found === 'unknown') throw new Error(`${method}: BROWSER_PAGE_BUSY: the page did not answer, so nothing was sent to it. Take a new snapshot, then try again.`);
+    if (found === 'unknown') throw new Error(`${method}: BROWSER_PAGE_BUSY: the page did not answer or has just changed, so nothing was sent to it. Take a new snapshot, then try again.`);
     if (!input) {
       throw new Error(`${method}: BROWSER_PAYMENT_PAGE: ${found === 'filled'
         ? 'a card field of this page is filled in, so the page is not shown to you. Go on from another page, or report where you stopped.'
@@ -2306,6 +2317,20 @@ export function registerBrowserRpc(
     throw stop();
   };
 
+  /** What stops a browser worker's call. The address is read again after the
+   *  payment check, whose wait is long enough for a page to lead elsewhere. */
+  const workerStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext, until = Date.now() + WORKER_STOP_MS, wait = true): Promise<void> => {
+    await addressStop(method, params, grant);
+    await paymentStop(method, params, grant, ctx, until, wait);
+    await addressStop(method, params, grant);
+  };
+  /** Once more right before a press, whose way to the target takes a moment.
+   *  No waiting here: a page that is new by now is not the one the target was
+   *  found on, so nothing is pressed. */
+  const pressStop = async (method: RpcMethod, params: Record<string, unknown>, surfaceId: string, ctx: RpcContext | undefined): Promise<void> => {
+    if (ctx?.browserWorker) await workerStop(method, { ...params, surfaceId }, ctx.browserWorker, ctx, Date.now() + PRESS_STOP_MS, false);
+  };
+
   /** A call that names a bot's tab and is not that bot's worker's (which
    *  botTabCall answers) nor the owner's: null, or its refusal. */
   const botTabRefusal = (method: RpcMethod, params: Record<string, unknown>, ctx: RpcContext | undefined): Error | null => {
@@ -2320,10 +2345,7 @@ export function registerBrowserRpc(
         if (ctx?.browserWorker) {
           return botTabCall(method, params, ctx.browserWorker)
             .then(async (own) => {
-              if (!('answer' in own)) {
-                await addressStop(method, own.params, ctx.browserWorker as BrowserWorkerGrant);
-                await paymentStop(method, own.params, ctx.browserWorker as BrowserWorkerGrant, ctx);
-              }
+              if (!('answer' in own)) await workerStop(method, own.params, ctx.browserWorker as BrowserWorkerGrant, ctx);
               return own;
             })
             // The browser_tabs tool shows a thrown error as a passing fault.
@@ -5409,9 +5431,7 @@ export function registerBrowserRpc(
       await movePointerTo(wc, target.webContentsId, x, y);
     }
 
-    // The way to the target takes a moment, in which the page may have become
-    // a payment's.
-    if (ctx?.browserWorker) await paymentStop('browser.click.cdp', { ...params, surfaceId: target.surfaceId }, ctx.browserWorker, ctx);
+    await pressStop('browser.click.cdp', params, target.surfaceId, ctx);
 
     if (touch) {
       try {
@@ -5552,7 +5572,7 @@ export function registerBrowserRpc(
       );
     }
 
-    if (ctx?.browserWorker) await paymentStop('browser.drag.cdp', { ...params, surfaceId: target.surfaceId }, ctx.browserWorker, ctx);
+    await pressStop('browser.drag.cdp', params, target.surfaceId, ctx);
 
     // A drag under a touchscreen preset is a finger sliding across the glass:
     // the same three phases as below, on the input the emulated device has.

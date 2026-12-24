@@ -66,7 +66,8 @@ export function cardFieldsIn(root: Document): { card: 'none' | 'empty' | 'filled
   let filled = false;
   const isCard = (s: typeof seen): boolean => s.sure || (s.number && s.other);
   const check = (el: HTMLInputElement | HTMLSelectElement): void => {
-    if (el.type === 'hidden') return;
+    // What holds no typed text: a box to tick always has a value.
+    if (['hidden', 'checkbox', 'radio', 'button', 'submit', 'reset', 'image'].includes(el.type)) return;
     const auto = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
     const text = [el.name, el.id, el.title, el.getAttribute('placeholder'), el.getAttribute('aria-label'), ...Array.from(el.labels || [], (l) => l.textContent)]
       .filter(Boolean).join(' ').slice(0, 500);

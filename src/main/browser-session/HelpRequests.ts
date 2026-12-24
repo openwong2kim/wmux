@@ -96,7 +96,7 @@ export interface HelpRequestsOptions {
    * deadline still fires, and `url` is simply omitted from the result.
    */
   probe?: (record: HelpProbeTarget) => Promise<BrowserHelpProbe | null>;
-  /** The owner did what was asked (Done, or the page condition held). Not told of a payment. */
+  /** The owner did what was asked (Done, or the page condition held), a payment included: they may have signed in to pay. */
   finished?: (surfaceId: string) => void;
   /** Drop the outline this request put on the ref'd element. Best-effort. */
   clearHighlight?: (record: HelpProbeTarget) => Promise<void>;
@@ -549,7 +549,7 @@ export class HelpRequests {
    */
   private async settle(record: HelpRecord, state: Exclude<BrowserHelpState, 'pending'>): Promise<void> {
     if (!this.markTerminal(record, state)) return;
-    if ((state === 'continued' || state === 'completed') && record.surfaceId && !record.kind) this.opts.finished?.(record.surfaceId);
+    if ((state === 'continued' || state === 'completed') && record.surfaceId) this.opts.finished?.(record.surfaceId);
 
     // The final URL is what the agent needs to see: the whole point of the wait
     // is that the human moved the page somewhere the agent could not.
