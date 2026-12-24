@@ -44,10 +44,10 @@ describe('durable phone results', () => {
     const store = new RunHistoryStore(root);
     store.codexTurnFailed('pane',{},'Codex CLI','turn-9',failure);
     store.codexTurnFailed('pane',{},'Codex CLI','turn-9',failure);
-    const stop = (turn: string): HookAgentEventData => ({ ...signal('agent.stop','complete',400), agent:'Codex CLI',
-      signal:{ kind:'agent.stop', agent:'codex', agentSessionId:'thread-1', cwd:'/repo', payload:{ [field]: turn }, ts:400 } });
-    store.ingest('pane',{},stop('turn-9'));
-    store.ingest('pane',{},stop('turn-10'));
+    const stop = (turn: string, at: number): HookAgentEventData => ({ ...signal('agent.stop','complete',at), agent:'Codex CLI',
+      signal:{ kind:'agent.stop', agent:'codex', agentSessionId:'thread-1', cwd:'/repo', payload:{ [field]: turn }, ts:at } });
+    store.ingest('pane',{},stop('turn-9', 400));
+    store.ingest('pane',{},stop('turn-10', 500));
     expect(new RunHistoryStore(root).list().entries.map(e => [e.outcome, e.failure?.providerCode])).toEqual([['completed', undefined], ['failed', 'usageLimitExceeded']]);
   });
   it('never treats subagent completion, idle detector or a continuing lead as done', () => {
