@@ -287,8 +287,8 @@ export type ChatInterruptResult = 'sent' | 'not_running' | 'blocked' | 'session_
 /** Opening Claude's Rewind picker in a terminal pane: `draft` = the composer holds text, `unseen` = part of the composer
  *  could not be seen (it may be empty), `retry` = the two ESCs could not be sent close enough together. */
 export type ClaudeRewindResult = 'opened' | 'busy' | 'draft' | 'unseen' | 'blocked' | 'retry' | 'unavailable' | 'error';
-/** A staged composer image, validated and thumbnailed by main. */
-export type ChatAttachmentPreview = { ok: true; path: string; name: string; bytes: number; thumbnail: string } | { ok: false; reason: 'type' | 'size' | 'missing' };
+/** A staged composer file, checked by main: a picture with its thumbnail, or any other file, whose path goes along in the message. */
+export type ChatAttachmentPreview = { ok: true; path: string; name: string; bytes: number; thumbnail: string; kind?: 'file' } | { ok: false; reason: 'size' | 'missing' };
 
 export interface ChatBridgeApi {
   settings?: (args: { ptyId: string; choice?: { model: string; effort: string; expectedRevision: string } }) => Promise<{ ok: boolean; settings?: { model: string; effort: string | null; busy: boolean; revision: string; models: { model: string; efforts: string[]; defaultEffort: string }[] }; error?: string }>;

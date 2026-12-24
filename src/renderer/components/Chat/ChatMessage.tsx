@@ -10,7 +10,8 @@ import { formatChatTime } from '../../utils/formatChatTime';
 import { IconCheck, IconChevron, IconCopy } from '../icons';
 import { useT } from '../../hooks/useT';
 import { activityLabel, type ChatRow, type TurnReceipt } from './chatMessages';
-import { ChatSentImages } from './ChatAttachmentViews';
+import { splitAttachedFiles } from '../../../shared/transcript/chatAttachments';
+import { ChatSentFiles, ChatSentImages } from './ChatAttachmentViews';
 import { withoutImageTokens } from './chatAttachments';
 import { toPlatformClipboardText } from '../../../shared/clipboardText';
 
@@ -187,9 +188,11 @@ function ChatRowContent({ row }: { row: ChatRow }) {
   }
   const user = event.kind === 'user_text';
   const images = user ? [...(event.images ?? []), ...(row.images ?? [])] : [];
+  const sent = splitAttachedFiles(user ? event.text : '');
   return <div className={`wmux-chat-message ${user ? 'wmux-chat-user' : 'wmux-chat-assistant'}`}>
     {user ? <>{images.length ? <ChatSentImages images={images} /> : null}
-      <UserText>{event.hasImage ? withoutImageTokens(event.text) : event.text}
+      <ChatSentFiles files={sent.files} />
+      <UserText>{event.hasImage ? withoutImageTokens(sent.text) : sent.text}
         {event.hasImage && !images.length && <p>{t('chat.imageInTerminal')}</p>}</UserText></>
       : event.thinking ? <details className="wmux-chat-thinking"><summary>{t('chat.thinking')}</summary><Prose event={event} /></details>
       : <div className="wmux-chat-prose"><Prose event={event} />{event.truncated && <p>{t('chat.truncated')}</p>}</div>}
