@@ -698,6 +698,8 @@ describe('BotRuntime', () => {
         await settle(10);
         // The running wake's id: the turn is still the one it began as.
         expect(runningOwnerCardProof(id)).toMatchObject({ wakeId: first.id, cardId: 'card-two', excerpt: 'two https://two.example.com' });
+        // The words are all of them, the quoted card the last one's.
+        expect(runningOwnerWords(id)).toContain('one.example.com');
         expect(runningOwnerWords(id)).toContain('two.example.com');
         expect(runningOwnerWords(id)).not.toContain('three');
       } finally {

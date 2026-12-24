@@ -941,6 +941,15 @@ export class BotRuntime {
     return run ? run.current.items.at(-1) ?? run.item : null;
   }
 
+  /** Every message of the owner the running turn works on: its own wake, then
+   *  each it took in (Add now); never one still waiting. */
+  ownerMessagesOf(botId: string): WakeItem[] {
+    const run = this.running.get(botId);
+    if (!run) return [];
+    const added = [...run.added.values()].filter((m) => m.taken).map((m) => this.deps.queue.get(m.wakeId));
+    return [run.item, ...added.filter((i): i is WakeItem => i !== null)];
+  }
+
   /** The bot's running turn, or null. */
   currentTurn(botId: string): BotTurn | null {
     const run = this.running.get(botId);

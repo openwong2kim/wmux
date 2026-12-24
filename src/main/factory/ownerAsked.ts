@@ -138,8 +138,11 @@ export function addNowOf(
   return { message: r.fresh || r.takenBy || writer?.get(item.workspaceId, proof.cardId)?.attachments?.length ? null : r.text };
 }
 
-/** ownerWordsOf the message `botId` works on now. */
+/** ownerWordsOf the wake `botId` runs now and each message it took in (Add
+ *  now), one after another: all are the owner's. */
 export function runningOwnerWords(botId: string): string {
   const item = currentWakeItem(botId);
-  return ownerWordsOf(item && messageOf(botId, item), getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []);
+  const all = getBotRuntime()?.ownerMessagesOf(botId) ?? [];
+  const wakes = getWakeQueue()?.list?.() ?? [];
+  return (all.length > 0 ? all : [item]).map((i) => ownerWordsOf(i, getRoomWriter(), (id) => getHandoffRouter()?.get(id), wakes)).filter(Boolean).join('\n');
 }
