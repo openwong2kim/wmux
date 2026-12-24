@@ -570,7 +570,9 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             });
             var (answer, ms) = Send(step, Click(), never: false, allow: true);
             string? wrong = typed.Result < 0 ? $"the app did not have the front for 300 ms, or the person's window did not get it back: {Answered(answer)}"
-                : typed.Result > 250 ? $"the front went back only {typed.Result} ms after the first key" : GoesBack();
+                : typed.Result > 250 ? $"the front went back only {typed.Result} ms after the first key"
+                : answer["result"]?["note"]?.GetValue<string>().Contains("Check whether the action took effect") != true ? $"the agent does not hear that the click may be lost: {Answered(answer)}"
+                : GoesBack();
             Report(step, wrong, $"the front went back {typed.Result} ms after the first key", ms);
             Thread.Sleep(1_000);
         }

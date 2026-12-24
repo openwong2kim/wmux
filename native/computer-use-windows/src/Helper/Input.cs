@@ -236,6 +236,7 @@ internal static unsafe class Input
 
     // Whether the last batch pressed a button, and whether that was seen since.
     private static bool pressedButton, sawPress;
+    private static bool pressedTwice;
 
     /// <summary>
     /// The button of the last batch went down and is up again, as the system
@@ -254,7 +255,8 @@ internal static unsafe class Input
                 sawPress |= state != 0;
                 down |= (state & 0x8000) != 0;
             }
-            return sawPress && !down;
+            // Between two clicks of one batch it looks the same: then no input for a clock tick as well.
+            return sawPress && !down && (!pressedTwice || unchecked((uint)Environment.TickCount - BackgroundInput.LastInputTick()) > ForegroundReturn.OwnInputSlackMs);
         }
     }
 
@@ -386,6 +388,7 @@ internal static unsafe class Input
             if (recorded.Count > 0) Persist();
 
             pressedButton = events.Any(e => e.Kind == InputKind.Button);
+            pressedTwice = events.Count(e => e.Kind == InputKind.Button && !e.Up) > 1;
             // Reading them forgets earlier presses.
             if (pressedButton) foreach (int vk in (ReadOnlySpan<int>)[0x01, 0x02, 0x04]) PInvoke.GetAsyncKeyState(vk);
             sawPress = false;

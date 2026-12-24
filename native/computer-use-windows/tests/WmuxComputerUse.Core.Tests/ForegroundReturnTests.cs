@@ -10,19 +10,19 @@ public class ForegroundReturnTests
         // Move, press, release: one event is handled between two trips.
         Assert.Equal(5, ForegroundReturn.RoundTrips(3));
         Assert.Equal(1, ForegroundReturn.RoundTrips(0));
-        Assert.False(ForegroundReturn.Handled(3, trips: 4, hasCapture: false, waitedMs: 10));
-        Assert.True(ForegroundReturn.Handled(3, trips: 5, hasCapture: false, waitedMs: 10));
-        Assert.True(ForegroundReturn.Handled(3, trips: 1, hasCapture: false, waitedMs: 1000));
-        Assert.True(ForegroundReturn.Handled(0, trips: 0, hasCapture: false, waitedMs: 200));
+        Assert.False(ForegroundReturn.Handled(3, trips: 4, hasCapture: false, waitedMs: 10, sinceTripsMs: 0));
+        Assert.True(ForegroundReturn.Handled(3, trips: 5, hasCapture: false, waitedMs: 10, sinceTripsMs: 0));
+        Assert.True(ForegroundReturn.Handled(3, trips: 1, hasCapture: false, waitedMs: 1000, sinceTripsMs: 0));
+        Assert.True(ForegroundReturn.Handled(0, trips: 0, hasCapture: false, waitedMs: 200, sinceTripsMs: 0));
     }
 
     [Fact]
     public void AProgramThatStillHasTheMouseIsWaitedForButNotForLong()
     {
-        Assert.False(ForegroundReturn.Handled(3, trips: 9, hasCapture: true, waitedMs: 399));
-        Assert.True(ForegroundReturn.Handled(3, trips: 9, hasCapture: true, waitedMs: 400));
+        Assert.False(ForegroundReturn.Handled(3, trips: 9, hasCapture: true, waitedMs: 900, sinceTripsMs: 399));
+        Assert.True(ForegroundReturn.Handled(3, trips: 9, hasCapture: true, waitedMs: 400, sinceTripsMs: 400));
         // Keys and accessibility calls do not wait for it.
-        Assert.True(ForegroundReturn.Handled(0, trips: 1, hasCapture: true, waitedMs: 5));
+        Assert.True(ForegroundReturn.Handled(0, trips: 1, hasCapture: true, waitedMs: 5, sinceTripsMs: 0));
     }
 
     // The front moved to the driven window, nothing else going on.

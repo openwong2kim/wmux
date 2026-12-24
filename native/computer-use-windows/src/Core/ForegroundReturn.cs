@@ -92,6 +92,9 @@ public static class ForegroundReturn
     /// </summary>
     public const int CaptureMs = 400;
 
+    /// <summary>What the agent hears when the user's input ended the wait.</summary>
+    public const string UserCame = "The user began to type or to move the mouse before the app had surely handled the input, so the window they had in front got the front back at once. Check whether the action took effect.";
+
     /// <summary>One round trip waits this long, so that the user's input is noticed in between.</summary>
     public const uint TripMs = 50;
 
@@ -105,11 +108,15 @@ public static class ForegroundReturn
     /// </summary>
     public static int RoundTrips(int pointerEvents) => pointerEvents == 0 ? 1 : pointerEvents + 2;
 
-    /// <summary>The target has handled our input, as far as can be told after `trips` answers and `waitedMs`, or it takes too long.</summary>
-    public static bool Handled(int pointerEvents, int trips, bool hasCapture, long waitedMs)
+    /// <summary>
+    /// The target has handled our input, as far as can be told after `trips`
+    /// answers and `waitedMs`, or it takes too long. `sinceTripsMs`: since the
+    /// last of the needed answers.
+    /// </summary>
+    public static bool Handled(int pointerEvents, int trips, bool hasCapture, long waitedMs, long sinceTripsMs)
     {
         if (waitedMs >= (pointerEvents == 0 ? InputHandledTimeoutMs : PointerHandledTimeoutMs)) return true;
-        return trips >= RoundTrips(pointerEvents) && !(pointerEvents > 0 && hasCapture && waitedMs < CaptureMs);
+        return trips >= RoundTrips(pointerEvents) && !(pointerEvents > 0 && hasCapture && sinceTripsMs < CaptureMs);
     }
 
     /// <summary>
