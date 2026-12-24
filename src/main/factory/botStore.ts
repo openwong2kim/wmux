@@ -788,8 +788,9 @@ export class BotStore implements BotDirectoryApi {
       name,
       ...(job ? { job } : {}),
       engine,
-      // Search the web is on for a new bot on Claude (botWeb.ts).
-      ...(engine.kind === 'claude-sdk' ? { web: true as const } : {}),
+      // Search the web is on for a new bot on Claude (botWeb.ts), not for one
+      // added from a file or another app: its owner turns it on.
+      ...(engine.kind === 'claude-sdk' && input.fromFile !== true && input.importedFrom === undefined ? { web: true as const } : {}),
       ...(workerAgent ? { workerAgent: { ...workerAgent } } : {}),
       triggers,
       budget,

@@ -1415,7 +1415,7 @@ export class BotRuntime {
     }
   }
 
-  private session(profile: BotProfile, opts: { ephemeral?: boolean; renew?: boolean; marks?: ConversationMarks } = {}): { ok: true; live: LiveSession } | { ok: false; message: string } {
+  private session(profile: BotProfile, opts: { ephemeral?: boolean; renew?: boolean; routine?: boolean } = {}): { ok: true; live: LiveSession } | { ok: false; message: string } {
     const engineKey = sessionKey(profile);
     const cur = this.live.get(profile.id);
     if (cur && cur.engineKey === engineKey && !opts.ephemeral && !cur.ephemeral && !opts.renew) return { ok: true, live: cur };
@@ -1446,9 +1446,10 @@ export class BotRuntime {
     this.live.set(profile.id, live);
     // A guest's conversation of its own counts as tainted; a resumed one
     // carries its record's marks (none recorded: unknown).
-    startConversation(profile.id, opts.ephemeral ? opts.marks ?? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS, {
+    startConversation(profile.id, opts.ephemeral ? (opts.routine ? CLEAN_MARKS : GUEST_MARKS) : saved ? savedMarks(saved) : CLEAN_MARKS, {
       fresh: !opts.ephemeral && !saved,
       ofWake: opts.ephemeral === true,
+      routine: opts.routine === true,
       ...(saved?.conversation ? { id: saved.conversation } : {}),
       ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
@@ -1601,7 +1602,7 @@ export class BotRuntime {
       const renew = item.reason.kind === 'human' && !!item.reason.fresh && !ownConversation
         && item.reason.fresh === (conversationId(botId) ?? this.deps.sessions.get(botId)?.conversation);
       clearSources(botId);
-      const s = this.session(profile, { ephemeral: ownConversation, renew, ...(cleanOwn ? { marks: CLEAN_MARKS } : {}) });
+      const s = this.session(profile, { ephemeral: ownConversation, renew, ...(cleanOwn ? { routine: true } : {}) });
       if (s.ok && renew) this.renewedFor.add(item.id);
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {

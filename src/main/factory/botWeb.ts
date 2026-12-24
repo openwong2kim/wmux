@@ -156,7 +156,8 @@ export function noteSearchResults(botId: string, output: unknown): void {
   if (!Array.isArray(results)) return;
   const pages = results.flatMap((r) => (Array.isArray((r as { content?: unknown } | null)?.content) ? ((r as { content: unknown[] }).content) : []));
   const all = sanitizeRoomSources([...(found.get(botId) ?? []), ...pages], FOUND_MAX);
-  if (all) found.set(botId, all.map((p) => ({ url: p.url, title: redactStoredSecrets(p.title) })));
+  // A page whose address holds a stored secret is left out.
+  if (all) found.set(botId, all.filter((p) => redactStoredSecrets(p.url) === p.url).map((p) => ({ url: p.url, title: redactStoredSecrets(p.title) })));
 }
 
 /** The pages for a card with these words: the ones it links first. */

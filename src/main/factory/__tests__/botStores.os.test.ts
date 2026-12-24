@@ -82,6 +82,8 @@ describe('BotStore', () => {
     expect(r.bot.web).toBe(true);
     const hermes = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'H', engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } });
     expect(hermes.ok && hermes.bot.web).toBeUndefined();
+    const file = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'F', enabled: false, fromFile: true });
+    expect(file.ok && file.bot.web).toBeUndefined();
     s.update(r.bot.id, { web: false });
     expect(s.update(r.bot.id, { web: 'yes' })).toMatchObject({ ok: false, code: 'invalid_argument' });
     expect(s.update(r.bot.id, { web: true })).toMatchObject({ ok: true, bot: { web: true } });
