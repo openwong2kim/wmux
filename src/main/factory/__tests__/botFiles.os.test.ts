@@ -12,7 +12,7 @@ import { decideBotCommand, type BotCommandRule } from '../botCommandAllow';
 import type { BotExecDecision } from '../botExec';
 import { BotFileRecords } from '../botFileRecords';
 import { decideBotFileTool, runsOnOpen, settleBotCommand, touchesWorkFolders, type BotFilesContext } from '../botFiles';
-import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation, takeMarkRefusals } from '../conversationMarks';
+import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation, heldBack, takeMarkRefusals } from '../conversationMarks';
 import { WakeTaint, runningWakeAttended, runningWakeWrites, setWakeTaint } from '../wakeTaint';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -144,6 +144,13 @@ it('a write refused by what the conversation holds is noted for the new-conversa
   expect([await say(own), await say(inside('a.html')), await say('/etc/hosts')]).toEqual([['tainted'], ['tainted'], []]);
   fresh({ tainted: true, signedIn: true });
   expect([await say(inside('new.md')), await say('/etc/hosts')]).toEqual([['signedIn'], []]);
+  // Only the note that it may hold such data: that note, as the turn's start
+  // has it (heldBack), for a file and for a command that writes one.
+  fresh({ maybeSignedIn: true });
+  expect(await say(inside('new.md'))).toEqual(['maybeSignedIn']);
+  expect(heldBack(BOT).has('maybeSignedIn')).toBe(true);
+  expect((await bash('ls > list.txt')).ok).toBe(false);
+  expect([...takeMarkRefusals(BOT)]).toEqual(['maybeSignedIn']);
 });
 
 describe('the owner\'s files', () => {
