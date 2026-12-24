@@ -33,6 +33,8 @@ import { trackedQueryFn } from '../usage/idleRise';
 import { resolveBackgroundLaunch, type BackgroundLaunch } from '../account/backgroundLaunchAccount';
 import { mintBotToken, mintCommanderToken, revokeCommanderToken } from './commanderTrust';
 import { writeBotTokenHandoff, type BotTokenHandoff } from '../factory/botTokenHandoff';
+import type { ConnectedFolder } from '../../shared/botConnectedFolder';
+import { checkConnectedGrep, connectedDenyRules, connectedPrompt, decideConnectedRead, deepest, within, type ConnectedContext } from '../factory/connectedFolders';
 import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOutputNamesProtected } from '../factory/botRepoRead';
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
@@ -384,6 +386,11 @@ export interface BotDeps {
    *  asked when a turn starts, never in a guest's wake or a look around.
    *  Absent, or not ok: no file tools there and no commands. */
   folder?: () => WorkFolder;
+  /** The folders the owner connected to the bot (factory/connectedFolders.ts),
+   *  read when a turn with a work folder starts and again on every call. */
+  connected?: () => readonly ConnectedFolder[];
+  /** Every bot's connected folders: closed to commands. */
+  closedToCommands?: () => readonly string[];
   /** Told that claude did not start with the sandbox on (the turn is then
    *  run again without the command tools), with the version `exec` gave. */
   onExecFailed?: (version: string) => void;
@@ -660,6 +667,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   private _turnExec = false;
   /** Bot mode: this turn's work folder, or null (no file tools there). */
   private _turnFolder: { path: string; again: boolean } | null = null;
+  /** Bot mode: this turn's connected folders (none without a work folder). */
+  private _turnConnected: readonly ConnectedFolder[] = [];
   /** The claude version `exec` reported for this turn. */
   private _turnExecVersion = '';
 
@@ -894,6 +903,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     const naming = botToolNamingRule(held);
     if (naming && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${naming}`;
     if (this._turnFolder && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${botFilesPrompt(this._turnFolder.path, this._turnFolder.again)}`;
+    if (this._turnConnected.length > 0 && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${connectedPrompt(this._turnConnected)}`;
     if (this._turnExec && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_EXEC_PROMPT}`;
     if (bot.repoRoot && this.mcpBundlePath && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_REPO_GIT_PROMPT}`;
     if (bot.repoRoot || this._turnFolder) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
@@ -1007,6 +1017,26 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       if (r.ok && workRoots().some((w) => touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), w))) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
       return r;
     };
+    // The folders the owner connected: the turn's, as long as they still are.
+    const connected = files ? this._turnConnected : [];
+    const otherBots = (): string[] => {
+      const own = files?.folder ?? null;
+      const roots = [...(own ? [path.dirname(own)] : []), ...botWorkRoots()];
+      return [...new Set(roots)];
+    };
+    const connectedCtx: ConnectedContext | null = files && connected.length > 0
+      ? { botId, records: files.records, now: () => bot.connected?.() ?? [], closed: otherBots, own: files.folder, enabled: execEnabled }
+      : null;
+    /** The connected folder a call's path lies in: the deepest place wins, the
+     *  repository on a tie. */
+    const connectedOf = (toolName: string, input: Record<string, unknown>): ConnectedFolder | null => {
+      const given = toolName === 'Read' ? input.file_path : input.path;
+      if (connected.length === 0 || typeof given !== 'string' || !path.isAbsolute(given)) return null;
+      const places: Array<{ root: string; folder?: ConnectedFolder }> = [...(root ? [{ root }] : []), ...(files ? [{ root: files.folder }] : []), ...connected.map((f) => ({ root: f.path, folder: f }))];
+      return deepest(given, places)?.folder ?? null;
+    };
+    /** Searches in a connected folder, whose results are checked. */
+    const searches = new Map<string, { folder: ConnectedFolder; path: string }>();
     const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];
     const first = async (toolName: string, raw: unknown): Promise<Decision> => {
       const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
@@ -1033,6 +1063,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         logBotExecDecision(botId, toolName, d);
         return d.ok ? { ok: true, input: d.input } : { ok: false, reason: d.reason };
       }
+      const inConnected = connectedCtx && BOT_REPO_READ_TOOLS.includes(toolName) ? connectedOf(toolName, input) : null;
+      if (connectedCtx && inConnected) return decideConnectedRead(toolName, input, inConnected, connectedCtx);
       if (!files) return repoRead(toolName, input) ?? { ok: false, reason: `${toolName} is not available to bots` };
       if (toolName === 'Write' || toolName === 'Edit') {
         const d: BotFilesDecision = execEnabled() ? await decideBotFileTool(toolName, input, files) : { ok: false, reason: BOT_SWITCHED_OFF };
@@ -1067,6 +1099,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         d.ended?.('failed');
         return { ok: false, reason: 'this turn is over' };
       }
+      if (d.ok && toolName === 'Grep' && callId !== undefined) {
+        const folder = connectedOf(toolName, raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
+        if (folder) searches.set(callId, { folder, path: String(d.input.path) });
+      }
       return d;
     };
     /** A file tool ended, done or not: main looks at what it left. */
@@ -1079,10 +1115,21 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const what = BOT_REPO_READ_TOOLS.includes(toolName) ? 'bot repository read denied:' : 'bot tool denied:';
       console.warn(`[factory] ${what}`, JSON.stringify({ botId, tool: toolName, reason }));
     };
+    const connectedRules = (f: ConnectedFolder): string[] => {
+      const own = [root, files?.folder].filter((p): p is string => !!p);
+      const out = otherBots().filter((r) => within(f.path, r)).flatMap((r) => {
+        try {
+          return fs.readdirSync(r, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(r, e.name)).filter((p) => !own.some((o) => within(p, o)));
+        } catch {
+          return [];
+        }
+      });
+      return connectedDenyRules(f.path, { shared: own.some((o) => within(f.path, o)), out });
+    };
     options.tools = granted;
     options.disallowedTools = botDisallowedTools(options.tools as string[]);
     const readRoots = [...(root ? [root] : []), ...(files ? [files.folder] : [])];
-    options.settings = { permissions: { deny: readRoots.flatMap((r) => botRepoReadDenyRules(r)) } };
+    options.settings = { permissions: { deny: [...readRoots.flatMap((r) => botRepoReadDenyRules(r)), ...connected.flatMap((f) => connectedRules(f))] } };
     options.canUseTool = async (toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => {
       try {
         const d = await decide(toolName, input, (rest[0] as { toolUseID?: string } | undefined)?.toolUseID);
@@ -1111,7 +1158,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           : { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `wmux: ${d.reason}` },
       };
     };
-    const postToolUse = async (hookInput: { tool_name?: string; tool_response?: unknown; tool_use_id?: string }, toolUseId?: string) => {
+    const postToolUse = async (hookInput: { tool_name?: string; tool_input?: unknown; tool_response?: unknown; tool_use_id?: string }, toolUseId?: string) => {
       const toolName = hookInput.tool_name ?? '';
       try {
         await ended(hookInput.tool_use_id ?? toolUseId, 'done');
@@ -1135,6 +1182,19 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         }
       };
       if (toolName !== 'Grep') return redacted();
+      // A search in a connected folder: by its call, or, should claude name
+      // none, by what it searched.
+      const callId = hookInput.tool_use_id ?? toolUseId;
+      const searched = (callId === undefined ? undefined : searches.get(callId)) ?? ((): { folder: ConnectedFolder; path: string } | undefined => {
+        const folder = connectedOf('Grep', (hookInput.tool_input ?? {}) as Record<string, unknown>);
+        return folder ? { folder, path: String((hookInput.tool_input as { path?: unknown }).path) } : undefined;
+      })();
+      if (searched && connectedCtx) {
+        const why = await checkConnectedGrep(hookInput.tool_response, searched.folder, searched.path, connectedCtx).catch(() => 'it could not be checked');
+        if (!why) return redacted();
+        logDenied('Grep', why);
+        return replaced(withheldToolOutput('Grep', `${why}.`));
+      }
       let withhold = true;
       try {
         withhold = readRoots.some((r) => grepOutputNamesProtected(hookInput.tool_response, r, fs.realpathSync.native(r)));
@@ -1154,7 +1214,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     };
     options.hooks = {
       PreToolUse: [{ hooks: [preToolUse], timeout: BOT_COMMAND_REVIEWER_LIMITS.HOOK_TIMEOUT_S }],
-      PostToolUse: [{ hooks: [postToolUse] }],
+      // Past its time claude goes on with the original result: well above what
+      // the check of a search takes (GREP_CHECK_MS).
+      PostToolUse: [{ hooks: [postToolUse], timeout: 120 }],
       PostToolUseFailure: [{ hooks: [postToolUseFailure] }],
     };
   }
@@ -1172,7 +1234,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     } catch {
       accountConfigDirs = [];
     }
-    options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, repoRoot: bot.repoRoot, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+    options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, repoRoot: bot.repoRoot, closed: bot.closedToCommands?.() ?? [], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
   /** Bot mode, every session: the engine's web search where the owner
@@ -1313,19 +1375,23 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       // switched them off for this bot; a failed check is no commands.
       this._turnExec = false;
       this._turnFolder = null;
+      this._turnConnected = [];
       try {
         const botId = this.bot.binding.botId;
         // A guest's wake and a look around get no work folder at all.
         if (this.bot.folder && botCommandsEnabled(botId) && !lookGate(botId) && guestGateProvenance(botId) === false) {
           const f = this.bot.folder();
-          if (f.ok) this._turnFolder = { path: f.path, again: f.made === 'again' };
-          else {
+          if (f.ok) {
+            this._turnFolder = { path: f.path, again: f.made === 'again' };
+            this._turnConnected = this.bot.connected?.() ?? [];
+          } else {
             console.warn('[factory] bot work folder:', JSON.stringify({ botId, reason: f.reason }));
             sayRoutineRefusal(botId, f.reason);
           }
         }
       } catch {
         this._turnFolder = null;
+        this._turnConnected = [];
       }
       try {
         const support = this.bot.exec ? await this.bot.exec() : null;

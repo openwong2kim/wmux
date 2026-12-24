@@ -55,6 +55,13 @@ const ofWake = new Set<string>();
 /** Bots whose own conversation ran such a wake, or was shown a card of one
  *  (noteMaybeSignedIn): read by the web gate only (conversationMaybeSignedIn). */
 const maybeSignedIn = new Set<string>();
+/** What a bot's own conversation did, besides its marks: `connectedRead`, it
+ *  read in a folder the owner connected (connectedFolders.ts); `noSearch`, in
+ *  one after which it searches the web no more. Saved with it. */
+export type ConversationNote = 'connectedRead' | 'noSearch';
+const notes = new Map<string, Set<ConversationNote>>();
+/** Bots with a note that is not known to be on disk. */
+const unsavedNotes = new Set<string>();
 let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
@@ -69,7 +76,7 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  what this conversation read. `id`: a resumed one's (conversationId).
  *  `ofWake`: one wake's own, thrown away with it. `maybeSignedIn`: as saved
  *  with a resumed one. */
-export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; maybeSignedIn?: boolean } = {}): void {
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; maybeSignedIn?: boolean; notes?: readonly ConversationNote[] } = {}): void {
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
   ids.set(botId, opts.id ?? randomUUID());
   if (opts.ofWake) ofWake.add(botId);
@@ -77,6 +84,7 @@ export function startConversation(botId: string, init: ConversationMarks, opts: 
   if (!opts.ofWake) {
     maybeSignedIn.delete(botId);
     if (opts.maybeSignedIn) maybeSignedIn.add(botId);
+    notes.set(botId, new Set(opts.notes ?? []));
   }
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
@@ -186,6 +194,32 @@ export function maybeSignedInNoted(botId: string): boolean {
   return !ofWake.has(botId) && maybeSignedIn.has(botId);
 }
 
+/** Whether the bot's own conversation has the note. */
+export function conversationNoted(botId: string, note: ConversationNote): boolean {
+  return !ofWake.has(botId) && notes.get(botId)?.has(note) === true;
+}
+
+/** All of them, for its saved record. */
+export function conversationNotes(botId: string): ConversationNote[] {
+  return ofWake.has(botId) ? [] : [...(notes.get(botId) ?? [])];
+}
+
+/** Note it on the bot's own conversation and resolve once that is on disk;
+ *  rejects as markConversationSaved does. A wake's own conversation takes
+ *  none: it reads no connected folder. */
+export async function noteConversationSaved(botId: string, add: readonly ConversationNote[]): Promise<void> {
+  const m = marks.get(botId);
+  if (!m || ofWake.has(botId)) throw new Error('no conversation of the bot\'s own');
+  const had = notes.get(botId) ?? new Set<ConversationNote>();
+  notes.set(botId, had);
+  if (add.some((n) => !had.has(n))) unsavedNotes.add(botId);
+  for (const n of add) had.add(n);
+  if (!unsavedNotes.has(botId)) return;
+  if (!saver) throw new Error('nothing saves conversations');
+  await saver(botId);
+  unsavedNotes.delete(botId);
+}
+
 function tellListener(botId: string, m: ConversationMarks): void {
   try {
     listener?.(botId, { ...m });
@@ -256,7 +290,7 @@ export function conversationTainted(botId: string): boolean {
 
 /** What a conversation may hold that refuses something: its marks, the web
  *  gate's note (conversationMaybeSignedIn), or panes it read (handGrants.ts). */
-export type HeldBack = keyof ConversationMarks | 'maybeSignedIn' | 'reads';
+export type HeldBack = keyof ConversationMarks | 'maybeSignedIn' | 'reads' | 'noSearch';
 
 /** What refused each bot something in its running turn, when it was what its
  *  conversation holds and nothing else: a new conversation offered for a
@@ -282,6 +316,7 @@ export function heldBack(botId: string): ReadonlySet<HeldBack> {
   if (m.tainted) out.add('tainted');
   if (m.signedIn) out.add('signedIn');
   if (maybeSignedIn.has(botId)) out.add('maybeSignedIn');
+  if (conversationNoted(botId, 'noSearch')) out.add('noSearch');
   if (handHooks?.blocked?.(botId) !== false) out.add('reads');
   return out;
 }

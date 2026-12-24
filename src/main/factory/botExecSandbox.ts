@@ -90,6 +90,8 @@ export interface BotSandboxInput {
   /** The bot's repository: read where it lies on another drive, as nothing
    *  under the home folder is. */
   repoRoot?: string;
+  /** Folders of the owner's no command reads (connectedFolders.ts). */
+  closed?: readonly string[];
   /** wmux's data folder. */
   wmuxDir: string;
   /** The session's env (what claude runs with). */
@@ -182,7 +184,9 @@ function repoOnDrive(input: BotSandboxInput): string[] {
   try {
     const real = fs.realpathSync.native(input.repoRoot);
     const home = fs.realpathSync.native(input.home ?? os.homedir());
-    return DRIVE_ROOTS.some((d) => isUnder(d, real) && real !== d) && !isUnder(home, real) && !isUnder(real, home) ? [real] : [];
+    return DRIVE_ROOTS.some((d) => isUnder(d, real) && real !== d) && !isUnder(home, real) && !isUnder(real, home)
+      // What is opened here wins over every deny.
+      && !(input.closed ?? []).some((c) => isUnder(c, real) || isUnder(real, c)) ? [real] : [];
   } catch {
     return [];
   }
@@ -204,7 +208,7 @@ export function botSandboxSettings(input: BotSandboxInput): Record<string, unkno
       allowWrite: [input.botDir],
       // The drives are no part of botSandboxDenyRead: workers' fences and the
       // choice of the bots' place use that list too.
-      denyRead: [...botSandboxDenyRead(input), ...DRIVE_ROOTS],
+      denyRead: [...botSandboxDenyRead(input), ...DRIVE_ROOTS, ...(input.closed ?? [])],
       // Re-opened inside what is denied: the bot's work folder, and its
       // repository on another drive.
       allowRead: [input.botDir, ...repoOnDrive(input)],

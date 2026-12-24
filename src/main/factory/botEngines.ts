@@ -173,6 +173,11 @@ function workFolderOf(botId: string): WorkFolder {
   return ensureBotWorkFolder(bot, (folder) => store.setFolder(botId, folder).ok);
 }
 
+/** The folders connected to any bot: no bot's commands read them. */
+function everyConnectedFolder(): string[] {
+  return [...new Set((getBotStore()?.list() ?? []).flatMap((b) => (b.connected ?? []).map((f) => f.path)))];
+}
+
 export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): BotEngineFactory {
   const bundlePath = deps.bundlePath ?? resolveBotMcpBundlePath;
   const claudeExecutable = deps.claudeExecutable ?? resolveClaudeExecutable;
@@ -221,7 +226,7 @@ export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): 
             // main), and keeps files in its work folder (botFiles.ts); where the
             // OS sandbox runs, it also runs commands there (botExec.ts). Both are
             // checked again on every turn.
-            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true },
+            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), connected: () => getBotStore()?.get(input.profile.id)?.connected ?? [], closedToCommands: everyConnectedFolder, onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true },
             mcpBundlePath: bundle,
             // No model set (or 'default', or a stored id that fails the brain
             // model rule): pass none, so claude picks its own default and an

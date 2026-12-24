@@ -27,6 +27,8 @@ import { getBotFileRecords } from '../../factory/botFileRecords';
 import { sayRoutineRefusal, setRoutineWriteNotice, wakeWrites } from '../../factory/botFiles';
 import { keptVersions, putFiles, putPhotos, restoreVersion } from '../../factory/botFolderOwner';
 import { chooseRoot, readRootChoice, resetRoot } from '../../factory/botRootChoice';
+import { connectedFolderHandlers, type ConnectedOwnerDeps } from '../../factory/connectedFolderOwner';
+import { BOT_CONNECTED_IPC } from '../../../shared/botConnectedFolder';
 import { botSandboxDenyRead } from '../../factory/botExecSandbox';
 import { moveInFolder } from '../../factory/botFolderMove';
 import { noticeBot } from '../../factory/botNotices';
@@ -147,9 +149,7 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
       if (!now.ok) return now;
       const picked = await deps.pick();
       if (!picked) return now;
-      const known = botWorkRoots(undefined, undefined, deps.wmuxDir());
-      const secrets = botSandboxDenyRead({ botDir: '', wmuxDir: deps.wmuxDir(), env: process.env, accountConfigDirs: accountConfigDirsDefault() })
-        .filter((p) => !known.includes(p));
+      const { workRoots: known, secrets } = guardedPlaces(deps.wmuxDir());
       const r = chooseRoot(deps.wmuxDir(), picked, secrets, known, dataSuffix());
       return r.ok ? rootView() : r;
     },
@@ -193,14 +193,31 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
 }
 
 /** An isolated instance (WMUX_DATA_SUFFIX) started with WMUX_TEST_BOT_ROOT
- *  takes that folder instead of asking, so a live check can drive the picker. */
-async function pickFolder(getWindow: () => BrowserWindow | null): Promise<string | null> {
-  const test = process.env.WMUX_DATA_SUFFIX ? process.env.WMUX_TEST_BOT_ROOT : undefined;
+ *  (WMUX_TEST_CONNECT_FOLDER for a folder to connect) takes that folder instead of asking, so a live check can drive the picker. */
+async function pickFolder(getWindow: () => BrowserWindow | null, testVar: 'WMUX_TEST_BOT_ROOT' | 'WMUX_TEST_CONNECT_FOLDER' = 'WMUX_TEST_BOT_ROOT'): Promise<string | null> {
+  const test = process.env.WMUX_DATA_SUFFIX ? process.env[testVar] : undefined;
   if (test) return test;
   const opts: OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] };
   const win = getWindow();
   const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
   return r.canceled ? null : r.filePaths[0] ?? null;
+}
+
+/** The places nothing of a bot goes near, and where the bots' folders are. */
+function guardedPlaces(wmuxDir: string): { secrets: string[]; workRoots: readonly string[] } {
+  const workRoots = botWorkRoots(undefined, undefined, wmuxDir);
+  return { workRoots, secrets: botSandboxDenyRead({ botDir: '', wmuxDir, env: process.env, accountConfigDirs: accountConfigDirsDefault() }).filter((p) => !workRoots.includes(p)) };
+}
+
+function registerConnectedIpc(getWindow: () => BrowserWindow | null, deps: ConnectedOwnerDeps): () => void {
+  const h = connectedFolderHandlers(getWindow, deps);
+  const off = (): void => { for (const c of Object.values(BOT_CONNECTED_IPC)) ipcMain.removeHandler(c); };
+  off();
+  ipcMain.handle(BOT_CONNECTED_IPC.list, h.list);
+  ipcMain.handle(BOT_CONNECTED_IPC.connect, h.connect);
+  ipcMain.handle(BOT_CONNECTED_IPC.set, h.set);
+  ipcMain.handle(BOT_CONNECTED_IPC.disconnect, h.disconnect);
+  return off;
 }
 
 function registerWorkFolderIpc(getWindow: () => BrowserWindow | null, deps: WorkFolderIpcDeps): () => void {
@@ -221,6 +238,7 @@ function registerWorkFolderIpc(getWindow: () => BrowserWindow | null, deps: Work
 
 registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>, deps) => {
   let offIpc: (() => void) | null = null;
+  let offConnected: (() => void) | null = null;
   const folderOf = (botId: string): WorkFolder => {
     const store = getBotStore();
     const bot = store?.get(botId);
@@ -234,6 +252,12 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
   return {
     start() {
       offIpc = registerWorkFolderIpc(deps.getMainWindow, { wmuxDir: deps.wmuxDir, bot: (botId) => getBotStore()?.get(botId) ?? null, folder: folderOf, open: (abs) => shell.openPath(abs), held: () => (getBotStore()?.list() ?? []).flatMap((b) => (b.folder ? [path.dirname(b.folder.path)] : [])), pick: () => pickFolder(deps.getMainWindow) });
+      offConnected = registerConnectedIpc(deps.getMainWindow, {
+        bot: (botId) => getBotStore()?.get(botId) ?? null,
+        save: (botId, folders) => getBotStore()?.setConnected(botId, folders).ok === true,
+        pick: () => pickFolder(deps.getMainWindow, 'WMUX_TEST_CONNECT_FOLDER'),
+        places: () => guardedPlaces(deps.wmuxDir()),
+      });
       setRoutineWriteNotice((botId, wakeId, reason) => {
         const bot = getBotStore()?.get(botId);
         if (!bot) return;
@@ -255,6 +279,8 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
       setRoutineWriteNotice(null);
       offIpc?.();
       offIpc = null;
+      offConnected?.();
+      offConnected = null;
     },
   };
 });

@@ -71,7 +71,7 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
-import { conversationMaybeSignedIn, conversationMarks, conversationTainted } from './conversationMarks';
+import { conversationMaybeSignedIn, conversationMarks, conversationNoted, conversationTainted } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
@@ -875,6 +875,31 @@ export function runningWakeWrites(botId: string): WakeWrites | null {
   } catch {
     return null;
   }
+}
+
+/** Whether the wake `botId` is running now reads in the folders the owner
+ *  connected (connectedFolders.ts): one the owner started, or their routine's,
+ *  and known clean. What the conversation holds does not matter: reading
+ *  brings in, it lets nothing out. Null: no, or it cannot be told. */
+export function runningWakeReads(botId: string): { wake: string } | null {
+  const c = current;
+  if (!c) return null;
+  try {
+    const item = c.runningWake(botId)?.item;
+    if (!item || (!ATTENDED_WAKE_KINDS.has(item.reason.kind) && item.reason.kind !== 'routine')) return null;
+    return c.taint.wakeTainted(item) === false ? { wake: item.id } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Why a routine sends nothing further out (no web search, no new worker), or
+ *  null: nobody watches it, and its conversation holds both outside text and
+ *  what it read in a connected folder. */
+export function routineHoldsBoth(botId: string): string | null {
+  return runningRoutineWake(botId) !== null && conversationNoted(botId, 'connectedRead') && conversationTainted(botId)
+    ? 'this routine has read outside text and one of the owner\'s connected folders, and nobody watches it, so it searches no more and starts no worker; finish with what you have, or tell the owner'
+    : null;
 }
 
 /** The id of the routine's wake `botId` is running now; null: none, or it

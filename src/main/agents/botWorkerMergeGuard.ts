@@ -64,6 +64,7 @@ import { dataDirNoShellRefusal } from '../../shared/promptFileArgument';
 import { dataSuffix } from '../../shared/constants';
 import { bridgeHookGroups, findBridgeSourceFrom } from '../../cli/commands/setupHooks';
 import { attachWorkerFence, lastWorkerFenceSupport, pruneWorkerTempDirs, writeContentFile, type WorkerFenceAttach, type WorkerFenceAttachInput, type WorkerFenceStrength, type WorkerFenceSupport } from './botWorkerFence';
+import { getBotStore } from '../factory/botStore';
 import { isWorkerFenceOff } from './workerFencePolicy';
 import { paneFenceNamedPaths } from './paneFenceSessions';
 import { mergeWorkerFenceSettings, workerFenceLaunch } from './workerFence';
@@ -485,7 +486,7 @@ interface FencePlan {
   recorded?: { strength: WorkerFenceStrength; tempDir?: string; branch?: string | null };
 }
 
-type TaskFacts = { ownerWorkspaceId?: string; gitCommonDir?: string; gitWorktreeDir?: string };
+type TaskFacts = { ownerWorkspaceId?: string; botId?: string; gitCommonDir?: string; gitWorktreeDir?: string };
 
 function taskFactsOf(taskWorkspaceId: string, deps: BotWorkerGuardDeps): TaskFacts | null {
   try {
@@ -500,9 +501,16 @@ function ledgerTaskFacts(taskWorkspaceId: string): TaskFacts | null {
   if (!row) return null;
   return {
     ownerWorkspaceId: row.ownerWorkspaceId,
+    ...(row.dispatch?.origin.kind === 'bot' && row.dispatch.origin.botId ? { botId: row.dispatch.origin.botId } : {}),
     ...(row.dispatch?.gitCommonDir ? { gitCommonDir: row.dispatch.gitCommonDir } : {}),
     ...(row.dispatch?.gitWorktreeDir ? { gitWorktreeDir: row.dispatch.gitWorktreeDir } : {}),
   };
+}
+
+/** The connected folders a bot's workers do not read. */
+function closedFoldersOf(botId: string | undefined): string[] {
+  const bot = botId ? getBotStore()?.get(botId) : null;
+  return (bot?.connected ?? []).filter((f) => f.outside || f.noSearch).map((f) => f.path);
 }
 
 /** The worker fence for a launch of `line` (none for a gateway worker, whose
@@ -525,6 +533,7 @@ function fenceFor(where: string, line: string, dir: string, deps: BotWorkerGuard
       wsl: plan.kind === 'legacy',
       dir,
       switchedOff,
+      closedFolders: closedFoldersOf(facts?.botId),
       ...(plan.fence.recorded ? { recorded: plan.fence.recorded } : {}),
       support: deps.fenceSupport ?? lastWorkerFenceSupport(),
       ...(facts?.gitCommonDir || facts?.gitWorktreeDir ? { expectedGit: { ...(facts.gitCommonDir ? { gitCommonDir: facts.gitCommonDir } : {}), ...(facts.gitWorktreeDir ? { gitWorktreeDir: facts.gitWorktreeDir } : {}) } } : {}),

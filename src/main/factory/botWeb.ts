@@ -9,9 +9,9 @@
 // when the attempt ends; its PreToolUse hook and canUseTool both ask it.
 
 import { GUEST_TURN_SURFACE_REFUSAL, LOOK_TURN_SURFACE_REFUSAL } from '../../shared/botSurface';
-import { conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { conversationMaybeSignedIn, conversationNoted, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import { redactStoredSecrets } from './secretRedaction';
-import { guestGateProvenance, lookGate } from './wakeTaint';
+import { guestGateProvenance, lookGate, routineHoldsBoth } from './wakeTaint';
 
 export const BOT_WEB_SEARCH_TOOL = 'WebSearch';
 
@@ -106,6 +106,12 @@ export class BotWebGate {
       noteMarkRefusal(this.botId, 'maybeSignedIn');
       return signedInRefusal('search the web', this.botId);
     }
+    if (conversationNoted(this.botId, 'noSearch')) {
+      noteMarkRefusal(this.botId, 'noSearch');
+      return 'this conversation has read a folder the owner keeps out of web searches, so it searches no more; tell the owner, who can ask again in a new conversation';
+    }
+    const both = routineHoldsBoth(this.botId);
+    if (both) return both;
     return null;
   }
 

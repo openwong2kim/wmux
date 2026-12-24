@@ -1,0 +1,254 @@
+// @wmux-lane integration -- real files, links and a child process that looks at them
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConnectedFolder } from '../../../shared/botConnectedFolder';
+import type { BotProfile } from '../../../shared/bot';
+import { BotFileRecords, contentHash } from '../botFileRecords';
+import { checkConnectedGrep, closedNameOf, connectedDenyRules, decideConnectedRead, deepest, isDownloads, placeRefusal, type ConnectedContext, type PlaceContext } from '../connectedFolders';
+import { connectedFolderHandlers } from '../connectedFolderOwner';
+import { probeFolder } from '../folderProbe';
+
+const BOT = 'bot-0000000a';
+let dir: string;
+let folder: ConnectedFolder;
+let list: ConnectedFolder[];
+let ctx: ConnectedContext;
+let records: BotFileRecords;
+const mark = vi.fn(async () => undefined);
+const note = vi.fn(async () => undefined);
+
+const put = (rel: string, text = 'words'): string => {
+  const p = path.join(dir, rel);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, text);
+  return p;
+};
+/** `text` is content the records hold as outside text. */
+const marked = (text: string): void => {
+  const root = path.join(dir, 'bots', 'Desk');
+  fs.mkdirSync(root, { recursive: true });
+  const abs = path.join(root, 'w.md');
+  const call = records.writing(BOT, 'w.md', abs, { outside: true, content: text });
+  fs.writeFileSync(abs, text);
+  records.ended(BOT, 'w.md', abs, call!, 'done');
+};
+
+beforeEach(() => {
+  dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-conn-')));
+  fs.mkdirSync(path.join(dir, 'docs'));
+  folder = { path: path.join(dir, 'docs'), access: 'ask' };
+  list = [folder];
+  records = new BotFileRecords(path.join(dir, 'data'));
+  mark.mockClear();
+  note.mockClear();
+  ctx = { botId: BOT, records, now: () => list, closed: () => [path.join(dir, 'docs', 'wmux-bots')], own: path.join(dir, 'docs', 'wmux-bots', 'Desk'), enabled: () => true, reads: () => ({ wake: 'w1' }), mark, note };
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+const read = (p: string, c = ctx) => decideConnectedRead('Read', { file_path: p }, folder, c);
+
+describe('a read in a connected folder', () => {
+  it('is allowed by its real path, noted first, and marks nothing', async () => {
+    const p = put('docs/a/list.md');
+    expect(await read(p)).toEqual({ ok: true, input: { file_path: p } });
+    expect(note).toHaveBeenCalledWith(BOT, ['connectedRead']);
+    expect(mark).not.toHaveBeenCalled();
+    expect(await decideConnectedRead('Grep', { pattern: 'x', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
+    expect(await decideConnectedRead('Glob', { pattern: '**/*', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
+    expect(await decideConnectedRead('Glob', { pattern: '../*', path: folder.path }, folder, ctx)).toMatchObject({ ok: false });
+    expect(await read(folder.path)).toMatchObject({ ok: false });
+    expect(await read(path.join(folder.path, 'none.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('not there') });
+  });
+
+  it('is refused for closed names, for what leads out, and for another bot\'s folder', async () => {
+    const out = put('elsewhere/x.md');
+    for (const rel of ['.env', '.hidden/a.md', 'a/id_rsa', 'Vault.KDBX', 'my Passwords.csv']) expect(await read(put(`docs/${rel}`)), rel).toMatchObject({ ok: false, reason: expect.stringContaining('closed') });
+    expect(await read(`${folder.path}/../elsewhere/x.md`)).toMatchObject({ ok: false });
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(out, path.join(folder.path, 'link.md'));
+      fs.symlinkSync(put('docs/.secret'), path.join(folder.path, 'plain.md'));
+      expect(await read(path.join(folder.path, 'link.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('outside the folder') });
+      expect(await read(path.join(folder.path, 'plain.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('closed') });
+    }
+    expect(await read(put('docs/wmux-bots/Other/a.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('another bot') });
+    expect(note).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === 'win32')('is refused once the folder is a link to somewhere else', async () => {
+    const p = put('docs/a.md');
+    put('elsewhere/a.md');
+    fs.renameSync(folder.path, path.join(dir, 'moved'));
+    fs.symlinkSync(path.join(dir, 'elsewhere'), folder.path);
+    expect(await read(p)).toMatchObject({ ok: false, reason: expect.stringContaining('connect it again') });
+  });
+
+  it('is asked about again after every wait: disconnected, switched off, another turn', async () => {
+    const p = put('docs/a.md');
+    let wake = 'w1';
+    let on = true;
+    const slow = (after: () => void): ConnectedContext => ({ ...ctx, enabled: () => on, reads: () => (wake ? { wake } : null), probe: (async (q: never) => { const r = await probeFolder(q); after(); return r; }) as typeof probeFolder });
+    expect(await read(p, slow(() => { list = []; }))).toMatchObject({ ok: false, reason: expect.stringContaining('disconnected') });
+    list = [folder];
+    expect(await read(p, slow(() => { on = false; }))).toMatchObject({ ok: false });
+    on = true;
+    expect(await read(p, slow(() => { wake = 'w2'; }))).toMatchObject({ ok: false });
+    wake = '';
+    expect(await read(p, slow(() => undefined))).toMatchObject({ ok: false, reason: expect.stringContaining('a turn the owner started') });
+    expect(note).not.toHaveBeenCalled();
+  });
+
+  it('that cannot be noted or marked does not run', async () => {
+    const p = put('docs/a.md');
+    expect(await read(p, { ...ctx, note: async () => { throw new Error('disk'); } })).toMatchObject({ ok: false });
+    list = [{ ...folder, outside: true }];
+    expect(await read(p, { ...ctx, mark: async () => { throw new Error('disk'); } })).toMatchObject({ ok: false });
+  });
+
+  it('marks where the owner said so, and where the content is known as outside text', async () => {
+    marked('from the web');
+    expect(await read(put('docs/moved.md', 'from the web'))).toMatchObject({ ok: true });
+    expect(mark).toHaveBeenCalledTimes(1);
+    expect(await read(put('docs/same-size.md', 'from the wXb'))).toMatchObject({ ok: true });
+    expect(mark).toHaveBeenCalledTimes(1);
+    list = [{ ...folder, outside: true, noSearch: true }];
+    expect(await decideConnectedRead('Glob', { pattern: '*', path: folder.path }, folder, ctx)).toMatchObject({ ok: true });
+    expect(mark).toHaveBeenCalledTimes(2);
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch']);
+  });
+
+  it('never waits for a drive that does not answer', async () => {
+    const started = Date.now();
+    expect(await probeFolder({ op: 'look', root: dir, target: dir, sizes: [] }, 1)).toEqual({ ok: false, code: 'timeout' });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(await read(put('docs/a.md'), { ...ctx, probe: (async () => ({ ok: false, code: 'timeout' })) as unknown as typeof probeFolder })).toMatchObject({ ok: false, reason: expect.stringContaining('does not answer') });
+  });
+});
+
+describe('a search result from a connected folder', () => {
+  const check = (response: unknown, searched = folder.path, c = ctx) => checkConnectedGrep(response, folder, searched, c);
+  const content = (...lines: string[]) => ({ mode: 'content', filenames: [], content: lines.join('\n') });
+
+  it('goes on when every file it names may be read', async () => {
+    const a = put('docs/a-1:b.md');
+    const b = put('docs/c d.md');
+    expect(await check(content(`${a}:3:see .env`, `${a}-4-x`, '--', `${b}:1:.bashrc-like`))).toBeNull();
+    expect(await check({ mode: 'files_with_matches', filenames: [a, b] })).toBeNull();
+    expect(await check({ mode: 'count', filenames: [], content: `${a}:2` })).toBeNull();
+    expect(await check(content())).toBeNull();
+    // One file was searched: its lines carry no name, and it was looked at before.
+    expect(await check(content('1:words', '3-more'), a)).toBeNull();
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('is withheld with a closed file, another bot\'s, a line of no known file, and when it cannot be checked', async () => {
+    const a = put('docs/a.md');
+    expect(await check(content(`${a}:1:x`, `${put('docs/sub/.token')}:1:x`))).toMatch(/closed/);
+    expect(await check({ filenames: [put('docs/wmux-bots/Other/n.md')] })).toMatch(/closed/);
+    expect(await check(content(`${a}:1:x`, 'who knows'))).toMatch(/could not be checked/);
+    expect(await check(content(`${path.join(folder.path, 'gone.md')}:1:x`))).toMatch(/could not be checked/);
+    expect(await check(null)).toMatch(/could not be checked/);
+    const throws = { ...ctx, probe: (async () => { throw new Error('x'); }) as unknown as typeof probeFolder };
+    expect(await check(content(`${a}:1:x`), folder.path, throws)).toMatch(/could not be checked/);
+  });
+
+  it('marks the conversation for content known as outside text, or is withheld when that cannot be saved', async () => {
+    marked('from the web');
+    const lines = content(`${put('docs/m.md', 'from the web')}:1:from the web`);
+    expect(await check(lines)).toBeNull();
+    expect(mark).toHaveBeenCalledTimes(1);
+    expect(await check(lines, folder.path, { ...ctx, mark: async () => { throw new Error('disk'); } })).toMatch(/could not be checked/);
+    // The bot's own work folder lies in it: its files are read as any other.
+    expect(await check({ filenames: [put('docs/wmux-bots/Desk/mine.md')] })).toBeNull();
+  });
+
+  it('is withheld past its time', async () => {
+    vi.useFakeTimers();
+    try {
+      const r = check(content(`${path.join(folder.path, 'a.md')}:1:x`), folder.path, { ...ctx, probe: (() => new Promise(() => undefined)) as unknown as typeof probeFolder });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await r).toMatch(/could not be checked/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('what may be connected', () => {
+  const home = '/Users/me';
+  const base: PlaceContext = { home, platform: 'darwin', secrets: [home, '/Users/me/.ssh', '/Users/me/keys-of-app'], workRoots: ['/Users/me/wmux/bots', '/Users/me/Documents/wmux-bots'], connected: [{ path: '/Users/me/Projects', access: 'ask' }], repo: '/Users/me/app' };
+  it.skipIf(process.platform === 'win32')('is a folder of the owner\'s, not a system\'s, a secret one, a bot\'s, or one that overlaps another', () => {
+    for (const ok of ['/Users/me/Documents', '/Users/me/Downloads/x', '/Volumes/Disk', '/Users/me/Library/Mobile Documents/com~apple~CloudDocs', '/Users/me/Library/CloudStorage/OneDrive', '/Users/me/Projectsx']) expect(placeRefusal(ok, base), ok).toBeNull();
+    for (const no of ['/', '/Users', '/Users/me', '/Volumes', '/System/Volumes/Data/Users/me/x', '/Users/me/Library', '/Users/me/Library/Mail', '/Users/me/.config', '/Users/me/a/.b', '/Users/me/keys-of-app/x', '/Users/me/wmux/bots/Desk', '/Users/me/Documents/wmux-bots', '/Users/me/app/docs', '/Users/me/Projects', '/Users/me/projects/a', '/Users/me/PROJECTS']) {
+      if (process.platform === 'linux' && /projects|PROJECTS/.test(no)) continue;
+      expect(placeRefusal(no, base), no).not.toBeNull();
+    }
+  });
+
+  it('knows Downloads, closed names, and the deepest place', () => {
+    expect([isDownloads('/Users/me/Downloads/a', '/Users/me'), isDownloads('/Users/me/Documents', '/Users/me')]).toEqual([true, false]);
+    expect([closedNameOf('a/b.md'), closedNameOf('a/.git/x'), closedNameOf('.x'), closedNameOf('Bitwarden_Export_1.json')].map((x) => x !== null)).toEqual([false, true, true, true]);
+    const at = (p: string) => deepest(path.resolve(p), [{ root: path.resolve('/p/app'), n: 'repo' }, { root: path.resolve('/p'), n: 'folder' }, { root: path.resolve('/p/app'), n: 'tie' }, { root: path.resolve('/p/app/in'), n: 'inner' }])?.n ?? null;
+    expect([at('/p/x'), at('/p/app/x'), at('/p/app/in/x'), at('/q')]).toEqual(['folder', 'repo', 'inner', null]);
+    // A repository in the folder keeps its own names: no blanket rule for dots there.
+    const rules = (shared: boolean) => connectedDenyRules('/p', { shared, out: ['/p/bots/Other'] }).join('\n');
+    expect([rules(false).includes('/**/.*)'), rules(true).includes('/**/.*)'), rules(true).includes('Other')]).toEqual([true, false, true]);
+  });
+});
+
+describe('the owner\'s handlers', () => {
+  const sender = {} as never;
+  let bot: BotProfile;
+  const make = (over: object = {}) => connectedFolderHandlers(() => ({}) as never, {
+    bot: (id) => (id === BOT ? bot : null),
+    save: (_id, folders) => { bot = { ...bot, connected: [...folders] }; return true; },
+    pick: async () => path.join(dir, 'docs'),
+    // macOS' temp folder is a system place, so the rules of Linux here.
+    places: () => ({ secrets: [], workRoots: [], platform: 'linux' }),
+    probe: (async (q: { path: string }) => ({ ok: true, real: fs.realpathSync.native(q.path), dir: true, git: false, network: false })) as unknown as typeof probeFolder,
+    home: dir,
+    ...over,
+  });
+  beforeEach(async () => {
+    bot = { id: BOT, engine: { kind: 'claude-sdk' } } as unknown as BotProfile;
+    const guard = await import('../../ipc/mainWindowSender');
+    vi.spyOn(guard, 'isMainWindowSender').mockImplementation((e) => e === sender);
+  });
+
+  it('connect the folder main asked for, set its switches, and let it go', async () => {
+    const h = make();
+    expect(await h.connect(sender, { botId: BOT })).toMatchObject({ ok: true, folders: [{ path: folder.path, outside: false }] });
+    expect(bot.connected).toEqual([{ path: folder.path, access: 'ask' }]);
+    expect(await h.connect(sender, { botId: BOT })).toMatchObject({ ok: false, error: expect.stringContaining('already') });
+  });
+
+  it('take a switch only for a folder that is connected, and nothing from another window', async () => {
+    const h = make();
+    bot = { ...bot, connected: [folder] };
+    expect(await h.set(sender, { botId: BOT, path: folder.path, outside: true })).toMatchObject({ ok: true, folders: [{ outside: true, noSearch: false }] });
+    expect(await h.set(sender, { botId: BOT, path: folder.path, noSearch: true })).toMatchObject({ ok: true, folders: [{ outside: true, noSearch: true }] });
+    expect(await h.set(sender, { botId: BOT, path: '/etc', outside: true })).toMatchObject({ ok: false });
+    expect(await h.list({ other: true } as never, { botId: BOT })).toMatchObject({ ok: false });
+    expect(await h.disconnect(sender, { botId: BOT, path: folder.path })).toMatchObject({ ok: true, folders: [] });
+  });
+
+  it('refuse a network drive, one that cannot be told, one that does not answer, and a ninth folder', async () => {
+    const as = (answer: object) => make({ probe: (async () => answer) as unknown as typeof probeFolder }).connect(sender, { botId: BOT });
+    expect(await as({ ok: true, real: '/x', dir: true, git: false, network: true })).toMatchObject({ ok: false, error: expect.stringContaining('network') });
+    expect(await as({ ok: true, real: '/x', dir: true, git: false, network: null })).toMatchObject({ ok: false });
+    expect(await as({ ok: false, code: 'timeout' })).toMatchObject({ ok: false, error: expect.stringContaining('answer') });
+    bot = { ...bot, connected: Array.from({ length: 8 }, (_, k) => ({ path: `/f${k}`, access: 'ask' as const })) };
+    expect(await as({ ok: true, real: '/x', dir: true, git: false, network: false })).toMatchObject({ ok: false, error: expect.stringContaining('at most 8') });
+  });
+});
+
+it('the look tells a local place from none', async () => {
+  const at = await probeFolder({ op: 'place', path: dir });
+  expect(at).toMatchObject({ ok: true, real: dir, dir: true, git: false, network: false });
+  expect(await probeFolder({ op: 'place', path: path.join(dir, 'nope') })).toEqual({ ok: false, code: 'ENOENT' });
+  put('docs/h.md', 'hash me');
+  expect(await probeFolder({ op: 'look', root: folder.path, target: path.join(folder.path, 'h.md'), sizes: [7] })).toMatchObject({ ok: true, file: true, size: 7, hash: contentHash('hash me') });
+});
