@@ -3215,6 +3215,8 @@ export const pl = {
   'room.notice.conversation.refused': "{bot} nie może zrobić tu wszystkiego",
   'room.notice.conversation.refused.body': "Bot przeczytał tu tekst z zewnątrz, dane z zalogowanego konta lub folder wyłączony z wyszukiwania, więc części rzeczy nie robi. W nowej rozmowie dostanie Twoją wiadomość ponownie, bez tego, co przeczytał. Ten czat zostaje.",
   'room.notice.folder.change': "{bot}, zmiany w Twoich folderach: nowe {puts}, przeniesione {moves}",
+  'room.notice.folder.change.moves': "{bot}, zmiany w Twoich folderach: przeniesione {moves}",
+  'room.notice.folder.change.puts': "{bot}, zmiany w Twoich folderach: nowe {puts}",
   'room.notice.folder.change.body': "Nic się nie stanie, zanim nie zatwierdzisz. Sprawdź każdy krok i odpowiedz na komputerze.",
   'room.signIn': "Zaloguj się",
   'room.notice.worker.reportAfterEnd': "Worker zadania \"{title}\" zgłosił się po jego zakończeniu",
