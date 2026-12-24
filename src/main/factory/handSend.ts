@@ -23,6 +23,7 @@ import {
 } from '../../shared/botHand';
 import type { GatedSubmitResult } from '../../shared/ptyMessageDelivery';
 import { registerDeliveryCheck } from '../pipe/deliveryGuards';
+import { noteMarkRefusal } from './conversationMarks';
 import type { HandGrants, HandReads } from './handGrants';
 
 export interface HandSendPorts {
@@ -88,6 +89,7 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   const startWake = ports.wakeId(botId);
   const reads = ports.reads.mayDrive(botId, pane.ptyId, ports.conversationTainted(botId));
   if (!reads.ok) {
+    noteMarkRefusal(botId);
     return refused(reads.code, reads.code === 'read_other_pane'
       ? 'this conversation has read another pane, so it sends only to that one; ask your owner to start a new conversation'
       : 'this conversation has taken in outside text, so it sends nothing to a pane');

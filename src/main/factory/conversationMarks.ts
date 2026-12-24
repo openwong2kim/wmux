@@ -239,9 +239,31 @@ export function conversationTainted(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.tainted !== false;
 }
 
+/** Bots refused something in their running turn because of what their
+ *  conversation holds, not of the turn itself: a new conversation could do it
+ *  (freshRun.ts). */
+const refusedByMark = new Set<string>();
+
+export function noteMarkRefusal(botId: string): void {
+  refusedByMark.add(botId);
+}
+
+/** What a marked conversation is answered, noted when it is a refusal
+ *  (`not_authorized`) and not an approval card or a mistake in the call. */
+export function notingRefusal(botId: string, answer: unknown): unknown {
+  if ((answer as { code?: unknown } | null)?.code === 'not_authorized') noteMarkRefusal(botId);
+  return answer;
+}
+
+/** Whether noteMarkRefusal was called since the last time this was asked. */
+export function takeMarkRefusal(botId: string): boolean {
+  return refusedByMark.delete(botId);
+}
+
 /** What bot `botId` is told when its conversation, holding data from a
  *  signed-in task, asks to move it somewhere: `what` names the refused act. */
 export function signedInRefusal(what: string, botId: string): string {
+  noteMarkRefusal(botId);
   return `this conversation holds data from a signed-in task, so it can't ${what}; reply to the owner in your 1:1 instead (room_post with thread_id "dm:${botId}")`;
 }
 
@@ -273,5 +295,6 @@ export function __resetConversationMarksForTesting(): void {
   ids.clear();
   ofWake.clear();
   maybeSignedIn.clear();
+  refusedByMark.clear();
   listener = null;
 }

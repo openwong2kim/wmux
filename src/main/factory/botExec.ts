@@ -40,7 +40,7 @@ import { decideBotCommand, type BotCommandRule } from './botCommandAllow';
 import { BOT_COMMAND_REVIEWER_LIMITS, reviewerRefusal, type BotCommandReviewer, type ReviewCode, type ReviewFolder, type ReviewOutcome } from './botCommandReviewer';
 import { checkBotFolderPath, type BotFolderDeps } from './botFolderPath';
 import { redactStoredSecrets } from './secretRedaction';
-import { conversationMarks, conversationSignedIn, conversationTainted, signedInRefusal } from './conversationMarks';
+import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 
 /** The built-in tools a bot that runs commands holds besides Read. */
 export const BOT_EXEC_TOOLS: readonly string[] = ['Bash', 'Write', 'Edit'];
@@ -96,7 +96,10 @@ function unattendedReason(botId: string): string {
   // A live conversation's marks, the mark held for its running wake included.
   const live = conversationMarks(botId) !== null;
   if (live && conversationSignedIn(botId)) return signedInRefusal('run commands or edit files', botId);
-  if (live && conversationTainted(botId)) return 'this conversation has taken in outside text, so commands and file edits do not run in it';
+  if (live && conversationTainted(botId)) {
+    noteMarkRefusal(botId);
+    return 'this conversation has taken in outside text, so commands and file edits do not run in it';
+  }
   return UNATTENDED;
 }
 

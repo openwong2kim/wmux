@@ -300,6 +300,14 @@ export interface CardMarks {
   option?: number;
 }
 
+/** RoomCard.notice code of the card that offers the owner's message again in
+ *  a new conversation (main/factory/freshRun.ts); `resolved` once used. */
+export const RERUN_NOTICE = 'conversation.refused';
+
+export function isRerunCard(c: Pick<RoomCard, 'actor' | 'notice' | 'refs'>): boolean {
+  return c.actor.kind === 'system' && c.notice?.code === RERUN_NOTICE && typeof c.refs?.botId === 'string';
+}
+
 /** A card as a bot's tool returns it: without main's marks. Pure. */
 export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };

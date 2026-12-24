@@ -26,7 +26,7 @@ import { liveTaskPrs } from './botTasks';
 import { getBotDirectory } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation } from './conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation, noteMarkRefusal } from './conversationMarks';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotWorkflowStore } from './botWorkflow';
 import { getHandoffRouter } from './handoffRouter';
@@ -97,7 +97,10 @@ export function workItemTextRefusal(botId: string, p: Pick<WorkItemPorts, 'guest
   try {
     if (p.guestSourced(botId) !== false) return GUEST_TURN_STARTS_NO_WORKERS;
     if (p.wakeTainted(botId) !== false) return WORK_ITEM_TEXT_REFUSAL;
-    if (p.conversationTainted(botId) !== false) return `${WORK_ITEM_TEXT_REFUSAL} (${TAINTED_CONVERSATION_SAVES_NOTHING})`;
+    if (p.conversationTainted(botId) !== false) {
+      noteMarkRefusal(botId);
+      return `${WORK_ITEM_TEXT_REFUSAL} (${TAINTED_CONVERSATION_SAVES_NOTHING})`;
+    }
     return null;
   } catch {
     return WORK_ITEM_TEXT_REFUSAL;

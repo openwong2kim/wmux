@@ -72,6 +72,7 @@ import { ROOM_ATTACHMENTS_DIRNAME, RoomAttachmentStore, cardImages, getRoomAttac
 import { ROOM_FILES_DIRNAME, RoomFileStore, setRoomFileStore } from './roomFiles';
 import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
 import { getBotRuntime, setBotRuntimePorts } from './BotRuntime';
+import { offerFreshRun } from './freshRun';
 import { getHandoffRouter, summarizeHandoff } from './handoffRouter';
 import { taskIdOfFactId } from './wakePrompt';
 import { getApprovalService } from './approvals';
@@ -869,6 +870,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     wakeGuest: (item) => getWakeTaint()?.wakeGuest(item) ?? 'unknown',
     wakeContext: (profile, item) => wakeContext(contextPorts(profile.id), profile, item),
     wakeImages: (profile, item) => wakeImagesOf(getRoomWriter(), getRoomAttachmentStore(), profile, item),
+    offerFreshRun: (profile, item) => offerFreshRun(getRoomWriter(), profile, item),
     onTurnDone: (profile, item) => getHandoffRouter()?.closeAnsweredInChat(profile.id, item),
     // The runtime starts before these modules (modules.ts): a wake restored
     // at launch waits for its handoff, thread and routine to be readable.

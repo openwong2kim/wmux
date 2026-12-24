@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, signedInRefusal } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -1211,6 +1211,36 @@ describe('BotRuntime', () => {
     await settle();
     expect(r.adapters[0].prompts[0]).not.toContain('THE OWNER SAID THIS TO A');
     expect(r.adapters[0].prompts[0]).toContain('SAID TO THIS BOT');
+  });
+
+  it('offers the owner\'s message again when what the conversation held refused something, and runs it in a new one', async () => {
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, offerFreshRun: (_p, item) => { offered.push(item.id); } });
+    const offered: string[] = [];
+    const r = rig();
+    const id = createBot(r);
+    const say = (n: number, more: object = {}) => r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 0, reason: { kind: 'human', text: `do ${n}`, source: 'desktop', clientMessageId: `m-${n}`, runId: `run-${n}`, ...more } })!;
+    const turn = async (item: { id: string }, during: () => void) => { await settle(); during(); r.adapters.at(-1)!.end(); await settle(10); return r.queue.get(item.id)?.state; };
+    // Marked and refused in one turn: a new conversation would end the same way.
+    expect(await turn(say(1), () => { markConversation(id, 'tainted'); noteMarkRefusal(id); })).toBe('done');
+    expect(offered).toEqual([]);
+    // Marked before it, but nothing refused; then refused.
+    expect(await turn(say(2), () => undefined)).toBe('done');
+    const refused = say(3);
+    expect(await turn(refused, () => { signedInRefusal('run commands or edit files', id); })).toBe('done');
+    expect(offered).toEqual([refused.id]);
+    const old = conversationId(id);
+    // Sent again: a clean conversation, the same message, and no second offer.
+    const again = say(3, { fresh: true });
+    expect(again.id).not.toBe(refused.id);
+    expect(say(3, { fresh: true }).id).toBe(again.id);
+    expect(await turn(again, () => {
+      expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+      expect(conversationId(id)).not.toBe(old);
+      noteMarkRefusal(id);
+    })).toBe('done');
+    expect(r.adapters.at(-1)!.started?.resumeSessionId).toBeUndefined();
+    expect(r.adapters.at(-1)!.prompts.at(-1)).toMatch(/do 3[\s\S]*check before you do anything twice/);
+    expect(offered).toEqual([refused.id]);
   });
 
   it('a conversation shown a mail\'s card with a signed-in task\'s data searches nothing, also after a restart, and is marked with nothing else', async () => {

@@ -465,6 +465,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
   switch (r.kind) {
     case 'human':
       lines.push('', `Message from the owner (${r.source}):`, r.text);
+      if (r.fresh) lines.push('', 'The owner sent you this message before, and sends it again to this new conversation because the earlier one could not do all of it. Part of it may be done already: check before you do anything twice.');
       if (r.lead) {
         lines.push('', `The owner wrote to the ${group ? 'group' : 'room'} without naming a bot. It has you as its coordinator, so the message came to you`
           + (r.room ? ' (and to the bots waiting on the owner in this thread, which may be getting their answer)' : '')

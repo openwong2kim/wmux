@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, holdSignedInForWake, markConversation, maybeSignedInNoted, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, type ConversationMarks } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, holdSignedInForWake, markConversation, maybeSignedInNoted, noteMarkRefusal, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusal, type ConversationMarks } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -357,6 +357,10 @@ export interface BotRuntimePorts {
    *  as postTurnText posts them (room.rpc.ts endGroupTurn). False: not a
    *  group chat's card. Called while the wake still runs. */
   endGroupTurn?: (profile: BotProfile, item: WakeItem, text: string, since: number) => Promise<boolean>;
+  /** A turn on the owner's message ended in which the bot was refused
+   *  something because of what its conversation held before that turn: offer
+   *  the message again in a new one (freshRun.ts). */
+  offerFreshRun?: (profile: BotProfile, item: WakeItem) => void;
   /** The photos of the owner message a `human` wake answers (its card in
    *  the room's store, roomAttachments.ts): base64 JPEG, and how many are
    *  gone. Null or absent: none. */
@@ -878,10 +882,15 @@ export class BotRuntime {
   newConversation(botId: string): BotActionResult {
     if (!this.deps.store.get(botId)) return notFound(botId);
     if (this.running.has(botId)) return { ok: false, code: 'running', message: 'stop the turn first' };
-    this.endSession(botId);
-    this.deps.sessions.delete(botId);
+    this.forgetConversation(botId);
     this.pushStatus(botId);
     return { ok: true, status: this.status(botId) as BotStatus };
+  }
+
+  /** End the bot's own conversation, live and saved: its next starts clean. */
+  private forgetConversation(botId: string): void {
+    this.endSession(botId);
+    this.deps.sessions.delete(botId);
   }
 
   /** A profile changed (bot.update): a disabled bot loses its session and
@@ -1513,6 +1522,8 @@ export class BotRuntime {
     const ownConversation = guestWake || this.googleWake(item) || look;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
+    // What the conversation held before this turn: a new one is without it.
+    let heldBefore = false;
     // A look that reached the model (its end is recorded; one dropped
     // before, by the engine re-check, is not).
     let lookRan = false;
@@ -1541,6 +1552,8 @@ export class BotRuntime {
         outcome = 'done';
         return;
       }
+      takeMarkRefusal(botId);
+      if (item.reason.kind === 'human' && item.reason.fresh && !ownConversation) this.forgetConversation(botId);
       const s = this.session(profile, { ephemeral: ownConversation });
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
@@ -1549,6 +1562,8 @@ export class BotRuntime {
         return;
       }
       if (run) run.adapter = s.live.adapter;
+      const held = conversationMarks(botId);
+      heldBefore = !s.live.ephemeral && (held?.tainted === true || held?.signedIn === true || maybeSignedInNoted(botId));
       const signedIn = this.wakeSignedIn(item);
       // My Hermes: the owner's own message only, checked on every turn
       // (myHermesTurn.ts) before the wake marks the conversation: a refused
@@ -1573,6 +1588,7 @@ export class BotRuntime {
           routine,
         });
         if (refusal) {
+          if (refusal.code === 'notAttended') noteMarkRefusal(botId);
           // A routine refused until the owner acts is paused, so its note is
           // posted once, not at every slot: a wake of one already paused for
           // that tells nothing new.
@@ -1686,6 +1702,14 @@ export class BotRuntime {
       else errorMessage = String(err);
     } finally {
       releaseWakeHold(botId);
+      const refused = takeMarkRefusal(botId);
+      if (refused && heldBefore && outcome === 'done' && item.reason.kind === 'human' && !item.reason.fresh && !item.reason.suggestion) {
+        try {
+          ports.offerFreshRun?.(profile, item);
+        } catch (err) {
+          console.warn(`[factory] ${item.id} was not offered again: ${String(err)}`);
+        }
+      }
       if (ephemeral && this.live.get(botId) === ephemeral) this.endSession(botId);
       if (lookRan) {
         try {

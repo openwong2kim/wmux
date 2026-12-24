@@ -146,7 +146,7 @@ import { parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
-import { conversationMarks, conversationSignedIn, conversationTainted, signedInRefusal } from '../../factory/conversationMarks';
+import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { checkConnector } from '../../connectors/checkConnector';
 import type { ConnectorCheckResult } from '../../../shared/connectorCheck';
@@ -2037,16 +2037,20 @@ export function registerFanOutRpc(
     // A task with signed-in connections: macOS and Linux, only signed-in
     // connections, a clean wake and conversation, the research preset, the
     // owner's picked tools (workerGateway.ts).
+    const gatewayConversationTainted = gatewayConnectors.length > 0 && !!bot
+      && (deps.conversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(bot.botId);
     const gatewayRefusal = gatewayShapeRefusal({
       connectors: gatewayConnectors,
       all: connectors ?? [],
       platform: deps.workerPlatform ?? process.platform,
       preset: botPresetName,
       wakeTainted: gatewayWakeTainted,
-      conversationTainted: gatewayConnectors.length > 0 && !!bot
-        && (deps.conversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(bot.botId),
+      conversationTainted: gatewayConversationTainted,
     });
-    if (gatewayRefusal) return deny('FAILED_PRECONDITION', gatewayRefusal);
+    if (gatewayRefusal) {
+      if (bot && gatewayConversationTainted && !gatewayWakeTainted) noteMarkRefusal(bot.botId);
+      return deny('FAILED_PRECONDITION', gatewayRefusal);
+    }
 
     // A bot's request as a hold keeps it, for a worker slot or the usage
     // reserve. A workflow's durable intent owns its dispatch: a plain held

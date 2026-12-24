@@ -48,6 +48,8 @@ export const WAKE_QUEUE_VERSION = 1 as const;
 /** What the trigger engine and the handoff router call (§14). */
 export interface WakeSinkApi {
   enqueue(input: WakeEnqueueInput): WakeItem | null;
+  /** A wake by id, finished ones included while their record is kept. */
+  get?(id: string): WakeItem | null;
   /** The bot's `guest` wakes waiting to run (GUEST_WAKES_QUEUED_PER_BOT). */
   queuedGuestWakes?(botId: string): number;
   /** Resolves once every change so far is on disk (absent: in memory only). */
@@ -125,6 +127,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       if (r.roomWide !== undefined && r.roomWide !== true) return null;
       if (r.roomAnswerer !== undefined && !boundedId(r.roomAnswerer)) return null;
       if (r.suggestion !== undefined && !boundedId(r.suggestion)) return null;
+      if (r.fresh !== undefined && r.fresh !== true) return null;
       return {
         kind: 'human',
         text: r.text,
@@ -136,6 +139,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.roomWide === true ? { roomWide: true as const } : {}),
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
         ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
+        ...(r.fresh === true ? { fresh: true as const } : {}),
       };
     }
     case 'schedule':
