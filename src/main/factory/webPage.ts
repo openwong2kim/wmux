@@ -69,12 +69,15 @@ const tidy = (s: string): string => seen(decode(s)).replace(/[\p{Cc}\s]+/gu, ' '
 /** Where the tag opened at `lt` ends (past its `>`, quotes respected). */
 function tagEnd(html: string, lt: number): number {
   let quote = '';
+  // The last character that is no space: a value may stand apart from its `=`.
+  let last = '';
   for (let i = lt + 1; i < html.length; i += 1) {
     const c = html[i];
     if (quote) {
       if (c === quote) quote = '';
-    } else if ((c === '"' || c === '\'') && html[i - 1] === '=') quote = c;
+    } else if ((c === '"' || c === '\'') && last === '=') quote = c;
     else if (c === '>') return i + 1;
+    if (!/\s/.test(c)) last = c;
   }
   return html.length;
 }
@@ -182,10 +185,12 @@ function ask(url: string, signal: AbortSignal, deps: WebPageDeps): Promise<Answe
       const done = (body: Buffer, cut: boolean): void => resolve({ status, type, body, cut, ...(res.headers.location ? { location: res.headers.location } : {}) });
       if (status >= 300 && status < 400) { res.destroy(); done(Buffer.alloc(0), false); return; }
       const encoding = String(res.headers['content-encoding'] ?? 'identity').toLowerCase();
-      const unpack = UNPACK[encoding];
+      const unpack = Object.hasOwn(UNPACK, encoding) ? UNPACK[encoding] : undefined;
       if (!unpack && encoding !== 'identity') { res.destroy(); reject(new Error('the site answered in a form wmux does not read')); return; }
       // The limit is on what comes out, so a packed page grows no larger.
       const from: Readable = unpack ? (res.pipe(unpack()) as unknown as Readable) : res;
+      // What is already received would go on being unpacked.
+      const stop = (): void => { res.destroy(); from.destroy(); };
       const chunks: Buffer[] = [];
       let bytes = 0;
       let full = false;
@@ -193,10 +198,10 @@ function ask(url: string, signal: AbortSignal, deps: WebPageDeps): Promise<Answe
         if (full) return;
         chunks.push(c);
         bytes += c.length;
-        if (bytes >= WEB_PAGE_LIMITS.BYTES) { full = true; done(Buffer.concat(chunks).subarray(0, WEB_PAGE_LIMITS.BYTES), true); res.destroy(); }
+        if (bytes >= WEB_PAGE_LIMITS.BYTES) { full = true; done(Buffer.concat(chunks).subarray(0, WEB_PAGE_LIMITS.BYTES), true); stop(); }
       });
       from.on('end', () => { if (!full) done(Buffer.concat(chunks), false); });
-      const failed = (e: Error): void => { if (!full) reject(e); };
+      const failed = (e: Error): void => { if (!full) reject(e); stop(); };
       res.on('error', failed);
       if (from !== res) from.on('error', failed);
     });

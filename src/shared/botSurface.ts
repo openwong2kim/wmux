@@ -324,15 +324,19 @@ export const BOT_TEARDOWN_DENY: ReadonlySet<string> = COMMANDER_TEARDOWN_DENY;
 /** The tools of a `room-post` bot (a bot on My Hermes): `room_post` only. */
 export const ROOM_POST_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(['room_post']);
 
+/** The tools of a `no-web` bot (a Hermes bot wmux runs): all but `web_read`. */
+export const NO_WEB_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(SHARED_SURFACE_TOOLS.filter((t) => t !== 'web_read'));
+
 /** The methods a `room-post` bot token reaches: its MCP child's handshake
  *  (BOT_BASE_RPC) and `room.post`. */
 export const ROOM_POST_SURFACE_RPC: ReadonlySet<string> = new Set<string>([...BOT_BASE_RPC, ROOM_RPC.post]);
 
 /** The tools a bot MCP server lists for `narrowing` (`--bot-surface=`):
- *  the shared surface when absent, `room_post` for `room-post`, and nothing
- *  for any other value. Pure. */
+ *  the shared surface when absent, `room_post` for `room-post`, all but
+ *  `web_read` for `no-web`, and nothing for any other value. Pure. */
 export function botSurfaceTools(narrowing: string | undefined): ReadonlySet<string> {
   if (narrowing === undefined) return SHARED_SURFACE.tools;
+  if (narrowing === 'no-web') return NO_WEB_SURFACE_TOOLS;
   return narrowing === 'room-post' ? ROOM_POST_SURFACE_TOOLS : new Set<string>();
 }
 
@@ -344,6 +348,7 @@ export function botSurfaceRefusal(role: BotRole, method: string, narrowing?: Bot
   // A binding whose tag is no role is malformed: nothing passes.
   if (!isBotRole(role) || !SHARED_SURFACE.rpc.has(method)) return 'surface';
   if (narrowing === 'room-post' && !ROOM_POST_SURFACE_RPC.has(method)) return 'surface';
+  if (narrowing === 'no-web' && BOT_TOOL_RPC.web_read.includes(method as RpcMethod)) return 'surface';
   return null;
 }
 

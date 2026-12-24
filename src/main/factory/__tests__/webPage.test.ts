@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { gzipSync } from 'node:zlib';
+import { createGunzip, gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { WEB_PAGE_LIMITS, fetchWebPage, readHtml, webAddress, type WebPageDeps } from '../webPage';
 
+const Gunzip = createGunzip().constructor as unknown as { prototype: { destroy: () => unknown } };
 type Reply = { status?: number; headers?: Record<string, string>; body?: string | Buffer };
 /** A site: the request asks its own lookup (the pinned one) and "connects" to
  *  what that gives; a refused lookup fails the request as a socket would. */
@@ -88,6 +89,13 @@ describe('fetchWebPage', () => {
     expect(await fetchWebPage('https://pdf.example/', s.deps)).toMatchObject({ ok: false, reason: expect.stringContaining('no page of text') });
   });
 
+  it('answers a packing it does not know, or one that is broken, in words', async () => {
+    for (const encoding of ['constructor', '__proto__', 'toString', 'zstd']) {
+      expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': encoding }, body: 'x' } }, {}).deps), encoding).toEqual({ ok: false, reason: 'the site answered in a form wmux does not read' });
+    }
+    expect(await fetchWebPage('https://a.example/', site({ 'https://a.example/': { headers: { 'content-encoding': 'gzip' }, body: 'not packed' } }, {}).deps)).toMatchObject({ ok: false });
+  });
+
   it('stops at its limits', async () => {
     const big = 'word '.repeat(400_000);
     const s = site({ 'https://a.example/': { body: big }, 'https://a.example/gz': { headers: { 'content-encoding': 'gzip' }, body: gzipSync(big) } }, {});
@@ -96,6 +104,11 @@ describe('fetchWebPage', () => {
       expect(r).toMatchObject({ ok: true, page: { cut: true } });
       expect(r.ok && r.page.text.length).toBe(WEB_PAGE_LIMITS.TEXT);
     }
+    // Unpacking stops with it, whatever is still packed.
+    const unpacked = vi.spyOn(Gunzip.prototype, 'destroy');
+    await fetchWebPage('https://a.example/gz', s.deps);
+    expect(unpacked).toHaveBeenCalled();
+    unpacked.mockRestore();
     const ko = await fetchWebPage('https://ko.example/', site({ 'https://ko.example/': { body: '\uAC00'.repeat(40_000) } }, {}).deps);
     expect(ko.ok && ko.page.text.length).toBe(WEB_PAGE_LIMITS.TEXT / 2);
   });
@@ -105,6 +118,7 @@ describe('readHtml', () => {
   it('resolves links as the page says, and drops nothing after an empty element', () => {
     const r = readHtml('<base href="/"><svg class="i" /><p>all <a href="guide/start">Start</a></p>', 'https://docs.example/a/b/page');
     expect(r).toMatchObject({ text: 'all Start', links: [{ url: 'https://docs.example/guide/start' }] });
+    expect(readHtml('<a title = "a > b" href="/ok">ok</a><a title\n=\n\'c > d\' href=/two>two</a>', 'https://a.example/').links.map((l) => l.url)).toEqual(['https://a.example/ok', 'https://a.example/two']);
     expect(readHtml('<p>pl\u200Bain \u202Etext&#8203;</p>', 'https://a.example/').text).toBe('plain text');
     expect(readHtml('<script src="x"/><p>read</p>', 'https://a.example/', true).text).toBe('read');
     expect(readHtml('<script src="x"/><p>code</p></script>read', 'https://a.example/').text).toBe('read');

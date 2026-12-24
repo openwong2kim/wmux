@@ -23,6 +23,8 @@ import { webAddress } from './webPage';
 
 /** The owner's addresses as kept with a routine (BotRoutine.web). */
 export interface OwnerAddresses { hosts: string[]; urls: string[] }
+/** What a routine is to keep, or why it cannot. */
+export type RoutineWeb = OwnerAddresses | { tooMany: string } | undefined;
 
 export const WEB_ADDRESS_LIMITS = { SEEN: 2_000, OWNER: 200, ROUTINE: 20, CONVERSATIONS: 200 } as const;
 
@@ -83,7 +85,7 @@ function addressesIn(text: string): { host: string; url: string; front: boolean 
       out.push({ host: bare(u.hostname), url, front: u.pathname === '/' && !u.search });
     }
   };
-  for (const chunk of text.split(/[\s<>"`\u3001\u3002\u300C\u300D\uFF0C]+|[,;)\]](?=https?:\/\/)/iu)) {
+  for (const chunk of text.split(/[\s<>"`\u201C\u201D\u3001\u3002\u300C\u300D\uFF0C]+|[,;)\]](?=https?:\/\/)/iu)) {
     // Cut short where it was stored: no telling what the address was.
     if (chunk.endsWith('\u2026')) continue;
     const from = chunk.search(/https?:\/\//i);
@@ -101,14 +103,18 @@ function addressesIn(text: string): { host: string; url: string; front: boolean 
   return out;
 }
 
+/** Words the owner quotes: a fence, code, or text in quotation marks, to the
+ *  end when it is not closed. */
+const QUOTED = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`]*(?:`|$)|"[^"]*(?:"|$)|[\u201c\u201d\u201e][^\u201c\u201d]*(?:[\u201c\u201d]|$)|\u00ab[^\u00bb]*(?:\u00bb|$)|\u300c[^\u300d]*(?:\u300d|$)|\u300e[^\u300f]*(?:\u300f|$)|(?<![\p{L}\p{N}])['\u2018][^'\u2019]*(?:['\u2019]|$)/gu;
+
 /** The addresses in words the owner wrote. An address with a path or a query
  *  is that address only. A site named alone is the whole site in a message of
  *  the owner's own words, and its front page in one that may hold somebody
- *  else's (a pasted mail). Pure. */
+ *  else's (a pasted mail) or where it stands in quotes. Pure. */
 export function ownerAddresses(text: string): OwnerAddresses {
   const all = addressesIn(text);
   const own = text.length < OWN_WORDS.CHARS && new Set(all.map((a) => a.host)).size <= OWN_WORDS.HOSTS && !/^\s*[>|]/m.test(text);
-  return { hosts: own ? [...new Set(all.flatMap((a) => (a.front ? [a.host] : [])))] : [], urls: [...new Set(all.map((a) => a.url))] };
+  return { hosts: own ? [...new Set(addressesIn(text.replace(QUOTED, ' ')).flatMap((a) => (a.front ? [a.host] : [])))] : [], urls: [...new Set(all.map((a) => a.url))] };
 }
 
 function book(botId: string): Book | null {
@@ -145,7 +151,7 @@ export function noteOwnerAddresses(botId: string, from: string | OwnerAddresses)
  *  a `suggestion` of any of its bots; `none` on record. */
 export function cardWakes(cardId: string, wakes: readonly Pick<WakeItem, 'reason'>[]): 'own' | 'suggestion' | 'none' {
   const of = wakes.flatMap((w) => (w.reason.kind === 'human' && (w.reason.clientMessageId === cardId || w.reason.runId === `run-${cardId}`) ? [w.reason] : []));
-  return of.length === 0 ? 'none' : of.some((r) => r.suggestion) ? 'suggestion' : 'own';
+  return of.length === 0 ? 'none' : of.some((r) => r.suggestion || r.drafted) ? 'suggestion' : 'own';
 }
 
 /** The owner's cards among `cards`, but none a wake says came from a
@@ -193,14 +199,21 @@ export function mayFollow(botId: string, how: 'listed' | 'site', start: string, 
 /** What to keep with a routine the bot sets now: the owner's addresses of
  *  this conversation that the routine's own text names, and all those in the
  *  message it is set from. `had`: a changed routine keeps its own. */
-export function routineAddresses(botId: string, text: string, message: string, had?: OwnerAddresses): OwnerAddresses | undefined {
+export function routineAddresses(botId: string, text: string, message: string, had?: OwnerAddresses): RoutineWeb {
   const b = book(botId);
   const named = addressesIn(text);
   const said = ownerAddresses(message);
   const pick = (own: Set<string> | undefined, names: string[], words: string[], old: string[] = []): string[] =>
-    [...new Set([...words, ...names.filter((n) => own?.has(n)), ...old])].slice(0, WEB_ADDRESS_LIMITS.ROUTINE);
-  const out = { hosts: pick(b?.hosts, named.map((a) => a.host), said.hosts, had?.hosts), urls: pick(b?.urls, named.map((a) => a.url), said.urls, had?.urls) };
-  return out.hosts.length + out.urls.length > 0 ? out : undefined;
+    [...new Set([...old, ...words, ...names.filter((n) => own?.has(n))])];
+  return routineWeb({ hosts: pick(b?.hosts, named.map((a) => a.host), said.hosts, had?.hosts), urls: pick(b?.urls, named.map((a) => a.url), said.urls, had?.urls) });
+}
+
+/** `out` to keep with a routine: refused whole over the limit, never cut. */
+export function routineWeb(out: OwnerAddresses | undefined): RoutineWeb {
+  if (!out || out.hosts.length + out.urls.length === 0) return undefined;
+  return Math.max(out.hosts.length, out.urls.length) > WEB_ADDRESS_LIMITS.ROUTINE
+    ? { tooMany: `a routine keeps at most ${WEB_ADDRESS_LIMITS.ROUTINE} web addresses, and with this one it would have more; set another routine for the rest` }
+    : out;
 }
 
 /** OwnerAddresses as stored, or undefined. */

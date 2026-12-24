@@ -23,11 +23,13 @@ export type WakeReason =
    *  the room's oldest bot, which answers a greeting or a question to
    *  everyone when no other bot's job covers it. `suggestion`: the owner
    *  sent a look-around suggestion's words (Start): they came from what the
-   *  bot read, so the wake is outside-tainted (wakeTaint.ts). `fresh`: the
+   *  bot read, so the wake is outside-tainted (wakeTaint.ts). `drafted`: they
+   *  were another bot's suggestion, so they are not the owner's own words
+   *  (webAddresses.ts cardWakes). `fresh`: the
    *  owner sent the message again to a new conversation, in place of the one
    *  with this id (main/factory/freshRun.ts). `takenBy`: the message was added
    *  to the turn of that wake (BotRuntime.ts addNow), which did not finish. */
-  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string; fresh?: string; takenBy?: string }
+  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string; drafted?: true; fresh?: string; takenBy?: string }
   | { kind: 'schedule'; scheduleId: string }
   | { kind: 'manual'; by: 'human' }
   /** One firing of the bot's own routine (shared/botRoutine.ts). `dueAt`
