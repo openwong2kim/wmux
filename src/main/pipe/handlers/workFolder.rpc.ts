@@ -262,6 +262,11 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
       offConnected = registerConnectedIpc(deps.getMainWindow, {
         bot: (botId) => getBotStore()?.get(botId) ?? null,
         save: (botId, folders) => getBotStore()?.setConnected(botId, folders).ok === true,
+        saved: async () => {
+          const store = getBotStore();
+          if (!store) throw new Error('the bots are not running');
+          await store.flush();
+        },
         pick: () => askFolder(deps.getMainWindow),
         places: () => guardedPlaces(deps.wmuxDir()),
         disconnected: (botId, folder) => getLookAround()?.forgetFolder(botId, folder),

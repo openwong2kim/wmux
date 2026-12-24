@@ -60,6 +60,19 @@ it('sets a switch of one folder and lets it go', async () => {
   expect($('[data-bot-connected-folder]')).toBeNull();
 });
 
+it('says when a change is in force but could not be saved', async () => {
+  const disconnect = vi.fn(async () => view([], { unsaved: true }));
+  const set = vi.fn(async () => view([{ ...docs, noSearch: true }], { unsaved: true }));
+  await show({ list: async () => view([docs]), set, disconnect });
+  await click('[data-testid="bot-connected-rules"]');
+  await click('[data-testid="bot-connected-noSearch"]');
+  expect($('[data-testid="bot-connected-noSearch"]')?.getAttribute('aria-checked')).toBe('true');
+  expect($('[role="alert"]')?.textContent).toBe('bots.connected.unsaved.changed');
+  await click('[data-testid="bot-connected-disconnect"]');
+  expect($('[data-bot-connected-folder]')).toBeNull();
+  expect($('[role="alert"]')?.textContent).toBe('bots.connected.unsaved.disconnected');
+});
+
 it('a new-bot form keeps what was picked, and connects it to the bot once it is made', async () => {
   const pick = vi.fn(async (req: { tokens: string[] }) => ({ ok: true as const, folder: { token: `t${req.tokens.length}`, path: `/h/f${req.tokens.length}`, shown: `~/f${req.tokens.length}` } }));
   const attach = vi.fn(async (_req: { botId: string; tokens: string[] }): Promise<BotConnectedView> => ({ ok: false, error: '~/f1: no' }));

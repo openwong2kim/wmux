@@ -101,6 +101,8 @@ export function probeFolder<Q extends ProbeRequest>(request: Q, ms: number = PRO
       // Nor one that only waited its turn, nor a slow check of many files, says
       // that the folder does not answer.
       if (child && request.op === 'look') place.restUntil = Date.now() + PROBE_LIMITS.REST_MS;
+      const at = place.waiting.indexOf(start);
+      if (at >= 0) place.waiting.splice(at, 1);
       end({ ok: false, code: 'timeout' });
     }, ms);
     let child: ReturnType<typeof spawn> | null = null;
@@ -153,6 +155,11 @@ export function probeFolder<Q extends ProbeRequest>(request: Q, ms: number = PRO
     if (place.running < PROBE_LIMITS.AT_ONCE) start();
     else place.waiting.push(start);
   });
+}
+
+/** Requests that wait their turn for `root`. */
+export function __folderProbesWaitingForTesting(root: string): number {
+  return places.get(root)?.waiting.length ?? 0;
 }
 
 export function __resetFolderProbeForTesting(): void {

@@ -123,6 +123,7 @@ import { cardMarksAfter, cardMarksOf, wordsHeldBack } from './conversationMarks'
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
+import { BOT_EVERYDAY_SKILLS, isEverydaySkill } from '../../shared/botEverydaySkills';
 import { BOT_TEMPLATE_SKILLS, type BotTemplateSkillName } from '../../shared/botTemplateSkills';
 import type { BotNoticeInput } from './botNotices';
 import type { BotDirectoryApi } from './triggerEngine';
@@ -826,6 +827,22 @@ export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly strin
  *  owner's own Add bot asked, not the bot. */
 const TEMPLATE_SKILL_REASON = 'This skill comes with the recipe you picked. Nothing loads until you approve it.';
 
+/** The first line of an everyday skill's card: the owner picked it. */
+const EVERYDAY_SKILL_REASON = 'You picked this skill for the bot. Nothing loads until you approve it.';
+
+/** A skill text wmux ships, by its name and hash; null when it ships none. */
+function bundledSkill(name: string, hash: string): { content: string; reason: string; picked?: true } | null {
+  const texts = isEverydaySkill(name)
+    ? Object.values(BOT_EVERYDAY_SKILLS[name]).map((content: string) => ({ content, reason: EVERYDAY_SKILL_REASON, picked: true as const }))
+    : Object.prototype.hasOwnProperty.call(BOT_TEMPLATE_SKILLS, name) ? [{ content: BOT_TEMPLATE_SKILLS[name as BotTemplateSkillName], reason: TEMPLATE_SKILL_REASON }] : [];
+  return texts.find((t) => skillHash({ content: t.content, references: [] }) === hash) ?? null;
+}
+
+/** Where a skill wmux ships came from, after the skill's name. Pure. */
+function bundledFromWords(skill: { picked?: true }): string {
+  return skill.picked ? 'they picked for you' : 'that came with your recipe';
+}
+
 /** The first line of an approval card's body. */
 function askLine(profile: BotProfile, reason: string): string {
   return `${profile.name || 'A bot'} asks: ${reason}`;
@@ -1325,9 +1342,10 @@ export class ApprovalService {
 
   /** A template skill offered when the owner adds a bot from a recipe
    *  (skill.rpc.ts offerTemplateSkills, from the main window's Add bot
-   *  only): one `skill` request in the bot's 1:1, like proposeSkill's, with
-   *  no wake behind it. The text is wmux's own (shared/botTemplateSkills.ts),
-   *  so the request is never tainted or guest; the same per-bot cap and card
+   *  only), or an everyday skill they picked for the bot
+   *  (offerEverydaySkill, the main window only): one `skill` request in the bot's 1:1, like proposeSkill's, with
+   *  no wake behind it. The text is wmux's own (shared/botTemplateSkills.ts,
+   *  shared/botEverydaySkills.ts), so the request is never tainted or guest; the same per-bot cap and card
    *  size apply, and no rule ever approves it. */
   proposeTemplateSkill(bot: Pick<BotBinding, 'botId' | 'workspaceId'>, input: Pick<SkillApprovalInput, 'name' | 'hash'>): { ok: true; request: ApprovalView } | Refusal {
     let profile: BotProfile | null = null;
@@ -1336,21 +1354,22 @@ export class ApprovalService {
     } catch {
       profile = null;
     }
-    if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
     // Only a bundled template skill, exactly as bundled: no caller passes
     // other text through this untainted, wake-free path.
     // The card's diff and version come from that text too, never a caller.
-    const bundled = Object.prototype.hasOwnProperty.call(BOT_TEMPLATE_SKILLS, input.name) ? BOT_TEMPLATE_SKILLS[input.name as BotTemplateSkillName] : null;
-    const files = bundled === null ? null : { content: bundled, references: [] };
-    const fm = bundled === null ? null : parseSkillFrontmatter(bundled);
-    if (!files || !fm?.ok || skillHash(files) !== input.hash) return refuse('invalid', `${input.name} is not a template skill as wmux ships it`);
+    const bundled = bundledSkill(input.name, input.hash);
+    // A bot that is off may be given one the owner picks, as an imported one.
+    if (!profile || (!profile.enabled && !bundled?.picked) || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
+    const files = bundled && { content: bundled.content, references: [] };
+    const fm = bundled && parseSkillFrontmatter(bundled.content);
+    if (!bundled || !files || !fm?.ok) return refuse('invalid', `${input.name} is not a template skill as wmux ships it`);
     const version = fm.frontmatter.version;
     const clientRequestId = `skill:${input.name}:${input.hash}`;
     const waiting = [...this.requests.values()].find((r) => r.botId === bot.botId && r.state === 'pending' && r.clientRequestId === clientRequestId);
     if (waiting) return { ok: true, request: approvalView(waiting) };
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
-    const reason = TEMPLATE_SKILL_REASON;
+    const { reason } = bundled;
     const skillLines = skillCardLines(false, skillFilesDiff(null, files), ROOM_LIMITS.CARD_BODY_MAX - reason.length - 1);
     const posted = skillLines ? redactStoredSecrets([reason, ...skillLines].join('\n')) : '';
     if (!skillLines || posted.length > ROOM_LIMITS.CARD_BODY_MAX) return refuse('invalid', 'the skill does not fit on the owner\'s card');
@@ -1360,7 +1379,7 @@ export class ApprovalService {
       action: 'skill',
       repoKey: normalizeRepoKey(profile.repo?.repoKey) ?? '',
       repoPath: '',
-      skill: { name: input.name, hash: input.hash, version, update: false, template: true },
+      skill: { name: input.name, hash: input.hash, version, update: false, template: true, ...(bundled.picked ? { picked: true as const } : {}) },
       botId: bot.botId,
       workspaceId: bot.workspaceId,
       threadId: dmThreadId(bot.botId),
@@ -1913,7 +1932,7 @@ export class ApprovalService {
         this.changed(next.workspaceId);
         // A native tool hears the answer in its own turn.
         if (next.action === 'native_tool') this.answerNativeTool(next, false);
-        else if (next.skill?.template) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with your recipe.`, 'Do not propose it yourself unless the owner asks for it.');
+        else if (next.skill?.template) this.tellDecided(next, `The owner turned down the skill ${subject(next)} ${bundledFromWords(next.skill)}.`, 'Do not propose it yourself unless the owner asks for it.');
         else if (next.skill?.imported) this.tellDecided(next, `The owner turned down the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.`, 'Do not propose it yourself unless the owner asks for it.');
         else this.tellDecided(next, `The owner denied: ${ACTION_TITLE[next.action]} ${subject(next)}.`, 'Do not ask for it again unless the owner says so.');
         return { ok: true, request: approvalView(next) };
@@ -2025,7 +2044,7 @@ export class ApprovalService {
     this.changed(next.workspaceId);
     // A merge is told once it ran (merged, or refused); any other act now.
     if (next.action === 'skill') {
-      this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} that came with your recipe.` : next.skill?.imported ? `The owner approved the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
+      this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} ${bundledFromWords(next.skill)}.` : next.skill?.imported ? `The owner approved the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
     } else if (next.action === 'owner_profile') {
       this.tellDecided(next, 'The owner approved the change to their profile.', 'Every bot\'s next session starts with it.');
     } else if (next.action === 'bot_memory') {
