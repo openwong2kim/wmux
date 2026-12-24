@@ -261,6 +261,11 @@ describe('a routine', () => {
     running = { ...running!, id: 'wake-next' };
     expect((await write('one-more.md', 'x')).ok).toBe(true);
     expect((await write('big.md', 'x'.repeat(ROUTINE_WRITE_LIMITS.BYTES))).ok).toBe(false);
+    // What it writes over makes room for what it writes.
+    const made = vi.spyOn(ctx.records, 'madeBytes').mockReturnValue(ROUTINE_WRITE_LIMITS.TOTAL);
+    expect((await write('one-more.md', 'y')).ok).toBe(true);
+    expect((await write('one-more.md', 'yy')).ok).toBe(false);
+    made.mockRestore();
     // What it made fills its share: no more, until some of it is gone.
     vi.spyOn(ctx.records, 'madeBytes').mockReturnValue(ROUTINE_WRITE_LIMITS.TOTAL);
     expect(await write('last.md', 'x')).toMatchObject({ ok: false, reason: expect.stringContaining('1 GB') });
@@ -415,6 +420,30 @@ describe('folder_move', () => {
       expect(list()).toEqual(['b.md']);
       back();
     }
+  });
+
+  it('an item the disk will not say anything about ends the call as any other: what was done is recorded and told', async () => {
+    await write('list.md', 'one');
+    put('b.md', 'x');
+    const lstat = fs.lstatSync;
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((p: fs.PathLike, o?: object) => {
+      if (String(p).endsWith('b.md')) throw Object.assign(new Error('not a folder'), { code: 'ENOTDIR' });
+      return lstat(p, o as never);
+    }) as typeof fs.lstatSync);
+    const r = await move({ moves: [{ from: 'list.md', to: 'new.md' }, { from: 'b.md', to: 'c.md' }] });
+    vi.mocked(fs.lstatSync).mockRestore();
+    expect(r).toMatchObject({ ok: false, code: 'stopped', moved: [{ from: 'list.md', to: 'new.md' }] });
+    expect(new BotFileRecords(dir).ownUnchanged(BOT, 'new.md', path.join(ctx.folder, 'new.md'))).toBe(true);
+  });
+
+  it('a move whose record could not be saved is said, and saved before the next turn', async () => {
+    await write('list.md', 'one');
+    const save = vi.spyOn(ctx.records as unknown as { save: () => boolean }, 'save').mockReturnValue(false);
+    expect(await move({ moves: [{ from: 'list.md', to: 'new.md' }] })).toMatchObject({ ok: false, message: expect.stringContaining('could not save its record'), moved: [{ from: 'list.md', to: 'new.md' }] });
+    save.mockRestore();
+    expect(new BotFileRecords(dir).get(BOT, 'new.md')).toBeNull();
+    ctx.records.settle(BOT, ctx.folder);
+    expect(new BotFileRecords(dir).ownUnchanged(BOT, 'new.md', path.join(ctx.folder, 'new.md'))).toBe(true);
   });
 
   it('saves the records once for all of a call\'s moves, and not at all when it moved none of them', async () => {

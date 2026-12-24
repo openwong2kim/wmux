@@ -48,6 +48,8 @@ export interface BotFileRecord {
   hash: string | null;
   /** The bot made the file, and every later content of it. */
   made?: true;
+  /** Of a file the bot made: its size as main last saw it. */
+  size?: number;
   /** Written in a conversation that had taken in outside text. */
   outside: boolean;
   at: number;
@@ -74,6 +76,9 @@ interface Data {
   bots: Map<string, Map<string, BotFileRecord>>;
   /** sha256 of marked content → its size. */
   marked: Map<string, number>;
+  /** Per bot: the size of files it made whose records made room for others.
+   *  They still count (madeBytes). */
+  dropped: Map<string, number>;
 }
 
 /** One spelling for a path on file systems that ignore case or compose
@@ -105,14 +110,14 @@ function isPending(raw: unknown): raw is PendingWrite {
 function isRecord(raw: unknown): raw is BotFileRecord {
   const r = raw as Partial<BotFileRecord> | null;
   return !!r && typeof r === 'object' && typeof r.path === 'string' && r.path.length > 0 && typeof r.outside === 'boolean' && Number.isSafeInteger(r.at)
-    && isHash(r.hash) && (r.made === undefined || r.made === true) && (r.pending === undefined || isPending(r.pending));
+    && isHash(r.hash) && (r.made === undefined || r.made === true) && (r.size === undefined || Number.isSafeInteger(r.size)) && (r.pending === undefined || isPending(r.pending));
 }
 
 /** null: not a file this build can read. */
 function parse(raw: unknown): Data | null {
-  const d = raw as { version?: unknown; bots?: unknown; marked?: unknown } | null;
+  const d = raw as { version?: unknown; bots?: unknown; marked?: unknown; dropped?: unknown } | null;
   if (!d || typeof d !== 'object' || d.version !== VERSION || !d.bots || typeof d.bots !== 'object' || !Array.isArray(d.marked)) return null;
-  const out: Data = { bots: new Map(), marked: new Map() };
+  const out: Data = { bots: new Map(), marked: new Map(), dropped: new Map() };
   for (const [botId, files] of Object.entries(d.bots)) {
     if (!BOT_ID_RE.test(botId) || !Array.isArray(files) || !files.every(isRecord)) return null;
     out.bots.set(botId, new Map(files.map((r) => [keyOf(r.path), r])));
@@ -121,7 +126,25 @@ function parse(raw: unknown): Data | null {
     if (!Array.isArray(m) || typeof m[0] !== 'string' || !HASH_RE.test(m[0]) || !Number.isSafeInteger(m[1])) return null;
     out.marked.set(m[0], m[1] as number);
   }
+  for (const [botId, n] of Object.entries(d.dropped ?? {})) if (Number.isSafeInteger(n) && (n as number) > 0) out.dropped.set(botId, n as number);
   return out;
+}
+
+/** What the files below `root` take up; Infinity: too many to count. */
+function folderBytes(root: string): number {
+  let bytes = 0;
+  let left = 50_000;
+  const queue = [root];
+  for (let dir = queue.pop(); dir !== undefined; dir = queue.pop()) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      left -= 1;
+      if (left < 0) return Infinity;
+      const at = path.join(dir, e.name);
+      if (e.isDirectory()) queue.push(at);
+      else if (e.isFile()) bytes += fs.statSync(at, { throwIfNoEntry: false })?.size ?? 0;
+    }
+  }
+  return bytes;
 }
 
 export class BotFileRecords {
@@ -141,7 +164,7 @@ export class BotFileRecords {
     try {
       this.data = parse(JSON.parse(fs.readFileSync(this.file(), 'utf8')));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = { bots: new Map(), marked: new Map() };
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = { bots: new Map(), marked: new Map(), dropped: new Map() };
     }
     return this.data;
   }
@@ -154,6 +177,7 @@ export class BotFileRecords {
         version: VERSION,
         bots: Object.fromEntries([...next.bots].map(([id, files]) => [id, [...files.values()]])),
         marked: [...next.marked],
+        ...(next.dropped.size > 0 ? { dropped: Object.fromEntries(next.dropped) } : {}),
       }, { durable: true });
       this.data = next;
       this.unsaved = false;
@@ -169,9 +193,12 @@ export class BotFileRecords {
     const key = keyOf(r.path);
     files.delete(key);
     files.set(key, r);
+    let gone = 0;
     for (const [k, f] of files) {
       if (files.size <= BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) break;
-      if (!f.outside && k !== key) files.delete(k);
+      if (f.outside || k === key) continue;
+      files.delete(k);
+      if (f.made) gone += f.size ?? 0;
     }
     if (files.size > BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) return null;
     let marked = d.marked;
@@ -180,7 +207,8 @@ export class BotFileRecords {
       if (marked.size >= BOT_FILE_RECORDS_LIMITS.MARKED) return null;
       marked = new Map(marked).set(content.hash, content.size);
     }
-    return { bots: new Map(d.bots).set(botId, files), marked };
+    const dropped = gone > 0 ? new Map(d.dropped).set(botId, (d.dropped.get(botId) ?? 0) + gone) : d.dropped;
+    return { bots: new Map(d.bots).set(botId, files), marked, dropped };
   }
 
   get(botId: string, rel: string): BotFileRecord | null {
@@ -229,7 +257,7 @@ export class BotFileRecords {
     }
     const outside = r.outside && !(landed && call.clean && now.hash === call.next);
     const made = landed && (call.was === null || (call.prior?.made === true && call.prior.hash === call.was));
-    this.settleAs(d, botId, { path: r.path, hash: now.hash, ...(made ? { made: true as const } : {}), outside, at: r.at }, now);
+    this.settleAs(d, botId, { path: r.path, hash: now.hash, ...(made ? { made: true as const, size: now.size } : {}), outside, at: r.at }, now);
   }
 
   private settleAs(d: Data, botId: string, r: BotFileRecord, content?: { hash: string; size: number }): void {
@@ -240,6 +268,7 @@ export class BotFileRecords {
   /** Before a turn, when none of the bot's writes runs: every write whose end
    *  was not seen is taken as the file is now. */
   settle(botId: string, root: string): void {
+    this.saveMoved();
     for (const r of this.load()?.bots.get(botId)?.values() ?? []) if (r.pending) this.ended(botId, r.path, path.join(root, r.path), r.pending, 'unknown');
   }
 
@@ -313,15 +342,19 @@ export class BotFileRecords {
 
   /** Put the moves on disk, once for all of a call's. What they carry of
    *  outside text is there already, by content (remember). */
-  saveMoved(): void {
-    if (this.unsaved && this.data) this.save(this.data);
+  saveMoved(): boolean {
+    return !this.unsaved || !this.data || this.save(this.data);
   }
 
-  /** What the bot made takes up, of what is still where it is recorded. */
-  madeBytes(botId: string, root: string): number {
+  /** What the bot made takes up: of what is still where it is recorded, and
+   *  what was let go of the records. The latter is known by size alone, so
+   *  past `limit` the folder itself says how much of it can still be there. */
+  madeBytes(botId: string, root: string, limit = Infinity): number {
     let n = 0;
     for (const r of this.load()?.bots.get(botId)?.values() ?? []) if (r.made) n += fs.statSync(path.join(root, r.path), { throwIfNoEntry: false })?.size ?? 0;
-    return n;
+    const dropped = this.load()?.dropped.get(botId) ?? 0;
+    if (dropped === 0 || n + dropped <= limit) return n + dropped;
+    return n + Math.min(dropped, Math.max(0, folderBytes(root) - n));
   }
 
   /** Whether reading the file `abs` (`rel` below the bot's folder `root`)
@@ -376,7 +409,9 @@ export class BotFileRecords {
     if (!d?.bots.has(botId)) return;
     const bots = new Map(d.bots);
     bots.delete(botId);
-    this.save({ bots, marked: d.marked });
+    const dropped = new Map(d.dropped);
+    dropped.delete(botId);
+    this.save({ ...d, bots, dropped });
   }
 }
 

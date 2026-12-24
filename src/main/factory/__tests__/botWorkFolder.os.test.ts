@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOT_FILE_COPY_LIMITS, keepOwnersVersion, sweepOwnersVersions } from '../botFileCopies';
-import { BotFileRecords, contentHash } from '../botFileRecords';
+import { BOT_FILE_RECORDS_LIMITS, BotFileRecords, contentHash } from '../botFileRecords';
 import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, workFolderName } from '../botWorkFolder';
 
 let dir: string;
@@ -212,4 +212,28 @@ describe('the owner\'s version of a file a bot changes', () => {
     expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toContain('too big');
     expect(contents()).toEqual([]);
   });
+});
+
+it('what a bot made counts after its record made room for others, until the files are gone', () => {
+  const records = new BotFileRecords(dir);
+  const root = path.join(dir, 'Desk');
+  fs.mkdirSync(root, { recursive: true });
+  const make = (name: string, text: string, r = records): void => {
+    const abs = path.join(root, name);
+    const call = r.writing(BOT, name, abs, { outside: false, content: text, clean: true });
+    fs.writeFileSync(abs, text);
+    r.ended(BOT, name, abs, call!, 'done');
+  };
+  make('a.md', 'x'.repeat(100));
+  make('b.md', 'x'.repeat(10));
+  // Fill the list: the oldest record goes, its bytes stay counted, on disk too.
+  const inner = records as unknown as { data: { bots: Map<string, Map<string, unknown>> } };
+  const files = inner.data.bots.get(BOT)!;
+  for (let i = files.size; i < BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT; i += 1) files.set(`k${i}`, { path: `k${i}`, hash: null, outside: false, at: 1 });
+  make('c.md', 'x');
+  expect(records.get(BOT, 'a.md')).toBeNull();
+  for (const r of [records, new BotFileRecords(dir)]) expect(r.madeBytes(BOT, root)).toBe(111);
+  // Past the limit the folder itself is asked: removed files count no more.
+  fs.rmSync(path.join(root, 'a.md'));
+  expect(records.madeBytes(BOT, root, 50)).toBe(11);
 });

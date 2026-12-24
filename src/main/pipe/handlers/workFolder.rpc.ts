@@ -17,7 +17,7 @@ import { botCwd } from '../../factory/BotRuntime';
 import { BOT_SWITCHED_OFF, logBotExecDecision } from '../../factory/botExec';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { getBotFileRecords } from '../../factory/botFileRecords';
-import { sayRoutineRefusal, setRoutineWriteNotice } from '../../factory/botFiles';
+import { sayRoutineRefusal, setRoutineWriteNotice, wakeWrites } from '../../factory/botFiles';
 import { moveInFolder } from '../../factory/botFolderMove';
 import { noticeBot } from '../../factory/botNotices';
 import { getBotStore } from '../../factory/botStore';
@@ -45,14 +45,19 @@ export async function handleFolderMove(raw: unknown, ctx: RpcContext | undefined
   if (!botId) return refuse('not_authorized', 'only a bot moves files in its work folder');
   // RpcRouter refused these already; a second lock.
   if (guestGateProvenance(botId) !== false || lookGate(botId)) return refuse('not_authorized', 'this turn has no work folder');
-  if (!(deps.enabled ?? botCommandsEnabled)(botId)) return refuse('not_authorized', BOT_SWITCHED_OFF);
+  const switchedOff = (): string | null => ((deps.enabled ?? botCommandsEnabled)(botId) ? null : BOT_SWITCHED_OFF);
+  if (switchedOff()) return refuse('not_authorized', BOT_SWITCHED_OFF);
+  // Bound to the wake that asks now: by the time its turn in the queue comes,
+  // another may run.
+  const asked = wakeWrites({ botId });
+  const wake = asked.ok ? asked.may.wake : '';
   const run = async (): Promise<FolderMoveResult> => {
     const folder = deps.folder(botId);
     if (!folder.ok) {
       sayRoutineRefusal(botId, folder.reason);
       return refuse('not_started', folder.reason);
     }
-    const r = await moveInFolder(raw, { botId, wmuxDir: deps.wmuxDir(), folder: folder.path, hidden: botCwd(deps.wmuxDir(), botId), records: getBotFileRecords(deps.wmuxDir()), trash: deps.trash });
+    const r = await moveInFolder(raw, { botId, wmuxDir: deps.wmuxDir(), folder: folder.path, hidden: botCwd(deps.wmuxDir(), botId), records: getBotFileRecords(deps.wmuxDir()), trash: deps.trash, wake, switchedOff });
     logBotExecDecision(botId, 'folder_move', r.ok ? { ok: true, layer: 'path', input: {} } : { ok: false, layer: 'path', reason: r.message });
     return r;
   };
