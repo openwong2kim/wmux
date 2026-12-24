@@ -93,8 +93,8 @@ export const BOX_QUIET_WAIT_MS = 4_000;
 /** Erases per take-back at most. Claude Code's Ctrl+U deletes one visual row (#1699). */
 const BOX_MAX_ERASES = 48;
 
-/** Ids of pastes taken back that a session keeps for main to ask about; main stores fewer messages per pane (PENDING_PER_PANE_CAP). */
-const TAKEN_BACK_IDS_MAX = 16;
+/** Ids of pastes taken back that a session keeps for main to ask about: more than main's stored messages per pane times the pastes each may have. */
+const TAKEN_BACK_IDS_MAX = 64;
 
 /** The longest one take-back types for: main waits 10 s for its answer (DAEMON_RPC_TIMEOUT_MS). */
 export const BOX_ERASE_BUDGET_MS = 5_000;

@@ -125,7 +125,7 @@ export interface PendingDeliveryDaemon {
 /** What started a retry, named in the log line of a delivery it typed. */
 export type PendingRetryTrigger = 'naming' | '+5s' | 'stop' | 'sweep' | 'queued' | 'call';
 
-export type PendingDropReason = 'cap' | 'expired' | 'task ended' | 'pane gone' | 'agent changed' | 'refused' | 'withdrawn' | 'left the input box' | 'task not read' | 'no longer kept by the daemon';
+export type PendingDropReason = 'cap' | 'expired' | 'task ended' | 'pane gone' | 'agent changed' | 'refused' | 'withdrawn' | 'left the input box' | 'no longer kept by the daemon';
 
 /**
  * A stored delivery's task now: `ended` = listed in an ended state;
@@ -663,9 +663,9 @@ export class PendingDeliveries {
     return this.entries.some((e) => e.taskId === taskId && e.ptyId === ptyId && e.text === text) || this.room({ ptyId, taskId }) !== null;
   }
 
-  /** The oldest delivery stored for `taskId` on the pane, if any. */
+  /** The oldest delivery stored for `taskId` on the pane that waits to be typed, if any; not one in the box. */
   heldFor(ptyId: string, taskId: string): PendingDelivery | undefined {
-    return this.entries.find((e) => e.ptyId === ptyId && e.taskId === taskId);
+    return this.entries.find((e) => e.ptyId === ptyId && e.taskId === taskId && !e.inBox);
   }
 
   /** Drop every delivery stored for the pane: its agent ended. */
@@ -685,42 +685,61 @@ export class PendingDeliveries {
     this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)}: its text was taken back out of the input box of pane ${JSON.stringify(entry.ptyId)}; it is typed again`);
   }
 
-  /**
-   * A new message on the task of `entry`, which sits in the box, is about to be sent. It waits behind `entry` only
-   * while that one can still be typed first; otherwise `entry` is dropped and the new one goes in directly, taking the
-   * old text out of the box.
-   */
-  async beforeNext(entry: PendingDelivery): Promise<void> {
+  /** The task's message in the pane's input box, if any. */
+  inBoxFor(ptyId: string, taskId: string): PendingDelivery | undefined {
+    return this.entries.find((e) => e.ptyId === ptyId && e.taskId === taskId && e.inBox);
+  }
+
+  /** `missing` counts as ended only once the row had time to be written. */
+  private taskOver(entry: PendingDelivery, state: PendingTaskState): boolean {
+    return state === 'ended' || (state === 'missing' && this.now() - entry.storedAt >= PENDING_TASK_ROW_GRACE_MS);
+  }
+
+  /** Reads what became of the paste of an entry in the box: `gone` drops the entry, `erased` leaves it waiting like any other. */
+  private async settleBox(entry: PendingDelivery): Promise<PasteFate | null> {
     const pasteId = entry.inBox;
-    const [fate, state] = await Promise.all([this.deps.boxFate?.(entry).catch(() => null), this.deps.taskState(entry).catch(() => null)]);
-    if (!this.entries.includes(entry) || entry.inBox !== pasteId) return;
+    const fate = (await this.deps.boxFate?.(entry).catch(() => null)) ?? null;
+    if (!this.entries.includes(entry) || entry.inBox !== pasteId) return null;
     if (fate === 'gone') this.drop(entry, 'left the input box');
-    else if (state === null) this.drop(entry, 'task not read');
-    else if (state === 'ended' || state === 'missing') this.drop(entry, 'task ended');
+    if (fate === 'erased') {
+      this.erased(entry);
+      delete entry.pasting;
+      this.settleCopy(entry);
+    }
+    return fate;
   }
 
   /**
-   * The pane's oldest entry, once one in the box whose text left it another way is dropped. `type`: it may be typed
-   * now; one still in the box is, which erases it first, only while something else waits for the pane.
+   * A new message on the task of `entry`, which sits in the box, has the pane: does it wait for `entry` to be typed
+   * first? Not when that one's text is gone or its task ended (it is dropped), nor while its task cannot be read (it
+   * is kept, and may be typed after the new one): a task's last message is never lost behind one that is not typed.
+   */
+  async goesFirst(entry: PendingDelivery): Promise<boolean> {
+    const state = await this.deps.taskState(entry).catch(() => null);
+    if (this.entries.includes(entry) && this.taskOver(entry, state)) this.drop(entry, 'task ended');
+    if (this.entries.includes(entry) && entry.inBox) await this.settleBox(entry);
+    return this.entries.includes(entry) && state === 'open';
+  }
+
+  /**
+   * The pane's oldest entry, with every entry in the box settled first. `type`: it may be typed now. One still in the
+   * box is, which erases it first, only while something else waits for the pane.
    */
   private async due(ptyId: string): Promise<{ entry: PendingDelivery; type: boolean } | undefined> {
-    for (;;) {
-      const entry = this.entries.find((e) => e.ptyId === ptyId);
-      if (!entry) return undefined;
-      if (!entry.inBox) return { entry, type: true };
-      // eslint-disable-next-line no-await-in-loop -- oldest first
-      const fate = (await this.deps.boxFate?.(entry).catch(() => null)) ?? null;
-      if (!this.entries.includes(entry)) continue;
-      if (fate === null) return { entry, type: false };
-      if (fate === 'erased') {
-        this.erased(entry);
-        delete entry.pasting;
-        this.settleCopy(entry);
-        return { entry, type: true };
-      }
-      if (fate === 'in the box') return { entry, type: entry.wanted === true || this.entries.some((e) => e !== entry && e.ptyId === ptyId) };
-      this.drop(entry, 'left the input box');
+    for (const e of this.entries.filter((x) => x.ptyId === ptyId && x.inBox)) {
+      // eslint-disable-next-line no-await-in-loop -- a few at most, one short read each
+      await this.settleBox(e);
     }
+    const entry = this.entries.find((e) => e.ptyId === ptyId);
+    if (!entry) return undefined;
+    if (!entry.inBox || entry.wanted) return { entry, type: true };
+    for (const e of this.entries.filter((x) => x !== entry && x.ptyId === ptyId && !x.inBox)) {
+      // eslint-disable-next-line no-await-in-loop -- stops at the first one that waits
+      const state = await this.deps.taskState(e).catch(() => null);
+      if (state === 'open') return { entry, type: true };
+      if (this.taskOver(e, state)) this.drop(e, 'task ended');
+    }
+    return { entry, type: false };
   }
 
   /**
@@ -737,7 +756,7 @@ export class PendingDeliveries {
     try {
       this.expire();
       const oldest = this.entries.find((e) => e.ptyId === ptyId);
-      const next = oldest?.inBox ? await this.due(ptyId) : oldest && { entry: oldest, type: true };
+      const next = this.entries.some((e) => e.ptyId === ptyId && e.inBox) ? await this.due(ptyId) : oldest && { entry: oldest, type: true };
       if (!next) return;
       const { entry } = next;
       tried = entry;
@@ -748,7 +767,7 @@ export class PendingDeliveries {
         return;
       }
       delete entry.goneSince;
-      if (state === 'ended' || (state === 'missing' && this.now() - entry.storedAt >= PENDING_TASK_ROW_GRACE_MS)) {
+      if (this.taskOver(entry, state)) {
         this.drop(entry, 'task ended');
         return;
       }

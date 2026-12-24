@@ -809,7 +809,7 @@ describe('a message left in the box and erased later is typed again', () => {
     expect(written()).toEqual([paste('A'), paste('A'), '\r']);
   });
 
-  it('the last word on a task that ended, or cannot be read, goes in directly: it is not dropped with A', async () => {
+  it('the last word on a task that ended, or cannot be read, goes in directly; A follows only if its task is still open', async () => {
     for (const state of ['ended', null] as const) {
       daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
       writes = [];
@@ -820,8 +820,58 @@ describe('a message left in the box and erased later is typed again', () => {
       taskState = state;
       expect(await wiring.gatedSubmit('pty-a', 'done', 'Claude Code', T1), String(state)).toMatchObject({ ok: true });
       expect(written(), String(state)).toEqual([paste('A'), paste('done'), '\r']);
-      expect(wiring.heldCounts(), String(state)).toEqual([]);
+      taskState = 'open';
+      await wiring.retryPendingDeliveries('pty-a');
+      expect(count('A'), String(state)).toBe(state === null ? 2 : 1);
     }
+  });
+
+  it('the last word, sent while A is still being delivered: it goes in directly too', async () => {
+    const wiring = harness();
+    answers = [PROCESS, PROCESS, NOT_SHOWN];
+    const first = wiring.gatedSubmit('pty-a', 'A', 'Claude Code', T1);
+    const last = wiring.gatedSubmit('pty-a', 'done', 'Claude Code', T1);
+    taskState = 'ended';
+    expect(await first).toMatchObject({ ok: false, pasted: true });
+    answers = [PROCESS];
+    expect(await last).toMatchObject({ ok: true });
+    expect(written()).toEqual([paste('A'), paste('done'), '\r']);
+  });
+
+  it('two follow-ups sent together keep their order behind A', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    const both = [wiring.gatedSubmit('pty-a', 'B', 'Claude Code', T1), wiring.gatedSubmit('pty-a', 'C', 'Claude Code', T1)];
+    for (const r of await Promise.all(both)) expect(r).toMatchObject({ stored: true });
+    for (let i = 0; i < 4; i++) {
+      stops('pty-a');
+      await vi.waitFor(() => expect(submitted()).toBe(Math.min(i + 1, 3)), { timeout: 5_000 });
+    }
+    expect(written()).toEqual([paste('A'), paste('A'), '\r', paste('B'), '\r', paste('C'), '\r']);
+  });
+
+  it('a message whose own text is gone, or whose task ended, is nothing that waits: A stays in the box', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    // B of another task takes A out, is left there itself, and the person submits it.
+    await leave(wiring, 'B', T2);
+    clearedByPerson();
+    answers = [PROCESS, PROCESS, NOT_SHOWN];
+    await wiring.retryPendingDeliveries('pty-a');
+    answers = [PROCESS];
+    expect(written()).toEqual([paste('A'), paste('B'), paste('A')]);
+    for (let i = 0; i < 4; i++) await wiring.retryPendingDeliveries('pty-a');
+    expect(count('A')).toBe(2);
+    expect(wiring.heldCounts()).toMatchObject([{ taskId: 't-1', count: 1 }]);
+  });
+
+  it('one missed answer about the paste does not lose it', async () => {
+    const wiring = harness();
+    onPresence = (phase) => { if (phase === 'enter') unreadable = 1; };
+    await leave(wiring, 'A');
+    onPresence = () => undefined;
+    unreadable = 0;
+    expect(wiring.heldCounts()).toHaveLength(1);
   });
 
   it('is no longer counted once its task ended, though the text is still in the box', async () => {

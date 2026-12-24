@@ -3180,7 +3180,9 @@ export function registerInputRpc(
     /** A live message only: the daemon took its paste back whole, so store it before the next delivery gets the pane. */
     keep?: (refusal: GatedSubmitRefusal) => Promise<boolean>;
     /** Its paste stays in the input box and the daemon holds the pane for it by this id: keep the message with it, before the next delivery gets the pane. */
-    leftInBox?: (refusal: GatedSubmitRefusal, pasteId: string) => Promise<unknown>;
+    leftInBox?: (refusal: GatedSubmitRefusal, pasteId: string) => Promise<boolean>;
+    /** A live message only: an earlier one of the task sits in the box and is typed first, so this one waits behind it. Asked before anything is taken out. */
+    waitsForBox?: () => Promise<boolean>;
     /** A stored message whose own paste was in the box, asked once an earlier paste was taken back: why it is not typed, or null. */
     boxOpened?: (state: Awaited<ReturnType<DaemonClient['getAgentState']>>) => GatedSubmitRefusal | null;
   }
@@ -3345,6 +3347,7 @@ export function registerInputRpc(
     const openPane = async (): Promise<GatedSubmitRefusal | { ok: true; keysBefore: number | undefined }> => {
       const late = await onLocked();
       if (late) return late;
+      if (await order?.waitsForBox?.()) return { ok: false, reason: 'fresh_context_busy', detail: 'delivery: an earlier message on this task is still in the input box and is typed first; nothing was written' };
       let before = await readStateForHold(unsentPort !== undefined);
       if (before?.unsentPasteHeld === true && (await unsentPort?.takeBack()) === 'gone') {
         logLine(`[delivery] pane ${JSON.stringify(ptyId)}: the earlier unsent paste is out of the input box`);
@@ -3389,9 +3392,11 @@ export function registerInputRpc(
     /** A paste left in the box, recorded while the pane's delivery locks are still held, so the next delivery sees it. */
     const rememberUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
       const kept = await holdUnsent(result, keysBefore);
+      if (kept.ok || !kept.pasted || kept.cleared || TAKEN_BACK_FINAL.has(kept.reason) || !pasteId || !ownPaste || !order?.leftInBox) return kept;
       // The daemon's own word that it knows this paste by its id: an older one, or a hold a key already ended, does not.
-      if (!kept.ok && kept.pasted && !kept.cleared && !TAKEN_BACK_FINAL.has(kept.reason) && pasteId && ownPaste && order?.leftInBox
-        && pasteFateOf((await readAgentState(ptyId))?.unsentPasteIds, pasteId) !== 'gone') await order.leftInBox(kept, pasteId);
+      const state = await readStateForHold(true);
+      if (state && pasteFateOf(state.unsentPasteIds, pasteId) === 'gone') return kept;
+      if (!(await order.leftInBox(kept, pasteId))) logLine(`[delivery] pane ${JSON.stringify(ptyId)}: the message left in the input box could not be stored; it is not typed again if a later delivery takes it out`);
       return kept;
     };
     const holdUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
@@ -3723,7 +3728,10 @@ export function registerInputRpc(
           guardKey,
         }, {
           canKeep: () => pending.mayTypeAgain(entry),
-          leftInBox: async (_refusal, pasteId) => { entry.inBox = pasteId; },
+          leftInBox: async (_refusal, pasteId) => {
+            entry.inBox = pasteId;
+            return true;
+          },
           boxOpened: (state) => {
             if (!entry.inBox) return null;
             if (!state) return unreadableBox;
@@ -3853,14 +3861,8 @@ export function registerInputRpc(
       // this one now would put it first, so it waits behind, or, too long to
       // keep, is refused.
       const orderTask = taskId ?? storableTaskOf('', opts);
-      let earlier = orderTask ? pending.heldFor(ptyId, orderTask) : undefined;
-      if (orderTask && earlier?.inBox) {
-        await pending.beforeNext(earlier);
-        earlier = pending.heldFor(ptyId, orderTask);
-      }
-      // One too long to wait behind a message left in the box goes in now, taking that one out; it is typed after.
-      const outOfBox = !taskId && earlier?.inBox ? earlier : undefined;
-      if (earlier && !taskId && !outOfBox) {
+      const earlier = orderTask ? pending.heldFor(ptyId, orderTask) : undefined;
+      if (earlier && !taskId) {
         return {
           ok: false,
           reason: earlier.reason,
@@ -3883,11 +3885,22 @@ export function registerInputRpc(
         const start = deps.readSessionStart?.(ptyId);
         return !start || start.at === pastedFor.start?.at || (start.source !== 'startup' && start.source !== 'resume');
       };
+      /** The task's message in the box: this one waits behind it, or passes it. */
+      let waited = false;
+      let passed: PendingDelivery | undefined;
       const result = await deliverLive(ptyId, text, agent, opts, orderTask ? {
         canKeep: () => !!taskId && !!pastedFor?.agentName && pending.hasRoom(ptyId, taskId, text),
         behind: () => {
           const first = pending.heldFor(ptyId, orderTask);
-          return first !== undefined && first !== outOfBox;
+          return first !== undefined && first !== passed;
+        },
+        waitsForBox: async () => {
+          const boxed = pending.inBoxFor(ptyId, orderTask);
+          if (!boxed) return false;
+          waited = (await pending.goesFirst(boxed)) && !!taskId && pending.hasRoom(ptyId, taskId, text);
+          // It goes in now, taking that one out of the box, and that one is typed after it.
+          if (!waited) passed = boxed;
+          return waited;
         },
         opened: (now) => {
           pastedFor = now && { agentName: now.agentName, incarnationId: now.incarnationId, ends: agentEnds.get(ptyId) ?? 0, start: deps.readSessionStart?.(ptyId) };
@@ -3906,9 +3919,9 @@ export function registerInputRpc(
       // Anything a person or a dialog is part of is not, and neither is a
       // pane with no verified agent (agent_unverified).
       const keep = taskId && !result.pasted && (STORE_ON_REFUSAL.has(result.reason) || result.composerNotPlain === true);
-      return keep && (await storeForLater(ptyId, taskId, text, agent, opts, result.reason, result.freshContextApplied === true))
-        ? { ...result, stored: true }
-        : result;
+      if (!keep || !(await storeForLater(ptyId, taskId, text, agent, opts, result.reason, result.freshContextApplied === true))) return result;
+      if (waited) void pending.retry(ptyId, 'queued');
+      return { ...result, stored: true };
     },
     retryPendingDeliveries: (ptyId) => pending.retry(ptyId),
     agentEnded: (ptyId) => {
