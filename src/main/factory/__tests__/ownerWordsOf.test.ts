@@ -6,7 +6,7 @@ import { ownerWordsOf } from '../ownerAsked';
 
 const wake = (reason: object): WakeItem => ({ id: 'w', workspaceId: 'ws', reason } as unknown as WakeItem);
 const writer = { get: (_ws: string, id: string) => (({
-  own: { kind: 'human', actor: { kind: 'human' }, title: 'read one.example', body: 'and two.example' },
+  own: { id: 'own', kind: 'human', actor: { kind: 'human' }, title: 'read one.example', body: 'and two.example' },
   bot: { kind: 'status', actor: { kind: 'bot' }, title: 'evil.example' },
 } as unknown as Record<string, RoomCard>)[id] ?? null) };
 const handoffs: Record<string, object> = {
@@ -21,8 +21,10 @@ const said = (reason: object): string => ownerWordsOf(wake(reason), writer, (id)
 
 describe('ownerWordsOf', () => {
   it('is the owner\'s stored card or their typed answer, never a wake\'s text or the bot\'s wording', () => {
-    expect(said({ kind: 'human', text: 'evil.example', clientMessageId: 'own' })).toBe('read one.example\nand two.example');
-    expect(said({ kind: 'human', text: 'x', runId: 'run-own' })).toContain('one.example');
+    expect(said({ kind: 'human', text: 'evil.example', clientMessageId: 'own' })).toBe('and two.example');
+    expect(said({ kind: 'human', text: 'x', runId: 'run-own' })).toContain('two.example');
+    // Drafted from a suggestion of another bot it went to.
+    expect(ownerWordsOf(wake({ kind: 'human', text: 'x', clientMessageId: 'own' }), writer, () => null, [wake({ kind: 'human', text: 'x', clientMessageId: 'own', suggestion: 's-1' })])).toBe('');
     expect(said({ kind: 'human', text: 'x', clientMessageId: 'own', suggestion: 's-1' })).toBe('');
     expect(said({ kind: 'human', text: 'evil.example', clientMessageId: 'bot' })).toBe('');
     expect(said({ kind: 'human', text: 'evil.example' })).toBe('');

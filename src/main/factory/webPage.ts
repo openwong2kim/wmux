@@ -14,7 +14,8 @@ export const WEB_PAGE_LIMITS = {
   URL_MAX: 2_000,
   /** Bytes read of a page; what follows is left. */
   BYTES: 1024 * 1024,
-  /** Characters of its text. */
+  /** Characters of its text, one outside ASCII counting as two: Korean text
+   *  is about twice the tokens. */
   TEXT: 30_000,
   /** Links kept of it. */
   LINKS: 500,
@@ -76,12 +77,27 @@ function tagEnd(html: string, lt: number): number {
   return html.length;
 }
 
+function hrefOf(tag: string): string | null {
+  const m = /\shref\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i.exec(tag);
+  return m ? decode(m[1].replace(/^["']|["']$/g, '')).trim() : null;
+}
+
+/** The start of a text that fits WEB_PAGE_LIMITS.TEXT. */
+function fitted(text: string): string {
+  let left: number = WEB_PAGE_LIMITS.TEXT;
+  let at = 0;
+  while (at < text.length && (left -= text.charCodeAt(at) < 128 ? 1 : 2) >= 0) at += 1;
+  return text.slice(0, at);
+}
+
 /** A page's title, words and links, in one pass over it. Pure. */
-export function readHtml(html: string, base: string): { title: string; text: string; links: WebLink[] } {
+export function readHtml(html: string, page: string, xhtml = false): { title: string; text: string; links: WebLink[] } {
   // ASCII only: other letters may change length, and with it every index.
   const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase());
   const out: string[] = [];
   const links = new Map<string, WebLink>();
+  let base = page;
+  let based = false;
   let title = '';
   let titleFrom = -1;
   let link: { url: string; from: number } | null = null;
@@ -105,10 +121,18 @@ export function readHtml(html: string, base: string): { title: string; text: str
     const [, close, name] = m;
     const end = tagEnd(html, lt);
     at = end;
-    if (!close && DROPPED.has(name)) {
+    // An empty element has no end tag to look for (in HTML: svg only).
+    const empty = html[end - 2] === '/' && (xhtml || name === 'svg');
+    if (!close && !empty && DROPPED.has(name)) {
       const shut = lower.indexOf(`</${name}`, end);
       at = shut < 0 ? html.length : tagEnd(html, shut);
       continue;
+    }
+    if (name === 'base' && !close && !based) {
+      const to = hrefOf(html.slice(lt, Math.min(end, lt + 4_000)));
+      try {
+        if (to !== null) { base = new URL(to, page).href; based = true; }
+      } catch { /* the page's own */ }
     }
     if (name === 'title' && !title) {
       if (!close) titleFrom = out.length;
@@ -121,8 +145,8 @@ export function readHtml(html: string, base: string): { title: string; text: str
         link = null;
       }
       if (!close) {
-        const href = /\shref\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i.exec(html.slice(lt, Math.min(end, lt + 4_000)));
-        const url = href ? webAddress(decode(href[1].replace(/^["']|["']$/g, '')), base) : null;
+        const href = hrefOf(html.slice(lt, Math.min(end, lt + 4_000)));
+        const url = href !== null ? webAddress(href, base) : null;
         if (url) link = { url, from: out.length };
       }
     }
@@ -208,8 +232,9 @@ export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promi
       const html = kind === '' || kind === 'text/html' || kind === 'application/xhtml+xml';
       if (!html && !/^(text\/|application\/(json|xml)$|application\/[\w.-]+\+(json|xml)$)/.test(kind)) return { ok: false, reason: `it is no page of text (${kind.slice(0, 60)})` };
       const raw = decoder(r.type, r.body).decode(r.body);
-      const read = html ? readHtml(raw, url) : { title: '', text: raw.trim(), links: [] };
-      return { ok: true, page: { url, title: read.title, text: read.text.slice(0, WEB_PAGE_LIMITS.TEXT), cut: r.cut || read.text.length > WEB_PAGE_LIMITS.TEXT, links: read.links } };
+      const read = html ? readHtml(raw, url, kind === 'application/xhtml+xml') : { title: '', text: raw.trim(), links: [] };
+      const text = fitted(read.text);
+      return { ok: true, page: { url, title: read.title, text, cut: r.cut || text.length < read.text.length, links: read.links } };
     }
   } catch (err) {
     if (signal.aborted) return { ok: false, reason: 'the site did not answer in time (wmux reads pages directly, without a proxy)' };

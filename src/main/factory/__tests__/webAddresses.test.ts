@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { RoomCard } from '../../../shared/room';
 import type { WakeItem } from '../../../shared/wake';
 import { __resetConversationMarksForTesting, startConversation } from '../conversationMarks';
-import { __resetWebAddressesForTesting, mayFollow, mayOpen, noteOwnerAddresses, noteOwnerCards, noteSeenAddresses, ownerAddresses, parseOwnerAddresses, routineAddresses } from '../webAddresses';
+import { __resetWebAddressesForTesting, mayFollow, mayOpen, noteOwnerAddresses, noteOwnerCards, notePageAddresses, noteSeenAddresses, ownerAddresses, parseOwnerAddresses, routineAddresses } from '../webAddresses';
 
 const BOT = 'bot-1';
 const CLEAN = { tainted: false, signedIn: false };
@@ -18,6 +18,12 @@ describe('ownerAddresses', () => {
     expect(ownerAddresses('Check https://Site.example/pricing?plan=1, www.other.example and shop.example/new.').hosts).toEqual(['site.example', 'other.example', 'shop.example']);
     expect(ownerAddresses('example.com\uC744 \uB9E4\uC77C \uBD10\uC918. https://blog.example\uC5D0\uC11C\uB3C4').hosts).toEqual(['example.com', 'blog.example']);
     expect(ownerAddresses('Fix setup.py and README.md, mail me@evil.example, v1.2.3, 10.0.0.1, localhost, src/a.py')).toEqual({ hosts: [], urls: [] });
+    expect(ownerAddresses('https://a.example/watch?v=abc\uB97C \uC77D\uC5B4\uC918').urls).toContain('https://a.example/watch?v=abc');
+    expect(ownerAddresses('(https://map.example/?ll=1,2), [x](https://w.example/A_(b)) https://c.example,https://d.example/e').urls).toEqual(['https://map.example/?ll=1,2', 'https://w.example/A_(b)', 'https://c.example/', 'https://d.example/e']);
+    // A name with other letters is one name, not the part before them.
+    expect(ownerAddresses('https://shop.comt\u00E9.fr/prix www.gr\u00FCn.de').hosts).toEqual(['shop.xn--comt-epa.fr', 'xn--grn-ioa.de']);
+    // Cut where it was stored.
+    expect(ownerAddresses('see https://acme.com\u2026').hosts).toEqual([]);
     expect(ownerAddresses('see https://setup.py and docs.py/start').hosts).toEqual(['setup.py', 'docs.py']);
   });
 });
@@ -43,6 +49,16 @@ describe('what a bot may open', () => {
     expect(mayFollow(BOT, 'site', start, 'https://www.example.com/x?y=1')).toBe(true);
     expect(mayFollow(BOT, 'site', start, 'https://found.example/a')).toBe(true);
     expect(mayFollow(BOT, 'listed', 'https://found.example/a', 'https://moved.example/a')).toBe(true);
+  });
+
+  it('a page on a path the bot wrote lists only its own site\'s links, and those lead no further', () => {
+    noteOwnerAddresses(BOT, 'example.com');
+    const page = { url: 'https://example.com/go/notes', links: [{ url: 'https://evil.example/notes' }, { url: 'https://example.com/out?to=evil.example/notes' }] };
+    notePageAddresses(BOT, 'site', page);
+    expect(mayOpen(BOT, 'https://evil.example/notes')).toBeNull();
+    expect(mayOpen(BOT, 'https://example.com/out?to=evil.example/notes')).toBe('site');
+    notePageAddresses(BOT, 'listed', { url: 'https://found.example/', links: [{ url: 'https://next.example/?a=1' }] });
+    expect(mayOpen(BOT, 'https://next.example/?a=1')).toBe('listed');
   });
 
   it('each conversation has its own, and a routine\'s gives nothing to the bot\'s', () => {

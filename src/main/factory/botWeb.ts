@@ -178,10 +178,14 @@ const found = new Map<string, { pages: RoomSource[]; card?: { workspaceId: strin
 
 /** A search answered (the engine's WebSearchOutput): its pages. */
 export function noteSearchResults(botId: string, output: unknown): void {
+  noteFound(botId, output, true);
+}
+
+function noteFound(botId: string, output: unknown, listed: boolean): void {
   const results = (output as { results?: unknown } | null)?.results;
   if (!Array.isArray(results)) return;
   const got = results.flatMap((r) => (Array.isArray((r as { content?: unknown } | null)?.content) ? ((r as { content: unknown[] }).content) : []));
-  noteSeenAddresses(botId, got.flatMap((p) => (typeof (p as { url?: unknown } | null)?.url === 'string' ? [(p as { url: string }).url] : [])));
+  if (listed) noteSeenAddresses(botId, got.flatMap((p) => (typeof (p as { url?: unknown } | null)?.url === 'string' ? [(p as { url: string }).url] : [])));
   const had = found.get(botId);
   const all = sanitizeRoomSources([...(had?.pages ?? []), ...got], FOUND_MAX);
   // A page whose address holds a stored secret is left out. A card posted
@@ -189,9 +193,10 @@ export function noteSearchResults(botId: string, output: unknown): void {
   if (all) found.set(botId, { pages: all.filter((p) => redactStoredSecrets(p.url) === p.url).map((p) => ({ url: p.url, title: redactStoredSecrets(p.title) })), ...(had?.placed ? { placed: true as const } : {}) });
 }
 
-/** A page web_read read: a source of the turn's card, like a search's. */
+/** A page web_read read: a source of the turn's card, like a search's (what
+ *  its links open: webAddresses.ts notePageAddresses). */
 export function noteWebPage(botId: string, page: RoomSource): void {
-  noteSearchResults(botId, { results: [{ content: [page] }] });
+  noteFound(botId, { results: [{ content: [page] }] }, false);
 }
 
 /** The pages for a card that links one of them, those it links first; none

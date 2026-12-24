@@ -96,10 +96,19 @@ describe('fetchWebPage', () => {
       expect(r).toMatchObject({ ok: true, page: { cut: true } });
       expect(r.ok && r.page.text.length).toBe(WEB_PAGE_LIMITS.TEXT);
     }
+    const ko = await fetchWebPage('https://ko.example/', site({ 'https://ko.example/': { body: '\uAC00'.repeat(40_000) } }, {}).deps);
+    expect(ko.ok && ko.page.text.length).toBe(WEB_PAGE_LIMITS.TEXT / 2);
   });
 });
 
 describe('readHtml', () => {
+  it('resolves links as the page says, and drops nothing after an empty element', () => {
+    const r = readHtml('<base href="/"><svg class="i" /><p>all <a href="guide/start">Start</a></p>', 'https://docs.example/a/b/page');
+    expect(r).toMatchObject({ text: 'all Start', links: [{ url: 'https://docs.example/guide/start' }] });
+    expect(readHtml('<script src="x"/><p>read</p>', 'https://a.example/', true).text).toBe('read');
+    expect(readHtml('<script src="x"/><p>code</p></script>read', 'https://a.example/').text).toBe('read');
+  });
+
   it('reads odd markup without losing its place', () => {
     const r = readHtml('<!doctype html><!-- <a href="/no">no</a> -->\u0130\u0130 1 < 2 <a title="a > b" href=\'/ok\'>ok</a><p>&#x41;&#0;&unknown;</p><script>x', 'https://example.com/');
     expect(r.links).toEqual([{ text: 'ok', url: 'https://example.com/ok' }]);

@@ -58,8 +58,11 @@ describe('web_read', () => {
     expect(await read('http://example.com/pricing')).toMatchObject({ ok: true, url: 'https://example.com/pricing', title: 'Prices', text: 'from 5' });
     expect(order).toEqual(['mark', 'fetch']);
     expect(linkedSources(BOT, 'See https://example.com/pricing')).toEqual([{ url: 'https://example.com/pricing', title: 'Prices' }]);
+    // The bot made that path up: it opens no other site's link from there.
+    expect(await read('https://found.example/more?id=2')).toMatchObject({ ok: false });
+    expect(await read('https://example.com/')).toMatchObject({ ok: true });
     expect(await read('https://found.example/more?id=2')).toMatchObject({ ok: true });
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it('sends nothing when the mark is not saved, the turn may not, or the address is not one it knows', async () => {
@@ -72,6 +75,9 @@ describe('web_read', () => {
     await no('https://example.com/', { origin: 'local' } as RpcContext);
     setRedactedSecrets([{ name: 'KEY', value: 's3cret/value+long' }] as never);
     await no(`https://example.com/${encodeURIComponent('s3cret/value+long')}`);
+    setRedactedSecrets([{ name: 'KEY', value: 'ab+cd/efgh1234' }] as never);
+    await no('https://example.com/ab+cd%2Fefgh1234');
+    await no('https://example.com/%zz/ab%2Bcd%2Fefgh1234');
     profile = { engine: { kind: 'claude-sdk' } };
     await no();
     profile = { web: true, engine: { kind: 'acp' } as BotProfile['engine'] };

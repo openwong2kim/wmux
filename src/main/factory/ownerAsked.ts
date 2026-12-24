@@ -21,7 +21,8 @@ import { getBotRuntime } from './BotRuntime';
 import { DISMISSED_ANSWER, getHandoffRouter, isSameAnswer } from './handoffRouter';
 import { humanCardIdOfRun } from './humanMessage';
 import { getRoomWriter, type RoomWriter } from './roomWriter';
-import { currentWakeItem } from './wakeQueue';
+import { currentWakeItem, getWakeQueue } from './wakeQueue';
+import { cardWakes, cardWords } from './webAddresses';
 
 /** The longest piece of the owner's message a card quotes. */
 export const OWNER_EXCERPT_MAX = 200;
@@ -86,13 +87,16 @@ export function ownerWordsOf(
   item: Pick<WakeItem, 'workspaceId' | 'reason'> | null,
   writer: Pick<RoomWriter, 'get'> | null,
   handoff: (id: string) => Handoff | null | undefined,
+  /** Every wake on record: another bot's of the same message may tell that
+   *  it was a suggestion's. */
+  wakes: readonly Pick<WakeItem, 'reason'>[] = [],
 ): string {
   try {
     const r = item?.reason;
     if (item && r?.kind === 'human' && !r.suggestion) {
       for (const id of new Set([r.clientMessageId, humanCardIdOfRun(r.runId)])) {
         const card = typeof id === 'string' && id ? writer?.get(item.workspaceId, id) : null;
-        if (card && card.kind === 'human' && card.actor.kind === 'human') return `${card.title}\n${card.body ?? ''}`;
+        if (card && card.kind === 'human' && card.actor.kind === 'human') return cardWakes(card.id, wakes) === 'suggestion' ? '' : cardWords(card);
       }
     }
     if (r?.kind === 'handoff') {
@@ -109,5 +113,5 @@ export function ownerWordsOf(
 
 /** ownerWordsOf the wake `botId` runs now. */
 export function runningOwnerWords(botId: string): string {
-  return ownerWordsOf(currentWakeItem(botId), getRoomWriter(), (id) => getHandoffRouter()?.get(id));
+  return ownerWordsOf(currentWakeItem(botId), getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []);
 }
