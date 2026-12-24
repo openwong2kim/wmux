@@ -89,7 +89,7 @@ describe('a proposal', () => {
   it('says whether one waits in or around a folder, and names both ends of a step from its beginning on, also after Undo', async () => {
     const from = put(path.join(down, 'bill.pdf'), 'bill');
     const to = path.join(docs, 'Bills', 'bill.pdf');
-    let during: unknown[] = [];
+    let during: readonly unknown[] = [];
     const c = make();
     const v = await proposed(c, [{ move: from, to }]);
     expect([c.waitsIn(BOT, down), c.waitsIn(BOT, path.join(docs, 'Bills')), c.waitsIn(BOT, path.join(dir, 'elsewhere')), c.waitsIn('bot-0000000b', down)]).toEqual([true, true, false, false]);
