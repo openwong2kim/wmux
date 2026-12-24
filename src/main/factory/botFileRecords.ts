@@ -281,6 +281,28 @@ export class BotFileRecords {
     return marked.size <= BOT_FILE_RECORDS_LIMITS.MARKED && this.save({ ...d, marked });
   }
 
+  /** A file or folder moved within the work folder: its records go along,
+   *  and whatever was recorded at the new place is no more. */
+  moved(botId: string, from: string, to: string): void {
+    const d = this.load();
+    const files = d?.bots.get(botId);
+    if (!d || !files) return;
+    const [a, b] = [keyOf(from), keyOf(to)];
+    const under = (key: string, top: string): boolean => key === top || key.startsWith(`${top}/`);
+    const next = new Map<string, BotFileRecord>();
+    const going: BotFileRecord[] = [];
+    for (const [key, r] of files) {
+      if (under(key, a)) going.push(r);
+      else if (!under(key, b)) next.set(key, r);
+    }
+    const depth = a.split('/').length;
+    for (const r of going) {
+      const at = [...to.split(/[\\/]+/), ...r.path.split('/').slice(depth)].filter(Boolean).join('/');
+      next.set(keyOf(at), { ...r, path: at });
+    }
+    this.save({ ...d, bots: new Map(d.bots).set(botId, next) });
+  }
+
   /** Whether reading the file `abs` (`rel` below the bot's folder `root`)
    *  brings in outside text; true when it cannot be told. */
   fileMarks(botId: string, root: string, rel: string, abs: string): boolean {

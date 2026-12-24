@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decideBotCommand, type BotCommandRule } from '../botCommandAllow';
 import type { BotExecDecision } from '../botExec';
 import { BotFileRecords } from '../botFileRecords';
-import { decideBotFileTool, runsOnOpen, settleBotCommand, touchesWorkFolders, type BotFilesContext } from '../botFiles';
+import { ROUTINE_WRITE_LIMITS, decideBotFileTool, runsOnOpen, setRoutineWriteNotice, settleBotCommand, touchesWorkFolders, type BotFilesContext } from '../botFiles';
+import { moveInFolder } from '../botFolderMove';
 import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { WakeTaint, runningWakeAttended, runningWakeWrites, setWakeTaint } from '../wakeTaint';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
@@ -58,7 +59,7 @@ afterEach(() => {
 describe('writing', () => {
   it('search, then save: the file is written and commands stay off; the next conversation is marked, on disk, by reading it', async () => {
     markConversation(BOT, 'tainted');
-    expect([runningWakeWrites(BOT), runningWakeAttended(BOT)]).toEqual(['outside', false]);
+    expect([runningWakeWrites(BOT), runningWakeAttended(BOT)]).toEqual([{ outside: true }, false]);
     expect((await write('news.md', 'from the web')).ok).toBe(true);
     put('own.md', 'the owner\'s');
     for (const take of [
@@ -99,7 +100,7 @@ describe('writing', () => {
     expect((await tool('Write', input)).ok).toBe(false);
     __resetConversationMarksForTesting();
     expect((await tool('Write', input)).ok).toBe(false);
-    for (const reason of [{ kind: 'routine', routineId: 'r', dueAt: 1 }, { kind: 'look', slot: 1 }, { kind: 'guest', guestId: 'g', guestName: 'G', cardId: 'c', text: 't' }, { kind: 'mention', cardId: 'c', handoffId: 'h', fromBotId: 'b' }] as WakeReason[]) {
+    for (const reason of [{ kind: 'look', slot: 1 }, { kind: 'guest', guestId: 'g', guestName: 'G', cardId: 'c', text: 't' }, { kind: 'mention', cardId: 'c', handoffId: 'h', fromBotId: 'b' }] as WakeReason[]) {
       fresh();
       running = wake(reason);
       expect((await tool('Write', input)).ok, reason.kind).toBe(false);
@@ -219,6 +220,149 @@ describe('paths', () => {
   });
 });
 
+describe('a routine', () => {
+  let said: Array<[string, string]>;
+  let wakes = 0;
+  beforeEach(() => {
+    said = [];
+    setRoutineWriteNotice((_bot, wakeId, reason) => { said.push([wakeId, reason]); });
+    wakes += 1;
+    running = { ...wake({ kind: 'routine', routineId: 'r', dueAt: 1 }), id: `wake-r${wakes}` };
+  });
+  afterEach(() => setRoutineWriteNotice(null));
+
+  it('saves new files and changes its own, day after day, also after a search; never the owner\'s; and says a refusal', async () => {
+    expect((await write('daily.md', 'monday')).ok).toBe(true);
+    markConversation(BOT, 'tainted');
+    expect((await write('daily.md', 'monday, tuesday')).ok).toBe(true);
+    // Its conversation had taken in outside text by then.
+    expect(ctx.records.get(BOT, 'daily.md')?.outside).toBe(true);
+    expect(said).toEqual([]);
+    const own = put('own.md', 'the owner\'s');
+    fresh();
+    expect(await tool('Write', { file_path: own, content: 'x' })).toMatchObject({ ok: false, reason: expect.stringContaining('nobody watching') });
+    expect(await tool('Write', { file_path: path.join(ctx.folder, 'a.html'), content: 'x' })).toMatchObject({ ok: false });
+    expect(said.map(([id]) => id)).toEqual([running!.id, running!.id]);
+    expect(runningWakeAttended(BOT)).toBe(false);
+  });
+
+  it('not with a signed-in task\'s data, and only so much each time', async () => {
+    fresh({ maybeSignedIn: true });
+    expect((await write('daily.md', 'x')).ok).toBe(false);
+    fresh();
+    for (let k = 0; k < ROUTINE_WRITE_LIMITS.FILES; k += 1) expect((await write(`n${k}.md`, 'x')).ok).toBe(true);
+    expect(await write('one-more.md', 'x')).toMatchObject({ ok: false, reason: expect.stringContaining('at most') });
+    running = { ...running!, id: 'wake-next' };
+    expect((await write('one-more.md', 'x')).ok).toBe(true);
+    expect((await write('big.md', 'x'.repeat(ROUTINE_WRITE_LIMITS.BYTES))).ok).toBe(false);
+  });
+});
+
+describe('a command that writes over or deletes files', () => {
+  const kept = () => { try { const d = path.join(dir, 'factory', 'bot-file-copies', BOT); return fs.readdirSync(d).filter((n) => n.endsWith('.bin')).map((n) => fs.readFileSync(path.join(d, n), 'utf8')).sort(); } catch { return []; } };
+
+  it.each(['echo x > own.md', 'echo x >> own.md', 'cp b.md own.md', 'mv b.md own.md', 'cp own/b.md .', 'mv b.md own/', 'cp -R src dst', 'mkdir q && echo x > own.md'])('%s keeps the owner\'s version first', async (line) => {
+    for (const p of ['own.md', 'b.md', 'own/b.md', 'src/own.md', 'dst/src/own.md']) put(p, `owner ${p}`);
+    expect((await bash(line)).ok).toBe(true);
+    expect(kept()).toHaveLength(1);
+    expect(kept()[0]).toMatch(/^owner /);
+  });
+
+  it('one that writes over nothing, or over the bot\'s own file, keeps none', async () => {
+    put('own.md', 'mine');
+    await write('made.md', 'v1');
+    for (const line of ['echo x > new.md', 'echo x > made.md', 'mkdir m && mv own.md m && mv made.md m', 'cp own.md copy.md', 'ls > list.txt', 'rm made.md']) expect((await bash(line)).ok, line).toBe(true);
+    expect(kept()).toEqual([]);
+  });
+
+  it.each(['rm own.md', 'mv own.md x.md && echo x > x.md', 'mv own.md x.md && rm x.md', 'mv d e && echo x > e/a.md', 'cp own.md n.md; mv b.md n.md'])('%s does not run', async (line) => {
+    for (const p of ['own.md', 'b.md', 'd/a.md']) put(p, `owner ${p}`);
+    expect(await bash(line)).toMatchObject({ ok: false, layer: 'outside' });
+  });
+
+  it('rm of a file the owner had the bot edit does not run either', async () => {
+    const file = put('own.md', 'owner');
+    const d = await tool('Edit', { file_path: file, old_string: 'owner', new_string: 'edited' });
+    put('own.md', 'edited');
+    if (d.ok) d.ended?.('done');
+    expect(await bash('rm own.md')).toMatchObject({ ok: false, reason: expect.stringContaining('Trash') });
+  });
+});
+
+describe('folder_move', () => {
+  const binned: string[] = [];
+  const move = (req: unknown) => moveInFolder(req, { ...ctx, trash: async (p) => { binned.push(path.basename(p)); fs.rmSync(p, { recursive: true }); } });
+  const list = () => (fs.readdirSync(ctx.folder, { recursive: true }) as string[]).map((p) => p.split(path.sep).join('/')).sort();
+  beforeEach(() => { binned.length = 0; });
+
+  it('sorts the owner\'s files into folders it makes, renames, and puts away; the answer says what was done', async () => {
+    for (const p of ['a.pdf', 'b.pdf', 'c.pdf', 'old/x.txt']) put(p, p);
+    fs.mkdirSync(path.join(ctx.folder, 'Feb'));
+    expect(await move({ moves: [{ from: 'a.pdf', to: 'Jan/' }, { from: path.join(ctx.folder, 'b.pdf'), to: 'Feb' }, { from: 'c.pdf', to: 'Mar/taxi.pdf' }, { from: 'Mar/taxi.pdf', to: 'Mar/Taxi.pdf' }], trash: ['old'] })).toEqual({
+      ok: true,
+      moved: [{ from: 'a.pdf', to: 'Jan/a.pdf' }, { from: 'b.pdf', to: 'Feb/b.pdf' }, { from: 'c.pdf', to: 'Mar/taxi.pdf' }, { from: 'Mar/taxi.pdf', to: 'Mar/Taxi.pdf' }],
+      trashed: ['old'],
+    });
+    expect(list()).toEqual(['Feb', 'Feb/b.pdf', 'Jan', 'Jan/a.pdf', 'Mar', 'Mar/Taxi.pdf']);
+    expect(fs.statSync(path.join(ctx.folder, 'Jan', 'a.pdf')).nlink).toBe(1);
+    expect(binned).toEqual(['old']);
+  });
+
+  it('never overwrites, never leaves the folder, and stops at the first it cannot do', async () => {
+    for (const p of ['a.md', 'b.md', 'd/in.md']) put(p, p);
+    for (const [from, to] of [['b.md', 'd/in.md'], ['a.md', '../a.md'], ['a.md', path.join(dir, 'a.md')], ['a.md', '.env'], ['nothing.md', 'x.md'], ['.', 'x'], ['d', 'd/e'], ['a.md', '.']]) {
+      const before = list();
+      const r = await move({ moves: [{ from, to }] });
+      if (to !== '.') expect(r, `${from} ${to}`).toMatchObject({ ok: false, code: 'stopped' });
+      expect(list(), `${from} ${to}`).toEqual(before);
+    }
+    expect(await move({ moves: [{ from: 'a.md', to: 'z.md' }, { from: 'b.md', to: 'z.md' }, { from: 'd', to: 'y' }] })).toMatchObject({ ok: false, message: expect.stringContaining('is taken'), moved: [{ from: 'a.md', to: 'z.md' }] });
+    expect(fs.readFileSync(path.join(ctx.folder, 'd', 'in.md'), 'utf8')).toBe('d/in.md');
+    for (const bad of [{}, { moves: 'x' }, { moves: [{ from: 'a' }] }, { trash: [1] }, { trash: Array(101).fill('a') }]) expect(await move(bad)).toMatchObject({ code: 'invalid_argument' });
+  });
+
+  it('the records go along: the mark, and what the bot made', async () => {
+    markConversation(BOT, 'tainted');
+    await write('news.md', 'from the web');
+    fresh();
+    await write('list.md', 'one');
+    expect((await move({ moves: [{ from: 'news.md', to: 'week/news.md' }, { from: 'list.md', to: 'week/list.md' }, { from: 'week', to: 'old/week' }] })).ok).toBe(true);
+    const at = (n: string) => path.join(ctx.folder, 'old', 'week', n);
+    expect(ctx.records.get(BOT, 'news.md')).toBeNull();
+    expect(ctx.records.ownUnchanged(BOT, 'old/week/list.md', at('list.md'))).toBe(true);
+    put('old/week/news.md', 'changed by the owner');
+    saves = [];
+    expect((await tool('Read', { file_path: at('news.md') })).ok).toBe(true);
+    expect(saves).toEqual([BOT]);
+  });
+
+  it('after outside text, and in a routine: only files the bot made, under plain names; with a signed-in task\'s data, or unattended: nothing', async () => {
+    await write('mine.md', 'x');
+    put('own.md', 'the owner\'s');
+    put('d/own.md', 'the owner\'s');
+    for (const begin of [() => { fresh(); markConversation(BOT, 'tainted'); }, () => { fresh(); running = wake({ kind: 'routine', routineId: 'r', dueAt: 1 }); }]) {
+      begin();
+      for (const req of [{ moves: [{ from: 'own.md', to: 'x.md' }] }, { trash: ['own.md'] }, { trash: ['d'] }, { moves: [{ from: 'mine.md', to: 'mine.command' }] }, { moves: [{ from: 'mine.md', to: 'AGENTS.md' }] }]) {
+        expect(await move(req), JSON.stringify(req)).toMatchObject({ ok: false, code: 'stopped' });
+      }
+      expect((await move({ moves: [{ from: 'mine.md', to: 'm/mine.md' }, { from: 'm/mine.md', to: 'mine.md' }] })).ok).toBe(true);
+    }
+    running = wake({ kind: 'mention', cardId: 'c', handoffId: 'h', fromBotId: 'b' });
+    fresh();
+    expect(await move({ trash: ['mine.md'] })).toMatchObject({ code: 'not_authorized' });
+    running = wake({ kind: 'human', text: 'hi', source: 'desktop' });
+    fresh({ signedIn: true });
+    expect(await move({ trash: ['mine.md'] })).toMatchObject({ code: 'not_authorized' });
+    expect(binned).toEqual([]);
+  });
+
+  it('what the Trash does not take stays', async () => {
+    put('a.md', 'x');
+    expect(await moveInFolder({ trash: ['a.md'] }, { ...ctx, trash: async () => { throw new Error('no trash'); } })).toMatchObject({ ok: false, message: expect.stringContaining('stays') });
+    expect(list()).toEqual(['a.md']);
+  });
+});
+
 describe('commands and files with outside text', () => {
   beforeEach(async () => {
     markConversation(BOT, 'tainted');
@@ -281,8 +425,8 @@ describe('commands and files with outside text', () => {
 
 it('outside a tracker, or when it cannot be told, nothing is written', () => {
   setWakeTaint(null);
-  expect(runningWakeWrites(BOT)).toBe('no');
+  expect(runningWakeWrites(BOT)).toBeNull();
   running = null;
   setWakeTaint({ wakeTainted: vi.fn(() => { throw new Error('x'); }) } as unknown as WakeTaint, () => ({ item: wake({ kind: 'human', text: '', source: 'desktop' }), startedAt: 1 }));
-  expect(runningWakeWrites(BOT)).toBe('no');
+  expect(runningWakeWrites(BOT)).toBeNull();
 });

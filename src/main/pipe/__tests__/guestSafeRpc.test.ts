@@ -46,6 +46,8 @@ const CLEAN_ONLY_TOOLS: readonly BotToolName[] = [
   'room_search',
   // Memory loads into every later session: a guest-sourced wake saves none.
   'memory_update',
+  // A guest's wake has no work folder.
+  'folder_move',
   'secret_request', 'secret_list', 'login_request',
   // A look around's suggestions: a look turn only (lookGate).
   'look_suggest',

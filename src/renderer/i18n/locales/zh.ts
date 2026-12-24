@@ -3684,6 +3684,7 @@ export const zh = {
   'bots.memory.hint': "在机器人的会话开始时加载;更改从它的下一个会话起生效。",
   'bots.memory.removeFailed': "无法删除该条目。",
   'bots.memory.clearFailed': "无法清空记忆。",
+  'botsPage.canDo.files': "在自己的工作文件夹中读取、写入和整理文件",
   'bots.memory.canDo': "为之后的会话记笔记,并记住你告诉它的关于你的内容",
   'bots.commands.label': "命令",
   'bots.commands.switch': "允许此机器人运行命令",

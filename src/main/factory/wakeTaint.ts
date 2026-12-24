@@ -844,22 +844,34 @@ export function runningWakeAttended(botId: string): boolean {
   }
 }
 
-/** What the wake `botId` is running now may write in the bot's work folder
- *  (botFiles.ts): nothing unless its reason is one of ATTENDED_WAKE_KINDS, it
- *  is known clean, and no signed-in task's data may be in the conversation.
- *  `outside`: the conversation has taken in outside text (its own web search,
- *  say), which keeps commands off (runningWakeAttended) but not every write.
- *  `no` when it cannot be told. */
-export function runningWakeWrites(botId: string): 'no' | 'outside' | 'clean' {
+/** How the wake `botId` is running now may write in the bot's work folder
+ *  (botFiles.ts); null: not at all. */
+export interface WakeWrites {
+  /** The conversation has taken in outside text (its own web search, say):
+   *  commands are off (runningWakeAttended), files are written under the
+   *  narrower rules and recorded with the mark. */
+  outside: boolean;
+  /** A routine's wake, by its id: nobody watches it, so the narrower rules
+   *  hold whatever the conversation took in, and a limit per wake. */
+  routine?: string;
+}
+
+/** Nothing is written unless the wake is one the owner started
+ *  (ATTENDED_WAKE_KINDS) or a routine's, it is known clean, and no signed-in
+ *  task's data may be in the conversation. A routine is always the owner's:
+ *  they wrote it, or it was set in a turn on their words or their approval
+ *  (routines.ts). Not ownerRoutineWakeClean: that needs a clean conversation,
+ *  and one search would end a daily note. Null when it cannot be told. */
+export function runningWakeWrites(botId: string): WakeWrites | null {
   const c = current;
-  if (!c) return 'no';
+  if (!c) return null;
   try {
     const item = c.runningWake(botId)?.item;
-    if (!item || !ATTENDED_WAKE_KINDS.has(item.reason.kind)) return 'no';
-    if (c.taint.wakeTainted(item) !== false || conversationMaybeSignedIn(botId)) return 'no';
-    return conversationTainted(botId) === false ? 'clean' : 'outside';
+    if (!item || (!ATTENDED_WAKE_KINDS.has(item.reason.kind) && item.reason.kind !== 'routine')) return null;
+    if (c.taint.wakeTainted(item) !== false || conversationMaybeSignedIn(botId)) return null;
+    return { outside: conversationTainted(botId) !== false, ...(item.reason.kind === 'routine' ? { routine: item.id } : {}) };
   } catch {
-    return 'no';
+    return null;
   }
 }
 

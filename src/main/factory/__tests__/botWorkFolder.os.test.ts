@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOT_FILE_COPY_LIMITS, keepOwnersVersion, sweepOwnersVersions } from '../botFileCopies';
 import { BotFileRecords, contentHash } from '../botFileRecords';
-import { botWorkRoot, ensureBotWorkFolder, workFolderName } from '../botWorkFolder';
+import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, workFolderName } from '../botWorkFolder';
 
 let dir: string;
 beforeEach(() => { dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wp2-work-'))); });
@@ -16,6 +16,11 @@ describe('a bot\'s work folder', () => {
   it('another instance has a root of its own, and a name is safe on every system', () => {
     expect(botWorkRoot('/h', '')).toBe(path.join('/h', 'wmux', 'bots'));
     expect(botWorkRoot('/h', '-dev')).toBe(path.join('/h', 'wmux-dev', 'bots'));
+    // A clone by that name: the bots' files are not in it.
+    fs.mkdirSync(path.join(dir, 'wmux', '.git'), { recursive: true });
+    expect(botWorkRoot(dir, '')).toBe(path.join(dir, 'wmux-bots'));
+    const before = path.join(dir, 'wmux', 'bots', 'Desk');
+    expect(ensureBotWorkFolder({ name: 'Desk', folder: { path: before } }, () => true, botWorkRoot(dir, ''), botWorkRoots(dir, ''))).toMatchObject({ ok: true, path: before });
     expect(['Desk', ' ../a/b ', 'con', 'com1.x', 'a:b. ', '...', '도우미 봇', '\u202egnp'].map(workFolderName))
       .toEqual(['Desk', '-a-b', 'con-bot', 'com1-x-bot', 'a-b', 'Bot', '도우미 봇', 'gnp']);
   });
@@ -24,22 +29,22 @@ describe('a bot\'s work folder', () => {
     const root = path.join(dir, 'bots');
     fs.mkdirSync(path.join(root, 'Desk'), { recursive: true });
     const save = vi.fn(() => true);
-    const first = ensureBotWorkFolder({ name: 'Desk' }, save, root);
+    const first = ensureBotWorkFolder({ name: 'Desk' }, save, root, []);
     expect(first).toEqual({ ok: true, path: path.join(root, 'Desk-2'), made: 'new' });
     expect(save).toHaveBeenCalledWith({ path: path.join(root, 'Desk-2') });
     const bot = { name: 'Renamed', folder: { path: path.join(root, 'Desk-2') } };
-    expect(ensureBotWorkFolder(bot, save, root)).toEqual({ ok: true, path: path.join(root, 'Desk-2') });
+    expect(ensureBotWorkFolder(bot, save, root, [])).toEqual({ ok: true, path: path.join(root, 'Desk-2') });
     fs.rmdirSync(path.join(root, 'Desk-2'));
-    expect(ensureBotWorkFolder(bot, save, root)).toMatchObject({ made: 'again' });
+    expect(ensureBotWorkFolder(bot, save, root, [])).toMatchObject({ made: 'again' });
     expect(save).toHaveBeenCalledTimes(1);
-    expect(ensureBotWorkFolder({ name: 'x', folder: { path: path.join(dir, 'elsewhere') } }, save, root).ok).toBe(false);
+    expect(ensureBotWorkFolder({ name: 'x', folder: { path: path.join(dir, 'elsewhere') } }, save, root, []).ok).toBe(false);
     // Not kept: nothing is left behind.
-    expect(ensureBotWorkFolder({ name: 'New' }, () => false, root).ok).toBe(false);
+    expect(ensureBotWorkFolder({ name: 'New' }, () => false, root, []).ok).toBe(false);
     expect(fs.existsSync(path.join(root, 'New'))).toBe(false);
     if (process.platform === 'win32') return;
     fs.rmdirSync(path.join(root, 'Desk-2'));
     fs.symlinkSync(dir, path.join(root, 'Desk-2'));
-    expect(ensureBotWorkFolder(bot, save, root).ok).toBe(false);
+    expect(ensureBotWorkFolder(bot, save, root, []).ok).toBe(false);
   });
 });
 

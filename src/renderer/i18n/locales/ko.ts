@@ -2952,6 +2952,7 @@ export const ko = {
   'bots.memory.hint': "봇의 세션이 시작될 때 불러옵니다. 바뀐 내용은 다음 세션부터 적용됩니다.",
   'bots.memory.removeFailed': "항목을 삭제하지 못했습니다.",
   'bots.memory.clearFailed': "기억을 비우지 못했습니다.",
+  'botsPage.canDo.files': "자기 작업 폴더에서 파일을 읽고, 쓰고, 정리",
   'bots.memory.canDo': "다음 세션을 위한 메모와, 내가 알려 준 나에 대한 내용을 기억",
   'bots.commands.label': "명령",
   'bots.commands.switch': "이 봇이 명령을 실행하도록 허용",

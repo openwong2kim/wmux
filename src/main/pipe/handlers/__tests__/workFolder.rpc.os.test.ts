@@ -1,0 +1,69 @@
+// folder.move: only a bot, only in its own folder, not where its file tools
+// are off or in a turn without a folder, and one call at a time.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({ app: { isPackaged: false, getAppPath: () => '/repo', getPath: () => '/home' }, shell: { trashItem: vi.fn() }, ipcMain: { handle: vi.fn(), removeHandler: vi.fn() } }));
+
+import type { RpcContext } from '../../../../shared/rpc';
+import type { WakeItem, WakeReason } from '../../../../shared/wake';
+import { __resetBotFileRecordsForTesting } from '../../../factory/botFileRecords';
+import { __resetConversationMarksForTesting, startConversation } from '../../../factory/conversationMarks';
+import { WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
+import { handleFolderMove, type FolderHandlerDeps } from '../workFolder.rpc';
+
+const BOT = 'bot-0000000a';
+const asBot: RpcContext = { origin: 'local', bot: { workspaceId: 'ws', botId: BOT, role: 'lead' } };
+let dir: string;
+let work: string;
+let running: WakeItem | null;
+let deps: FolderHandlerDeps;
+const wake = (reason: WakeReason): WakeItem => ({ id: 'w', botId: BOT, workspaceId: 'ws', reason, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' });
+
+beforeEach(() => {
+  dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wp2-folder-rpc-')));
+  work = path.join(dir, 'bots', 'Desk');
+  fs.mkdirSync(work, { recursive: true });
+  fs.writeFileSync(path.join(work, 'a.md'), 'x');
+  running = wake({ kind: 'human', text: 'hi', source: 'desktop' });
+  const runningWake = () => (running ? { item: running, startedAt: 1 } : null);
+  setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+  startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+  deps = { wmuxDir: () => dir, folder: () => ({ ok: true, path: work }), trash: async (p) => fs.rmSync(p), enabled: () => true };
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+afterEach(() => {
+  setWakeTaint(null);
+  __resetConversationMarksForTesting();
+  __resetBotFileRecordsForTesting();
+  vi.restoreAllMocks();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('folder.move', () => {
+  const req = { moves: [{ from: 'a.md', to: 'b.md' }] };
+
+  it('moves for a bot in a turn of the owner\'s, one call after the other', async () => {
+    const [one, two] = await Promise.all([handleFolderMove(req, asBot, deps), handleFolderMove({ moves: [{ from: 'b.md', to: 'c.md' }] }, asBot, deps)]);
+    expect([one.ok, two.ok]).toEqual([true, true]);
+    expect(fs.readdirSync(work)).toEqual(['c.md']);
+  });
+
+  it('refuses anybody else, a bot switched off, a look around, a guest, and without a folder', async () => {
+    const folder = vi.fn(deps.folder);
+    for (const ctx of [undefined, { origin: 'local', operator: true } as RpcContext]) expect(await handleFolderMove(req, ctx, { ...deps, folder })).toMatchObject({ code: 'not_authorized' });
+    expect(await handleFolderMove(req, asBot, { ...deps, folder, enabled: () => false })).toMatchObject({ code: 'not_authorized' });
+    for (const reason of [{ kind: 'look', slot: 1 }, { kind: 'guest', guestId: 'g', guestName: 'G', cardId: 'c', text: 't' }] as WakeReason[]) {
+      running = wake(reason);
+      expect(await handleFolderMove(req, asBot, { ...deps, folder }), reason.kind).toMatchObject({ code: 'not_authorized' });
+    }
+    // No folder was made for any of them.
+    expect(folder).not.toHaveBeenCalled();
+    running = wake({ kind: 'human', text: 'hi', source: 'desktop' });
+    expect(await handleFolderMove(req, asBot, { ...deps, folder: () => ({ ok: false, reason: 'no' }) })).toMatchObject({ code: 'not_started' });
+    expect(fs.readdirSync(work)).toEqual(['a.md']);
+  });
+});
