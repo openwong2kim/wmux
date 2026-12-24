@@ -9,7 +9,7 @@ vi.mock('../../../connectors/terminalLaunch', () => ({ createTerminalLaunch: () 
 vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle, removeHandler: mocks.remove } }));
 vi.mock('../../../factory/connectorStore', () => ({ getConnectorStore: () => ({ get: mocks.get }), onConnectorLibraryChanged: (fn: () => void) => { mocks.library.mockImplementation(fn); return () => undefined; } }));
 vi.mock('../../../factory/secretStore', () => ({ getSecretStore: () => ({ release: mocks.release }) }));
-vi.mock('../../../connectors/terminalGateway', async (original) => ({ ...(await original<typeof import('../../../connectors/terminalGateway')>()), createTerminalGateway: mocks.gateway }));
+vi.mock('../../../connectors/terminalGateway', () => ({ createTerminalGateway: mocks.gateway }));
 vi.mock('../../../connectors/terminalSession', () => ({ bindTerminalSession: async () => ({ authorize: async () => { mocks.access(); }, ready: async () => undefined, write: () => true, watch: () => () => undefined }), terminalContext: async () => ({ workspaces: [], panes: [] }) }));
 import { registerConnectorTerminalHandlers } from '../connectorTerminal.handler';
 const connector: Connector = { id: 'con-12345678', name: 'test-service', transport: 'http', remote: { url: 'https://example.com/mcp', headers: {} }, secrets: [{ secret: 'API_KEY', as: 'header', header: 'Authorization', scheme: 'bearer' }], tools: { mode: 'listed', allowed: ['read'] }, scope: { kind: 'bots', botIds: [] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 };

@@ -40,14 +40,14 @@
 // (the OS sandbox block, botWorkerMcp.ts buildWorkerSettings).
 
 import path from 'node:path';
-import type { Connector } from '../../shared/botConnector';
+import { connectorLeaseKey, type Connector } from '../../shared/botConnector';
 import type { LedgerEntry } from '../../shared/ledger';
 import { botSandboxSettings } from '../factory/botExecSandbox';
 import { isSignInService } from '../../shared/connectorServices';
 import type { ConnectorCheckResult } from '../../shared/connectorCheck';
 import { taskThreadOf } from '../../shared/room';
 import type { BotNoticeInput } from '../factory/botNotices';
-import { connectorLeaseKey, createTerminalGateway } from './terminalGateway';
+import { createTerminalGateway } from './terminalGateway';
 import type { ConnectorOAuth } from './connectorOAuth';
 import { setRedactedConnectorLeases } from '../factory/secretRedaction';
 import { recordSignInUse, signInNotUsed } from '../factory/vaultLog';

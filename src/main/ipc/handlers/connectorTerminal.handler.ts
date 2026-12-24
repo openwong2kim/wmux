@@ -6,7 +6,7 @@ import { ipcMain, type BrowserWindow } from 'electron';
 import { connectorKeyRefusal } from '../../factory/vaultAccess';
 import { onVaultLocked } from '../../factory/vaultLock';
 import { CONNECTOR_TERMINAL_IPC, type ConnectorTerminalResult } from '../../../shared/connectorTerminal';
-import { CONNECTOR_ID_RE } from '../../../shared/botConnector';
+import { CONNECTOR_ID_RE, connectorLeaseKey } from '../../../shared/botConnector';
 import { getConnectorStore, onConnectorLibraryChanged } from '../../factory/connectorStore';
 import { getSecretStore } from '../../factory/secretStore';
 import type { ConnectorOAuth } from '../../connectors/connectorOAuth';
@@ -45,7 +45,7 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       if (!selected?.enabled || selected.transport !== 'http' || (selected.tools.mode === 'listed' && !selected.tools.allowed.length)) return { ok: false };
       const session = await bindTerminalSession(id, ptyId, getWindow, getDaemon);
       const oauth = typeof source === 'function' ? await source() : source;
-      const { connectorLeaseKey, createTerminalGateway } = await import('../../connectors/terminalGateway');
+      const { createTerminalGateway } = await import('../../connectors/terminalGateway');
       const leaseKey = connectorLeaseKey(selected);
       const changed = () => connectorLeaseKey(getConnectorStore()?.get(id)) !== leaseKey;
       // One line for the lease; every request then asks the rules again.

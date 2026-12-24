@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { OAuthClientProvider, OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { isConnectorUrl, type Connector } from '../../shared/botConnector';
+import { connectorAddressKey, isConnectorUrl, type Connector } from '../../shared/botConnector';
 import { parseConnectorOAuthClient, type ConnectorOAuthClient, type ConnectorOAuthResult } from '../../shared/connectorOAuth';
 import { ConnectorOAuthStore, type OAuthRecord } from './oauthStore';
 import { createOAuthFetch } from './oauthFetch';
@@ -139,12 +139,12 @@ export class ConnectorOAuth {
     if (!this.options.store.available()) throw new Error('Secure storage unavailable');
     const endpoint = connector.remote!.url;
     this.endpoints.set(id, endpoint);
-    const snapshot = JSON.stringify(connector);
+    const snapshot = connectorAddressKey(connector);
     const controller = new AbortController();
     this.active.set(id, controller);
     const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? (interactive ? 120_000 : 15_000));
     const valid = () => {
-      if (controller.signal.aborted || this.active.get(id) !== controller || JSON.stringify(this.options.getConnector(id)) !== snapshot) throw new Error('Authorization changed');
+      if (controller.signal.aborted || this.active.get(id) !== controller || connectorAddressKey(this.options.getConnector(id)) !== snapshot) throw new Error('Authorization changed');
     };
     let callback: Awaited<ReturnType<typeof createOAuthCallback>> | undefined;
     let client: OAuthClientInformationMixed | undefined = saved?.client ?? (suppliedClient ? {

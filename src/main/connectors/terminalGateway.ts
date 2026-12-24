@@ -7,7 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Connector } from '../../shared/botConnector';
-import { isConnectorUrl } from '../../shared/botConnector';
+import { connectorLeaseKey, isConnectorUrl } from '../../shared/botConnector';
 
 interface Options {
   getConnector: () => Connector | undefined;
@@ -27,14 +27,6 @@ interface Options {
    *  when it never was. Absent: every permitted call goes. */
   admitCall?: () => { refusal: string } | { forwarded: () => void; release: () => void };
 }
-/** What a lease was opened on: where the calls go, with what, and what they
- *  may do. A lease ends when any of it changes. Who else gets the connection
- *  (`scope`, `offFor`, `terminalAccess`), its name and its purpose are not in
- *  it: whether this bot or terminal still gets it is `authorize`'s question. */
-export function connectorLeaseKey(c: Connector | null | undefined): string {
-  return JSON.stringify(c ? [c.id, c.transport, c.remote?.url, c.remote?.headers, c.secrets, c.tools, c.enabled, c.maxCallsPerTask] : null);
-}
-
 /** One explicitly selected HTTP connection. Credentials never enter CLI configuration. */
 export async function createTerminalGateway(options: Options): Promise<{ url: string; token: string; close: () => void }> {
   const selected = options.getConnector();

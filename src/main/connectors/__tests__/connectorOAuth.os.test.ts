@@ -66,7 +66,7 @@ async function fixture(timeoutMs?: number) {
     return fetch(target);
   };
   opened = async (url) => { await callback(url); };
-  return { manager, store, setApprove: (value: boolean) => { approve = value; }, dir, origin, callback, tokenRequest, id: 'con-12345678', setOpen: (fn: typeof opened) => { opened = fn; }, setMode: (value: typeof mode) => { mode = value; }, setRegistration: (value: Record<string, unknown>) => { registrationExtra = value; }, release: () => finishToken?.(), remove: () => { connector = undefined; }, getConnector: () => connector, refreshes: () => refreshes, registrations: () => registrations };
+  return { manager, store, setApprove: (value: boolean) => { approve = value; }, dir, origin, callback, tokenRequest, id: 'con-12345678', setOpen: (fn: typeof opened) => { opened = fn; }, setMode: (value: typeof mode) => { mode = value; }, setRegistration: (value: Record<string, unknown>) => { registrationExtra = value; }, release: () => finishToken?.(), remove: () => { connector = undefined; }, change: (c: Partial<Connector>) => { if (connector) connector = { ...connector, ...c }; }, getConnector: () => connector, refreshes: () => refreshes, registrations: () => registrations };
 }
 it('authorizes with state and PKCE, persists encrypted credentials and refreshes after restart', async () => {
   const f = await fixture();
@@ -246,4 +246,18 @@ it('says whether a sign-in is stored and tells listeners when one is replaced or
   const unavailable = vi.spyOn(f.store, 'available').mockReturnValue(false);
   expect(f.manager.hasRecord(f.id)).toBe('unknown');
   unavailable.mockRestore();
+});
+it.each([
+  ['given to a bot', { scope: { kind: 'bots', botIds: ['bot-00000001'] }, updatedAt: 9 }, true],
+  ['with other tools', { tools: { mode: 'listed', allowed: ['read'] } }, true],
+  ['at another address', { remote: { url: 'https://other.example/mcp', headers: {} } }, false],
+] as Array<[string, Partial<Connector>, boolean]>)('a refresh under way, the connection %s: the new tokens are kept = %s', async (_what, change, kept) => {
+  const f = await fixture(); await f.manager.connect(f.id);
+  const saved = f.store.read(f.id, `${f.origin}/mcp`)!;
+  f.store.write(f.id, { ...saved, expiresAt: 0 }); f.setMode('delay');
+  const token = f.manager.accessToken(f.id).catch(() => 'refused');
+  await vi.waitFor(() => expect(f.refreshes()).toBe(1), { timeout: 5_000 });
+  f.change(change); f.manager.reconcile(); f.release();
+  expect(await token).toBe(kept ? 'access-token-1' : 'refused');
+  expect(f.store.read(f.id, `${f.origin}/mcp`)?.tokens.refresh_token).toBe(kept ? 'refresh-token-1' : undefined);
 });
