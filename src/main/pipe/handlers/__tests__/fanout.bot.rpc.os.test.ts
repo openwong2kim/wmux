@@ -1,3 +1,5 @@
+import { BotBrowserState, setBotBrowserState } from '../../../browser-session/BotBrowserState';
+import { OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../../../shared/botBrowser';
 import { getWorkflowFanout } from '../../../factory/workflowFanout';
 // task.fanout.start from a factory bot (§4, §13 rule 3, R8): the repository
 // comes from the bot's profile (no anchor pane), only the role's presets and
@@ -98,6 +100,8 @@ interface Rig {
 function rig(role: BotRole, over: Partial<BotProfile> = {}, opts: {
   /** The usage reserve's hold for a workspace. Omitted = no reserve. */
   reserve?: (workspaceId: string) => { account: string; untilMs: number } | null;
+  /** The app's browser setting, and whether a browser task of the bot is open. */
+  browserBackend?: string; openBrowserTask?: () => boolean;
   builtinPresets?: boolean; connectors?: () => ConnectorStore | null; platform?: NodeJS.Platform; presets?: FanoutPreset[];
   /** Signed-in connections: the OAuth service, the sandbox probe, the conversation's mark and the service's tool list. */
   gateway?: {
@@ -202,6 +206,8 @@ function rig(role: BotRole, over: Partial<BotProfile> = {}, opts: {
     bot: () => port,
     ...(opts.reserve ? { usageReserveHold: opts.reserve, noteUsageReserveHeld: () => undefined } : {}),
     wmuxDir: () => WMUX_DIR,
+    openBrowserTask: opts.openBrowserTask ?? (() => false),
+    ...(opts.browserBackend ? { browserBackend: () => opts.browserBackend! } : {}),
     botDefaultBranch: async (root) => {
       defaultBranchReads.push({ root, startedBefore: start.mock.calls.length });
       return defaultBranchNote;
@@ -255,7 +261,11 @@ const errorOf = (res: Record<string, unknown>): { code: string; message: string 
   return res.error as { code: string; message: string };
 };
 
+/** A record that says no bot is signed in anywhere. */
+const notSignedIn = () => new BotBrowserState(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wmux-bot-browser-')));
+
 beforeEach(() => {
+  setBotBrowserState(notSignedIn());
   setSecretUseLog(new SecretUseLog(nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-uses-')), 'secret-uses')));
   vi.clearAllMocks();
 });
@@ -1173,6 +1183,114 @@ describe('task.fanout.start — bot origin', () => {
       expect(err.code).toBe('FAILED_PRECONDITION');
       expect(err.message).toMatch(/claude workers only[\s\S]*codex/);
       expect(r.start).not.toHaveBeenCalled();
+    });
+
+    describe('a browser task', () => {
+      const ON = { browser: { enabled: true, source: 'bot' as const } };
+      const ask = (r: Rig, n = 1, over: Record<string, unknown> = {}) => r.call({ idempotencyKey: `wake:w-1:${n}`, titles: ['book the room'], prompt: 'book it', preset: 'browser', ...over }, botCtx('lead'));
+
+      it('runs in a scratch folder with no repository, as outside text, with the browser worker\'s prompt', async () => {
+        const r = rig('lead', { repo: undefined, ...ON }, { builtinPresets: true, platform: 'darwin' });
+        expect((await ask(r)).status).toBe('accepted');
+        await r.flush();
+        const req = r.start.mock.calls[0][0] as FanOutRequest;
+        const root = nodePath.join(WMUX_DIR, 'factory', 'research', BOT_ID);
+        expect(req.browserFromOutside).toBe(false);
+        expect(req).toMatchObject({ worktree: false, outputRoot: root, preset: 'browser', caller: { kind: 'bot', tainted: true } });
+        expect(req.prompt.startsWith('# Browser worker')).toBe(true);
+      });
+
+      it('is refused where it cannot run: browser off, another browser, Windows, keys, two at once', async () => {
+        const cases: Array<[Partial<BotProfile>, Parameters<typeof rig>[2], Record<string, unknown>, RegExp]> = [
+          [{}, {}, {}, /browser is off/],
+          [{ browser: { enabled: false, source: 'bot' } }, {}, {}, /browser is off/],
+          [ON, { browserBackend: 'chrome' }, {}, /built-in browser/],
+          [ON, { platform: 'win32' }, {}, /only on macOS/],
+          [ON, { platform: 'linux' }, {}, /only on macOS/],
+          [ON, { openBrowserTask: () => true }, {}, /one at a time/],
+          [ON, { openBrowserTask: () => { throw new Error('ledger'); } }, {}, /could not be read/],
+          [{ ...ON, workerAgent: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'low' } }, {}, {}, /claude workers only/],
+          [ON, {}, { titles: ['a', 'b'] }, /.+/],
+        ];
+        for (const [over, opts, params, why] of cases) {
+          const r = rig('lead', over, { builtinPresets: true, platform: 'darwin', ...opts });
+          expect(errorOf(await ask(r, 1, params)).message).toMatch(why);
+          await r.flush();
+          expect(r.start, String(why)).not.toHaveBeenCalled();
+        }
+      });
+
+      describe('in a profile that is signed in to sites, or not known not to be', () => {
+        const withState = async (state: BotBrowserState | null, run: () => Promise<void>) => {
+          setBotBrowserState(state);
+          try { await run(); } finally { setBotBrowserState(notSignedIn()); }
+        };
+        const signedIn = () => { const s = notSignedIn(); s.setSignedIn(BOT_ID, true); return s; };
+        const lost = () => {
+          const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wmux-bot-browser-'));
+          fs.writeFileSync(nodePath.join(dir, 'bot-browser-state.json'), '{');
+          return new BotBrowserState(dir);
+        };
+        const on = (over: Partial<BotProfile> = {}) => rig('lead', { ...ON, ...over }, { builtinPresets: true, platform: 'darwin' });
+        beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => undefined); });
+
+        it('a turn outside text started starts none, and is told why; so when the sign-in cannot be told', async () => {
+          for (const state of [signedIn(), lost(), null]) {
+            await withState(state, async () => {
+              const r = on();
+              r.setTainted(true); // a comment, a mail, a mention, a result
+              expect(errorOf(await ask(r)).message).toBe(OUTSIDE_TURN_SIGNED_IN_BROWSER);
+              await r.flush();
+              expect(r.start).not.toHaveBeenCalled();
+            });
+          }
+          await withState(signedIn(), async () => {
+            const r = on();
+            r.setGuestSourced(true);
+            expect(errorOf(await ask(r)).message).toContain('guest');
+          });
+          const r = on(); // signed in nowhere
+          r.setTainted(true);
+          expect((await ask(r)).status).toBe('accepted');
+          await r.flush();
+          // It says so for as long as it runs: a person may sign in in its page.
+          expect((r.start.mock.calls[0][0] as FanOutRequest).browserFromOutside).toBe(true);
+        });
+
+        it('the owner\'s own message starts one, also in a conversation that read outside text and by a researcher; the task keeps the mark', async () => {
+          await withState(signedIn(), async () => {
+            for (const over of [{}, { template: 'researcher' as const }]) {
+              const r = on(over);
+              r.setConversation({ tainted: true, signedIn: false });
+              expect((await ask(r)).status).toBe('accepted');
+              await r.flush();
+              expect(r.start.mock.calls[0][0] as FanOutRequest).toMatchObject({ caller: { tainted: true }, threadId: `dm:${BOT_ID}` });
+            }
+          });
+        });
+
+        it('one held for a free worker stays marked and says who asked', async () => {
+          await withState(signedIn(), async () => {
+            const r = on();
+            r.setOpen({ bot: 3, factory: 3 });
+            expect(errorOf(await ask(r)).code).toBe('RESOURCE_EXHAUSTED');
+            expect(r.port.full[0].request).toMatchObject({ tainted: true, askedClean: true });
+          });
+          const r = on(); // allowed while signed in nowhere, and held as outside text's
+          r.setTainted(true);
+          r.setOpen({ bot: 3, factory: 3 });
+          await ask(r);
+          expect(r.port.full[0].request).not.toHaveProperty('askedClean');
+        });
+      });
+
+      it('one still being started counts as the one that runs; research is not held by it', async () => {
+        const r = rig('lead', ON, { builtinPresets: true, platform: 'darwin' });
+        r.approve(); // holds the approval
+        expect((await ask(r)).status).toBe('accepted');
+        expect(errorOf(await ask(r, 2)).message).toMatch(/one at a time/);
+        expect((await ask(r, 3, { preset: 'research' })).status).toBe('accepted');
+      });
     });
 
     it('a bot with a repository runs research outside it too', async () => {

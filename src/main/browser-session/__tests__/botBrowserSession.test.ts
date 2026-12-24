@@ -134,7 +134,8 @@ describe('a bot\'s browser session', () => {
     const cleared: string[] = [];
     setBotBrowserClearer(async (id) => { cleared.push(id); });
     try {
-      // 0000beef's session is open in this run (the tests above); it is cleared, not pulled out from under it.
+      // 0000beef's session is open in this run; it is cleared, not pulled out from under it.
+      guardBotBrowserPartition(PARTITION);
       for (const id of ['bot-0000beef', 'bot-0000dead', 'bot-0000cafe']) fs.mkdirSync(folder(id), { recursive: true });
       await clearDeletedBotBrowsers(userData, [{ id: 'bot-0000beef' }, { id: 'bot-0000dead' }, { id: 'bot-00000001' }]);
       expect(cleared).toEqual(['bot-0000beef']);

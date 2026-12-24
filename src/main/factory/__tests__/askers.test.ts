@@ -246,10 +246,11 @@ describe('the profile field', () => {
   });
 
   it('the bot\'s browser setting is kept the same way; the owner\'s Chrome is not accepted yet', async () => {
-    const store = new BotStore(botsFilePath(dir));
+    const store = new BotStore(botsFilePath(dir), { platform: 'darwin' });
     const a = store.create({ workspaceId: 'ws-1', name: 'Alpha' });
     if (!a.ok) throw new Error('create');
-    expect(a.bot.browser).toBeUndefined();
+    // A new bot may browse, in its own profile (Windows: botStores.os.test.ts).
+    expect(a.bot.browser).toEqual({ enabled: true, source: 'bot' });
     const on = { enabled: true, source: 'bot' };
     expect(store.update(a.bot.id, { browser: on })).toMatchObject({ ok: true, bot: { browser: on } });
     for (const browser of [{ enabled: true, source: 'owner_chrome' }, { enabled: true }, 'on']) expect(store.update(a.bot.id, { browser }).ok).toBe(false);

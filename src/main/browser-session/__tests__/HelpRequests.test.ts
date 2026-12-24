@@ -235,8 +235,8 @@ describe('HelpRequests completion criteria', () => {
     let now = 0;
     let matched = true;
     const store = new HelpRequests({
-      open: () => {},
-      close: () => {},
+      open: () => undefined,
+      close: () => undefined,
       probe: async () => ({ url: 'https://example.test/x', matched }),
       now: () => now,
       mintId: () => 'req-r',
@@ -260,8 +260,8 @@ describe('HelpRequests completion criteria', () => {
   it('does not poll at all when no completion criteria were given', async () => {
     const probe = vi.fn(async () => ({ url: 'https://example.test/', matched: true }));
     const store = new HelpRequests({
-      open: () => {},
-      close: () => {},
+      open: () => undefined,
+      close: () => undefined,
       probe,
       mintId: () => 'req-n',
     });
@@ -371,6 +371,24 @@ describe('HelpRequests on the phone', () => {
     h.probe.mockImplementation(() => new Promise(() => undefined));
     expect(await h.store.resolveFromPhone('ws-1', info.requestId, 'cancelled')).toEqual({ ok: true, state: 'cancelled' });
     expect((await h.store.status(info.requestId, 'ws-1'))?.state).toBe('cancelled');
+  });
+
+  it('a payment request is main\'s own: found by its tab while open, shown as one, and told as the owner\'s own step like any other', async () => {
+    const h = harness();
+    const finished: string[] = [];
+    const store = new HelpRequests({ open: () => undefined, close: () => undefined, finished: (id) => finished.push(id) });
+    expect(h.store.create({ ...base, kind: 'payment' }).kind).toBe('payment');
+    expect(h.store.pendingPayment('ws-1', 'surf-1')?.requestId).toBe('req-1');
+    expect(h.store.pendingPayment('ws-2', 'surf-1')).toBeNull();
+    await h.store.resolveFromRenderer('req-1', 'continued');
+    expect(h.store.pendingPayment('ws-1', 'surf-1')).toBeNull();
+    h.store.create(base);
+    expect(h.store.pendingPayment('ws-1', 'surf-1')).toBeNull();
+
+    for (const [args, outcome] of [[{ kind: 'payment' as const }, 'continued'], [{}, 'cancelled'], [{}, 'continued']] as const) {
+      await store.resolveFromRenderer(store.create({ ...base, ...args }).requestId, outcome);
+    }
+    expect(finished).toEqual(['surf-1', 'surf-1']);
   });
 
   it('onChange fires on open and on settle, after the change is visible', async () => {

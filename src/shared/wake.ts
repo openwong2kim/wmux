@@ -52,8 +52,9 @@ export type WakeReason =
    *  that started them retires this wake too). `guest`: the asking wake's
    *  guest provenance (wakeTaint.ts); absent reads as unknown unless clean.
    *  `wakeKind`: a signed-in request's (fanout.rpc.ts), the reason kind of
-   *  the wake that asked for it. */
-  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedBy?: string }
+   *  the wake that asked for it. `askedClean`: a browser request's, no
+   *  outside text started the turn that asked for it. */
+  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedClean?: true; askedBy?: string  }
   /** An outside agent's message named this bot (shared/guestBots.ts):
    *  `cardId` is its `guest` card, `text` what it said (redacted). Always
    *  tainted (wakeTaint.ts): nothing this wake starts merges without the

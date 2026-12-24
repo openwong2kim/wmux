@@ -76,6 +76,11 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+it('denies a browser worker every way to the computer by name, for a gate that did not run', () => {
+  const { permissions } = buildWorkerSettings([], undefined, undefined, { gateCommand: 'gate', gateTimeout: 5 }) as { permissions: { deny: string[] } };
+  expect(permissions.deny).toEqual(expect.arrayContaining(['Bash', 'Read', 'Write', 'Edit', 'Task', 'Agent', 'Monitor', 'Skill', 'WebFetch', 'mcp__wmux__browser_evaluate']));
+});
+
 describe('the per-launch documents (pure)', () => {
   it('wmux at core or full, a stdio connection run from its own folder with npm pinned, a remote one naming its key', () => {
     const doc = buildWorkerMcpConfig({ entry: ENTRY, level: 'core', connectors: [con(), files], runDir: (c) => `/d/run/${c.id}`, npmrc: (c) => `/d/run/${c.id}/npmrc` });

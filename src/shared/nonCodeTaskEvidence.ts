@@ -27,6 +27,12 @@ export const DEFAULT_RESEARCH_CRITERIA: readonly string[] = [
   'The summary states what the findings or files mean for the request',
 ];
 
+/** A browser task's criteria. */
+export const DEFAULT_BROWSER_CRITERIA: readonly string[] = [
+  'Every step the task asks for was done, or the summary says which was not and why',
+  'The page after each step that matters was checked, with its address',
+];
+
 /** Sanitize criteria for LedgerDispatch: trim, drop empties, cap count/length.
  *  Pure. Never invents criteria. */
 export function sanitizeTaskCriteria(raw: unknown): string[] | undefined {

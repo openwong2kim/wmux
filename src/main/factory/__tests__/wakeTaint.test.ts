@@ -10,7 +10,7 @@ import type { LedgerEntry } from '../../../shared/ledger';
 import type { WakeItem } from '../../../shared/wake';
 import { __resetGuestWorkspacesForTesting, noteGuestRecordWorkspaces } from '../guestWorkspaces';
 import { endConversation, startConversation } from '../conversationMarks';
-import { GUEST_TURN_STARTS_NO_WORKERS, WakeTaint, expectWakeTaint, factVisibleToBot, guestTurnProbeOf, untrackedGuest, guestOfWake, guestTurnRefusal, runningWakeTainted, setWakeTaint, taskTainted, type WakeTaintPorts } from '../wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, WakeTaint, expectWakeTaint, factVisibleToBot, guestTurnProbeOf, untrackedGuest, guestOfWake, guestTurnRefusal, runningTurnFromOutside, runningWakeTainted, setWakeTaint, taskTainted, type WakeTaintPorts } from '../wakeTaint';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-taint-')); });
@@ -49,6 +49,28 @@ describe('WakeTaint', () => {
     expect(t.reasonTainted({ kind: 'held_fanout', heldId: 'held-1', heldAt: 1, titles: ['x'], tainted: false })).toBe(false);
     expect(t.reasonTainted({ kind: 'held_fanout', heldId: 'held-2', heldAt: 1, titles: ['x'], tainted: true })).toBe(true);
     expect(t.reasonTainted({ kind: 'mystery' } as unknown as WakeItem['reason'])).toBe(true);
+  });
+
+  it('outside text started a turn: a comment, a mail, a mention, a result or a guest; not the owner\'s message, routine or held request', () => {
+    const t = make({}, [fact('f1', 'issue.opened'), fact('f2', 'mention.received'), fact('f3', 'task.done', { taskId: 'wtask-r' }), fact('f4', 'mail.received')], [], [row('wtask-r', true)]);
+    const from = (reason: WakeItem['reason'] | null): boolean => {
+      setWakeTaint(t, () => (reason ? { item: wake(reason), startedAt: 1 } : null));
+      return runningTurnFromOutside('bot-a');
+    };
+    const facts = (id: string) => ({ kind: 'facts' as const, factIds: [id], trigger: { kind: 'fact' } as never });
+    const held = { kind: 'held_fanout' as const, heldId: 'h', heldAt: 1, titles: ['x'], tainted: true };
+    try {
+      for (const id of ['f1', 'f2', 'f3', 'f4']) expect(from(facts(id)), id).toBe(true);
+      expect(from({ kind: 'guest', guestId: 'g', guestName: 'G', cardId: 'c', text: 'x' })).toBe(true);
+      expect(from(held)).toBe(true);
+      expect(from(null)).toBe(true);
+      expect(from({ kind: 'human', text: 'book it', source: 'desktop' })).toBe(false);
+      expect(from({ kind: 'routine', routineId: 'r', dueAt: 1 })).toBe(false);
+      expect(from({ ...held, askedClean: true })).toBe(false);
+    } finally {
+      setWakeTaint(null);
+    }
+    expect(runningTurnFromOutside('bot-a')).toBe(true);
   });
 
   it('PR, issue, CI and verdict facts are outside text; a missing fact is tainted', () => {

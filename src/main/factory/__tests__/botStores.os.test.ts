@@ -75,6 +75,15 @@ describe('BotStore', () => {
     expect(bad.ok && bad.bot.importedFrom).toBeUndefined();
   });
 
+  it('a new bot\'s browser is on where it can browse: on a Mac for now', () => {
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      const store = new BotStore(botsFilePath(dir), { now, platform });
+      pendingFlush.push(() => store.flush());
+      const made = store.create({ workspaceId: 'ws-1', name: 'Web' });
+      expect(made.ok && made.bot.browser, platform).toEqual({ enabled: platform === 'darwin', source: 'bot' });
+    }
+  });
+
   it('web search is off until the owner switches it on, and survives a restart', async () => {
     const s = new BotStore(botsFilePath(dir));
     const r = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'A' });

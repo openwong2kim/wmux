@@ -452,6 +452,9 @@ export interface BotWorkerLaunchFiles {
    *  loads no settings but its own file (`--setting-sources=`), a worker
    *  with a signed-in connection. */
   settingSources?: 'project' | 'none';
+  /** A browser task's worker (shared/botBrowser.ts): a later launch keeps its
+   *  tools and its gate. */
+  browser?: true;
   /** The worker fence the launch ran in (main/agents/botWorkerFence.ts):
    *  `full`, `weaker` (no OS sandbox), or `off` (turned off for its
    *  workspace), the worker's own temp folder, and the branch its first
@@ -500,6 +503,7 @@ export function isWorkerLaunchFiles(raw: unknown, dir: string): raw is BotWorker
   const keys = r.connectionKeys === undefined
     || (Array.isArray(r.connectionKeys) && r.connectionKeys.length <= 32 && r.connectionKeys.every((k) => typeof k === 'string' && /^[A-Z_][A-Z0-9_]{0,63}$/.test(k)));
   return inside(r.settingsFile, 'worker-settings') && inside(r.mcpConfigFile, 'worker-mcp') && (r.level === 'core' || r.level === 'full') && keys
+    && (r.browser === undefined || r.browser === true)
     && (r.settingSources === undefined || r.settingSources === 'project' || r.settingSources === 'none')
     && (r.fence === undefined || isLaunchFence(r.fence, dir));
 }
@@ -541,7 +545,7 @@ export function readBotWorkerSessions(dir: string): { sessions: Map<string, BotW
       // Launch files that are not main's own are not used (the launch is then
       // guarded as a record without them).
       const launch = isWorkerLaunchFiles(r.launch, dir)
-        ? { settingsFile: r.launch.settingsFile, mcpConfigFile: r.launch.mcpConfigFile, level: r.launch.level, ...(r.launch.connectionKeys?.length ? { connectionKeys: [...r.launch.connectionKeys] } : {}), ...(r.launch.settingSources ? { settingSources: r.launch.settingSources } : {}), ...(r.launch.fence ? { fence: { strength: r.launch.fence.strength, ...(r.launch.fence.tempDir ? { tempDir: r.launch.fence.tempDir } : {}), ...(r.launch.fence.branch !== undefined ? { branch: r.launch.fence.branch } : {}) } } : {}) }
+        ? { settingsFile: r.launch.settingsFile, mcpConfigFile: r.launch.mcpConfigFile, level: r.launch.level, ...(r.launch.connectionKeys?.length ? { connectionKeys: [...r.launch.connectionKeys] } : {}), ...(r.launch.settingSources ? { settingSources: r.launch.settingSources } : {}), ...(r.launch.browser === true ? { browser: true as const } : {}), ...(r.launch.fence ? { fence: { strength: r.launch.fence.strength, ...(r.launch.fence.tempDir ? { tempDir: r.launch.fence.tempDir } : {}), ...(r.launch.fence.branch !== undefined ? { branch: r.launch.fence.branch } : {}) } } : {}) }
         : undefined;
       out.set(id, {
         workspaceId: r.workspaceId,

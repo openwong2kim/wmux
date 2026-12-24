@@ -774,6 +774,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   section holds exactly what its row counts. With nothing
   waiting: "Nothing waits on you right now." centred, and one muted hint.
   While the bots are paused nothing waits (nothing can be answered).
+  A worker whose browser help request is open (a payment, a sign-in) is one of
+  these rows, in the request's words, not cut, with one primary button, Open
+  the page: it opens the page in its window. The same row sits above
+  the message box in the bot's 1:1.
 - **Chat:** a centred name pill (avatar, name, presence; a group's bot
   count) in the chat's 44px header row, the messages under it with no rule
   between. A group's pill opens its settings (Group chats, above); a bot's
@@ -810,7 +814,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, Look around (below), Who can ask
+  the commands switch with its log and rules, Look around (below), Browser
+  (whether it may work on websites in its own browser profile: a switch with
+  one 12px `--text-sub` line and one muted 11px line on payments under it, and
+  a secondary Clear browser data, which asks inline and acts at once), Who can ask
   (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
@@ -832,7 +839,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   on what it cannot (start wmux workers, read other chats or rooms,
   schedule wmux routines). The form fields — name, picture, job,
   repository, limits, models and effort, workers run on, the commands
-  switch — are a draft saved by one footer Save (primary) beside Cancel,
+  switch, the browser switch — are a draft saved by one footer Save (primary) beside Cancel,
   both disabled until something changed, with the muted line "Changes apply
   from the bot's next turn." or the refusal in red; Save sends one
   bot.update patch, then the picture, then the commands switch, and a bad
@@ -2506,9 +2513,10 @@ A pane is a terminal column plus, when it needs one, a work area.
   over, nothing that acts on a page. Open the page brings the page up in a
   window of its own, under a 44px bar on `--bg-mantle`: the address with its
   host in the main text colour and never the page's title, "You have this
-  page. The bot waits." and Hand back (secondary). An open request of the
-  bot's adds a second 44px row: the red dot, its words, Cancel and Done
-  (primary). While it is open, the page's own alert or confirm is a native box
+  page. The bot waits." and Hand back (secondary). A task that text from
+  outside began has a 44px row below it that says the bot stops there after
+  Done. An open request of the bot's adds one more: the red dot, its words,
+  Cancel and Done (primary). While it is open, the page's own alert or confirm is a native box
   on that window: "<host> asks:", the page's words quoted as plain text, OK and
   Cancel, Cancel the default. The bot is held as long as the window is open; closing it hides
   the page, then the bot goes on.

@@ -56,6 +56,8 @@ interface HelpRecord {
   requesterPtyId: string | undefined;
   prompt: string;
   ref: string | undefined;
+  kind: 'payment' | undefined;
+  outside: true | undefined;
   completion: BrowserHelpCompletion | undefined;
   createdAt: number;
   deadlineAt: number;
@@ -95,6 +97,8 @@ export interface HelpRequestsOptions {
    * deadline still fires, and `url` is simply omitted from the result.
    */
   probe?: (record: HelpProbeTarget) => Promise<BrowserHelpProbe | null>;
+  /** The owner did what was asked (Done, or the page condition held), a payment included: they may have signed in to pay. */
+  finished?: (surfaceId: string) => void;
   /** Drop the outline this request put on the ref'd element. Best-effort. */
   clearHighlight?: (record: HelpProbeTarget) => Promise<void>;
   /** Injectable clock — every time read in this class goes through it. */
@@ -118,6 +122,10 @@ export interface CreateHelpRequestArgs {
   requesterPtyId?: string;
   prompt: string;
   ref?: string;
+  /** Main's own request (BrowserHelpRequestInfo.kind). */
+  kind?: 'payment';
+  /** BrowserHelpRequestInfo.outside. */
+  outside?: true;
   timeoutMs?: number;
   completion?: BrowserHelpCompletion;
   /**
@@ -144,6 +152,9 @@ export interface PendingHelpRequest {
   readonly deadlineAt: number;
   /** The tab's origin when the request was made, pinned; absent when it was not known then. */
   readonly origin?: string;
+  /** Main's own request (BrowserHelpRequestInfo.kind). */
+  readonly kind?: 'payment';
+  readonly outside?: true;
 }
 
 /** How a phone's answer went: settled by it, unknown here, or already over. */
@@ -261,6 +272,8 @@ export class HelpRequests {
       requesterPtyId: args.requesterPtyId,
       prompt,
       ref: args.ref,
+      kind: args.kind,
+      outside: args.outside,
       completion: normalizeCompletion(args.completion),
       createdAt,
       deadlineAt: createdAt + clampHelpTimeoutMs(args.timeoutMs),
@@ -343,9 +356,22 @@ export class HelpRequests {
         createdAt: record.createdAt,
         deadlineAt: record.deadlineAt,
         ...(record.origin !== undefined && { origin: record.origin }),
+        ...(record.kind !== undefined && { kind: record.kind }),
+        ...(record.outside && { outside: record.outside }),
       });
     }
     return rows;
+  }
+
+  /** The open payment request of a surface, if it has one. */
+  pendingPayment(workspaceId: string, surfaceId: string): { requestId: string; deadlineAt: number } | null {
+    const record = this.records.get(this.bySurface.get(surfaceKey(workspaceId, surfaceId)) ?? '');
+    if (!record || record.kind !== 'payment' || record.state !== 'pending' || this.now() >= record.deadlineAt) return null;
+    return { requestId: record.requestId, deadlineAt: record.deadlineAt };
+  }
+
+  isPayment(requestId: string): boolean {
+    return this.records.get(requestId)?.kind === 'payment';
   }
 
   /** The renderer-facing payload for one record. */
@@ -356,6 +382,8 @@ export class HelpRequests {
       ...(record.surfaceId !== undefined && { surfaceId: record.surfaceId }),
       prompt: record.prompt,
       ...(record.ref !== undefined && { ref: record.ref }),
+      ...(record.kind !== undefined && { kind: record.kind }),
+      ...(record.outside && { outside: record.outside }),
       deadlineAt: record.deadlineAt,
     };
   }
@@ -531,6 +559,7 @@ export class HelpRequests {
    */
   private async settle(record: HelpRecord, state: Exclude<BrowserHelpState, 'pending'>): Promise<void> {
     if (!this.markTerminal(record, state)) return;
+    if ((state === 'continued' || state === 'completed') && record.surfaceId) this.opts.finished?.(record.surfaceId);
 
     // The final URL is what the agent needs to see: the whole point of the wait
     // is that the human moved the page somewhere the agent could not.

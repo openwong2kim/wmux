@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PlaywrightEngine } from '../PlaywrightEngine';
 import { withAutomationLease } from '../automationLease';
+import { isBrowserWorkerServer } from '../../wmux-client';
 import { isProtectedScope, protectedRefusal } from '../protectedPane';
 import { detectDangerousPatterns } from '../security';
 import { rpcEvaluator } from '../page-eval';
@@ -157,6 +158,12 @@ export function createWaitToolCatalog(deps: BrowserToolDeps) {
             type: 'text' as const,
             text: protectedRefusal('browser_wait', 'a fn predicate runs page scripts, which needs a consent grant').message,
           }],
+          isError: true,
+        };
+      }
+      if (fn && isBrowserWorkerServer()) {
+        return {
+          content: [{ type: 'text' as const, text: 'browser_wait: a fn predicate is not available to a browser task; wait for a url, a selector or a text.' }],
           isError: true,
         };
       }

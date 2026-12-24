@@ -31,19 +31,20 @@ import { BOT_BAR_IPC, type BotPageLook } from '../../../shared/botPages';
 import { BrowserAgentControl } from '../BrowserAgentControl';
 import { BotPageWindow } from '../BotPageWindow';
 
-const LOOK: BotPageLook = { theme: 'tint', words: { held: 'h', handBack: 'b', done: 'd', cancel: 'c', asks: '{host} asks:', ok: 'o' } };
+const LOOK: BotPageLook = { theme: 'tint', words: { held: 'h', handBack: 'b', done: 'd', cancel: 'c', asks: '{host} asks:', ok: 'o', payment: 'p', outside: 'x' } };
 
 function rig() {
   const page = { focus: () => made.log.push('page focus'), on: vi.fn(), removeListener: vi.fn(), isDestroyed: () => false };
   const control = new BrowserAgentControl({ emit: ({ mode }) => made.log.push(mode), cancelInFlight: () => undefined });
-  const state = { fail: false, busy: false, awake: true, help: undefined as { requestId: string; prompt: string } | undefined };
+  const state = { fail: false, busy: false, awake: true, outside: false, tops: [] as unknown[], help: undefined as { requestId: string; prompt: string } | undefined };
   const heard = new Map<string, (event: unknown, what?: unknown) => void>();
   const window = new BotPageWindow({
-    pages: { show: (_id, _win, top) => { if (state.fail) throw new Error('page gone'); if (top === undefined) made.log.push('page in window'); return page as never; }, hide: () => { made.log.push('page hidden'); }, urlOf: () => 'https://example.com/a' },
+    pages: { show: (_id, _win, top) => { state.tops.push(top); if (state.fail) throw new Error('page gone'); if (top === undefined) made.log.push('page in window'); return page as never; }, hide: () => { made.log.push('page hidden'); }, urlOf: () => 'https://example.com/a' },
     control,
     awake: async () => state.awake,
     busy: () => state.busy,
     help: () => state.help,
+    outside: () => state.outside,
     answerHelp: async (id, outcome) => { made.log.push(`${id} ${outcome}`); },
   });
   window.registerIpc({ on: (name: string, fn: never) => { heard.set(name, fn); } } as never);
@@ -136,6 +137,24 @@ describe('BotPageWindow', () => {
     expect(await opening).toBe(false);
     expect(made.log.slice(0, 3)).toEqual(['user', 'agent', 'told']);
     expect(made.log).not.toContain('shown');
+  });
+
+  it('says that the task ends with the visit when outside text began it, on a row of its own', async () => {
+    const { window, state, press } = rig();
+    state.outside = true;
+    await window.open('s1', LOOK);
+    press('ready');
+    const told = () => (made.windows[0].webContents.send as unknown as { mock: { calls: Array<[string, { outside?: boolean }]> } }).mock.calls.filter(([c]) => c === BOT_BAR_IPC.state).pop()?.[1];
+    window.update('s1');
+    expect(told()).toMatchObject({ outside: true });
+    expect(state.tops.pop()).toBe(88);
+    state.help = { requestId: 'help-1', prompt: 'sign in' };
+    window.update('s1');
+    expect(state.tops.pop()).toBe(132);
+    state.outside = false;
+    window.update('s1');
+    expect(told()).not.toHaveProperty('outside');
+    expect(state.tops.pop()).toBe(88);
   });
 
   it('lets the tab go when opening fails, and opens the next time', async () => {

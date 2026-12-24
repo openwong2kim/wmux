@@ -73,6 +73,7 @@ import type { WorkerSlots } from './workerSlots';
 import { getAgentSlots, type AgentSlots } from './agentSlots';
 import type { BotNoticeInput } from './botNotices';
 import { noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../shared/botBrowser';
 
 export const RECLAIMED_WORKERS_FILENAME = 'reclaimed-workers.json';
 export const RECLAIMED_WORKERS_VERSION = 1 as const;
@@ -1680,10 +1681,17 @@ export interface WorkerResumePorts {
   /** Whether the task was started from outside text (its dispatch taint;
    *  unknown counts as true). */
   taskTainted?: (taskId: string) => boolean;
+  /** Why a browser task's worker may not start again now (its bot's browser
+   *  is off, or another browser task of the bot is open), or null; null for
+   *  any other task. Absent: not asked. */
+  browserRefusal?: (taskId: string, botId: string) => string | null;
   /** Whether the task has signed-in connections: its worker then starts
    *  again only in a new pane (a running shell cannot take a new gateway
    *  lease), so a live pane of it is closed first. */
   gatewayTask?: (taskId: string) => boolean;
+  /** Whether a task is a browser task of a bot whose profile is signed in
+   *  anywhere, or not known not to be. */
+  signedInBrowserTask?: (taskId: string, botId: string) => boolean;
   /** Why the task's worker may not start again in its open pane: all keys
    *  are locked and that pane's shell holds one. Asked, with the pane as the
    *  daemon reports it, before anything is typed there. Absent: never. */
@@ -1846,6 +1854,8 @@ async function resumeOnce(
   }
   if (rec.state === 'resumed') return refuse('already_running', 'this worker was resumed already');
   if (rec.state === 'stopping') return refuse('busy', 'this worker is still being stopped; try again in a moment');
+  const browser = ports.browserRefusal?.(rec.taskId, rec.botId) ?? null;
+  if (browser) return refuse('not_now', browser);
   // Read in the same tick as the request: a stop of resumed workers from
   // here on ends this resume.
   const mark = stopMark(rec.botId, rec.taskId);
@@ -1858,6 +1868,9 @@ async function resumeOnce(
       && ((ports.senderTainted?.(by.botId) ?? true) !== false || (ports.senderConversationTainted?.(by.botId) ?? true) !== false)) {
       if (ports.senderTainted?.(by.botId) === false) noteMarkRefusal(by.botId, 'tainted');
       return refuse('not_now', 'a task with a signed-in connection resumes only from a wake and conversation that took in no outside text; the owner can resume it');
+    }
+    if (ports.signedInBrowserTask?.(taskId, by.botId) === true && (ports.senderTainted?.(by.botId) ?? true) !== false) {
+      return refuse('not_now', OUTSIDE_TURN_SIGNED_IN_BROWSER);
     }
     // What a signed-in task read stays in this conversation: no other
     // worker starts again from it.

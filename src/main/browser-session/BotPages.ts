@@ -8,10 +8,11 @@
 // it is a tab like any other: WebviewCdpManager knows it by its surface id.
 import { BrowserWindow, WebContentsView, type WebContents } from 'electron';
 import { botOfBrowserPartition } from '../../shared/botBrowser';
-import type { BotPageState, BotTab } from '../../shared/botPages';
+import { botPagesSupported, type BotPageState, type BotTab } from '../../shared/botPages';
 import { markAuxiliaryWindow } from '../window/auxiliaryWindows';
 import { FRAME_WORLD_NAME } from './frameAccess';
 import { applyGuestRules, guestPreferences, setOwnSize } from './guestPage';
+import { keepMarks, MASKED_WORLD, marksOf, personLeaves, personOpens, sleepingMarks } from './maskedReads';
 import { frameSessionsOf } from './pageTyping';
 
 export interface BotPagesDeps {
@@ -60,10 +61,6 @@ export const REFUSED_COMMANDS_JS = `(() => {
   });
 })()`;
 
-/** Only macOS is measured: elsewhere a page may not draw in a window that was
- *  never shown, or may take the focus. */
-export const botPagesSupported = (platform: NodeJS.Platform = process.platform): boolean => platform === 'darwin';
-
 const webAddress = (url: string): string => (/^https?:\/\//i.test(url) ? url : 'about:blank');
 
 export class BotPages {
@@ -109,6 +106,8 @@ export class BotPages {
     // A page's own alert() would bring this window up on the person's screen.
     const view = new WebContentsView({ webPreferences: { ...rules, partition: tab.partition, disableDialogs: true } });
     this.pages.set(surfaceId, { host, view, page: view.webContents, ready: false });
+    const had = sleepingMarks.get(surfaceId);
+    if (had) keepMarks(view.webContents, had);
     host.contentView.addChildView(view);
     this.lay(view, PAGE, 0);
     applyGuestRules(view.webContents);
@@ -180,6 +179,7 @@ export class BotPages {
         send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, runImmediately: true }),
         // The world an agent's script in a frame runs in has commands of its own.
         send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, worldName: FRAME_WORLD_NAME, runImmediately: true }),
+        send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, worldName: MASKED_WORLD, runImmediately: true }),
         send('Page.setInterceptFileChooserDialog', { enabled: !this.pages.get(surfaceId)?.shownIn }),
       ]);
     };
@@ -213,6 +213,7 @@ export class BotPages {
     const [width, height] = win.getContentSize();
     if (entry.shownIn !== win) {
       entry.shownIn = win;
+      personOpens(entry.page);
       win.contentView.addChildView(entry.view);
       // A person may choose a file: they see the page that asks.
       this.interceptFiles(entry.page, false);
@@ -230,6 +231,7 @@ export class BotPages {
     entry.shownIn = undefined;
     this.deps.seen(surfaceId, false);
     if (entry.page.isDestroyed()) return;
+    personLeaves(entry.page);
     entry.host.contentView.addChildView(entry.view);
     this.lay(entry.view, PAGE, 0);
     this.interceptFiles(entry.page, true);
@@ -253,10 +255,20 @@ export class BotPages {
     const page = this.pages.get(surfaceId);
     if (!page) return;
     this.pages.delete(surfaceId);
+    const had = marksOf(page.page);
+    if (had) sleepingMarks.set(surfaceId, Object.assign(had, { shown: false }));
     if (page.shownIn) { this.deps.seen(surfaceId, false); this.deps.gone(surfaceId); }
     // A view's page outlives its window: it is closed by itself.
     if (!page.page.isDestroyed()) page.page.close({ waitForBeforeUnload: false });
     if (!page.host.isDestroyed()) page.host.destroy();
+  }
+
+  /** Lets the pages of tasks that ended go; their tabs stay, asleep. One a
+   *  person has open stays until they close it. */
+  keepOnly(workspaceIds: readonly string[]): void {
+    for (const [surfaceId, page] of [...this.pages]) {
+      if (!page.shownIn && !workspaceIds.includes(this.tabs.get(surfaceId)?.workspaceId ?? '')) this.lost(surfaceId);
+    }
   }
 
   /** Every page, before the app quits or installs an update: a window that is

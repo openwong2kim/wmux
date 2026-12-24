@@ -93,10 +93,13 @@ import { getWorkerSlots, launchPaneOwner, setReclaimedPaneSource, taskOfPane } f
 import { holderInputsRevision, onHolderInputsChanged } from './holderInputs';
 import { holderChangeNotice, holderCounts, liveHolders, setHolderSource, type HolderSnapshot, type WorkerHolder } from './workerHolders';
 import { getVerdictedTasks } from './verdictedTasks';
-import { verdictedTaskIds } from './openBotWorkers';
+import { browserResumeRefusal, hasBrowserTask, verdictedTaskIds } from './openBotWorkers';
 import type { FanOutService } from '../worktask/FanOutService';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
 import { respawnWorkerMode } from '../../shared/workerLaunch';
+import { BROWSER_PRESET } from '../../shared/botBrowser';
+import { botBrowserSignedIn } from '../browser-session/BotBrowserState';
+import { browserTasksChanged } from '../browser-session/openBrowserTasks';
 import { createWorkerLaunchRecovery } from './workerLaunchRecovery';
 import { LAUNCH_PROBE_CONFIRM_TIMEOUT_MS, LAUNCH_PROBE_TIMEOUT_MS } from '../worktask/fanoutLaunchProbe';
 import type { PermissionMode } from '../../shared/agentResume';
@@ -653,6 +656,10 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
         if (typed) noteGuardedLaunchTyped(sessionId, guarded);
         return typed;
       },
+      browserRefusal: (taskId, botId) => {
+        const row = ledger.get(taskId);
+        return row ? browserResumeRefusal(row, getBotStore()?.get(botId)?.browser?.enabled === true, () => hasBrowserTask(botId, taskId)) : null;
+      },
       folderTrustRefusal: (sessionId) => folderTrustLaunchRefusal(daemon(), sessionId, 'bot worker resume line', { refuseUnknown: true, budgetMs: FOLDER_TRUST_DELIVERY_BUDGET_MS }),
       // The guard decides whether the line is fenced, with the fence support
       // settled here and handed to typeLine.
@@ -708,6 +715,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
             ...(connectors.length > 0 ? { connectors } : {}),
             // Its signed-in connections get new gateway leases in the new pane.
             ...(gatewayNames(input.taskId).length > 0 ? { gatewayConnectors: gatewayNames(input.taskId) } : {}),
+            ...(ledger.get(input.taskId)?.dispatch?.preset === BROWSER_PRESET ? { browser: true as const } : {}),
           });
           return 'error' in r ? { ok: false as const, message: r.error } : { ok: true as const, workspaceId: r.workspaceId, sessionId: r.ptyId };
         },
@@ -719,7 +727,10 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
           const row = ledger.get(taskId);
           if (!row) return null;
           const r = await ledger.rebindTaskWorkspace({ id: taskId, taskWorkspaceId: workspaceId, actor: { kind: 'system', workspaceId: 'daemon' }, expectedRev: row.rev });
-          if (r.ok) return { from: row.rev, to: r.entry.rev };
+          if (r.ok) {
+            browserTasksChanged();
+            return { from: row.rev, to: r.entry.rev };
+          }
           if (r.error !== 'stale_rev') return null;
         }
         return null;
@@ -729,6 +740,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       taskTainted: (taskId) => ledger.get(taskId)?.dispatch?.origin.tainted !== false,
       // A task with signed-in connections starts again only in a new pane.
       gatewayTask: (taskId) => gatewayNames(taskId).length > 0,
+      signedInBrowserTask: (taskId, botId) => ledger.get(taskId)?.dispatch?.preset === BROWSER_PRESET && botBrowserSignedIn(botId),
       keysLocked: (taskId, pane) => (noteFreshShells([pane]), isVaultLocked() && getSecretUseLog()?.tasksGivenKeys().has(taskId) ? `the worker's terminal still holds a key, and ${KEYS_LOCKED}` : null),
       senderConversationTainted: (botId) => conversationMarks(botId)?.tainted !== false,
       senderSignedIn: conversationSignedIn,

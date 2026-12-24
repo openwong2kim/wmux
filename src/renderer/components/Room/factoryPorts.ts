@@ -59,6 +59,7 @@
 
 import type { BotEngine, BotProfile, BotStatus, BotWorkerAgent } from '../../../shared/bot';
 import type { BotWorkerAgentOption } from '../../../shared/botWorkerAgent';
+import type { BotBrowserSettings } from '../../../shared/botBrowser';
 import type { BotAskers } from '../../../shared/botAskers';
 import type { BotTaskView, FactoryTaskApplyResult, FactoryTaskFolderCleanResult, FactoryTaskFolderUsage } from '../../../shared/botTask';
 import type { BotsPlanConsent, ClaudeAuthMode } from '../../../shared/factorySettings';
@@ -114,6 +115,8 @@ export type BotProfilePatch = Partial<Pick<BotProfile, 'name' | 'enabled' | 'tem
   /** Who can ask the bot (shared/botAskers.ts); null puts it back on the
    *  default. */
   askers?: BotAskers | null;
+  /** Whether it may start browser tasks (shared/botBrowser.ts). */
+  browser?: BotBrowserSettings;
   /** With `enabled: true` on a bot added from a file: sent only by the
    *  first turn-on confirm, which listed what wakes it. */
   fromFileConfirmed?: true;

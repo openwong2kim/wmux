@@ -9,7 +9,7 @@ import { AgentSlots } from '../agentSlots';
 import { HELD_MAX_MS, HELD_PER_BOT_MAX, HeldFanouts, heldFanoutWakesChanged, heldWakeIsFor, installHeldFanoutReleases, releaseHeldFanouts, setHeldFanouts, type HeldFanoutPorts } from '../heldFanouts';
 import { holderInputsChanged } from '../holderInputs';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
-import { WakeQueue, dropQueuedHeldFanoutWakes, setWakeQueue, wakeQueuePath } from '../wakeQueue';
+import { WakeQueue, dropQueuedHeldFanoutWakes, sanitizeWakeReason, setWakeQueue, wakeQueuePath } from '../wakeQueue';
 
 const BOT_A = 'bot-0000000a';
 const BOT_B = 'bot-0000000b';
@@ -86,6 +86,20 @@ describe('HeldFanouts', () => {
     slots.kick();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(r.queue.list({ botId: BOT_A })).toHaveLength(1);
+  });
+
+  it('keeps who asked for a browser request on its wake, over restarts, and only as main wrote it', async () => {
+    const r = rig(dir);
+    expect(r.held.hold({ ...request(BOT_A, 'book it'), tainted: true, askedClean: true })).not.toBeNull();
+    await r.held.flush();
+    const again = HeldFanouts.at(dir, r.ports);
+    again.load();
+    expect(again.list(BOT_A)[0]).toMatchObject({ tainted: true, askedClean: true });
+    releaseHeldFanouts();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const reason = r.queue.list({ botId: BOT_A })[0].reason;
+    expect(sanitizeWakeReason(reason)).toMatchObject({ kind: 'held_fanout', tainted: true, askedClean: true });
+    expect(sanitizeWakeReason({ ...reason, askedClean: 'yes' })).not.toHaveProperty('askedClean');
   });
 
   it('a request held while the usage reserve holds its workspace waits for the reserve, with a slot free', async () => {

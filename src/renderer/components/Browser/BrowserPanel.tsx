@@ -21,6 +21,7 @@ import { BROWSER_ZOOM_EVENT, stepPageZoom, type BrowserZoomDetail } from '../../
 import { injectText } from '../AgentToolbar/inject';
 import { IconX } from '../icons';
 import Button from '../ui/Button';
+import { openBotPage } from '../../utils/openBotPage';
 
 // The <webview> intrinsic comes from @types/react's built-in
 // WebViewHTMLAttributes — with the automatic JSX runtime (React.JSX
@@ -128,12 +129,6 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
   // A bot's page is main's, in a window of its own (hooks/useBotPages.ts).
   const botPage = !!botOfBrowserPartition(partition);
   const held = useBrowserAgentControl(surfaceId)?.mode === 'user';
-  const openBotPage = () => {
-    void window.electronAPI.browser.botPages.open(surfaceId, {
-      theme: document.documentElement.getAttribute('data-theme') ?? 'tint',
-      words: { held: t('browser.botPage.held'), handBack: t('browser.agent.handBack'), done: t('browser.help.done'), cancel: t('browser.help.cancel'), asks: t('browser.botPage.asks'), ok: t('browser.botPage.ok') },
-    });
-  };
   const [sessionReady, setSessionReady] = useState(() => !isPrivate || isPrivateSessionReady());
   useEffect(() => {
     if (sessionReady) return;
@@ -725,7 +720,8 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
           data-browser-help-bar
           role="status"
           aria-label={t('browser.help.barLabel')}
-          className="flex items-center gap-2 px-3 shrink-0"
+          // In a narrow tab the buttons go below the words on a payment.
+          className={`flex items-center gap-2 px-3 shrink-0 ${helpRequest.kind === 'payment' || helpRequest.outside ? 'flex-wrap py-1.5' : ''}`}
           style={{
             minHeight: 30,
             backgroundColor: 'var(--bg-surface)',
@@ -744,54 +740,57 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
               never markup. */}
           <span
             data-browser-help-prompt
-            className="flex-1 truncate"
+            // wmux's own words on a payment are read in full, not cut.
+            className={helpRequest.kind === 'payment' || helpRequest.outside ? 'min-w-0 grow basis-[220px] leading-snug' : 'flex-1 truncate'}
             style={{ fontSize: 13, color: 'var(--text-main)' }}
             title={helpRequest.prompt}
           >
             {helpRequest.prompt}
           </span>
-          {/* Secondary = raised neutral (DESIGN.md). */}
-          <button
-            type="button"
-            data-browser-help-cancel
-            onClick={() => resolveHelp('cancelled')}
-            className="shrink-0 px-2.5 rounded-[5px] border transition-colors"
-            style={{
-              minHeight: 24,
-              minWidth: 24,
-              fontSize: 13,
-              color: 'var(--text-sub)',
-              backgroundColor: 'color-mix(in srgb, var(--text-main) 6%, transparent)',
-              borderColor: 'color-mix(in srgb, var(--text-main) 10%, transparent)',
-              boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--text-main) 6%, transparent)',
-              transitionDuration: '120ms',
-            }}
-          >
-            {t('browser.help.cancel')}
-          </button>
-          {/* The ONE solid warm fill on this surface — DESIGN.md "Primary
-              action = solid warm fill". */}
-          <button
-            type="button"
-            data-browser-help-done
-            onClick={() => resolveHelp('continued')}
-            className="shrink-0 px-2.5 rounded-[5px] font-semibold transition-colors"
-            style={{
-              minHeight: 24,
-              minWidth: 24,
-              fontSize: 13,
-              color: 'var(--bg-base)',
-              backgroundColor: 'var(--accent)',
-              // --surface-highlight, NOT --text-main: this inset sits on a
-              // saturated accent fill and models a light source above the
-              // control, so a text-main mix would invert it on the light themes
-              // and press a groove into the button (tokenDiscipline.test.ts).
-              boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--surface-highlight) 22%, transparent)',
-              transitionDuration: '120ms',
-            }}
-          >
-            {t('browser.help.done')}
-          </button>
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {/* Secondary = raised neutral (DESIGN.md). */}
+            <button
+              type="button"
+              data-browser-help-cancel
+              onClick={() => resolveHelp('cancelled')}
+              className="shrink-0 px-2.5 rounded-[5px] border transition-colors"
+              style={{
+                minHeight: 24,
+                minWidth: 24,
+                fontSize: 13,
+                color: 'var(--text-sub)',
+                backgroundColor: 'color-mix(in srgb, var(--text-main) 6%, transparent)',
+                borderColor: 'color-mix(in srgb, var(--text-main) 10%, transparent)',
+                boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--text-main) 6%, transparent)',
+                transitionDuration: '120ms',
+              }}
+            >
+              {t('browser.help.cancel')}
+            </button>
+            {/* The ONE solid warm fill on this surface — DESIGN.md "Primary
+                action = solid warm fill". */}
+            <button
+              type="button"
+              data-browser-help-done
+              onClick={() => resolveHelp('continued')}
+              className="shrink-0 px-2.5 rounded-[5px] font-semibold transition-colors"
+              style={{
+                minHeight: 24,
+                minWidth: 24,
+                fontSize: 13,
+                color: 'var(--bg-base)',
+                backgroundColor: 'var(--accent)',
+                // --surface-highlight, NOT --text-main: this inset sits on a
+                // saturated accent fill and models a light source above the
+                // control, so a text-main mix would invert it on the light themes
+                // and press a groove into the button (tokenDiscipline.test.ts).
+                boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--surface-highlight) 22%, transparent)',
+                transitionDuration: '120ms',
+              }}
+            >
+              {t('browser.help.done')}
+            </button>
+          </span>
         </div>
       )}
       {/* Inspector → agent hand-off. Same slot and grammar as the help bar
@@ -945,7 +944,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
           <span className="text-xs text-[var(--text-muted)] truncate max-w-[80%]" style={{ fontFamily: 'ui-monospace, monospace' }}>
             {initialUrl}
           </span>
-          <Button size="sm" className="mt-2" data-bot-page-open onClick={openBotPage}>{t('browser.botPage.open')}</Button>
+          <Button size="sm" className="mt-2" data-bot-page-open onClick={() => openBotPage(surfaceId, t)}>{t('browser.botPage.open')}</Button>
         </div>
         ) : !sessionReady ? null : discarded ? (
         <button

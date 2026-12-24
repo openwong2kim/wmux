@@ -75,6 +75,7 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
   const botTaskOf = useStore(selectBotTaskOwners);
   const workerClass = useStore(useShallow(selectBotWorkerClasses));
   const names = useStore(useShallow(selectWorkspaceIdName));
+  const helpRequests = useStore((s) => s.browserHelpRequests);
   const on = !!status?.enabled;
   const { groups, listed: groupsListed } = useBotGroups(groupPort);
   const { folders, reload: reloadFolders } = useBotFolders(folderPort);
@@ -94,11 +95,12 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
       botTaskOf,
       workerClass,
       workspaceName: (id) => byId.get(id) ?? null,
+      pageAsks: Object.fromEntries(Object.values(helpRequests).flatMap((h) => (h.surfaceId ? [[h.workspaceId, { surfaceId: h.surfaceId, prompt: h.prompt }]] : []))),
       readOnly: !on,
       removed,
       workflows,
     });
-  }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, workerClass, names, removed, workflows]);
+  }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, workerClass, names, removed, workflows, helpRequests]);
   return { status, bots, model, on, listed, groups, groupsListed, folders, reloadFolders };
 }
 

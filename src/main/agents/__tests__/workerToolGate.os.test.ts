@@ -6,7 +6,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { workerToolGateCommand, workerToolGateScript } from '../workerToolGate';
+import { browserWorkerGateScript, workerToolGateCommand, workerToolGateScript } from '../workerToolGate';
+import { BROWSER_WORKER_REFUSED_TOOLS, BROWSER_WORKER_TOOLS } from '../../../shared/botBrowser';
 
 // Signed-in connections reach workers on macOS and Linux only.
 const WIN = process.platform === 'win32';
@@ -58,6 +59,53 @@ describe.skipIf(WIN)('the tool allowlist', () => {
     const missing = workerToolGateCommand('/nonexistent/wmux', path.join(base, 'gate.cjs'))!;
     const r = spawnSync('/bin/sh', ['-c', missing], { input: JSON.stringify({ tool_name: 'Bash' }), encoding: 'utf8' });
     expect(r.status).toBe(2);
+  });
+});
+
+// Run by node itself, so it holds on Windows as well.
+describe('a browser worker\'s gate', () => {
+  let script: string;
+  let folder: string;
+  beforeAll(() => {
+    folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-browser-gate-')));
+    script = path.join(folder, 'gate.cjs');
+    fs.writeFileSync(script, browserWorkerGateScript());
+  });
+  afterAll(() => { fs.rmSync(folder, { recursive: true, force: true }); });
+  const ask = (call: unknown) => {
+    const r = spawnSync(process.execPath, [script], { input: typeof call === 'string' ? call : JSON.stringify(call), encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+    return { code: r.status, err: r.stderr };
+  };
+  const tool = (name: string, tool_input: unknown = {}) => ask({ tool_name: name, tool_input });
+
+  it('passes its own tools and nothing else: no shell, file, web, pane or message tool', () => {
+    for (const t of ['TodoWrite', 'ToolSearch', 'mcp__wmux__ledger_update', ...BROWSER_WORKER_TOOLS.map((n) => `mcp__wmux__${n}`)]) expect(tool(t).code, t).toBe(0);
+    for (const t of ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'Skill', '', 'browser_open', 'mcp__other__browser_open',
+      'mcp__wmux__terminal_send', 'mcp__wmux__repl_run', 'mcp__wmux__computer', 'mcp__wmux__send_message', 'mcp__wmux__task_push', ...BROWSER_WORKER_REFUSED_TOOLS.map((n) => `mcp__wmux__${n}`)]) {
+      expect(tool(t).code, t).toBe(2);
+    }
+  });
+
+  it('reads the arguments: no page script, no private tab, no borrowed tab', () => {
+    const refused: Array<[string, unknown]> = [
+      ['browser_wait', { fn: 'return true' }], ['browser_wait', { selector: '#a', fn: '' }],
+      ['browser_open', { private: true }], ['browser_open', { private: 'true' }],
+      ['browser_tabs', { action: 'borrow', surfaceId: 's' }], ['browser_tabs', { action: 'return', surfaceId: 's' }], ['browser_tabs', { action: ['list'] }],
+    ];
+    for (const [name, input] of refused) {
+      const r = tool(`mcp__wmux__${name}`, input);
+      expect(r.code, JSON.stringify(input)).toBe(2);
+      expect(r.err).toMatch(/^wmux: mcp__wmux__browser_\w+ with \w+ is not available to a browser task: /);
+    }
+    const passed: Array<[string, unknown]> = [
+      ['browser_wait', { selector: '#a', fn: null }], ['browser_open', { url: 'https://a.example', private: false }],
+      ['browser_tabs', {}], ['browser_tabs', { action: 'new', url: 'https://a.example' }], ['browser_type', { ref: '1', text: 'fn' }],
+    ];
+    for (const [name, input] of passed) expect(tool(`mcp__wmux__${name}`, input).code, JSON.stringify(input)).toBe(0);
+  });
+
+  it('refuses a call it cannot read', () => {
+    for (const call of ['', 'not json', { tool_name: 'mcp__wmux__browser_open', tool_input: 'x' }, { tool_name: 'mcp__wmux__browser_open', tool_input: [] }]) expect(ask(call).code).toBe(2);
   });
 });
 

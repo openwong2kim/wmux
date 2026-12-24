@@ -12,7 +12,7 @@ import type { BotFolder } from '../../../../shared/botFolder';
 import {
   splitFolders, folderMark, rangeBetween, awaitsApproval, botConversationCards, botWorkScope, botWorkerTree, botWorkers, buildBots, botsNeedsYou, botsRooms, conversationCards, conversationTurns, groupViewCards, isBotSystemCard,
   livePlanIds, openApprovalsBy, openQuestionsBy, roomCardsByWorkspace, roomViewCards, taskBubbles,
-  type BotsInput, type Conversation,
+  type BotsInput, type Conversation, waitingWorkers,
 } from '../botsModel';
 
 const LEAD = 'bot-0000000a';
@@ -139,6 +139,14 @@ describe('botWorkers from the bot\'s tasks', () => {
       ['t2', 'task b', false, false, 'b'],
       ['t5', 'task e', false, false, 'e'],
     ]);
+  });
+
+  it('a worker asking for a step on a web page waits on the owner, in the request\'s words, with its tab', () => {
+    const tasks = [view('a', 't1', 'working', { summary: 'half way' }), view('b', 't2', 'working')];
+    const ws = botWorkers(LEAD, {}, { t1: 'running', t2: 'running' }, names, tasks, { t1: { surfaceId: 'tab-1', prompt: 'Pay here' }, elsewhere: { surfaceId: 'x', prompt: 'y' } });
+    expect(ws.map((w) => [w.taskId, w.waiting, w.summary, w.pageSurfaceId])).toEqual([['a', true, 'Pay here', 'tab-1'], ['b', false, undefined, undefined]]);
+    // Also when a question of the bot already asks about that task.
+    expect(waitingWorkers(ws, new Set(['a', 'b'])).map((w) => w.taskId)).toEqual(['a']);
   });
 
   it('the list\'s tree: live workers, then ended tasks whose workspace is open (newest first); a cleared one drops off', () => {

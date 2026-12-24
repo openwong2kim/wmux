@@ -14,6 +14,8 @@ import { rowHoldsAgentSlot } from './agentSlots';
 import { holderCounts, liveHolders } from './workerHolders';
 import { getFanOutGuards } from '../worktask/fanoutGuards';
 import type { LedgerEntry } from '../../shared/ledger';
+import { BROWSER_PRESET } from '../../shared/botBrowser';
+import { isTaskEnded } from '../connectors/workerGateway';
 import type { Fact } from '../../shared/facts';
 
 /** The verify tasks among `taskIds` whose verdict.recorded fact (naming the
@@ -91,4 +93,22 @@ export function openBotWorkers(botId: string): { bot: number; factory: number; b
     live = undefined;
   }
   return { bot: open.bot + bookedBot, factory: open.factory + booked.length, botStarting: bookedBot, ...(live !== undefined ? { live } : {}) };
+}
+
+/** Whether `botId` has an open browser task (other than `except`). Its tabs
+ *  share one profile, so a bot runs one at a time. One that ended does not
+ *  count while its worker is still there: it has no browser any more
+ *  (botBrowserAccess.ts). Throws when the ledger cannot be read. */
+export function hasBrowserTask(botId: string, except?: string): boolean {
+  return getTaskLedger().list({ openOnly: true })
+    .some((r) => r.dispatch?.preset === BROWSER_PRESET && r.dispatch.origin.botId === botId && r.id !== except);
+}
+
+/** Why a browser task's worker may not start again, or null; null for any
+ *  other task. Main answers no browser call for an ended task. Pure. */
+export function browserResumeRefusal(row: Pick<LedgerEntry, 'status' | 'dispatch'>, browserOn: boolean, another: () => boolean): string | null {
+  if (row.dispatch?.preset !== BROWSER_PRESET) return null;
+  if (isTaskEnded(row.status)) return 'this browser task has ended, and an ended one has no browser; start a new browser task';
+  if (!browserOn) return 'the bot\'s browser is off; turn it on in the bot\'s settings, then resume';
+  return another() ? 'another browser task of this bot is open, and a bot runs one at a time' : null;
 }

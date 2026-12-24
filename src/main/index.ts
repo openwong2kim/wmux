@@ -168,6 +168,9 @@ import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtm
 import { applyGuestRules } from './browser-session/guestPage';
 import { BotPages } from './browser-session/BotPages';
 import { BotPageWindow } from './browser-session/BotPageWindow';
+import { endAfterPerson, getFactoryStopPorts } from './factory/factoryStop';
+import { BROWSER_HELP_OUTSIDE_NOTE } from '../shared/browserHelp';
+import type { LedgerEntry } from '../shared/ledger';
 import { BOT_PAGES_IPC, readBotPageLook, readBotTabs } from '../shared/botPages';
 import { registerPluginHostHandlers } from './ipc/handlers/pluginHost.handler';
 import { registerProjectConfigHandlers } from './ipc/handlers/projectConfig.handler';
@@ -252,7 +255,10 @@ import { WebviewCdpManager } from './browser-session/WebviewCdpManager';
 import { claimCdpPort, dropDebuggingSwitches, probeCdpEndpointWithRetry, releaseCdpPortOnExit } from './browser-session/cdpPort';
 import { clearPrivateBrowserSession, trackPrivateBrowserContents } from './browser-session/privateSession';
 import { browserWorkerAnswer } from './browser-session/botBrowserAccess';
-import { clearBotBrowserData, clearDeletedBotBrowsers, setBotBrowserClearer } from './browser-session/botBrowserSession';
+import { browserTasksChanged, onBrowserTasksChanged, openBrowserTaskWorkspaces } from './browser-session/openBrowserTasks';
+import { BotBrowserState, noteOwnerActedInTab, noteOwnerLeftTab, setBotBrowserState } from './browser-session/BotBrowserState';
+import { BROWSER_PRESET } from '../shared/botBrowser';
+import { guardBotBrowserPartition, clearBotBrowserData, clearDeletedBotBrowsers, getBotBrowserClearer, setBotBrowserClearer } from './browser-session/botBrowserSession';
 import { BrowserBackendStore } from './browser-session/BrowserBackendStore';
 import { registerBrowserPrivateNetworkIpc } from './ipc/handlers/browserPrivateNetwork.handler';
 import { ChromeLauncherRegistry, closeRelayClients, setRelayAdmission } from './browser-session/ChromeLauncher';
@@ -1010,9 +1016,21 @@ webviewCdpManager.setCdpDisabled(!cdpEnabled);
 // "Agent is driving" marker + Stop / Take over for in-app browser tabs. Activity
 // is the surface's automation lease count; Stop and Take over end the leases in
 // flight (their holders learn why on the next renew) and stop a navigation.
+const botBrowserState = new BotBrowserState(app.getPath('userData'));
 const botWaitsForPerson = (surfaceId: string): boolean => botPages.has(surfaceId)
   && browserHelpRequests.listPending().some((r) => r.surfaceId === surfaceId);
 const browserAgentControl = new BrowserAgentControl({
+  // A bot's tab the owner paused or took over stays so over a restart.
+  saved: botBrowserState.holds(),
+  // Quitting closes every page, which is not the owner closing the tab.
+  onHolds: (holds) => {
+    if (isQuitting) return;
+    const before = botBrowserState.holds();
+    botBrowserState.saveHolds(holds, (id) => webviewCdpManager.botOfTab(id) !== undefined);
+    // Only a tab just taken over: another one's change says nothing about it.
+    for (const [id, mode] of holds) if (mode === 'user' && before.get(id) !== 'user') noteOwnerActedInTab(id);
+    for (const [id, mode] of before) if (mode === 'user' && holds.get(id) !== 'user') noteOwnerLeftTab(id);
+  },
   emit: (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(BROWSER_AGENT_CONTROL_IPC.changed, state);
@@ -1025,6 +1043,31 @@ const browserAgentControl = new BrowserAgentControl({
     webviewCdpManager.stopLoading(surfaceId);
     webviewCdpManager.disarmDialog(surfaceId);
     relayClientTriggers.userHold(surfaceId);
+  },
+});
+/** Browser tasks begun by outside text whose page a person acted in: they go no
+ *  further from that moment, before the ledger has it on disk. */
+const outsideActed = new Set<string>();
+/** The open browser tasks of the bot whose tab it is. */
+const browserTasksOfTab = (surfaceId: string): LedgerEntry[] => {
+  const botId = webviewCdpManager.botOfTab(surfaceId);
+  return botId ? getTaskLedger().list({ openOnly: true }).filter((r) => r.dispatch?.preset === BROWSER_PRESET && r.dispatch.origin.botId === botId) : [];
+};
+const noteBotSignIn = (surfaceId: string, byPerson: boolean): void => {
+  const botId = webviewCdpManager.botOfTab(surfaceId);
+  if (!botId) return;
+  botBrowserState.setSignedIn(botId, true);
+  for (const row of browserTasksOfTab(surfaceId)) {
+    if (byPerson && row.dispatch?.browser?.fromOutside) outsideActed.add(row.id);
+    void getTaskLedger().recordBrowserSignIn(row.id, byPerson);
+  }
+};
+setBotBrowserState(botBrowserState, {
+  person: (surfaceId) => noteBotSignIn(surfaceId, true),
+  password: (surfaceId) => noteBotSignIn(surfaceId, false),
+  left: (surfaceId) => {
+    const ports = getFactoryStopPorts();
+    if (ports) for (const row of browserTasksOfTab(surfaceId)) if (outsideActed.has(row.id) || (row.dispatch?.browser?.fromOutside && row.dispatch.browser.personActed)) void endAfterPerson(ports, row);
   },
 });
 webviewCdpManager.setLeaseObserver((surfaceId, leases) => browserAgentControl.noteLeases(surfaceId, leases));
@@ -1627,7 +1670,8 @@ const phoneChromeDeps = createPhoneChromeDeps({
 // A policy applied to a pane's profile ends the phone's sessions on it at once.
 browserPolicyStore.onChange(() => phoneChromeDeps.revalidate?.());
 const browserHelpFeed = createBrowserHelpFeed({
-  pending: () => browserHelpRequests.listPending(),
+  // The phone shows the words as they come.
+  pending: () => browserHelpRequests.listPending().map((r) => (r.outside ? { ...r, prompt: `${BROWSER_HELP_OUTSIDE_NOTE} ${r.prompt}` } : r)),
   tabs: {
     backend: () => browserBackendStore.get(),
     builtinUrl: (surfaceId, workspaceId) => {
@@ -1735,7 +1779,7 @@ registerHandOutHandlers({
   invoke: (method, params) => invokeRendererRpc(method, params),
   startFanOut: (req) => startGuiFanOut(fanOutService, req),
 });
-registerFanOutRpc(rpcRouter, fanOutService, () => mainWindow, { getDaemonClient: () => daemonClient });
+registerFanOutRpc(rpcRouter, fanOutService, () => mainWindow, { getDaemonClient: () => daemonClient, browserBackend: () => browserBackendStore.get() });
 registerRemoteSpawnRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 registerRemoteAnswerRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
 registerRemoteApprovalRpc(rpcRouter, () => mainWindow, { getDaemonClient: () => daemonClient });
@@ -2229,7 +2273,10 @@ rpcRouter.setLegacyTrafficCounter(legacyTrafficCounter);
 rpcRouter.setFencedWorkerPty((ptyId) => isFencedBotWorkerSession(ptyId));
 rpcRouter.setBrowserWorkerCheck((call) => browserWorkerAnswer(call, {
   taskOf: (ptyId) => botWorkerTaskOf(ptyId),
-  row: (taskId) => getTaskLedger().get(taskId),
+  row: (taskId) => {
+    const row = getTaskLedger().get(taskId);
+    return row?.dispatch?.browser && outsideActed.has(taskId) ? { ...row, dispatch: { ...row.dispatch, browser: { ...row.dispatch.browser, personActed: true } } } : row;
+  },
   bot: (botId) => getBotStore()?.get(botId) ?? null,
 }));
 
@@ -2369,10 +2416,16 @@ const botPages: BotPages = new BotPages({
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(BOT_PAGES_IPC.changed, state);
     if (state.url !== undefined) botPageWindow.update(state.surfaceId);
   },
-  seen: (surfaceId, visible) => webviewCdpManager.setVisibility(surfaceId, visible),
+  seen: (surfaceId, visible) => {
+    webviewCdpManager.setVisibility(surfaceId, visible);
+    // Its task may have ended while the person had it.
+    if (!visible) setImmediate(browserTasksChanged);
+  },
   gone: (surfaceId) => botPageWindow.gone(surfaceId),
   // A tab the person took over accepts nothing an agent armed before.
-  answer: (surfaceId, type, message) => webviewCdpManager.answerDialog(surfaceId, type, message, !!browserAgentControl.refusal(surfaceId, 'browser_dialog')),
+  answer: (surfaceId, type, message) => webviewCdpManager.answerDialog(surfaceId, type, message,
+    // Nor on a page whose payment is the person's.
+    !!browserAgentControl.refusal(surfaceId, 'browser_dialog') || browserHelpRequests.listPending().some((r) => r.surfaceId === surfaceId && r.kind === 'payment')),
   ask: (surfaceId, type, message, url) => botPageWindow.ask(surfaceId, type, message, url),
   refused: (surfaceId, type, message) => webviewCdpManager.noteRefused(surfaceId, type, message),
 });
@@ -2383,6 +2436,7 @@ const botPageWindow: BotPageWindow = new BotPageWindow({
   busy: (surfaceId) => webviewCdpManager.isBusy(surfaceId) && !botWaitsForPerson(surfaceId),
   help: (surfaceId) => browserHelpRequests.listPending().find((r) => r.surfaceId === surfaceId),
   answerHelp: (requestId, outcome) => browserHelpRequests.resolveFromRenderer(requestId, outcome),
+  outside: (surfaceId) => browserTasksOfTab(surfaceId).some((r) => r.dispatch?.browser?.fromOutside),
 });
 botPageWindow.registerIpc(ipcMain);
 browserHelpRequests.onChange(() => botPageWindow.update());
@@ -2392,9 +2446,11 @@ ipcMain.handle(BOT_PAGES_IPC.open, async (event, surfaceId: unknown, look: unkno
   if (typeof surfaceId !== 'string' || !botPages.has(surfaceId) || !read) return { ok: false, error: 'not a bot tab' };
   return { ok: await botPageWindow.open(surfaceId, read) };
 });
-ipcMain.handle(BOT_PAGES_IPC.sync, (event, tabs: unknown) => {
+ipcMain.handle(BOT_PAGES_IPC.sync, async (event, tabs: unknown) => {
   if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
-  botPages.sync(readBotTabs(tabs));
+  // A restored tab of a bot that was deleted is closed here, and wakes never.
+  await botTabsReady;
+  botPages.sync(readBotTabs(tabs).filter((t) => guardBotBrowserPartition(t.partition)));
   return { ok: true };
 });
 ipcMain.handle(BOT_PAGES_IPC.navigate, (event, surfaceId: unknown, url: unknown) => {
@@ -2434,7 +2490,10 @@ registerElementShotHandler(() => mainWindow);
 // Private browser tabs: the renderer asks once the last one has closed. The
 // clear waits for the closed tabs' guests to be destroyed (tracked here).
 trackPrivateBrowserContents();
-setBotBrowserClearer((botId) => clearBotBrowserData(botId, (partition) => sendToRenderer(() => mainWindow, 'browser.bot.closeTabs', { partition })),
+setBotBrowserClearer(async (botId) => {
+  await clearBotBrowserData(botId, (partition) => sendToRenderer(() => mainWindow, 'browser.bot.closeTabs', { partition }));
+  botBrowserState.setSignedIn(botId, false);
+},
   (botId) => getBotStore()?.listRemoved().some((b) => b.id === botId) ?? false);
 denyMediaOutsideMainWindow();
 // Settings › Spell check, from session.json before the first window: off
@@ -2450,6 +2509,22 @@ if (sessionManager.readPrStatusEnabled() === false) setPrStatusEnabled(false);
   const savedHold = sessionManager.readReviewNudgeHoldMinutes();
   if (savedHold !== null) setReviewNudgeHoldMinutes(savedHold);
 }
+/** Settled once the bot list is read and what deleted bots left is gone. */
+let settleBotTabs: () => void = () => undefined;
+const botTabsReady = new Promise<void>((resolve) => { settleBotTabs = resolve; });
+// A bot's page goes with the task it was for.
+onBrowserTasksChanged(() => botPages.keepOnly(openBrowserTaskWorkspaces(getTaskLedger().list({ openOnly: true }))));
+getTaskLedger().onTransition((t) => { if (t.entry.dispatch?.preset === BROWSER_PRESET) browserTasksChanged(); });
+ipcMain.handle('browser:clear-bot-data', async (event, botId: unknown): Promise<{ ok: true } | { ok: false; error: string }> => {
+  if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
+  if (typeof botId !== 'string' || !getBotStore()?.get(botId)) return { ok: false, error: 'no such bot' };
+  try {
+    await getBotBrowserClearer()?.(botId);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
 ipcMain.handle('browser:clear-private-session', async () => {
   await clearPrivateBrowserSession();
   return { ok: true };
@@ -3906,7 +3981,8 @@ app.on('ready', async () => {
   });
   void factoryHost.start()
     .then(() => clearDeletedBotBrowsers(app.getPath('userData'), getBotStore()?.listRemoved() ?? []))
-    .catch((err) => console.warn(`[bot-browser] deleted bots' browser data not checked: ${String(err)}`));
+    .catch((err) => console.warn(`[bot-browser] deleted bots' browser data not checked: ${String(err)}`))
+    .finally(settleBotTabs);
   autoUpdater.start();
   markBoot('ready-end');
   // Log sink is up by now, so the summary line (unlike the early per-mark

@@ -810,8 +810,11 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(note.mock.calls[0][3]).not.toContain('worktree');
     expect(note.mock.calls[0][4]).toEqual({ code: 'worker.doneResumable', args: { status: 'completed', title: 'perf-A', kind: 'research' } });
 
-    // In its own pane.
+    // In its own pane, unless its bot's browser says no (a browser task).
     const typeLine = vi.fn(() => true);
+    const refused = await resumeWorker({ store, listSessions: async () => [session({ agentProcessAlive: false, commandRunning: false })], typeLine, browserRefusal: () => 'the bot\'s browser is off', now: () => 9_000 }, research.id, { kind: 'owner' });
+    expect(refused).toMatchObject({ ok: false, message: 'the bot\'s browser is off' });
+    expect(typeLine).not.toHaveBeenCalled();
     const inPane = await resumeWorker({ store, listSessions: async () => [session({ agentProcessAlive: false, commandRunning: false })], typeLine, senderSignedIn: () => false, now: () => 9_000 }, research.id, { kind: 'bot', botId: BOT });
     expect(inPane).toMatchObject({ ok: true, sessionId: 'daemon-1', resumeSessionId: UUID });
     expect(typeLine).toHaveBeenCalledWith('daemon-1', `claude --resume ${UUID} --dangerously-skip-permissions`);
@@ -906,6 +909,20 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(await resumeWorker(base, TASK, { kind: 'bot', botId: BOT })).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('holds data from a signed-in task') });
     expect(respawn).not.toHaveBeenCalled();
     expect(await resumeWorker({ ...base, senderSignedIn: () => true }, TASK, { kind: 'owner' })).toMatchObject({ ok: true, sessionId: 'daemon-9' });
+    await settled(store);
+  });
+
+  it('a browser worker in a signed-in profile is not resumed by a turn outside text started; by the owner\'s own turn it is', async () => {
+    const TASK = 'wtask-abc-12345678';
+    const store = ReclaimedWorkers.at(dir);
+    await reclaimWorker(reclaimPorts(store, [session()]).ports, row('completed'), 'completed');
+    const respawn = vi.fn(async () => ({ ok: true as const, workspaceId: 'ws-new', sessionId: 'daemon-9' }));
+    const base = { store, listSessions: async () => [] as never[], typeLine: vi.fn(() => true), respawn, taskTainted: () => true, senderConversationTainted: () => true, senderSignedIn: () => false, signedInBrowserTask: () => true, now: () => 9_000 };
+    for (const senderTainted of [() => true, undefined]) {
+      expect(await resumeWorker({ ...base, senderTainted }, TASK, { kind: 'bot', botId: BOT })).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('outside text started this turn') });
+    }
+    expect(respawn).not.toHaveBeenCalled();
+    expect(await resumeWorker({ ...base, senderTainted: () => false }, TASK, { kind: 'bot', botId: BOT })).toMatchObject({ ok: true });
     await settled(store);
   });
 

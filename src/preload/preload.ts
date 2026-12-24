@@ -1405,6 +1405,9 @@ const electronAPI = {
     // Private tabs: wipe the shared in-memory session once the last one closes.
     clearPrivateSession: (): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('browser:clear-private-session'),
+    // A bot's own browser profile: close its tabs and remove what it holds.
+    clearBotData: (botId: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke('browser:clear-bot-data', botId),
     // #517 backend choice — main owns the persisted value; renderer mirrors it
     getBackend: (): Promise<'builtin' | 'external' | 'chrome'> =>
       ipcRenderer.invoke('browser:get-backend'),

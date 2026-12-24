@@ -21,6 +21,8 @@ import { createWmuxServer } from '../index';
 import { getWorkspaceToken, noteScopedOutcome, runWithStaleIdentityHandler, setWorkspaceToken } from '../wmux-client';
 import { __resetPaneResolverForTesting } from '../paneResolver';
 import { browserWorkerAnswer } from '../../main/browser-session/botBrowserAccess';
+import { UNLISTED_TOOLS } from '../../shared/unlistedTools';
+import { BROWSER_WORKER_ARGUMENT_RULES, BROWSER_WORKER_REFUSED_TOOLS, BROWSER_WORKER_TOOLS } from '../../shared/botBrowser';
 
 async function connect(
   opts: { envWorkspaceHint?: string; envPtyHint?: string; commanderToken?: string } = {},
@@ -530,5 +532,29 @@ describe('a2a and computer tools — a claim that is gone after a wmux restart',
       ['{"ok":true}', false],
       ['{"ok":false,"error":{"code":"NOT_AUTHORIZED","message":"y"}}', true],
     ]);
+  });
+});
+
+describe('the browser worker\'s tool list', () => {
+  it('names every browser tool the full server has, once: given or refused (a new one fails here until it is)', async () => {
+    const { tools } = await (await connect()).listTools();
+    const browser = tools.filter((t) => t.name.startsWith('browser_'));
+    const all = [...browser.map((t) => t.name), ...UNLISTED_TOOLS.filter((n) => n.startsWith('browser_'))];
+    expect([...BROWSER_WORKER_TOOLS, ...BROWSER_WORKER_REFUSED_TOOLS].sort()).toEqual(all.sort());
+    // A rule on an argument that is gone or renamed would hold nothing.
+    for (const rule of BROWSER_WORKER_ARGUMENT_RULES) {
+      const shape = browser.find((t) => t.name === rule.tool)?.inputSchema.properties ?? {};
+      expect(Object.keys(shape), rule.tool).toContain(rule.argument);
+    }
+  });
+
+  it('is what its server lists, with ledger_update and nothing else', async () => {
+    process.env.WMUX_BROWSER_WORKER = '1';
+    try {
+      const { tools } = await (await connect()).listTools();
+      expect(tools.map((t) => t.name).sort()).toEqual([...BROWSER_WORKER_TOOLS, 'ledger_update'].sort());
+    } finally {
+      delete process.env.WMUX_BROWSER_WORKER;
+    }
   });
 });

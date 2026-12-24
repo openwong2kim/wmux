@@ -48,6 +48,11 @@ export default function BotPageBar() {
         <span className="bot-page-held">{words.held}</span>
         <Button size="sm" data-bot-page-hand-back onClick={act('handBack')}>{words.handBack}</Button>
       </div>
+      {state.outside && (
+        <div className="bot-page-row" role="status" data-bot-page-outside>
+          <span className="bot-page-prompt" title={words.outside}>{words.outside}</span>
+        </div>
+      )}
       {request && (
         <div className="bot-page-row bot-page-help" role="status">
           <span className="bot-page-dot" aria-hidden="true" />

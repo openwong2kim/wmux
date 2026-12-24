@@ -82,6 +82,9 @@ export interface BotWorker {
   /** The task's latest summary (for a worker waiting on input: what it
    *  waits for). */
   summary?: string;
+  /** The browser tab its open help request is about (a payment, a sign-in);
+   *  `summary` is then what the request asks. */
+  pageSurfaceId?: string;
 }
 
 interface ConversationBase {
@@ -189,6 +192,9 @@ export interface RoomConversation extends ConversationBase {
 
 export type Conversation = BotConversation | RoomConversation;
 
+/** Open browser help requests by the workspace that asked. */
+export type PageAsks = Readonly<Record<string, { surfaceId: string; prompt: string } | undefined>>;
+
 export interface BotsInput {
   bots: readonly FactoryBotRow[];
   /** The owner's live group chats. */
@@ -201,6 +207,8 @@ export interface BotsInput {
   /** Task workspace id → its attention class; open workspaces only. */
   workerClass: Readonly<Record<string, FleetAttentionClass | undefined>>;
   workspaceName: (workspaceId: string) => string | null;
+  /** Task workspace id → its open browser help request. */
+  pageAsks?: PageAsks;
   /** The bots are paused: the page is read-only, so nothing waits on it. */
   readOnly?: boolean;
   /** Deleted bots: each whose 1:1 holds messages gets a read-only row. */
@@ -468,6 +476,7 @@ export function botWorkers(
   workerClass: BotsInput['workerClass'],
   workspaceName: BotsInput['workspaceName'],
   tasks: readonly BotTaskView[] = [],
+  pageAsks: PageAsks = {},
 ): BotWorker[] {
   const out: BotWorker[] = [];
   const seen = new Set<string>();
@@ -480,11 +489,13 @@ export function botWorkers(
     if (!workspaceId || seen.has(workspaceId) || workspaceName(workspaceId) === null) continue;
     seen.add(workspaceId);
     const cls = workerClass[workspaceId] ?? 'running';
-    const needsInput = task.stage === 'needs_input';
-    const summary = task.summary?.trim();
+    const ask = pageAsks[workspaceId];
+    const needsInput = task.stage === 'needs_input' || !!ask;
+    const summary = ask?.prompt ?? task.summary?.trim();
     out.push({
       workspaceId, botId, name: task.title || (workspaceName(workspaceId) ?? workspaceId), cls,
       waiting: needsInput || WAITING_WORKER.has(cls), needsInput, taskId: task.taskId, ...(summary ? { summary } : {}),
+      ...(ask ? { pageSurfaceId: ask.surfaceId } : {}),
     });
   }
   // A workspace one of the bot's tasks names follows that task's stage: a
@@ -660,7 +671,7 @@ export function buildBots(input: BotsInput): BotsModel {
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
       ...inGroups.filter((g) => waitsHere(g.card)),
     ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
-    const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks);
+    const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks, input.pageAsks);
     // A waiting worker whose question the bot already asked counts once.
     const askedTasks = openQuestionTasks(asked, row.bot.id, input.threads);
     const held = input.readOnly ? [] : waitingWorkers(workers, askedTasks);
@@ -771,9 +782,9 @@ function newestOf<E extends { card: RoomCard }>(list: readonly E[]): E | undefin
 }
 
 /** The workers waiting on the owner that no open question already asks
- *  about (by task). Pure. */
+ *  about (by task); one that asks for a step on a page always. Pure. */
 export function waitingWorkers(workers: readonly BotWorker[], askedTasks: ReadonlySet<string>): BotWorker[] {
-  return workers.filter((w) => w.waiting && !(w.taskId && askedTasks.has(w.taskId)));
+  return workers.filter((w) => w.waiting && (!!w.pageSurfaceId || !(w.taskId && askedTasks.has(w.taskId))));
 }
 
 /** The rail badge: every 1:1 row's needs-you, summed. */

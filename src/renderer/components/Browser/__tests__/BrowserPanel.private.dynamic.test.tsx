@@ -27,13 +27,13 @@ function render(element: React.ReactElement): void {
   act(() => { root.render(element); });
 }
 
-function panel(partition: string): React.ReactElement {
+function panel(partition: string, isActive = true): React.ReactElement {
   return React.createElement(BrowserPanel, {
     surfaceId: 'surf-p',
     workspaceId: 'ws-test',
     initialUrl: 'https://example.com',
     partition,
-    isActive: true,
+    isActive,
     onClose: noop,
   });
 }
@@ -65,7 +65,7 @@ describe('a bot\'s tab', () => {
     (window as unknown as { electronAPI: unknown }).electronAPI = { browser: { botPages: { open } } };
     act(() => document.querySelector<HTMLButtonElement>('[data-bot-page-open]')?.click());
     window.electronAPI = before;
-    expect(open).toHaveBeenCalledWith('surf-p', expect.objectContaining({ words: { held: 'You have this page. The bot waits.', handBack: 'Hand back', done: 'Done', cancel: 'Cancel', asks: '{host} asks:', ok: 'OK' } }));
+    expect(open).toHaveBeenCalledWith('surf-p', expect.objectContaining({ words: { held: 'You have this page. The bot waits.', handBack: 'Hand back', done: 'Done', cancel: 'Cancel', asks: '{host} asks:', ok: 'OK', payment: expect.any(String), outside: expect.any(String) } }));
   });
 });
 

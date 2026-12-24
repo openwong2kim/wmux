@@ -26,7 +26,9 @@
  */
 
 import { botWorkerAgentPromptNote } from '../../shared/codexWorkerGuard';
-import { DEFAULT_RESEARCH_CRITERIA } from '../../shared/nonCodeTaskEvidence';
+import { DEFAULT_BROWSER_CRITERIA, DEFAULT_RESEARCH_CRITERIA } from '../../shared/nonCodeTaskEvidence';
+import { BROWSER_PRESET } from '../../shared/botBrowser';
+import { botBrowserSignedIn } from '../browser-session/BotBrowserState';
 import { ensureSecretHook } from '../git/secretHookHost';
 import { beginBotWorkerSpawn } from '../agents/botWorkerMergeGuard';
 import { mintSecretGrant, revokeSecretGrant } from '../factory/secretGrants';
@@ -431,6 +433,9 @@ export interface FanOutRequest {
   onDeferredLaunch?: (task: FanOutTaskResult, info: { remaining: number; outputBatchDir?: string }) => void;
   /** The fan-out preset the caller named, recorded on each task's ledger row. */
   preset?: string;
+  /** A browser task: whether outside text started the turn that asked for it.
+   *  Absent counts as yes. */
+  browserFromOutside?: boolean;
   /**
    * Check every task out DETACHED at this commit instead of branching from
    * origin's default branch (the verify preset: a worker gates a PR head
@@ -1347,6 +1352,7 @@ export class FanOutService {
         // A bot's research task runs here: its preset, thread, handoff,
         // launch check, agent slot and secrets as on a worktree.
         ...(req.preset ? { preset: req.preset } : {}),
+        ...(req.browserFromOutside !== undefined ? { browserFromOutside: req.browserFromOutside } : {}),
         ...(req.threadId ? { threadId: req.threadId } : {}),
         ...(req.handoffId ? { handoffId: req.handoffId } : {}),
       ...(req.workflow ? { workflow: req.workflow } : {}),
@@ -1523,6 +1529,8 @@ export class FanOutService {
     onLaunchFailed?: (task: FanOutTaskResult) => void;
     /** See FanOutRequest.preset. */
     preset?: string;
+    /** See FanOutRequest.browserFromOutside. */
+    browserFromOutside?: boolean;
     /** See FanOutRequest.checkout: the worktree is detached at this commit. */
     checkout?: { sha: string };
     /** See FanOutRequest.threadId. */
@@ -2044,7 +2052,7 @@ export class FanOutService {
     // A bot's worker: pty:create knows it from this mark, not from the origin
     // the renderer hands back (agents/botWorkerMergeGuard).
     const releaseBotSpawn = ctx.requester?.kind === 'bot'
-      ? beginBotWorkerSpawn(ctx.verifiedWorkspaceId, cwd, ctx.requester.botId ? { botId: ctx.requester.botId, taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}) } : undefined)
+      ? beginBotWorkerSpawn(ctx.verifiedWorkspaceId, cwd, ctx.requester.botId ? { botId: ctx.requester.botId, taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}), ...(ctx.preset === BROWSER_PRESET ? { browser: true as const } : {}) } : undefined)
       : () => undefined;
     try {
       const spawned = await this.renderer.spawnWorkspace({
@@ -2205,6 +2213,7 @@ export class FanOutService {
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),
                 ...(ctx.preset === 'research' ? { criteria: [...DEFAULT_RESEARCH_CRITERIA] } : {}),
+                ...(ctx.preset === BROWSER_PRESET ? { browser: { source: 'bot' as const, ...(botBrowserSignedIn(ctx.requester?.botId ?? '') ? { signedIn: true as const } : {}), ...(ctx.browserFromOutside !== false ? { fromOutside: true as const } : {}) }, criteria: [...DEFAULT_BROWSER_CRITERIA] } : {}),
                 ...(nestedTree?.root ? { root: nestedTree.root } : {}),
                 ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
                 ...(rowDepth ? { depth: rowDepth } : {}),
@@ -2560,6 +2569,8 @@ export class FanOutService {
     /** The task's signed-in connections (its ledger row): each must still be
      *  among `connectors`, and gets a new gateway lease in the new pane. */
     gatewayConnectors?: string[];
+    /** A browser task (its ledger row): the new pane gets its tools again. */
+    browser?: true;
   }): Promise<{ workspaceId: string; ptyId: string } | { error: string }> {
     const connectors = input.connectors ?? [];
     const gatewayConnectors = input.gatewayConnectors ?? [];
@@ -2606,7 +2617,7 @@ export class FanOutService {
       return { error: (err as Error).message };
     }
     getSecretUseLog()?.paneReplaced(input.taskId);
-    const releaseBotSpawn = beginBotWorkerSpawn(input.ownerWorkspaceId, input.cwd, { botId: input.botId, taskId: input.taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}) });
+    const releaseBotSpawn = beginBotWorkerSpawn(input.ownerWorkspaceId, input.cwd, { botId: input.botId, taskId: input.taskId, ...(connectors.length > 0 ? { connectors } : {}), ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}), ...(input.browser ? { browser: true as const } : {}) });
     let spawned: Awaited<ReturnType<FanOutRendererPort['spawnWorkspace']>>;
     let launchFailed = true;
     try {

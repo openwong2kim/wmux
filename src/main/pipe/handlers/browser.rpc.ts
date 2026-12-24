@@ -7,7 +7,9 @@ import { noteChromeProfileUse } from '../../browser-session/profileFallback';
 import { logNotificationFailure } from '../../notification/notificationFailure';
 import { osToastsAllowed } from '../../notification/osToastGate';
 import { IPC } from '../../../shared/constants';
-import { HelpRequests } from '../../browser-session/HelpRequests';
+import { HelpAlreadyPendingError, HelpRequests } from '../../browser-session/HelpRequests';
+import { paymentPageOf } from '../../browser-session/paymentPage';
+import { noteOwnerActedInTab, noteOwnerLeftTab, noteWorkerTypedPassword } from '../../browser-session/BotBrowserState';
 import { runsInPartition } from '../../browser-session/botBrowserSession';
 import type { BrowserWorkerGrant } from '../../../shared/botBrowser';
 import { grantCovers } from '../../browser-session/dangerousActionConsent';
@@ -16,6 +18,8 @@ import { buildDomSnapshotExpression, readDomSnapshotPayload } from '../../../mcp
 import type { RefDescriptor } from '../../../mcp/playwright/refDescriptors';
 import { RPC_FRAME_CAP, isFrameGoneError, type RpcFrameAnswer } from '../../../mcp/playwright/rpcFrames';
 import {
+  BROWSER_HELP_MAX_TIMEOUT_MS,
+  BROWSER_HELP_PAYMENT_PROMPT,
   buildHelpHighlightExpression,
   buildHelpProbeExpression,
   buildHelpUnhighlightExpression,
@@ -117,11 +121,11 @@ import { buildUserAgentOverride } from '../../../shared/uaMetadata';
 import { PRIVATE_BROWSER_PARTITION } from '../../../shared/privateBrowser';
 import { WebviewCdpManager } from '../../browser-session/WebviewCdpManager';
 import { BrowserCaptureManager } from '../../browser-session/BrowserCaptureManager';
-import { validateResolvedNavigationUrl } from '../../security/navigationPolicy';
+import { leadsToThisComputer, validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
 import { isPasteKey, parsePageKey } from './cdpKeys';
-import { botPagesSupported } from '../../browser-session/BotPages';
-import { addressWithoutQuery } from '../../../shared/botPages';
+import { addressWithoutQuery, botPagesSupported } from '../../../shared/botPages';
+import { asksWhatIsTyped, maskedWorldsOf, NO_PICTURE, personActs, readsMasked, sleepsMasked, withoutTypedAddress } from '../../browser-session/maskedReads';
 import { frameSessionsOf, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
@@ -1347,15 +1351,60 @@ function frameWorldsOf(wc: WebContents): FrameWorlds {
   return worlds;
 }
 
+/** A person's input on a page, and looking at it, as a bot's browser worker
+ *  does them (paymentStop). */
+const BOT_INPUT_METHODS: ReadonlySet<string> = new Set(['browser.click.cdp', 'browser.type.cdp', 'browser.press.cdp', 'browser.hover.cdp', 'browser.drag.cdp']);
+/** Calls that may name an address to open. */
+const BOT_OPEN_METHODS: ReadonlySet<string> = new Set(['browser.open', 'browser.navigate', 'browser.tabs']);
+const LOOPBACK_REFUSED = 'BROWSER_ADDRESS_REFUSED: a browser task does not open or act on pages of this computer (localhost). An ordinary worker does that: say so in your report, and go on with another page.';
+/** Leaving or closing a page. */
+const BOT_LEAVE_METHODS: ReadonlySet<string> = new Set(['browser.navigate', 'browser.goBack', 'browser.close']);
+/** How long the answer about an address serves (addressStop). */
+const ADDRESS_VERDICT_MS = 30_000;
+/** How long a page has been there before a browser worker acts on it. */
+const PAGE_SETTLE_MS = 4_000;
+/** The longest a worker's call is held before its input is sent, and once more
+ *  before a press. */
+const WORKER_STOP_MS = 6_000;
+const PRESS_STOP_MS = 1_500;
+/** From when a worker's call arrives, what it waited for its tab included: no
+ *  input is sent later. Inside the MCP client's 10 s, after which the worker
+ *  may try again what would otherwise still happen. */
+const WORKER_INPUT_MS = 8_500;
+/** When each worker's call under way must have sent its input. */
+const inputDeadlines = new WeakMap<RpcContext, number>();
+const inputDeadline = (ctx: RpcContext | undefined): number => (ctx && inputDeadlines.get(ctx)) ?? Infinity;
+/** Asked right before any input. */
+const inputInTime = (method: string, ctx: RpcContext | undefined): void => {
+  if (Date.now() > inputDeadline(ctx)) throw new Error(`${method}: BROWSER_PAGE_BUSY: the page took too long, so nothing was sent to it. Take a new snapshot, then try again.`);
+};
+const settlesBy = <T>(until: number, p: Promise<T>, late: T): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([p, new Promise<T>((resolve) => { timer = setTimeout(() => resolve(late), Math.max(0, until - Date.now())); })])
+    .finally(() => clearTimeout(timer));
+};
+const BOT_LOOK_METHODS: ReadonlySet<string> = new Set(['browser.evaluate', 'browser.frames.read', 'browser.screenshot']);
+
+/** The worlds an agent's reads of frames run in: on a page a person worked in,
+ *  one that shows their fields only as filled or empty (maskedReads.ts). */
+function readWorldsOf(wc: WebContents): FrameWorlds {
+  return readsMasked(wc) ? maskedWorldsOf(wc, cdpSendOf(wc)) : frameWorldsOf(wc);
+}
+
 /** Said with a press that went out but left no trace: not an error, since the
  *  page may have acted on it and pressing again would do it twice. */
 const KEY_UNSEEN_NOTE = 'The page gave no sign of the key; look before pressing it again.';
 
-function typingPageOf(wc: WebContents): TypingPage {
+/** The tab each browser worker's call types into. */
+const passwordTabOf = new WeakMap<RpcContext, string>();
+
+function typingPageOf(wc: WebContents, method: string, ctx?: RpcContext): TypingPage {
   const send: TypingPage['send'] = (method, params, sessionId) => (
     sessionId === undefined ? wc.debugger.sendCommand(method, params) : wc.debugger.sendCommand(method, params, sessionId)
   ) as Promise<unknown>;
-  return { contents: wc, send, worlds: frameWorldsOf(wc), frames: frameSessionsOf(wc), stopIfHeld };
+  const surfaceId = ctx?.browserWorker ? passwordTabOf.get(ctx) : undefined;
+  const onPassword = surfaceId === undefined ? undefined : () => noteWorkerTypedPassword(surfaceId);
+  return { contents: wc, send, worlds: frameWorldsOf(wc), frames: frameSessionsOf(wc), stopIfHeld: () => { stopIfHeld(); inputInTime(method, ctx); }, ...(onPassword && { onPassword }) };
 }
 
 /** The frame a call names, from its params, or undefined for the top document. */
@@ -1455,7 +1504,7 @@ async function readFrameListings(
   signal: AbortSignal | undefined,
 ): Promise<{ frames: RpcFrameAnswer[]; nextRef: number }> {
   const send = cdpSendOf(wc);
-  const worlds = frameWorldsOf(wc);
+  const worlds = readWorldsOf(wc);
   const deadline = Date.now() + FRAMES_READ_DEADLINE_MS;
   let seed = req.seed;
   let spent = 0;
@@ -1544,6 +1593,17 @@ async function frameTargetPoint(
     await movePointerTo(wc, webContentsId, point.x, point.y);
     if (!(await target.hits(point))) throw refuse(point);
     return point;
+  } finally {
+    await target.release();
+  }
+}
+
+/** Whether `point` is still on `selector` in that frame. */
+async function frameTargetHit(wc: WebContents, frame: { frameId: string; loaderId?: string }, selector: string, point: FramePoint): Promise<boolean> {
+  const target = await FrameTarget.resolve(cdpSendOf(wc), frameWorldsOf(wc), frame.frameId, frame.loaderId, selector);
+  if (!(target instanceof FrameTarget)) return false;
+  try {
+    return await target.hits(point);
   } finally {
     await target.release();
   }
@@ -2274,6 +2334,124 @@ export function registerBrowserRpc(
     throw new Error(`${method}: BROWSER_NO_TARGET: this bot has no browser tab open. Open one with browser_open first.`);
   };
 
+  /** A link or a redirect may lead where the worker could not open a page
+   *  itself: it neither acts nor looks there. One answer per address serves a
+   *  while, since a wait asks many times a second. */
+  const addressVerdicts = new Map<string, { at: number; refuse: string | null }>();
+  const addressStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, until: number): Promise<void> => {
+    // What it asks to open: this computer's own pages too are not a browser
+    // task's. Any other verdict is the handler's to give.
+    const asked = typeof params['url'] === 'string' && BOT_OPEN_METHODS.has(method) ? params['url'] : '';
+    if (asked && (await settlesBy(until, leadsToThisComputer(asked), false))) throw new Error(`${method}: ${LOOPBACK_REFUSED}`);
+    if (!BOT_INPUT_METHODS.has(method) && !BOT_LOOK_METHODS.has(method)) return;
+    const target = webviewCdpManager.getTarget(typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined, grant.workspaceId);
+    const url = (target && webContents.fromId(target.webContentsId))?.getURL() ?? '';
+    if (!/^https?:/i.test(url)) return;
+    let origin: string;
+    try { origin = new URL(url).origin; } catch { return; }
+    let verdict = addressVerdicts.get(origin);
+    if (!verdict || Date.now() - verdict.at > ADDRESS_VERDICT_MS) {
+      const late = Symbol('late');
+      const r = await settlesBy<Awaited<ReturnType<typeof validateResolvedNavigationUrl>> | typeof late>(until, validateResolvedNavigationUrl(origin, navigationPolicy()), late);
+      const own = r === late ? late : await settlesBy<boolean | typeof late>(until, leadsToThisComputer(origin), late);
+      if (r === late || own === late) throw new Error(`${method}: BROWSER_PAGE_BUSY: the page's address could not be checked in time, so nothing was done. Try again.`);
+      // An address that does not resolve now shows no page of its own.
+      verdict = { at: Date.now(), refuse: own ? LOOPBACK_REFUSED : r.valid || r.unresolved ? null : `BROWSER_ADDRESS_REFUSED: the page led to an address a browser worker may not open (${r.reason ?? 'not allowed'}). Go back, or open another page.` };
+      addressVerdicts.delete(origin);
+      addressVerdicts.set(origin, verdict);
+      if (addressVerdicts.size > MAX_LIFECYCLE_TARGETS) addressVerdicts.delete(addressVerdicts.keys().next().value as string);
+    }
+    if (verdict.refuse) throw new Error(`${method}: ${verdict.refuse}`);
+  };
+
+  /** On a page that takes a payment a browser worker's input is refused and
+   *  the owner is asked to finish there. It never sees a card number: it does
+   *  not look at the tab while they do, nor while a card field holds
+   *  something, and takes no picture of such a page (a payment form of
+   *  another site cannot be read, so whether it is filled is not known). */
+  /** Tabs that showed a payment (paymentPageOf `strict`). */
+  const paidTabs = new Set<string>();
+  const paymentStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext, until = Date.now() + WORKER_STOP_MS, wait = true): Promise<void> => {
+    // A yes prepared for the page's next question acts as a press does.
+    const input = BOT_INPUT_METHODS.has(method) || (method === 'browser.evaluate' && params['input'] === true)
+      || (method === 'browser.dialog.arm' && params['accept'] === true);
+    // Leaving or closing the page would cut the owner's payment off half way.
+    const leaves = BOT_LEAVE_METHODS.has(method) || (method === 'browser.tabs' && params['action'] === 'close');
+    if (!input && !leaves && !BOT_LOOK_METHODS.has(method)) return;
+    const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : '';
+    const { workspaceId } = grant;
+    const stop = (): Error => new Error(`${method}: BROWSER_PAYMENT_PAGE: this page takes a payment, so it is the owner's to finish, and wmux asked them. Do not retry; call browser_request_help, which waits for their answer, then take a new snapshot.`);
+    if (helpRequests.pendingPayment(workspaceId, surfaceId)) throw stop();
+    if (leaves) return;
+    const target = webviewCdpManager.getTarget(surfaceId, workspaceId);
+    const wc = target ? webContents.fromId(target.webContentsId) : undefined;
+    if (!wc || wc.isDestroyed()) return; // the handler says so
+    const send = cdpSendOf(wc);
+    const look = () => settlesBy(until, paymentPageOf({
+      addresses: () => wc.mainFrame.framesInSubtree.map((f) => f.url),
+      topFrameId: async () => ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id,
+      send,
+      worlds: frameWorldsOf(wc),
+      strict: paidTabs.has(surfaceId),
+      others: frameSessionsOf(wc).all().map((id): CdpSend => (m, p) => wc.debugger.sendCommand(m, p, id) as Promise<unknown>),
+    }), { found: 'unknown' as const, ageMs: 0 });
+    let { found, ageMs } = await look();
+    // A payment form is often added a moment after the page: input waits until
+    // the page has been there a while, then looks again. Past `until` nothing
+    // is sent: the caller may have given up on this call and try again.
+    while (wait && input && found === 'none' && ageMs < PAGE_SETTLE_MS && Date.now() + PAGE_SETTLE_MS - ageMs < until) {
+      await new Promise((resolve) => setTimeout(resolve, PAGE_SETTLE_MS - ageMs));
+      ({ found, ageMs } = await look());
+    }
+    if (input && found === 'none' && ageMs < PAGE_SETTLE_MS) found = 'unknown';
+    if (found === 'none' || (found === 'payment' && !input && method !== 'browser.screenshot')) return;
+    if (found === 'unknown') throw new Error(`${method}: BROWSER_PAGE_BUSY: the page did not answer or has just changed, so nothing was sent to it. Take a new snapshot, then try again.`);
+    if (!input) {
+      throw new Error(`${method}: BROWSER_PAYMENT_PAGE: ${found === 'filled'
+        ? 'a card field of this page is filled in, so the page is not shown to you. Go on from another page, or report where you stopped.'
+        : 'no picture is taken of a page that takes a payment. Read it with browser_snapshot.'}`);
+    }
+    const origin = browserHelpOrigin(wc.getURL());
+    paidTabs.add(surfaceId);
+    try {
+      helpRequests.create({
+        workspaceId,
+        surfaceId,
+        kind: 'payment',
+        prompt: BROWSER_HELP_PAYMENT_PROMPT,
+        ...(grant.fromOutside && { outside: true as const }),
+        timeoutMs: BROWSER_HELP_MAX_TIMEOUT_MS,
+        ...(callerPaneOf(ctx) !== undefined && { requesterPtyId: callerPaneOf(ctx) }),
+        ...(origin !== undefined && { origin }),
+      });
+    } catch (err) {
+      // Another request of this tab is open: the owner is asked already.
+      if (!(err instanceof HelpAlreadyPendingError)) throw err;
+      throw stop();
+    }
+    void revealHelpSurface(workspaceId, surfaceId, BROWSER_HELP_PAYMENT_PROMPT, () => Promise.reject(new Error('built-in only')));
+    throw stop();
+  };
+
+  /** What stops a browser worker's call. The address is read again after the
+   *  payment check, whose wait is long enough for a page to lead elsewhere. */
+  const workerStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext, stopMs = WORKER_STOP_MS, wait = true): Promise<void> => {
+    const until = Math.min(Date.now() + stopMs, inputDeadline(ctx));
+    await addressStop(method, params, grant, until);
+    await paymentStop(method, params, grant, ctx, until, wait);
+    await addressStop(method, params, grant, until);
+  };
+  /** Once more right before a press, whose way to the target takes a moment.
+   *  No waiting here: a page that is new by now is not the one the target was
+   *  found on, so nothing is pressed. `onTarget`: the page may also have
+   *  moved under the point meanwhile (a banner came in). */
+  const pressStop = async (method: RpcMethod, params: Record<string, unknown>, surfaceId: string, ctx: RpcContext | undefined, onTarget: () => Promise<boolean>): Promise<void> => {
+    if (!ctx?.browserWorker) return;
+    await workerStop(method, { ...params, surfaceId }, ctx.browserWorker, ctx, PRESS_STOP_MS, false);
+    if (!(await onTarget())) throw new Error(`${method}: the target moved, or something came over it, so nothing was pressed. Take a new snapshot, then try again.`);
+    inputInTime(method, ctx);
+  };
+
   /** A call that names a bot's tab and is not that bot's worker's (which
    *  botTabCall answers) nor the owner's: null, or its refusal. */
   const botTabRefusal = (method: RpcMethod, params: Record<string, unknown>, ctx: RpcContext | undefined): Error | null => {
@@ -2282,23 +2460,52 @@ export function registerBrowserRpc(
     return new Error(`${method}: BROWSER_NOT_OWNED: that tab is a bot's own. Do not retry; use a tab from browser_tabs list.`);
   };
 
+  /** The live pages of the bot a worker works for. */
+  const botPagesNow = (grant: BrowserWorkerGrant): WebContents[] => webviewCdpManager.listTargets()
+    .filter((t) => webviewCdpManager.botOfTab?.(t.surfaceId) === grant.botId)
+    .flatMap((t) => webContents.fromId(t.webContentsId) ?? []);
+
+  /** The person types or taps in a bot's tab from their phone: what they put in
+   *  is theirs, as in the window (BotPages.show). Before the input. */
+  const personInTab = (method: RpcMethod, params: Record<string, unknown>, ctx: RpcContext | undefined): void => {
+    if (!ctx?.person || !BOT_INPUT_METHODS.has(method)) return;
+    const target = webviewCdpManager.getTarget(typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined, typeof params['workspaceId'] === 'string' ? params['workspaceId'] : undefined);
+    const page = target && webviewCdpManager.botOfTab?.(target.surfaceId) ? webContents.fromId(target.webContentsId) : undefined;
+    if (!target || !page || page.isDestroyed()) return;
+    personActs(page);
+    noteOwnerActedInTab(target.surfaceId);
+  };
+
   const router: Pick<RpcRouter, 'register'> = {
     register: (method, handler) =>
       rawRouter.register(method, (params, ctx) => {
         if (ctx?.browserWorker) {
+          inputDeadlines.set(ctx, Date.now() + WORKER_INPUT_MS);
           return botTabCall(method, params, ctx.browserWorker)
+            .then(async (own) => {
+              if (!('answer' in own)) await workerStop(method, own.params, ctx.browserWorker as BrowserWorkerGrant, ctx);
+              return own;
+            })
             // The browser_tabs tool shows a thrown error as a passing fault.
             .catch((err) => {
               if (method !== 'browser.tabs') throw err;
               return { answer: browserTabsError('BROWSER_TABS_SCOPE_REFUSED', err instanceof Error ? err.message : String(err)) };
             })
-            .then((own) => ('answer' in own ? own.answer : handler(own.params, ctx)));
+            .then((own) => {
+              if ('answer' in own) return own.answer;
+              const asked = Object.entries(own.params).some(([key, s]) => /selector$/i.test(key) && typeof s === 'string' && asksWhatIsTyped(s));
+              if (asked && botPagesNow(ctx.browserWorker as BrowserWorkerGrant).some(readsMasked)) throw new Error(`${method}: BROWSER_FIELD_MASKED: the user had this page open, so a selector cannot ask what a field holds. Use a ref from browser_snapshot.`);
+              if (typeof own.params['surfaceId'] === 'string') passwordTabOf.set(ctx, own.params['surfaceId']);
+              return handler(own.params, ctx);
+            })
+            .then((answer) => withoutTypedAddress(answer, botPagesNow(ctx.browserWorker as BrowserWorkerGrant)));
         }
         const answerRefused = (refused: Error): Promise<unknown> => (method === 'browser.tabs'
           ? Promise.resolve(browserTabsError('BROWSER_TABS_SCOPE_REFUSED', refused.message))
           : Promise.reject(refused));
         const refused = botTabRefusal(method, params, ctx);
         if (refused) return answerRefused(refused);
+        personInTab(method, params, ctx);
         // Before anything this call resolves: what browser.cdp.info checks a relay grant against.
         if (ctx) grantMarks.set(ctx, { sweep: relaySweepMark(), epoch: browserPolicy?.store.epoch?.() });
         // Legacy (nothing ever protected): call straight through, not even a
@@ -2747,7 +2954,8 @@ export function registerBrowserRpc(
   // not wait on (or fail with) the CDP domain enable.
   // A bot's page a person has: ordinary tabs are as before.
   const personHas = (surfaceId: string): boolean => !!webviewCdpManager.botOfTab?.(surfaceId) && agentControl?.get(surfaceId).mode === 'user';
-  captureManager.personHolds = (webContentsId) => webviewCdpManager.listTargets().some((t) => t.webContentsId === webContentsId && personHas(t.surfaceId));
+  captureManager.personHolds = (webContentsId) => readsMasked(webContents.fromId(webContentsId))
+    || webviewCdpManager.listTargets().some((t) => t.webContentsId === webContentsId && personHas(t.surfaceId));
   webviewCdpManager.setDialogNoteSink?.((webContentsId, note) => captureManager.noteDialog(webContentsId, note));
   webviewCdpManager.setCaptureAttach((webContentsId) => {
     void captureManager.ensure(webContentsId).catch(() => {
@@ -2767,6 +2975,8 @@ export function registerBrowserRpc(
     const surfaceId = target.surfaceId;
     const timer = setTimeout(() => {
       if (webviewCdpManager.getTarget(surfaceId) || webviewCdpManager.isDiscarded(surfaceId)) return;
+      // The window closed with its pages: a bot's tab comes back with it.
+      if (target.botId && !getWindow()) return;
       agentControl.forget(surfaceId);
     }, AGENT_CONTROL_CLOSE_GRACE_MS);
     timer.unref?.();
@@ -2940,6 +3150,16 @@ export function registerBrowserRpc(
     // client gives up after 10s) and the row's removal at settle — so an
     // unbounded read would strand both.
     const run = async (): Promise<unknown> => {
+      if (readsMasked(wc)) {
+        try {
+          const send = cdpSendOf(wc);
+          const top = ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
+          const read = await evaluateInFrame(send, maskedWorldsOf(wc, send), top, expression);
+          return 'value' in read ? read.value : null;
+        } catch {
+          return null;
+        }
+      }
       try {
         const cdpResult = (await wc.debugger.sendCommand('Runtime.evaluate', {
           expression,
@@ -2992,6 +3212,10 @@ export function registerBrowserRpc(
         ...(typeof shaped.url === 'string' && { url: shaped.url }),
         matched: shaped.matched === true,
       };
+    },
+    finished: (surfaceId) => {
+      noteOwnerActedInTab(surfaceId);
+      noteOwnerLeftTab(surfaceId);
     },
     clearHighlight: async (record) => {
       if (record.ref === undefined) return;
@@ -3147,6 +3371,9 @@ export function registerBrowserRpc(
         );
       }
     }
+    // A browser worker stopped at a payment waits on the request main opened.
+    const paying = ctx?.browserWorker && surfaceId ? helpRequests.pendingPayment(workspaceId, surfaceId) : null;
+    if (paying) return { ...paying, highlighted: null };
     const rawRef = params['ref'];
     const refRequested = typeof rawRef === 'string' && rawRef.length > 0;
     const ref = isHelpRef(rawRef) ? rawRef : undefined;
@@ -3173,6 +3400,7 @@ export function registerBrowserRpc(
         workspaceId,
         ...(surfaceId !== undefined && { surfaceId }),
         prompt: typeof params['prompt'] === 'string' ? params['prompt'] : '',
+        ...(ctx?.browserWorker?.fromOutside && { outside: true as const }),
         ...(ref !== undefined && { ref }),
         ...(typeof params['timeoutMs'] === 'number' && { timeoutMs: params['timeoutMs'] }),
         ...(completion !== undefined && { completion }),
@@ -3213,7 +3441,10 @@ export function registerBrowserRpc(
     const workspaceId = helpWorkspace('browser.help.cancel', params, ctx);
     const requestId = typeof params['requestId'] === 'string' ? params['requestId'] : '';
     if (!requestId) throw new Error('browser.help.cancel: missing required param "requestId".');
-    const status = await helpRequests.cancel(requestId, workspaceId);
+    // A payment is the owner's to end, not the worker's.
+    const status = ctx?.browserWorker && helpRequests.isPayment(requestId)
+      ? await helpRequests.status(requestId, workspaceId)
+      : await helpRequests.cancel(requestId, workspaceId);
     if (!status) throw new Error(`browser.help.cancel: no help request ${requestId} in this workspace.`);
     return status;
   });
@@ -3927,7 +4158,7 @@ export function registerBrowserRpc(
     const listed = (rendered as { tabs?: Array<{ botId?: unknown; surfaceId?: unknown; url?: unknown }> } | null | undefined)?.tabs;
     if (action === 'list' && ctx?.operator !== true && Array.isArray(listed)) {
       return applyBuiltinOpeners({ ...(rendered as object), tabs: listed.filter((t) => t.botId === ctx?.browserWorker?.botId)
-        .map((t) => (typeof t.surfaceId === 'string' && typeof t.url === 'string' && personHas(t.surfaceId) ? { ...t, url: addressWithoutQuery(t.url) } : t)) }, openerKeyOf(params));
+        .map((t) => (typeof t.surfaceId === 'string' && typeof t.url === 'string' && (personHas(t.surfaceId) || sleepsMasked(t.surfaceId, t.url)) ? { ...t, url: addressWithoutQuery(t.url) } : t)) }, openerKeyOf(params));
     }
     // The renderer owns the pane tree; main owns who opened what. Stamping the
     // opener on the way back is what lets `browser_tabs list` mark a row as the
@@ -4055,6 +4286,13 @@ export function registerBrowserRpc(
     // unsaid-target fallback uses — and so is one this connection opened, even
     // when it is not the first in the tree. A caller with no opener key (the
     // CLI, a person's pane button) keeps the old behavior exactly.
+    if (ctx?.browserWorker) {
+      // The tab this open would take the page of, when the owner has it.
+      const mine = await reusableBuiltinSurface(ctx.browserWorker.workspaceId, openerKey ?? '', false, ctx.browserWorker.botId);
+      const hold = mine.kind === 'mine' ? agentControl?.refusal(mine.surfaceId, 'browser.open') : null;
+      if (hold) throw hold;
+      if (mine.kind === 'mine') await paymentStop('browser.navigate', { surfaceId: mine.surfaceId }, ctx.browserWorker, ctx);
+    }
     if (openerKey && workspaceId) {
       const reusable = await reusableBuiltinSurface(workspaceId, openerKey, wantPrivate, ctx?.browserWorker?.botId);
       if (reusable.kind === 'blocked' || (reusable.kind === 'mine' && !reusable.first)) {
@@ -5018,7 +5256,7 @@ export function registerBrowserRpc(
    * Capture a screenshot of the webview, or of one element cropped to its box.
    * params: { surfaceId?: string, fullPage?: boolean, selector?: string }
    */
-  registerLeased('browser.screenshot', async (params, scope) => {
+  registerLeased('browser.screenshot', async (params, scope, ctx) => {
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
     const fullPage = params['fullPage'] === true;
     const selector = params['selector'];
@@ -5041,6 +5279,9 @@ export function registerBrowserRpc(
 
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.screenshot: WebContents unavailable');
+    // Hiding what was typed would miss some of it (a page's own animations, parts it keeps closed).
+    // The person themself sees it on their phone.
+    if (!ctx?.person && readsMasked(wc)) throw new Error(NO_PICTURE);
 
     if (typeof selector === 'string') {
       return captureElement(wc, selector, { jpeg: wantsJpeg, quality, scale });
@@ -5109,7 +5350,7 @@ export function registerBrowserRpc(
    * params: { expression: string, surfaceId?: string, timeoutMs?: number }
    * `timeoutMs` ends a script that runs longer, and it is not run a second time.
    */
-  registerLeased('browser.evaluate', async (params, scope) => {
+  registerLeased('browser.evaluate', async (params, scope, ctx) => {
     const expression = typeof params['expression'] === 'string' ? params['expression'] : '';
     if (!expression) throw new Error('browser.evaluate: missing "expression"');
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
@@ -5120,14 +5361,25 @@ export function registerBrowserRpc(
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.evaluate: WebContents unavailable');
 
+    if (params['input'] === true) inputInTime('browser.evaluate', ctx);
+
     // A frame is read in its own isolated world, never in the top document:
     // no executeJavaScript fallback here, which would run in the wrong one.
     // An unreachable frame (another process) is an answer, not an error.
     const frame = frameParam(params);
-    if (frame) return evaluateInFrame(cdpSendOf(wc), frameWorldsOf(wc), frame.frameId, expression, frame.loaderId);
+    if (frame) return evaluateInFrame(cdpSendOf(wc), readWorldsOf(wc), frame.frameId, expression, frame.loaderId);
 
     const timeoutMs = params['timeoutMs'];
     const timeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? Math.min(timeoutMs, 60_000) : undefined;
+
+    if (readsMasked(wc)) {
+      const send = cdpSendOf(wc);
+      const top = ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
+      const read = await evaluateInFrame(send, maskedWorldsOf(wc, send), top, expression, undefined, timeout);
+      // Never the page's own world instead: that one shows everything.
+      if ('unreachable' in read) throw new Error(`browser.evaluate: BROWSER_PAGE_BUSY: the page could not be read (${read.unreachable}). Take a new snapshot, then try again.`);
+      return read;
+    }
 
     // Use CDP Runtime.evaluate for reliable execution (executeJavaScript can fail silently)
     try {
@@ -5309,7 +5561,7 @@ export function registerBrowserRpc(
    * This simulates real keyboard input, which works with React/controlled inputs.
    * params: { text: string, surfaceId?: string }
    */
-  registerLeased('browser.type.cdp', async (params, scope) => {
+  registerLeased('browser.type.cdp', async (params, scope, ctx) => {
     const text = typeof params['text'] === 'string' ? params['text'] : '';
     if (!text) throw new Error('browser.type.cdp: missing "text"');
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
@@ -5321,7 +5573,7 @@ export function registerBrowserRpc(
     if (!wc || wc.isDestroyed()) throw new Error('browser.type.cdp: WebContents unavailable');
 
     // As one insertion: handles CJK, React inputs, etc.
-    await insertPageText(typingPageOf(wc), text);
+    await insertPageText(typingPageOf(wc, 'browser.type.cdp', ctx), text);
     return { ok: true, text };
   });
 
@@ -5332,7 +5584,7 @@ export function registerBrowserRpc(
    * that in-process frame's document and the press point is hit-checked first.
    * params: { x?: number, y?: number, selector?: string, frameId?: string, loaderId?: string, surfaceId?: string }
    */
-  registerLeased('browser.click.cdp', async (params, scope) => {
+  registerLeased('browser.click.cdp', async (params, scope, ctx) => {
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
     const selector = typeof params['selector'] === 'string' ? params['selector'] : undefined;
 
@@ -5351,10 +5603,12 @@ export function registerBrowserRpc(
     const presses = params['clickCount'] === 2 ? 2 : 1;
     const touch = presses === 1 && touchPresetActive(wc);
 
+    let onTarget = async (): Promise<boolean> => true;
     const frame = frameParam(params);
     if (frame && !selector) throw new Error('browser.click.cdp: "frameId" needs a "selector"');
     if (frame && selector) {
       const point = await frameTargetPoint(wc, target.webContentsId, frame, selector, 'browser.click.cdp', !touch);
+      onTarget = () => frameTargetHit(wc, frame, selector, point);
       x = point.x;
       y = point.y;
     } else if (selector) {
@@ -5368,11 +5622,14 @@ export function registerBrowserRpc(
       const point = touch
         ? await touchTargetPoint(wc, selector, 'browser.click.cdp')
         : await approachElement(wc, target.webContentsId, selector, 'browser.click.cdp');
+      onTarget = () => pointIsOnTarget(wc, selector, point);
       x = point.x;
       y = point.y;
     } else if (!touch) {
       await movePointerTo(wc, target.webContentsId, x, y);
     }
+
+    await pressStop('browser.click.cdp', params, target.surfaceId, ctx, onTarget);
 
     if (touch) {
       try {
@@ -5447,7 +5704,7 @@ export function registerBrowserRpc(
    * enter through the browser's own input pipeline and carry no such marker.
    * params: { selector: string, surfaceId?: string }
    */
-  registerLeased('browser.hover.cdp', async (params, scope) => {
+  registerLeased('browser.hover.cdp', async (params, scope, ctx) => {
     const selector = typeof params['selector'] === 'string' ? params['selector'] : '';
     if (!selector) throw new Error('browser.hover.cdp: missing "selector"');
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
@@ -5458,6 +5715,7 @@ export function registerBrowserRpc(
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.hover.cdp: WebContents unavailable');
 
+    inputInTime('browser.hover.cdp', ctx);
     const point = await approachElement(wc, target.webContentsId, selector, 'browser.hover.cdp');
     // Still a mouse move under a touchscreen preset, deliberately: a hover has
     // no touch equivalent, and refusing would turn every hover-gated menu into
@@ -5474,7 +5732,7 @@ export function registerBrowserRpc(
    * never reach anything built on pointer events rather than HTML5 drag-drop.
    * params: { sourceSelector: string, targetSelector: string, surfaceId?: string }
    */
-  registerLeased('browser.drag.cdp', async (params, scope) => {
+  registerLeased('browser.drag.cdp', async (params, scope, ctx) => {
     const sourceSelector = typeof params['sourceSelector'] === 'string' ? params['sourceSelector'] : '';
     const targetSelector = typeof params['targetSelector'] === 'string' ? params['targetSelector'] : '';
     if (!sourceSelector || !targetSelector) {
@@ -5514,6 +5772,8 @@ export function registerBrowserRpc(
         `— it is moving, or something is covering it. Refusing to drag what is there instead.${touch ? '' : DRAG_POINTER_MOVED}`,
       );
     }
+
+    await pressStop('browser.drag.cdp', params, target.surfaceId, ctx, async () => (await pointIsOnTarget(wc, sourceSelector, from)) && pointIsOnTarget(wc, targetSelector, to));
 
     // A drag under a touchscreen preset is a finger sliding across the glass:
     // the same three phases as below, on the input the emulated device has.
@@ -5572,7 +5832,7 @@ export function registerBrowserRpc(
    * Press a keyboard key in the page (pageTyping.ts).
    * params: { key: string, holdMs?: number, surfaceId?: string }
    */
-  registerLeased('browser.press.cdp', async (params, scope) => {
+  registerLeased('browser.press.cdp', async (params, scope, ctx) => {
     const key = typeof params['key'] === 'string' ? params['key'] : '';
     if (!key) throw new Error('browser.press.cdp: missing "key"');
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
@@ -5588,7 +5848,7 @@ export function registerBrowserRpc(
     // multi-char text with a pointer to browser.type.cdp (issue #353).
     // parsePageKey throwing surfaces as the RPC error.
     const holdMs = typeof params['holdMs'] === 'number' ? Math.min(Math.max(params['holdMs'], 0), 1_000) : 0;
-    const seen = await pressPageKey(typingPageOf(wc), parsePageKey(key), holdMs);
+    const seen = await pressPageKey(typingPageOf(wc, 'browser.press.cdp', ctx), parsePageKey(key), holdMs);
 
     return { ok: true, key, ...(!seen && { note: KEY_UNSEEN_NOTE }) };
   });

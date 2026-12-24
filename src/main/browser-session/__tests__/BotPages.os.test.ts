@@ -32,6 +32,7 @@ vi.mock('electron', () => {
 vi.mock('../../spellcheckSetting', () => ({ spellcheckEnabled: () => false }));
 
 import { setBotBrowserClearer } from '../botBrowserSession';
+import { marksOf } from '../maskedReads';
 import { readBotTabs, type BotTab } from '../../../shared/botPages';
 import { BotPages, REFUSED_COMMANDS_JS } from '../BotPages';
 import { guestPreferences } from '../guestPage';
@@ -195,7 +196,7 @@ describe('BotPages', () => {
     page.handlers.get('debugger')!({}, 'Target.attachedToTarget', { sessionId: 'far', targetInfo: { targetId: 'f' } });
     await vi.waitFor(() => expect(page.debugger.sendCommand).toHaveBeenLastCalledWith('Runtime.runIfWaitingForDebugger', {}, 'far'), { timeout: 5_000 });
     expect(page.debugger.sendCommand.mock.calls.filter((c) => c[2] === 'far').map(([m]) => m)).toEqual([
-      'Page.enable', 'Page.addScriptToEvaluateOnNewDocument', 'Page.addScriptToEvaluateOnNewDocument', 'Page.setInterceptFileChooserDialog', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger',
+      'Page.enable', 'Page.addScriptToEvaluateOnNewDocument', 'Page.addScriptToEvaluateOnNewDocument', 'Page.addScriptToEvaluateOnNewDocument', 'Page.setInterceptFileChooserDialog', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger',
     ]);
     page.handlers.get('debugger')!({}, 'Page.fileChooserOpened', {});
     expect(deps.refused.mock.calls).toEqual([['s1', 'sign-in question', 'example.com'], ['s1', 'file chooser', '']]);
@@ -274,6 +275,36 @@ describe('BotPages', () => {
     // Its own end after that says nothing about the new one.
     page.handlers.get('destroyed')!();
     expect(made.windows[1].destroyed).toBe(false);
+  });
+
+  it('lets a page go with its task, but not one a person has open', async () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB, { ...TAB, surfaceId: 's2', workspaceId: 'ws2' }]);
+    for (const id of ['s1', 's2']) pages.wake(id);
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    pages.show('s2', { getContentSize: () => [800, 600], contentView: { addChildView: vi.fn() } } as never);
+    pages.keepOnly([]);
+    expect(made.windows.map((w) => w.destroyed)).toEqual([true, false]);
+    expect(pages.has('s1')).toBe(true);
+    pages.hide('s2');
+    pages.keepOnly(['ws2']);
+    expect(made.windows[1].destroyed).toBe(false);
+    pages.keepOnly([]);
+    expect(made.windows[1].destroyed).toBe(true);
+  });
+
+  it('remembers what a person had open in a tab when its page sleeps and wakes', async () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB]);
+    pages.wake('s1');
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+    pages.show('s1', { getContentSize: () => [800, 600], contentView: { addChildView: vi.fn() } } as never);
+    const first = marksOf(made.views[0].webContents as never);
+    expect(first?.shown).toBe(true);
+    pages.sleep('s1');
+    expect(first?.shown).toBe(false);
+    pages.wake('s1');
+    expect(marksOf(made.views[1].webContents as never)).toBe(first);
   });
 
   it('takes only bots\' tabs from the window', () => {

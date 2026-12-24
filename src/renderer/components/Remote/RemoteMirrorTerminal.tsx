@@ -899,7 +899,7 @@ export default function RemoteMirrorTerminal({ attachId, error, insecureTranspor
         lastGestureAt: gestures.completedAt(),
         replaying: repaintDepthRef.current > 0,
         readOnly: readOnlyRef.current === true,
-        visible: typeof container.checkVisibility === 'function' ? container.checkVisibility() : container.isConnected,
+        visible: typeof container.checkVisibility === 'function' ? container.checkVisibility({ visibilityProperty: true }) && !container.closest('[inert]') : container.isConnected,
       }),
       writeClipboard: (text) => {
         // One gesture, one write: a host cannot follow the user's copy with a

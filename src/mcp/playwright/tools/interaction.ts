@@ -529,9 +529,12 @@ function selectorTarget(selector: string): RpcTarget {
 /** Errors that mean the target's frame navigated or went away (see sendForTarget). */
 const frameGoneErrors = new WeakSet<object>();
 
-async function rpcEval(expression: string, scope: BrowserTargetScope, target?: RpcTarget): Promise<string> {
+/** `input`: the script changes the page as a person's input would (main holds
+ *  it to the same rules as a click). */
+async function rpcEval(expression: string, scope: BrowserTargetScope, target?: RpcTarget, input = false): Promise<string> {
   const result = await sendForTarget<{ value: string } | { unreachable: string }>('browser.evaluate', scope, target, {
     expression,
+    ...(input && { input }),
   });
   if (result && typeof result === 'object' && 'unreachable' in result) {
     throw taggedFailure('element_not_interactable', `The frame this element is in cannot be reached (${result.unreachable}).`);
@@ -1874,7 +1877,10 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             } catch (err) {
               if (firstError === undefined) firstError = err;
               if (effectTagOf(err)?.effect !== 'none') untouched = false;
-              errors.push(describeToolError(err));
+              const told = describeToolError(err);
+              errors.push(told);
+              // The page is a person's now: the rest is not typed, also when they give it back meanwhile.
+              if (/\bBROWSER_(?:USER_IN_CONTROL|AGENT_PAUSED|PAYMENT_PAGE)\b/.test(told)) break;
             }
           }
         };
@@ -2227,7 +2233,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             [...el.options].forEach(o => { o.selected = vals.includes(o.value); });
             el.dispatchEvent(new Event('change', { bubbles: true }));
             return 'ok';
-          })()`, scope));
+          })()`, scope, undefined, true));
           // The evaluation reached the page, read the element and changed
           // nothing — a state the dispatch probe cannot know, so it is declared.
           if (val === 'not_select') {

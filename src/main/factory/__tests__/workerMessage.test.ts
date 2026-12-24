@@ -1,6 +1,7 @@
 // worker_message: a bot writes only to the live worker of an open task it
 // started, through the gated pane delivery, at a bounded rate.
 
+import { OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../../shared/botBrowser';
 import { describe, expect, it, vi } from 'vitest';
 import { BOT_RPC, BOT_WORKER_MESSAGE_LIMITS } from '../../../shared/bot';
 import type { LedgerEntry } from '../../../shared/ledger';
@@ -183,6 +184,18 @@ describe('worker_message and outside text (review fixes, PR #2164)', () => {
     plain.rows.set('wtask-e5', row({ id: 'wtask-e5', dispatch: { origin: { kind: 'bot', botId: BOT, tainted: true } } }));
     expect(await plain.send('wtask-e5', 'x')).toMatchObject({ ok: true });
     expect(await plain.send('wtask-a1', 'x')).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('conversation carried outside text') });
+  });
+
+  it('a browser worker in a signed-in profile takes no message from a turn outside text started', async () => {
+    const send = async (over: Partial<WorkerMessagePorts>) => {
+      const r = rig({ senderConversationTainted: () => true, ...over });
+      r.rows.set('wtask-b1', row({ id: 'wtask-b1', dispatch: { origin: { kind: 'bot', botId: BOT, tainted: true }, preset: 'browser' } } as Partial<LedgerEntry>));
+      return r.send('wtask-b1', 'book it');
+    };
+    expect(await send({ browserSignedIn: () => true, senderTainted: () => true })).toMatchObject({ ok: false, code: 'not_now', message: OUTSIDE_TURN_SIGNED_IN_BROWSER });
+    expect(await send({ browserSignedIn: () => { throw new Error('?'); }, senderTainted: () => true })).toMatchObject({ ok: false, code: 'not_now' });
+    expect(await send({ browserSignedIn: () => true, senderTainted: () => false })).toMatchObject({ ok: true });
+    expect(await send({ browserSignedIn: () => false, senderTainted: () => true })).toMatchObject({ ok: true });
   });
 
   it('a conversation that holds data from a signed-in task writes to no worker of another task', async () => {

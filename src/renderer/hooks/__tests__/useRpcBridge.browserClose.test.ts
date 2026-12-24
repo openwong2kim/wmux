@@ -147,6 +147,7 @@ describe('useRpcBridge close-path workspace routing', () => {
     expect(close.indexOf('isBotTabOutOfReach(')).toBeGreaterThan(0);
     expect(close.indexOf('isBotTabOutOfReach(')).toBeLessThan(close.indexOf('closeBrowserTabInWorkspace('));
     const navigate = src.slice(src.indexOf("if (method === 'browser.navigate')"));
+    expect(navigate.indexOf('isBotTabOutOfReach(')).toBeGreaterThan(0);
     expect(navigate.indexOf('isBotTabOutOfReach(')).toBeLessThan(navigate.indexOf('handleBrowserNavigate(store, url, surfaceId)'));
     expect(src).toContain("activeSurface?.surfaceType === 'browser' && !botOfBrowserPartition(activeSurface.browserPartition)");
   });

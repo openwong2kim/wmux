@@ -41,6 +41,7 @@
 import { parseImportedFrom } from '../../shared/botImportApps';
 import { ASKER_LIMITS, isDefaultAskers, sanitizeBotAskers } from '../../shared/botAskers';
 import { sanitizeBotBrowser } from '../../shared/botBrowser';
+import { botPagesSupported } from '../../shared/botPages';
 import { isGoogleFactKind, MAX_GOOGLE_RULES, sanitizeGoogleRules } from '../../shared/googleTriggers';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -803,6 +804,8 @@ export class BotStore implements BotDirectoryApi {
       ...(avatar ? { avatar } : {}),
       ...(hue !== undefined ? { hue } : {}),
       enabled: input.enabled ?? true,
+      // A new bot may browse, in its own empty profile (not on Windows yet).
+      browser: { enabled: botPagesSupported(this.platform), source: 'bot' },
       ...(input.firstRun === true ? { firstRun: true as const } : {}),
       ...(input.fromFile === true && input.enabled === false ? { fromFile: true as const } : {}),
       ...(parseImportedFrom(input.importedFrom) ? { importedFrom: parseImportedFrom(input.importedFrom)! } : {}),

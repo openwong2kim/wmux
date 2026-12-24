@@ -15,7 +15,9 @@ import type { LedgerEntry } from '../../../shared/ledger';
 import { installBotFanoutWake } from '../../deck/fanoutCallerNotify';
 import { WorkerStopPendingError } from '../factoryWiring';
 import { UNKNOWN_ROOT_REFUSAL } from '../../../shared/rpc';
-import { STOPPED_BY_OWNER, STOPPED_WAKE_KEEP_MS, WORKSPACES_LOADING_MESSAGE, __lateStopCountForTesting, __resetFactoryStopForTesting, installLateStopSweep, isOpenBotTask, isStoppedByOwnerRow, isWakeStoppedByOwner, stopFactoryTask, stopFactoryWork, type FactoryStopPorts } from '../factoryStop';
+import { endAfterPerson, STOPPED_BY_OWNER, STOPPED_WAKE_KEEP_MS, WORKSPACES_LOADING_MESSAGE, __lateStopCountForTesting, __resetFactoryStopForTesting, installLateStopSweep, isOpenBotTask, isStoppedByOwnerRow, isWakeStoppedByOwner, stopFactoryTask, stopFactoryWork, type FactoryStopPorts } from '../factoryStop';
+import { factFromLedgerTransition } from '../factIngest';
+import { OUTSIDE_TASK_ENDED } from '../../../shared/botBrowser';
 import { factoryBotNewConversationHandler, factorySettingsSetHandler, factoryStopHandler } from '../../ipc/handlers/factory.handler';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings, type FactorySettingsStore } from '../factorySettings';
 import { HeldFanouts, setHeldFanouts } from '../heldFanouts';
@@ -89,6 +91,23 @@ function ports(over: Partial<FactoryStopPorts> = {}) {
   };
   return { p, runtime, gates, stopWorker };
 }
+
+it('a browser task a person is done with, begun by outside text, ends with that as its result, and tells its bot', async () => {
+  const facts: Array<{ kind: string; summary: unknown } | null> = [];
+  await ledger.register({
+    id: 't-web', taskWorkspaceId: 't-web-ws', ownerWorkspaceId: 'ws-1', title: 'web',
+    dispatch: { origin: { kind: 'bot', botId: LEAD }, preset: 'browser', browser: { source: 'bot', signedIn: true, fromOutside: true, personActed: true } },
+  });
+  ledger.onTransition((t) => { const f = factFromLedgerTransition(t); facts.push(f && { kind: f.kind, summary: f.payload?.summary }); });
+  const { p, stopWorker } = ports();
+  const row = ledger.get('t-web') as LedgerEntry;
+  await endAfterPerson(p, row);
+  await endAfterPerson(p, row);
+  expect(ledger.get('t-web')).toMatchObject({ status: 'cancelled', summary: OUTSIDE_TASK_ENDED, updatedBy: { kind: 'system' } });
+  expect(stopWorker).toHaveBeenCalledWith(row);
+  // A signed-in task's words stay with its bot; these are main's own.
+  expect(facts).toEqual([{ kind: 'task.failed', summary: OUTSIDE_TASK_ENDED }]);
+});
 
 describe('stopFactoryWork', () => {
   it('puts the bots the owner stopped to rest before their turn is interrupted, and no others', async () => {

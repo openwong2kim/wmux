@@ -66,4 +66,16 @@ describe('foreground program list metadata', () => {
       expect(rows[0].agents[0].agentName).toBe('Codex CLI');
     }
   });
+
+  it('lists a bot\'s own tab without where it is; any other browser tab as before', async () => {
+    const browser = (id: string, browserPartition: string): Surface => ({
+      ...terminal(id), ptyId: '', surfaceType: 'browser', title: `${id} title`, browserUrl: `https://${id}.example/?token=1`, browserPartition,
+    });
+    seed([browser('owners', 'persist:wmux-default'), browser('bots', 'persist:wmux-bot-0000beef')]);
+    const rows = await handleRpcMethod('surface.list', {}) as Array<{ id: string; surfaceType: string; title: string; browserUrl?: string }>;
+    expect(rows.map((r) => [r.id, r.surfaceType, r.title, r.browserUrl])).toEqual([
+      ['owners', 'browser', 'owners title', 'https://owners.example/?token=1'],
+      ['bots', 'browser', 'Bot browser', undefined],
+    ]);
+  });
 });

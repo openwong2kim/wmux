@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useStore } from '../stores';
+import { t } from '../i18n';
 
 // ─── browser_request_help bridge ─────────────────────────────────────────────
 //
@@ -27,7 +28,9 @@ export function useBrowserHelpBridge(): void {
     if (!api) return; // older preload bundles do not expose this channel
 
     const offOpen = api.onOpen((info) => {
-      useStore.getState().addBrowserHelpRequest(info);
+      // Main's own request, said in the owner's language.
+      const prompt = info.kind === 'payment' ? t('browser.help.payment') : info.prompt;
+      useStore.getState().addBrowserHelpRequest({ ...info, prompt: info.outside ? `${prompt} ${t('browser.help.outside')}` : prompt });
     });
     const offClosed = api.onClosed(({ requestId }) => {
       useStore.getState().removeBrowserHelpRequest(requestId);

@@ -126,7 +126,8 @@ export type FrameContext = { contextId: number } | { unreachable: string };
 export class FrameWorlds {
   private readonly cache = new Map<string, number>();
 
-  constructor(private readonly send: CdpSend) {}
+  /** `first`: run in each world when it is made, before anything else. */
+  constructor(private readonly send: CdpSend, private readonly worldName = FRAME_WORLD_NAME, private readonly first?: string) {}
 
   async contextFor(frameId: string, expectLoaderId?: string): Promise<FrameContext> {
     // A world cached for the very document the caller names is used without
@@ -144,11 +145,15 @@ export class FrameWorlds {
     }
     let world: { executionContextId?: unknown } | null;
     try {
-      world = (await this.send('Page.createIsolatedWorld', { frameId, worldName: FRAME_WORLD_NAME })) as typeof world;
+      world = (await this.send('Page.createIsolatedWorld', { frameId, worldName: this.worldName })) as typeof world;
     } catch (err) {
       return { unreachable: `separate process or not attached (${err instanceof Error ? err.message : String(err)})` };
     }
     if (typeof world?.executionContextId !== 'number') return { unreachable: 'no world for this frame' };
+    if (this.first !== undefined) {
+      const ran = (await this.send('Runtime.evaluate', { expression: this.first, contextId: world.executionContextId })) as EvalReply;
+      if (ran.exceptionDetails) throw evalError(ran);
+    }
     this.cache.set(key, world.executionContextId);
     while (this.cache.size > MAX_CACHED_WORLDS) {
       const oldest = this.cache.keys().next().value;

@@ -9,7 +9,7 @@ let root: Root;
 let box: HTMLDivElement;
 let tell: (state: BotBarState) => void;
 const api = { ready: vi.fn(), act: vi.fn(), onState: (cb: typeof tell) => { tell = cb; return () => undefined; } };
-const look = { theme: 'tint', words: { held: 'You have this page', handBack: 'Hand back', done: 'Done', cancel: 'Cancel', asks: '', ok: '' } };
+const look = { theme: 'tint', words: { held: 'You have this page', handBack: 'Hand back', done: 'Done', cancel: 'Cancel', asks: '', ok: '', payment: '', outside: 'It ends here.' } };
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -14,7 +14,7 @@
 // gate pass — a worker cannot self-certify.
 
 import type { A2aRemoteProgressV1 } from './a2aRemote';
-import type { LedgerDispatchBrowser } from './botBrowser';
+import { BROWSER_PRESET, type LedgerDispatchBrowser } from './botBrowser';
 import type { CompletionEvidence } from './types';
 
 export const LEDGER_SCHEMA_VERSION = 1 as const;
@@ -384,20 +384,20 @@ export interface LedgerDispatch {
  *  no code (main/worktask/botFanoutPresets.ts). */
 export const RESEARCH_PRESET = 'research';
 
-/** Whether a ledger row's task used a signed-in connection: a bot's task
- *  main started through its gateway (fanout.rpc.ts records the names). What
- *  its worker read is its bot's alone: its summary rides on no fact and no
- *  shared card (factIngest.ts). Pure. */
+/** Whether a ledger row's task read with a sign-in: a bot's task main started
+ *  through its gateway (fanout.rpc.ts records the names), or a browser task a
+ *  sign-in was made in. What its worker read is its bot's alone: its summary
+ *  rides on no fact and no shared card (factIngest.ts). Pure. */
 export function taskSignedIn(row: Pick<LedgerEntry, 'dispatch'>): boolean {
-  return row.dispatch?.origin.kind === 'bot' && (row.dispatch.gatewayConnectors?.length ?? 0) > 0;
+  return row.dispatch?.origin.kind === 'bot' && ((row.dispatch.gatewayConnectors?.length ?? 0) > 0 || row.dispatch.browser?.signedIn === true);
 }
 
-/** Whether a row is a bot's research task: main wrote its dispatch with the
- *  research preset. Such a task changes no code, so there is no code gate to
- *  run; its report still records criteria/evidence (Not verified when missing)
+/** Whether a row is a bot's research task, or a browser task, which is one in
+ *  every way that counts here: main wrote its dispatch with that preset. Such
+ *  a task changes no code, so there is no code gate to run; its report still records criteria/evidence (Not verified when missing)
  *  and then completes (TaskLedger.update). Pure. */
 export function isResearchDispatch(d: LedgerDispatch | undefined): boolean {
-  return d?.origin.kind === 'bot' && typeof d.origin.botId === 'string' && d.origin.botId.length > 0 && d.preset === RESEARCH_PRESET;
+  return d?.origin.kind === 'bot' && typeof d.origin.botId === 'string' && d.origin.botId.length > 0 && (d.preset === RESEARCH_PRESET || d.preset === BROWSER_PRESET);
 }
 
 // Lifecycle rules the writer enforces (stated here so the three consumers

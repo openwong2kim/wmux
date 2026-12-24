@@ -27,8 +27,9 @@
 //  - of two `--settings` flags the last one wins: a line carries exactly one.
 
 import crypto from 'node:crypto';
-import { BOT_WORKER_DENY } from './botWorkerGuard';
+import { BOT_WORKER_DENY, WORKER_FENCE_REFUSED_WMUX_TOOLS } from './botWorkerGuard';
 import type { Connector } from './botConnector';
+import { BROWSER_WORKER_ENV, BROWSER_WORKER_REFUSED_TOOLS } from './botBrowser';
 import { tokenize } from './agentResume';
 import { splitModelEnvMarker } from './workerLaunch';
 import { stripPromptFileArgument } from './promptFileArgument';
@@ -70,6 +71,9 @@ export interface WorkerMcpInput {
    *  loopback gateway (main/connectors/workerGateway.ts), never to the
    *  service itself. */
   gateway?: Readonly<Record<string, WorkerGatewayRoute>>;
+  /** A browser task's worker: its wmux server lists the browser tools and
+   *  tells main whose it is (shared/botBrowser.ts). */
+  browser?: true;
 }
 
 /** A signed-in connection's way in for one worker: main's loopback gateway
@@ -114,7 +118,7 @@ export function buildWorkerMcpConfig(input: WorkerMcpInput): { mcpServers: Recor
     // The gateway bearers are taken out of wmux's own server's environment too.
     wmux: bearers.length > 0
       ? { type: 'stdio', command: '/usr/bin/env', args: [...bearers.flatMap((k) => ['-u', k]), 'node', ...wmuxArgs] }
-      : { type: 'stdio', command: 'node', args: wmuxArgs },
+      : { type: 'stdio', command: 'node', args: wmuxArgs, ...(input.browser ? { env: { [BROWSER_WORKER_ENV]: '1' } } : {}) },
   };
   const keysOf = (c: Connector) => c.secrets.map((s) => s.secret);
   for (const c of input.connectors) {
@@ -155,6 +159,8 @@ export function buildWorkerSettings(
   wmuxHooks?: Record<string, ReadonlyArray<{ matcher: string; hooks: ReadonlyArray<{ type: 'command'; command: string }> }>>,
   /** The task has signed-in connections (WorkerGatewaySettings). */
   gateway?: WorkerGatewaySettings,
+  /** A browser task's worker: the gate every call passes (workerToolGate.ts). */
+  browser?: { gateCommand: string; gateTimeout: number },
 ): Record<string, unknown> {
   const allow: string[] = [];
   const deny: string[] = [...BOT_WORKER_DENY];
@@ -181,6 +187,13 @@ export function buildWorkerSettings(
     deny.push('WebFetch', 'WebSearch');
     // First: every call passes the gate, whatever else allows it.
     hooks.unshift({ matcher: '.*', hooks: [{ type: 'command', command: gateway.gateCommand, timeout: gateway.gateTimeout }] });
+  }
+  if (browser) {
+    // Denied by name too, so that a gate that did not run leaves no shell, no
+    // scripts and no other way to the computer.
+    deny.push(...new Set([...BROWSER_WORKER_REFUSED_TOOLS.map((n) => `mcp__wmux__${n}`), ...WORKER_FENCE_REFUSED_WMUX_TOOLS]));
+    deny.push('Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'Monitor', 'Skill');
+    hooks.unshift({ matcher: '.*', hooks: [{ type: 'command', command: browser.gateCommand, timeout: browser.gateTimeout }] });
   }
   const byEvent: Record<string, unknown[]> = {};
   for (const [event, groups] of Object.entries(wmuxHooks ?? {})) byEvent[event] = groups.map((g) => ({ matcher: g.matcher, hooks: g.hooks.map((h) => ({ ...h })) }));

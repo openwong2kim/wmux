@@ -2,6 +2,7 @@
 // worktree (research: a scratch folder), and only verify takes a checkout —
 // a detached one of one commit.
 import { describe, expect, it } from 'vitest';
+import { FILLED } from '../../browser-session/maskedReads';
 import { ROLE_SURFACES } from '../../../shared/botSurface';
 import { BOT_ROLES } from '../../../shared/bot';
 import {
@@ -23,14 +24,15 @@ describe('bot fan-out presets', () => {
     expect([...named].sort()).toEqual([...BOT_FANOUT_PRESET_NAMES].sort());
   });
 
-  it('runs unattended, on claude, on a worktree for every preset but research', () => {
+  it('runs unattended, on claude, on a worktree for every preset but research and browser', () => {
     for (const p of botFanoutPresetList()) {
-      expect(p.worktree).toBe(p.name !== 'research');
+      expect(p.worktree).toBe(p.name !== 'research' && p.name !== 'browser');
       expect(p.items.length).toBe(BOT_FANOUT_PRESETS[p.name as keyof typeof BOT_FANOUT_PRESETS].maxTasks);
       expect(p.items.every((i) => i.agent === 'claude')).toBe(true);
     }
     for (const name of BOT_FANOUT_PRESET_NAMES) expect(BOT_FANOUT_PRESETS[name].permissionMode).toBe('bypassPermissions');
     expect(BOT_FANOUT_PRESETS.verify.maxTasks).toBe(1);
+    expect(BOT_FANOUT_PRESETS.browser.maxTasks).toBe(1);
   });
 
   it('the research worker, with no worktree, also makes files in its scratch folder and reports their absolute paths, with no push', () => {
@@ -41,6 +43,12 @@ describe('bot fan-out presets', () => {
     expect(prompt).toContain('Each deliverable file you made is one artifact item (status verified) with its absolute path in location, and needs no source URL');
     expect(prompt).toContain('notes, downloads and installed tools are not listed');
     expect(prompt).toContain('no push and no pull request');
+  });
+
+  it('the browser worker hands every press that buys to the owner, a saved card included; so does the bot\'s own text', () => {
+    // The words a masked field reads as (browser-session/maskedReads.ts).
+    expect(BOT_FANOUT_PRESETS.browser.workerPrompt({})).toContain(FILLED);
+    expect(BOT_FANOUT_PRESETS.browser.workerPrompt({})).toMatch(/Every press that buys, orders, subscribes[^\n]*also where no card is asked for[^\n]*browser_request_help/);
   });
 
   it('verify refuses a missing, non-detached or non-commit checkout', () => {
@@ -54,7 +62,7 @@ describe('bot fan-out presets', () => {
   });
 
   it('the other presets refuse any checkout; an unknown preset is refused', () => {
-    for (const name of ['repro', 'maintain', 'default', 'research']) {
+    for (const name of ['repro', 'maintain', 'default', 'research', 'browser']) {
       expect(botPresetCheckoutRefusal(name, undefined)).toBeNull();
       expect(botPresetCheckoutRefusal(name, { sha: SHA, detached: true })).toMatch(/checkout is for verify/);
     }

@@ -39,6 +39,8 @@ export interface BotSettingsForm {
   commands: boolean | null;
   /** Who can ask it (botAskersForm.ts). */
   askers: BotAskers;
+  /** Whether it may start browser tasks (shared/botBrowser.ts). */
+  browser: boolean;
 }
 
 /** The form as the bot stands now. `startingJob`: its template's job in the
@@ -64,6 +66,7 @@ export function settingsForm(bot: BotProfile, startingJob: string, commands: boo
     workerEffort: w?.effort ?? '',
     commands,
     askers: askersDraft(bot.askers),
+    browser: bot.browser?.enabled === true,
   };
 }
 
@@ -134,6 +137,7 @@ export function settingsSave(bot: BotProfile, base: BotSettingsForm, form: BotSe
     if (!next.ok) return { ok: false, error: next.model !== undefined ? t('botsPage.models.invalid', { model: next.model }) : next.error };
     patch.workerAgent = next.workerAgent;
   }
+  if (changed.has('browser')) patch.browser = { enabled: form.browser, source: 'bot' };
   if (changed.has('askers')) patch.askers = askersPatch(form.askers);
   return {
     ok: true,
