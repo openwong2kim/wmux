@@ -15,6 +15,36 @@ internal static class Apps
         writer.Write(line + "\n");
     };
 
+    /// <summary>
+    /// As WinFormsOwn, but it needs `releaseMs` before it handles a release, or
+    /// answers sent messages for `pressMs` while it handles the press, as a COM
+    /// call does. WinForms asks at the release whether its window is still at
+    /// the point, and raises no Click if not. U: at the release the pointer was still where the click went,
+    /// V: it was somewhere else.
+    /// </summary>
+    public static void WinFormsSlow(string name, string log, int releaseMs, int pressMs)
+    {
+        var say = Logger(log);
+        var form = new SlowForm(releaseMs) { Text = $"PROBE {name}", StartPosition = FormStartPosition.Manual, Bounds = new(120, 120, 600, 450) };
+        form.MouseDown += (_, e) => { say($"L {e.X} {e.Y}"); Native.AnswerSentMessages(pressMs); };
+        form.MouseClick += (_, e) => say($"K {e.X} {e.Y}");
+        form.MouseUp += (_, e) =>
+        {
+            var at = form.PointToClient(Cursor.Position);
+            say(Math.Abs(at.X - e.X) <= 1 && Math.Abs(at.Y - e.Y) <= 1 ? "U" : "V");
+        };
+        Application.Run(form);
+    }
+
+    private sealed class SlowForm(int releaseMs) : Form
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x202 /* WM_LBUTTONUP */) Thread.Sleep(releaseMs);
+            base.WndProc(ref m);
+        }
+    }
+
     /// <summary>A form that draws itself. K: WinForms' own Click event, which it raises only when its window is really at the point.</summary>
     public static void WinFormsOwn(string log)
     {
@@ -25,7 +55,7 @@ internal static class Apps
         form.MouseDoubleClick += (_, e) => say($"D {e.X} {e.Y}");
         form.MouseWheel += (_, e) => say($"W {e.Delta}");
         form.KeyPress += (_, e) => { if (e.KeyChar >= 32) say($"C {e.KeyChar}"); };
-        form.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.S) say("S"); };
+        form.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.S) say(e.Modifiers == Keys.Control ? "S" : $"S with {e.Modifiers}"); };
         Application.Run(form);
     }
 
@@ -38,7 +68,7 @@ internal static class Apps
         var box = new TextBox { AccessibleName = "Name", Bounds = new(20, 60, 300, 30) };
         button.Click += (_, _) => say("F");
         box.TextChanged += (_, _) => say($"E {box.Text}");
-        form.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.S) say("S"); };
+        form.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.S) say(e.Modifiers == Keys.Control ? "S" : $"S with {e.Modifiers}"); };
         form.Controls.AddRange([button, box]);
         Application.Run(form);
     }
@@ -93,8 +123,8 @@ internal static class Apps
         Application.Run(form);
     }
 
-    /// <summary>Types into its own window with real input until `stop` exists; `away`: only has the window.</summary>
-    public static void Person(string report, string stop, bool beside, bool away)
+    /// <summary>Types into its own window with real input until `stop` exists; `away`: only has the window; `ctrl`: also presses Ctrl or Shift now and then.</summary>
+    public static void Person(string report, string stop, bool beside, bool away, bool ctrl)
     {
         var form = new Form { Text = "PERSON", StartPosition = FormStartPosition.Manual };
         if (beside) form.Bounds = new(730, 60, 280, 500);
@@ -114,6 +144,8 @@ internal static class Apps
                 while (!File.Exists(stop))
                 {
                     if (away) { Thread.Sleep(40); continue; }
+                    if (ctrl && typed.Length % 20 == 9) Native.PressCtrl();
+                    if (ctrl && typed.Length % 20 == 19) Native.PressShift();
                     char c = (char)('a' + typed.Length % 26);
                     Native.Type(c);
                     typed.Append(c);

@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, isAbsolute } from 'node:path';
 import { getExecEnv } from '../../shared/execEnv';
 import { resolveExecutable } from '../../shared/exeSearch';
+import { networkRepoRefusal } from '../pty/networkRepo';
 import { isIntegrationPath, parseNulList } from './mergeSession';
 import {
   EMPTY_SIBLING_COLLISIONS,
@@ -176,9 +177,15 @@ export function sharedFiles(a: ReadonlySet<string>, b: ReadonlySet<string>, only
 
 // ── git runner ────────────────────────────────────────────────────────────────
 
-/** The real runner: absolute git, fsmonitor off, no optional locks, 10 s timeout. */
-export const runGit: GitRunner = (args, cwd, extraEnv) =>
-  new Promise((done) => {
+/**
+ * The real runner: absolute git, fsmonitor off, no optional locks, 10 s
+ * timeout. As for the branch badge, a repository at a network address is not
+ * read, and a folder that does not answer counts as a timeout.
+ */
+export const runGit: GitRunner = async (args, cwd, extraEnv) => {
+  const refusal = await networkRepoRefusal(cwd);
+  if (refusal) return { code: 1, stdout: '', stderr: `git is not started in this folder (${refusal})`, failed: true, timedOut: refusal === 'silent' };
+  return new Promise((done) => {
     const env = { ...getExecEnv(), ...(extraEnv ?? {}) };
     let exe: string;
     try {
@@ -200,6 +207,7 @@ export const runGit: GitRunner = (args, cwd, extraEnv) =>
       },
     );
   });
+};
 
 // ── The watcher ───────────────────────────────────────────────────────────────
 

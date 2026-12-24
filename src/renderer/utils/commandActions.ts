@@ -88,7 +88,7 @@ export function showGitDiff(): void {
     activeSurface?.cwd ||
     resolveStartupCwd({ splitInheritsCwd: false, profile: ws.profile, startupDirectory: state.startupDirectory }) ||
     ''; // An empty cwd is refused by resolveRepo (ok:false) → noRepo toast.
-  void window.electronAPI.diff.resolveRepo(cwd).then((r) => {
+  void window.electronAPI.diff.resolveRepo(cwd, true).then((r) => {
     const st = useStore.getState();
     if (!r.ok) {
       st.pushToast({ level: 'warn', message: t('diff.noRepo') });

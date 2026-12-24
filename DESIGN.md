@@ -1322,7 +1322,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   44px header on one line — the worker's name in 13px/500, "· its state" in
   11px (the needs-you text while it waits), a `⋯` menu (Open in Workspaces,
   and Resume for an ended task that can resume) and Close as 28px icon
-  buttons — and the terminal right under it, live and typed into in place.
+  buttons — then one line saying what the worker does now (12px, plain
+  words) with "7 steps, 1:58" as a muted toggle at its end that lists the
+  newest steps under it (12px muted, the same kind in a row on one line),
+  and the terminal right under that, live and typed into in place. A running
+  worker's row in the list carries the same two as one 11px muted line. A
+  command shows its program ("npm test", "git commit" for a known few) and
+  never its arguments; a task with a signed-in connection shows
+  no names at all.
   The panel only views the worker: the pane's tab strip and its split,
   browser and zoom controls stay on Workspaces. A side panel and the chat
   share the area right of the list across the 6px drag handle on their seam

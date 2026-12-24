@@ -17,7 +17,7 @@ import type { BotProfile } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import type { LedgerEntry } from '../../shared/ledger';
 import { BOT_TASK_SUMMARY_MAX, botTaskStage, type BotTaskPr, type BotTaskView } from '../../shared/botTask';
-import { isRemoteTask, isResearchDispatch } from '../../shared/ledger';
+import { taskSignedIn, isRemoteTask, isResearchDispatch } from '../../shared/ledger';
 import { nonCodeVerificationState } from '../../shared/nonCodeTaskEvidence';
 import { normalizeRepoKey } from '../../shared/repoKey';
 
@@ -103,6 +103,7 @@ export function botTaskView(row: LedgerEntry, pr: BotTaskPr | null): BotTaskView
     ...(verification ? { verification } : {}),
     ...(connectorCalls.length > 0 ? { connectorCalls } : {}),
     ...(prGrades.length > 0 ? { prGrades } : {}),
+    ...(taskSignedIn(row) ? { signedIn: true as const } : {}),
     updatedAt: row.updatedAt,
   };
 }

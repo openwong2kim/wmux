@@ -18,6 +18,7 @@ import type {
 import { wrapHandler } from '../wrapHandler';
 import type { DaemonClient } from '../../DaemonClient';
 import { detectRemote } from '../../github/PrProvider';
+import { networkRepoRefusal } from '../../pty/networkRepo';
 import { A2aExposurePublisher, coercePaneSnapshot } from '../../a2aRemote/exposurePublisher';
 import type { RemoteA2aBridge } from '../../a2a/RemoteA2aBridge';
 import { finalizeSpawnPrompt } from '../../../shared/a2aSpawnPrompt';
@@ -27,7 +28,8 @@ import { finalizeSpawnPrompt } from '../../../shared/a2aSpawnPrompt';
 let liveClient: DaemonClient | null = null;
 const publisher = new A2aExposurePublisher({
   client: () => liveClient,
-  repoKey: async (cwd) => (await detectRemote(cwd))?.key ?? null,
+  // Asked for every pane of a shared workspace: read as the branch badge is.
+  repoKey: async (cwd) => (await networkRepoRefusal(cwd) ? null : (await detectRemote(cwd))?.key ?? null),
   log: (msg) => console.warn(`[a2a-remote] ${msg}`),
 });
 

@@ -3,7 +3,8 @@
 // place the solid red button is drawn (DESIGN.md › Buttons). A step that
 // destroys nothing (turning the bots on to add one) confirms with the
 // primary instead. The confirm takes focus, so Enter confirms and Escape
-// cancels.
+// cancels. The repeats of a held Enter do not confirm: they can belong to the
+// press that opened this.
 import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
 
@@ -37,7 +38,17 @@ export function InlineConfirm({ text, confirmLabel, cancelLabel, busy, onConfirm
       <p className="text-[12px] leading-snug text-[var(--text-sub)]">{text}</p>
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         <Button size="sm" variant="ghost" data-testid={`${testId}-cancel`} disabled={busy} onClick={onCancel}>{cancelLabel}</Button>
-        <Button ref={confirmRef} size="sm" variant={tone} data-testid={`${testId}-confirm`} disabled={busy} onClick={onConfirm}>{confirmLabel}</Button>
+        <Button
+          ref={confirmRef}
+          size="sm"
+          variant={tone}
+          data-testid={`${testId}-confirm`}
+          disabled={busy}
+          onClick={onConfirm}
+          onKeyDown={(e) => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }}
+        >
+          {confirmLabel}
+        </Button>
       </div>
     </div>
   );

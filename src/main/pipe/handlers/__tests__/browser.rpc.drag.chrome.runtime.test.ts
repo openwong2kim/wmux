@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MODES, harnessFor } from '../../../../test-utils/realBrowserHarness';
 import type { RpcMethod } from '../../../../shared/rpc';
 
-const current = vi.hoisted(() => ({ cdp: null as unknown }));
+const current = vi.hoisted(() => ({ cdp: null as unknown, sent: (_method: string, _params?: object): void => undefined }));
 vi.mock('electron', () => {
   const wc = {
     isDestroyed: () => false,
@@ -17,7 +17,10 @@ vi.mock('electron', () => {
     off: () => undefined,
     once: () => undefined,
     debugger: {
-      sendCommand: (method: string, params?: object) => (current.cdp as CDPSession).send(method as never, params as never),
+      sendCommand: (method: string, params?: object) => {
+        current.sent(method, params);
+        return (current.cdp as CDPSession).send(method as never, params as never);
+      },
       isAttached: () => true,
       attach: () => undefined,
       on: () => undefined,
@@ -29,11 +32,13 @@ vi.mock('electron', () => {
 vi.mock('../../../security/navigationPolicy', () => ({ validateResolvedNavigationUrl: async () => ({ valid: true }) }));
 vi.mock('../_bridge', () => ({ sendToRenderer: async () => ({ ok: true }) }));
 
+import { BrowserAgentControl } from '../../../browser-session/BrowserAgentControl';
 import { RpcRouter } from '../../RpcRouter';
 import { registerBrowserRpc } from '../browser.rpc';
 import { dispatchAsClaimedCaller } from './claimedCaller';
 
 const TARGET = { surfaceId: 'surface-own', targetId: 'T-own', webContentsId: 7, workspaceId: 'ws-a' };
+const control = new BrowserAgentControl({ emit: () => undefined, cancelInFlight: () => undefined });
 const router = dispatchAsClaimedCaller(new RpcRouter());
 registerBrowserRpc(router, () => null as unknown as BrowserWindow, {
   getTarget: () => TARGET,
@@ -46,7 +51,7 @@ registerBrowserRpc(router, () => null as unknown as BrowserWindow, {
   acquireRpcLease: () => 'lease',
   renewRpcLease: () => true,
   releaseRpcLease: () => true,
-} as never);
+} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, control);
 
 const button = (id: string, style: string) => `<button id="${id}" style="width:120px;height:40px;${style}"></button>`;
 const SIDEBAR = button('source', 'position:fixed;left:600px;top:200px');
@@ -61,6 +66,11 @@ const PAGES = {
     ' this.attachShadow({ mode: "open" }).innerHTML = "<div style=overflow:auto;height:100%><slot></slot></div>"; } })</script>',
   clippedSideways:
     `<div style="height:100vh;overflow-x:clip"><div style="height:1300px"></div>${button('source', 'display:block')}<div style="height:200px"></div>${button('target', 'display:block')}<div style="height:1500px"></div></div>`,
+  // As a sortable list does: what the pointer was last over is where the item goes.
+  followsPointer:
+    `${button('source', 'position:fixed;left:40px;top:100px')}${button('target', 'position:fixed;left:40px;top:400px')}<script>let over = '';` +
+    ' addEventListener("pointermove", (e) => { if (e.buttons) over = document.elementFromPoint(e.clientX, e.clientY)?.id || "nothing"; });' +
+    ' addEventListener("pointerup", () => log.push("dropped on " + over)); addEventListener("click", (e) => log.push("clicked " + e.target.id));</script>',
   movesOnHover:
     SIDEBAR + `<div id="space" style="height:100px"></div>${button('target', '')}<script>source.addEventListener("mouseenter", () => { space.style.height = "300px"; })</script>`,
 };
@@ -120,6 +130,27 @@ for (const mode of MODES) {
   };
 
   describe(`browser.drag.cdp ${mode.name}`, { timeout: 120_000 }, () => {
+    it('a drag the user stops is dropped where it began, and is no click there', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const whole: string[] = [];
+      current.sent = (method, params) => { if (method === 'Input.dispatchMouseEvent' && (params as { buttons?: number }).buttons) whole.push(method); };
+      try {
+        expect((await drag({ gap: 0, apart: 0, page: 'followsPointer' })).log).toContain('dropped on target');
+        // During the press itself, and during the last move, over the target.
+        for (const at of [1, whole.length]) {
+          let held = 0;
+          current.sent = (method, params) => {
+            if (method === 'Input.dispatchMouseEvent' && (params as { buttons?: number }).buttons && ++held === at) control.apply(TARGET.surfaceId, 'takeOver');
+          };
+          const result = await drag({ gap: 0, apart: 0, page: 'followsPointer' });
+          expect(result, `stopped at ${at}`).toMatchObject({ ok: false, log: ['down source', 'up source', 'dropped on source'] });
+          control.apply(TARGET.surfaceId, 'handBack');
+        }
+      } finally {
+        current.sent = () => undefined;
+      }
+    });
+
     it.for<[string, Layout]>([
       ['both showing', { gap: 100, apart: 400 }],
       ['both below the fold', { gap: 1_700, apart: 150 }],

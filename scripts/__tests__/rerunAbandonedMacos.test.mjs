@@ -41,7 +41,7 @@ describe('decide', () => {
   });
 
   it('reruns a Cross-Platform Baseline run whose macOS leg was abandoned before any step', () => {
-    const baseline = ['tests 1/2', 'tests 2/2', 'runtime'].map((part) => job(`Baseline (ubuntu-22.04, ${part})`, 'success'));
+    const baseline = ['tests', 'runtime'].map((part) => job(`Baseline (ubuntu-22.04, ${part})`, 'success'));
     expect(decide(1, [...baseline, job('Baseline (macos-15)', 'cancelled', [])]).rerun).toBe(true);
     expect(decide(1, [...baseline, job('Baseline (macos-15)', 'failure')]).rerun).toBe(false);
     expect(decide(1, [...baseline, job('Baseline (macos-15)', 'cancelled', [step()])]).rerun).toBe(false);
@@ -128,7 +128,7 @@ describe('api', () => {
       return answer;
     };
     const setTimeout = (resolve, ms) => { pauses.push(ms); resolve(); };
-    const api = new Function('fetch', 'setTimeout', 'console', `${apiSource}\nreturn api;`)(fetch, setTimeout, { log() {} });
+    const api = new Function('fetch', 'setTimeout', 'console', `${apiSource}\nreturn api;`)(fetch, setTimeout, { log: () => undefined });
     return { api, pauses, methods, signals };
   }
 
