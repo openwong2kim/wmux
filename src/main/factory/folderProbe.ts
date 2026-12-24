@@ -59,7 +59,8 @@ export type ProbeAnswer = {
 const SCRIPT = `
 const fs=require('fs'),path=require('path'),crypto=require('crypto'),cp=require('child_process');
 const MAX=${PROBE_LIMITS.HASH_BYTES},NAMES=${PROBE_LIMITS.LIST_NAMES};
-// Windows keeps a small file in its index and says it has no blocks.
+// Windows keeps a small file in its index and says it has no blocks. One that
+// small and only in the cloud looks the same, so reading it here fetches it.
 const EMPTY=process.platform==='win32'?4096n:0n;
 const real=p=>fs.realpathSync.native(p);
 function hash(p){const h=crypto.createHash('sha256'),fd=fs.openSync(p,'r'),b=Buffer.alloc(1<<20);try{for(;;){const n=fs.readSync(fd,b,0,b.length,null);if(!n)break;h.update(b.subarray(0,n))}}finally{fs.closeSync(fd)}return h.digest('hex')}
