@@ -5182,6 +5182,8 @@ export const ko = {
   'git.mergePhaseReady': '준비됨',
   'git.mergeOpenConflict': '충돌 — Claude로 열기',
   'git.mergeOpenConflictDesc': '통합 워크트리를 워크스페이스로 열어 Claude와 충돌 해결',
+  'git.runChecks': '검증 실행',
+  'git.runChecksDesc': '통합 워크트리에서 npm test와 npm run lint 실행',
   'git.land': '반영',
   'git.landDesc': '검증된 머지를 커밋하고 기준 브랜치를 fast-forward',
   'git.landed': '기준 브랜치에 머지했습니다.',

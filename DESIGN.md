@@ -2075,7 +2075,9 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   Nothing selected is one quiet line, drawn only while the list has a row
   to select; otherwise the pane stays empty.
 - **Worktrees tab:** the new-worktree line and, while one runs, the merge
-  session on top, then the worktrees in the flat list's who-acts-next
+  session on top (one found on the disk after a restart waits as Ready with
+  Run checks: opening the page starts nothing), then the worktrees in the
+  flat list's who-acts-next
   grammar, as fold sections in order: **In use** (a workspace on it),
   **Uncommitted changes** (no workspace, changes on disk: work nobody is
   on), **No open PR** (no workspace, a tree known to be clean, a branch,
