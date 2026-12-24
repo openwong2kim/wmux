@@ -389,7 +389,7 @@ let isSquirrelEvent = false;
 /** The uninstall hook's time, counted from process start: Squirrel cancels it
  *  at 10 s, and this leaves room for Electron's boot and a slow machine. */
 const UNINSTALL_HOOK_BUDGET_MS = 8_000;
-/** Kept back from the staged daemon's exit wait for the PATH edit after it. */
+/** Kept back from the staged daemon's stop for the shortcut and PATH steps after it. */
 const UNINSTALL_PATH_EDIT_RESERVE_MS = 2_000;
 /**
  * #3280: the install and updated hooks' last step. Relaunch the app through
@@ -567,23 +567,14 @@ if (process.platform === 'win32') {
       } catch { /* best-effort */ }
 
       // The daemon runs from a copy outside the install (daemonRuntimeStage.ts),
-      // which Squirrel's uninstall neither stops nor deletes: stop its daemon,
-      // then remove the copies. Its exit wait leaves time for the PATH edit.
+      // which Squirrel's uninstall neither stops nor deletes: stop its daemon
+      // here, and remove the copies last. Each step of the stop is bounded, so
+      // a slow one cannot eat the time the shortcut and PATH steps need.
+      let stagedDaemons: number[] | null = null;
       try {
         const stageRoot = daemonStageRootIn(getWmuxDir());
-        // Each step of the stop is bounded too, so a slow one cannot eat the
-        // time the shortcut and PATH steps need.
-        const found = terminateStagedDaemons(stageRoot, { liveness: checkProcessLiveness }, () => Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-        if (found === null) {
-          // Not knowing whether a daemon runs from a copy is not "none": keep them.
-          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
-        } else {
-          if (found.length > 0) console.log(`[Squirrel] stopping the staged daemon(s) before uninstall: ${found.join(', ')}`);
-          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, found, { liveness: checkProcessLiveness, waitMs });
-          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
-          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
-        }
+        stagedDaemons = terminateStagedDaemons(stageRoot, { liveness: checkProcessLiveness }, () => Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
+        if (stagedDaemons && stagedDaemons.length > 0) console.log(`[Squirrel] stopped the staged daemon(s) before uninstall: ${stagedDaemons.join(', ')}`);
       } catch { /* best-effort */ }
 
       // Update.exe removes its own shortcuts. The hook waits for it here and
@@ -610,6 +601,21 @@ if (process.platform === 'win32') {
       } else {
         console.warn('[Squirrel] out of time before the PATH edit; <root>\\bin stays on the user PATH');
       }
+
+      // Last: how long some 450 MB take to delete is the disk's to say, so
+      // every other step is done by then.
+      try {
+        const stageRoot = daemonStageRootIn(getWmuxDir());
+        if (stagedDaemons === null) {
+          // Not knowing whether a daemon runs from a copy is not "none": keep them.
+          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
+        } else {
+          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft()));
+          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, stagedDaemons, { liveness: checkProcessLiveness, waitMs });
+          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
+          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
+        }
+      } catch { /* best-effort */ }
       console.log(`[Squirrel] uninstall hook done at ${Math.round(process.uptime() * 1000)} ms`);
       // Ends the process at once. In this hook process neither process.exit()
       // nor app.exit() returns or emits 'exit': runner probes of both stayed

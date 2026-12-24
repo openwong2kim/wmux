@@ -189,8 +189,10 @@ describe('Squirrel firstrun fix — index.ts wiring invariants', () => {
     expect(branch).toContain('uninstallCliShim(process.execPath, { detachBroadcast: true, timeoutMs: Math.max(1_000, hookTimeLeft()) })');
     // The staged daemon's listing and kills get a bound from the budget too.
     expect(branch).toMatch(/terminateStagedDaemons\(stageRoot, \{ liveness: checkProcessLiveness \}, \(\) => Math\.max\(1_000, hookTimeLeft\(\)/);
-    // The daemon's exit wait is cut to what the budget leaves.
+    // The daemon's exit wait is cut to what the budget leaves, and the delete of
+    // its copies, the one step without a limit, comes after all the others.
     expect(branch).toMatch(/removeDaemonRuntimeStagesAfterExit\([^)]*waitMs/);
+    expect(branch.indexOf('removeDaemonRuntimeStagesAfterExit(')).toBeGreaterThan(pathEdit);
     expect(branch).toContain('hookTimeLeft()');
     // In whole ms: with a fractional timeout Node starts none of these steps.
     expect(branch).toContain('const hookTimeLeft = (): number => hookTimeLeftMs(UNINSTALL_HOOK_BUDGET_MS, process.uptime());');

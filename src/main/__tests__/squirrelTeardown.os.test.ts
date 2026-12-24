@@ -370,6 +370,13 @@ describe('terminateStagedDaemons (uninstall, win32)', () => {
     expect(clock).toBeLessThan(2_000);
   });
 
+  it('goes straight to the kill when the hook has no time left for an answer', () => {
+    exec.powershell = daemons(11);
+    expect(terminateStagedDaemons(STAGE, exit, () => 1_000)).toEqual([11]);
+    expect(asked).toEqual([]);
+    expect(killed).toEqual(['11']);
+  });
+
   it('asks for the time each step may take when it starts it', () => {
     exec.powershell = daemons(11);
     const left = [5_000, 4_000, 900];

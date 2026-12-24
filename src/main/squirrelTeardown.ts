@@ -235,9 +235,11 @@ export function terminateRunningAppInstances(): number[] {
   return killed;
 }
 
-/** The most `wmux daemon stop` may take. A clean shutdown takes well under a
- *  second; a daemon that has not answered by then is killed. */
+/** The most `wmux daemon stop` may take. Panes alone take well under a second,
+ *  an open chat or a headless task longer; a daemon that has not answered by
+ *  then is killed. With no more than ASK_MIN_MS left it is not asked. */
 const ASK_LIMIT_MS = 3_000;
+const ASK_MIN_MS = 1_000;
 /** A daemon that answered ends by itself within about a second. */
 const EXIT_AFTER_ANSWER_MS = 1_500;
 
@@ -284,7 +286,8 @@ export function terminateStagedDaemons(stageRoot: string, exit: ExitWait, limitM
 
   const found = selectStagedDaemonPids(rows, process.pid, stageRoot);
   if (found.length === 0) return found;
-  const running = askDaemonToStop(Math.min(ASK_LIMIT_MS, limitMs()))
+  const askMs = Math.min(ASK_LIMIT_MS, limitMs());
+  const running = askMs > ASK_MIN_MS && askDaemonToStop(askMs)
     ? waitForExit(found, { waitMs: Math.min(EXIT_AFTER_ANSWER_MS, limitMs()), ...exit })
     : found;
   if (running.length > 0) console.warn(`[Squirrel] staged daemon(s) ${running.join(', ')} did not end when asked; killing them with all they started`);
