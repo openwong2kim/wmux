@@ -119,7 +119,8 @@ import { WebviewCdpManager } from '../../browser-session/WebviewCdpManager';
 import { BrowserCaptureManager } from '../../browser-session/BrowserCaptureManager';
 import { validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
-import { parseKeyPress } from './cdpKeys';
+import { isPasteKey, parsePageKey } from './cdpKeys';
+import { FrameSessions, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
   BROWSER_TABS_SCOPES,
@@ -1297,6 +1298,21 @@ function frameWorldsOf(wc: WebContents): FrameWorlds {
   return worlds;
 }
 
+const frameSessionsByGuest = new WeakMap<WebContents, FrameSessions>();
+
+/** Said with a press that went out but left no trace: not an error, since the
+ *  page may have acted on it and pressing again would do it twice. */
+const KEY_UNSEEN_NOTE = 'The page gave no sign of the key; look before pressing it again.';
+
+function typingPageOf(wc: WebContents): TypingPage {
+  const send: TypingPage['send'] = (method, params, sessionId) => (
+    sessionId === undefined ? wc.debugger.sendCommand(method, params) : wc.debugger.sendCommand(method, params, sessionId)
+  ) as Promise<unknown>;
+  let frames = frameSessionsByGuest.get(wc);
+  if (!frames) frameSessionsByGuest.set(wc, frames = new FrameSessions(wc.debugger));
+  return { contents: wc, send, worlds: frameWorldsOf(wc), frames };
+}
+
 /** The frame a call names, from its params, or undefined for the top document. */
 function frameParam(params: Record<string, unknown>): { frameId: string; loaderId?: string } | undefined {
   const frameId = params['frameId'];
@@ -1771,9 +1787,6 @@ export function scopeRefusalError(
   );
 }
 
-/** The key combinations that paste. */
-const PASTE_KEYS = /(?:Control|Ctrl|Meta|Command|Cmd|ControlOrMeta)\+(?:.*\+)?v$|Shift\+(?:.*\+)?Insert$/i;
-
 /** The browser worker's methods that need no tab of its own when they name
  *  none. Any other one acts on its bot's tab or is refused. */
 const NO_TAB_METHODS: ReadonlySet<string> = new Set([
@@ -2162,7 +2175,7 @@ export function registerBrowserRpc(
     }
     if (params['private'] === true) throw new Error(`${method}: private tabs are not available to a browser worker.`);
     // The clipboard is the owner's: a page's paste event would hand it over.
-    if (method === 'browser.press.cdp' && PASTE_KEYS.test(String(params['key'] ?? ''))) {
+    if (method === 'browser.press.cdp' && isPasteKey(String(params['key'] ?? ''))) {
       throw new Error(`${method}: pasting is not available to a browser worker; type the text with browser_type.`);
     }
     const { workspaceId, partition, botId, taskId } = grant;
@@ -5226,7 +5239,7 @@ export function registerBrowserRpc(
 
   /**
    * browser.type.cdp
-   * Type text into the currently focused element via CDP Input events.
+   * Type text into the page's own focused element (pageTyping.ts).
    * This simulates real keyboard input, which works with React/controlled inputs.
    * params: { text: string, surfaceId?: string }
    */
@@ -5241,8 +5254,8 @@ export function registerBrowserRpc(
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.type.cdp: WebContents unavailable');
 
-    // Use Input.insertText for reliable text input (handles CJK, React inputs, etc.)
-    await wc.debugger.sendCommand('Input.insertText', { text });
+    // As one insertion: handles CJK, React inputs, etc.
+    await insertPageText(typingPageOf(wc), text);
     return { ok: true, text };
   });
 
@@ -5483,8 +5496,8 @@ export function registerBrowserRpc(
 
   /**
    * browser.press.cdp
-   * Press a keyboard key via CDP Input events.
-   * params: { key: string, surfaceId?: string }
+   * Press a keyboard key in the page (pageTyping.ts).
+   * params: { key: string, holdMs?: number, surfaceId?: string }
    */
   registerLeased('browser.press.cdp', async (params, scope) => {
     const key = typeof params['key'] === 'string' ? params['key'] : '';
@@ -5497,15 +5510,14 @@ export function registerBrowserRpc(
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.press.cdp: WebContents unavailable');
 
-    // Build real keyDown/keyUp descriptors (printable chars, named keys, and
-    // modifier combos). Unlike the old `char`-only path this synthesizes DOM
-    // keydown, and rejects multi-char text with a pointer to browser.type.cdp
-    // (issue #353). parseKeyPress throwing surfaces as the RPC error.
-    const { keyDown, keyUp } = parseKeyPress(key);
-    await wc.debugger.sendCommand('Input.dispatchKeyEvent', keyDown);
-    await wc.debugger.sendCommand('Input.dispatchKeyEvent', keyUp);
+    // Real keydown/keyup (printable chars, named keys, and modifier combos).
+    // Unlike the old `char`-only path this synthesizes DOM keydown, and rejects
+    // multi-char text with a pointer to browser.type.cdp (issue #353).
+    // parsePageKey throwing surfaces as the RPC error.
+    const holdMs = typeof params['holdMs'] === 'number' ? Math.min(Math.max(params['holdMs'], 0), 1_000) : 0;
+    const seen = await pressPageKey(typingPageOf(wc), parsePageKey(key), holdMs);
 
-    return { ok: true, key };
+    return { ok: true, key, ...(!seen && { note: KEY_UNSEEN_NOTE }) };
   });
 
   /**
