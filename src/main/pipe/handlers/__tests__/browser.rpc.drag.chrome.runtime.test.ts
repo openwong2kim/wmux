@@ -71,6 +71,10 @@ const PAGES = {
     `${button('source', 'position:fixed;left:40px;top:100px')}${button('target', 'position:fixed;left:40px;top:400px')}<script>let over = '';` +
     ' addEventListener("pointermove", (e) => { if (e.buttons) over = document.elementFromPoint(e.clientX, e.clientY)?.id || "nothing"; });' +
     ' addEventListener("pointerup", () => log.push("dropped on " + over)); addEventListener("click", (e) => log.push("clicked " + e.target.id));</script>',
+  heldKeys:
+    `${button('source', 'position:fixed;left:40px;top:100px')}${button('target', 'position:fixed;left:40px;top:400px')}<script>log.length = 0;` +
+    ' for (const type of ["mousedown", "mousemove", "mouseup", "click", "keydown", "keyup"]) addEventListener(type, (e) => { if (type !== "mousemove" || e.buttons)' +
+    ' log.push([type, e.shiftKey && "shift", e.altKey && "alt", e.metaKey && "meta", e.ctrlKey && "control"].filter(Boolean).join(" ")); });</script>',
   movesOnHover:
     SIDEBAR + `<div id="space" style="height:100px"></div>${button('target', '')}<script>source.addEventListener("mouseenter", () => { space.style.height = "300px"; })</script>`,
 };
@@ -110,7 +114,7 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
 for (const mode of MODES) {
   const h = harnessFor(mode, { suiteName: 'browser.drag.cdp', serve });
 
-  const drag = async (layout: Layout) => {
+  const drag = async (layout: Layout, method = 'browser.drag.cdp', more: object = {}) => {
     const context = await (h.browser() as unknown as Browser).newContext({ viewport: { width: 800, height: 600 } });
     try {
       const page = await context.newPage();
@@ -119,8 +123,8 @@ for (const mode of MODES) {
       current.cdp = await context.newCDPSession(page);
       const response = await router.dispatch({
         id: 'drag',
-        method: 'browser.drag.cdp' as RpcMethod,
-        params: { sourceSelector: '#source', targetSelector: '#target', workspaceId: 'ws-a' },
+        method: method as RpcMethod,
+        params: { ...(method === 'browser.drag.cdp' ? { sourceSelector: '#source', targetSelector: '#target' } : { selector: '#source' }), workspaceId: 'ws-a', ...more },
       });
       await page.waitForTimeout(200);
       return { ok: response.ok, error: response.ok ? '' : response.error, log: await page.evaluate(() => (window as unknown as { log: string[] }).log), scrolled: await page.evaluate(() => scrollY) };
@@ -130,6 +134,18 @@ for (const mode of MODES) {
   };
 
   describe(`browser.drag.cdp ${mode.name}`, { timeout: 120_000 }, () => {
+    it('tells the held keys with the mouse gesture, and presses none', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = { gap: 0, apart: 0, page: 'heldKeys' } as const;
+      const events = async (method: string, more: object) => (await drag(page, method, more)).log.filter((l) => !l.startsWith('pointer') && !/^(?:down|up) /.test(l));
+      expect(await events('browser.click.cdp', { modifiers: ['Shift', 'Alt'] })).toEqual(['mousedown shift alt', 'mouseup shift alt', 'click shift alt']);
+      expect(await events('browser.click.cdp', {})).toEqual(['mousedown', 'mouseup', 'click']);
+      const dragged = await events('browser.drag.cdp', { modifiers: ['Meta'] });
+      expect(dragged.length).toBeGreaterThan(3);
+      expect(dragged.filter((l) => !l.endsWith(' meta'))).toEqual([]);
+      expect(await drag(page, 'browser.click.cdp', { modifiers: ['Hyper'] })).toMatchObject({ ok: false, log: [] });
+    });
+
     it('a drag the user stops is dropped where it began, and is no click there', async (ctx) => {
       if (h.skipUnless(ctx)) return;
       const whole: string[] = [];

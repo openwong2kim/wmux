@@ -119,7 +119,7 @@ import { WebviewCdpManager } from '../../browser-session/WebviewCdpManager';
 import { BrowserCaptureManager } from '../../browser-session/BrowserCaptureManager';
 import { validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
-import { isPasteKey, parsePageKey } from './cdpKeys';
+import { heldKeyBits, isPasteKey, parsePageKey } from './cdpKeys';
 import { FrameSessions, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
@@ -1272,6 +1272,8 @@ async function sendInput(wc: WebContents, method: string, params: Record<string,
   if (params.type !== 'mouseReleased') stopIfHeld();
   return wc.debugger.sendCommand(method, viewInput(wc, method, params));
 }
+
+const NO_KEYS_ON_TOUCH = 'keys are held for mouse gestures only, and a device preset with a touchscreen is active on this page. Reset the preset with browser_emulate, or drop modifiers.';
 
 let undoneDrags = 0;
 
@@ -5358,6 +5360,8 @@ export function registerBrowserRpc(
     // pointer to walk to the target first.
     // A touchscreen has no double click, so one is pressed with the mouse.
     const presses = params['clickCount'] === 2 ? 2 : 1;
+    const held = heldKeyBits(params['modifiers']);
+    if (held && touchPresetActive(wc)) throw new Error(`browser.click.cdp: ${NO_KEYS_ON_TOUCH}`);
     const touch = presses === 1 && touchPresetActive(wc);
 
     const frame = frameParam(params);
@@ -5399,14 +5403,14 @@ export function registerBrowserRpc(
       await sendInput(wc, 'Input.dispatchMouseEvent', {
         // `buttons` is the bitmask of what is held DURING the event; a press with
         // buttons:0 says the left button is down and simultaneously not down.
-        type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount,
+        type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount, ...(held && { modifiers: held }),
       });
       await sendInput(wc, 'Input.dispatchMouseEvent', {
-        type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount,
+        type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount, ...(held && { modifiers: held }),
       });
     }
 
-    return { ok: true, x, y, dispatch: 'mouse', clickCount: presses };
+    return { ok: true, x, y, dispatch: 'mouse', clickCount: presses, ...(held && { modifiers: held }) };
   });
 
   /**
@@ -5505,6 +5509,8 @@ export function registerBrowserRpc(
     // sources would trade real input for events carrying isTrusted === false,
     // which is the thing this handler exists to stop doing.
     const touch = touchPresetActive(wc);
+    const held = heldKeyBits(params['modifiers']);
+    if (held && touch) throw new Error(`browser.drag.cdp: ${NO_KEYS_ON_TOUCH}`);
     let { from, to } = await dragPoints(wc, sourceSelector, targetSelector);
     // Either end may move while the pointer walks: read both again after it,
     // and walk the rest of the way once if the source did.
@@ -5538,14 +5544,14 @@ export function registerBrowserRpc(
     }
 
     await sendInput(wc, 'Input.dispatchMouseEvent', {
-      type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1,
+      type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1, ...(held && { modifiers: held }),
     });
     // Held-button moves: the drag itself, not a hover, so the button is named
     // on every intermediate event.
     try {
       for (const point of pointerPath(from, to)) {
         await sendInput(wc, 'Input.dispatchMouseEvent', {
-          type: 'mouseMoved', x: point.x, y: point.y, button: 'left', buttons: 1,
+          type: 'mouseMoved', x: point.x, y: point.y, button: 'left', buttons: 1, ...(held && { modifiers: held }),
         });
       }
       stopIfHeld();
@@ -5555,11 +5561,11 @@ export function registerBrowserRpc(
       throw error;
     }
     await sendInput(wc, 'Input.dispatchMouseEvent', {
-      type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1,
+      type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1, ...(held && { modifiers: held }),
     });
     setPointerPosition(wc, target.webContentsId, to);
 
-    return { ok: true, from, to, dispatch: 'mouse' };
+    return { ok: true, from, to, dispatch: 'mouse', ...(held && { modifiers: held }) };
   });
 
   /**
