@@ -202,7 +202,7 @@ import { TaskAdoptService } from './worktask/TaskAdoptService';
 import { TaskGateRunner, setSharedTaskGateRunner } from './worktask/TaskGateRunner';
 import { createHostedLedgerPort } from './worktask/ledgerPort';
 import { getProjectConfigStore } from './project/ProjectConfigStore';
-import { createWorkspaceFactsPublisher, invalidateAutonomyCache } from './workspace/workspaceFactsFeed';
+import { invalidateAutonomyCache } from './workspace/workspaceAutonomy';
 import { reconcileOwnerDowngrades } from './worktask/taskAutonomy';
 import { paneOwnCwdOf } from './workspace/paneCwd';
 import { getTaskLedger } from './deck/taskLedgerHost';
@@ -1821,28 +1821,6 @@ registerWorktaskHandlers(() => daemonClient, (services: WorktaskServices) => {
     })(),
   });
 });
-// ── Press-scope fact feed (main → daemon) ───────────────────────────────────
-// The daemon decides whether an AUTOMATED approval press may land in a pane,
-// and the two facts that decision needs — is this a WorkTask task workspace,
-// what is its deck autonomy mode — are main's. Push the whole table whenever
-// either can have changed: a ledger transition (a task opened, finished or was
-// cancelled) and an autonomy write. Until the first push lands the daemon
-// answers `scope-unavailable` and refuses, which is the safe direction.
-// See workspace/workspaceFactsFeed.ts.
-// No rule presses a worker's approval: the publisher's default tells the
-// daemon the HQ approval lane is shut beside every table.
-const workspaceFactsPublisher = createWorkspaceFactsPublisher({
-  push: async (facts, seq, lane) => {
-    if (!daemonClient) throw new Error('Daemon not connected');
-    const result = (await daemonClient.rpc('daemon.workspaceFacts.set', { facts, seq, lane })) as
-      | { ok?: boolean; error?: string }
-      | undefined;
-    // Refused outright (not merely raced by a newer table): the daemon does
-    // not hold this, so the publisher must not count it as acknowledged.
-    if (result?.ok === false) throw new Error(result.error ?? 'workspace fact table refused');
-    return result;
-  },
-});
 // A bot's approval requests waiting on the owner, pushed to the phone by the
 // daemon (phone/BotApprovalPushFeed.ts). The whole table on every change, and
 // again on each daemon connect.
@@ -1890,17 +1868,8 @@ const trackRecordFeed = createTrackRecordFeed({
 });
 setTrackRecordFeed(trackRecordFeed);
 onFactorySettingsChanged(() => trackRecordFeed.sync());
-getWorkspaceMirror().onSnapshot(() => workspaceFactsPublisher.publishIfLaneChanged());
-getTaskLedger().onTransition(() => {
-  workspaceFactsPublisher.schedule();
-});
 onAutonomyWritten(() => {
-  // The store this feed reads was just rewritten, so the cached copy is stale
-  // before the debounce fires — invalidate first, then schedule.
   invalidateAutonomyCache();
-  // Not debounced: a lowered mode must reach the daemon before the next
-  // automated approve is judged (and the publisher reads unsettled until it has).
-  void workspaceFactsPublisher.publishNow();
   // An owner lowered after a fan-out lowers its open tasks too (taskAutonomy.ts).
   void reconcileOwnerDowngrades(() => getTaskLedger().list({ openOnly: true }));
 });
@@ -3265,16 +3234,9 @@ app.on('ready', async () => {
           void getTaskSupervisorGrant()?.resend();
           // Old daemon: no identify, therefore no presence, therefore pushes.
         });
-      // A fresh daemon has an EMPTY press-scope table (it is per-connection —
-      // the daemon drops it when its publisher disconnects), so seed it here.
-      // Without this, every automated approval press refuses as
-      // `scope-unavailable` until the next task transition happens to occur.
-      // Goes through the same publisher so the connect-time seed shares the
-      // sequence counter with every later push and cannot be overtaken by one.
       // The autonomy file may have been edited by a previous run of this
       // process, so read it fresh.
       invalidateAutonomyCache();
-      void workspaceFactsPublisher.publishNow();
       // A restarted daemon reads pane-close.json itself; sent again so it holds
       // the latest choice whatever its file read saw.
       void pushPaneCloseSetting(client);

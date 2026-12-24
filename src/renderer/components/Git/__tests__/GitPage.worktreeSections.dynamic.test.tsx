@@ -27,11 +27,27 @@ function workspace(id: string, cwd: string, extra: Partial<Workspace> = {}): Wor
   } as Workspace;
 }
 
-const settle = async () => {
+// React keeps one global act scope. A test vitest stops at its time limit in the
+// middle of an act leaves that scope behind, and nothing in this file draws
+// again, retries included. So no test here may be stopped: settle waits only so
+// long for its frame, and the tests get far more time than they need (on
+// Windows the longest takes half of the default 5 s, and one slow moment once
+// took the rest).
+vi.setConfig({ testTimeout: 30_000 });
+
+const settle = async (frameLimitMs = 5_000) => {
   for (let i = 0; i < 20; i++) await act(async () => { await Promise.resolve(); });
   await act(async () => { await deliberateSleep(ROW_STATS_DEBOUNCE_MS + 20, 'real timer: the row-stats debounce must fire under act'); });
   for (let i = 0; i < 20; i++) await act(async () => { await Promise.resolve(); });
-  await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(undefined))); });
+  let framed = false;
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      const limit = setTimeout(resolve, frameLimitMs);
+      requestAnimationFrame(() => { framed = true; clearTimeout(limit); resolve(); });
+    });
+  });
+  // Thrown after the act, not in it: the act has closed its scope by now.
+  if (!framed) throw new Error(`settle: no animation frame within ${frameLimitMs} ms`);
 };
 
 const MAIN = '/code/alpha';
@@ -123,6 +139,18 @@ const branchesIn = (key: string) => [...(section(key)?.querySelectorAll('[data-g
 const summary = () => container.querySelector('[data-git-wt-summary]')?.textContent ?? '';
 const snoozeBtn = (path: string) => container.querySelector(`[data-git-snooze="${path}"]`) as HTMLButtonElement;
 const stored = () => JSON.parse(localStorage.getItem(GIT_WT_SNOOZE_KEY) ?? '{}') as Record<string, { until: number | null }>;
+
+describe('settle', () => {
+  it('names a frame that never comes, and the page still draws afterwards', async () => {
+    const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    act(() => root.render(createElement(GitPage)));
+    await expect(settle(50)).rejects.toThrow('settle: no animation frame within 50 ms');
+    frames.mockRestore();
+    act(() => head('noPr').click());
+    await settle();
+    expect(head('noPr').getAttribute('aria-expanded')).toBe('false');
+  });
+});
 
 describe('Git page Worktrees: who acts next', () => {
   it('splits the worktrees into sections from signals the page already has, with a summary under the title', async () => {

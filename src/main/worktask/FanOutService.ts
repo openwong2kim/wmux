@@ -2163,9 +2163,8 @@ export class FanOutService {
     // 사람이 close(자동 재물질화는 J3). 보상 close는 하지 않는다(스폰 성립분 보존).
     if (!materialized) console.warn(`[fanout] ${taskId} left unmaterialized: ${materializeError}`);
 
-    // A-2 precondition: the task workspace inherits the owner's autonomy, or
-    // `decideApprovalPress` refuses every press into this worker with
-    // `press-capability-off` (a workspace with no entry has no capabilities).
+    // The task workspace inherits the owner's autonomy (a workspace with no
+    // entry has no capabilities).
     // Best-effort and never fatal — see taskAutonomy.ts for the policy.
     await this.inheritAutonomy(ctx.verifiedWorkspaceId, workspaceId);
 
