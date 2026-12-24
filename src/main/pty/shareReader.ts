@@ -38,7 +38,11 @@ export interface ProbeReader {
   close(): void;
 }
 
-/** A reader for one share (a distro name), or for every other path (''). */
+/**
+ * A reader for one share (a distro name), for one Windows drive or network
+ * share (`z:`, `\\server\share`; only the daemon tells them apart), or for
+ * every other path ('').
+ */
 export type ProbeReaderFactory = (share: string) => ProbeReader;
 
 /**

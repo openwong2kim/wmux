@@ -18,7 +18,7 @@ import {
   type GitWatchFactory,
   type GitWatchListener,
 } from '../gitContextWatch';
-import { ChildProbeReader, InProcessProbeReader, SHARE_READER_SOURCE, type ProbeReader } from '../shareReader';
+import { ChildProbeReader, InProcessProbeReader, SHARE_READER_SOURCE, type ProbeReader, type ProbeReaderFactory } from '../shareReader';
 import { watchTarget } from '../../../shared/watchTarget';
 import { shortPathOf } from '../../../test-utils/shortPath';
 
@@ -1332,7 +1332,7 @@ describe('GitContextWatcher offLoop (the daemon)', () => {
     events = [];
   });
 
-  function makeWatcher(readers: () => ProbeReader): GitContextWatcher {
+  function makeWatcher(readers: ProbeReaderFactory): GitContextWatcher {
     const w = new GitContextWatcher(fake.factory, { readers, offLoop: true });
     watchers.push(w);
     w.on('git', (e) => events.push(e));
@@ -1420,6 +1420,33 @@ describe('GitContextWatcher offLoop (the daemon)', () => {
     expect(reader.kills).toBeGreaterThanOrEqual(1);
     expect(fake.arms).toHaveLength(0);
   }, 15_000);
+
+  it.runIf(process.platform === 'win32')('a drive whose reads hang holds up no other drive or network share', async () => {
+    const files: Record<string, string> = {
+      'C:\\repo\\.git\\HEAD': 'ref: refs/heads/c\n',
+      'c:\\again\\.git\\HEAD': 'ref: refs/heads/again\n',
+    };
+    const io: ProbeIo = ({ op, path: p }) => {
+      if (p.startsWith('Z:')) return new Promise(() => undefined); // mapped, and its server is gone
+      if (op === 'read') return Promise.resolve(files[p] ?? null);
+      // Y: is a mapped drive that is well: its real path is on its share.
+      if (op === 'realpath') return Promise.resolve(p.replace('Y:', '\\\\NAS\\team'));
+      if (op === 'open') return Promise.resolve(null); // polled then: no path here is watched
+      return Promise.resolve(p in files ? 'file' : Object.keys(files).some((f) => f.startsWith(`${p}\\`)) ? 'dir' : 'missing');
+    };
+    const opened = new Set<string>();
+    const w = makeWatcher((share) => {
+      opened.add(share);
+      return new InProcessProbeReader(io);
+    });
+    w.update('hung', 'Z:\\repo');
+    for (const cwd of ['C:\\repo', 'Y:\\plain', 'c:\\again']) w.update(cwd, cwd);
+    await waitFor(() => events.length === 3, 2_000); // well before the hung read's deadline
+    expect(events.map((e) => [e.sessionId, e.branch, e.absent]).sort()).toEqual([['C:\\repo', 'c', undefined], ['Y:\\plain', null, true], ['c:\\again', 'again', undefined]]);
+    expect([...opened]).toEqual(['z:', 'c:', 'y:', '\\\\nas\\team']); // C: once, however it is spelled
+    w.remove('hung');
+    expect(w.readerShares).toEqual(['c:', 'y:']);
+  });
 
   it('arms fs.watch only once the reader has opened the target, and polls one it cannot open', async () => {
     const root = tmp();
