@@ -4,13 +4,15 @@
  * click. A hint, never a block. See docs/computer-use-windows.md, Office.
  */
 
-const LIMITS = 'If that is refused (company policy, or the program runs as administrator and wmux does not), work in the window.';
+// A refusal is an answer, not an obstacle: the same work through the window
+// would go around it.
+const LIMITS = 'If the user or a company policy refuses it, do not do the same through the window: tell the user. It also fails when the program runs as administrator and wmux does not.';
 
 // Excel, Word: creating the object starts a second, hidden program without the
 // user's files, so the open one is attached to. Only .NET Framework has that
 // call, so it is powershell.exe and not pwsh.
 const attach = (name: string, does: string, progId: string) =>
-  `${name} can be driven without this window, the front or the mouse: its object model ${does}. In powershell.exe (not pwsh): [Runtime.InteropServices.Marshal]::GetActiveObject('${progId}') is the open one; New-Object starts another. Save only if the user wants that. ${LIMITS}`;
+  `${name} can be driven without this window, the front or the mouse: its object model ${does}. In powershell.exe (not pwsh): [Runtime.InteropServices.Marshal]::GetActiveObject('${progId}') is the open one; New-Object starts another. Check that it holds the document in this window's title: with several running you get the first. Change or save a document only if the user asked for work in it. ${LIMITS}`;
 
 const HINTS: Readonly<Record<string, string>> = {
   'outlook.exe': `Classic Outlook can be driven without this window, the front or the mouse: its object model reads, searches, drafts and files mail and calendar items. In powershell.exe: New-Object -ComObject Outlook.Application. Send only what the user asked to send. ${LIMITS}`,

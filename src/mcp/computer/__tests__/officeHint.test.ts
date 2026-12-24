@@ -11,8 +11,8 @@ const stateOf = (id: string): AppState => ({
   tree: 'App: App',
   screenshotStatus: { status: 'skipped' },
 });
-const headOf = (id: string) => {
-  const first = renderAppState(stateOf(id)).content[0] as { text: string };
+const headOf = (id: string, usedBy?: string) => {
+  const first = renderAppState({ ...stateOf(id), usedBy }).content[0] as { text: string };
   return JSON.parse(first.text.split('\n\n')[0]) as { hint?: string };
 };
 
@@ -26,6 +26,14 @@ describe('officeHint', () => {
 
   it.each([['excel.exe', 'Excel'], ['winword.exe', 'Word'], ['powerpnt.exe', 'PowerPoint']])('attaches to the open %s instead of starting another', (exe, name) => {
     expect(headOf(OFFICE + exe).hint).toContain(`GetActiveObject('${name}.Application')`);
+  });
+
+  it('is left out while another agent works in the window', () => {
+    expect(headOf(`${OFFICE}excel.exe`, 'agent A')).not.toHaveProperty('hint');
+  });
+
+  it.each(['outlook.exe', 'excel.exe'])('does not send the agent of %s to the window after a refusal', (exe) => {
+    expect(officeHint(OFFICE + exe)).toContain('do not do the same through the window');
   });
 
   it('points new Outlook to its website, not to an object model', () => {

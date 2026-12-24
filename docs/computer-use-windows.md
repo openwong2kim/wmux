@@ -579,7 +579,7 @@ click ladder.
 Office windows were not measured. For these programs there is a better way than
 clicks, and `getAppState` names it in `hint` (`src/mcp/computer/officeHint.ts`).
 It is a hint, never a block, and comes only after the user let the agent see
-the app.
+the app. It is left out while another agent works in the window.
 
 | Program | Way without its window |
 | --- | --- |
@@ -589,10 +589,11 @@ the app.
 
 - `New-Object` starts a second, hidden Excel or Word without the user's files.
   `GetActiveObject` attaches to the open one (the one started first, if there
-  are several). It is part of .NET Framework only, so it needs
+  are several, so the agent checks for the document it saw). It is part of .NET Framework only, so it needs
   `powershell.exe`; PowerShell 7 (`pwsh`) does not have it.
 - Outlook's programmatic access setting, or a company policy, can ask the user
-  or refuse. A program that runs as administrator cannot be reached from a
+  or refuse. The hint says to stop then: the same work through the window
+  would go around that answer. A program that runs as administrator cannot be reached from a
   wmux that does not.
 
 ## Input
