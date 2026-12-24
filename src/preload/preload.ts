@@ -2138,9 +2138,10 @@ const electronAPI = {
         import('../shared/diffParse').DiffStatusResult | import('../shared/diffParse').DiffReadError
       >,
     // 워크스페이스 diff — 임의 cwd를 자기 worktree toplevel로 정규화(비-git이면 ok:false).
-    resolveRepo: (cwd: string) =>
-      ipcRenderer.invoke(IPC.DIFF_RESOLVE_REPO, cwd) as Promise<
-        { ok: true; repoPath: string } | { ok: false }
+    // `requested`: the person asked for it, so its repository is read wherever it is.
+    resolveRepo: (cwd: string, requested = false) =>
+      ipcRenderer.invoke(IPC.DIFF_RESOLVE_REPO, cwd, requested) as Promise<
+        { ok: true; repoPath: string } | { ok: false; unread?: true }
       >,
     // Git page — the repos in a non-repo folder's subfolders (#2438).
     scanRepos: (cwd: string) =>

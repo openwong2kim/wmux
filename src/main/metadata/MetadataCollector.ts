@@ -1,9 +1,6 @@
-import { execFile } from 'node:child_process';
 import { access as fsAccess } from 'node:fs/promises';
-import { promisify } from 'node:util';
 import { getExecEnv } from '../../shared/execEnv';
-
-const execFileAsync = promisify(execFile);
+import { execInPaneFolder, NETWORK_REPO } from './paneFolderExec';
 
 /** How long a resolved branch is reused before `git` is asked again. */
 export const GIT_BRANCH_HIT_TTL_MS = 15_000;
@@ -128,7 +125,7 @@ export class MetadataCollector {
    */
   private static async execGitBranch(cwd: string): Promise<GitBranchLookup> {
     try {
-      const { stdout } = await execFileAsync('git', ['symbolic-ref', '--short', '-q', 'HEAD'], {
+      const { stdout } = await execInPaneFolder('git', ['symbolic-ref', '--short', '-q', 'HEAD'], {
         cwd,
         timeout: 3000,
         env: { ...getExecEnv(), LC_ALL: 'C' },
@@ -140,6 +137,8 @@ export class MetadataCollector {
       // `-q` on a detached HEAD: exit 1, no message (every other failure is
       // 128). Show `HEAD`, which is what `rev-parse --abbrev-ref HEAD` printed.
       if (e.code === 1) return 'HEAD';
+      // An answer too: such a repository shows no branch.
+      if (e.code === NETWORK_REPO) return undefined;
       if (e.code === 'ENOENT' && !(typeof e.stderr === 'string' && e.stderr.length > 0)) {
         // Node reports ENOENT both for a missing cwd and a missing git binary;
         // only the former is an answer about the directory.

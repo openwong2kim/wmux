@@ -20,6 +20,7 @@ import { wrapHandler } from '../wrapHandler';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { getFanOutGuards, isNestedFanoutTask } from '../../worktask/fanoutGuards';
 import { git } from '../../git/git';
+import { networkRepoRefusal } from '../../pty/networkRepo';
 import { localSpelling, resolveAccessiblePath } from './fs.handler';
 import { scanRepos } from '../../git/scanRepos';
 import { metaDirForWorktree } from '../../worktask/TaskWorktreeManager';
@@ -1039,11 +1040,15 @@ export function registerDiffHandlers(opts: { listTasks?: DiffNestedDeps['listTas
       async (
         _event: Electron.IpcMainInvokeEvent,
         cwd: unknown,
-      ): Promise<{ ok: true; repoPath: string } | { ok: false }> => {
+        requested: unknown,
+      ): Promise<{ ok: true; repoPath: string } | { ok: false; unread?: true }> => {
         if (typeof cwd !== 'string' || !cwd) return { ok: false };
         // F2 (#615): confine the renderer path before it reaches `git -C`.
         const safeCwd = await resolveAccessiblePath(cwd);
         if (!safeCwd) return { ok: false };
+        // The file tree asks this by itself whenever the pane changes folder,
+        // so a repository at a network address is not read, as for the badge.
+        if (requested !== true && await networkRepoRefusal(safeCwd)) return { ok: false, unread: true };
         const r = await git(['rev-parse', '--show-toplevel'], safeCwd);
         // git answers a mapped drive's folder as its share: spelled from the drive again.
         const top = r.code === 0 && r.stdout.trim() ? localSpelling(r.stdout.trim(), safeCwd) : null;
@@ -1081,6 +1086,7 @@ export function registerDiffHandlers(opts: { listTasks?: DiffNestedDeps['listTas
         const repoPaths = await scanRepos(
           safeCwd,
           async (dir) => {
+            if (await networkRepoRefusal(dir)) return null;
             const r = await git(['rev-parse', '--show-toplevel'], dir);
             return r.code === 0 && r.stdout.trim() ? localSpelling(r.stdout.trim(), dir) : null;
           },
