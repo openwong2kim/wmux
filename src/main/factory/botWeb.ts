@@ -11,11 +11,11 @@
 import { GUEST_TURN_SURFACE_REFUSAL, LOOK_TURN_SURFACE_REFUSAL } from '../../shared/botSurface';
 import { sanitizeRoomSources, type RoomSource } from '../../shared/room';
 import { BOT_PAGES_PER_DAY, BOT_SEARCHES_PER_DAY } from './budget';
-import { conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { conversationMaybeSignedIn, conversationNoted, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import type { RoomWriter } from './roomWriter';
 import { redactStoredSecrets } from './secretRedaction';
 import { noteSeenAddresses } from './webAddresses';
-import { guestGateProvenance, lookGate } from './wakeTaint';
+import { guestGateProvenance, lookGate, routineHoldsBoth } from './wakeTaint';
 
 export const BOT_WEB_SEARCH_TOOL = 'WebSearch';
 
@@ -90,7 +90,8 @@ export function checkWebSearchInput(raw: unknown): BotWebDecision {
 
 /** Why a bot's running turn may not go to the web, or null: a guest's or a
  *  look's turn, the owner's switch, a conversation that may hold a signed-in
- *  task's data. */
+ *  task's data or has read a connected folder kept out of web searches, and a
+ *  routine that holds outside text and what it read in a connected folder. */
 export function webRefusal(botId: string, enabled: () => boolean, what: string): string | null {
   if (guestGateProvenance(botId) !== false) return GUEST_TURN_SURFACE_REFUSAL;
   if (lookGate(botId)) return LOOK_TURN_SURFACE_REFUSAL;
@@ -106,7 +107,11 @@ export function webRefusal(botId: string, enabled: () => boolean, what: string):
     noteMarkRefusal(botId, 'maybeSignedIn');
     return signedInRefusal(what, botId);
   }
-  return null;
+  if (conversationNoted(botId, 'noSearch')) {
+    noteMarkRefusal(botId, 'noSearch');
+    return 'this conversation has read a folder the owner keeps out of web searches, so it goes to the web no more; tell the owner, who can ask again in a new conversation';
+  }
+  return routineHoldsBoth(botId);
 }
 
 /** Mark the conversation as having taken in outside text, on disk, before a

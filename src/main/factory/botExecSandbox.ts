@@ -10,7 +10,9 @@
 //     itself (`autoAllowBashIfSandboxed: false`: main still decides each
 //     command, botExec.ts);
 //   - files: writes only in the bot's work folder; no reads anywhere in the
-//     home folder (deny by default) except that one. That
+//     home folder and under none of the places other drives are mounted in
+//     by themselves (deny by default, DRIVE_ROOTS)
+//     except that one; a repository is read with the file tools. That
 //     includes claude's shell snapshots: the folder holds one per session of
 //     every project, the file name is chosen at random when claude starts,
 //     and no setting moves or turns them off (only CLAUDE_CONFIG_DIR, which
@@ -86,6 +88,8 @@ export interface BotSandboxInput {
   botDir: string;
   /** A folder they do neither in: the bot's hidden one, the session's cwd. */
   hiddenDir?: string;
+  /** Folders of the owner's no command reads (connectedFolders.ts). */
+  closed?: readonly string[];
   /** wmux's data folder. */
   wmuxDir: string;
   /** The session's env (what claude runs with). */
@@ -167,6 +171,11 @@ export function botSandboxDenyRead(input: BotSandboxInput): string[] {
   return [...out].filter(Boolean);
 }
 
+/** Where macOS, Linux and WSL mount other drives by themselves (on WSL,
+ *  Windows' own). Only these places are covered: a drive the owner mounts
+ *  elsewhere (/srv/archive) is read like the rest of the system. */
+export const DRIVE_ROOTS: readonly string[] = ['/Volumes', '/mnt', '/media', '/run/media'];
+
 /** The SDK `sandbox` option of a bot session that runs commands. Pure apart
  *  from the token path helpers. */
 export function botSandboxSettings(input: BotSandboxInput): Record<string, unknown> {
@@ -181,8 +190,10 @@ export function botSandboxSettings(input: BotSandboxInput): Record<string, unkno
     excludedCommands: [],
     filesystem: {
       allowWrite: [input.botDir],
-      denyRead: botSandboxDenyRead(input),
-      // Re-opened inside the denied home: the bot's work folder only.
+      // The drives are no part of botSandboxDenyRead: workers' fences and the
+      // choice of the bots' place use that list too.
+      denyRead: [...botSandboxDenyRead(input), ...DRIVE_ROOTS, ...(input.closed ?? [])],
+      // Re-opened inside what is denied: the bot's work folder only.
       allowRead: [input.botDir],
       // The session's cwd, which claude would open to writes.
       ...(input.hiddenDir ? { denyWrite: [input.hiddenDir] } : {}),

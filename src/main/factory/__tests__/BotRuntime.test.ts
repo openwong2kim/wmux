@@ -24,7 +24,7 @@ import { __resetWebAddressesForTesting, mayOpen } from '../webAddresses';
 import { earlierWakes } from '../earlierRuns';
 import { runningOwnerCardProof, runningOwnerWords } from '../ownerAsked';
 import { setRoomWriter } from '../roomWriter';
-import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -487,7 +487,7 @@ describe('BotRuntime', () => {
   });
 
   it('the result of a worker a web bot\'s routine started runs in a clean conversation of its own, told what the routine is for', async () => {
-    const tasks: Record<string, RoutineRun> = { news: { routineId: 'r-1', wakeId: 'w-a' }, other: { routineId: 'r-1', wakeId: 'w-b' } };
+    const tasks: Record<string, RoutineRun> = { news: { routineId: 'r-1', wakeId: 'w-a' }, other: { routineId: 'r-1', wakeId: 'w-b', notes: ['noSearch'] } };
     const runOfFact = (id: string) => tasks[/^task\.done:(.+)@/.exec(id)?.[1] ?? ''] ?? null;
     let paused = false;
     const noteStopped = vi.fn();
@@ -550,10 +550,13 @@ describe('BotRuntime', () => {
     // The plain one marks the bot's own, as before.
     expect(r.queue.running(id)?.id).toBe(plain.id);
     expect(r.runtime.currentRoutineRun(id)).toBeNull();
+    expect(conversationNoted(id, 'noSearch')).toBe(false);
     expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Morning news');
     await end();
     expect(r.sessions.get(id)).toMatchObject({ tainted: true });
     expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.other);
+    // It goes on with what the run's conversation had read.
+    expect(conversationNoted(id, 'noSearch')).toBe(true);
     // Clean itself, but told what a tainted one reported.
     expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
     await end();
@@ -1790,6 +1793,67 @@ describe('BotRuntime', () => {
     again.runtime.wake(id, { threadId: 'general' });
     await settle(10);
     expect(conversationMaybeSignedIn(id)).toBe(false);
+  });
+
+  it('what a conversation read in a connected folder is on disk before the read goes on, and comes back with it', async () => {
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    r.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    r.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    await noteConversationSaved(id, ['connectedRead', 'noSearch']);
+    // Not one tick later: another store reads the file as it is now.
+    const now = new BotSessionStore(botSessionsPath(dir));
+    now.load();
+    expect(now.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    expect(conversationNoted(id, 'noSearch')).toBe(true);
+    again.adapters.at(-1)!.end();
+    await settle(10);
+  });
+
+  it('a suggestion of a look that read a folder kept out of web searches notes the conversation before the bot reads it', async () => {
+    setBotRuntimePorts({ wakeTainted: () => true, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    r.runtime.wake(id, { text: 'hello' });
+    await settle(10);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    setPendingSuggestion(id, 'sg-1', 'Summarise the receipts', Date.now(), true);
+    const before = r.adapters.at(-1)!.prompts.length;
+    const heard = () => r.adapters.flatMap((a) => a.prompts).join('\n').includes('Summarise the receipts');
+    // The record's own write, then the one that is waited for: both fail.
+    const flush = r.sessions.flush.bind(r.sessions);
+    const heardAt: boolean[] = [];
+    vi.spyOn(r.sessions, 'flush').mockImplementation(() => { heardAt.push(heard()); return heardAt.length <= 2 ? Promise.reject(new Error('disk')) : flush(); });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    r.runtime.wake(id, { text: 'Summarise the receipts' });
+    await vi.waitFor(() => expect(heard()).toBe(true), { timeout: 5_000 });
+    // Not saved: the words did not reach the engine; saved by the next attempt, they do.
+    expect(heardAt.length).toBeGreaterThan(3);
+    expect(heardAt.slice(0, 4)).toEqual([false, false, false, false]);
+    const saved = new BotSessionStore(botSessionsPath(dir));
+    saved.load();
+    expect(saved.get(id)).toMatchObject({ notes: ['noSearch'] });
+    expect(conversationNoted(id, 'noSearch')).toBe(true);
+    expect(before).toBeGreaterThan(0);
+    clearPendingSuggestion(id);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    vi.restoreAllMocks();
   });
 
   it('a new conversation is not shown what the bot wrote in a marked one, and still is shown the owner\'s words and another bot\'s', async () => {

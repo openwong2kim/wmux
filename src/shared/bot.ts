@@ -20,6 +20,7 @@
 import type { BotImportedFrom } from './botImportApps';
 import type { BotAskers } from './botAskers';
 import type { BotBrowserSettings } from './botBrowser';
+import type { ConnectedFolder } from './botConnectedFolder';
 import type { GoogleRule } from './googleTriggers';
 import type { AgentId } from './agentSetup';
 import type { FactFilter, FactKind } from './facts';
@@ -287,6 +288,10 @@ export interface BotProfile {
    *  and set by main alone (factory/botWorkFolder.ts). It is this computer's
    *  and never goes into an exported bot. Absent: none was needed yet. */
   folder?: { path: string };
+  /** Folders of the owner's the bot reads (shared/botConnectedFolder.ts), at
+   *  most CONNECTED_FOLDERS_MAX: set by the owner's own window alone, and like
+   *  `folder` this computer's, never in an exported bot. */
+  connected?: ConnectedFolder[];
   /** The owner's picture for the bot: a `data:image/png;base64,` URL of a
    *  square PNG at most BOT_AVATAR_PX wide, written only by main. Absent =
    *  the UI draws the name's initials. */

@@ -33,7 +33,7 @@ import { isGuestId, sanitizeGuestName } from '../../shared/guestBots';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { BOT_ID_RE, type BotTrigger } from '../../shared/bot';
-import { WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, wakeReasonDedupeKey, type RoutineRun, type WakeItem, type WakeReason, type WakeState } from '../../shared/wake';
+import { RUN_NOTES, WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, wakeReasonDedupeKey, type RoutineRun, type WakeItem, type WakeReason, type WakeState } from '../../shared/wake';
 import { parseThreadId, type ThreadId } from '../../shared/room';
 import { emitBotHook } from './botHooks';
 import { sanitizeTriggers } from './botStore';
@@ -128,6 +128,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       if (r.roomWide !== undefined && r.roomWide !== true) return null;
       if (r.roomAnswerer !== undefined && !boundedId(r.roomAnswerer)) return null;
       if (r.suggestion !== undefined && !boundedId(r.suggestion)) return null;
+      if (r.noSearch !== undefined && r.noSearch !== true) return null;
       if (r.fresh !== undefined && !boundedId(r.fresh)) return null;
       if (r.takenBy !== undefined && !boundedId(r.takenBy)) return null;
       if (r.drafted !== undefined && r.drafted !== true) return null;
@@ -142,6 +143,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.roomWide === true ? { roomWide: true as const } : {}),
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
         ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
+        ...(r.noSearch === true ? { noSearch: true as const } : {}),
         ...(r.drafted === true ? { drafted: true as const } : {}),
         ...(r.fresh !== undefined ? { fresh: r.fresh as string } : {}),
         ...(r.takenBy !== undefined ? { takenBy: r.takenBy as string } : {}),
@@ -278,7 +280,10 @@ export interface WakeQueueOptions {
 /** The one routine run every fact's task was started in, or null. */
 export function runOfFacts(factIds: readonly string[], of: (factId: string) => RoutineRun | null): RoutineRun | null {
   const runs = factIds.map(of);
-  return runs.every((r) => r && runs[0] && r.routineId === runs[0].routineId && r.wakeId === runs[0].wakeId) ? runs[0] ?? null : null;
+  const first = runs[0];
+  if (!first || !runs.every((r) => r?.routineId === first.routineId && r.wakeId === first.wakeId)) return null;
+  const notes = RUN_NOTES.filter((n) => runs.some((r) => r?.notes?.includes(n)));
+  return { routineId: first.routineId, wakeId: first.wakeId, ...(notes.length > 0 ? { notes } : {}) };
 }
 
 export function wakeQueuePath(wmuxDir: string): string {

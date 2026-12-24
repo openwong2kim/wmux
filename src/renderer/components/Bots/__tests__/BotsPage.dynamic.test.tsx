@@ -585,6 +585,50 @@ describe('Bots page', () => {
     expect(q<HTMLButtonElement>('[data-bots-first-start]')!.disabled).toBe(false);
   });
 
+  it('first screen: Start waits while a picked folder is looked at', async () => {
+    bots = [];
+    seedRooms();
+    let picked: (r: unknown) => void = () => undefined;
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { connected: { pick: () => new Promise((r) => { picked = r; }), attach: vi.fn() } } });
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    await render(<BotsPage engine={{ readiness: async () => ({ ready: true }), login: async () => undefined }} />);
+    await act(async () => { await Promise.resolve(); });
+    const input = q<HTMLInputElement>('[data-bots-first-name]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const go = () => document.querySelector<HTMLButtonElement>('[data-bots-first-start]')!;
+    expect(go().disabled).toBe(false);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="new-bot-folder-add"]')!.click());
+    expect(go().disabled).toBe(true);
+    await act(async () => { picked({ ok: true, folder: { token: 't', path: '/h/docs', shown: '~/docs' } }); });
+    expect(go().disabled).toBe(false);
+    expect(document.querySelector('[data-new-bot-folder="/h/docs"]')).not.toBeNull();
+  });
+
+  it('the add form: Add waits while a picked folder is looked at', async () => {
+    seedRooms();
+    let picked: (r: unknown) => void = () => undefined;
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { connected: { pick: () => new Promise((r) => { picked = r; }), attach: vi.fn() } } });
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    await render(<BotsPage />);
+    await act(async () => { await Promise.resolve(); });
+    openAddBot();
+    const input = document.querySelector<HTMLInputElement>('[data-testid="factory-add-bot-name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const go = () => document.querySelector<HTMLButtonElement>('[data-testid="factory-add-bot-submit"]')!;
+    expect(go().disabled).toBe(false);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="new-bot-folder-add"]')!.click());
+    expect(go().disabled).toBe(true);
+    await act(async () => { picked({ ok: true, folder: { token: 't', path: '/h/docs', shown: '~/docs' } }); });
+    expect(go().disabled).toBe(false);
+    expect(document.querySelector('[data-new-bot-folder="/h/docs"]')).not.toBeNull();
+  });
+
   it('first screen: bots on an API key with none usable hold Start and offer Settings › Bots, not a sign-in', async () => {
     bots = [];
     seedRooms();

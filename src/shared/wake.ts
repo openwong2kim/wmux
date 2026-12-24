@@ -11,15 +11,20 @@ import type { ThreadId } from './room';
 
 /** One run of a routine that has a conversation of its own: the routine and
  *  the wake that ran it. What such a run starts carries it, so that its
- *  results come back into a conversation of their own too (BotRuntime.ts). */
-export interface RoutineRun { routineId: string; wakeId: string }
+ *  results come back into a conversation of their own too (BotRuntime.ts).
+ *  `notes`: what the conversation that started it had done by then
+ *  (conversationMarks.ts ConversationNote); the next one goes on with it. */
+export interface RoutineRun { routineId: string; wakeId: string; notes?: RunNote[] }
+export type RunNote = 'connectedRead' | 'noSearch';
+export const RUN_NOTES: readonly RunNote[] = ['connectedRead', 'noSearch'];
 
 const RUN_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 export function sanitizeRoutineRun(raw: unknown): RoutineRun | undefined {
   const r = raw as Partial<RoutineRun> | null | undefined;
+  const notes = Array.isArray(r?.notes) ? RUN_NOTES.filter((n) => r.notes?.includes(n)) : [];
   return typeof r?.routineId === 'string' && RUN_ID.test(r.routineId) && typeof r.wakeId === 'string' && RUN_ID.test(r.wakeId)
-    ? { routineId: r.routineId, wakeId: r.wakeId } : undefined;
+    ? { routineId: r.routineId, wakeId: r.wakeId, ...(notes.length > 0 ? { notes } : {}) } : undefined;
 }
 
 export type WakeReason =
@@ -36,13 +41,15 @@ export type WakeReason =
    *  the room's oldest bot, which answers a greeting or a question to
    *  everyone when no other bot's job covers it. `suggestion`: the owner
    *  sent a look-around suggestion's words (Start): they came from what the
-   *  bot read, so the wake is outside-tainted (wakeTaint.ts). `drafted`: they
+   *  bot read, so the wake is outside-tainted (wakeTaint.ts); `noSearch`:
+   *  that look had read a folder the owner keeps out of web searches, so the
+   *  conversation takes that note before the bot reads it. `drafted`: they
    *  were another bot's suggestion, so they are not the owner's own words
    *  (webAddresses.ts cardWakes). `fresh`: the
    *  owner sent the message again to a new conversation, in place of the one
    *  with this id (main/factory/freshRun.ts). `takenBy`: the message was added
    *  to the turn of that wake (BotRuntime.ts addNow), which did not finish. */
-  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string; drafted?: true; fresh?: string; takenBy?: string }
+  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string; noSearch?: true; drafted?: true; fresh?: string; takenBy?: string }
   | { kind: 'schedule'; scheduleId: string }
   | { kind: 'manual'; by: 'human' }
   /** One firing of the bot's own routine (shared/botRoutine.ts). `dueAt`

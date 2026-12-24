@@ -38,6 +38,7 @@ import { BotConnections } from './BotConnections';
 import { BotRecipeChecklist } from './BotRecipes';
 import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
+import { BotConnectedFolders } from './BotConnectedFolders';
 import { BotWorkFolder } from './BotWorkFolder';
 import { BotWebHint, HermesWeb } from './BotWebHint';
 import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
@@ -389,6 +390,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
               </Row>
               <Row label={t('botsPage.profile.workspace')}><span data-bot-settings-workspace className="wmux-bot-settings-value">{workspaceName}</span></Row>
               <BotWorkFolder botId={bot.id} name={bot.name} t={t} Row={Row} />
+              <BotConnectedFolders key={bot.id} botId={bot.id} t={t} Row={Row} />
               <Row label={t('botsPage.profile.repo')} testId="repo" hint={bot.repo ? undefined : <span data-bots-profile-repo-hint>{t('botsPage.profile.repoHint')}</span>}>
                 <div className="flex min-w-0 items-center gap-2 text-[13px]" data-bots-profile-repo>
                   {(form.repoFolder || bot.repo) && <span data-bots-profile-repo-key className="wmux-bot-settings-value min-w-0 truncate" title={form.repoFolder ?? bot.repo?.repoPath}>
