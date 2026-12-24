@@ -14,7 +14,8 @@
 //    `secretEnv` (pty.handler.ts), which the MCP config names as `${NAME}`.
 //
 // A lease is checked on every request (the gateway's `authorize` and its
-// configuration snapshot): the connection is unchanged, still this bot's,
+// configuration snapshot): the connection's address, headers, tools and
+// limits are unchanged (connectorLeaseKey), it is still this bot's,
 // its sign-in revision is the one the lease started on, the task is open
 // and the bot may run. Its upstream token comes from a non-interactive
 // refresh only: a worker never starts a sign-in, and the gateway never
@@ -46,7 +47,7 @@ import { isSignInService } from '../../shared/connectorServices';
 import type { ConnectorCheckResult } from '../../shared/connectorCheck';
 import { taskThreadOf } from '../../shared/room';
 import type { BotNoticeInput } from '../factory/botNotices';
-import { createTerminalGateway } from './terminalGateway';
+import { connectorLeaseKey, createTerminalGateway } from './terminalGateway';
 import type { ConnectorOAuth } from './connectorOAuth';
 import { setRedactedConnectorLeases } from '../factory/secretRedaction';
 import { recordSignInUse, signInNotUsed } from '../factory/vaultLog';
@@ -365,8 +366,8 @@ export class WorkerGatewayRegistry {
   }
 
   private async openOne(oauth: GatewayOAuth, botId: string, taskId: string, c: Connector): Promise<{ lease: Lease; url: string }> {
-    const snapshot = JSON.stringify(this.deps.connector(c.id));
-    if (snapshot !== JSON.stringify(c)) throw new Error(`the connection ${c.name} changed since the task was accepted`);
+    const snapshot = connectorLeaseKey(this.deps.connector(c.id));
+    if (snapshot !== connectorLeaseKey(c)) throw new Error(`the connection ${c.name} changed since the task was accepted`);
     if (c.tools.mode !== 'listed' || c.tools.allowed.length === 0) throw new Error(`the tools of ${c.name} are not picked`);
     const revision = oauth.revision(c.id);
     const lease: Lease = {
@@ -376,7 +377,7 @@ export class WorkerGatewayRegistry {
     const authorize = async (): Promise<void> => {
       if (lease.closed) throw new Error('Lease closed');
       if (!lease.sessionId) throw new Error('Lease not bound');
-      if (JSON.stringify(this.deps.connector(c.id)) !== snapshot) throw new Error('Connection changed');
+      if (connectorLeaseKey(this.deps.connector(c.id)) !== snapshot) throw new Error('Connection changed');
       if (!this.deps.forBot(botId).some((x) => x.id === c.id)) throw new Error('Connection not for this bot');
       if (!this.deps.taskOpen(taskId)) throw new Error('Task ended');
       if (!this.deps.botMayRun(botId)) throw new Error('Bot not running');
