@@ -70,7 +70,7 @@ jobs:
       # included. The action's own default (600 s) is shorter than a person
       # takes to notice and approve a request; the job's 360-minute limit still
       # bounds the whole run.
-      SIGNPATH_WAIT_SECONDS: '7200'
+      SIGNPATH_WAIT_SECONDS: '18000'
       # The computer-use helper is a separate SignPath artifact (an inner exe,
       # signed before forge packages it), so it needs its own artifact
       # configuration: repo VARIABLE SIGNPATH_HELPER_ARTIFACT_CONFIGURATION_SLUG.
@@ -94,10 +94,10 @@ jobs:
       #       </pe-file>
       #     </zip-file>
       #   </artifact-configuration>
-      NATIVE_SIGNING_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG != '' }}
+      NATIVE_SIGNING_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
       # The variable alone says that Windows ships it: from then on a release
       # without it fails (a run by hand warns).
-      NATIVE_EXPECTED: ${{ vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG != '' }}
+      NATIVE_EXPECTED: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -260,7 +260,7 @@ jobs:
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG }}
+          artifact-configuration-slug: wmux-native
           github-artifact-id: ${{ steps.upload-native-unsigned.outputs.artifact-id }}
           # The artifact configuration's `version`: one line, a JSON string.
           parameters: |
@@ -646,7 +646,7 @@ jobs:
   macos:
     name: Build macOS (${{ matrix.os }})
     needs: [server, build]
-    if: vars.ENABLE_CROSS_PLATFORM_RELEASE == 'true'
+    if: false # rehearsal: Windows only
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -941,7 +941,7 @@ jobs:
   linux:
     name: Build Linux
     needs: [server, build]
-    if: vars.ENABLE_CROSS_PLATFORM_RELEASE == 'true'
+    if: false # rehearsal: Windows only
     runs-on: ubuntu-22.04
     permissions:
       contents: write
