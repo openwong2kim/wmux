@@ -225,6 +225,20 @@ describe('a file dropped on a pane', () => {
     expect(again).not.toHaveBeenCalled();
   });
 
+  it('gives a composer that comes later every file still waiting, and none that waited too long', async () => {
+    show(workspace('w', [leaf('left', [surface('l', { viewMode: 'chat' })])]));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+    undo.push(() => clock.mockRestore());
+    for (const [at, path] of [[0, '/old'], [10_000, '/a'], [19_000, '/b']] as const) {
+      clock.mockReturnValue(at);
+      paths = [path];
+      await drop(pane('left'));
+    }
+    const take = vi.fn();
+    undo.push(registerChatDropTarget('pty-l', take));
+    expect(take).toHaveBeenCalledExactlyOnceWith(['/a', '/b']);
+  });
+
   it('leaves the focus alone when another pane is the active one by the time the composer is there', async () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r', { viewMode: 'chat' })])]));
     await drop(pane('right'));
