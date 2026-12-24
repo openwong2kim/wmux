@@ -223,9 +223,50 @@ internal static unsafe class Input
         }
     }
 
+    /// <summary>The size of this action's last batch, if it moved the pointer or pressed a button; otherwise 0.</summary>
+    public static int LastPointerEvents
+    {
+        get
+        {
+            lock (Lock) return lastPointerEvents;
+        }
+    }
+
+    private static int lastPointerEvents;
+
+    // Whether the last batch pressed a button, and whether that was seen since.
+    private static bool pressedButton, sawPress;
+    private static bool pressedTwice;
+
+    /// <summary>
+    /// The button of the last batch went down and is up again, as the system
+    /// has it: SendInput may return before. True for a batch without a button.
+    /// Left and right both count, as they can be swapped.
+    /// </summary>
+    public static bool ButtonsArrived()
+    {
+        lock (Lock)
+        {
+            if (!pressedButton) return true;
+            bool down = false;
+            foreach (int vk in (ReadOnlySpan<int>)[0x01, 0x02, 0x04])
+            {
+                int state = PInvoke.GetAsyncKeyState(vk);
+                sawPress |= state != 0;
+                down |= (state & 0x8000) != 0;
+            }
+            // Between two clicks of one batch it looks the same: then no input for a clock tick as well.
+            return sawPress && !down && (!pressedTwice || unchecked((uint)Environment.TickCount - BackgroundInput.LastInputTick()) > ForegroundReturn.OwnInputSlackMs);
+        }
+    }
+
     public static void ForgetPointerEnd()
     {
-        lock (Lock) lastPointerEnd = null;
+        lock (Lock)
+        {
+            lastPointerEnd = null;
+            lastPointerEvents = 0;
+        }
     }
 
     /// <summary>
@@ -346,6 +387,11 @@ internal static unsafe class Input
             NoteOwn(events);
             if (recorded.Count > 0) Persist();
 
+            pressedButton = events.Any(e => e.Kind == InputKind.Button);
+            pressedTwice = events.Count(e => e.Kind == InputKind.Button && !e.Up) > 1;
+            // Reading them forgets earlier presses.
+            if (pressedButton) foreach (int vk in (ReadOnlySpan<int>)[0x01, 0x02, 0x04]) PInvoke.GetAsyncKeyState(vk);
+            sawPress = false;
             // Read before SendInput: the batch's own events are stamped while it runs.
             uint lastBefore = BackgroundInput.LastInputTick();
             uint sent = PInvoke.SendInput(inputs, sizeof(INPUT));
@@ -354,7 +400,11 @@ internal static unsafe class Input
             {
                 GiveBack.NoteOwnInput(call: false, lastBefore);
                 var pointer = events.Take((int)sent).LastOrDefault(e => e.Kind is InputKind.Other or InputKind.Button);
-                if (pointer.Kind is InputKind.Other or InputKind.Button) lastPointerEnd = new System.Drawing.Point((int)Math.Round(pointer.X), (int)Math.Round(pointer.Y));
+                if (pointer.Kind is InputKind.Other or InputKind.Button)
+                {
+                    lastPointerEnd = new System.Drawing.Point((int)Math.Round(pointer.X), (int)Math.Round(pointer.Y));
+                    lastPointerEvents = (int)sent;
+                }
             }
             if (sent == inputs.Length)
             {

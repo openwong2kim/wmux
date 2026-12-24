@@ -51,6 +51,17 @@ public class OwnInputLedgerTests
     }
 
     [Fact]
+    public void ABatchTheSystemHandsOnLateIsStillOurs()
+    {
+        var own = new OwnInputLedger();
+        own.BeginAction(1_000);
+        own.Note(call: false, now: 200_000, lastBefore: 1_000);
+        own.Arrived(200_045);
+        Assert.False(own.UserInputSince(1_000, lastInput: 200_040, now: 200_045));
+        Assert.True(own.UserInputSince(1_000, lastInput: 200_080, now: 200_080));
+    }
+
+    [Fact]
     public void InputNobodyCanTellApartIsThePersons()
     {
         // A new helper: the last input may have been that of the helper before it.
