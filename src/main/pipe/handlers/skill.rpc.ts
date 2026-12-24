@@ -725,9 +725,9 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
           for (const id of long.earlier.botIds()) if (!dir.get(id)) long.earlier.removeBot(id);
           for (const id of long.origins.botIds()) if (!dir.get(id)) long.origins.removeBot(id);
           // Approved before the marks were kept: noted while a record says it.
-          for (const b of dir.list()) for (const s of getBotSkillStore()?.overview(b.id) ?? []) {
-            const o = long.origins.get(b.id, s.name, s.hash) ? null : recordedOrigin(b.id, s.name, s.hash);
-            if (o) long.origins.set(b.id, s.name, s.hash, o);
+          for (const id of getBotSkillStore()?.botIds() ?? []) for (const s of getBotSkillStore()?.overview(id) ?? []) {
+            const o = long.origins.get(id, s.name, s.hash) ? null : recordedOrigin(id, s.name, s.hash);
+            if (o) long.origins.set(id, s.name, s.hash, o);
           }
         }
         const n = forgetSkillsOfRemovedBots(getBotSkillStore(), dir);
