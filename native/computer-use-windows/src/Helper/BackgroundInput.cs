@@ -348,7 +348,7 @@ internal static unsafe class BackgroundInput
         return WithNote(Run(plan, target, null, null,
             keys: () =>
             {
-                if (modifiers.Count > 0) return PostChord(receiver!.Value, key, modifiers);
+                if (modifiers.Count > 0) return PostChord(receiver!.Value, key, modifiers, () => KeyWindow(target, request) == receiver!.Value.Hwnd);
                 var press = KeyMessages(key);
                 var messages = new List<PostedMessage>(press.Count * repeat);
                 for (int n = 0; n < repeat; n++) messages.AddRange(press);
@@ -413,19 +413,19 @@ internal static unsafe class BackgroundInput
     /// then, and the key would type its letter (one shortcut in five). An empty
     /// message does not do it. So the target gets the modifiers first, which do
     /// nothing alone, and the hold is made again until it lasts; while the
-    /// person has a modifier down it cannot.
+    /// person has a modifier down it cannot. One they add (Shift, Alt) would
+    /// make it another shortcut, so the others have to be up.
     /// </summary>
-    private static int PostChord(Target to, string key, IReadOnlyList<ModifierKey> modifiers)
+    private static int PostChord(Target to, string key, IReadOnlyList<ModifierKey> modifiers, Func<bool> receiverStill)
     {
         uint me = PInvoke.GetCurrentThreadId();
         if (!PInvoke.AttachThreadInput(me, to.Tid, true)) return 0;
         try
         {
-            byte* before = stackalloc byte[256];
             byte* held = stackalloc byte[256];
             byte* now = stackalloc byte[256];
-            if (!PInvoke.GetKeyboardState(before)) return 0;
-            for (int i = 0; i < 256; i++) held[i] = before[i];
+            if (!PInvoke.GetKeyboardState(held)) return 0;
+            foreach (int vk in ModifierVks) held[vk] = 0;
             var messages = new List<PostedMessage>();
             foreach (var m in modifiers)
             {
@@ -445,12 +445,14 @@ internal static unsafe class BackgroundInput
                 }
                 return true;
             }
+            // The person coming to this app ends the hold at once.
+            bool Theirs() => PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow()) == to.Tid;
             bool taken = false, undone = false;
             int posted = 0;
             try
             {
                 bool lasts = false;
-                for (long until = Environment.TickCount64 + ChordAnswerMs; !lasts && Environment.TickCount64 < until;)
+                for (long until = Environment.TickCount64 + ChordAnswerMs; !lasts && !Theirs() && Environment.TickCount64 < until;)
                 {
                     if (PersonHoldsModifier())
                     {
@@ -458,35 +460,31 @@ internal static unsafe class BackgroundInput
                         continue;
                     }
                     if (!PInvoke.SetKeyboardState(held)) return 0;
-                    if (!Try(0) || !Taken(to, modifiers.Count, null)) break;
+                    if (!Try(0) || !Taken(to, modifiers.Count, Theirs)) break;
                     lasts = Held(modifiers) && !PersonHoldsModifier();
                 }
-                if (!lasts)
+                if (!lasts || Theirs() || !receiverStill())
                 {
                     Try(1);
                     return 0;
                 }
                 posted = Post(to, messages);
-                // The person coming to this app ends the hold at once.
                 bool theirs = false;
-                taken = posted > 0 && Taken(to, messages.Count, () => theirs = PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow()) == to.Tid);
+                taken = posted > 0 && Taken(to, messages.Count, () => theirs = Theirs());
                 if (!theirs) Thread.Sleep(ChordHoldMs);
-                undone = !Held(modifiers);
+                // A window that is gone took the shortcut, and its thread's key state with it.
+                undone = !Held(modifiers) && PInvoke.IsWindow(to.Hwnd);
             }
             finally
             {
-                // Only what was changed: a key the person pressed meanwhile stays.
-                if (!PInvoke.GetKeyboardState(now)) now = before;
-                foreach (var m in modifiers)
-                {
-                    now[ModifierVk(m)] = before[ModifierVk(m)];
-                    now[LeftVk(m)] = before[LeftVk(m)];
-                }
+                // Only what was changed, to what the real keyboard has now.
+                if (!PInvoke.GetKeyboardState(now)) now = held;
+                foreach (int vk in ModifierVks) now[vk] = FrontKeeper.ModifierDown(vk) ? (byte)0x80 : (byte)0;
                 PInvoke.SetKeyboardState(now);
             }
             if (posted > 0 && undone)
             {
-                throw new HelperError("internal", "the user pressed a modifier key at the same moment, so the app may have typed the letter instead of the shortcut. Check the app state before retrying");
+                throw new HelperError("internal", "the user pressed a modifier key at the same moment, so the app may have typed the letter or run another shortcut instead. Check the app state before retrying");
             }
             if (posted > 0 && !taken)
             {
@@ -500,17 +498,31 @@ internal static unsafe class BackgroundInput
         }
     }
 
-    /// <summary>The modifiers are still down in the key state this thread shares with the target.</summary>
+    /// <summary>Shift, Ctrl and Alt, each also as its left and right key, and the two Windows keys.</summary>
+    private static readonly int[] ModifierVks = [0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x5B, 0x5C];
+
+    /// <summary>These modifiers, and no others, are down in the key state this thread shares with the target.</summary>
     private static bool Held(IReadOnlyList<ModifierKey> modifiers)
     {
         byte* state = stackalloc byte[256];
         if (!PInvoke.GetKeyboardState(state)) return false;
-        foreach (var m in modifiers) if ((state[ModifierVk(m)] & state[LeftVk(m)] & 0x80) == 0) return false;
+        foreach (var m in modifiers)
+        {
+            if ((state[ModifierVk(m)] & state[LeftVk(m)] & 0x80) == 0) return false;
+            // Seen: what is left has to be up. The right key of the same kind changes nothing.
+            state[ModifierVk(m)] = state[LeftVk(m)] = state[LeftVk(m) + 1] = 0;
+        }
+        foreach (int vk in ModifierVks) if ((state[vk] & 0x80) != 0) return false;
         return true;
     }
 
-    /// <summary>A Ctrl or Shift of the real keyboard is down: its release would undo the hold.</summary>
-    private static bool PersonHoldsModifier() => PInvoke.GetAsyncKeyState(0x10) < 0 || PInvoke.GetAsyncKeyState(0x11) < 0;
+    /// <summary>A modifier of the real keyboard is down: Windows would add it to the hold, and its release would undo it.</summary>
+    private static bool PersonHoldsModifier()
+    {
+        bool down = false;
+        foreach (int vk in ModifierVks) down |= FrontKeeper.ModifierDown(vk);
+        return down;
+    }
 
     private static ushort LeftVk(ModifierKey m) => m.Name == "ctrl" ? (ushort)0xA2 : (ushort)0xA0;
 

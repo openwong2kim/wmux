@@ -48,7 +48,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
     private const int BackMs = 1_000, StayMs = 600;
     /// <summary>The round in which the app takes the front by itself, so that it moves and characters get lost.</summary>
     private const string Taken = "taken";
-    /// <summary>The round in which the person also presses Ctrl now and then, as for Ctrl+C.</summary>
+    /// <summary>The round in which the person also presses Ctrl or Shift now and then, as for Ctrl+C or a capital letter.</summary>
     private const string Ctrl = "ctrl";
 
     private readonly List<string> failures = [];
@@ -474,7 +474,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         }
 
         /// <summary>
-        /// A shortcut must never type its letter. When the person presses Ctrl
+        /// A shortcut must never type its letter. When the person presses Ctrl or Shift
         /// in the very moment, the helper may say so instead, but rarely.
         /// </summary>
         public void ManyShortcuts(bool leftClick)

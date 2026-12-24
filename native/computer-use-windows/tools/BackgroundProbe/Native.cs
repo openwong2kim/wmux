@@ -95,6 +95,9 @@ internal static unsafe class Native
     /// <summary>The same with Ctrl, as in Ctrl+N.</summary>
     public static void PressCtrl() => Chord(0xA2, 0x87);
 
+    /// <summary>The same with Shift, as for a capital letter.</summary>
+    public static void PressShift() => Chord(0xA0, 0x87);
+
     /// <summary>A real Alt+Tab, to the window that had the front before this one.</summary>
     public static void AltTab() => Chord(LeftAlt, 0x09);
 
