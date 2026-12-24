@@ -105,6 +105,7 @@ describe('readHtml', () => {
   it('resolves links as the page says, and drops nothing after an empty element', () => {
     const r = readHtml('<base href="/"><svg class="i" /><p>all <a href="guide/start">Start</a></p>', 'https://docs.example/a/b/page');
     expect(r).toMatchObject({ text: 'all Start', links: [{ url: 'https://docs.example/guide/start' }] });
+    expect(readHtml('<p>pl\u200Bain \u202Etext&#8203;</p>', 'https://a.example/').text).toBe('plain text');
     expect(readHtml('<script src="x"/><p>read</p>', 'https://a.example/', true).text).toBe('read');
     expect(readHtml('<script src="x"/><p>code</p></script>read', 'https://a.example/').text).toBe('read');
   });

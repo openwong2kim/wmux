@@ -11,7 +11,7 @@ registerToolModule({
   register(host, deps) {
     host.tool(
       'web_read',
-      'Read a public web page as text, with its links: one your search found, a link on a page you read here, or a page on a site the owner named. None that needs a sign-in.',
+      'Read a public web page as text, with its links: one your search found, a link on a page you read here, an address the owner wrote or a page of a site they named. None that needs a sign-in.',
       { url: z.string().min(1).max(2000) },
       async ({ url }) => ({ ...(await deps.callRpc(BOT_RPC.webRead, { url }, 30_000)) }),
     );

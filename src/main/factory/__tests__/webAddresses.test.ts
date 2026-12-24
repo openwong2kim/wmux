@@ -15,16 +15,22 @@ beforeEach(() => {
 
 describe('ownerAddresses', () => {
   it('finds sites with or without a scheme, and takes no file or mail address for one', () => {
-    expect(ownerAddresses('Check https://Site.example/pricing?plan=1, www.other.example and shop.example/new.').hosts).toEqual(['site.example', 'other.example', 'shop.example']);
+    expect(ownerAddresses('Check https://Site.example/pricing?plan=1, www.other.example and shop.example/new.')).toEqual({ hosts: ['other.example'], urls: ['https://site.example/pricing?plan=1', 'https://www.other.example/', 'https://shop.example/new'] });
     expect(ownerAddresses('example.com\uC744 \uB9E4\uC77C \uBD10\uC918. https://blog.example\uC5D0\uC11C\uB3C4').hosts).toEqual(['example.com', 'blog.example']);
     expect(ownerAddresses('Fix setup.py and README.md, mail me@evil.example, v1.2.3, 10.0.0.1, localhost, src/a.py')).toEqual({ hosts: [], urls: [] });
     expect(ownerAddresses('https://a.example/watch?v=abc\uB97C \uC77D\uC5B4\uC918').urls).toContain('https://a.example/watch?v=abc');
     expect(ownerAddresses('(https://map.example/?ll=1,2), [x](https://w.example/A_(b)) https://c.example,https://d.example/e').urls).toEqual(['https://map.example/?ll=1,2', 'https://w.example/A_(b)', 'https://c.example/', 'https://d.example/e']);
     // A name with other letters is one name, not the part before them.
-    expect(ownerAddresses('https://shop.comt\u00E9.fr/prix www.gr\u00FCn.de').hosts).toEqual(['shop.xn--comt-epa.fr', 'xn--grn-ioa.de']);
+    expect(ownerAddresses('https://shop.comt\u00E9.fr/prix www.gr\u00FCn.de').urls).toEqual(['https://shop.xn--comt-epa.fr/prix', 'https://www.xn--grn-ioa.de/']);
     // Cut where it was stored.
     expect(ownerAddresses('see https://acme.com\u2026').hosts).toEqual([]);
-    expect(ownerAddresses('see https://setup.py and docs.py/start').hosts).toEqual(['setup.py', 'docs.py']);
+    expect(ownerAddresses('see https://setup.py and docs.py/start').urls).toEqual(['https://setup.py/', 'https://docs.py/start']);
+    // Words that may be somebody else's give a site's front page only.
+    const front = { hosts: [], urls: ['https://bank.example/'] };
+    expect(ownerAddresses(`Is this real?\n${'You won. '.repeat(60)} bank.example`)).toEqual(front);
+    expect(ownerAddresses('Is this real?\n> pay at bank.example')).toEqual(front);
+    expect(ownerAddresses('a.example b.example c.example d.example').hosts).toEqual([]);
+    expect(ownerAddresses('a.example b.example c.example').hosts).toHaveLength(3);
   });
 });
 
@@ -86,11 +92,11 @@ describe('what a bot may open', () => {
 
 describe('what a routine keeps', () => {
   it('the owner\'s addresses its text names or its message holds, and keeps them when it changes', () => {
-    noteOwnerAddresses(BOT, 'https://site.example/pricing and other.example');
+    noteOwnerAddresses(BOT, 'https://site.example/pricing and other.example and shop.example');
     noteSeenAddresses(BOT, ['https://found.example/a']);
-    const set = routineAddresses(BOT, 'Read https://site.example/pricing and https://found.example/a and evil.example', '9 am');
-    expect(set).toEqual({ hosts: ['site.example'], urls: ['https://site.example/pricing'] });
-    expect(routineAddresses(BOT, 'The same page at 8', 'make it 8, and look at new.example too', set)?.hosts).toEqual(['new.example', 'site.example']);
+    const set = routineAddresses(BOT, 'Read https://site.example/pricing and https://found.example/a and evil.example and https://shop.example/new', '9 am');
+    expect(set).toEqual({ hosts: ['shop.example'], urls: ['https://site.example/pricing'] });
+    expect(routineAddresses(BOT, 'The same page at 8', 'make it 8, and look at new.example too', set)?.hosts).toEqual(['new.example', 'shop.example']);
     expect(routineAddresses(BOT, 'Read evil.example', 'every day')).toBeUndefined();
     expect(parseOwnerAddresses(JSON.parse(JSON.stringify(set)))).toEqual(set);
     expect(parseOwnerAddresses({ hosts: ['localhost', '127.0.0.1', 'a.example/x', 7], urls: ['http://a.example/'] })).toBeUndefined();

@@ -62,7 +62,9 @@ function decode(s: string): string {
 const DROPPED = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe', 'object', 'textarea', 'select']);
 const BLOCKS = new Set(['p', 'div', 'br', 'hr', 'li', 'ul', 'ol', 'dl', 'dt', 'dd', 'tr', 'table', 'section', 'article', 'header', 'footer', 'main', 'nav', 'aside', 'pre', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figure', 'figcaption', 'form', 'title', 'head', 'body']);
 
-const tidy = (s: string): string => decode(s).replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
+/** Without characters nobody sees (zero-width, direction marks, soft hyphens). */
+const seen = (s: string): string => s.replace(/\p{Cf}+/gu, '');
+const tidy = (s: string): string => seen(decode(s)).replace(/[\p{Cc}\s]+/gu, ' ').trim();
 
 /** Where the tag opened at `lt` ends (past its `>`, quotes respected). */
 function tagEnd(html: string, lt: number): number {
@@ -152,7 +154,7 @@ export function readHtml(html: string, page: string, xhtml = false): { title: st
     }
     if (BLOCKS.has(name)) out.push(name === 'li' && !close ? '\n- ' : '\n');
   }
-  const text = decode(out.join('')).replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const text = seen(decode(out.join(''))).replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return { title, text, links: [...links.values()] };
 }
 
@@ -173,7 +175,7 @@ function ask(url: string, signal: AbortSignal, deps: WebPageDeps): Promise<Answe
   return new Promise((resolve, reject) => {
     const req = (deps.request ?? request)(url, {
       method: 'GET', agent: false, signal, lookup: oauthLookup(false, deps.resolve),
-      headers: { accept: 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8', 'accept-encoding': 'identity', 'user-agent': 'Mozilla/5.0 (compatible; wmux)' },
+      headers: { accept: 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8', 'accept-encoding': 'identity', 'user-agent': 'Mozilla/5.0 (compatible)' },
     }, (res) => {
       const status = res.statusCode ?? 0;
       const type = String(res.headers['content-type'] ?? '').toLowerCase();
@@ -232,7 +234,7 @@ export async function fetchWebPage(start: string, deps: WebPageDeps = {}): Promi
       const html = kind === '' || kind === 'text/html' || kind === 'application/xhtml+xml';
       if (!html && !/^(text\/|application\/(json|xml)$|application\/[\w.-]+\+(json|xml)$)/.test(kind)) return { ok: false, reason: `it is no page of text (${kind.slice(0, 60)})` };
       const raw = decoder(r.type, r.body).decode(r.body);
-      const read = html ? readHtml(raw, url, kind === 'application/xhtml+xml') : { title: '', text: raw.trim(), links: [] };
+      const read = html ? readHtml(raw, url, kind === 'application/xhtml+xml') : { title: '', text: seen(raw).trim(), links: [] };
       const text = fitted(read.text);
       return { ok: true, page: { url, title: read.title, text, cut: r.cut || text.length < read.text.length, links: read.links } };
     }

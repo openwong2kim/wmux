@@ -1,8 +1,8 @@
 // Which pages a bot may open with web_read (botWebRead.ts), per conversation,
 // in memory:
-//  - a site the owner wrote (with or without https:// or www.): any path on it,
-//    no query, since the bot composes that address itself; and the very address
-//    the owner wrote, query included;
+//  - the very address the owner wrote, query included; and any path on a site
+//    they named alone (with or without https:// or www.) in a short message of
+//    their own words, no query, since the bot composes that address itself;
 //  - an address a search of this conversation returned, or a link main saw on
 //    a page it fetched for it: that address only. A page whose path the bot
 //    composed may repeat that path in its links, so of those only the ones on
@@ -67,18 +67,20 @@ function addressesOf(raw: string, scheme: string): string[] {
   return [...new Set([whole, cut])];
 }
 
-/** The addresses in words the owner wrote. Pure. */
-export function ownerAddresses(text: string): OwnerAddresses {
-  const hosts = new Set<string>();
-  const urls = new Set<string>();
+/** A message whose words are taken as the owner's own: a short one, naming a
+ *  few sites, with nothing quoted. */
+const OWN_WORDS = { CHARS: 500, HOSTS: 3 } as const;
+
+/** Every address in a text: its site, and whether it is the site alone. */
+function addressesIn(text: string): { host: string; url: string; front: boolean }[] {
+  const out: { host: string; url: string; front: boolean }[] = [];
   const take = (candidates: string[], bareName: boolean): void => {
     for (const c of candidates) {
       const url = webAddress(c);
       if (!url) continue;
       const u = new URL(url);
       if (bareName && FILE_ENDINGS.has(u.hostname.split('.').pop() ?? '')) continue;
-      hosts.add(bare(u.hostname));
-      urls.add(url);
+      out.push({ host: bare(u.hostname), url, front: u.pathname === '/' && !u.search });
     }
   };
   for (const chunk of text.split(/[\s<>"`\u3001\u3002\u300C\u300D\uFF0C]+|[,;)\]](?=https?:\/\/)/iu)) {
@@ -96,7 +98,17 @@ export function ownerAddresses(text: string): OwnerAddresses {
       take(addressesOf(word, ''), !/^www\./i.test(word) && !word.includes('/'));
     }
   }
-  return { hosts: [...hosts], urls: [...urls] };
+  return out;
+}
+
+/** The addresses in words the owner wrote. An address with a path or a query
+ *  is that address only. A site named alone is the whole site in a message of
+ *  the owner's own words, and its front page in one that may hold somebody
+ *  else's (a pasted mail). Pure. */
+export function ownerAddresses(text: string): OwnerAddresses {
+  const all = addressesIn(text);
+  const own = text.length < OWN_WORDS.CHARS && new Set(all.map((a) => a.host)).size <= OWN_WORDS.HOSTS && !/^\s*[>|]/m.test(text);
+  return { hosts: own ? [...new Set(all.flatMap((a) => (a.front ? [a.host] : [])))] : [], urls: [...new Set(all.map((a) => a.url))] };
 }
 
 function book(botId: string): Book | null {
@@ -183,11 +195,11 @@ export function mayFollow(botId: string, how: 'listed' | 'site', start: string, 
  *  message it is set from. `had`: a changed routine keeps its own. */
 export function routineAddresses(botId: string, text: string, message: string, had?: OwnerAddresses): OwnerAddresses | undefined {
   const b = book(botId);
-  const named = ownerAddresses(text);
+  const named = addressesIn(text);
   const said = ownerAddresses(message);
   const pick = (own: Set<string> | undefined, names: string[], words: string[], old: string[] = []): string[] =>
     [...new Set([...words, ...names.filter((n) => own?.has(n)), ...old])].slice(0, WEB_ADDRESS_LIMITS.ROUTINE);
-  const out = { hosts: pick(b?.hosts, named.hosts, said.hosts, had?.hosts), urls: pick(b?.urls, named.urls, said.urls, had?.urls) };
+  const out = { hosts: pick(b?.hosts, named.map((a) => a.host), said.hosts, had?.hosts), urls: pick(b?.urls, named.map((a) => a.url), said.urls, had?.urls) };
   return out.hosts.length + out.urls.length > 0 ? out : undefined;
 }
 

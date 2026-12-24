@@ -213,12 +213,17 @@ describe('a bot\'s web search', () => {
     for (const web of [undefined, () => false, () => { throw new Error('unreadable'); }]) {
       const off = await turn({ web });
       expect(off.options.tools).toEqual([]);
-      expect(off.options.disallowedTools).toEqual(expect.arrayContaining(['WebSearch', 'WebFetch']));
+      expect(off.options.disallowedTools).toEqual(expect.arrayContaining(['WebSearch', 'WebFetch', 'mcp__wmux__web_read']));
+      expect(off.options.allowedTools).not.toContain('mcp__wmux__web_read');
+      expect(off.options.systemPrompt).not.toContain('web_read');
       await off.finish();
     }
     const on = await turn({ web: () => true });
     expect(on.options.tools).toEqual(['WebSearch']);
     expect(on.options.disallowedTools).toContain('WebFetch');
+    expect(on.options.disallowedTools).not.toContain('mcp__wmux__web_read');
+    expect(on.options.allowedTools).toContain('mcp__wmux__web_read');
+    expect(on.options.systemPrompt).toContain('web_read reads one page');
     expect(on.options.disallowedTools).not.toContain('WebSearch');
     expect(on.options.allowedTools).not.toContain('WebSearch');
     await on.finish();

@@ -81,7 +81,6 @@ export const COMMON_POWERS: Readonly<Record<string, string>> = {
   workflow_read: 'inspect your saved plans and their task/result bindings, including any blocked step that needs review.',
   workflow_advance: 'start at most one ready step from a saved plan with this wake idempotency key; a verified predecessor result unlocks the next step, while ambiguous dispatches remain blocked.',
   work_item: 'keep a list of what you have taken on across sessions: add an item (planned or working, with what done means), update its status (waiting needs waiting_on; needs_you needs a linked open question of yours), link your own tasks, workflows or questions, close it, or list your open items.',
-  web_read: 'where the owner lets you search the web (your instructions say so then): read one public page as text, from a search, a link on a page you read with it, or a site the owner named.',
   stop_my_work: 'stop your own running workers and saved workflows, and pause your routines, when the owner asks you to stop.',
   // Adapted from NousResearch/hermes-agent@146963666 (agent/background_review.py), MIT: the update-before-add
   // order and what a skill should not hold.
@@ -170,7 +169,8 @@ function bullet(lines: readonly string[]): string {
  *  after the repository's folder). */
 export function renderBotPrompt(def: TemplateDefinition, profile: Pick<BotProfile, 'name' | 'job' | 'workspaceId' | 'repo' | 'engine'>, workspaceName?: string | null): string {
   const texts = templateTextsFor(def, profile);
-  const powers = SHARED_SURFACE_TOOLS.map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
+  // web_read is told with the web switch on only (botWeb.ts BOT_WEB_PROMPT).
+  const powers = SHARED_SURFACE_TOOLS.filter((tool) => tool !== 'web_read').map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
   // The same predicate decides whether the bot's session holds the read tools.
   const readRoot = botRepoReadRoot(profile);
   if (readRoot) {

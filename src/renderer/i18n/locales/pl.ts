@@ -3532,7 +3532,7 @@ export const pl = {
   'bots.web.label': "Internet",
   'bots.web.switch': "Szukaj w internecie",
   'bots.web.offer': "Nowe boty mają to włączone. Włącz, a ten bot sam będzie mógł wyszukiwać informacje.",
-  'bots.web.hint': "To, czego szuka, opuszcza ten komputer, a bot zna swoje notatki i Twój profil. Do 8 wyszukiwań na turę i 100 dziennie, w ramach Twojego planu Claude lub klucza API. Czyta też strony, do 10 na turę: znalezione oraz z witryn, które podasz, ale nie takie, które wymagają logowania.",
+  'bots.web.hint': "To, czego szuka, opuszcza ten komputer, a bot zna swoje notatki i Twój profil. Do 8 wyszukiwań na turę i 100 dziennie, w ramach Twojego planu Claude lub klucza API. Czyta też strony, do 10 na turę i 100 dziennie: znalezione, pod adresami, które podasz, i z witryn, które wymienisz, ale nie takie, które wymagają logowania.",
   'bots.web.after': "Po wyszukiwaniu lub przeczytaniu strony, dopóki nie zaczniesz nowej rozmowy, ta nie uruchamia poleceń, nie zapisuje rutyn i nie może pisać do workerów uruchomionych wcześniej; praca workerów uruchomionych później czeka na Ciebie przed scaleniem. Każda rutyna tego bota działa we własnej rozmowie.",
   'bots.web.newBots': "Nowe boty na Claude mogą szukać w internecie. To, czego szukają, opuszcza ten komputer; możesz to wyłączyć w ustawieniach bota.",
   'bots.web.sources': "Źródła",

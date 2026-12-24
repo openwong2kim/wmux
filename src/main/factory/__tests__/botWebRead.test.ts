@@ -4,6 +4,7 @@ import type { RpcContext } from '../../../shared/rpc';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 import { registerWebReadRpc, type WebReadDeps } from '../botWebReadModule';
 import { BOT_WEB_LIMITS, clearSources, linkedSources } from '../botWeb';
+import { sanitizeUsage, takePage, type BotUsage } from '../budget';
 import { __resetConversationMarksForTesting, noteWordsShown, startConversation } from '../conversationMarks';
 import { setRedactedSecrets } from '../secretRedaction';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
@@ -90,6 +91,18 @@ describe('web_read', () => {
     await no();
     expect(fetch).not.toHaveBeenCalled();
     expect(order).toEqual([]);
+  });
+
+  it('reads at most 100 pages a day, counted over a restart', async () => {
+    const DAY = 24 * 3_600_000;
+    let usage: BotUsage = { turns: [], workers: [] };
+    for (let i = 0; i < 100; i += 1) expect(takePage(usage, DAY + i)).toBe(true);
+    usage = sanitizeUsage(JSON.parse(JSON.stringify(usage)));
+    const { read, fetch } = reader({ take: () => takePage(usage, DAY + 200) });
+    expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('100 pages of the last 24 hours') });
+    expect(order).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(takePage(usage, 2 * DAY + 50)).toBe(true);
   });
 
   it('counts pages read together, and gives nothing once the turn is over', async () => {

@@ -79,10 +79,10 @@ describe('the owner\'s sites of a routine', () => {
 
   it('are kept from the owner\'s words, never from the bot\'s, through a change and a restart', async () => {
     startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
-    noteOwnerAddresses(A, 'every morning check site.example/pricing');
+    noteOwnerAddresses(A, 'every morning check site.example/pricing and shop.example');
     const r = rig();
-    const set = await r.call('routine.set', { ...params, prompt: 'Read https://site.example/pricing and evil.example', web: { hosts: ['evil.example'], urls: [] } }, asBot(A)) as { routine: { id: string } };
-    const web = { hosts: ['site.example'], urls: ['https://site.example/pricing'] };
+    const set = await r.call('routine.set', { ...params, prompt: 'Read https://site.example/pricing, shop.example and evil.example', web: { hosts: ['evil.example'], urls: [] } }, asBot(A)) as { routine: { id: string } };
+    const web = { hosts: ['shop.example'], urls: ['https://site.example/pricing', 'https://shop.example/'] };
     expect(r.store.get(set.routine.id)?.web).toEqual(web);
     await r.call('routine.set', { ...params, routineId: set.routine.id, prompt: 'The same, at eight.' }, asBot(A));
     expect(r.store.get(set.routine.id)?.web).toEqual(web);

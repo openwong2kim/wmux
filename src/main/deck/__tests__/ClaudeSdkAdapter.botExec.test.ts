@@ -130,7 +130,7 @@ describe('bot options with commands', () => {
     const o = await botOptions({ exec: true });
     expect(o.tools).toEqual(['Read', 'Bash', 'Write', 'Edit']);
     expect((o.allowedTools as string[]).every((t) => t.startsWith('mcp__wmux__'))).toBe(true);
-    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'Grep', 'Glob', 'WebSearch']);
+    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'Grep', 'Glob', 'WebSearch', 'mcp__wmux__web_read']);
     expect(o.disallowedTools).toEqual(expect.arrayContaining(['Agent', 'Task', 'NotebookEdit', 'WebFetch', 'WebSearch']));
     expect(o.cwd).toBe(botDir);
     const sandbox = o.sandbox as SandboxShape;
@@ -236,7 +236,7 @@ describe('bot options with commands', () => {
     try {
       const o = await botOptions({ exec: true, repoRoot: repo });
       expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']);
-      expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch']);
+      expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read']);
       const pre = preHook(o);
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: 'a.ts' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { file_path: path.join(repo, 'a.ts') } } });
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(botDir, 'notes.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });

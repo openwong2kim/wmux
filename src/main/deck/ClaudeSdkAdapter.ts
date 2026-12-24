@@ -528,6 +528,8 @@ const BOT_GRANTABLE_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', ...BOT_E
 export const BOT_EXEC_PROMPT =
   'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash, and write or edit files with Write and Edit, in your own folder only. Commands run sandboxed, with no network, no credentials and nothing of the home folder but your own folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task in your own folder. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository under the home folder: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
+const WEB_READ_TOOL = 'mcp__wmux__web_read';
+
 /** A bot's disallowed list: BOT_DISALLOWED_TOOLS plus every grantable tool
  *  it was not given. Pure. */
 export function botDisallowedTools(granted: readonly string[]): string[] {
@@ -856,20 +858,24 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // No built-in tool exists in the session (`--tools ""`); the disallow
     // list stays as a second lock.
     options.tools = [];
-    options.allowedTools = [...this.allowedTools];
+    // Without the web switch the tool that reads a page is not in the session.
+    const web = this.webOn();
+    const held = web ? this.allowedTools : this.allowedTools.filter((t) => t !== WEB_READ_TOOL);
+    options.allowedTools = [...held];
     options.disallowedTools = botDisallowedTools([]);
     options.canUseTool = async () => ({ behavior: 'deny' as const, message: 'bots act only through their wmux tools' });
     options.settingSources = [];
     options.cwd = bot.cwd;
     // The prompts name wmux tools without their MCP prefix; say the exact
     // names, or a model that copies a bare name reaches none of them.
-    const naming = botToolNamingRule(this.allowedTools);
+    const naming = botToolNamingRule(held);
     if (naming && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${naming}`;
     if (this._turnExec && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_EXEC_PROMPT}`;
     if (bot.repoRoot && this.mcpBundlePath && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_REPO_GIT_PROMPT}`;
     if (bot.repoRoot || this._turnExec) this.applyBuiltinTools(options, bot.repoRoot, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
     this.applyWebTool(options);
+    if (!web) options.disallowedTools = [...(options.disallowedTools as string[]), WEB_READ_TOOL];
     this.applyGuestToolGate(options);
     if (!this.mcpBundlePath) {
       delete options.mcpServers;
@@ -1083,6 +1089,15 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     options.sandbox = botSandboxSettings({ oldResearchOpen: this._turnOldResearchOpen, botDir: bot.cwd, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
+  /** Bot mode: the owner's web switch is on. */
+  private webOn(): boolean {
+    try {
+      return this.bot?.web?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Bot mode, every session: the engine's web search where the owner
    *  switched it on, each call decided by factory/botWeb.ts. For a bot with
    *  neither a repository nor commands too. */
@@ -1091,13 +1106,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     this._webGate?.close();
     this._webGate = null;
     const enabled = (): boolean => bot?.web?.() === true;
-    let on = false;
-    try {
-      on = enabled();
-    } catch {
-      on = false;
-    }
-    if (!bot || !on) return;
+    if (!bot || !this.webOn()) return;
     const stops = this._stops;
     const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops, ...(bot.takeSearch ? { take: bot.takeSearch } : {}) });
     this._webGate = gate;

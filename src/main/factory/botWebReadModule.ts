@@ -5,9 +5,10 @@
 
 import { BOT_RPC, type BotProfile } from '../../shared/bot';
 import type { RpcContext } from '../../shared/rpc';
-import { getBotDirectory } from './botStore';
+import { getBotDirectory, getBotStore } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { BOT_WEB_LIMITS, markBeforeWeb, noteWebPage, webRefusal } from './botWeb';
+import { takePage } from './budget';
 import { conversationId } from './conversationMarks';
 import { registerFactoryRpcModule, type FactoryRouter } from './factoryHost';
 import { isWakeStoppedByOwner } from './factoryStop';
@@ -29,6 +30,8 @@ export interface WebReadDeps {
   profile: (botId: string) => BotProfile | null;
   turn: (botId: string) => { wakeId: string } | null;
   stopped?: (wakeId: string) => boolean;
+  /** Take one of the day's pages; false when they are used up. */
+  take?: (botId: string) => boolean;
   mark?: (botId: string) => Promise<void>;
   fetch?: typeof fetchWebPage;
 }
@@ -63,11 +66,12 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (!url) return refuse('invalid_argument', 'url must be the https address of a public page (no port, no user name)');
     if (holdsSecret(url)) return refuse('not_authorized', 'the address holds a stored secret');
     const how = mayOpen(bot.botId, url);
-    if (!how) return refuse('not_authorized', 'it opens an address a search found, a link on a page you read with it, or a page on a site the owner named (without a query), and this is none of these. Search for it, or ask the owner for the address');
+    if (!how) return refuse('not_authorized', 'it opens an address a search found, a link on a page you read with it, an address the owner wrote, or a page of a site the owner named alone in a short message (without a query), and this is none of these. Search for it, or ask the owner for the address');
     // Counted before the first wait, so calls made together count each.
     const had = pages.get(bot.botId);
     const n = had?.wakeId === wakeId ? had.n : 0;
     if (n >= BOT_WEB_LIMITS.PAGES_PER_TURN) return refuse('too_many', `a turn reads at most ${BOT_WEB_LIMITS.PAGES_PER_TURN} pages; say so if some are left`);
+    if (deps.take?.(bot.botId) === false) return refuse('too_many', `this bot has read its ${BOT_WEB_LIMITS.PAGES_PER_DAY} pages of the last 24 hours; say so to the owner`);
     pages.set(bot.botId, { wakeId, n: n + 1 });
 
     const unsaved = await markBeforeWeb(bot.botId, deps.mark);
@@ -98,6 +102,11 @@ registerFactoryRpcModule('web-read', (router) => {
   registerWebReadRpc(router, {
     profile: (id) => getBotDirectory()?.get(id) ?? null,
     turn: (id) => getBotRuntime()?.currentTurn(id) ?? null,
+    take: (id) => {
+      let ok = false;
+      getBotStore()?.mutateUsage(id, (u) => { ok = takePage(u, Date.now()); });
+      return ok;
+    },
   });
   return {};
 });
