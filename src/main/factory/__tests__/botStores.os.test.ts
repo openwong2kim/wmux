@@ -87,6 +87,9 @@ describe('BotStore', () => {
     again.load();
     expect(again.get(r.bot.id)?.web).toBe(true);
     expect(pipeProfile(again.get(r.bot.id)!, { forBot: true }).web).toBeUndefined();
+    s.update(r.bot.id, { web: false });
+    expect(s.get(r.bot.id)?.web).toBeUndefined();
+    await s.flush();
   });
 
   it('keeps a bot\'s work folder over a restart and other changes, and shows it to no other bot', async () => {
@@ -102,9 +105,6 @@ describe('BotStore', () => {
     again.load();
     expect(again.get(r.bot.id)).toMatchObject({ name: 'Renamed', folder });
     expect(pipeProfile(again.get(r.bot.id)!, { forBot: true }).folder).toBeUndefined();
-    s.update(r.bot.id, { web: false });
-    expect(s.get(r.bot.id)?.web).toBeUndefined();
-    await s.flush();
   });
 
   it('a bot added from a file is created off and turned on only with the confirm, which clears the mark', async () => {

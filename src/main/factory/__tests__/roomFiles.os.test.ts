@@ -311,7 +311,7 @@ describe('room_post files', () => {
       expect(await handleRoomPost({ kind: 'status', title: 'Own', clientPostId: 'w-1', files: ['own.md'] }, AS_BOT, s.deps)).toMatchObject({ ok: true });
       expect(saved).not.toHaveBeenCalled();
       const r = await handleRoomPost({ kind: 'status', title: 'News', clientPostId: 'w-2', files: ['news.md'] }, AS_BOT, s.deps) as { ok: true; card: RoomCard };
-      expect(r).toMatchObject({ ok: true, card: { marks: { tainted: true } } });
+      expect(r.ok && s.writer.get(WS, r.card.id)?.marks).toMatchObject({ tainted: true });
       expect(saved).toHaveBeenCalledWith(BOT_ID);
       setConversationMarkSaver(async () => { throw new Error('disk'); });
       const kept = stored().length;
