@@ -374,6 +374,10 @@ export interface BotDeps {
    *  turn (factory/botExecSandbox.ts probeBotExecSupport). Absent, or not
    *  ok: no Bash, Write or Edit. */
   exec?: () => Promise<BotExecSupport> | BotExecSupport;
+  /** Whether what research tasks left in the bot's folder may be open to its
+   *  commands, asked once per turn (factory/taskFolderCleanup.ts
+   *  oldResearchKnownUnsigned). Absent: it is not. */
+  oldResearchOpen?: () => Promise<boolean>;
   /** Told that claude did not start with the sandbox on (the turn is then
    *  run again without the command tools), with the version `exec` gave. */
   onExecFailed?: (version: string) => void;
@@ -627,6 +631,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   private _handoff: BotTokenHandoff | null = null;
   /** Bot mode: this turn may run commands (the sandbox is available). */
   private _turnExec = false;
+  /** Bot mode: this turn's answer of `oldResearchOpen`. */
+  private _turnOldResearchOpen = false;
   /** The claude version `exec` reported for this turn. */
   private _turnExecVersion = '';
 
@@ -1072,7 +1078,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     } catch {
       accountConfigDirs = [];
     }
-    options.sandbox = botSandboxSettings({ botDir: bot.cwd, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+    options.sandbox = botSandboxSettings({ oldResearchOpen: this._turnOldResearchOpen, botDir: bot.cwd, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
   /** Bot mode, every session: the engine's web search where the owner
@@ -1217,6 +1223,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         // A look around registers no commands at all (Bash, Write, Edit).
         this._turnExec = support?.ok === true && botCommandsEnabled(this.bot.binding.botId) && !lookGate(this.bot.binding.botId);
         this._turnExecVersion = support?.ok ? support.version : '';
+        this._turnOldResearchOpen = this._turnExec && await this.bot.oldResearchOpen?.() === true;
       } catch {
         this._turnExec = false;
       }

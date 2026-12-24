@@ -35,6 +35,7 @@ import {
   taskFolderKind,
   taskFolderUsage,
   type TaskFolderPorts,
+  oldResearchKnownUnsigned,
   type TaskMission,
 } from '../taskFolderCleanup';
 import { ReclaimedWorkers, resumeWorker, type ReclaimedWorker, type WorkerResumePorts } from '../workerReclaim';
@@ -1564,5 +1565,29 @@ describe('resume after removal', () => {
     await other.put({ ...rec, state: 'stopped', taskId: 'wtask-gone-12345678', sessions: [{ ...rec.sessions[0], sessionId: 'daemon-5', cwd: path.join(dir, 'gone') }] });
     const refused = await resumeWorker({ ...p, store: other }, 'wtask-gone-12345678', { kind: 'owner' });
     expect(refused).toMatchObject({ ok: false, code: 'worktree_gone' });
+  });
+});
+
+describe('what research tasks left in the bot\'s own folder', () => {
+  const old = (...p: string[]) => path.join(wmuxDir, 'factory', 'bots', BOT, 'research', ...p);
+  const task = (id: string, connectors: string[] = []) => ({ id, ownerWorkspaceId: 'ws-1', dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'research', ...(connectors.length ? { gatewayConnectors: connectors } : {}) } } as unknown as LedgerEntry);
+  const known = (rows: LedgerEntry[], folders: Record<string, string>, daemon = true) => oldResearchKnownUnsigned(BOT, wmuxDir, {
+    allRows: () => rows,
+    missions: async () => (daemon ? new Map(Object.entries(folders).map(([id, folder]) => [id, { folder } as TaskMission])) : null),
+  });
+
+  it('is open to commands only when every folder is of a task without a signed-in connection', async () => {
+    expect(await known([], {})).toBe(true);
+    fs.mkdirSync(old('b1', '.meta', 't1'), { recursive: true });
+    expect(await known([], {})).toBe(true);
+    for (const t of ['t1', 't2']) fs.mkdirSync(old('b1', t), { recursive: true });
+    const folders = { 'w-1': old('b1', 't1'), 'w-2': old('b1', 't2') };
+    expect(await known([task('w-1'), task('w-2')], folders)).toBe(true);
+    expect(await known([task('w-1'), task('w-2', ['mail'])], folders)).toBe(false);
+    // Its row is gone, its folder unknown, or the daemon does not answer.
+    expect(await known([task('w-1')], folders)).toBe(false);
+    expect(await known([task('w-1'), task('w-2')], { 'w-1': folders['w-1'] })).toBe(false);
+    expect(await known([task('w-1'), task('w-2')], folders, false)).toBe(false);
+    expect(await oldResearchKnownUnsigned(BOT, wmuxDir, null)).toBe(false);
   });
 });

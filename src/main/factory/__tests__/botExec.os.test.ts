@@ -624,10 +624,12 @@ describe('research tasks that worked inside the bot folder', () => {
         expect(checkBotFolderPath(p, bot), p).toMatchObject({ ok: false, reason: expect.stringContaining('research task') });
       }
       expect(checkBotFolderPath('research-notes.md', bot).ok).toBe(true);
-      const files = () => (botSandboxSettings({ botDir: bot, wmuxDir: '/w', home: '/h', platform: 'darwin', env: {} }) as { filesystem: Record<string, string[]> }).filesystem;
+      const files = (oldResearchOpen?: boolean) => (botSandboxSettings({ oldResearchOpen, botDir: bot, wmuxDir: '/w', home: '/h', platform: 'darwin', env: {} }) as { filesystem: Record<string, string[]> }).filesystem;
       // Not the link either: it leads there.
       expect(files().allowRead).toEqual([path.join(bot, 'research-notes.md')]);
       expect(files().denyWrite).toEqual([path.join(bot, 'research')]);
+      // Known to be of tasks without a signed-in connection: the folder is open.
+      expect([files(true).allowRead, files(true).denyWrite]).toEqual([[bot], undefined]);
       fs.rmSync(path.join(bot, 'research', 'batch-1'), { recursive: true });
       expect(files().allowRead).toEqual([bot]);
       expect(files().denyWrite).toBeUndefined();

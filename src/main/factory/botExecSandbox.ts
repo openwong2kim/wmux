@@ -87,6 +87,10 @@ export interface BotSandboxInput {
   wmuxDir: string;
   /** The session's env (what claude runs with). */
   env: Readonly<Record<string, string | undefined>>;
+  /** What research tasks left in the bot's folder is known to be of tasks
+   *  that used no signed-in connection (oldResearchKnownUnsigned). Absent: not
+   *  known. */
+  oldResearchOpen?: boolean;
   home?: string;
   /** Claude config folders of the owner's accounts. */
   accountConfigDirs?: readonly string[];
@@ -174,10 +178,10 @@ export function botSandboxDenyRead(input: BotSandboxInput): string[] {
 export function botSandboxSettings(input: BotSandboxInput): Record<string, unknown> {
   const listDir = input.listDir ?? listDirDefault;
   // Research tasks once worked inside the bot's folder. While files of theirs
-  // are still there, only the folder's other entries are opened (an allowed
+  // are still there that may hold a signed-in connection's data, only the folder's other entries are opened (an allowed
   // folder cannot have a denied one inside), and nothing is moved out.
   const oldResearch = path.join(input.botDir, OLD_BOT_RESEARCH_NAME);
-  const hasOld = listDir(oldResearch).length > 0;
+  const hasOld = input.oldResearchOpen !== true && listDir(oldResearch).length > 0;
   return {
     enabled: true,
     failIfUnavailable: true,
