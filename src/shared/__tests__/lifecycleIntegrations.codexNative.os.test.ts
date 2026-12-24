@@ -10,6 +10,7 @@ import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  CODEX_HOOKS_MANAGED_MARKER,
   checkCodexNativePins,
   codexNativeBasename,
   codexNativeCopyInUse,
@@ -275,6 +276,13 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     const newer = fakeExecutable(home, { owned: true, line: 'a newer build' });
     installLifecycleIntegrations(pathsWith(newer), { codexVersionOutput: VERSION_OK });
     expect(fs.readFileSync(path.join(hooksDir, codexNativeBasename())).equals(fs.readFileSync(newer))).toBe(true);
+    // The way out it prints: without the block, the next run writes the node form.
+    const lines = readConfig().split('\n');
+    const [from, to] = lines.flatMap((line, i) => (line.includes(CODEX_HOOKS_MANAGED_MARKER) ? [i] : []));
+    expect(out.codexNative.reason).toContain(CODEX_HOOKS_MANAGED_MARKER);
+    writeCodexConfig([...lines.slice(0, from), ...lines.slice(to + 1)].join('\n'));
+    expect(installLifecycleIntegrations(pathsWith(newer), { codexVersionOutput: VERSION_OK }).codexNative.hooks).toBeNull();
+    expect(hookBlock().native).toBeNull();
   });
 
   it('upgrades an existing node install in place, and is idempotent after', async () => {

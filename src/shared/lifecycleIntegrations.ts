@@ -425,7 +425,9 @@ export function installLifecycleIntegrations(
     codexNative.notify = readCodexNotifyStatus(paths.home).native ?? null;
   }
   if (codexNative.runtimeNode && codexNative.hooks) {
-    codexNative.reason += `; the Codex hooks stay on ${codexNative.hooks}: they work, and Codex would run changed ones only after you approve them again`;
+    codexNative.reason += `; the Codex hooks stay on ${codexNative.hooks}: they work, and Codex would run changed ones only after you approve them again. `
+      + `To move them too, delete the block between the two "${CODEX_HOOKS_MANAGED_MARKER}" lines in ${getMcpTarget('codex')?.configPath(paths.home)}, `
+      + 'run `wmux setup-hooks --runtime node` again, then start Codex and approve the wmux hooks';
   }
   if (timedOut && paths.codexNative) {
     if (codexNative.notify && normalizePath(codexNative.notify) === normalizePath(paths.codexNative.destinationPath)) {
