@@ -3270,6 +3270,8 @@ export const en = {
   'room.notice.conversation.refused': "{bot} could not do all of this here",
   'room.notice.conversation.refused.body': "It has read outside text, signed-in data or a folder you keep out of searches here, so it holds some things back. In a new conversation it gets your message again without what it read. This chat stays.",
   'room.notice.folder.change': "{bot}, changes in your folders: {puts} new, {moves} moved",
+  'room.notice.folder.change.moves': "{bot}, changes in your folders: {moves} moved",
+  'room.notice.folder.change.puts': "{bot}, changes in your folders: {puts} new",
   'room.notice.folder.change.body': "Nothing happens before you approve it. See every step and answer it on your computer.",
   'room.signIn': "Sign in",
   'room.notice.worker.reportAfterEnd': "Worker of \"{title}\" reported after its task ended",
