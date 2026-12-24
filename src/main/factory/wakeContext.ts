@@ -20,7 +20,7 @@
 //
 // Every read is best effort: what cannot be read is left out.
 
-import { cardMarkNews, noteWordsShown } from './conversationMarks';
+import { cardMarkNews, noteWordsShown, wordsHeldBack } from './conversationMarks';
 import { getHandGrants, type HandGrants } from './handGrants';
 import type { BotImportApp } from '../../shared/botImportApps';
 import { getConnectorStore, type ConnectorStore } from './connectorStore';
@@ -261,8 +261,10 @@ function approvedSkillStatus(ports: WakeContextPorts, botId: string, skill: { na
 }
 
 /** On an owner message to the whole room: the other bots' cards posted
- *  after it in its thread, oldest first (bounded). Pure. */
-export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, item: WakeItem): WakeRunReply[] {
+ *  after it in its thread, oldest first (bounded). `renewedAt`: when the bot
+ *  last started a new conversation; words from before it that would only keep
+ *  it off the web are left out. */
+export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, item: WakeItem, renewedAt = 0): WakeRunReply[] {
   const r = item.reason;
   if (r.kind !== 'human' || !r.room || !r.clientMessageId || !item.threadId) return [];
   const id = r.clientMessageId;
@@ -270,7 +272,8 @@ export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, ite
     const message = ports.findCard(item.workspaceId, (c) => isOwnerCard(c) && (c.clientPostId === id || c.id === id));
     if (!message) return [];
     return ports.cards(item.workspaceId, message.threadId, WAKE_CONTEXT_LIMITS.SCAN, message.seq)
-      .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id && cardMarkNews(profile.id, c.marks) === null)
+      .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id && cardMarkNews(profile.id, c.marks) === null
+        && !(c.at < renewedAt && wordsHeldBack(profile.id, c.marks)))
       .slice(0, WAKE_CONTEXT_LIMITS.REPLIES)
       .map((c) => {
         noteWordsShown(profile.id, c.marks);
@@ -289,11 +292,11 @@ export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, ite
 }
 
 /** Everything wakeContext adds to one wake prompt. */
-export function wakeContext(ports: WakeContextPorts, profile: BotProfile, item: WakeItem): Partial<WakePromptInput> {
+export function wakeContext(ports: WakeContextPorts, profile: BotProfile, item: WakeItem, renewedAt = 0): Partial<WakePromptInput> {
   const now = (ports.now ?? Date.now)();
   return {
     approvals: wakeApprovals(ports, profile, now),
-    runReplies: wakeRunReplies(ports, profile, item),
+    runReplies: wakeRunReplies(ports, profile, item, renewedAt),
     language: wakeLanguage(ports, profile, item),
     clock: wakeClock(now, ports.timeZone?.()),
     connectors: wakeConnectors(ports, profile),

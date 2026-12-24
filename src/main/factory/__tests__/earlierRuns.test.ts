@@ -64,10 +64,10 @@ describe('what an owner message sent again started before', () => {
   });
 
   it('the same request is not put to the owner, or saved, a second time', () => {
-    expect(sameRequestBefore(BOT, 'routine')).toMatch(/waits for their answer \(a-1\)/);
+    expect(sameRequestBefore(BOT, 'routine')).toMatch(/made for this message before \(a-1, pending\); if this is another one, ask the owner/);
     expect(sameRequestBefore(BOT, 'skill')).toBeNull();
     h.requests = [{ requestId: 'a-1', action: 'routine', state: 'denied' }];
-    expect(sameRequestBefore(BOT, 'routine')).toMatch(/already answered .*denied/);
+    expect(sameRequestBefore(BOT, 'routine')).toMatch(/a-1, denied/);
     h.requests = [{ requestId: 'a-1', action: 'routine', state: 'expired' }];
     expect(sameRequestBefore(BOT, 'routine')).toBeNull();
     h.current = human('w-3');

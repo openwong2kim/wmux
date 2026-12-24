@@ -360,7 +360,7 @@ export interface BotRuntimePorts {
   /** What the room says right now (wakeContext.ts): approvals as they
    *  stand, the other bots' replies to a room message, the language to
    *  write in, the owner's clock. */
-  wakeContext?: (profile: BotProfile, item: WakeItem) => Partial<WakePromptInput>;
+  wakeContext?: (profile: BotProfile, item: WakeItem, renewedAt?: number) => Partial<WakePromptInput>;
   /** A turn finished: the bot's open questions the owner's words in it
    *  answered close (handoffRouter.ts closeAnsweredInChat). */
   onTurnDone?: (profile: BotProfile, item: WakeItem) => void;
@@ -1525,7 +1525,7 @@ export class BotRuntime {
     }
     let extras: Partial<WakePromptInput> = {};
     try {
-      extras = ports.wakeContext?.(profile, item) ?? {};
+      extras = ports.wakeContext?.(profile, item, this.deps.sessions.renewedAt(profile.id)) ?? {};
     } catch (err) {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
     }

@@ -2274,6 +2274,7 @@ export function registerFanOutRpc(
       // Nothing was started and nothing was asked, so the key must go back —
       // otherwise a transient renderer miss would brick it until eviction.
       pending.delete(key);
+      if (bot) botPort?.fanoutSettled?.(key, []);
       guards.release(key);
       return deny(preflight.code, preflight.message);
     }
@@ -2287,6 +2288,7 @@ export function registerFanOutRpc(
       const refusal = defaultBranchRefusal(note);
       if (refusal) {
         pending.delete(key);
+        if (bot) botPort?.fanoutSettled?.(key, []);
         guards.release(key);
         return deny('FAILED_PRECONDITION', refusal);
       }
@@ -2303,6 +2305,7 @@ export function registerFanOutRpc(
       });
       if (notReady) {
         pending.delete(key);
+        if (bot) botPort?.fanoutSettled?.(key, []);
         guards.release(key);
         return deny('FAILED_PRECONDITION', notReady);
       }

@@ -169,6 +169,12 @@ export function maybeSignedInWords(botId: string, s: CardMarks | undefined): boo
   return s.maybeSignedIn === true || (s.ofWake === true && s.signedIn === true && s.botId === botId);
 }
 
+/** Whether a listing keeps the words with these marks from the bot: they
+ *  would mark its conversation, or keep it off the web. room_read shows them. */
+export function wordsHeldBack(botId: string, s: CardMarks | undefined): boolean {
+  return cardMarkNews(botId, s) !== null || (maybeSignedInWords(botId, s) && !maybeSignedInNoted(botId));
+}
+
 /** The bot was shown words with these marks. */
 export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
   if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);

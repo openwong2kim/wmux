@@ -94,8 +94,5 @@ export function sameRequestBefore(botId: string, action: ApprovalAction): string
   if (!sentAgain(item) || item.reason.kind !== 'human') return null;
   const wakes = earlierWakes(getWakeQueue()?.list?.({ botId }) ?? [], item);
   const r = getApprovalService()?.askedIn(botId, wakes, humanCardIdOfRun(item.reason.runId)).find((x) => x.action === action && x.state !== 'expired');
-  if (!r) return null;
-  return r.state === 'pending'
-    ? `you asked the owner for this for the same message before, and it waits for their answer (${r.requestId}); tell them so`
-    : `the owner already answered this request for the same message (${r.requestId}, ${r.state}); do not ask again unless they say so`;
+  return r ? `one such request was made for this message before (${r.requestId}, ${r.state}); if this is another one, ask the owner to send it as a new message` : null;
 }

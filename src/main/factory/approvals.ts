@@ -119,7 +119,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
-import { cardMarkNews, cardMarksAfter, cardMarksOf, noteWordsShown } from './conversationMarks';
+import { cardMarksAfter, cardMarksOf, wordsHeldBack } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -165,6 +165,8 @@ export interface StoredApproval extends ApprovalRequest {
   /** The repository's checkout, from the bot's profile at the request. */
   repoPath: string;
   clientRequestId: string;
+  /** The wake it was asked in (earlierRuns.ts); none for a recipe's or a file's. */
+  wakeId?: string;
   /** An approved merge runs at this time unless undone. */
   executeAfter?: number;
   /** The merge effect it became. */
@@ -188,12 +190,13 @@ export interface StoredApproval extends ApprovalRequest {
 /** A request as the main window and the bot see it (no checkout path). An
  *  act carries where its outbox row stands (`actStatus`), so its card can
  *  say it is running or being checked. */
-export type ApprovalView = Omit<StoredApproval, 'repoPath' | 'clientRequestId' | 'contentKey'> & { actStatus?: ActEffectStatus };
+export type ApprovalView = Omit<StoredApproval, 'repoPath' | 'clientRequestId' | 'wakeId' | 'contentKey'> & { actStatus?: ActEffectStatus };
 
 export function approvalView(r: StoredApproval): ApprovalView {
   const view: Partial<StoredApproval> = { ...r };
   delete view.repoPath;
   delete view.clientRequestId;
+  delete view.wakeId;
   delete view.guest;
   delete view.marks;
   delete view.contentKey;
@@ -929,7 +932,7 @@ export class ApprovalService {
   /** What the bot asked for in these wakes, or on this card of the owner's. */
   askedIn(botId: string, wakeIds: ReadonlySet<string>, ownerCardId: string | null): StoredApproval[] {
     return [...this.requests.values()].filter((r) => r.botId === botId
-      && ((ownerCardId !== null && r.ownerCardId === ownerCardId) || wakeIds.has(/^wake:(.+):a[0-9]+$/.exec(r.clientRequestId)?.[1] ?? '')));
+      && ((ownerCardId !== null && r.ownerCardId === ownerCardId) || (r.wakeId !== undefined && wakeIds.has(r.wakeId))));
   }
 
   // ── bot side ──
@@ -1058,6 +1061,7 @@ export class ApprovalService {
       // it asked.
       tainted: wake.tainted || still.tainted || guestSourcedWake(wake) || guestSourcedWake(still),
       guest: guestSourcedWake(wake) || guestSourcedWake(still),
+      wakeId: wake.wakeId,
       ...storedMarks(bot.botId, asked),
       state: 'pending',
       clientRequestId,
@@ -1244,6 +1248,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || still.tainted,
       guest: false,
+      wakeId: wake.wakeId,
       ...storedMarks(bot.botId, asked),
       state: 'pending',
       clientRequestId,
@@ -1299,6 +1304,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      wakeId: wake.wakeId,
       ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: `skill:${input.name}:${input.hash}`,
@@ -1467,6 +1473,7 @@ export class ApprovalService {
       reason: 'Hermes wants to run a command it flags as needing your approval.',
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      wakeId: wake.wakeId,
       ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: `native:${wake.wakeId}:${at}`,
@@ -1542,6 +1549,7 @@ export class ApprovalService {
       reason,
       tainted: wake.tainted || guestSourcedWake(wake),
       guest: guestSourcedWake(wake),
+      wakeId: wake.wakeId,
       ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId: key,
@@ -1632,6 +1640,7 @@ export class ApprovalService {
       reason,
       tainted: true,
       guest: false,
+      wakeId: wake.wakeId,
       ...storedMarks(bot.botId),
       state: 'pending',
       clientRequestId,
@@ -1777,9 +1786,7 @@ export class ApprovalService {
 
   /** A request as this bot reads it back. */
   private viewFor(bot: BotBinding, r: StoredApproval, readerGuest: boolean): ApprovalView {
-    const earlier = cardMarkNews(bot.botId, r.marks) !== null;
-    if (!earlier) noteWordsShown(bot.botId, r.marks);
-    return botApprovalView(r, readerGuest, earlier);
+    return botApprovalView(r, readerGuest, wordsHeldBack(bot.botId, r.marks));
   }
 
   /** `botApproval.list`: the caller's own requests, newest first. */

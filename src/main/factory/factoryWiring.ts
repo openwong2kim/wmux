@@ -870,7 +870,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     taskHandoff: (item) => taskWakeHandoff(item.reason, (id) => getTaskLedger().get(id)),
     readThreadTail: (workspaceId, threadId, n, opts) => threadTail(getRoomWriter(), workspaceId, threadId, n, opts),
     wakeGuest: (item) => getWakeTaint()?.wakeGuest(item) ?? 'unknown',
-    wakeContext: (profile, item) => ({ ...wakeContext(contextPorts(profile.id), profile, item), startedBefore: startedBefore(item) }),
+    wakeContext: (profile, item, renewedAt) => ({ ...wakeContext(contextPorts(profile.id), profile, item, renewedAt), startedBefore: startedBefore(item) }),
     wakeImages: (profile, item) => wakeImagesOf(getRoomWriter(), getRoomAttachmentStore(), profile, item),
     offerFreshRun: (profile, item, conversation) => offerFreshRun(getRoomWriter(), profile, item, conversation),
     onTurnDone: (profile, item) => getHandoffRouter()?.closeAnsweredInChat(profile.id, item),
