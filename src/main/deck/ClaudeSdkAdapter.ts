@@ -39,10 +39,10 @@ import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
 import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate } from '../factory/botWeb';
 import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
-import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
+import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, sayRoutineRefusal, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
 import { getBotFileRecords, type WriteEnd } from '../factory/botFileRecords';
 import { sweepOwnersVersions } from '../factory/botFileCopies';
-import { botWorkRoot, type WorkFolder } from '../factory/botWorkFolder';
+import { botWorkRoots, type WorkFolder } from '../factory/botWorkFolder';
 import { commandInFolder } from '../factory/botCommandFloor';
 import { BOT_EXEC_TOOLS, BOT_SWITCHED_OFF, botExecSwitchedOff, evaluateBotExecTool, logBotExecDecision, reviewUnlistedCommand, type BotExecDecision } from '../factory/botExec';
 import { BOT_COMMAND_REVIEWER_LIMITS, BotCommandReviewer, sdkReviewerAsk } from '../factory/botCommandReviewer';
@@ -532,6 +532,8 @@ const BOT_GRANTABLE_TOOLS: readonly string[] = [...BOT_FILE_TOOLS, ...BOT_EXEC_T
 export const BOT_EXEC_PROMPT =
   'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository under the home folder: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
+const FOLDER_MOVE_TOOL = 'mcp__wmux__folder_move';
+
 /** A bot's disallowed list: BOT_DISALLOWED_TOOLS plus every grantable tool
  *  it was not given. Pure. */
 export function botDisallowedTools(granted: readonly string[]): string[] {
@@ -860,14 +862,17 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // No built-in tool exists in the session (`--tools ""`); the disallow
     // list stays as a second lock.
     options.tools = [];
-    options.allowedTools = [...this.allowedTools];
+    // Without a work folder this turn (switched off, a guest, a look around)
+    // the tool that sorts it is not in the session either.
+    const held = this._turnFolder ? this.allowedTools : this.allowedTools.filter((t) => t !== FOLDER_MOVE_TOOL);
+    options.allowedTools = [...held];
     options.disallowedTools = botDisallowedTools([]);
     options.canUseTool = async () => ({ behavior: 'deny' as const, message: 'bots act only through their wmux tools' });
     options.settingSources = [];
     options.cwd = bot.cwd;
     // The prompts name wmux tools without their MCP prefix; say the exact
     // names, or a model that copies a bare name reaches none of them.
-    const naming = botToolNamingRule(this.allowedTools);
+    const naming = botToolNamingRule(held);
     if (naming && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${naming}`;
     if (this._turnFolder && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${botFilesPrompt(this._turnFolder.path, this._turnFolder.again)}`;
     if (this._turnExec && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_EXEC_PROMPT}`;
@@ -875,6 +880,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     if (bot.repoRoot || this._turnFolder) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
     this.applyWebTool(options);
+    if (!this._turnFolder) options.disallowedTools = [...(options.disallowedTools as string[]), FOLDER_MOVE_TOOL];
     this.applyGuestToolGate(options);
     if (!this.mcpBundlePath) {
       delete options.mcpServers;
@@ -975,11 +981,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     const stops = this._stops;
     // A repository read never reaches the bots' work folders: what is there
     // may put a mark on the conversation (botFiles.ts).
-    const workRoot = folder ? path.dirname(folder) : botWorkRoot();
+    const workRoots = [...(folder ? [path.dirname(folder)] : []), ...botWorkRoots()];
     const repoRead = (toolName: string, input: Record<string, unknown>): Decision | null => {
       if (!root) return null;
       const r = evaluateBotRepoRead(toolName, input, root);
-      if (r.ok && touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), workRoot)) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
+      if (r.ok && workRoots.some((w) => touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), w))) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
       return r;
     };
     const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];
@@ -1295,7 +1301,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         if (this.bot.folder && botCommandsEnabled(botId) && !lookGate(botId) && guestGateProvenance(botId) === false) {
           const f = this.bot.folder();
           if (f.ok) this._turnFolder = { path: f.path, again: f.made === 'again' };
-          else console.warn('[factory] bot work folder:', JSON.stringify({ botId, reason: f.reason }));
+          else {
+            console.warn('[factory] bot work folder:', JSON.stringify({ botId, reason: f.reason }));
+            sayRoutineRefusal(botId, f.reason);
+          }
         }
       } catch {
         this._turnFolder = null;

@@ -7,9 +7,9 @@
 //   - the path: claude makes a relative one absolute under the session's
 //     cwd, the bot's hidden folder; main reads it as the same path in the
 //     work folder, and hands the tool the absolute one;
-//   - a write: only in a wake of the owner's own (runningWakeWrites), and
-//     never where a signed-in task's data may be. A conversation that has
-//     taken in outside text writes new files, and changes files the bot made
+//   - a write: only in a wake of the owner's own or a routine's
+//     (runningWakeWrites), and never where a signed-in task's data may be. A conversation that has
+//     taken in outside text, and every routine, writes new files, and changes files the bot made
 //     that nobody changed since; none that a double click runs or an agent
 //     loads. The record (botFileRecords.ts) is on disk before the write is
 //     allowed, and so is a copy of an owner's file it changes
@@ -29,7 +29,8 @@ import type { BotFileRecords, WriteEnd } from './botFileRecords';
 import { checkBotFolderPath, type BotFolderCheck, type BotFolderDeps } from './botFolderPath';
 import { evaluateBotRepoRead } from './botRepoRead';
 import { conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
-import { runningWakeWrites } from './wakeTaint';
+import { runningRoutineWake, runningWakeWrites, type WakeWrites } from './wakeTaint';
+import { keepBeforeCommand } from './botCommandChanges';
 
 export const BOT_FILE_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', 'Write', 'Edit'];
 
@@ -78,7 +79,7 @@ export interface BotFilesContext {
   hidden: string;
   records: BotFileRecords;
   /** Default: wakeTaint.ts runningWakeWrites. */
-  writes?: (botId: string) => 'no' | 'outside' | 'clean';
+  writes?: (botId: string) => WakeWrites | null;
   /** Default: conversationMarks.ts, the outside-text mark, on disk. */
   mark?: (botId: string) => Promise<void>;
   fs?: BotFolderDeps;
@@ -140,7 +141,7 @@ function oldFile(requested: unknown, ctx: BotFilesContext): BotFolderCheck | nul
 
 /** What a bot with a work folder is told. */
 export function botFilesPrompt(folder: string, again: boolean): string {
-  return `Files: your work folder is ${folder}${again ? ' (it had been removed, and is empty now)' : ''}. Read, Grep and Glob work there. In a turn the owner started (their message or the run button) you also write there with Write and Edit; always give the whole path. `
+  return `Files: your work folder is ${folder}${again ? ' (it had been removed, and is empty now)' : ''}. Read, Grep and Glob work there. In a turn the owner started (their message or the run button) you also write there with Write and Edit; always give the whole path. Move, rename and sort with folder_move, which also puts files into the Trash. In a routine you may save new files there and change your own. `
     + 'Put what you make for the owner there, tell them its name, and hand a file over with room_post when they want it in the chat. '
     + 'Files the owner put there are theirs: change one only when they ask. '
     + 'Once this conversation has taken in outside text (a web search, say), you may still save new files there and change your own, but none that runs or opens as a page (save text, Markdown or CSV), with a short name, in the folder itself or one folder below, and a conversation that later reads such a file has taken in that text too: then it runs no commands. '
@@ -157,7 +158,7 @@ export function touchesWorkFolders(real: string, workRoot: string): boolean {
 
 /** Whether the work folder is still the one the turn began with: a link in
  *  its place leads to somebody else's files. */
-function folderInPlace(ctx: BotFilesContext): boolean {
+export function folderInPlace(ctx: Pick<BotFilesContext, 'folder'>): boolean {
   try {
     return fs.realpathSync.native(ctx.folder) === ctx.folder;
   } catch {
@@ -165,7 +166,7 @@ function folderInPlace(ctx: BotFilesContext): boolean {
   }
 }
 
-const FOLDER_MOVED = 'the work folder was removed or replaced; it is looked at again in your next turn';
+export const FOLDER_MOVED = 'the work folder was removed or replaced; it is looked at again in your next turn';
 
 /** The whole content an Edit leaves, as far as main can tell. */
 function editedContent(abs: string, input: Record<string, unknown>): string | undefined {
@@ -175,7 +176,81 @@ function editedContent(abs: string, input: Record<string, unknown>): string | un
   return input.replace_all === true ? text.split(from).join(to) : text.replace(from, () => to);
 }
 
+/** Whether the narrower rules hold: new files, and ones the bot made. */
+export const strict = (w: WakeWrites): boolean => w.outside || w.routine === true;
+
+const narrower = (w: WakeWrites): string => (w.outside ? 'this conversation has taken in outside text' : 'this is a routine, with nobody watching');
+
+/** What a routine may write: each time it runs, and in all (what the bot made
+ *  and is still in its folder). */
+export const ROUTINE_WRITE_LIMITS = Object.freeze({ FILES: 20, BYTES: 5 * 1024 * 1024, TOTAL: 1024 * 1024 * 1024 });
+const routineWrites = new Map<string, { files: number; bytes: number }>();
+
+/** Count one write of a routine's wake; why it is one too many, or null.
+ *  `replaced`: the size of the bot's own file it writes over. */
+export function overWakeLimit(ctx: Pick<BotFilesContext, 'botId' | 'folder' | 'records'>, w: WakeWrites, bytes: number, replaced = 0): string | null {
+  if (!w.routine) return null;
+  const mb = 1024 * 1024;
+  const had = routineWrites.get(w.wake) ?? { files: 0, bytes: 0 };
+  const now = { files: had.files + 1, bytes: had.bytes + bytes };
+  if (now.files > ROUTINE_WRITE_LIMITS.FILES || now.bytes > ROUTINE_WRITE_LIMITS.BYTES) return `a routine writes at most ${ROUTINE_WRITE_LIMITS.FILES} files and ${ROUTINE_WRITE_LIMITS.BYTES / mb} MB each time it runs`;
+  const more = bytes - replaced;
+  if (more > 0 && ctx.records.madeBytes(ctx.botId, ctx.folder, ROUTINE_WRITE_LIMITS.TOTAL - more) + more > ROUTINE_WRITE_LIMITS.TOTAL) return `the files this bot made fill ${ROUTINE_WRITE_LIMITS.TOTAL / mb / 1024} GB, the most its routines may; the owner can remove some`;
+  routineWrites.delete(w.wake);
+  routineWrites.set(w.wake, now);
+  for (const id of routineWrites.keys()) {
+    if (routineWrites.size <= 200) break;
+    routineWrites.delete(id);
+  }
+  return null;
+}
+
+let routineNotice: ((botId: string, wakeId: string, reason: string) => void) | null = null;
+
+/** Where a routine's refused write is said to the owner (workFolder.rpc.ts); it
+ *  shows one line per wake. */
+export function setRoutineWriteNotice(fn: typeof routineNotice): void {
+  routineNotice = fn;
+}
+
+/** A write that was refused in a routine's wake is said to the owner too:
+ *  nobody watches it, and a daily note that stopped would go unseen. */
+export function sayRoutineRefusal(botId: string, reason: string): void {
+  const wake = runningRoutineWake(botId);
+  if (wake === null) return;
+  try {
+    routineNotice?.(botId, wake, reason);
+  } catch {
+    /* the bot is told */
+  }
+}
+
+/** Refused by the outside text the conversation holds: a new one may do it
+ *  (freshRun.ts). A routine's rules are the same in any. */
+export function noteOutside(botId: string, w: WakeWrites): void {
+  if (w.outside && !w.routine) noteMarkRefusal(botId, 'tainted');
+}
+
+/** How the running wake may write, or why not. `note`: a new conversation
+ *  may do what is asked, so a refusal by this one's marks offers it. */
+export function wakeWrites(ctx: Pick<BotFilesContext, 'botId' | 'writes'>, note = false): { ok: true; may: WakeWrites } | { ok: false; reason: string } {
+  let may: WakeWrites | null = null;
+  try {
+    may = (ctx.writes ?? runningWakeWrites)(ctx.botId);
+  } catch {
+    may = null;
+  }
+  if (may) return { ok: true, may };
+  return { ok: false, reason: conversationMaybeSignedIn(ctx.botId) ? signedInRefusal('write files', ctx.botId, note) : 'files are written only in a turn the owner started (their message or the run button), or in a routine' };
+}
+
 export async function decideBotFileTool(toolName: string, input: Record<string, unknown>, ctx: BotFilesContext): Promise<BotFilesDecision> {
+  const d = await decide(toolName, input, ctx);
+  if (!d.ok && (toolName === 'Write' || toolName === 'Edit')) sayRoutineRefusal(ctx.botId, d.reason);
+  return d;
+}
+
+async function decide(toolName: string, input: Record<string, unknown>, ctx: BotFilesContext): Promise<BotFilesDecision> {
   if (!folderInPlace(ctx)) return { ok: false, reason: FOLDER_MOVED };
   if (toolName === 'Grep' || toolName === 'Glob') {
     const given = input.path === undefined ? ctx.folder : workPath(input.path, ctx);
@@ -197,51 +272,49 @@ export async function decideBotFileTool(toolName: string, input: Record<string, 
     return { ok: true, input: { ...input, file_path: at.real } };
   }
   if (toolName !== 'Write' && toolName !== 'Edit') return { ok: false, reason: `${toolName} is not a file tool` };
-  let may: 'no' | 'outside' | 'clean' = 'no';
-  try {
-    may = (ctx.writes ?? runningWakeWrites)(ctx.botId);
-  } catch {
-    may = 'no';
-  }
-  if (may === 'no') return { ok: false, reason: conversationMaybeSignedIn(ctx.botId) ? signedInRefusal('write files', ctx.botId, at.ok) : 'files are written only in a turn the owner started (their message or the run button)' };
+  const w = wakeWrites(ctx, at.ok);
+  if (!w.ok) return w;
+  const { may } = w;
+  const refuse = (reason: string): BotFilesDecision => ({ ok: false, reason });
   if (!at.ok) return { ok: false, reason: `${String(input.file_path)}: ${at.reason}` };
   const rel = below(ctx.folder, at.real) as string;
   const content = toolName === 'Write' ? input.content : undefined;
-  if (toolName === 'Write' && typeof content !== 'string') return { ok: false, reason: 'Write needs its content' };
+  if (toolName === 'Write' && typeof content !== 'string') return refuse('Write needs its content');
   const there = fs.existsSync(at.real);
-  if (toolName === 'Edit' && !there) return { ok: false, reason: `${rel}: there is no such file in your work folder; to change a file from before you had it, Read it and save it with Write as a new file` };
-  if (may === 'outside') {
-    // Refused by what the conversation holds: a new one may do it (freshRun.ts).
+  if (toolName === 'Edit' && !there) return refuse(`${rel}: there is no such file in your work folder; to change a file from before you had it, Read it and save it with Write as a new file`);
+  if (strict(may)) {
     const why = outsideNameRefusal(rel, !there);
     if (why) {
-      noteMarkRefusal(ctx.botId, 'tainted');
-      return { ok: false, reason: `${rel}: this conversation has taken in outside text, so ${why}` };
+      noteOutside(ctx.botId, may);
+      return refuse(`${rel}: ${narrower(may)}, so ${why}`);
     }
     if (there && !ctx.records.ownUnchanged(ctx.botId, rel, at.real)) {
-      noteMarkRefusal(ctx.botId, 'tainted');
-      return { ok: false, reason: `${rel}: this conversation has taken in outside text, so it changes only files you made that nobody changed since; write a new file instead` };
+      noteOutside(ctx.botId, may);
+      return refuse(`${rel}: ${narrower(may)}, so it changes only files you made that nobody changed since; write a new file instead`);
     }
   }
   // Not as the bot left it: the owner's own version, kept before it changes.
   if (there && !ctx.records.leftSo(ctx.botId, rel, at.real)) {
     const failed = keepOwnersVersion(ctx.wmuxDir, ctx.botId, rel, at.real);
-    if (failed) return { ok: false, reason: `${rel} is not changed: ${failed}` };
+    if (failed) return refuse(`${rel} is not changed: ${failed}`);
   }
   let after = typeof content === 'string' ? content : undefined;
   if (toolName === 'Edit') {
     try {
       after = editedContent(at.real, input);
     } catch {
-      return { ok: false, reason: `${rel}: it could not be read` };
+      return refuse(`${rel}: it could not be read`);
     }
   }
+  const over = overWakeLimit(ctx, may, Buffer.byteLength(after ?? ''), there && ctx.records.get(ctx.botId, rel)?.made ? fs.statSync(at.real).size : 0);
+  if (over) return refuse(over);
   const call = ctx.records.writing(ctx.botId, rel, at.real, {
     // What an Edit leaves in place may be outside text that came by a copy.
-    outside: may === 'outside' || (toolName === 'Edit' && marksAt(at.real, ctx)),
+    outside: may.outside || (toolName === 'Edit' && marksAt(at.real, ctx)),
     ...(after !== undefined ? { content: after } : {}),
-    clean: may === 'clean' && toolName === 'Write',
+    clean: !may.outside && toolName === 'Write',
   });
-  if (!call) return { ok: false, reason: 'wmux could not record the file, so it is not written; try again' };
+  if (!call) return refuse('wmux could not record the file, so it is not written; try again');
   return { ok: true, input: { ...input, file_path: at.real }, ended: (how) => ctx.records.ended(ctx.botId, rel, at.real, call, how) };
 }
 
@@ -325,7 +398,7 @@ function wholeMarks(ctx: BotFilesContext): boolean {
 }
 
 /** Whether the redirect sends output to a file. */
-function toFile(r: SimpleCommand['redirects'][number]): boolean {
+export function toFile(r: SimpleCommand['redirects'][number]): boolean {
   return r.op !== '<' && r.op !== '<&' && r.target !== '/dev/null' && !(r.op === '>&' && /^(\d|-)$/.test(r.target));
 }
 
@@ -368,6 +441,8 @@ export async function settleBotCommand(d: BotExecDecision, raw: unknown, ctx: Bo
     if (!at.ok) return refuse(`output to ${r.target}: ${at.reason}`);
     if (fs.existsSync(at.real) && marksAt(at.real, ctx)) return refuse(`${r.target} holds outside text, so a command does not add to it; save what you have as a new file`);
   }
+  const lost = keepBeforeCommand(commands, ctx);
+  if (lost) return refuse(lost);
   for (const c of commands) {
     if (c.argv[0] !== 'mv' && c.argv[0] !== 'cp') continue;
     for (const word of c.argv.slice(1)) {

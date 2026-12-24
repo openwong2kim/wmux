@@ -3569,6 +3569,8 @@ export const en = {
   'bots.memory.hint': "Loaded when the bot's session starts; a change applies from its next session.",
   'bots.memory.removeFailed': "The entry could not be removed.",
   'bots.memory.clearFailed': "The memory could not be cleared.",
+  'botsPage.canDo.files': "Read, write and sort files in its own work folder",
+  'botsPage.canDo.filesSort': "Move, rename and sort files in its own work folder, and put them into the Trash",
   'bots.memory.canDo': "Keep notes for its later sessions, and what you tell it about yourself",
   'bots.commands.label': "Commands",
   'bots.commands.switch': "Let this bot run commands",
