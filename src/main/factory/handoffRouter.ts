@@ -654,6 +654,13 @@ export class HandoffRouter {
     return h ? structuredClone(h) : null;
   }
 
+  /** What a bot sent or asked in a run before `before`. */
+  sentInRun(botId: string, runId: string, before: number): Pick<Handoff, 'id' | 'kind' | 'status'>[] {
+    return [...this.records.values()]
+      .filter((h) => h.runId === runId && h.from.kind === 'bot' && h.from.botId === botId && h.createdAt < before)
+      .map((h) => ({ id: h.id, kind: h.kind, status: h.status }));
+  }
+
   /** The thread a bot's room post goes to when it names `named`. A bot
    *  whose running wake is in a thread wmux opened for a dispatch said in a
    *  1:1 or a group chat (opensThread, openedIn) and that names that
@@ -1728,7 +1735,8 @@ export class HandoffRouter {
    *  Returns the handoff ids closed or answered. */
   closeAnsweredInChat(botId: string, item: Pick<WakeItem, 'reason' | 'threadId' | 'workspaceId' | 'enqueuedAt'>): Promise<string[]> {
     const r = item.reason;
-    if (r.kind !== 'human') return Promise.resolve([]);
+    // A message sent again (freshRun.ts) answers nothing asked since.
+    if (r.kind !== 'human' || r.fresh) return Promise.resolve([]);
     const said = item.threadId ?? 'general';
     // Words to the whole room (every bot, or its coordinator for it) are
     // not a 1:1 answer.

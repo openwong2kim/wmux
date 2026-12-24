@@ -335,7 +335,7 @@ import { ApiErrorTurnEnds, stopFailureSignal } from './transcript/apiErrorTurnEn
 import { TeammateWakes, turnEndAt } from './transcript/teammateWake';
 import { TranscriptDiscovery, DISCOVERABLE_AGENT } from './transcript/TranscriptDiscovery';
 import { admitCodexCapture, gateCodexStop } from './transcript/codexCapture';
-import { TURN_TEXT_READERS } from './transcript/codexTurnText';
+import { TURN_TEXT_READERS, turnIdOf } from './transcript/codexTurnText';
 import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, type CodexPaneFacts } from './transcript/codexRolloutByCwd';
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
 import { PushSender } from './push/PushSender';
@@ -6213,7 +6213,7 @@ function registerRpcHandlers(
           // end (matching the hook's turn id when it names one); otherwise the
           // next running edge resumes the same episode.
           hookBridge.noteAgentStatus(data.status, true, questionAt, true, undefined, { source: 'hook', kind: data.signal.kind });
-          const endedAt = confirmedStopAt(projector.snapshot(sessionId)?.events, data.signal.payload?.['turn-id']);
+          const endedAt = confirmedStopAt(projector.snapshot(sessionId)?.events, turnIdOf(data.signal));
           if (endedAt !== undefined) hookBridge.noteTranscriptTurnEnd(endedAt);
           codexStopUnconfirmed = endedAt === undefined;
         } else {

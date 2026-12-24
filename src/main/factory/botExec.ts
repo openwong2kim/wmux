@@ -40,7 +40,7 @@ import { decideBotCommand, type BotCommandRule } from './botCommandAllow';
 import { BOT_COMMAND_REVIEWER_LIMITS, reviewerRefusal, type BotCommandReviewer, type ReviewCode, type ReviewFolder, type ReviewOutcome } from './botCommandReviewer';
 import type { BotFolderDeps } from './botFolderPath';
 import { redactStoredSecrets } from './secretRedaction';
-import { conversationMarks, conversationSignedIn, conversationTainted, signedInRefusal } from './conversationMarks';
+import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 
 /** The built-in tool a bot that runs commands holds besides its file tools
  *  (botFiles.ts). */
@@ -92,12 +92,17 @@ const UNATTENDED = 'commands run only in a turn the owner started (their message
 export const BOT_SWITCHED_OFF = 'the owner switched this bot\'s commands and file tools off';
 
 /** Why an unattended call is refused: a conversation that holds data from a
- *  signed-in task, or outside text, says so. */
-function unattendedReason(botId: string): string {
+ *  signed-in task, or outside text, says so. `otherwise`: the decision on
+ *  the same call in a turn that is attended. */
+function unattendedReason(botId: string, otherwise: BotExecDecision): string {
+  const only = otherwise.ok || otherwise.layer === 'unlisted';
   // A live conversation's marks, the mark held for its running wake included.
   const live = conversationMarks(botId) !== null;
-  if (live && conversationSignedIn(botId)) return signedInRefusal('run commands', botId);
-  if (live && conversationTainted(botId)) return 'this conversation has taken in outside text, so commands do not run in it';
+  if (live && conversationSignedIn(botId)) return signedInRefusal('run commands', botId, only);
+  if (live && conversationTainted(botId)) {
+    if (only) noteMarkRefusal(botId, 'tainted');
+    return 'this conversation has taken in outside text, so commands do not run in it';
+  }
   return UNATTENDED;
 }
 
@@ -122,7 +127,7 @@ export function evaluateBotExecTool(toolName: string, input: Record<string, unkn
   } catch {
     attended = false;
   }
-  if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId), command: typeof input.command === 'string' ? input.command.slice(0, 200) : undefined };
+  if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId, evaluateBotExecTool(toolName, input, { ...ctx, attended: () => true })), command: typeof input.command === 'string' ? input.command.slice(0, 200) : undefined };
   let rules: readonly BotCommandRule[] = [];
   try {
     rules = ctx.rules();

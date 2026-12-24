@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, holdSignedInForWake, markConversation, maybeSignedInNoted, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, type ConversationMarks } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -132,12 +132,16 @@ export function botSessionsPath(wmuxDir: string): string {
 /** `<wmuxDir>/factory/sessions.json`: each bot's engine session id, for resume. */
 export class BotSessionStore {
   private sessions = new Map<string, BotSessionRecord>();
+  /** When each bot last started a new conversation in place of another
+   *  (New conversation, a message sent again). */
+  private renewed = new Map<string, number>();
   private readonly persister: FilePersister;
 
   constructor(private readonly file: string) {
     this.persister = createFilePersister(file, () => ({
       version: BOT_SESSIONS_VERSION,
       sessions: Object.fromEntries(this.sessions),
+      renewed: Object.fromEntries(this.renewed),
     // A conversation's marks must outlive a power loss (saveMarksNow).
     }), { durable: true });
   }
@@ -149,6 +153,9 @@ export class BotSessionStore {
     const map = raw?.sessions && typeof raw.sessions === 'object' && !Array.isArray(raw.sessions)
       ? (raw.sessions as Record<string, unknown>)
       : {};
+    this.renewed.clear();
+    const renewed = raw?.renewed && typeof raw.renewed === 'object' && !Array.isArray(raw.renewed) ? (raw.renewed as Record<string, unknown>) : {};
+    for (const [botId, at] of Object.entries(renewed)) if (Number.isSafeInteger(at)) this.renewed.set(botId, at as number);
     for (const [botId, v] of Object.entries(map)) {
       const r = v as Record<string, unknown> | null;
       if (!r || typeof r.sessionId !== 'string' || r.sessionId.length === 0 || r.sessionId.length > 200) continue;
@@ -183,6 +190,17 @@ export class BotSessionStore {
   delete(botId: string): void {
     if (!this.sessions.delete(botId)) return;
     void this.flush().catch((err) => console.warn(`[factory] sessions.json write failed: ${String(err)}`));
+  }
+
+  /** Forget the bot's conversation for a new one, started at `at`. */
+  renew(botId: string, at: number): void {
+    this.sessions.delete(botId);
+    this.renewed.set(botId, at);
+    void this.flush().catch((err) => console.warn(`[factory] sessions.json write failed: ${String(err)}`));
+  }
+
+  renewedAt(botId: string): number {
+    return this.renewed.get(botId) ?? 0;
   }
 
   flush(): Promise<void> {
@@ -342,7 +360,7 @@ export interface BotRuntimePorts {
   /** What the room says right now (wakeContext.ts): approvals as they
    *  stand, the other bots' replies to a room message, the language to
    *  write in, the owner's clock. */
-  wakeContext?: (profile: BotProfile, item: WakeItem) => Partial<WakePromptInput>;
+  wakeContext?: (profile: BotProfile, item: WakeItem, renewedAt?: number) => Partial<WakePromptInput>;
   /** A turn finished: the bot's open questions the owner's words in it
    *  answered close (handoffRouter.ts closeAnsweredInChat). */
   onTurnDone?: (profile: BotProfile, item: WakeItem) => void;
@@ -357,6 +375,10 @@ export interface BotRuntimePorts {
    *  as postTurnText posts them (room.rpc.ts endGroupTurn). False: not a
    *  group chat's card. Called while the wake still runs. */
   endGroupTurn?: (profile: BotProfile, item: WakeItem, text: string, since: number) => Promise<boolean>;
+  /** A turn on the owner's message ended in which the bot was refused
+   *  something because of what its conversation held before that turn: offer
+   *  the message again in a new one (freshRun.ts). */
+  offerFreshRun?: (profile: BotProfile, item: WakeItem, conversation: string) => void;
   /** The photos of the owner message a `human` wake answers (its card in
    *  the room's store, roomAttachments.ts): base64 JPEG, and how many are
    *  gone. Null or absent: none. */
@@ -554,6 +576,13 @@ export class BotRuntime {
   private disposed = false;
   /** Held wakes the owner let through by resuming their bot (this app run). */
   private readonly released = new Set<string>();
+  /** What the bot's conversation held before each wake's first attempt
+   *  (this app run): a new one is without it. */
+  private readonly heldAtStart = new Map<string, ReadonlySet<HeldBack>>();
+  /** Messages sent again whose turn started a new conversation. */
+  private readonly renewedFor = new Set<string>();
+  /** Bots whose maybeSignedIn note could not be written: tried again. */
+  private readonly unsavedMaybe = new Set<string>();
   /** Network retries spent per wake (this app run). */
   private readonly transientRetries = new Map<string, number>();
 
@@ -593,6 +622,18 @@ export class BotRuntime {
     if (live.ephemeral || !live.savedAs || live.savedAs !== this.deps.sessions.get(botId)?.sessionId) return;
     this.saveMarks(botId, m);
     await this.deps.sessions.flush();
+  }
+
+  /** The maybeSignedIn note on disk. A write that fails keeps the note in
+   *  memory and is tried again. */
+  private async saveMaybe(botId: string): Promise<void> {
+    try {
+      await this.saveMarksNow(botId);
+      this.unsavedMaybe.delete(botId);
+    } catch (err) {
+      this.unsavedMaybe.add(botId);
+      console.warn(`[factory] conversation mark of ${botId} not saved, tried again later: ${String(err)}`);
+    }
   }
 
   // ── status ────────────────────────────────────────────────────────────────
@@ -879,7 +920,7 @@ export class BotRuntime {
     if (!this.deps.store.get(botId)) return notFound(botId);
     if (this.running.has(botId)) return { ok: false, code: 'running', message: 'stop the turn first' };
     this.endSession(botId);
-    this.deps.sessions.delete(botId);
+    this.deps.sessions.renew(botId, this.now());
     this.pushStatus(botId);
     return { ok: true, status: this.status(botId) as BotStatus };
   }
@@ -1372,10 +1413,10 @@ export class BotRuntime {
     }
   }
 
-  private session(profile: BotProfile, opts: { ephemeral?: boolean } = {}): { ok: true; live: LiveSession } | { ok: false; message: string } {
+  private session(profile: BotProfile, opts: { ephemeral?: boolean; renew?: boolean } = {}): { ok: true; live: LiveSession } | { ok: false; message: string } {
     const engineKey = sessionKey(profile);
     const cur = this.live.get(profile.id);
-    if (cur && cur.engineKey === engineKey && !opts.ephemeral && !cur.ephemeral) return { ok: true, live: cur };
+    if (cur && cur.engineKey === engineKey && !opts.ephemeral && !cur.ephemeral && !opts.renew) return { ok: true, live: cur };
     if (cur) this.endSession(profile.id);
     const binding: BotBinding = { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role };
     const cwd = botCwd(this.deps.wmuxDir, profile.id);
@@ -1394,7 +1435,7 @@ export class BotRuntime {
     // A conversation about another repository is not resumed, nor one that
     // ran on another model pin: with no --model, claude resumes it on the
     // model it last ran on, so a cleared pin would not take effect.
-    const saved = opts.ephemeral ? null : this.resumableSession(profile);
+    const saved = opts.ephemeral || opts.renew ? null : this.resumableSession(profile);
     spawned.adapter.start({
       systemPrompt: redactStoredSecrets((this.deps.systemPrompt ?? ports.systemPrompt ?? defaultBotSystemPrompt)(profile)),
       ...(saved ? { resumeSessionId: saved.sessionId, ...(saved.accountId !== undefined ? { resumeAccountId: saved.accountId } : {}) } : {}),
@@ -1410,6 +1451,8 @@ export class BotRuntime {
       ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
+    // The old one is let go only now that the new one runs.
+    if (opts.renew) this.deps.sessions.renew(profile.id, this.now());
     return { ok: true, live };
   }
 
@@ -1440,9 +1483,14 @@ export class BotRuntime {
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
         // What this conversation has not taken in stays out of it; the owner's
         // own words stay, without the bot's title they repeat.
-        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c.marks) === null ? [c]
+        // So do words that would only keep it off the web, when they are from
+        // before a new conversation, or the bot's own from an earlier one.
+        const renewedAt = this.deps.sessions.renewedAt(profile.id);
+        const bringsBack = (c: RoomCard): boolean => maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
+          && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake));
+        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c) ? [c]
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
-          : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn ? c.marks : undefined) }] : []));
+          : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn || c.marks?.maybeSignedIn ? c.marks : undefined) }] : []));
         for (const c of shown) noteWordsShown(profile.id, c.marks);
         const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length;
         if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
@@ -1477,12 +1525,13 @@ export class BotRuntime {
     }
     let extras: Partial<WakePromptInput> = {};
     try {
-      extras = ports.wakeContext?.(profile, item) ?? {};
+      extras = ports.wakeContext?.(profile, item, this.deps.sessions.renewedAt(profile.id)) ?? {};
     } catch (err) {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
     }
     // The owner's handed panes are named only in a wake known to be the
     // owner's own: any guest origin, or one that cannot be told, gets none.
+    if (this.renewedFor.has(item.id)) extras = { ...extras, newConversation: true };
     if (extras.handedPanes?.length && this.wakeGuest(item) !== false) extras = { ...extras, handedPanes: [] };
     let look: WakeLookContext | null | undefined;
     if (item.reason.kind === 'look') {
@@ -1541,7 +1590,12 @@ export class BotRuntime {
         outcome = 'done';
         return;
       }
-      const s = this.session(profile, { ephemeral: ownConversation });
+      takeMarkRefusals(botId);
+      // Once: by a retry the bot is in the new one.
+      const renew = item.reason.kind === 'human' && !!item.reason.fresh && !ownConversation
+        && item.reason.fresh === (conversationId(botId) ?? this.deps.sessions.get(botId)?.conversation);
+      const s = this.session(profile, { ephemeral: ownConversation, renew });
+      if (s.ok && renew) this.renewedFor.add(item.id);
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
         outcome = 'engine';
@@ -1549,6 +1603,8 @@ export class BotRuntime {
         return;
       }
       if (run) run.adapter = s.live.adapter;
+      if (!this.heldAtStart.has(item.id)) this.heldAtStart.set(item.id, heldBack(botId));
+      const maybeBefore = maybeSignedInNoted(botId);
       const signedIn = this.wakeSignedIn(item);
       // My Hermes: the owner's own message only, checked on every turn
       // (myHermesTurn.ts) before the wake marks the conversation: a refused
@@ -1573,6 +1629,7 @@ export class BotRuntime {
           routine,
         });
         if (refusal) {
+          if (refusal.code === 'notAttended' && ports.ownHermesRoomClean?.(profile) === true) for (const by of heldBack(botId)) noteMarkRefusal(botId, by);
           // A routine refused until the owner acts is paused, so its note is
           // posted once, not at every slot: a wake of one already paused for
           // that tells nothing new.
@@ -1611,7 +1668,10 @@ export class BotRuntime {
       else if (signedIn === 'unknown') holdSignedInForWake(botId);
       // My Hermes is not shown photos: the adapter says one was sent.
       const photos = this.wakePhotos(profile, item);
+      const noted = maybeBefore && !this.unsavedMaybe.has(botId);
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
+      // On disk before the words reach the engine.
+      if (!noted && maybeSignedInNoted(botId)) await this.saveMaybe(botId);
       const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;
       // Stopped before anything reached the engine.
       if (run?.interrupted) {
@@ -1686,6 +1746,15 @@ export class BotRuntime {
       else errorMessage = String(err);
     } finally {
       releaseWakeHold(botId);
+      const refused = takeMarkRefusals(botId);
+      const conversation = conversationId(botId);
+      if (conversation && outcome === 'done' && item.reason.kind === 'human' && !item.reason.suggestion && [...refused].some((by) => this.heldAtStart.get(item.id)?.has(by))) {
+        try {
+          ports.offerFreshRun?.(profile, item, conversation);
+        } catch (err) {
+          console.warn(`[factory] ${item.id} was not offered again: ${String(err)}`);
+        }
+      }
       if (ephemeral && this.live.get(botId) === ephemeral) this.endSession(botId);
       if (lookRan) {
         try {
@@ -1697,6 +1766,11 @@ export class BotRuntime {
         }
       }
       this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true);
+      if (this.deps.queue.get(item.id)?.state !== 'queued') {
+        this.heldAtStart.delete(item.id);
+        this.renewedFor.delete(item.id);
+      }
+      if (this.unsavedMaybe.has(botId) && maybeSignedInNoted(botId)) void this.saveMaybe(botId);
     }
   }
 

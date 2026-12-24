@@ -16,7 +16,7 @@ import type { Fact, FactDraft } from '../../../shared/facts';
 import type { MergeEffect } from '../../../shared/moaDecision';
 import type { PrLaneFacts } from '../../../shared/prReview';
 import type { RpcContext } from '../../../shared/rpc';
-import { __resetConversationMarksForTesting, conversationMarks, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationMaybeSignedIn, conversationMarks, startConversation } from '../conversationMarks';
 import { EARLIER_REASON_HIDDEN, ApprovalService, GUEST_REASON_HIDDEN, registerApprovalRpc, ruleCovers, typedApprovalSourceAllowed, typedApprovalTargets, withoutOwnerQuotes, type ApprovalActHost, type ApprovalMergeHost, type ApprovalPorts, type ApprovalWake, type StoredApproval } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { RoomWriter } from '../roomWriter';
@@ -316,6 +316,17 @@ describe('approval requests (bot side)', () => {
       vi.spyOn(r.writer, 'find').mockReturnValue(null);
       expect(reason()).toEqual([[EARLIER_REASON_HIDDEN, 'pending']]);
       expect(conversationMarks(DEV.id)).toEqual({ tainted: false, signedIn: false });
+      // Asked where a signed-in task's data may have been: the same, and the
+      // new conversation is not kept off the web by the listing.
+      startConversation(DEV.id, { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
+      await r.ask(DEV, { action: 'merge', prNumber: 2, reason: 'Matches invoice 4412' });
+      expect(reason().map((x) => x[0])).toContain('Matches invoice 4412');
+      startConversation(DEV.id, { tainted: false, signedIn: false }, { fresh: true });
+      expect(reason().map((x) => x[0])).toEqual([EARLIER_REASON_HIDDEN, EARLIER_REASON_HIDDEN]);
+      expect(conversationMaybeSignedIn(DEV.id)).toBe(false);
+      // Found again by the wake that asked, which nobody is shown.
+      expect(r.svc.askedIn(DEV.id, new Set(['w-1']), null).map((x) => x.prNumber).sort()).toEqual([1, 2]);
+      expect(JSON.stringify(r.svc.listFor(binding(DEV), {}))).not.toContain('wakeId');
     } finally {
       __resetConversationMarksForTesting();
     }
