@@ -29,6 +29,8 @@ export class FrameSessions {
   private readonly byFrame = new Map<string, string>();
   /** The sessions told to hand out their frames'; '' is the page's own. */
   private readonly asked = new Set<string>();
+  /** Counts detaches: an answer from before one says nothing about now. */
+  private epoch = 0;
 
   constructor(private readonly dbg: Pick<Debugger, 'on' | 'sendCommand'>) {
     dbg.on('message', (_event, method, params: { sessionId?: string; targetInfo?: { targetId?: string } }) => {
@@ -39,16 +41,17 @@ export class FrameSessions {
         for (const [frameId, id] of this.byFrame) if (id === params.sessionId) this.byFrame.delete(frameId);
       }
     });
-    dbg.on('detach', () => { this.byFrame.clear(); this.asked.clear(); });
+    dbg.on('detach', () => { this.epoch++; this.byFrame.clear(); this.asked.clear(); });
   }
 
   /** The session of `frameId`, a frame in the page `parent` speaks to. */
   async of(frameId: string, parent = ''): Promise<string | undefined> {
     if (!this.asked.has(parent)) {
+      const { epoch } = this;
       const params = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }] };
       // The frames there are now are told before the answer comes.
       await (parent ? this.dbg.sendCommand('Target.setAutoAttach', params, parent) : this.dbg.sendCommand('Target.setAutoAttach', params));
-      this.asked.add(parent);
+      if (epoch === this.epoch) this.asked.add(parent);
     }
     return this.byFrame.get(frameId);
   }
@@ -105,7 +108,8 @@ async function inFocusedFrame<T>(page: TypingPage, use: (focused: Focused) => Pr
   }
   // A frame in another process is a target of its own, under the same id.
   const own = await page.frames.of(frameId, sessionId);
-  if (!own) throw new Error(OTHER_SITE);
+  // The same one again: that frame's own document cannot be read.
+  if (!own || own === sessionId) throw new Error(OTHER_SITE);
   return inFocusedFrame(page, use, own);
 }
 
@@ -219,9 +223,10 @@ export function pressPageKey(page: TypingPage, key: PageKey, holdMs = 0): Promis
     await send('Runtime.evaluate', { expression: keySeenJs(KEY_SEEN_MS + holdMs, edit), contextId });
     // Not waited for on a frame's session: a page that opens a dialog on the key
     // answers only once it closes, and one the key takes elsewhere never does.
+    let failed = false;
     const give = (type: 'keyDown' | 'keyUp'): void => {
       if (apart) {
-        void send('Input.dispatchKeyEvent', { ...cdp, type, ...(type === 'keyDown' && text !== undefined && { text, unmodifiedText: text }) }).catch(() => undefined);
+        void send('Input.dispatchKeyEvent', { ...cdp, type, ...(type === 'keyDown' && text !== undefined && { text, unmodifiedText: text }) }).catch(() => { if (type === 'keyDown') failed = true; });
         return;
       }
       pressing.add(contents);
@@ -233,6 +238,7 @@ export function pressPageKey(page: TypingPage, key: PageKey, holdMs = 0): Promis
       }
     };
     let had: unknown;
+    let timedOut = false;
     const menuBack = keepFromMenu(contents);
     try {
       give('keyDown');
@@ -241,11 +247,11 @@ export function pressPageKey(page: TypingPage, key: PageKey, holdMs = 0): Promis
       const seen = send('Runtime.evaluate', { expression: 'globalThis.wmuxKeySeen', contextId, awaitPromise: true, returnByValue: true })
         .then((reply) => (reply as { result?: { value?: unknown } } | null)?.result?.value, () => undefined); // The key took the page elsewhere.
       let timer: NodeJS.Timeout | undefined;
-      had = await Promise.race([seen, new Promise((resolve) => { timer = setTimeout(resolve, KEY_SEEN_MS + 500); })]);
+      had = await Promise.race([seen, new Promise((resolve) => { timer = setTimeout(() => { timedOut = true; resolve(undefined); }, KEY_SEEN_MS + 500); })]);
       clearTimeout(timer);
     } finally {
-      menuBack(had !== true);
+      menuBack(had === false || timedOut);
     }
-    return had !== false;
+    return had === true || (had !== false && !failed);
   });
 }

@@ -75,6 +75,14 @@ describe('typing into an in-app tab', () => {
     }
   });
 
+  it('the menu comes back at once after a key that takes the page elsewhere', async () => {
+    const p = page();
+    const works = p.send.getMockImplementation() as CdpSend;
+    p.send.mockImplementation(async (m: string, a?: Record<string, unknown>) => { if (a?.awaitPromise) throw new Error('Execution context was destroyed.'); return works(m, a); });
+    expect(await pressPageKey(p.page, { cdp: {}, keyCode: 'Enter', modifiers: [], text: '\r' })).toBe(true);
+    expect(p.ignore).toEqual([true, false]);
+  });
+
   it('the menu comes back only after the last of several presses', async () => {
     const p = page();
     const tab = { cdp: {}, keyCode: 'Tab', modifiers: [] };
@@ -180,6 +188,14 @@ describe('typing into an in-app tab', () => {
     calls.length = 0;
     expect(await pressPageKey(p, { cdp: { key: 'Tab', code: 'Tab' }, keyCode: 'Tab', modifiers: [] })).toBe(true);
     expect(calls).toEqual(['S Input.dispatchKeyEvent Tab', 'S Input.dispatchKeyEvent Tab']);
+    // A key the frame's session did not take is not reported as seen.
+    const works = send.getMockImplementation()!;
+    send.mockImplementation(async (method, params, sessionId) => {
+      if (method === 'Input.dispatchKeyEvent' || params?.awaitPromise) throw new Error('Session with given id not found.');
+      return works(method, params, sessionId);
+    });
+    expect(await pressPageKey(p, { cdp: { key: 'Tab', code: 'Tab' }, keyCode: 'Tab', modifiers: [] })).toBe(false);
+    send.mockImplementation(works);
     expect(attach).toHaveBeenCalledOnce();
     // Asked again once the debugger was detached; a frame that went has no session.
     heard.detach();
@@ -188,6 +204,28 @@ describe('typing into an in-app tab', () => {
     heard.message({}, 'Target.detachedFromTarget', { sessionId: 'S' });
     await expect(insertPageText(p, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
     expect([contents.insertText.mock.calls, contents.sendInputEvent.mock.calls]).toEqual([[], []]);
+  });
+
+  it('refuses a frame whose own document cannot be read, instead of asking for it for ever', async () => {
+    const send = vi.fn(async (method: string, _params?: Record<string, unknown>, _sessionId?: string) => {
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'away', loaderId: 'l', url: '' } } };
+      if (method === 'Page.createIsolatedWorld') throw new Error('no world');
+      return {};
+    });
+    const heard: Record<string, (...args: unknown[]) => void> = {};
+    const frames = new FrameSessions({ on: (name: string, fn: (...args: unknown[]) => void) => { heard[name] = fn; }, sendCommand: async () => ({}) } as never);
+    heard.message({}, 'Target.attachedToTarget', { sessionId: 'S', targetInfo: { targetId: 'away' } });
+    await expect(insertPageText({ contents: {} as never, send, worlds: new FrameWorlds(send as CdpSend), frames }, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
+  });
+
+  it('asks again when the debugger was detached while it was asking', async () => {
+    const heard: Record<string, (...args: unknown[]) => void> = {};
+    const asks = vi.fn(async () => { if (asks.mock.calls.length === 1) heard.detach(); return {}; });
+    const frames = new FrameSessions({ on: (name: string, fn: (...args: unknown[]) => void) => { heard[name] = fn; }, sendCommand: asks } as never);
+    await frames.of('away');
+    await frames.of('away');
+    await frames.of('away');
+    expect(asks).toHaveBeenCalledTimes(2);
   });
 
   it('refuses, sending nothing, where that frame cannot be attached to', async () => {
