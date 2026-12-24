@@ -29,10 +29,10 @@ import { app, ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, isOwnHermesEngine, type BotEventPayload, type BotProfile } from '../../../shared/bot';
 import { dmThreadId, type ThreadId } from '../../../shared/room';
 import type { RoomWriter } from '../../factory/roomWriter';
-import { BOT_SKILL_IPC, BOT_SKILL_RPC, type SkillOfferResult, type SkillWindowView } from '../../../shared/botSkill';
+import { BOT_SKILL_IPC, BOT_SKILL_RPC, SKILL_WINDOW_LIMITS, type SkillOfferResult, type SkillWindowView } from '../../../shared/botSkill';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
-import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
+import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore, type SkillFiles } from '../../factory/botSkills';
 import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
 import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillOriginStore, SkillReviewStore, SkillWindowTokens, noteSkillOrigin, type SkillOrigin, type SkillReview } from '../../factory/skillReviews';
 import { SkillLibrary } from '../../factory/skillLibrary';
@@ -41,7 +41,7 @@ import { decideSkillWindow, isReadyMade, openSkillWindow, type SkillWindowDeps }
 import { bundledSkill, getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
 import { sameRequestBefore } from '../../factory/earlierRuns';
-import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
+import { runningOwnerCardProof, runningOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import type { BotBinding } from '../../../shared/bot';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
@@ -64,7 +64,7 @@ const NOT_STARTED = refuse('not_started', 'skills are not running yet');
 
 export interface SkillHandlerDeps {
   store: () => BotSkillStore | null;
-  approvals: () => Pick<ApprovalService, 'proposeSkill' | 'longSkillAsk' | 'proposeOwnerAsked' | 'withdraw' | 'get'> | null;
+  approvals: () => Pick<ApprovalService, 'proposeSkill' | 'longSkillAsk' | 'proposeOwnerAsked' | 'longSkillOwnerAsked' | 'withdraw' | 'get'> | null;
   /** Skills too long for a card, for the owner's window, and the notice that
    *  leads there. Missing: such a proposal is refused. */
   reviews?: () => SkillReviewStore | null;
@@ -89,16 +89,28 @@ export interface SkillHandlerDeps {
   guestWake?: (botId: string) => GuestProvenance;
   wakeTainted?: (botId: string) => boolean;
   ownerCard?: (botId: string) => OwnerCardProof | null;
+  /** What the owner themselves wrote in that message ('': a suggestion of
+   *  the bot's they sent on). Missing: ownerAsked.ts. */
+  ownerWords?: (botId: string) => string;
 }
 
 /** What a bot is told when its skill waits on an owner-asked card. */
 export const SKILL_PENDING = 'Waiting for the owner: this conversation has read outside text, so the skill is on an approval card that shows it whole, and only their Approve loads it. Tell them it is there.';
+
+/** The same for one too long for a card. */
+export const SKILL_PENDING_LONG = 'Waiting for the owner: this conversation has read outside text and the skill is long, so they read it whole in a window of its own; a notice in the chat leads there, and only their Approve loads it. Tell them it is there.';
+
+/** Why a long one from such a conversation is not taken. */
+const SKILL_OUTSIDE_TOO_LONG = `a skill from a conversation that has read outside text is at most ${SKILL_WINDOW_LIMITS.OUTSIDE_BYTES_MAX / 1024} KB, its references included, since the owner reads all of it before they approve; keep what the work needs in one skill, or tell the owner that it does not fit`;
 
 /** Why an approved skill is not updated from such a conversation. */
 export const SKILL_CHANGE_REFUSED = 'this conversation has taken in outside text, so it changes no skill you have, even on the owner\'s words (it may only propose a new one for the owner to approve); ask the owner to start a new conversation with you (New conversation, on your profile in the Bots page) and to ask for it again there';
 
 /** Why another proposal of that name, not asked for here, is left waiting. */
 const SKILL_NAME_WAITS = 'another proposal of this skill already waits for the owner; give this one another name, or tell the owner to answer that card first';
+
+const SKILL_ONE_PER_MESSAGE = 'skill_propose: one skill per owner message, and one waits already; tell the owner what else you would save';
+const SKILL_ANSWERED = 'skill_propose: the skill of this message was answered or replaced already; do not ask again unless the owner says so';
 
 /** The card shows SKILL.md as written, so its description reads as it loads. */
 const SKILL_DESCRIPTION_REFUSED = 'write the description on its own line as plain words, with no escapes, so the owner\'s card shows it as it loads';
@@ -236,7 +248,7 @@ export function postSkillToReadCard(writer: Pick<RoomWriter, 'append'> | null, w
  *  is refused as before. The checks and their order are routine.set's
  *  (routine.rpc.ts proposeRoutine). Fails closed. */
 function proposeOwnerAskedSkill(
-  bot: BotBinding, store: BotSkillStore, approvals: Pick<ApprovalService, 'proposeOwnerAsked' | 'withdraw' | 'get'>, p: Record<string, unknown>, deps: SkillHandlerDeps,
+  bot: BotBinding, store: BotSkillStore, approvals: Pick<ApprovalService, 'proposeOwnerAsked' | 'longSkillOwnerAsked' | 'withdraw' | 'get'>, p: Record<string, unknown>, deps: SkillHandlerDeps,
 ): unknown {
   const refused = refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
   // Refused by what the conversation holds (freshRun.ts).
@@ -250,7 +262,12 @@ function proposeOwnerAskedSkill(
     if ((deps.conversationSignedIn ?? conversationSignedIn)(bot.botId) !== false) return heldBack(refused, 'signedIn');
     const proof = (deps.ownerCard ?? runningOwnerCardProof)(bot.botId);
     if (!proof) return heldBack(refused);
-    const prep = store.prepareProposal(bot.botId, { name: p.name, content: p.content, references: p.references, reason: p.reason });
+    const raw = { name: p.name, content: p.content, references: p.references, reason: p.reason };
+    const short = store.prepareProposal(bot.botId, raw);
+    // Too long for a card: the window takes it, under the same rules.
+    const reviews = deps.noteLong ? deps.reviews?.() ?? null : null;
+    const long = !short.ok && short.code === 'too_large' && reviews !== null;
+    const prep = long ? store.prepareProposal(bot.botId, raw, { long: true }) : short;
     if (!prep.ok) return prep;
     if (prep.update) return heldBack(refuse('not_authorized', SKILL_CHANGE_REFUSED));
     const files = prep.prepared.files;
@@ -261,7 +278,20 @@ function proposeOwnerAskedSkill(
     if (waiting?.state === 'pending' && waiting.ownerCardId !== proof.cardId) return refuse('not_authorized', SKILL_NAME_WAITS);
     const name = prep.prepared.name;
     // Nor one that waits in the window (skillReviews.ts), which has no card.
+    // One skill per owner message, over both ways, answered ones included.
+    const had = deps.reviews?.()?.ofOwnerCard(bot.botId, proof.cardId) ?? null;
+    if (had?.state === 'waiting' && had.name === name && had.hash === prep.hash) return { ok: true, pending: true, duplicate: true, message: SKILL_PENDING_LONG };
+    if (had) return refuse(had.state === 'waiting' ? 'too_many' : 'not_pending', had.state === 'waiting' ? SKILL_ONE_PER_MESSAGE : SKILL_ANSWERED);
     if (deps.reviews?.()?.waits(bot.botId, name)) return refuse('not_authorized', SKILL_NAME_WAITS);
+    if (long) {
+      // The owner's own words, not a suggestion of the bot's they sent on.
+      if (!(deps.ownerWords ?? runningOwnerWords)(bot.botId).trim()) return heldBack(refused);
+      if (waiting?.state === 'pending') return refuse('not_authorized', SKILL_NAME_WAITS);
+      const bytes = [files.content, ...files.references.map((x) => x.content)].reduce((n, x) => n + Buffer.byteLength(x, 'utf8'), 0);
+      if (bytes > SKILL_WINDOW_LIMITS.OUTSIDE_BYTES_MAX) return refuse('too_large', SKILL_OUTSIDE_TOO_LONG);
+      const asked = approvals.longSkillOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files }, proof);
+      return asked.ok ? noteOutsideSkill(bot, reviews as SkillReviewStore, { name, hash: prep.hash, version: prep.version, description: prep.description, files }, { ...asked, proof }, deps) : asked;
+    }
     const asked = approvals.proposeOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files }, proof);
     if (!asked.ok) return asked;
     const approvalId = asked.request.requestId;
@@ -295,6 +325,29 @@ function proposeOwnerAskedSkill(
   } catch {
     return refused;
   }
+}
+
+/** Store an owner-asked skill that is too long for a card, and tell the owner.
+ *  It ends no other proposal. */
+async function noteOutsideSkill(
+  bot: BotBinding, reviews: SkillReviewStore, skill: { name: string; hash: string; version: string; description: string; files: SkillFiles },
+  at: { threadId: ThreadId; wakeId: string; proof: OwnerCardProof }, deps: SkillHandlerDeps,
+): Promise<unknown> {
+  const added = reviews.add({ ...skill, botId: bot.botId, workspaceId: bot.workspaceId, threadId: at.threadId, wakeId: at.wakeId, reason: '', origin: 'outside', ownerCardId: at.proof.cardId, asked: at.proof.excerpt });
+  if (!added.ok) return added;
+  const line = await deps.noteLong?.(bot.workspaceId, at.threadId, added.review).catch(() => null);
+  if (!line) {
+    // Not the owner's answer: the same message may ask again.
+    reviews.drop(added.review.id);
+    return refuse('write_failed', 'the owner could not be told of the skill; propose it again');
+  }
+  reviews.noted(added.review.id, line);
+  try {
+    deps.emit({ type: 'skills-changed', botId: bot.botId });
+  } catch {
+    /* the profile re-reads on its next event */
+  }
+  return { ok: true, pending: true, message: SKILL_PENDING_LONG };
 }
 
 /** The skills module's start: a waiting proposal whose card was denied or

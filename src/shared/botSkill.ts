@@ -194,6 +194,11 @@ export const SKILL_WINDOW_LIMITS = {
   /** Long proposals one bot may have waiting. */
   WAITING_PER_BOT: 5,
   WAITING_TTL_MS: 24 * 3600_000,
+  /** Body and references together of a proposal that came from outside: what
+   *  the owner is to read to its end. */
+  OUTSIDE_BYTES_MAX: 32 * 1024,
+  /** Lines worth a look named in a window. */
+  LINES_MAX: 40,
   /** A decided one's record (no text). */
   RETAIN_MS: 30 * 24 * 3600_000,
   /** How long an open window may be decided. */
@@ -232,6 +237,12 @@ export interface SkillWindowView {
   /** `outside`: it came with a file, from another app, or was asked for in a
    *  conversation that had read outside text. `unknown`: no record is left. */
   origin?: 'outside' | 'unknown';
+  /** The owner's message a proposal from outside was asked for in: it shows
+   *  that they wrote, not that they asked for this. */
+  asked?: string;
+  /** With origin `outside`, read to its end before the press: each file is
+   *  scrolled through, and these lines come first. */
+  lines?: SkillWindowLine[];
   /** `back`: the other bots that still have the version being left. */
   stillHave?: string[];
   /** Every file whole: SKILL.md first, then its references. */
@@ -240,6 +251,9 @@ export interface SkillWindowView {
   diff?: string;
   bots: SkillWindowBot[];
 }
+/** A line of a text from outside that is worth a look before the rest.
+ *  `steers`: it reads like an order to the bot itself (memoryGuard.ts). */
+export interface SkillWindowLine { file: string; line: number; kind: 'pipe-to-shell' | 'sudo' | 'sends-file' | 'steers'; }
 export type SkillWindowOpenResult = { ok: true; window: SkillWindowView } | { ok: false; error: string };
 /** `botIds`: every bot the owner ticked; none with `deny`, which turns a
  *  proposal down. */

@@ -46,6 +46,10 @@ export interface SkillReview {
   cardId?: string;
   /** Where the text came from, when not from the bot itself. */
   origin?: SkillWindowView['origin'];
+  /** Asked for in a conversation that had read outside text: the owner's
+   *  message (one proposal per message) and its start, as the window quotes it. */
+  ownerCardId?: string;
+  asked?: string;
   name: string;
   hash: string;
   version: string;
@@ -162,6 +166,11 @@ export class SkillReviewStore {
     for (const r of this.waiting(botId)) if (r.name === name && r.id !== except) this.settle(r.id, 'replaced');
   }
 
+  /** Take back a proposal the owner was never told of. */
+  drop(id: string): void {
+    if (this.all.get(id)?.state === 'waiting' && removeQuietly(path.join(this.dir, `${id}.json`))) this.all.delete(id);
+  }
+
   /** The chat line that leads to a waiting proposal. */
   noted(id: string, cardId: string): void {
     const r = this.all.get(id);
@@ -183,6 +192,12 @@ export class SkillReviewStore {
   /** What waits of `name`, by its hash and version, but `except`. */
   waits(botId: string, name: string, except?: string): { hash: string; version: string } | null {
     return this.waiting(botId).find((r) => r.name === name && r.id !== except) ?? null;
+  }
+
+  /** The bot's proposal of that owner message, answered or not. */
+  ofOwnerCard(botId: string, cardId: string): SkillReview | null {
+    this.sweep();
+    return [...this.all.values()].find((r) => r.botId === botId && r.ownerCardId === cardId) ?? null;
   }
 
   /** What the bot proposed in these turns. */

@@ -466,3 +466,27 @@ describe('a note the owner asked for in a tainted conversation', () => {
     expect(r.svc.decide({ requestId: id, decision: 'undo' }, 'desktop')).toMatchObject({ ok: false, code: 'too_late' });
   });
 });
+
+describe('a skill too long for a card, asked for by the owner', () => {
+  const files = (more = '') => ({ content: SKILL, references: [{ name: 'more.md', content: `Details.${more}` }] });
+  const ask = (more = '') => ({ action: 'skill' as const, skill: { name: 'report', hash: 'h', version: '1.0.0' }, files: files(more) });
+  const long = (r: ReturnType<typeof rig>, more = '') => r.svc.longSkillOwnerAsked({ workspaceId: WS, botId: A, role: 'lead' }, ask(more), must(r.state.proof));
+  const must = <T,>(v: T | null | undefined): T => { if (v == null) throw new Error('missing'); return v; };
+
+  it('is held to what a card is: the turn of the message, and texts that show as they are saved', () => {
+    const r = rig();
+    r.ownerSays('learn this page');
+    expect(long(r)).toMatchObject({ ok: true, wakeId: r.state.wakeId });
+    expect(r.approvalCards()).toEqual([]);
+    expect(long(r, '\u202e')).toMatchObject({ ok: false, code: 'invalid' });
+    r.state.wakeId = 'w-later';
+    expect(long(r)).toMatchObject({ ok: false, code: 'not_running' });
+  });
+
+  it('is refused where the same message had a card already', async () => {
+    const r = rig();
+    r.ownerSays('learn how I report');
+    expect(await r.teach()).toMatchObject({ ok: true });
+    expect(long(r)).toMatchObject({ ok: false, code: 'too_many' });
+  });
+});

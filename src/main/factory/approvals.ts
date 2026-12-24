@@ -1613,15 +1613,10 @@ export class ApprovalService {
     return { ok: true, request: approvalView(this.get(record.requestId) ?? record) };
   }
 
-  /** What the owner asked the bot for in a conversation that took in
-   *  outside text (routine_set, memory_update, skill_propose): one card-only request, asked
-   *  in the wake that runs on the owner's card (`proof`), whose card shows
-   *  that message and the whole change. One per action and owner message:
-   *  the same change again while it waits is that request, another one, or
-   *  any once the owner answered, is refused. The caller has
-   *  refused a guest's wake, a tainted wake and a signed-in conversation. */
-  proposeOwnerAsked(bot: BotBinding, ask: OwnerAsk, proof: OwnerCardProof): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
-    const tool = ask.action === 'routine' ? 'routine_set' : ask.action === 'skill' ? 'skill_propose' : 'memory_update';
+  /** What an owner-asked change is held to, on a card or in the skill window:
+   *  the running turn is still the proof's, no guest's, and every text shows
+   *  as it is saved. */
+  private ownerAskHolds(bot: BotBinding, ask: OwnerAsk, proof: OwnerCardProof, tool: string): { ok: true; profile: BotProfile; wake: ApprovalWake } | Refusal {
     const wake = this.ports.runningWake(bot.botId);
     if (!wake || wake.wakeId !== proof.wakeId) return refuse('not_running', `${tool}: the turn the owner's message started has ended`);
     if (guestSourcedWake(wake)) return refuse('not_now', `${tool}: ${GUEST_TURN_STARTS_NO_WORKERS}`);
@@ -1641,6 +1636,34 @@ export class ApprovalService {
     }
     // The owner's words on the card are held to the same: shown as stored.
     if (ownerAskedTextProblem(proof.excerpt)) return refuse('invalid', `${tool}: the owner's message cannot be quoted on a card as it is; tell the owner what you would save`);
+    return { ok: true, profile, wake };
+  }
+
+  /** proposeOwnerAsked's checks for a skill too long for a card, which waits
+   *  in the skill window (skillReviews.ts): the thread its notice goes to.
+   *  Stores nothing. One per owner message, over both ways. */
+  longSkillOwnerAsked(bot: BotBinding, ask: Extract<OwnerAsk, { action: 'skill' }>, proof: OwnerCardProof): { ok: true; threadId: ThreadId; wakeId: string } | Refusal {
+    const holds = this.ownerAskHolds(bot, ask, proof, 'skill_propose');
+    if (!holds.ok) return holds;
+    const prior = [...this.requests.values()].find((r) => r.botId === bot.botId && r.clientRequestId === `skill:${proof.cardId}`);
+    if (prior) return prior.state === 'pending' ? refuse('too_many', 'skill_propose: one such request per owner message, and one waits already; tell the owner what else you would save') : refuse('not_pending', `skill_propose: the owner already answered this request (${prior.state}); do not ask again unless they say so`);
+    const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
+    if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
+    return { ok: true, threadId: this.conversationThread(bot.botId, holds.wake), wakeId: holds.wake.wakeId };
+  }
+
+  /** What the owner asked the bot for in a conversation that took in
+   *  outside text (routine_set, memory_update, skill_propose): one card-only request, asked
+   *  in the wake that runs on the owner's card (`proof`), whose card shows
+   *  that message and the whole change. One per action and owner message:
+   *  the same change again while it waits is that request, another one, or
+   *  any once the owner answered, is refused. The caller has
+   *  refused a guest's wake, a tainted wake and a signed-in conversation. */
+  proposeOwnerAsked(bot: BotBinding, ask: OwnerAsk, proof: OwnerCardProof): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
+    const tool = ask.action === 'routine' ? 'routine_set' : ask.action === 'skill' ? 'skill_propose' : 'memory_update';
+    const holds = this.ownerAskHolds(bot, ask, proof, tool);
+    if (!holds.ok) return holds;
+    const { profile, wake } = holds;
     const payload = ask.action === 'routine' ? ask.routine : ask.action === 'skill' ? ask.skill : ask.change;
     const contentKey = createHash('sha256').update(JSON.stringify([ask.action, payload])).digest('hex').slice(0, 32);
     // One per action and owner message, whichever wake runs on it, so

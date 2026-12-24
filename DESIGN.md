@@ -962,7 +962,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   when the version before is kept. In a conversation that has
   read outside text, only a new skill the owner's own message asked for gets
   a card: it starts with why it is asked and the owner's message, then shows
-  SKILL.md and each reference whole in fences of their own.
+  SKILL.md and each reference whole in fences of their own; one too long for
+  a card waits in the skill window.
 - **Memory (2026-10-21):** under Skills, a Memory row shows what the bot
   keeps for its later sessions in two lists: its own notes, and About you
   (the owner's profile, shared by every bot). Each list's muted title

@@ -69,6 +69,35 @@ describe('SkillWindow', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('a text from outside: its lines first, each leading to its place, and approve once every file was read to its end', async () => {
+    const heights = { scrollHeight: 900, clientHeight: 300 };
+    for (const [k, v] of Object.entries(heights)) Object.defineProperty(HTMLPreElement.prototype, k, { configurable: true, get: () => v });
+    const into = vi.fn();
+    HTMLElement.prototype.scrollIntoView = into;
+    try {
+      const { reason: _reason, diff: _diff, ...rest } = WIN;
+      await mount({ ...rest, origin: 'outside', asked: 'Learn this page.', files: [{ name: 'SKILL.md', content: 'One.\nTwo.', bytes: 9 }, { name: 'steps.md', content: 'A.\nB.\nC.', bytes: 8 }], lines: [{ file: 'steps.md', line: 2, kind: 'steers' }] });
+      expect(id('skill-window-asked').textContent).toContain('Learn this page.');
+      const toEnd = () => act(() => { const el = id('skill-window-text'); el.scrollTop = 600; el.dispatchEvent(new Event('scroll', { bubbles: true })); });
+      // Opened is not read.
+      expect(id('skill-window-left').textContent).toContain('leftToRead(2)');
+      act(() => q('[data-skill-window-line="steps.md:2"]').click());
+      expect(q('[data-line-shown]').textContent).toBe('B.\n');
+      expect(into).toHaveBeenCalled();
+      expect(id('skill-window-left').textContent).toContain('leftToRead(2)');
+      toEnd();
+      expect(id('skill-window-left').textContent).toContain('leftToRead(1)');
+      expect(id('skill-window-approve').disabled).toBe(true);
+      act(() => q('[data-skill-window-file="SKILL.md"]').click());
+      expect(id('skill-window-approve').disabled).toBe(true);
+      toEnd();
+      expect(id('skill-window-approve').disabled).toBe(false);
+    } finally {
+      for (const k of Object.keys(heights)) delete (HTMLPreElement.prototype as unknown as Record<string, unknown>)[k];
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollIntoView;
+    }
+  });
+
   it('turns a proposal down unread, and says which bots did not get a skill', async () => {
     const { port } = await mount(WIN);
     await act(async () => id('skill-window-deny').click());
