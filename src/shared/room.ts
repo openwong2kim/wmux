@@ -256,6 +256,10 @@ export interface RoomCard {
   /** Main-written, bot cards only: the files the bot attached with
    *  room_post `files`, as stored copies (shared/roomFiles.ts). */
   files?: RoomFile[];
+  /** Main-written, bot cards only: pages the bot's web searches of the turn
+   *  returned (main/factory/botWeb.ts), those the card links first. Their
+   *  titles are outside text: never shown to a bot (cardForBot). */
+  sources?: RoomSource[];
   /** Main-written, `guest` cards only (actor system): the outside agent that
    *  posted it (shared/guestBots.ts). The card is external whatever it says. */
   guest?: { guestId: string; name: string };
@@ -284,6 +288,23 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
+}
+
+export interface RoomSource { url: string; title: string }
+
+export const ROOM_SOURCES = { MAX: 8, URL_MAX: 2048, TITLE_MAX: 200 } as const;
+
+/** Stored or found sources, cut to ROOM_SOURCES, or undefined. Pure. */
+export function sanitizeRoomSources(raw: unknown, max: number = ROOM_SOURCES.MAX): RoomSource[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = new Map<string, RoomSource>();
+  for (const v of raw as Array<Partial<RoomSource> | null>) {
+    if (typeof v?.url !== 'string' || v.url.length > ROOM_SOURCES.URL_MAX || !/^https?:\/\/[^\s\p{Cc}]+$/iu.test(v.url) || out.has(v.url)) continue;
+    const title = typeof v.title === 'string' ? v.title.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().slice(0, ROOM_SOURCES.TITLE_MAX) : '';
+    out.set(v.url, { url: v.url, title: title || v.url });
+    if (out.size >= max) break;
+  }
+  return out.size > 0 ? [...out.values()] : undefined;
 }
 
 /** RoomCard.marks: whose conversation, and what it had taken in. */
@@ -315,6 +336,7 @@ export function isRerunCard(c: Pick<RoomCard, 'actor' | 'notice' | 'refs'>): boo
 export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };
   delete out.marks;
+  delete out.sources;
   return out;
 }
 

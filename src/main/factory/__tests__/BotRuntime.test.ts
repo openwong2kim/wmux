@@ -157,6 +157,8 @@ function must<T>(v: T | null | undefined): T {
 function createBot(r: Rig, role: 'verifier' | 'lead' | 'maintainer' = 'verifier', ws = 'ws-1', budget?: Record<string, number>): string {
   const res = r.store.create({ workspaceId: ws, role, ...(budget ? { budget } : {}) });
   if (!res.ok) throw new Error(res.message);
+  // Web search off: its routines run in the bot's own conversation.
+  r.store.update(res.bot.id, { web: false });
   return res.bot.id;
 }
 
@@ -374,6 +376,34 @@ describe('BotRuntime', () => {
     await settle();
     expect(r.store.get(id)?.parked).toBeUndefined();
     expect(r.runtime.status(id)?.presence).not.toBe('parked');
+  });
+
+  it('a routine of a bot that may search the web runs in a clean conversation of its own, and leaves the bot\'s own as it was', async () => {
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    const run = async (n: number, during: () => void) => {
+      const item = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-1', dueAt: clock + n }, priority: 1 }));
+      await settle(10); during(); r.adapters.at(-1)!.end(); await settle(10);
+      expect(r.queue.get(item.id)?.state).toBe('done');
+    };
+    await run(1, () => { markConversation(id, 'tainted'); });
+    const saved = r.sessions.get(id);
+    expect(saved).toMatchObject({ tainted: true });
+    expect(r.store.update(id, { web: true }).ok).toBe(true);
+    await run(2, () => {
+      expect(conversationMarks(id)).toEqual({ tainted: false, signedIn: false });
+      expect(r.adapters.at(-1)!.started?.resumeSessionId).toBeUndefined();
+      markConversation(id, 'tainted');
+      expect(cardMarksOf(id)).toMatchObject({ tainted: true, ofWake: true });
+    });
+    expect(r.sessions.get(id)).toEqual(saved);
+    // The owner's words still go to the bot's own.
+    must(r.runtime.wake(id, { threadId: 'general' }));
+    await settle(10);
+    expect(r.adapters.at(-1)!.started?.resumeSessionId).toBe(saved?.sessionId);
+    r.adapters.at(-1)!.end();
+    await settle(10);
   });
 
   it('a routine held by the budget waits as its newest firing only', async () => {

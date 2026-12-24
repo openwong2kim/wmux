@@ -29,7 +29,7 @@ vi.mock('../../account/AccountRotationService', () => ({
 
 import { ClaudeSdkAdapter } from '../ClaudeSdkAdapter';
 import type { BotBinding } from '../../../shared/bot';
-import { BOT_WEB_LIMITS, BotWebGate, checkWebSearchInput } from '../../factory/botWeb';
+import { BOT_WEB_LIMITS, BotWebGate, checkWebSearchInput, clearSources, noteSearchResults, sourcesFor } from '../../factory/botWeb';
 import { setRedactedSecrets } from '../../factory/secretRedaction';
 import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
 import { __resetConversationMarksForTesting, conversationMarks, conversationTainted, holdSignedInForWake, markConversation, maybeSignedInNoted, noteWordsShown, releaseWakeHold, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
@@ -103,6 +103,18 @@ async function turn(opts: { web?: () => boolean; exec?: boolean } = {}) {
 const query = { query: 'wmux release notes' };
 
 describe('a bot\'s web search', () => {
+  it('the pages it returned go to the turn\'s next card, the ones it links first', () => {
+    const page = (n: number) => ({ title: `Page ${n}`, url: `https://s${n}.example.com/a` });
+    noteSearchResults(BINDING.botId, { query: 'q', results: ['words', { tool_use_id: 't', content: [...Array.from({ length: 10 }, (_, i) => page(i)), page(0), { title: 'x', url: 'javascript:alert(1)' }] }] });
+    const cited = sourcesFor(BINDING.botId, 'See https://s9.example.com/a');
+    expect(cited).toHaveLength(8);
+    expect(cited?.slice(0, 2)).toEqual([page(9), page(0)].map((p) => ({ url: p.url, title: p.title })));
+    expect(sourcesFor('bot-ffffffff', '')).toBeUndefined();
+    noteSearchResults(BINDING.botId, 'not a result');
+    clearSources(BINDING.botId);
+    expect(sourcesFor(BINDING.botId, '')).toBeUndefined();
+  });
+
   it('the gate itself refuses a guest\'s wake, a look, and a conversation that once ran a wake that could not be told', async () => {
     const mark = vi.fn(async () => undefined);
     const gate = new BotWebGate(BINDING.botId, { enabled: () => true, ended: () => false, mark });

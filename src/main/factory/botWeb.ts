@@ -9,6 +9,7 @@
 // when the attempt ends; its PreToolUse hook and canUseTool both ask it.
 
 import { GUEST_TURN_SURFACE_REFUSAL, LOOK_TURN_SURFACE_REFUSAL } from '../../shared/botSurface';
+import { sanitizeRoomSources, type RoomSource } from '../../shared/room';
 import { conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import { redactStoredSecrets } from './secretRedaction';
 import { guestGateProvenance, lookGate } from './wakeTaint';
@@ -139,4 +140,34 @@ export class BotWebGate {
     }
     return checked;
   }
+}
+
+// ── Sources ─────────────────────────────────────────────────────────────────
+
+/** Pages kept of one turn's searches, to pick a card's from. */
+const FOUND_MAX = 80;
+/** What each bot's searches returned in its running turn, until its next card
+ *  takes them. */
+const found = new Map<string, RoomSource[]>();
+
+/** A search answered (the engine's WebSearchOutput): its pages. */
+export function noteSearchResults(botId: string, output: unknown): void {
+  const results = (output as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) return;
+  const pages = results.flatMap((r) => (Array.isArray((r as { content?: unknown } | null)?.content) ? ((r as { content: unknown[] }).content) : []));
+  const all = sanitizeRoomSources([...(found.get(botId) ?? []), ...pages], FOUND_MAX);
+  if (all) found.set(botId, all.map((p) => ({ url: p.url, title: redactStoredSecrets(p.title) })));
+}
+
+/** The pages for a card with these words: the ones it links first. */
+export function sourcesFor(botId: string, words: string): RoomSource[] | undefined {
+  const pages = found.get(botId);
+  if (!pages) return undefined;
+  const linked = pages.filter((p) => words.includes(p.url));
+  return sanitizeRoomSources([...linked, ...pages]);
+}
+
+/** A card took them, or a new turn starts. */
+export function clearSources(botId: string): void {
+  found.delete(botId);
 }

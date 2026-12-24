@@ -31,6 +31,7 @@
 import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
+import { clearSources, sourcesFor } from '../../factory/botWeb';
 import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, noteWordsShown, signedInRefusal } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
@@ -374,6 +375,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (!c.ok) return c;
       copied = c;
     }
+    const sources = prior ? undefined : sourcesFor(bot.botId, `${p.title}\n${p.body ?? ''}`);
     const r = writer.post({
       workspaceId: bot.workspaceId,
       threadId,
@@ -386,6 +388,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       ...(replyTo ? { replyTo } : {}),
       ...(clientPostId ? { clientPostId } : {}),
       ...(copied ? { files: copied.files } : {}),
+      ...(sources ? { sources } : {}),
       origin: fromGuest ? 'guest' as const : 'clean' as const,
       marks: cardMarksAfter(bot.botId, asked) ?? null,
       ...(groupTurn ? { groupTurn: true as const } : {}),
@@ -397,6 +400,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (orphans.length > 0) copied.store.remove(bot.workspaceId, orphans);
     }
     if (!r.ok) return r;
+    if (sources && !r.duplicate) clearSources(bot.botId);
     // A repeat brings back the words of an earlier attempt.
     if (r.duplicate) markReader(bot.botId, [r.card]);
     const answer = { ...r, card: cardForBot(r.card) };

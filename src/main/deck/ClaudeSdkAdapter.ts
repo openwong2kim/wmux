@@ -37,7 +37,7 @@ import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOut
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
-import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate } from '../factory/botWeb';
+import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate, noteSearchResults } from '../factory/botWeb';
 import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_EXEC_TOOLS, botExecSwitchedOff, evaluateBotExecTool, logBotExecDecision, reviewUnlistedCommand, type BotExecDecision } from '../factory/botExec';
 import { BOT_COMMAND_REVIEWER_LIMITS, BotCommandReviewer, sdkReviewerAsk } from '../factory/botCommandReviewer';
@@ -1118,7 +1118,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       };
     };
     const hooks = (options.hooks ?? {}) as { PreToolUse?: unknown[]; [k: string]: unknown };
-    options.hooks = { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), { hooks: [search] }] };
+    const answered = async (hookInput: { tool_name?: string; tool_response?: unknown }) => {
+      if (hookInput.tool_name === BOT_WEB_SEARCH_TOOL && !this._disposed && this._stops === stops) noteSearchResults(bot.binding.botId, hookInput.tool_response);
+      return {};
+    };
+    options.hooks = { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), { hooks: [search] }], PostToolUse: [...((hooks.PostToolUse as unknown[] | undefined) ?? []), { hooks: [answered] }] };
   }
 
   /** Bot mode, every session: in a wake not known clean (wakeTaint.ts), every
