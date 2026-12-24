@@ -1,4 +1,4 @@
-import type { Locator, Page } from 'playwright-core';
+import type { ElementHandle, Locator, Page } from 'playwright-core';
 import type { JsonEvaluator } from './page-eval';
 import { scopeOrRefuse } from '../connectionScope';
 import {
@@ -20,6 +20,7 @@ import {
   type RefDescriptor,
 } from './refDescriptors';
 import { queryPattern } from './queryPattern';
+import { resolveByNode } from './nodeLookup';
 
 // ---------------------------------------------------------------------------
 // Shared interactive-element selector
@@ -1403,14 +1404,17 @@ export interface ResolveSmartRefOptions {
   /**
    * Sink for anything the caller should pass on to the agent — today only the
    * "this ref came from an earlier snapshot" note (#1355). A sink rather than a
-   * return value because the resolver's contract is a Locator, and every
+   * return value because the resolver's contract is the element, and every
    * existing caller that does not care keeps its one-line call.
    */
   notes?: string[];
+  /** Most the lookup by node may take; it has a limit of its own. */
+  timeout?: number;
 }
 
 /**
- * Resolve a smart ref to a live Playwright locator.
+ * Resolve a smart ref to a live Playwright locator, or to the element itself
+ * when only its node still leads to it (nodeLookup.ts).
  *
  * The two lanes store two different kinds of locator and only one of them is a
  * selector: the RPC lane's smartRefSelector(N) is CSS and goes straight to
@@ -1429,7 +1433,7 @@ export async function resolveSmartRefLocator(
   page: Page,
   ref: number,
   options?: ResolveSmartRefOptions,
-): Promise<Locator> {
+): Promise<Locator | ElementHandle> {
   const record = getSnapshotRecord();
   let element = record.elements.find((e) => e.ref === ref);
   let recovered = '';
@@ -1538,6 +1542,14 @@ export async function resolveSmartRefLocator(
     );
   }
   if (count === 0) {
+    // CSS can change the name Chrome gave the snapshot; getByRole never sees it.
+    const live = element.ref;
+    const backendDOMNodeId = [...(identity?.byBackendId ?? [])].find(([, numbered]) => numbered === live)?.[0];
+    const same = await resolveByNode(page, page, { ...element, backendDOMNodeId }, options?.timeout);
+    if (same) {
+      if (recovered) options?.notes?.push(recovered);
+      return same;
+    }
     throw new StaleSmartRefError(
       `smartRef=${ref} is stale — no ${element.role} element` +
         `${named ? ` named "${element.name}"` : ''} is on the page any more. ${RESNAPSHOT}`,
