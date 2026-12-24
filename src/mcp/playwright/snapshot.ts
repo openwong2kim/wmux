@@ -3181,10 +3181,13 @@ async function resolveByNode(
   let client: CdpClient | null = null;
   let expired = false;
   const lookup = async (): Promise<ElementHandle | null> => {
-    // A cross-site frame is a CDP target with node ids of its own; for any other
-    // frame there is no session to open, and the page's has its nodes.
-    const own = frame === page ? null : await context.newCDPSession(frame).catch(() => null);
-    const session = (own ?? (await context.newCDPSession(page))) as unknown as CdpClient;
+    // Node ids belong to a CDP target. A cross-site frame is one of its own; any
+    // other frame, which has no session to open, is in its parent's.
+    let own: unknown = null;
+    for (let at = frame === page ? null : (frame as Frame); at && !own; at = at.parentFrame()) {
+      own = await context.newCDPSession(at).catch(() => null);
+    }
+    const session = (own ?? (await context.newCDPSession(page))) as CdpClient;
     if (expired) {
       await session.detach();
       return null;

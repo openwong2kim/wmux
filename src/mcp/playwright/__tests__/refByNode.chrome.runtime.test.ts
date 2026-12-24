@@ -32,6 +32,7 @@ const FIELDS =
   '<select aria-label="Policy"><option value="t">Test</option><option value="r">Release</option></select><input id="unnamed" type="range">';
 /** What Chrome calls each of them, by id. */
 const NAMES = { upper: 'TOKEN', req: 'Name REQUIRED *', quoted: '“Title”', login: 'LOG IN' };
+const WHERE = ['', 'same', 'cross', 'nested'];
 
 function serve(req: IncomingMessage, res: ServerResponse): void {
   const port = (req.headers.host ?? '').split(':').pop();
@@ -39,6 +40,8 @@ function serve(req: IncomingMessage, res: ServerResponse): void {
   const body = {
     '/same': `<iframe src="http://127.0.0.1:${port}/"></iframe>`,
     '/cross': `<iframe src="http://localhost:${port}/"></iframe>`,
+    '/nested': `<iframe src="http://localhost:${port}/inner"></iframe>`,
+    '/inner': '<iframe src="/"></iframe>',
   }[req.url ?? '/'] ?? FIELDS;
   res.end(`<!doctype html>${body}`);
 }
@@ -47,11 +50,11 @@ for (const mode of MODES) {
   const h = harnessFor(mode, { suiteName: 'refByNode', serve });
 
   describe(`refs by node (${mode.name})`, { timeout: 30_000 }, () => {
-    it('finds the element whose name CSS changed, also in a same-site and a cross-site iframe', async (ctx) => {
+    it('finds the element whose name CSS changed, also in a same-site and a cross-site iframe, and one inside the other', async (ctx) => {
       if (h.skipUnless(ctx)) return;
       const page = (await h.browser().newPage()) as Page;
       const found: Record<string, string | null | undefined> = {};
-      for (const where of ['', 'same', 'cross']) {
+      for (const where of WHERE) {
         await page.goto(`${h.origin()}${where}`);
         const snapshot = await generateSnapshot(page);
         for (const name of Object.values(NAMES)) {
@@ -60,7 +63,7 @@ for (const mode of MODES) {
         }
       }
       expect(found).toEqual(
-        Object.fromEntries(['', 'same', 'cross'].flatMap((where) => Object.entries(NAMES).map(([id, name]) => [`${where} ${name}`, id]))),
+        Object.fromEntries(WHERE.flatMap((where) => Object.entries(NAMES).map(([id, name]) => [`${where} ${name}`, id]))),
       );
       await page.close();
     });
