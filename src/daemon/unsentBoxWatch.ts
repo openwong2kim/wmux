@@ -4,6 +4,9 @@
  * to take it: not under a dialog, not once part of it is gone or something was added, not on a shell's line. The hold
  * (unsentPasteHold.ts) answers another question, whether wmux may type there, and ends with any key, a click included.
  *
+ * It also knows what became of a paste main gave an id: one it saw whole in the box, and then the box empty, with no key
+ * of wmux's own in between, was submitted or cleared by the person.
+ *
  * A pane is read again only after its mark changed.
  */
 import type { ShownPaste } from '../shared/deliveryPresence';
@@ -23,6 +26,11 @@ export interface UnsentBoxWatchDeps {
 
 interface Watched {
   shown: ShownPaste;
+  /** Main's id for the paste, and the agent process it was pasted for, when known. */
+  pasteId: string | undefined;
+  pid: number | undefined;
+  /** wmux began to erase it: an empty box then says nothing about the person. */
+  touched: boolean;
   /** Since when a readable box has not shown the text, before it was first seen. */
   since: number;
   /** The pane's mark at the last read, and when that read is done again although the mark is the same. */
@@ -41,6 +49,9 @@ export const ASK_AGAIN_MS = 10_000;
 /** One read taken while the agent redraws can miss the text. */
 const EMPTY_READS = 2;
 
+/** Ids of handled pastes kept per session, the latest. */
+const HANDLED_MAX = 64;
+
 const everyDefault = (fn: () => void, ms: number): (() => void) => {
   const timer = setInterval(fn, ms);
   timer.unref?.();
@@ -49,6 +60,7 @@ const everyDefault = (fn: () => void, ms: number): (() => void) => {
 
 export class UnsentBoxWatch {
   private readonly panes = new Map<string, Watched>();
+  private readonly handledIds = new Map<string, Array<{ pasteId: string; pid: number | undefined }>>();
   private stop: (() => void) | null = null;
   private reading = false;
   private readonly now: () => number;
@@ -58,9 +70,9 @@ export class UnsentBoxWatch {
   }
 
   /** A paste was left in the pane's box. */
-  start(sessionId: string, shown: ShownPaste): void {
+  start(sessionId: string, shown: ShownPaste, pasteId?: string, pid?: number): void {
     const inBox = this.panes.get(sessionId)?.inBox === true;
-    this.panes.set(sessionId, { shown, since: this.now(), inBox, seen: false, empty: 0 });
+    this.panes.set(sessionId, { shown, pasteId, pid, touched: false, since: this.now(), inBox, seen: false, empty: 0 });
     this.stop ??= (this.deps.every ?? everyDefault)(() => { void this.tick(); }, WATCH_TICK_MS);
   }
 
@@ -68,7 +80,34 @@ export class UnsentBoxWatch {
     return this.panes.get(sessionId)?.inBox === true;
   }
 
-  /** The agent or the session ended, or the text was erased. */
+  /** Main's pastes: the one seen in the box whose end is not known yet, and those the person submitted or cleared. */
+  pasteIds(sessionId: string): { watched?: string; handled: string[] } {
+    const watched = this.panes.get(sessionId);
+    return { ...(watched?.seen && watched.pasteId ? { watched: watched.pasteId } : {}), handled: (this.handledIds.get(sessionId) ?? []).map((h) => h.pasteId) };
+  }
+
+  /** wmux is about to erase the text, whole or in part. */
+  touch(sessionId: string): void {
+    const watched = this.panes.get(sessionId);
+    if (watched) watched.touched = true;
+  }
+
+  /** The tracker's edge: a death, or another process than the one pasted for, ends what is known of its pastes. */
+  agentState(sessionId: string, alive: boolean, pid: number | undefined): void {
+    const same = (then: number | undefined): boolean => alive && (then === undefined || pid === undefined || then === pid);
+    const watched = this.panes.get(sessionId);
+    if (watched && !same(watched.pid)) this.end(sessionId);
+    const handled = this.handledIds.get(sessionId)?.filter((h) => same(h.pid));
+    if (handled?.length) this.handledIds.set(sessionId, handled);
+    else this.handledIds.delete(sessionId);
+  }
+
+  sessionEnded(sessionId: string): void {
+    this.end(sessionId);
+    this.handledIds.delete(sessionId);
+  }
+
+  /** The text was erased, or its end is known. */
   end(sessionId: string): void {
     const watched = this.panes.get(sessionId);
     if (!watched) return;
@@ -112,6 +151,9 @@ export class UnsentBoxWatch {
     if (!box) watched.since = this.now();
     watched.empty = box?.text === '' ? watched.empty + 1 : 0;
     if (watched.seen && watched.empty >= EMPTY_READS) {
+      if (watched.pasteId && !watched.touched) {
+        this.handledIds.set(sessionId, [...(this.handledIds.get(sessionId) ?? []), { pasteId: watched.pasteId, pid: watched.pid }].slice(-HANDLED_MAX));
+      }
       this.end(sessionId);
       return;
     }

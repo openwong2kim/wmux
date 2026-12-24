@@ -64,6 +64,8 @@ describe('computer use settings', () => {
     writeComputerUseSettings({ bringToFront: 'sometimes' as never }, file);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ enabled: true, bringToFront: 'never' });
     expect(readComputerUseBringToFront(file)).toBe('never');
+    writeComputerUseSettings({ bringToFront: 'away' }, file);
+    expect(readComputerUseBringToFront(file)).toBe('away');
   });
 
   it('creates a missing file and replaces an unreadable one', () => {

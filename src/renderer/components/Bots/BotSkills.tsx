@@ -200,6 +200,11 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
                     {t('bots.skills.holdsKey')}
                   </span>
                 )}
+                {s.notForWorkers && (
+                  <span data-testid={`bot-skill-not-for-workers-${s.name}`} className="shrink-0 rounded-[var(--chip-radius)] bg-[var(--selection)] px-1.5 text-[11px] text-[var(--text-sub)]" title={t('bots.skills.notForWorkersHint')}>
+                    {t('bots.skills.notForWorkers')}
+                  </span>
+                )}
                 {s.stale && (
                   <span className="shrink-0 rounded-[var(--chip-radius)] bg-[var(--selection)] px-1.5 text-[11px] text-[var(--text-sub)]" title={t('bots.skills.staleHint')}>
                     {t('bots.skills.stale')}

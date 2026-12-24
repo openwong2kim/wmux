@@ -208,6 +208,47 @@ public struct OwnPosts: Equatable {
     }
 }
 
+/// When the person last used the keyboard or the mouse. Only the latest HID
+/// input can be read, and a post of ours may replace it, so it is read before
+/// every post and whenever it is asked. Input that no post explains is theirs,
+/// also that of a helper that ran before this one. Keys and pointer are kept
+/// apart: a moved mouse shows at once also while the helper types.
+public struct PersonInput {
+    /// `any`: all HID input, also volume keys and trackpad gestures.
+    public enum Kind: CaseIterable, Sendable { case keys, pointer, any }
+
+    private struct Clock {
+        var posts = OwnPosts()
+        var last: Double?
+        /// The HID input last taken for ours: its post drops out of `posts` in time.
+        var ours: Double?
+    }
+
+    private var clocks = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, Clock()) })
+
+    public init() {}
+
+    /// The helper posts input of this kind at `time`.
+    public mutating func note(_ kind: Kind, _ time: Double) {
+        for one in Set([kind, .any]) { clocks[one]!.posts.note(time) }
+    }
+
+    /// `hid`: when the latest HID input of this kind came, on the clock of `note`.
+    public mutating func read(_ kind: Kind, hid: Double) {
+        let clock = clocks[kind]!
+        if clock.posts.explain(hid) || clock.ours.map({ abs($0 - hid) < 0.02 }) == true {
+            clocks[kind]!.ours = hid
+        } else {
+            clocks[kind]!.last = max(clock.last ?? hid, hid)
+        }
+    }
+
+    /// No input of theirs for `seconds`; false before any was read.
+    public func away(for seconds: Double, now: Double) -> Bool {
+        clocks.values.compactMap(\.last).max().map { now - $0 >= seconds } ?? false
+    }
+}
+
 /// The user gave real input between `start` and `now`: the last HID input is
 /// more recent than the start, and no post of ours explains it.
 public func userActed(start: UserState, now: UserState) -> Bool {
