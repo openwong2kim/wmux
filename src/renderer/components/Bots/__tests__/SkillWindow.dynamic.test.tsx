@@ -72,11 +72,12 @@ describe('SkillWindow', () => {
   it('a text from outside: its lines first, each leading to its place, and approve once every file was read to its end', async () => {
     const heights = { scrollHeight: 900, clientHeight: 300 };
     for (const [k, v] of Object.entries(heights)) Object.defineProperty(HTMLPreElement.prototype, k, { configurable: true, get: () => v });
-    const into = vi.fn();
+    const into = vi.fn(() => { id('skill-window-text').scrollTop = 600; });
     HTMLElement.prototype.scrollIntoView = into;
     try {
       const { reason: _reason, diff: _diff, ...rest } = WIN;
-      await mount({ ...rest, origin: 'outside', asked: 'Learn this page.', files: [{ name: 'SKILL.md', content: 'One.\nTwo.', bytes: 9 }, { name: 'steps.md', content: 'A.\nB.\nC.', bytes: 8 }], lines: [{ file: 'steps.md', line: 2, kind: 'steers' }] });
+      await mount({ ...rest, origin: 'outside', asked: 'Learn this page.', files: [{ name: 'SKILL.md', content: 'One.\nTwo.', bytes: 9 }, { name: 'steps.md', content: 'A.\nB.\nC.', bytes: 8 }], lines: [{ file: 'steps.md', line: 2, kind: 'steers' }], moreLines: 3 });
+      expect(id('skill-window-more-lines').textContent).toContain('(3)');
       expect(id('skill-window-asked').textContent).toContain('Learn this page.');
       const toEnd = () => act(() => { const el = id('skill-window-text'); el.scrollTop = 600; el.dispatchEvent(new Event('scroll', { bubbles: true })); });
       // Opened is not read.
@@ -85,6 +86,10 @@ describe('SkillWindow', () => {
       expect(q('[data-line-shown]').textContent).toBe('B.\n');
       expect(into).toHaveBeenCalled();
       expect(id('skill-window-left').textContent).toContain('leftToRead(2)');
+      // At the end by a jump: not read, until it is read from its start.
+      toEnd();
+      expect(id('skill-window-left').textContent).toContain('leftToRead(2)');
+      act(() => q('[data-skill-window-file="steps.md"]').click());
       toEnd();
       expect(id('skill-window-left').textContent).toContain('leftToRead(1)');
       expect(id('skill-window-approve').disabled).toBe(true);

@@ -957,7 +957,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   ticked. The footer says how many files are left to open; Approve (the one
   primary) works once none is and a bot is ticked. Deny is beside it, Not now
   leaves the proposal waiting. A bot that did not get it is a red line in
-  place of the text. The Dialog with a skill's text leads to the same window
+  place of the text. A text from outside is read to its end: the lines worth a
+  look come first (a list of quiet text buttons, each leads to its line, which
+  then stands on `--selection`), and a file counts as read once it was scrolled
+  from its start to its end; a jump to a line does not count. One the bot
+  proposed after reading outside text also asks "Did you ask for this skill?"
+  with the owner's message, in place of the bot's words, and is at most 32 KB.
+  The Dialog with a skill's text leads to the same window
   twice: **Give to other bots** (secondary), and **Back to <version>** (ghost)
   when the version before is kept. In a conversation that has
   read outside text, only a new skill the owner's own message asked for gets

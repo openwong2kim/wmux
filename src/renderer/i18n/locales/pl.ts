@@ -3572,6 +3572,7 @@ export const pl = {
   'bots.skillWindow.line.steers': "{file}, wiersz {line}: brzmi jak polecenie dla bota albo wysyła coś poufnego",
   'bots.skillWindow.notRead': "nieprzeczytany do końca",
   'bots.skillWindow.leftToRead': "Pliki do przeczytania do końca: {n}",
+  'bots.skillWindow.moreLines': "i jeszcze takich wierszy: {n}",
   'bots.skillLibrary.title': "Moje umiejętności",
   'bots.skillLibrary.hint': "Umiejętności z pliku lub folderu na tym komputerze. Żaden bot ich nie dostanie, dopóki mu ich nie dasz.",
   'bots.skillLibrary.empty': "Jeszcze żadnych. Dodaj folder umiejętności albo pojedynczy plik SKILL.md.",

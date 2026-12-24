@@ -45,17 +45,26 @@ export function isReadyMade(name: string, hash: string): boolean {
   return isEverydaySkill(name) && Object.values(BOT_EVERYDAY_SKILLS[name]).some((content: string) => skillHash({ content, references: [] }) === hash);
 }
 
-/** The lines of a text from outside the owner should see first. None named
- *  says nothing about the rest: no scan finds every instruction. */
-function linesWorthALook(files: SkillFiles): SkillWindowLine[] {
+/** What is shown first when there is no room for all. */
+const LINE_ORDER: readonly SkillWindowLine['kind'][] = ['steers', 'pipe-to-shell', 'sends-file', 'sudo'];
+
+/** The lines of a text from outside the owner should see first, the worst
+ *  ones before the rest, and how many more there are. None named says nothing
+ *  about the text: no scan finds every instruction. */
+function linesWorthALook(files: SkillFiles): { lines: SkillWindowLine[]; moreLines?: number } {
   const out: SkillWindowLine[] = [];
   for (const f of [{ name: 'SKILL.md', content: files.content }, ...files.references]) {
     for (const x of scanBotText(f.content)) if (x.kind !== 'secret' && x.kind !== 'hidden-unicode') out.push({ file: f.name, line: x.line, kind: x.kind });
     f.content.split('\n').forEach((text, i) => {
-      if (memoryTextThreat(text) && !out.some((x) => x.file === f.name && x.line === i + 1)) out.push({ file: f.name, line: i + 1, kind: 'steers' });
+      const threat = memoryTextThreat(text);
+      // A download run at once is named already, unless the line says more.
+      const named = !!threat && /download/.test(threat) && out.some((x) => x.file === f.name && x.line === i + 1 && x.kind === 'pipe-to-shell');
+      if (threat && !named) out.push({ file: f.name, line: i + 1, kind: 'steers' });
     });
   }
-  return out.slice(0, SKILL_WINDOW_LIMITS.LINES_MAX);
+  const lines = LINE_ORDER.flatMap((kind) => out.filter((x) => x.kind === kind));
+  const more = lines.length - SKILL_WINDOW_LIMITS.LINES_MAX;
+  return { lines: lines.slice(0, SKILL_WINDOW_LIMITS.LINES_MAX), ...(more > 0 ? { moreLines: more } : {}) };
 }
 
 /** The owner opens the window of one skill. Never throws. */
@@ -124,7 +133,7 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
         ...(stillHave.length > 0 ? { stillHave } : {}),
         ...(reason ? { reason: redactStoredSecrets(reason) } : {}),
         ...(asked !== undefined ? { asked: redactStoredSecrets(asked) } : {}),
-        ...(src.origin === 'outside' ? { lines: linesWorthALook(src.files) } : {}),
+        ...(src.origin === 'outside' ? linesWorthALook(src.files) : {}),
         files: [{ name: 'SKILL.md', content: src.files.content }, ...src.files.references].map((f) => ({ name: f.name, content: f.content, bytes: Buffer.byteLength(f.content, 'utf8') })),
         ...(before ? { diff: redactStoredSecrets(skillFilesDiff(before.files, src.files)) } : {}),
         bots,

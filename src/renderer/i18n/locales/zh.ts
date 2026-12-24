@@ -3746,6 +3746,7 @@ export const zh = {
   'bots.skillWindow.line.steers': "{file} 第 {line} 行：像是在直接命令机器人，或发送机密信息",
   'bots.skillWindow.notRead': "未读到末尾",
   'bots.skillWindow.leftToRead': "还有 {n} 个文件要读到末尾",
+  'bots.skillWindow.moreLines': "还有 {n} 行类似内容",
   'bots.skillLibrary.title': "我的技能",
   'bots.skillLibrary.hint': "来自这台电脑上的文件或文件夹的技能。在你给出之前，不会有任何机器人获得它们。",
   'bots.skillLibrary.empty': "暂无。添加技能文件夹，或单个 SKILL.md 文件。",

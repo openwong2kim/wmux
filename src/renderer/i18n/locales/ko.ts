@@ -3012,6 +3012,7 @@ export const ko = {
   'bots.skillWindow.line.steers': "{file} {line}번째 줄: 봇에게 직접 시키거나 비밀 정보를 보내는 말처럼 보입니다",
   'bots.skillWindow.notRead': "끝까지 안 읽음",
   'bots.skillWindow.leftToRead': "끝까지 읽을 파일 {n}개 남음",
+  'bots.skillWindow.moreLines': "이런 줄이 {n}개 더 있음",
   'bots.skillLibrary.title': "내 스킬",
   'bots.skillLibrary.hint': "이 컴퓨터의 파일이나 폴더에서 가져온 스킬입니다. 직접 주기 전에는 어떤 봇에게도 가지 않습니다.",
   'bots.skillLibrary.empty': "아직 없습니다. 스킬 폴더나 SKILL.md 파일 하나를 추가하세요.",

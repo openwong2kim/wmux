@@ -50,7 +50,7 @@ import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
 import { everydaySkillText, isEverydaySkill } from '../../../shared/botEverydaySkills';
 import { isUiLocale, readUiLocale } from '../../quit/quitAndStopCopy';
 
-type Refusal = { ok: false; code: 'not_bot' | 'not_started' | 'invalid' | 'not_authorized' | 'write_failed'; message: string };
+type Refusal = { ok: false; code: 'not_bot' | 'not_started' | 'invalid' | 'not_authorized' | 'write_failed' | 'too_many' | 'too_large' | 'not_pending'; message: string };
 
 function refuse(code: Refusal['code'], message: string): Refusal {
   return { ok: false, code, message };
@@ -110,6 +110,7 @@ export const SKILL_CHANGE_REFUSED = 'this conversation has taken in outside text
 const SKILL_NAME_WAITS = 'another proposal of this skill already waits for the owner; give this one another name, or tell the owner to answer that card first';
 
 const SKILL_ONE_PER_MESSAGE = 'skill_propose: one skill per owner message, and one waits already; tell the owner what else you would save';
+const SKILL_NOT_TOLD = 'the owner could not be told of the skill; propose it again';
 const SKILL_ANSWERED = 'skill_propose: the skill of this message was answered or replaced already; do not ask again unless the owner says so';
 
 /** The card shows SKILL.md as written, so its description reads as it loads. */
@@ -211,19 +212,31 @@ async function proposeLongSkill(
   const added = reviews.add({ botId: bot.botId, workspaceId: bot.workspaceId, threadId: ask.threadId, wakeId: ask.wakeId, name, hash: prep.hash, version: prep.version, description: prep.description, reason: ask.reason, files });
   if (!added.ok) return added;
   const message = 'It is long, so the owner reads it in a window of its own; a notice in the chat leads there. Nothing loads until they approve it.';
-  if (added.duplicate) return { ok: true, duplicate: true, pending: true, message };
-  const line = await deps.noteLong(bot.workspaceId, ask.threadId, added.review);
-  if (!line) {
+  const told = await tellOfLong(reviews, added.review, deps);
+  if (added.duplicate && told) return { ok: true, duplicate: true, pending: true, message };
+  if (!told) {
     reviews.settle(added.review.id, 'expired');
-    return refuse('write_failed', 'the owner could not be told of the skill; propose it again');
+    return refuse('write_failed', SKILL_NOT_TOLD);
   }
-  reviews.noted(added.review.id, line);
   // The owner knows of this one: what waited of that name ends.
   reviews.replaced(bot.botId, name, added.review.id);
   const card = store.waitingProposals().find((w) => w.botId === bot.botId && w.name === name);
   if (card && store.deny(card.botId, name, card.hash).ok) approvals.withdraw(card.approvalId);
   deps.emit({ type: 'skills-changed', botId: bot.botId });
   return { ok: true, pending: true, message };
+}
+
+/** The line in the chat that leads to a waiting long proposal: there already,
+ *  or posted now and kept with it, so that it is closed when the proposal
+ *  ends. False when the owner was not told; no line is left behind then. */
+async function tellOfLong(reviews: SkillReviewStore, r: SkillReview, deps: Pick<SkillHandlerDeps, 'noteLong'>): Promise<boolean> {
+  if (r.cardId) return true;
+  const line = await deps.noteLong?.(r.workspaceId, r.threadId, r).catch(() => null);
+  if (!line) return false;
+  const now = reviews.open(r.id);
+  if (now && !now.cardId && reviews.noted(r.id, line)) return true;
+  closeSkillLine({ ...r, cardId: line });
+  return !!now?.cardId;
 }
 
 /** The notice of a long proposal, in the bot's conversation thread: worded
@@ -280,7 +293,7 @@ function proposeOwnerAskedSkill(
     // Nor one that waits in the window (skillReviews.ts), which has no card.
     // One skill per owner message, over both ways, answered ones included.
     const had = deps.reviews?.()?.ofOwnerCard(bot.botId, proof.cardId) ?? null;
-    if (had?.state === 'waiting' && had.name === name && had.hash === prep.hash) return { ok: true, pending: true, duplicate: true, message: SKILL_PENDING_LONG };
+    if (had?.state === 'waiting' && had.name === name && had.hash === prep.hash && reviews) return tellOfLong(reviews, had, deps).then((told) => (told ? { ok: true, pending: true, duplicate: true, message: SKILL_PENDING_LONG } : refuse('write_failed', SKILL_NOT_TOLD)));
     if (had) return refuse(had.state === 'waiting' ? 'too_many' : 'not_pending', had.state === 'waiting' ? SKILL_ONE_PER_MESSAGE : SKILL_ANSWERED);
     if (deps.reviews?.()?.waits(bot.botId, name)) return refuse('not_authorized', SKILL_NAME_WAITS);
     if (long) {
@@ -335,13 +348,11 @@ async function noteOutsideSkill(
 ): Promise<unknown> {
   const added = reviews.add({ ...skill, botId: bot.botId, workspaceId: bot.workspaceId, threadId: at.threadId, wakeId: at.wakeId, reason: '', origin: 'outside', ownerCardId: at.proof.cardId, asked: at.proof.excerpt });
   if (!added.ok) return added;
-  const line = await deps.noteLong?.(bot.workspaceId, at.threadId, added.review).catch(() => null);
-  if (!line) {
+  if (!await tellOfLong(reviews, added.review, deps)) {
     // Not the owner's answer: the same message may ask again.
     reviews.drop(added.review.id);
-    return refuse('write_failed', 'the owner could not be told of the skill; propose it again');
+    return refuse('write_failed', SKILL_NOT_TOLD);
   }
-  reviews.noted(added.review.id, line);
   try {
     deps.emit({ type: 'skills-changed', botId: bot.botId });
   } catch {

@@ -243,6 +243,8 @@ export interface SkillWindowView {
   /** With origin `outside`, read to its end before the press: each file is
    *  scrolled through, and these lines come first. */
   lines?: SkillWindowLine[];
+  /** How many more such lines there are than `lines` names. */
+  moreLines?: number;
   /** `back`: the other bots that still have the version being left. */
   stillHave?: string[];
   /** Every file whole: SKILL.md first, then its references. */

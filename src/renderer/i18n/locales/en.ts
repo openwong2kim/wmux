@@ -3627,6 +3627,7 @@ export const en = {
   'bots.skillWindow.line.steers': "{file} line {line} reads like an order to the bot, or sends something secret",
   'bots.skillWindow.notRead': "not read to the end",
   'bots.skillWindow.leftToRead': "Files to read to the end: {n}",
+  'bots.skillWindow.moreLines': "and {n} more such lines",
   'bots.skillLibrary.title': "My skills",
   'bots.skillLibrary.hint': "Skills from a file or a folder on this computer. Nothing you keep here reaches a bot until you give it.",
   'bots.skillLibrary.empty': "None yet. Add a skill's folder, or a single SKILL.md file.",

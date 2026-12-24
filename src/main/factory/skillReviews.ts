@@ -155,7 +155,7 @@ export class SkillReviewStore {
     if (same) return { ok: true, review: same, duplicate: true };
     if (!waiting.some((w) => w.name === r.name) && waiting.length >= SKILL_WINDOW_LIMITS.WAITING_PER_BOT) return { ok: false, code: 'too_many', message: `${waiting.length} long skills already wait for the owner to read` };
     const at = this.now();
-    const next: Stored = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason), id: `skr-${randomBytes(9).toString('base64url')}`, kind: 'proposal', state: 'waiting', results: [], createdAt: at, updatedAt: at };
+    const next: Stored = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason), ...(r.asked !== undefined ? { asked: redactStoredSecrets(r.asked) } : {}), id: `skr-${randomBytes(9).toString('base64url')}`, kind: 'proposal', state: 'waiting', results: [], createdAt: at, updatedAt: at };
     if (!this.write(next)) return { ok: false, code: 'write_failed', message: 'the proposal could not be stored; propose the skill again' };
     return { ok: true, review: next };
   }
@@ -171,10 +171,10 @@ export class SkillReviewStore {
     if (this.all.get(id)?.state === 'waiting' && removeQuietly(path.join(this.dir, `${id}.json`))) this.all.delete(id);
   }
 
-  /** The chat line that leads to a waiting proposal. */
-  noted(id: string, cardId: string): void {
+  /** The chat line that leads to a waiting proposal; false: not kept. */
+  noted(id: string, cardId: string): boolean {
     const r = this.all.get(id);
-    if (r) this.write({ ...r, cardId });
+    return !!r && this.write({ ...r, cardId });
   }
 
   /** The ended ones that had a line in the chat. */
@@ -241,7 +241,7 @@ export class SkillReviewStore {
   settle(id: string, state: Exclude<SkillReview['state'], 'waiting'>, results: SkillWindowResult[] = []): boolean {
     const r = this.all.get(id);
     if (!r || r.state !== 'waiting') return false;
-    const rest = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason) };
+    const rest = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason), ...(r.asked !== undefined ? { asked: redactStoredSecrets(r.asked) } : {}) };
     delete rest.files;
     const done = this.write({ ...rest, state, results, updatedAt: this.now() });
     // The write's backup would still hold the text.

@@ -36,14 +36,16 @@ function size(bytes: number, t: T): string {
 /** A skill's files, one at a time as plain text, each with its size and
  *  whether it was opened; `diff` first when there is one. `onLeft`: how many
  *  are not opened yet. `lines` (a text from outside): shown first, each leads
- *  to its place, and a file counts once it was scrolled to its end. */
-export function SkillFileReader({ files, diff, lines, t, onLeft }: { files: SkillWindowView['files']; diff?: string; lines?: SkillWindowView['lines']; t: T; onLeft?: (n: number) => void }): React.ReactElement {
+ *  to its place, and a file counts once it was scrolled from its start to its
+ *  end: a jump to a line is not reading. */
+export function SkillFileReader({ files, diff, lines, moreLines, t, onLeft }: { files: SkillWindowView['files']; diff?: string; lines?: SkillWindowView['lines']; moreLines?: number; t: T; onLeft?: (n: number) => void }): React.ReactElement {
   const textRef = useRef<HTMLPreElement>(null);
   const first = diff !== undefined ? CHANGES : files[0].name;
   const [shown, setShown] = useState<string>(first);
   const toEnd = lines !== undefined;
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set(toEnd ? [] : [first]));
   const [at, setAt] = useState<{ line: number } | null>(null);
+  const jumped = useRef(false);
   const left = files.filter((f) => !opened.has(f.name)).length;
   useEffect(() => { onLeft?.(left); }, [left]);
   const seen = (name: string) => setOpened((had) => (had.has(name) ? had : new Set([...had, name])));
@@ -52,15 +54,28 @@ export function SkillFileReader({ files, diff, lines, t, onLeft }: { files: Skil
     setAt(null);
     if (!toEnd) seen(name);
     if (textRef.current) textRef.current.scrollTop = 0;
+    if (name === shown) atEnd();
   };
   const atEnd = () => {
     const el = textRef.current;
-    if (toEnd && el && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) seen(shown);
+    if (!toEnd || !el) return;
+    const whole = el.clientHeight >= el.scrollHeight - 4;
+    if (el.scrollTop <= 4) jumped.current = false;
+    if (whole || (!jumped.current && el.scrollTop + el.clientHeight >= el.scrollHeight - 4)) seen(shown);
   };
   // A file that fits is at its end as it opens.
   useEffect(() => {
-    if (at) textRef.current?.querySelector<HTMLElement>('[data-line-shown]')?.scrollIntoView({ block: 'center' });
+    if (at) {
+      jumped.current = true;
+      textRef.current?.querySelector<HTMLElement>('[data-line-shown]')?.scrollIntoView({ block: 'center' });
+    }
     atEnd();
+    // Also when the text starts to fit as the window grows.
+    const el = textRef.current;
+    if (!toEnd || !el || typeof ResizeObserver === 'undefined') return;
+    const grown = new ResizeObserver(atEnd);
+    grown.observe(el);
+    return () => grown.disconnect();
   }, [shown, at]);
   const file = files.find((f) => f.name === shown);
   const tab = (name: string, label: string, more: string) => (
@@ -89,6 +104,7 @@ export function SkillFileReader({ files, diff, lines, t, onLeft }: { files: Skil
                 </button>
               </li>
             ))}
+            {moreLines !== undefined && <li data-testid="skill-window-more-lines" className="text-[var(--text-muted)]">{t('bots.skillWindow.moreLines', { n: moreLines })}</li>}
           </ul>
         </section>
       )}
@@ -163,7 +179,7 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
             {win.asked !== undefined && <p data-testid="skill-window-asked" className={note}><span className="text-[var(--text-main)]">{t('bots.skillWindow.asked')}</span>{` ${t('bots.skillWindow.askedText', { text: win.asked })}`}</p>}
             <p className={note}>{t('bots.skillWindow.readFirst')}</p>
             {win.stillHave && <p data-testid="skill-window-still" className={note}>{t('bots.skillWindow.stillHave', { names: win.stillHave.join(', ') })}</p>}
-            <SkillFileReader files={win.files} {...(win.diff !== undefined ? { diff: win.diff } : {})} {...(win.lines ? { lines: win.lines } : {})} t={t} onLeft={setLeft} />
+            <SkillFileReader files={win.files} {...(win.diff !== undefined ? { diff: win.diff } : {})} {...(win.lines ? { lines: win.lines } : {})} {...(win.moreLines ? { moreLines: win.moreLines } : {})} t={t} onLeft={setLeft} />
             {win.kind === 'back' && win.bots[0]?.waits && <p data-testid="skill-window-waits" className={note}>{t('bots.skillWindow.dropsWaitingBack', { version: win.bots[0].waits })}</p>}
             {win.kind !== 'back' && (
               <section className="flex flex-col gap-1.5">
