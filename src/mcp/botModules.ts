@@ -16,3 +16,4 @@ import './botHand';
 import './factorySecrets';
 import './botWorkflow';
 import './botWorkItem';
+import './botWebRead';

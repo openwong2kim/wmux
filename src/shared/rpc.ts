@@ -871,6 +871,7 @@ export type RpcMethod =
   | 'bot.stopMyWork'
   | 'bot.resumeWorker'
   | 'bot.workerMessage'
+  | 'bot.webRead'
   | 'bot.paneSend'
   | 'bot.questionClose'
   | 'routine.set'
@@ -1231,6 +1232,7 @@ export const ALL_RPC_METHODS = [
   'bot.stopMyWork',
   'bot.resumeWorker',
   'bot.workerMessage',
+  'bot.webRead',
   'bot.paneSend',
   'bot.questionClose',
   'routine.set',

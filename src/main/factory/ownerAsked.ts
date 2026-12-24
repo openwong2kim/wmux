@@ -15,8 +15,10 @@
 // whole room is no instruction to this bot alone, so it proves nothing.
 
 import type { RoomCard, ThreadId } from '../../shared/room';
+import type { Handoff } from '../../shared/handoff';
 import type { WakeItem } from '../../shared/wake';
 import { getBotRuntime } from './BotRuntime';
+import { DISMISSED_ANSWER, getHandoffRouter, isSameAnswer } from './handoffRouter';
 import { humanCardIdOfRun } from './humanMessage';
 import { getRoomWriter, type RoomWriter } from './roomWriter';
 import { currentWakeItem } from './wakeQueue';
@@ -74,4 +76,38 @@ export function runningOwnerCardProof(botId: string): OwnerCardProof | null {
   } catch {
     return null;
   }
+}
+
+/** What the owner themselves wrote in the message or the answer wake `item`
+ *  runs on, or '': the card the room store holds as theirs, or an answer in
+ *  their own words. Not a message drafted from a look's suggestion, a picked
+ *  option or a closed question: those are the bot's words. Never throws. */
+export function ownerWordsOf(
+  item: Pick<WakeItem, 'workspaceId' | 'reason'> | null,
+  writer: Pick<RoomWriter, 'get'> | null,
+  handoff: (id: string) => Handoff | null | undefined,
+): string {
+  try {
+    const r = item?.reason;
+    if (item && r?.kind === 'human' && !r.suggestion) {
+      for (const id of new Set([r.clientMessageId, humanCardIdOfRun(r.runId)])) {
+        const card = typeof id === 'string' && id ? writer?.get(item.workspaceId, id) : null;
+        if (card && card.kind === 'human' && card.actor.kind === 'human') return `${card.title}\n${card.body ?? ''}`;
+      }
+    }
+    if (r?.kind === 'handoff') {
+      const h = handoff(r.handoffId);
+      if (h?.kind !== 'answer' || h.from.kind !== 'human' || h.guestSourced === true || h.payload.body === DISMISSED_ANSWER) return '';
+      const ask = h.replyTo ? handoff(h.replyTo) : null;
+      return ask && !ask.payload.options?.some((o) => isSameAnswer(h.payload.body, o)) ? h.payload.body : '';
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+/** ownerWordsOf the wake `botId` runs now. */
+export function runningOwnerWords(botId: string): string {
+  return ownerWordsOf(currentWakeItem(botId), getRoomWriter(), (id) => getHandoffRouter()?.get(id));
 }

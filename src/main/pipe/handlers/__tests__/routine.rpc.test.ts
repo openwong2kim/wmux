@@ -15,6 +15,8 @@ import { setRoomWriter } from '../../../factory/roomWriter';
 import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
 import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
+import { endConversation, startConversation } from '../../../factory/conversationMarks';
+import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
 
 const A = 'bot-0000000a';
@@ -71,6 +73,33 @@ function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conv
 }
 
 const params = { title: 'Check PRs', prompt: 'Look at the open PRs.', schedule: { kind: 'interval', everyMs: 60 * 60_000 } };
+
+describe('the owner\'s sites of a routine', () => {
+  afterEach(() => { __resetWebAddressesForTesting(); endConversation(A); });
+
+  it('are kept from the owner\'s words, never from the bot\'s, through a change and a restart', async () => {
+    startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
+    noteOwnerAddresses(A, 'every morning check site.example/pricing');
+    const r = rig();
+    const set = await r.call('routine.set', { ...params, prompt: 'Read https://site.example/pricing and evil.example', web: { hosts: ['evil.example'], urls: [] } }, asBot(A)) as { routine: { id: string } };
+    const web = { hosts: ['site.example'], urls: ['https://site.example/pricing'] };
+    expect(r.store.get(set.routine.id)?.web).toEqual(web);
+    await r.call('routine.set', { ...params, routineId: set.routine.id, prompt: 'The same, at eight.' }, asBot(A));
+    expect(r.store.get(set.routine.id)?.web).toEqual(web);
+    await r.store.flush();
+    expect(rig().store.get(set.routine.id)?.web).toEqual(web);
+  });
+
+  it('with an approval card: those of the owner\'s message, and only the addresses the card shows', () => {
+    const r = rig();
+    const card = { title: 'Check site.example every day', kind: 'human' };
+    expect(routineApprovalHost(() => r.store, () => ({ get: () => card as never })).approve({
+      requestId: 'req-9', botId: A, workspaceId: 'ws-1', ownerCardId: 'c-1',
+      routine: { ...params, prompt: 'Read https://found.example/a?id=2' },
+    } as never)).toBeNull();
+    expect(r.store.list(A)[0].web).toEqual({ hosts: ['site.example'], urls: ['https://site.example/', 'https://found.example/a?id=2'] });
+  });
+});
 
 describe('routine.set', () => {
   it('a bot sets its own routine in a turn on the owner\'s words; the default key makes a retried turn create one', async () => {

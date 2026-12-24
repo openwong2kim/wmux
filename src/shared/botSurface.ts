@@ -78,6 +78,8 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   BOT_RPC.setJob, BOT_RPC.stopMyWork, BOT_RPC.resumeWorker,
   // A bot steers its own live worker and closes its own questions.
   BOT_RPC.workerMessage, BOT_RPC.questionClose,
+  // A bot reads one web page (the owner's switch on its profile).
+  BOT_RPC.webRead,
   // A bot's message to a pane its owner handed it (shared/botHand.ts).
   PANE_SEND_RPC,
   ROUTINE_RPC.set, ROUTINE_RPC.list, ROUTINE_RPC.pause,
@@ -131,6 +133,7 @@ export const BOT_TOOL_RPC = {
   worker_message: [BOT_RPC.workerMessage],
   pane_send: [PANE_SEND_RPC],
   question_close: [BOT_RPC.questionClose],
+  web_read: [BOT_RPC.webRead],
   routine_set: [ROUTINE_RPC.set],
   routine_list: [ROUTINE_RPC.list],
   routine_pause: [ROUTINE_RPC.pause],
@@ -250,6 +253,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'pane_send',
   // repository reads
   'pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read',
+  // one web page as text (the owner's switch, a Claude bot's)
+  'web_read',
   // outputs main records
   'pr_verdict', 'plan_propose',
   // owner-held acts

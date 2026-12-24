@@ -49,6 +49,8 @@ const CLEAN_ONLY_TOOLS: readonly BotToolName[] = [
   'secret_request', 'secret_list', 'login_request',
   // A look around's suggestions: a look turn only (lookGate).
   'look_suggest',
+  // Web pages: none in a turn on a guest's words.
+  'web_read',
 ];
 
 describe('GUEST_SAFE_RPC', () => {
