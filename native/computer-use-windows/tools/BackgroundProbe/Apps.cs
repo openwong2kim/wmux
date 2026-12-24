@@ -15,6 +15,35 @@ internal static class Apps
         writer.Write(line + "\n");
     };
 
+    /// <summary>
+    /// As WinFormsOwn, but it needs 100 ms before it handles a release. WinForms
+    /// then asks whether its window is still at the point, and raises no Click
+    /// if not. U: at the release the pointer was still where the click went,
+    /// V: it was somewhere else.
+    /// </summary>
+    public static void WinFormsSlow(string log)
+    {
+        var say = Logger(log);
+        var form = new SlowForm { Text = "PROBE winforms-slow", StartPosition = FormStartPosition.Manual, Bounds = new(120, 120, 600, 450) };
+        form.MouseDown += (_, e) => say($"L {e.X} {e.Y}");
+        form.MouseClick += (_, e) => say($"K {e.X} {e.Y}");
+        form.MouseUp += (_, e) =>
+        {
+            var at = form.PointToClient(Cursor.Position);
+            say(Math.Abs(at.X - e.X) <= 1 && Math.Abs(at.Y - e.Y) <= 1 ? "U" : "V");
+        };
+        Application.Run(form);
+    }
+
+    private sealed class SlowForm : Form
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x202 /* WM_LBUTTONUP */) Thread.Sleep(100);
+            base.WndProc(ref m);
+        }
+    }
+
     /// <summary>A form that draws itself. K: WinForms' own Click event, which it raises only when its window is really at the point.</summary>
     public static void WinFormsOwn(string log)
     {

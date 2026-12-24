@@ -25,9 +25,10 @@ internal static class Program
         switch (args)
         {
             case ["app-winforms-own", var log]: Apps.WinFormsOwn(log); return 0;
+            case ["app-winforms-slow", var log]: Apps.WinFormsSlow(log); return 0;
             case ["app-winforms-text", var log]: Apps.WinFormsText(log); return 0;
             case ["app-winforms-front", var log]: Apps.WinFormsFront(log); return 0;
-            case ["person", var report, var stop, var place]: Apps.Person(report, stop, place == "beside", place == "away", place == "ctrl"); return 0;
+            case ["person", var report, var stop, var place]: Apps.Person(report, stop, place == "beside", place is "away" or "anytime", place == "ctrl"); return 0;
             case [var helper, var limited, var apps, var work]: return new Probe(helper, limited, apps, work).Run();
             default: Console.Error.WriteLine("usage: BackgroundProbe <helper.exe> <RunLimited.exe> <C++ apps folder> <work folder>"); return 2;
         }
@@ -54,6 +55,8 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
     private const string Away = "away";
     private const int AwayMs = 2_000;
     private const string PersonThere = "the person is there";
+    /// <summary>The round under "Any time": real clicks into covered apps, and nobody types.</summary>
+    private const string AnyTime = "anytime";
 
     private readonly List<string> failures = [];
     private readonly StringBuilder table = new("| | App | Step | Result | ms |\n| --- | --- | --- | --- | --- |\n");
@@ -69,6 +72,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         Round("beside", ["winforms-own"]);
         Round(Taken, ["winforms-own", "winforms-front"]);
         Round(Ctrl, ["mfc", "winforms-own"]);
+        Round(AnyTime, ["winforms-own", "winforms-slow"]);
         Round(Away, ["winforms-own", "winforms-front"]);
         helper.StandardInput.Close();
         if (!helper.WaitForExit(10_000)) Fail("the helper did not end when its input closed");
@@ -92,7 +96,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         {
             var command = name switch
             {
-                "winforms-own" or "winforms-text" or "winforms-front" => $"{Quote(Environment.ProcessPath!)} app-{name} {Quote(Log(name))}",
+                "winforms-own" or "winforms-slow" or "winforms-text" or "winforms-front" => $"{Quote(Environment.ProcessPath!)} app-{name} {Quote(Log(name))}",
                 "win32-message" or "win32-cursor" => $"{Quote(Path.Combine(cppApps, "win32.exe"))} {Quote(Log(name))} {name["win32-".Length..]}",
                 _ => $"{Quote(Path.Combine(cppApps, name + ".exe"))} {Quote(Log(name))}",
             };
@@ -115,7 +119,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
                 foreach (var (name, window) in windows) Try($"{place}, {name}", () => Steps(new App(this, place, name, window, person, Log(name)), place, name));
             }
             // While the person is there nothing may move, as in the other rounds.
-            if (place == Away) watch.Seen.RemoveAll(s => !s.Contains(PersonThere));
+            if (place is Away or AnyTime) watch.Seen.RemoveAll(s => !s.Contains(PersonThere));
             else if (place == Taken) watch.Seen.RemoveAll(s => s.Contains("the front went to"));
             foreach (var seen in watch.Seen) Fail($"{place}: {seen}");
             table.Append($"| {place} | front and pointer | looked at every millisecond | {(watch.Seen.Count == 0 ? place == Taken ? "the pointer never moved" : "never moved" : $"**moved {watch.Seen.Count} times**")} | |\n");
@@ -127,7 +131,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         {
             var saw = JsonSerializer.Deserialize<Apps.Report>(File.ReadAllText(report))!;
             table.Append($"| {place} | person | typed the whole time | {saw.Typed.Length} characters, {(saw.Arrived == saw.Typed ? "all arrived in order" : $"**{saw.Arrived.Length} arrived, or not in order**")} | |\n");
-            if (saw.Typed.Length < 50 && place != Away) Fail($"{place}: the person typed only {saw.Typed.Length} characters, too few to prove anything");
+            if (saw.Typed.Length < 50 && place is not (Away or AnyTime)) Fail($"{place}: the person typed only {saw.Typed.Length} characters, too few to prove anything");
             if (saw.Arrived != saw.Typed && place != Taken) Fail($"{place}: the person typed {saw.Typed.Length} characters and got {saw.Arrived.Length}, or in another order");
         }
         foreach (var window in windows.Values) Native.PostMessageW(window, 0x10 /* WM_CLOSE */, 0, 0);
@@ -174,6 +178,13 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
                 app.Refused("Ctrl+S", app.Shortcut(), "focused control");
                 app.Reacts("owner-drawn button by index", app.ClickIndex("button Own"), ["O"], Way.Pressed);
                 app.Reacts("clickable Static by index", app.ClickIndex(@"\S.* Label"), ["B"], Way.Posted);
+                break;
+            case "winforms-own" when place == AnyTime:
+                for (int i = 1; i <= 5; i++) app.ReallyClicks($"real click, {i} of 5", $"L {app.At}", $"K {app.At}");
+                break;
+            case "winforms-slow":
+                // It handles the release for 100 ms: the front and the pointer must wait for that.
+                for (int i = 1; i <= 3; i++) app.ReallyClicks($"real click into a slow app, {i} of 3", $"L {app.At}", $"K {app.At}", "U");
                 break;
             case "winforms-own" when place == Away: app.WhileAway(); break;
             case "winforms-front" when place == Away: app.LeftInFrontWhileAway(); break;
@@ -527,19 +538,18 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
 
         private static void NobodyThere() => Thread.Sleep(AwayMs + 300);
 
-        private void ReallyClicks(string step)
+        /// <summary>A real click brings the covered app forward; the app logs `lines`, and the person's window gets the front back.</summary>
+        public void ReallyClicks(string step, params string[] lines)
         {
             int had = Lines().Length;
-            var (answer, ms) = Send(step, Click(), allow: true);
-            Wait.Until(() => Lines().Length > had, ReactMs);
+            var (answer, ms) = Send(step, Click(), never: false, allow: true);
+            Wait.Until(() => Lines().Length - had >= lines.Length, 1_000);
             Thread.Sleep(SilenceMs);
             var got = Lines()[had..];
             string? wrong = answer["result"]?["delivery"]?.GetValue<string>() != "foreground" ? $"no real input: {Answered(answer)}"
-                // WinForms drops its own Click event (K) when the front goes back
-                // before it has handled the button's release; so it is only reported.
-                : got.FirstOrDefault() != $"L {At}" || got.Length > 2 ? $"the app logged [{string.Join(", ", got)}]"
+                : !got.SequenceEqual(lines) ? $"the app logged [{string.Join(", ", got)}], not [{string.Join(", ", lines)}]"
                 : GoesBack();
-            Report(step, wrong, "real input, and the front went back" + (got.Length == 2 ? "" : ", but the app did not raise Click"), ms);
+            Report(step, wrong, "real input, and the front went back", ms);
         }
 
         public void WhileAway()
@@ -560,7 +570,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             Reacts("Ctrl+S, the person is there", Shortcut(), ["S"], Way.Posted);
             NobodyThere();
             // Again and again: the helper's own input is not the person's.
-            for (int i = 1; i <= 4; i++) ReallyClicks($"real click, the person is away, {i} of 4");
+            for (int i = 1; i <= 4; i++) ReallyClicks($"real click, the person is away, {i} of 4", $"L {At}", $"K {At}");
             Refused("double click that needs the front, the person is away", Click(count: 2), "");
             NobodyThere();
             ComesBack("a key", Native.PressCtrl);
