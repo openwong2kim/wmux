@@ -2820,7 +2820,7 @@ export const en = {
   'room.routine.runAgain': "Run again",
   'room.routine.ranAgain': "Ran again",
   'room.rerun': "Run it in a new conversation",
-  'room.rerun.done': "Sent again in a new conversation",
+  'room.rerun.done': "Sent again",
   'room.approval.mergingIn': "Merging in {seconds}s",
   'room.approval.merging': "Merging…",
   'room.approval.actIn': "Doing it in {seconds}s",

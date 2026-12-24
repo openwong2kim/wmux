@@ -50,6 +50,7 @@ export interface WakeSinkApi {
   enqueue(input: WakeEnqueueInput): WakeItem | null;
   /** A wake by id, finished ones included while their record is kept. */
   get?(id: string): WakeItem | null;
+  list?(filter?: { botId?: string }): WakeItem[];
   /** The bot's `guest` wakes waiting to run (GUEST_WAKES_QUEUED_PER_BOT). */
   queuedGuestWakes?(botId: string): number;
   /** Resolves once every change so far is on disk (absent: in memory only). */
@@ -181,6 +182,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(typeof r.guest === 'boolean' ? { guest: r.guest } : {}),
         ...(r.handoffId !== undefined ? { handoffId: r.handoffId as string } : {}),
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
+        ...(boundedId(r.askedBy) ? { askedBy: r.askedBy } : {}),
       };
     }
     default:

@@ -94,8 +94,10 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const m = marks.get(botId);
   const conversation = ids.get(botId);
   const signedIn = m?.signedIn === true || heldForWake.has(botId);
-  if (!conversation || (!signedIn && !m?.tainted)) return undefined;
-  return { botId, conversation, tainted: true, ...(signedIn ? { signedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
+  const maybe = maybeSignedInNoted(botId);
+  const tainted = signedIn || m?.tainted === true;
+  if (!conversation || (!tainted && !maybe)) return undefined;
+  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
 }
 
 /** The marks of what a bot asked wmux to write, once the wait before writing
@@ -105,7 +107,7 @@ export function cardMarksAfter(botId: string, asked: CardMarks | undefined): Car
   const now = cardMarksOf(botId);
   if (asked && asked.conversation !== now?.conversation) return asked;
   // Held as signed-in for the wake that asked, and that wake is over.
-  return now && asked?.signedIn ? { ...now, signedIn: true } : now;
+  return now && asked?.signedIn ? { ...now, tainted: true, signedIn: true } : now;
 }
 
 /** The owner's answer as a conversation without the question's marks gets it:
@@ -159,10 +161,17 @@ function noteMaybeSignedIn(botId: string): void {
   tellListener(botId, m);
 }
 
-/** The bot was shown words with these marks. What it wrote of a signed-in
- *  task's data in a wake's own conversation marks nothing (cardMarkNews). */
+/** Whether words with these marks may hold a signed-in task's data with no
+ *  mark that says so (cardMarkNews): what the bot wrote of it in a wake's own
+ *  conversation, or anyone's words from another that may have held some. */
+export function maybeSignedInWords(botId: string, s: CardMarks | undefined): boolean {
+  if (!s || s.conversation === ids.get(botId)) return false;
+  return s.maybeSignedIn === true || (s.ofWake === true && s.signedIn === true && s.botId === botId);
+}
+
+/** The bot was shown words with these marks. */
 export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
-  if (s?.ofWake && s.signedIn && s.botId === botId) noteMaybeSignedIn(botId);
+  if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
 }
 
 /** Whether noteMaybeSignedIn holds for the live conversation, for its saved

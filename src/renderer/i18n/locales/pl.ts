@@ -2765,7 +2765,7 @@ export const pl = {
   'room.routine.runAgain': "Uruchom ponownie",
   'room.routine.ranAgain': "Uruchomiono ponownie",
   'room.rerun': "Uruchom w nowej rozmowie",
-  'room.rerun.done': "Wysłano ponownie w nowej rozmowie",
+  'room.rerun.done': "Wysłano ponownie",
   'room.approval.mergingIn': "Scalanie za {seconds} s",
   'room.approval.merging': "Scalanie…",
   'room.approval.actIn': "Wykonanie za {seconds} s",

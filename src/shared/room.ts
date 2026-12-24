@@ -293,6 +293,9 @@ export interface CardMarks {
   conversation: string;
   tainted?: true;
   signedIn?: true;
+  /** It may have held a signed-in task's data (conversationMarks.ts
+   *  conversationMaybeSignedIn). */
+  maybeSignedIn?: true;
   /** One wake's own conversation (a mail, a mention, a look around), thrown
    *  away with it. */
   ofWake?: true;

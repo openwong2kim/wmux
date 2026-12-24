@@ -2958,7 +2958,7 @@ export const zh = {
   'room.routine.runAgain': "再次运行",
   'room.routine.ranAgain': "已再次运行",
   'room.rerun': "在新对话中运行",
-  'room.rerun.done': "已在新对话中重新发送",
+  'room.rerun.done': "已重新发送",
   'room.approval.mergingIn': "{seconds} 秒后合并",
   'room.approval.merging': "正在合并…",
   'room.approval.actIn': "{seconds} 秒后执行",

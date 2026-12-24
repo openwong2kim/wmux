@@ -589,8 +589,8 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
 /** RoomCard.marks, or undefined. */
 export function sanitizeCardMarks(value: unknown): CardMarks | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<CardMarks>) : {};
-  if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true)) return undefined;
-  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
+  if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true && v.maybeSignedIn !== true)) return undefined;
+  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
 }
 
 /** A `guest` card's author (RoomCard.guest), or undefined. */

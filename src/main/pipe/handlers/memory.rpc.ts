@@ -64,6 +64,7 @@ import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '..
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
 import { expireRemovedNotes, readRemovedNotes } from '../../factory/botMemoryRemoved';
 import { conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { sameRequestBefore } from '../../factory/earlierRuns';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 
@@ -192,6 +193,8 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
   const gate = memoryWriteGate(bot.botId, p.target, deps);
   if ('ok' in gate) return gate;
   if (gate.card) return proposeAsked(wmuxDir, bot, p.target, p, gate.card, deps);
+  const askedBefore = sameRequestBefore(bot.botId, p.target === 'user' ? 'owner_profile' : 'bot_memory');
+  if (askedBefore) return refuse('not_authorized', `memory_update: ${askedBefore}`);
   if (p.target === 'user') {
     // Checked now (the scanner, secrets, the limit, the entry match finds),
     // written only by the owner's Approve.

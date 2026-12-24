@@ -609,6 +609,23 @@ describe('task.fanout.start — bot origin', () => {
     expect(r.start).not.toHaveBeenCalled(); expect(failed).toHaveBeenCalledWith('the owner stopped this bot');
   });
 
+  it('records what a fan-out asked for and which tasks came of it, and starts none that was started before', async () => {
+    const r = rig('lead');
+    const asked: Array<string | undefined> = [];
+    const settled: Array<readonly string[]> = [];
+    const record = r.port.recordFanoutKey;
+    r.port.recordFanoutKey = (key, request) => { asked.push(request); record(key); };
+    r.port.fanoutSettled = (_key, ids) => { settled.push(ids); };
+    const call = (n: number) => r.call({ idempotencyKey: `wake:w-1:${n}`, titles: ['fix it'], prompt: 'fix', preset: 'repro' }, botCtx('lead'));
+    expect(await call(1)).toMatchObject({ ok: true });
+    await r.flush();
+    expect(asked[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(settled).toEqual([['task-0']]);
+    r.port.fanoutBefore = (_b, request) => (request === asked[0] ? 'you started exactly this' : null);
+    expect(errorOf(await call(2)).message).toContain('you started exactly this');
+    expect(r.start).toHaveBeenCalledTimes(1);
+  });
+
   it('the usage reserve holds a bot\'s fan-out for after the reset and starts nothing', async () => {
     const r = rig('lead', {}, { reserve: () => ({ account: 'default', untilMs: Date.now() + 60_000 }) });
     const held: HeldFanoutRequest[] = [];

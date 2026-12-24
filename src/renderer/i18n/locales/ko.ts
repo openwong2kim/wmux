@@ -2207,7 +2207,7 @@ export const ko = {
   'room.routine.runAgain': "다시 실행",
   'room.routine.ranAgain': "다시 실행함",
   'room.rerun': "새 대화에서 실행",
-  'room.rerun.done': "새 대화로 다시 보냈습니다",
+  'room.rerun.done': "다시 보냈습니다",
   'room.approval.mergingIn': "{seconds}초 후 머지",
   'room.approval.merging': "머지하는 중…",
   'room.approval.actIn': "{seconds}초 뒤 실행",

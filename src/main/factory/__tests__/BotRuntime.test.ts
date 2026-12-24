@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, signedInRefusal } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, signedInRefusal } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -1242,11 +1242,63 @@ describe('BotRuntime', () => {
       noteMarkRefusal(id, 'tainted');
     })).toBe('done');
     expect(r.adapters.at(-1)!.started?.resumeSessionId).toBeUndefined();
-    expect(r.adapters.at(-1)!.prompts.at(-1)).toMatch(/do 3[\s\S]*check before you do anything twice/);
+    expect(r.adapters.at(-1)!.prompts.at(-1)).toMatch(/do 3[\s\S]*again to this new conversation/);
     expect(offered).toEqual([refused.id]);
     // An older card pressed later ends no other conversation than its own.
     const next = conversationId(id);
     expect(await turn(say(2, { fresh: old }), () => { expect(conversationId(id)).toBe(next); })).toBe('done');
+    expect(r.adapters.at(-1)!.prompts.at(-1)).toContain('sends it again because');
+  });
+
+  it('a message sent again keeps the old conversation when the new one cannot start', async () => {
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
+    let fail = false;
+    const adapters: FakeAdapter[] = [];
+    const r = rig({ engines: () => {
+      if (fail) return { ok: false, message: 'claude is missing' };
+      adapters.push(new FakeAdapter('manual'));
+      return { ok: true, adapter: adapters.at(-1)! };
+    } });
+    const id = createBot(r);
+    const say = (more: object = {}) => r.queue.enqueue({ botId: id, workspaceId: 'ws-1', priority: 0, reason: { kind: 'human', text: 'do it', source: 'desktop', clientMessageId: 'm-1', runId: 'run-1', ...more } })!;
+    say();
+    await settle();
+    adapters[0].end();
+    await settle(10);
+    const saved = r.sessions.get(id);
+    expect(saved?.conversation).toBeTruthy();
+    fail = true;
+    say({ fresh: saved!.conversation });
+    await settle(10);
+    expect(r.sessions.get(id)).toEqual(saved);
+  });
+
+  it('after New conversation, words from before it that may hold a signed-in task\'s data stay out; what comes later is shown and noted', async () => {
+    let id = '';
+    const card = (n: string, at: number, marks: object) => ({ version: 1, id: n, seq: 1, workspaceId: 'ws-1', threadId: 'general', kind: 'status', at, title: `words ${n}`, actor: { kind: 'bot', workspaceId: 'ws-1', botId: id }, marks: { botId: id, ...marks } });
+    let cards: unknown[] = [];
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: cards as never[], truncated: false }) });
+    const r = rig();
+    id = createBot(r);
+    const prompts = () => r.adapters.reduce((n, x) => n + x.prompts.length, 0);
+    // The note is on disk before the prompt goes out.
+    const turn = async () => { const sent = prompts(); must(r.runtime.wake(id, { threadId: 'general' })); await vi.waitFor(() => expect(prompts()).toBe(sent + 1), { timeout: 10_000 }); const maybe = conversationMaybeSignedIn(id); const prompt = r.adapters.at(-1)!.prompts.at(-1)!; r.adapters.at(-1)!.end(); await settle(10); return { maybe, prompt }; };
+    const mail = { conversation: 'mail', tainted: true, signedIn: true, ofWake: true };
+    cards = [card('mail', clock, mail)];
+    expect((await turn()).maybe).toBe(true);
+    // Its own answer about that mail carries the note.
+    const answer = card('answer', clock, cardMarksOf(id) ?? {});
+    expect(answer.marks).toEqual({ botId: id, conversation: conversationId(id), maybeSignedIn: true });
+    clock += 1000;
+    must(r.runtime.newConversation(id));
+    cards = [card('mail', clock - 1000, mail), answer];
+    const clean = await turn();
+    expect(clean.maybe).toBe(false);
+    expect(clean.prompt).not.toMatch(/words (mail|answer)/);
+    cards = [card('next', clock + 1, { ...mail, conversation: 'mail2' })];
+    const later = await turn();
+    expect(later.prompt).toContain('words next');
+    expect(later.maybe).toBe(true);
   });
 
   it('a conversation shown a mail\'s card with a signed-in task\'s data searches nothing, also after a restart, and is marked with nothing else', async () => {
@@ -1256,7 +1308,9 @@ describe('BotRuntime', () => {
     setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: shown ? [mail() as never] : [], truncated: false }) });
     const r = rig();
     id = createBot(r);
-    const turn = async () => { must(r.runtime.wake(id, { threadId: 'general' })); await settle(10); const maybe = conversationMaybeSignedIn(id); r.adapters.at(-1)!.end(); await settle(10); return maybe; };
+    const prompts = () => r.adapters.reduce((n, x) => n + x.prompts.length, 0);
+    // The note is on disk before the prompt goes out.
+    const turn = async () => { const sent = prompts(); must(r.runtime.wake(id, { threadId: 'general' })); await vi.waitFor(() => expect(prompts()).toBe(sent + 1), { timeout: 10_000 }); const maybe = conversationMaybeSignedIn(id); r.adapters.at(-1)!.end(); await settle(10); return maybe; };
     expect(await turn()).toBe(false);
     shown = true;
     expect(await turn()).toBe(true);

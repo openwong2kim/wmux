@@ -926,6 +926,12 @@ export class ApprovalService {
     return this.requests.get(requestId) ?? null;
   }
 
+  /** What the bot asked for in these wakes, or on this card of the owner's. */
+  askedIn(botId: string, wakeIds: ReadonlySet<string>, ownerCardId: string | null): StoredApproval[] {
+    return [...this.requests.values()].filter((r) => r.botId === botId
+      && ((ownerCardId !== null && r.ownerCardId === ownerCardId) || wakeIds.has(/^wake:(.+):a[0-9]+$/.exec(r.clientRequestId)?.[1] ?? '')));
+  }
+
   // ── bot side ──
 
   /** `botApproval.request` (a bot, during a wake). */

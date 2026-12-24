@@ -36,6 +36,7 @@ import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore 
 import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
 import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
+import { sameRequestBefore } from '../../factory/earlierRuns';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import type { BotBinding } from '../../../shared/bot';
@@ -121,6 +122,8 @@ export function registerSkillHandlers(router: Pick<FactoryRouter, 'register'>, d
     // conversation that took in outside text only the owner's own message
     // there may have a new one proposed, on their card.
     if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return proposeOwnerAskedSkill(bot, store, approvals, p, deps);
+    const before = sameRequestBefore(bot.botId, 'skill');
+    if (before) return refuse('not_authorized', `skill_propose: ${before}`);
     const prep = store.prepareProposal(bot.botId, { name: p.name, content: p.content, references: p.references, reason: p.reason });
     if (!prep.ok) return prep;
     // The same proposal with its card still open: that one.

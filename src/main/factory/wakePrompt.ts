@@ -15,6 +15,7 @@ import { botTemplate, isCoordinatorBot, type BotProfile, type BotTemplate } from
 import { botRepo } from '../../shared/repoKey';
 import { GROUP_ROUND_LIMITS, REACTION_EMOJI } from '../../shared/botGroupProtocol';
 import { effectiveJob } from './roles/templates';
+import type { StartedItem } from './earlierRuns';
 import type { Fact } from '../../shared/facts';
 import { isGuestSourcedCard, type RoomCard, type ThreadId } from '../../shared/room';
 import { botFanoutIdempotencyKey, type WakeItem } from '../../shared/wake';
@@ -113,6 +114,28 @@ export interface WakeLookContext {
   dismissed: readonly string[];
 }
 
+/** At most this many of the things a message started are listed. */
+const STARTED_BEFORE_MAX = 40;
+
+/** What a message sent again tells the bot (freshRun.ts): what its earlier
+ *  turns on it started, by id and state. Pure. */
+export function sentAgainLines(started: readonly StartedItem[] | null, newConversation: boolean): string[] {
+  const lines = [newConversation
+    ? 'The owner sent you this message before, and sends it again to this new conversation because the earlier one could not do all of it.'
+    : 'The owner sent you this message before, and sends it again because you could not do all of it then.'];
+  if (!started) {
+    lines.push('What you started for it then could not be read: before you start, send or save anything for it, ask the owner whether that is done already.');
+  } else if (started.length === 0) {
+    lines.push('You started no task, routine, request, question or handoff for it then.');
+  } else {
+    lines.push('Started for it then; go on from these and start none of them again:',
+      ...started.slice(0, STARTED_BEFORE_MAX).map((s) => `- ${s.kind} ${s.id}: ${s.state}`),
+      ...(started.length > STARTED_BEFORE_MAX ? [`- and ${started.length - STARTED_BEFORE_MAX} more`] : []));
+  }
+  lines.push('This list does not name messages you typed into a pane or sent to a worker. To check what is done, look these up by id; do not use room_read for it, which would bring what the earlier conversation had read into this one.');
+  return lines;
+}
+
 export interface WakePromptInput {
   item: WakeItem;
   profile: BotProfile;
@@ -124,6 +147,10 @@ export interface WakePromptInput {
   /** A task wake: the handoff its tasks were started for. */
   taskParent?: WakeHandoffSummary | null;
   thread?: WakePromptThread | null;
+  /** A message sent again: what the bot started for it before (null: could
+   *  not be read), and whether this turn starts a new conversation. */
+  startedBefore?: readonly StartedItem[] | null;
+  newConversation?: boolean;
   /** The wake is guest-sourced (wakeTaint.ts wakeGuest): its thread shows
    *  guest cards. Absent: a `guest` wake only. */
   guestCards?: boolean;
@@ -465,7 +492,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
   switch (r.kind) {
     case 'human':
       lines.push('', `Message from the owner (${r.source}):`, r.text);
-      if (r.fresh) lines.push('', 'The owner sent you this message before, and sends it again to this new conversation because the earlier one could not do all of it. Part of it may be done already: check before you do anything twice.');
+      if (r.fresh) lines.push('', ...sentAgainLines(input.startedBefore ?? null, input.newConversation === true));
       if (r.lead) {
         lines.push('', `The owner wrote to the ${group ? 'group' : 'room'} without naming a bot. It has you as its coordinator, so the message came to you`
           + (r.room ? ' (and to the bots waiting on the owner in this thread, which may be getting their answer)' : '')

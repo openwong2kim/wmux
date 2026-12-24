@@ -46,7 +46,7 @@ describe('RunInNewConversation', () => {
 
   it('draws no button on a used card, while the bots are off, or on another card', async () => {
     await render({ state: 'resolved' }, vi.fn());
-    expect([button(), host.textContent]).toEqual([null, 'Sent again in a new conversation']);
+    expect([button(), host.textContent]).toEqual([null, 'Sent again']);
     await render({}, vi.fn(), true);
     expect(host.textContent).toBe('');
     await render({ notice: { code: 'bot.error' } }, vi.fn());

@@ -60,6 +60,7 @@ import { dmThreadId, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
+import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
@@ -128,6 +129,8 @@ export interface RoutineHandlerDeps {
   ownerCard?: (botId: string) => OwnerCardProof | null;
   /** The approval store. Default: getApprovalService. */
   approvals?: () => Pick<ApprovalService, 'proposeOwnerAsked'> | null;
+  /** Why a request of a message sent again is not made twice. Default: earlierRuns.ts. */
+  askedBefore?: typeof sameRequestBefore;
   /** The default idempotency key of a routine set in the running turn. */
   defaultKey?: (botId: string) => string | undefined;
   stop?: (botId: string) => Promise<{ ok: boolean; workersStopped: number; gatesCancelled: number; routinesPaused?: number; code?: string; message?: string }>;
@@ -169,6 +172,8 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     // that took in outside text, whatever the owner answered in it, but the
     // owner's own message there may have it proposed on their card.
     if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return proposeRoutine(bot, store, p, deps);
+    const before = (deps.askedBefore ?? sameRequestBefore)(bot.botId, 'routine');
+    if (before) return refuse('not_authorized', `routine_set: ${before}`);
     const key = p.clientRoutineId ?? deps.defaultKey?.(bot.botId);
     return store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) });
   });

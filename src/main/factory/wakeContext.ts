@@ -20,7 +20,7 @@
 //
 // Every read is best effort: what cannot be read is left out.
 
-import { cardMarkNews } from './conversationMarks';
+import { cardMarkNews, noteWordsShown } from './conversationMarks';
 import { getHandGrants, type HandGrants } from './handGrants';
 import type { BotImportApp } from '../../shared/botImportApps';
 import { getConnectorStore, type ConnectorStore } from './connectorStore';
@@ -272,6 +272,10 @@ export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, ite
     return ports.cards(item.workspaceId, message.threadId, WAKE_CONTEXT_LIMITS.SCAN, message.seq)
       .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id && cardMarkNews(profile.id, c.marks) === null)
       .slice(0, WAKE_CONTEXT_LIMITS.REPLIES)
+      .map((c) => {
+        noteWordsShown(profile.id, c.marks);
+        return c;
+      })
       .map((c) => ({
         name: (c.actor.kind === 'bot' ? ports.botName(c.actor.botId) : null) ?? 'a bot',
         ...(c.refs?.botIds?.includes(profile.id) ? { toYou: true as const } : {}),
