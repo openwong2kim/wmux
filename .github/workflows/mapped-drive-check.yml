@@ -1,0 +1,40 @@
+# Throwaway: worktrees of a repository on a mapped network drive, on a real Windows machine.
+name: mapped-drive-check
+on:
+  push:
+    branches: [ci/windows-mapped-drive]
+permissions:
+  contents: read
+jobs:
+  mapped-drive:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: A share of this machine, mapped to Y
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $share = 'C:\wmux-check\share'
+          $local = 'C:\wmux-check\local'
+          New-Item -ItemType Directory -Force $share, $local | Out-Null
+          Start-Service LanmanServer
+          New-SmbShare -Name check -Path $share -FullAccess ([Security.Principal.WindowsIdentity]::GetCurrent().Name) | Out-Null
+          net use Y: \\localhost\check /persistent:no
+          git config --global --add safe.directory '*'
+          "CHECK_LOCAL=$local" >> $env:GITHUB_ENV
+      - name: Read worktrees of a repository on it
+        env:
+          WMUX_TERMINAL_CORE_NOT_NEEDED: '1'
+        run: npx vitest run src/main/pty/__tests__/mappedDrive.real.win32.test.ts --reporter=verbose
+      - name: What was seen
+        if: always()
+        shell: pwsh
+        run: Get-Content (Join-Path $env:CHECK_LOCAL 'report.txt')
