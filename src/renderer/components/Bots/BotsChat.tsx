@@ -2794,6 +2794,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [shownId]);
   const tree = conversation.kind === 'bot' ? conversation.tree : EMPTY_TREE;
   const shown = shownId && !openThread && !openFile && !workOpen ? workerPanelView(shownId, workers, tree, tasks, t) : null;
+  const shownRow = shown ? tree.find((r) => r.workspaceId === shownId) : undefined;
   // A Stop worker under way, or one main answered partial, keeps the item
   // offered once its task is cancelled, so the owner can stop again.
   const stopUnfinished = useWorkerStopUnfinished(shown?.taskId);
@@ -3065,6 +3066,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         name={shown.name}
         state={shown.state}
         attention={shown.attention}
+        running={shownRow?.state === 'running'}
+        targets={!!shownRow?.targets}
         t={t}
         onClose={() => useStore.getState().setBotsWorkerPanel(null)}
         onResume={shown.resumeTaskId && !readOnly && resumePort?.resumeWorker ? () => resumeShown(shown.resumeTaskId!) : undefined}

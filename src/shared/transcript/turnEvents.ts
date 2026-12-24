@@ -317,6 +317,8 @@ export interface ChatBridgeApi {
   status: (ptyId: string) => Promise<TranscriptStatus>;
   /** `before` pages BACKWARD from a prior cursor.headOffset; omit for the tail. */
   snapshot: (ptyId: string, before?: number) => Promise<TranscriptPage | null>;
+  /** A bot worker's steps so far (shared/workerNow.ts); null when they cannot be counted. */
+  steps?: (ptyId: string) => Promise<import('../workerNow').WorkerSteps | null>;
   subscribe: (ptyId: string) => Promise<{ ok: boolean; status: TranscriptStatus }>;
   unsubscribe: (ptyId: string) => Promise<{ ok: boolean }>;
   /**

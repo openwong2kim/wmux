@@ -18,6 +18,7 @@ import { IconChevron, IconFanOut, IconGitBranch } from '../icons';
 import { StatusMarkView } from '../Sidebar/AgentMarks';
 import { shownPrGrade, type BotTaskView } from '../../../shared/botTask';
 import type { BotTreeRow } from './botsModel';
+import { WorkerRowNow } from './WorkerNow';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -139,6 +140,7 @@ function TreeRow({ row, selected, t, onOpen }: { row: BotTreeRow; selected: bool
         {row.summary && (
           <span data-bots-worker-summary title={row.summary} className="mt-0.5 block truncate text-[11px] text-[var(--attention-text)]">{row.summary}</span>
         )}
+        {row.state === 'running' && <WorkerRowNow workspaceId={row.workspaceId} targets={!!row.targets} t={t} />}
         {/* A reported non-code task's evidence, as the rail says it. */}
         <TaskVerification verification={row.verification} t={t} className="mt-0.5 block truncate text-[11px] text-[var(--accent-yellow)]" />
         {/* Its capped connections' calls, a neutral record. */}

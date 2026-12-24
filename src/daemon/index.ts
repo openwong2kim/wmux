@@ -327,6 +327,7 @@ import { keepOwnWslTranscriptPath, proveWslTranscriptPath, wslTranscriptSharePat
 import { TranscriptProjector } from './transcript/TranscriptProjector';
 import { statTranscript } from './transcript/readTail';
 import { TranscriptActivityWatcher } from './transcript/TranscriptActivityWatcher';
+import { WorkerStepReader } from './transcript/workerSteps';
 import { ToolRefusalTracker } from './transcript/toolRefusals';
 import { ShellPromptWatcher } from './shellPrompt/ShellPromptWatcher';
 import { foregroundTtyWait } from './shellPrompt/foregroundTtyWait';
@@ -6073,6 +6074,14 @@ function registerRpcHandlers(
     const id = typeof params['id'] === 'string' ? params['id'] : '';
     const before = typeof params['before'] === 'number' ? params['before'] : undefined;
     return bridge.snapshot(id, before);
+  });
+
+  // A worker's steps, for the owner's window only (shared/workerNow.ts).
+  const workerSteps = new WorkerStepReader();
+  pipeServer.onRpc('daemon.transcript.steps', async (params, ctx) => {
+    if (!firstPartyOnly(ctx.clientId, 'steps')) return null;
+    const file = projector.sentFileBinding(typeof params['id'] === 'string' ? params['id'] : '');
+    return file ? workerSteps.read(file.transcriptPath, file.agent) : null;
   });
 
   pipeServer.onRpc('daemon.transcript.subscribe', async (params, ctx) => {
