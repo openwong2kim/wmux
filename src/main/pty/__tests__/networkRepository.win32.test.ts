@@ -38,7 +38,7 @@ vi.mock('node:child_process', async () => {
       return disk.drives;
     }
     disk.started.push(file);
-    return '# branch.ab +1 -0\n';
+    return args.includes('--absolute-git-dir') ? '.git\n.git\n' : '# branch.ab +1 -0\n';
   };
   const execFile = Object.assign((file: string, args: string[], _opts: object, done: (err: null, stdout: string, stderr: string) => void) => { done(null, run(file, args), ''); }, {
     [promisify.custom]: (file: string, args: string[], opts?: { timeout?: number }) => new Promise((resolve, reject) => {
@@ -118,11 +118,13 @@ vi.mock('node:fs', async () => {
 });
 
 import { GitContextWatcher, parseHead, resolveRepoState, type GitWatchFactory, type ProbeIo } from '../gitContextWatch';
-import { networkRepoRefusal, SILENT_DRIVE_MS } from '../networkRepo';
+import { networkRepoRefusal } from '../networkRepo';
 import { GitSyncStatusCache } from '../../metadata/GitSyncStatusCache';
 import { GIT_BRANCH_MISS_TTL_MS, MetadataCollector } from '../../metadata/MetadataCollector';
+import { execInPaneFolder, readFilesInPaneFolder } from '../../metadata/paneFolderExec';
 import { PrStatusCache } from '../../metadata/PrStatusCache';
 import { runGit } from '../../git/siblingCollision';
+import { SILENT_DRIVE_MS } from '../../../shared/driveLanes';
 import { ASK_AGAIN_MS, forgetServers, serversIn } from '../../../shared/networkServers';
 import { leftoverGitEntry } from '../../worktask/TaskWorktreeManager';
 import { readWorktreeGitFacts } from '../../agents/botWorkerFence';
@@ -257,6 +259,16 @@ describe('a repository at a network address', () => {
     expect(askedOffDrives()).toEqual([]);
   });
 
+  it('is read where the person asked for the folder', async () => {
+    work('//server/share/repo/.git/worktrees/work');
+    for (const read of [execInPaneFolder, readFilesInPaneFolder]) {
+      await expect(read('git', ['status'], { cwd: 'C:\\work' })).rejects.toThrow(/network/);
+      expect(disk.started.splice(0)).toEqual([]);
+      expect(await read('git', ['status'], { cwd: 'C:\\work', requested: true })).toMatchObject({ stdout: expect.stringContaining('branch.ab') });
+      expect(disk.started.splice(0)).not.toEqual([]);
+    }
+  });
+
   it('is found in the folders above, as far as git looks', async () => {
     work('//server/share/repo/.git');
     // Not a repository: git looks further up.
@@ -376,6 +388,18 @@ describe('a drive that does not answer', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(disk.asked).toEqual(['Z:\\a']);
     expect(await looks('Z:\\work')).toEqual([null]);
+  });
+
+  it('holds one question where git has read the folder before', async () => {
+    repository('Z:\\work\\.git', 'main');
+    expect(await new GitSyncStatusCache().get('Z:\\work')).toMatchObject({ ahead: 1 });
+    disk.silent.add('Z:');
+    disk.started.length = 0;
+    const answers = Promise.all([1, 2, 3].map(() => new GitSyncStatusCache().get('Z:\\work')));
+    await vi.advanceTimersByTimeAsync(SILENT_DRIVE_MS);
+    expect(await answers).toEqual([null, null, null]);
+    expect(disk.waiting).toHaveLength(1);
+    expect(disk.started).toEqual([]);
   });
 
   it('is told from the drive a link to it is on', async () => {
@@ -517,7 +541,8 @@ describe('every other repository is read as before', () => {
     disk.files.set('C:\\bare\\HEAD', 'ref: refs/heads/main\n');
     expect(await new MetadataCollector().getGitBranch('C:\\bare')).toBe('# branch.ab +1 -0');
     expect(await new GitSyncStatusCache().get('C:\\bare')).toMatchObject({ dirty: 0, ahead: 1 });
-    expect(disk.started).toEqual(['git', 'git']);
+    // The branch; the repository's filters, in two; the counts.
+    expect(disk.started).toEqual(['git', 'git', 'git', 'git']);
   });
 
   it('git is asked for the branch of a repository in the reftable format', () => {

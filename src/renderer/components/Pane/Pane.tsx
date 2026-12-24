@@ -62,6 +62,7 @@ import { FOLDER_TRUST_UNREADABLE_REFUSAL } from '../../../shared/folderTrustWord
 import { nearLimitWindow } from '../../../shared/usageLimit';
 import { bringBackAt, findBringBackPair } from '../../utils/continueInAgent';
 import { agentRow } from '../../../shared/agentIdentity';
+import { useFinishedPaneFill } from './finishedPaneFill';
 
 interface PaneProps {
   pane: PaneLeaf;
@@ -106,8 +107,10 @@ export function composePaneClassName(opts: {
    *  generic notification ring (the completion blink IS the signal for that
    *  pane, so showing both the blue glow and the green blink would be noisy). */
   completeBlink?: boolean;
+  /** The whole pane blinks with it (Settings > Notifications > Finished pane). */
+  finishedFill?: boolean;
 }): string {
-  const { hasUnread, ringState, paneRingEnabled, flashing, completeBlink } = opts;
+  const { hasUnread, ringState, paneRingEnabled, flashing, completeBlink, finishedFill } = opts;
   // `isolate` gives the pane root its own stacking context (#957). Without it
   // a pane is `relative` with no z-index, so every z value inside one competes
   // document-wide: the pane decorations painting over modals (#946) was that
@@ -125,6 +128,7 @@ export function composePaneClassName(opts: {
   if (hasUnread) classes.push('notification-ring');
   if (completeBlink) {
     classes.push('pane-complete-blink');
+    if (finishedFill) classes.push('pane-finished-fill');
   } else {
     if (paneRingEnabled && ringState === 'flash') classes.push('pane-ring-flash');
     if (paneRingEnabled && ringState === 'glow') classes.push('pane-ring-glow');
@@ -843,6 +847,10 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // separator drag, so they reach the header as CSS variables, not state —
   // a re-render of the whole pane per pointer move would be the cost.
   const splitHeaderRef = useRef<HTMLDivElement>(null);
+  const finishedPaneMode = useStore((st) => st.finishedPaneMode);
+  const finishedFill = useFinishedPaneFill({
+    mode: finishedPaneMode, finished: completeBlink, ptyId: activeSurfacePtyId, elementRef: splitHeaderRef,
+  });
   const terminalPanelId = `${pane.id}:terminals`;
   const workPanelId = `${pane.id}:work`;
   const handleSplitLayout = useCallback((layout: Layout) => {
@@ -1102,7 +1110,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   return (
     <div
       ref={paneRootRef}
-      className={composePaneClassName({ hasUnread, ringState, paneRingEnabled, flashing, completeBlink })}
+      className={composePaneClassName({ hasUnread, ringState, paneRingEnabled, flashing, completeBlink, finishedFill })}
       style={{
         // #949: dim level for the unread glow — consumed by .pane-ring-glow's
         // `opacity: var(--pane-glow-opacity, 0.6)`. Set unconditionally so a
@@ -1212,7 +1220,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       )}
       {/* #645 — drop indicator. Drawn by the pane being hovered, not by the
           one being dragged, so it lands in the right coordinate space with no
-          overlay layer. Steel accent (navigation), a thin edge line, no wash —
+          overlay layer. A file dragged in from outside outlines the pane that
+          will take it the same way (useFileDrop). Steel accent (navigation), a thin edge line, no wash —
           DESIGN.md's two-accent grammar reserves amber for alive/attention. */}
       {dropIndicator && (
         <div
@@ -1979,7 +1988,7 @@ export function SplitSurfaceView({
           className={`w-px bg-[var(--border-soft)] hover:bg-[var(--accent-blue)] transition-colors cursor-col-resize${expanded ? ' hidden' : ''}`}
         />
 
-        <Panel id={split.workPanelId} defaultSize={50} minSize={20}>
+        <Panel id={split.workPanelId} defaultSize={50} minSize={20} data-split-work="">
           <div className="h-full w-full min-h-0 min-w-0 relative overflow-clip">
             {split.works.map((surface) => renderSurface(surface, surface.id === split.shownWorkId))}
           </div>

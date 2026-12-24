@@ -205,10 +205,19 @@ function targetKey(p: FanoutCallerPointer): string {
   return keyOf(p.ownerWorkspaceId, p.origin.paneId, p.origin.surfaceId);
 }
 
-/** The metadata poll's PR for a PTY (payload.pr); null/absent clears it. */
-export function notePanePr(ptyId: string, pr: { url?: unknown } | null | undefined): void {
+/** Where one PR's event waits in a pane's queue: one place per slot. */
+function prItemKey(url: string, kind: PrOwnerKind): string {
+  return `pr|${url}|${prOwnerSlot(kind)}`;
+}
+
+/** The metadata poll's PR for a PTY (payload.pr); null/absent clears it. What
+ *  is still queued about the checks of a PR that merged or closed is dropped. */
+export function notePanePr(ptyId: string, pr: { url?: unknown; state?: unknown } | null | undefined): void {
   if (!ptyId) return;
   const url = pr && typeof pr.url === 'string' && pr.url.length > 0 && pr.url.length <= 512 ? pr.url : undefined;
+  if (url && (pr?.state === 'merged' || pr?.state === 'closed')) {
+    for (const t of targets.values()) t.pending.delete(prItemKey(url, 'pr.ci_failed'));
+  }
   if (url) prOfPty.set(ptyId, url);
   else prOfPty.delete(ptyId);
 }
@@ -547,7 +556,7 @@ export function receivePrOwnerEvent(raw: unknown): void {
   if (!owner) return; // no single agent pane owns it: main's coalescer path keeps the event
   const key = keyOf(workspaceId, owner.paneId, owner.surfaceId);
   const t = targetFor(key, workspaceId, owner.paneId, owner.surfaceId);
-  const itemKey = `pr|${url}|${prOwnerSlot(kind)}`;
+  const itemKey = prItemKey(url, kind);
   const existing = t.pending.get(itemKey);
   if (existing?.type === 'pr') {
     // The newer answer wins (checks passed after CI failed) — as a new object,

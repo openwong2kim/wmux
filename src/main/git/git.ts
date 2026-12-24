@@ -15,9 +15,9 @@ export interface GitResult {
   readonly code: number;
 }
 
-export async function git(args: string[], cwd: string): Promise<GitResult> {
+export async function git(args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv): Promise<GitResult> {
   try {
-    const env = getExecEnv();
+    const env = extraEnv ? { ...getExecEnv(), ...extraEnv } : getExecEnv();
     // Absolute path found on PATH, so a git.exe inside `cwd` is never started (Windows).
     // Main's git never runs a configured fsmonitor: a worktree's config can
     // be written by the agent working in it.

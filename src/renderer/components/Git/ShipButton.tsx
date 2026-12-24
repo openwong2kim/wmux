@@ -6,6 +6,9 @@
 // branch and HEAD the user saw (when the dialog opened or the step started);
 // main re-checks the step and refuses if either moved.
 //
+// A repository that does not know its remote's default branch asks for it when
+// Create PR is pressed, and says then whether this branch can have a PR.
+//
 // A failed step says what went wrong in plain words when main named the
 // cause (signing, a protected branch, new commits on the remote, a refused
 // key or sign-in, a folder that is gone), with the one button that moves
@@ -24,7 +27,7 @@ import { shipBlock, shipState, type ShipAction, type ShipInput } from '../../../
 import type { ShipActionResult, ShipCommitOptions, ShipExpect, ShipStatusResult } from '../../../main/git/shipActions';
 
 interface ShipBridge {
-  shipStatus: (repoPath: string) => Promise<ShipStatusResult>;
+  shipStatus: (repoPath: string, ask?: boolean) => Promise<ShipStatusResult>;
   shipCommit: (repoPath: string, message: string, expect: ShipExpect, opts?: ShipCommitOptions) => Promise<ShipActionResult>;
   shipPush: (repoPath: string, expect: ShipExpect) => Promise<ShipActionResult>;
   shipCreatePr: (repoPath: string, title: string, expect: ShipExpect) => Promise<ShipActionResult>;
@@ -147,6 +150,10 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
 }): React.ReactElement | null {
   const t = useT();
   const [status, setStatus] = useState<Extract<ShipStatusResult, { ok: true }>['status'] | null>(null);
+  /** The status that landed last and the request it answers. */
+  const landed = useRef<{ by: number; status: typeof status }>({ by: 0, status: null });
+  /** What the remote told on the last press, which requests up to `by` could not know. */
+  const told = useRef<{ by: number; defaultBranch?: string | null }>({ by: 0 });
   // The last status read failed (the button stays, disabled, with this reason).
   const [statusError, setStatusError] = useState<Extract<ShipStatusResult, { ok: false }> | null>(null);
   // The branch + HEAD the open dialog acts on, captured when it opened.
@@ -154,9 +161,14 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
   // The repo answers belong to: a late answer for another repo is dropped.
   const repoRef = useRef(repoPath);
   repoRef.current = repoPath;
-  const [busy, setBusy] = useState<ShipAction | null>(null);
+  /** The step that runs; 'ask' while the remote is asked for its default branch. */
+  const [busy, setBusy] = useState<ShipAction | 'ask' | null>(null);
+  /** The branch Create PR was pressed on, once it turned out that it cannot run there. */
+  const [refusedOn, setRefusedOn] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dialog, setDialog] = useState<'commit' | 'createPr' | null>(null);
+  /** The dialog opened while the person was busy elsewhere, and leaves the focus there. */
+  const [aside, setAside] = useState(false);
   const [text, setText] = useState('');
   // The last write's failure: shown in the open dialog, else under the button.
   const [failure, setFailure] = useState<{ action: ShipAction; res: Failed } | null>(null);
@@ -171,7 +183,9 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
     const res = await bridge.shipStatus(repo);
     if (mine !== req.current || repoRef.current !== repo) return;
     if (res.ok) {
-      setStatus(res.status);
+      const now = mine > told.current.by ? res.status : { ...res.status, defaultBranch: res.status.defaultBranch ?? told.current.defaultBranch };
+      landed.current = { by: mine, status: now };
+      setStatus(now);
       setStatusError(null);
     } else {
       setStatus(null);
@@ -183,6 +197,8 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
   useEffect(() => {
     setStatus(null);
     setStatusError(null);
+    setRefusedOn(null);
+    landed.current = { by: 0, status: null };
   }, [repoPath]);
   useEffect(() => {
     void read();
@@ -226,21 +242,23 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
       </div>
     );
   }
-  const input: ShipInput = {
-    dirty: status.dirty,
-    ahead: status.ahead,
-    behind: status.behind,
-    hasUpstream: status.upstream !== null,
-    detached: status.detached,
-    onDefaultBranch: status.branch !== null && status.branch === status.defaultBranch,
-    defaultBranchKnown: status.defaultBranch !== null,
-    conflicts: status.conflicts,
-    inProgress: status.inProgress,
-    pr: status.pr,
+  const inputOf = (s: typeof status): ShipInput => ({
+    dirty: s.dirty,
+    ahead: s.ahead,
+    behind: s.behind,
+    hasUpstream: s.upstream !== null,
+    detached: s.detached,
+    onDefaultBranch: s.branch !== null && s.branch === s.defaultBranch,
+    defaultBranchKnown: s.defaultBranch !== null,
+    conflicts: s.conflicts,
+    inProgress: s.inProgress,
+    pr: s.pr,
     mergeActive,
-  };
+  });
+  const input = inputOf(status);
   // What a write is pinned to: the branch and HEAD on screen now.
-  const pinNow: ShipExpect | null = status.branch ? { branch: status.branch, head: status.head } : null;
+  const pinOf = (s: typeof status): ShipExpect | null => (s.branch ? { branch: s.branch, head: s.head } : null);
+  const pinNow = pinOf(status);
   const ship = shipState(input);
 
   const finish = async (action: ShipAction, res: ShipActionResult, repo: string) => {
@@ -257,9 +275,37 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
     onShipped?.();
   };
 
+  /** The status with the remote asked for its default branch; null when Create PR cannot run. */
+  const askRemote = async (bridge: ShipBridge): Promise<typeof status | null> => {
+    const repo = repoPath;
+    // A read that began before the press knows less, and is dropped.
+    const mine = ++req.current;
+    setBusy('ask');
+    const res = await bridge.shipStatus(repo, true).catch((err: unknown): ShipStatusResult => ({ ok: false, error: String(err) }));
+    setBusy(null);
+    if (repoRef.current !== repo) return null;
+    // One that began after it and is back already knows more, but for the default branch.
+    const newer = landed.current.by > mine ? landed.current.status : null;
+    if (!res.ok) {
+      if (!newer) {
+        setStatus(null);
+        setStatusError(res);
+      }
+      return null;
+    }
+    const now = { ...(newer ?? res.status), defaultBranch: res.status.defaultBranch };
+    told.current = { by: req.current, defaultBranch: now.defaultBranch };
+    setStatus(now);
+    setStatusError(null);
+    if (shipBlock('createPr', inputOf(now)) === null) return now;
+    setRefusedOn(now.branch);
+    return null;
+  };
+
   const run = async (action: ShipAction) => {
     setMenuOpen(false);
     setFailure(null);
+    setRefusedOn(null);
     const bridge = getShipBridge();
     if (!bridge || busy) return;
     if (action === 'openPr') {
@@ -268,8 +314,14 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
     }
     if (!pinNow) return;
     if (action === 'commit' || action === 'createPr') {
-      setText(action === 'commit' ? '' : status.headSubject);
-      setPinned(pinNow);
+      const ask = action === 'createPr' && status.defaultBranch === undefined;
+      const now = ask ? await askRemote(bridge) : status;
+      if (!now) return;
+      // Whoever went on elsewhere while the remote was asked keeps the focus there.
+      const at = document.activeElement;
+      setAside(ask && !!at && at !== document.body && !menuRef.current?.contains(at));
+      setText(action === 'commit' ? '' : now.headSubject);
+      setPinned(pinOf(now));
       setDialog(action);
       return;
     }
@@ -292,10 +344,15 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
   };
 
   const { primary, menu } = ship;
+  const createPrBlock = shipBlock('createPr', input);
+  // Pressed in the menu, Create PR says beside the button why it cannot run.
+  const refused = !primary.blocked && createPrBlock && refusedOn && refusedOn === status.branch
+    ? `${t(LABEL.createPr)}: ${t(`git.ship.blocked.${createPrBlock}`)}`
+    : null;
   const reason = primary.blocked ? t(`git.ship.blocked.${primary.blocked}`) : '';
   // Open PR stays one click away while the next step is something else.
   const openPrBeside = !!status.pr && primary.action !== 'openPr';
-  const createPrBlock = shipBlock('createPr', input);
+  const busyLabel = busy && t(busy === 'ask' ? 'git.loading' : `git.ship.busy.${busy}`);
   const failureEl = (inDialog: boolean) => failure && (
     <ShipFailure
       action={failure.action}
@@ -311,6 +368,7 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
   return (
     <div className="wmux-git-ship" data-git-ship={primary.action} ref={menuRef}>
       {primary.blocked && <span className="wmux-git-ship-reason" data-git-ship-reason>{reason}</span>}
+      {refused && <span className="wmux-git-ship-reason" title={refused} data-git-ship-reason>{refused}</span>}
       {openPrBeside && (
         <button type="button" className={`wmux-git-button ${FOCUS_RING}`} onClick={() => void run('openPr')} data-git-open-pr>
           {t('git.openPr')}
@@ -325,7 +383,7 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
           onClick={() => void run(primary.action)}
           data-git-ship-primary
         >
-          {busy ? t(`git.ship.busy.${busy}`) : t(LABEL[primary.action])}
+          {busyLabel || t(LABEL[primary.action])}
         </button>
         {/* The menu is drawn only when it has something in it. */}
         {menu.length > 0 && (
@@ -358,7 +416,7 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
         </Popover>
       )}
       {dialog && (
-        <Dialog onClose={() => { if (!busy) { setDialog(null); setFailure(null); } }} width={460} data-testid={`git-ship-${dialog}`}>
+        <Dialog onClose={() => { if (!busy) { setDialog(null); setFailure(null); } }} width={460} focusOnOpen={aside ? 'none' : 'first'} data-testid={`git-ship-${dialog}`}>
           <DialogHeader
             title={t(dialog === 'commit' ? 'git.ship.commitTitle' : 'git.ship.createPrTitle')}
             description={dialog === 'commit'
@@ -385,7 +443,7 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
                 type="text"
                 className={`wmux-git-ship-input ${FOCUS_RING}`}
                 value={text}
-                autoFocus
+                autoFocus={!aside}
                 aria-label={t('git.ship.prTitleLabel')}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => { if (isPlainEnter(e)) void submit(); }}
@@ -405,7 +463,7 @@ export function ShipButton({ repoPath, mergeActive, refreshKey = 0, changeKey = 
               onClick={() => void submit()}
               data-git-ship-submit
             >
-              {busy ? t(`git.ship.busy.${busy}`) : t(LABEL[dialog])}
+              {busyLabel || t(LABEL[dialog])}
             </button>
           </DialogFooter>
         </Dialog>
