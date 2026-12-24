@@ -4,6 +4,7 @@
 // as data.
 import { describe, expect, it } from 'vitest';
 import { BOT_TEMPLATE_SKILL_NAMES, BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
+import { BOT_EVERYDAY_SKILL_NAMES, BOT_EVERYDAY_SKILLS, everydaySkillText } from '../../../shared/botEverydaySkills';
 import { BOT_RECIPES } from '../../../shared/botRecipes';
 import { SKILL_LIMITS } from '../../../shared/botSkill';
 import { skillFilesDiff, validateSkillProposal } from '../botSkills';
@@ -32,5 +33,33 @@ describe('BOT_TEMPLATE_SKILLS', () => {
       }
     }
     expect([...used].sort()).toEqual([...BOT_TEMPLATE_SKILL_NAMES].sort());
+  });
+});
+
+describe('BOT_EVERYDAY_SKILLS', () => {
+  it('holds each skill in English and Korean: valid, whole on the card, under 900 tokens, with the same sections', () => {
+    expect(Object.keys(BOT_EVERYDAY_SKILLS).sort()).toEqual([...BOT_EVERYDAY_SKILL_NAMES].sort());
+    for (const name of BOT_EVERYDAY_SKILL_NAMES) {
+      expect(BOT_TEMPLATE_SKILL_NAMES as readonly string[]).not.toContain(name);
+      const shape = Object.entries(BOT_EVERYDAY_SKILLS[name]).map(([lang, text]) => {
+        const v = validateSkillProposal(name, text, undefined);
+        expect(v.ok, `${name} ${lang}`).toBe(true);
+        if (v.ok) {
+          expect(v.version).toBe('1.0.0');
+          expect(skillFilesDiff(null, v.files).length).toBeLessThanOrEqual(SKILL_LIMITS.DIFF_MAX);
+        }
+        // Counted high: a Hangul syllable as one token, other text by four characters.
+        const hangul = (text.match(/\p{Script=Hangul}/gu) ?? []).length;
+        expect(hangul + (text.length - hangul) / 4, `${name} ${lang}`).toBeLessThan(900);
+        expect(/\p{Script=Hangul}/u.test(text)).toBe(lang === 'ko');
+        return text.split('\n').flatMap((l) => /^(#+ |\d\. |- )/.exec(l)?.[1] ?? []);
+      });
+      expect(shape[1], name).toEqual(shape[0]);
+    }
+  });
+
+  it('gives Korean to a Korean app and English to any other', () => {
+    expect(everydaySkillText('reply-draft', 'ko')).toBe(BOT_EVERYDAY_SKILLS['reply-draft'].ko);
+    for (const l of ['en', 'zh', 'pl', 'kok']) expect(everydaySkillText('reply-draft', l)).toBe(BOT_EVERYDAY_SKILLS['reply-draft'].en);
   });
 });

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FactoryBotRow } from '../../Room/factoryPorts';
 import { setFactoryBotPort, type FactoryBotPort } from '../../Room/factoryPorts';
 import { dmThreadId } from '../../../../shared/room';
-import type { SkillArchiveResult } from '../../../../shared/botSkill';
+import type { BotSkillView, SkillArchiveResult, SkillOfferResult } from '../../../../shared/botSkill';
 import { useStore } from '../../../stores';
 import { BotSkills, type BotSkillPort } from '../BotSkills';
 import { __resetDraftsForTesting, keepDraft, keptDraft, startDraft, takeDraftFocus } from '../botsDrafts';
@@ -60,6 +60,39 @@ describe('BotSkills', () => {
     await act(async () => answer({ ok: true, skill: { name: 'report', state: 'archived', updatedAt: 2 } }));
     expect(button.disabled).toBe(false);
     expect(host.textContent).not.toContain('skillArchiveFailed');
+  });
+
+  it('Ready-made skills: Offer sends one request, a waiting one leads to the chat, one the bot has is tried from the chat box', async () => {
+    let skills: BotSkillView[] = [{ name: 'text-summary', state: 'approved', version: '1.0.0', updatedAt: 1 }, { name: 'table-check', state: 'archived', updatedAt: 1 }];
+    let changed: () => void = () => undefined;
+    setFactoryBotPort({ subscribe: (f: () => void) => { changed = f; return () => undefined; } } as unknown as FactoryBotPort);
+    let answer: (r: SkillOfferResult) => void = () => undefined;
+    const offer = vi.fn(() => new Promise<SkillOfferResult>((resolve) => { answer = resolve; }));
+    const port: BotSkillPort = { available: true, list: async () => ({ ok: true, skills }), view: async () => ({ ok: false, error: '' }), archive: async () => ({ ok: false, error: '' }), offer };
+    const q = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement | null;
+    const click = (id: string) => act(async () => { q(id)?.click(); });
+    await act(async () => root.render(<BotSkills row={row} t={t} port={port} />));
+    await click('bot-skill-ready-made');
+    expect(document.querySelectorAll('[data-everyday-skill]')).toHaveLength(6);
+    expect(q('everyday-offer-text-summary')).toBeNull();
+    expect(q('everyday-offer-table-check')).not.toBeNull();
+    expect(q('everyday-open-chat')).toBeNull();
+    act(() => { q('everyday-offer-inbox-summary')?.click(); q('everyday-offer-reply-draft')?.click(); });
+    expect(offer.mock.calls).toEqual([[{ botId: 'bot-0000000a', name: 'inbox-summary' }]]);
+    expect(q('everyday-offer-reply-draft')?.disabled).toBe(true);
+    await act(async () => answer({ ok: false, error: 'too many wait' }));
+    expect(document.querySelector('[data-testid="bot-everyday-skills"] [role="alert"]')?.textContent).toBe('too many wait');
+    skills = [...skills, { name: 'inbox-summary', state: 'proposed', proposed: { version: '1.0.0', description: 'd', at: 1 }, updatedAt: 2 }];
+    await act(async () => changed());
+    expect(document.querySelector('[data-everyday-skill="inbox-summary"]')?.textContent).toContain('bots.skills.offered');
+    const open = vi.spyOn(useStore.getState(), 'openBotFromInbox').mockImplementation(() => undefined);
+    await click('everyday-open-chat');
+    expect(open).toHaveBeenLastCalledWith({ botId: 'bot-0000000a' });
+    expect(document.querySelector('[data-everyday-skill]')).toBeNull();
+    await click('bot-skill-ready-made');
+    await click('everyday-try-text-summary');
+    expect(open).toHaveBeenLastCalledWith({ botId: 'bot-0000000a', draft: 'bots.everyday.text-summary.try' });
+    open.mockRestore();
   });
 
   it('a name opens the text as written, and a changed skill says it cannot be shown', async () => {
