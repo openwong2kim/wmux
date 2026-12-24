@@ -133,6 +133,9 @@ export interface TaskFolderRecord {
    *  run (not approved). A resume prepares it once more before any agent
    *  starts in it (ensureTaskFolderPrepared). */
   prepFailed?: true;
+  /** A research task's files are not all in its bot's work folder yet
+   *  (TaskFolderPorts.keepResults); looked at again on the timer. */
+  resultsPending?: true;
   at: number;
 }
 
@@ -328,8 +331,9 @@ export interface TaskFolderPorts {
   /** A folder a stop kept was removed after TASK_FOLDER_KEPT_TTL_MS: one
    *  card in the task's thread. Absent: no card. */
   /** Copy what a research task's report hands over to its bot's work folder
-   *  (botResearchResults.ts). Called once its folder is recorded as kept. */
-  keepResults?: (entry: LedgerEntry, folder: string) => Promise<unknown>;
+   *  (botResearchResults.ts), once its folder is recorded as kept. False:
+   *  try again. */
+  keepResults?: (entry: LedgerEntry, folder: string) => Promise<boolean>;
   keptFolderCleaned?: (info: KeptFolderCleaned) => void;
 }
 
@@ -860,6 +864,7 @@ async function cleanTaskFolderNow(
         const recorded = await ports.store.put({
           taskId: entry.id, kind, path: mission.folder, state: 'kept_stopped',
           ...(prior?.prepFailed ? { prepFailed: true as const } : {}),
+          ...(ports.keepResults ? { resultsPending: true as const } : {}),
           stopped: prior?.stopped ?? {
             botId,
             ...(entry.title ? { title: entry.title } : {}),
@@ -870,7 +875,7 @@ async function cleanTaskFolderNow(
         }).then(() => true, () => false);
         // Not kept unless recorded: the next pass tries again.
         if (!recorded) return fail('its kept record could not be written');
-        await ports.keepResults?.(entry, mission.folder).catch((err: unknown) => log(`[factory] results of ${entry.id} not copied to the bot's folder: ${String(err)}`));
+        await copyResults(ports, entry);
       }
       return 'skipped';
     }
@@ -966,6 +971,25 @@ async function cleanTaskFolderNow(
     await keepAgain({ repoRoot: base.repoRoot, repoHash: base.repoHash, ...(base.head ? { head: base.head } : {}), ...(base.keepRef ? { keepRef: base.keepRef } : {}) });
   }
   return fail(r.error);
+}
+
+/** Copy a kept research folder's files to the bot's work folder while its
+ *  record says they are not there yet. Whether they are now. Never throws. */
+async function copyResults(ports: TaskFolderPorts, entry: LedgerEntry): Promise<boolean> {
+  const rec = ports.store.get(entry.id);
+  if (rec?.state !== 'kept_stopped' || !rec.resultsPending || !ports.keepResults) return true;
+  try {
+    if (!(await ports.keepResults(entry, rec.path))) return false;
+    const now = ports.store.get(entry.id);
+    if (now?.resultsPending) {
+      const { resultsPending: _done, ...kept } = now;
+      await ports.store.put(kept);
+    }
+    return true;
+  } catch (err) {
+    (ports.log ?? console.warn)(`[factory] results of ${entry.id} not copied to the bot's folder: ${String(err)}`);
+    return false;
+  }
 }
 
 /** The card of a kept folder removed after its TTL. Never throws. */
@@ -1336,6 +1360,12 @@ export function installTaskFolderCleanup(ports: TaskFolderPorts & {
           if (rec.state !== 'kept_stopped' || ports.workerState(rec.taskId) !== 'stopped') continue;
           const stopAt = ports.workerStoppedAt?.(rec.taskId);
           if (stopAt !== undefined && stopAt > rec.at) await ports.store.put({ ...rec, at: stopAt }).catch(() => undefined);
+        }
+        // Files of a research task that did not reach its bot's folder.
+        for (const row of rows) {
+          const key = `${row.id}@results`;
+          if (!ports.store.get(row.id)?.resultsPending || !isEndedBotTask(row) || !mayTry(key)) continue;
+          if (!(await copyResults(ports, row))) attempts.set(key, (attempts.get(key) ?? 0) + 1);
         }
         // Folders a stop kept that have sat out their TTL (found by their
         // record: the ledger has usually pruned the row by then).

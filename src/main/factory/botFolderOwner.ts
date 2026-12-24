@@ -9,7 +9,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { FOLDER_PUT_LIMITS, isMessagePhoto, type BotWorkFolderPutResult, type BotWorkFolderSimpleResult, type KeptFileView } from '../../shared/botWorkFolder';
+import { sniffRoomImage } from '../../shared/roomAttachments';
+import { FOLDER_PUT_LIMITS, type BotWorkFolderPutResult, type BotWorkFolderSimpleResult, type KeptFileView } from '../../shared/botWorkFolder';
 import { botFileCopiesDir, keepOwnersVersion } from './botFileCopies';
 import { contentHash, readContent, type BotFileRecords } from './botFileRecords';
 import { checkBotFolderPath } from './botFolderPath';
@@ -71,6 +72,7 @@ export function restoreVersion(wmuxDir: string, botId: string, folder: string, i
     const at = checkBotFolderPath(n.path, folder);
     if (!at.ok) return { ok: false, error: `${n.path} cannot be put back: ${at.reason}.` };
     if (fs.existsSync(at.real)) {
+      if (!records.remember(botId, folder, at.real)) return { ok: false, error: 'The file as it is now could not be recorded. Try again.' };
       const failed = keepOwnersVersion(wmuxDir, botId, n.path, at.real);
       if (failed) return { ok: false, error: `The file as it is now could not be kept: ${failed}.` };
     }
@@ -102,13 +104,42 @@ export function freeName(folder: string, name: string): string {
   }
 }
 
+/** The photos staged on a message, put into the folder instead. The window
+ *  names them by path, as it does for the message (room.handler.ts), so they
+ *  are held to the same: a local file the app may read, a photo by its bytes. */
+export async function putPhotos(folder: string, paths: readonly string[], resolve: (p: string) => Promise<string | null>): Promise<Extract<BotWorkFolderPutResult, { ok: true }>> {
+  const real: string[] = [];
+  const refused: Extract<BotWorkFolderPutResult, { ok: true }>['refused'] = [];
+  for (const p of paths) {
+    const at = await resolve(p).catch(() => null);
+    if (at && isPhoto(at)) real.push(at);
+    else refused.push({ name: roomFileName(path.basename(p)), reason: 'failed' });
+  }
+  const r = await putFiles(folder, real);
+  return { ...r, refused: [...refused, ...r.refused] };
+}
+
+function isPhoto(abs: string): boolean {
+  let fd: number | null = null;
+  try {
+    if (!fs.lstatSync(abs).isFile()) return false;
+    fd = fs.openSync(abs, 'r');
+    const head = Buffer.alloc(16);
+    fs.readSync(fd, head, 0, head.length, 0);
+    return sniffRoomImage(head) !== null;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
 /** Copy the files the owner dropped into the folder. */
-export async function putFiles(folder: string, paths: readonly string[], opts: { skipPhotos?: boolean } = {}): Promise<Extract<BotWorkFolderPutResult, { ok: true }>> {
+export async function putFiles(folder: string, paths: readonly string[]): Promise<Extract<BotWorkFolderPutResult, { ok: true }>> {
   const put: string[] = [];
   const refused: Array<{ name: string; reason: 'folder' | 'size' | 'count' | 'failed' }> = [];
   for (const source of paths) {
     const name = roomFileName(path.basename(source));
-    if (opts.skipPhotos && isMessagePhoto(source)) continue;
     if (put.length >= FOLDER_PUT_LIMITS.FILES) { refused.push({ name, reason: 'count' }); continue; }
     try {
       const st = fs.statSync(source);

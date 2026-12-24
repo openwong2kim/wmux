@@ -11,7 +11,7 @@ import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { timeAgo } from '../../utils/timeAgo';
-import type { BotWorkPreview, BotWorkFolderPutRequest, BotWorkFolderPutResult, BotWorkFolderSimpleResult, BotWorkFolderView } from '../../../shared/botWorkFolder';
+import type { BotWorkPreview, BotWorkFolderPhotosRequest, BotWorkFolderPutRequest, BotWorkFolderPutResult, BotWorkFolderSimpleResult, BotWorkFolderView } from '../../../shared/botWorkFolder';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -22,6 +22,8 @@ export interface BotWorkFolderPort {
   /** The folder a bot of this name would get. */
   preview?(name: string): Promise<BotWorkPreview>;
   put(req: BotWorkFolderPutRequest): Promise<BotWorkFolderPutResult>;
+  /** Photos staged on a message. */
+  putPhotos?(req: BotWorkFolderPhotosRequest): Promise<BotWorkFolderPutResult>;
   restore(req: { botId: string; id: string }): Promise<BotWorkFolderSimpleResult>;
 }
 
@@ -41,6 +43,7 @@ export function getBotWorkFolderPort(): BotWorkFolderPort {
     put: (req) => b?.put?.(req) ?? Promise.resolve(UNAVAILABLE),
     restore: (req) => b?.restore?.(req) ?? Promise.resolve(UNAVAILABLE),
     ...(b?.preview ? { preview: b.preview } : {}),
+    ...(b?.putPhotos ? { putPhotos: b.putPhotos } : {}),
   };
   // Kept once there is a bridge: its functions are effect dependencies.
   if (b) bridged = made;
@@ -56,18 +59,27 @@ export function setBotWorkFolderPort(next: BotWorkFolderPort | null): void {
 /** How many kept versions show before Show more, and how many more it adds. */
 export const KEPT_PAGE = 5;
 
-/** The files of a drop go into the bot's folder. What to say, and how. Photos
- *  are the message's, so `skipPhotos`. */
-export async function putDrop(botId: string, name: string, registerDrop: () => Promise<string | null>, t: T, p: BotWorkFolderPort = getBotWorkFolderPort()): Promise<{ message: string; level: 'info' | 'error' } | null> {
-  const token = await registerDrop();
-  const r = token ? await p.put({ botId, token, skipPhotos: true }).catch(() => null) : null;
+export interface PutSaid {
+  message: string;
+  level: 'info' | 'error';
+}
+
+/** What went into the folder, and what did not and why (the first three). */
+export function putSaid(r: BotWorkFolderPutResult | null, name: string, t: T): PutSaid | null {
   if (!r) return { message: t('bots.folder.putFailed'), level: 'error' };
   if (!r.ok) return { message: r.error, level: 'error' };
-  if (r.refused.length > 0) {
-    const first = r.refused[0];
-    return { message: t(`bots.folder.refused.${first.reason}`, { name: first.name }), level: 'error' };
-  }
-  return r.put.length > 0 ? { message: t('bots.folder.put', { name, files: r.put.join(', ') }), level: 'info' } : null;
+  const said = [
+    ...(r.put.length > 0 ? [t('bots.folder.put', { name, files: r.put.join(', ') })] : []),
+    ...r.refused.slice(0, 3).map((f) => t(`bots.folder.refused.${f.reason}`, { name: f.name })),
+    ...(r.refused.length > 3 ? [t('bots.folder.refused.more', { count: r.refused.length - 3 })] : []),
+  ];
+  return said.length > 0 ? { message: said.join(' '), level: r.refused.length > 0 ? 'error' : 'info' } : null;
+}
+
+/** The files of a drop go into the bot's folder. What to say. */
+export async function putDrop(botId: string, name: string, registerDrop: () => Promise<string | null>, t: T, p: BotWorkFolderPort = getBotWorkFolderPort()): Promise<PutSaid | null> {
+  const token = await registerDrop();
+  return putSaid(token ? await p.put({ botId, token }).catch(() => null) : null, name, t);
 }
 
 export function BotWorkFolder({ botId, name, t, Row, port: p = getBotWorkFolderPort() }: {

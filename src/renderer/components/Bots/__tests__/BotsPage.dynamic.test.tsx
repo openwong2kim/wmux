@@ -14,6 +14,8 @@ import { ALL_THREADS, timelineKey } from '../../../stores/slices/roomSlice';
 import { setRoomsApiForTests, type RoomsApi } from '../../../hooks/useRoomSync';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../../Room/factoryPorts';
 import type { RoomCard } from '../../../../shared/room';
+import { setBotWorkFolderPort } from '../BotWorkFolder';
+import { deliverBotsDrop } from '../BotsPhotos';
 import type { BotProfile, BotRole } from '../../../../shared/bot';
 import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
 import type { Pane, Workspace } from '../../../../shared/types';
@@ -766,9 +768,9 @@ describe('Bots page', () => {
     });
     expect(composerHint(conv('lead'), 0, 'Lead', tt)).toBe('botsPage.leadHint{"name":"Lead"}');
     const bare = conv('lead');
-    const without = (engine?: BotProfile['engine']): Conversation => (bare.kind === 'bot' ? { ...bare, row: { ...bare.row, bot: { ...bare.row.bot, repo: undefined, ...(engine ? { engine } : {}) } } } : bare);
+    const without = (engine?: unknown): Conversation => (bare.kind === 'bot' ? { ...bare, row: { ...bare.row, bot: { ...bare.row.bot, repo: undefined, ...(engine ? { engine: engine as BotProfile['engine'] } : {}) } } } : bare);
     expect(composerHint(without(), 0, 'Lead', tt)).toBe('botsPage.leadHintFiles{"name":"Lead"}');
-    expect(composerHint(without({ kind: 'hermes' } as BotProfile['engine']), 0, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
+    expect(composerHint(without({ kind: 'hermes' }), 0, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
     expect(composerHint(conv('lead'), 2, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
     expect(composerHint(conv('verifier'), 0, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
   });
@@ -1292,6 +1294,38 @@ describe('Bots page', () => {
     const input = q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })); });
     expect(container.querySelector('[data-bots-composer-photos]')).toBeNull();
+  });
+
+  it('files dropped on a bot\'s chat go into its folder, photos on the message with Put in its folder; more photos than a message takes go in too', async () => {
+    const put = vi.fn(async () => ({ ok: true as const, put: ['x'], refused: [] }));
+    const putPhotos = vi.fn(async (_req: { botId: string; paths: string[] }) => ({ ok: true as const, put: ['r1.png'], refused: [] as Array<{ name: string; reason: 'failed' }> }));
+    setBotWorkFolderPort({ available: true, read: async () => ({ ok: false, error: '' }), open: vi.fn(), restore: vi.fn(), put, putPhotos });
+    vi.stubGlobal('electronAPI', {
+      web: { status: vi.fn(async () => ({ running: false })) },
+      chat: { attachment: vi.fn(async ({ path }: { path: string }) => ({ ok: true, path, name: path.split('/').pop(), bytes: 10, thumbnail: 'data:image/png;base64,AAAA' })) },
+    });
+    try {
+      seedRooms();
+      await render(<BotsPage />);
+      act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+      const drop = (...names: string[]) => act(async () => { deliverBotsDrop(names.map((n) => `/d/${n}`), async () => 'tok'); await Promise.resolve(); });
+      const staged = () => container.querySelectorAll('[data-bots-composer-photos] .wmux-chat-attachment-name').length;
+      await drop('r1.png', 'r2.jpg');
+      expect([staged(), put.mock.calls.length]).toEqual([2, 0]);
+      // One that did not go stays on the message; then all of them went.
+      putPhotos.mockResolvedValueOnce({ ok: true, put: ['r1.png'], refused: [{ name: 'r2.jpg', reason: 'failed' }] });
+      await act(async () => { q('[data-testid="bots-photos-to-folder"]')!.click(); });
+      expect(staged()).toBe(1);
+      await act(async () => { q('[data-testid="bots-photos-to-folder"]')!.click(); });
+      expect(putPhotos).toHaveBeenLastCalledWith({ botId: LEAD, paths: ['/d/r2.jpg'] });
+      expect(staged()).toBe(0);
+      // With another file, or too many for a message: all into the folder.
+      await drop('r3.png', 'list.csv');
+      await drop('1.png', '2.png', '3.png', '4.png', '5.png');
+      expect([staged(), put.mock.calls]).toEqual([0, [[{ botId: LEAD, token: 'tok' }], [{ botId: LEAD, token: 'tok' }]]]);
+    } finally {
+      setBotWorkFolderPort(null);
+    }
   });
 
   it("an owner card's photos show as thumbnails that open full size; a photo-only card draws no words", async () => {

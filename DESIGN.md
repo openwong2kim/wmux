@@ -1024,8 +1024,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   kept before the bot changed them": a mono line each with a muted time and
   a muted Restore, five at a time with Show more. Restore acts at once and
   says so in one muted line, since the replaced version is kept too; a
-  refusal is one red line. Files dropped on the bot's chat that are no
-  photos go into the folder and a toast names them. Delete bot's confirm
+  refusal is one red line. Files dropped on the bot's chat go
+  into the folder and a toast names them, and what was left out and why.
+  Photos alone, up to what a message takes, are staged on the message with
+  a ghost "Put in its folder" beside them. Delete bot's confirm
   says the folder stays. No fills, no chips.
 - **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
   "Let this bot run commands and keep files" with a

@@ -63,7 +63,7 @@ import { IconFanOut, IconGear, IconImage, IconPlus } from '../icons';
 import { ChatAttachmentChips } from '../Chat/ChatAttachmentViews';
 import { spliceAtCaret, type ChatAttachment } from '../Chat/chatAttachments';
 import { DictationButton, dictationAvailable } from '../Dictation/DictationButton';
-import { getBotWorkFolderPort, putDrop } from './BotWorkFolder';
+import { getBotWorkFolderPort, putDrop, putSaid } from './BotWorkFolder';
 import { CardPhotos, ROOM_PHOTO_LIMIT, isRoomPhotoPath, photoOnlyCard, registerBotsDropTarget } from './BotsPhotos';
 import BotsFilePanel, { CardFiles, type OpenRoomFile } from './BotsFiles';
 import { renderBrainMarkdown, type MarkdownOptions } from '../shared/BrainMarkdown';
@@ -1723,14 +1723,26 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     }
     inputRef.current?.focus();
   }, [refusal, t]);
-  // In a bot's 1:1, dropped files that are no photos go into its work folder.
+  // In a bot's 1:1, dropped files go into its work folder. Photos alone go on
+  // the message, as many as it takes; beside them, Put in its folder.
+  const folderBot = !refusal && conversation.kind === 'bot' && conversation.row.bot.engine.kind === 'claude-sdk' && getBotWorkFolderPort().available ? conversation.row.bot : null;
   const takeDrop = (paths: string[], registerDrop?: () => Promise<string | null>): void => {
-    const files = paths.filter((p) => !isRoomPhotoPath(p));
-    const bot = conversation.kind === 'bot' && conversation.row.bot.engine.kind === 'claude-sdk' && registerDrop && getBotWorkFolderPort().available ? conversation.row.bot : null;
-    if (refusal || !bot || !registerDrop || files.length === 0) { void addPhotos(paths); return; }
-    const photosToo = paths.filter(isRoomPhotoPath);
-    if (photosToo.length > 0) void addPhotos(photosToo);
-    void putDrop(bot.id, bot.name, registerDrop, t).then((said) => { if (said) useStore.getState().pushToast(said); });
+    const forMessage = paths.every(isRoomPhotoPath) && photos.length + paths.length <= ROOM_PHOTO_LIMIT;
+    if (!folderBot || !registerDrop || forMessage) { void addPhotos(paths); return; }
+    void putDrop(folderBot.id, folderBot.name, registerDrop, t).then((said) => { if (said) useStore.getState().pushToast(said); });
+  };
+  const [puttingPhotos, setPuttingPhotos] = useState(false);
+  const photosToFolder = async (): Promise<void> => {
+    const put = getBotWorkFolderPort().putPhotos;
+    if (!folderBot || !put || puttingPhotos) return;
+    const paths = photos.map((p) => p.path);
+    setPuttingPhotos(true);
+    const r = await put({ botId: folderBot.id, paths }).catch(() => null);
+    setPuttingPhotos(false);
+    const said = putSaid(r, folderBot.name, t);
+    if (said) useStore.getState().pushToast(said);
+    // Those are in its folder now; one that did not go stays on the message.
+    if (r?.ok) setPhotos((current) => current.filter((p) => !paths.includes(p.path) || r.refused.some((f) => f.name === p.name)));
   };
   const takeDropRef = useRef(takeDrop);
   takeDropRef.current = takeDrop;
@@ -1933,6 +1945,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       {photos.length > 0 && (
         <div data-bots-composer-photos>
           <ChatAttachmentChips items={photos} onRemove={(path) => setPhotos((current) => current.filter((p) => p.path !== path))} />
+          {folderBot && getBotWorkFolderPort().putPhotos && (
+            <Button size="sm" variant="ghost" data-testid="bots-photos-to-folder" disabled={puttingPhotos || inFlight} onClick={() => void photosToFolder()}>{t('bots.folder.putPhotos')}</Button>
+          )}
         </div>
       )}
     <form

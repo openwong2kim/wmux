@@ -87,6 +87,21 @@ export function contentHash(data: string | Buffer): string {
 const HASH_RE = /^[0-9a-f]{64}$/;
 const isHash = (v: unknown): v is string | null => v === null || (typeof v === 'string' && HASH_RE.test(v));
 
+/** As readContent, for a file too big to read on main's thread. */
+export async function readContentAsync(abs: string): Promise<{ hash: string; size: number } | null> {
+  try {
+    const h = createHash('sha256');
+    let size = 0;
+    for await (const chunk of fs.createReadStream(abs)) {
+      h.update(chunk as Buffer);
+      size += (chunk as Buffer).length;
+    }
+    return { hash: h.digest('hex'), size };
+  } catch {
+    return null;
+  }
+}
+
 /** What a file holds now; null: nothing is there, or it cannot be read. */
 export function readContent(abs: string): { hash: string; size: number } | null {
   try {
@@ -206,13 +221,14 @@ export class BotFileRecords {
     return data !== null && this.save(data) ? pending : null;
   }
 
-  /** The write `call` ended: the record follows what the file holds now. */
-  ended(botId: string, rel: string, abs: string, call: PendingWrite, how: WriteEnd): void {
+  /** The write `call` ended: the record follows what the file holds now
+   *  (`holds`, when the caller read it already). */
+  ended(botId: string, rel: string, abs: string, call: PendingWrite, how: WriteEnd, holds?: { hash: string; size: number } | null): void {
     const d = this.load();
     const r = this.get(botId, rel);
     // A later write of the same file runs: its end decides.
     if (!d || !r || r.pending !== call) return;
-    const now = readContent(abs);
+    const now = holds === undefined ? readContent(abs) : holds;
     const landed = how === 'done' || (now !== null && now.hash === call.next && now.hash !== call.was);
     if (!landed && (now?.hash ?? null) === call.was) {
       const bots = new Map(d.bots);

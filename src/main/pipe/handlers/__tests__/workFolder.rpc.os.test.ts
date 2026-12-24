@@ -81,7 +81,7 @@ describe('the owner\'s side', () => {
   const dropped = vi.fn((token: unknown, sender: number): string[] | null => (token === 'tok' && sender === 7 ? [path.join(dir, 'from.pdf')] : null));
   const make = (engine = 'claude-sdk') => workFolderIpcHandlers(() => win, {
     wmuxDir: () => dir, bot: (id) => (id === BOT ? { id: BOT, engine: { kind: engine }, folder: { path: work } } as unknown as BotProfile : null),
-    folder: () => ({ ok: true, path: work }), open, dropped, pick: async () => null,
+    folder: () => ({ ok: true, path: work }), open, dropped, held: () => [], pick: async () => null,
   });
 
   it('answers the main window only, for a bot there is, and names the folder itself', async () => {

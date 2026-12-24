@@ -42,6 +42,8 @@ export const BOT_WORK_FOLDER_IPC = {
   open: 'factory:work-folder:open',
   /** Copy the files of a drop on this window into it (BotWorkFolderPutRequest). */
   put: 'factory:work-folder:put',
+  /** Copy photos staged on a message into it (BotWorkFolderPhotosRequest). */
+  putPhotos: 'factory:work-folder:put-photos',
   /** Put a kept version back ({ botId, id }). */
   restore: 'factory:work-folder:restore',
   /** Where a bot of this name would work ({ name } → BotWorkPreview). */
@@ -85,8 +87,12 @@ export interface BotWorkFolderPutRequest {
   /** The drop, as preload registered it (onFileDrop's registerDrop). The
    *  renderer never names a path to copy. */
   token: string;
-  /** Leave out the photos a message takes (PNG, JPEG): the composer has them. */
-  skipPhotos?: boolean;
+}
+
+/** The photos staged on a message in the bot's chat, into its folder. */
+export interface BotWorkFolderPhotosRequest {
+  botId: string;
+  paths: string[];
 }
 
 export type BotWorkFolderPutResult =
@@ -96,9 +102,9 @@ export type BotWorkFolderPutResult =
 /** `path` is for showing: the home folder is `~`. */
 export type BotWorkPreview = { ok: true; path: string } | { ok: false; error: string };
 
-export type BotWorkRootView = { ok: true; path: string; shown?: string; chosen: boolean } | { ok: false; error: string };
+export type BotWorkRootView =
+  | { ok: true; path: string; shown?: string; chosen: boolean }
+  /** `resettable`: the saved place cannot be read; Use default mends it. */
+  | { ok: false; error: string; resettable?: true };
 
 export type BotWorkFolderSimpleResult = { ok: true } | { ok: false; error: string };
-
-/** The photos a room message takes, by name. */
-export const isMessagePhoto = (name: string): boolean => /\.(?:png|jpe?g)$/i.test(name);

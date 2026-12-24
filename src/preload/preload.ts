@@ -1964,6 +1964,7 @@ const electronAPI = {
       read: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.read, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderView>,
       open: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.open, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
       put: (req: import('../shared/botWorkFolder').BotWorkFolderPutRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.put, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
+      putPhotos: (req: import('../shared/botWorkFolder').BotWorkFolderPhotosRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.putPhotos, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
       restore: (req: { botId: string; id: string }) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.restore, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
       preview: (name: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.preview, { name }) as Promise<import('../shared/botWorkFolder').BotWorkPreview>,
       root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,

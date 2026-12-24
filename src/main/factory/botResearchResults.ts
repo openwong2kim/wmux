@@ -13,14 +13,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { taskSignedIn, type LedgerEntry } from '../../shared/ledger';
 import { FOLDER_PUT_LIMITS } from '../../shared/botWorkFolder';
-import { outsideNameRefusal } from './botFiles';
-import { readContent, type BotFileRecords } from './botFileRecords';
+import { OUTSIDE_NAME_LIMITS, outsideNameRefusal, ROUTINE_WRITE_LIMITS } from './botFiles';
+import { readContentAsync, type BotFileRecords, type PendingWrite } from './botFileRecords';
 import { freeName } from './botFolderOwner';
 import { checkBotFolderPath } from './botFolderPath';
 import { workFolderName } from './botWorkFolder';
 import { reportFiles } from './taskFolderCleanup';
 
-const TITLE_MAX = 40;
+const TITLE_MAX = 30;
+/** What one task's files take, all together. */
+export const RESULTS_BYTES = 200 * 1024 * 1024;
 
 /** `2026-12-24 Compare the pumps`. Pure. */
 export function resultsFolderName(title: string, at: number): string {
@@ -30,39 +32,59 @@ export function resultsFolderName(title: string, at: number): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${name}`;
 }
 
-/** Copy the files an ended research task hands over. Returns their paths
- *  below the work folder. A file that is there already is not copied twice. */
+/** `name` as short as a new file with outside text may be named in `dir`,
+ *  with room for the number a taken name gets. Pure. */
+export function shortName(dir: string, name: string): string {
+  const ext = path.extname(name);
+  const room = OUTSIDE_NAME_LIMITS.PATH - dir.length - 1 - ext.length - 4;
+  return `${name.slice(0, name.length - ext.length).slice(0, Math.max(room, 1)).replace(/[. ]+$/, '') || 'file'}${ext}`;
+}
+
+/** Copy the files an ended research task hands over. `done`: false when one
+ *  could not be copied now and is worth another try. A file that is there
+ *  already is not copied twice; one that has no room stays out. */
 export async function keepResearchResults(
   entry: LedgerEntry,
   taskFolder: string,
   to: { botId: string; folder: string; records: BotFileRecords },
-): Promise<string[]> {
-  if (taskSignedIn(entry)) return [];
+): Promise<{ put: string[]; done: boolean }> {
+  const put: string[] = [];
+  if (taskSignedIn(entry)) return { put, done: true };
   const { files } = reportFiles(entry, taskFolder, FOLDER_PUT_LIMITS.FILES);
-  const out: string[] = [];
   const dir = resultsFolderName(entry.title, entry.updatedAt);
+  let left = Math.min(RESULTS_BYTES, ROUTINE_WRITE_LIMITS.TOTAL - to.records.madeBytes(to.botId, to.folder));
+  let done = true;
   for (const file of files) {
-    const name = path.basename(file);
-    const st = fs.statSync(file);
-    if (st.size > FOLDER_PUT_LIMITS.FILE_BYTES || outsideNameRefusal(path.join(dir, name), false)) continue;
-    const at = checkBotFolderPath(dir, to.folder, undefined, { directory: true });
-    if (!at.ok) return out;
-    fs.mkdirSync(at.real, { recursive: true });
-    const same = path.join(at.real, name);
-    const content = readContent(file);
-    if (content && readContent(same)?.hash === content.hash) continue;
-    const abs = freeName(at.real, name);
-    const rel = path.relative(to.folder, abs);
-    const call = to.records.writing(to.botId, rel, abs, { outside: true });
-    if (!call) return out;
-    let done = false;
+    const name = shortName(dir, path.basename(file));
+    let call: PendingWrite | null = null;
+    let at: { rel: string; abs: string } | null = null;
     try {
+      const { size } = await fs.promises.stat(file);
+      if (size > left || outsideNameRefusal(path.join(dir, name), true)) continue;
+      const folder = checkBotFolderPath(dir, to.folder, undefined, { directory: true });
+      if (!folder.ok) return { put, done: false };
+      await fs.promises.mkdir(folder.real, { recursive: true });
+      const same = path.join(folder.real, name);
+      const content = await readContentAsync(file);
+      if (!content) { done = false; continue; }
+      if (fs.statSync(same, { throwIfNoEntry: false })?.size === size && (await readContentAsync(same))?.hash === content.hash) continue;
+      const abs = freeName(folder.real, name);
+      at = { rel: path.relative(to.folder, abs), abs };
+      call = to.records.writing(to.botId, at.rel, abs, { outside: true });
+      if (!call) return { put, done: false };
       await fs.promises.copyFile(file, abs, fs.constants.COPYFILE_EXCL);
-      done = true;
-      out.push(rel);
-    } finally {
-      to.records.ended(to.botId, rel, abs, call, done ? 'done' : 'failed');
+      to.records.ended(to.botId, at.rel, abs, call, 'done', await readContentAsync(abs));
+      put.push(at.rel);
+      left -= size;
+    } catch (err) {
+      done = false;
+      if (call && at) {
+        // Half a copy is nobody's file; one that took the name meanwhile is
+        // somebody's.
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') fs.rmSync(at.abs, { force: true });
+        to.records.ended(to.botId, at.rel, at.abs, call, 'failed', null);
+      }
     }
   }
-  return out;
+  return { put, done };
 }

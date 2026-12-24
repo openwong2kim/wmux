@@ -28,10 +28,22 @@ export interface RootChoice {
 
 const fileOf = (wmuxDir: string): string => path.join(wmuxDir, 'factory', 'bot-work-root.json');
 
-/** Throws when the file is there and cannot be read: a place that is not
- *  known cannot be kept from anybody. */
+/** The saved place cannot be read. Its message is for people. */
+export class RootUnreadableError extends Error {
+  constructor() {
+    super('the saved place of the bots\' files cannot be read; press Use default in Settings › Bots › Bots\' files');
+  }
+}
+
+/** Throws RootUnreadableError when the file is there and cannot be read: a
+ *  place that is not known cannot be kept from anybody. */
 export function readRootChoice(wmuxDir: string): RootChoice {
-  const raw = readVersionedFile(fileOf(wmuxDir), VERSION);
+  let raw: Record<string, unknown> | null;
+  try {
+    raw = readVersionedFile(fileOf(wmuxDir), VERSION);
+  } catch {
+    throw new RootUnreadableError();
+  }
   if (!raw) return { root: null, used: [] };
   const used = Array.isArray(raw.used) ? raw.used.filter((p): p is string => typeof p === 'string' && path.isAbsolute(p)) : [];
   return { root: typeof raw.root === 'string' && used.includes(raw.root) ? raw.root : null, used };
@@ -43,13 +55,13 @@ const within = (root: string, p: string): boolean => {
 };
 
 /** Make the bots' folder in `picked` and use it from now on. `secrets`: the
- *  places nothing of a bot goes near (credentials, wmux's own data). */
-export function chooseRoot(wmuxDir: string, picked: string, secrets: readonly string[], suffix: string, home: string = os.homedir()): { ok: true; root: string } | { ok: false; error: string } {
+ *  places nothing of a bot goes near (credentials, wmux's own data); `known`:
+ *  every place of the bots' folders so far. */
+export function chooseRoot(wmuxDir: string, picked: string, secrets: readonly string[], known: readonly string[], suffix: string, home: string = os.homedir()): { ok: true; root: string } | { ok: false; error: string } {
   try {
     const before = readRootChoice(wmuxDir);
     const place = fs.realpathSync.native(picked);
     const name = `wmux-bots${suffix}`;
-    const root = path.basename(place) === name ? place : path.join(place, name);
     const real = (p: string): string => {
       try {
         return fs.realpathSync.native(p);
@@ -57,6 +69,11 @@ export function chooseRoot(wmuxDir: string, picked: string, secrets: readonly st
         return path.resolve(p);
       }
     };
+    // One of the bots' places is used as it is; in one, there are only the
+    // folders of bots, which hold what those bots write.
+    const places = known.map(real);
+    if (!places.includes(place) && places.some((k) => within(k, place))) return { ok: false, error: 'That is inside the folder of a bot. Pick another one.' };
+    const root = places.includes(place) || path.basename(place) === name ? place : path.join(place, name);
     // The home folder itself is among them for the bots' commands; a place in
     // it is what most owners pick.
     if (secrets.map(real).some((s) => s !== real(home) && (within(s, root) || within(root, s)))) return { ok: false, error: 'That folder holds settings or keys. Pick another one.' };
@@ -72,14 +89,23 @@ export function chooseRoot(wmuxDir: string, picked: string, secrets: readonly st
     atomicWriteJSONSync(fileOf(wmuxDir), { version: VERSION, root, used }, { durable: true });
     return { ok: true, root };
   } catch (err) {
+    if (err instanceof RootUnreadableError) return { ok: false, error: `The place was not changed: ${err.message}.` };
     return { ok: false, error: `That folder cannot be used (${(err as NodeJS.ErrnoException).code ?? 'error'}).` };
   }
 }
 
-/** Back to the default for new folders. */
-export function resetRoot(wmuxDir: string): { ok: true } | { ok: false; error: string } {
+/** Back to the default for new folders. A file that cannot be read is put
+ *  aside, and the places used are then those the bots' folders are in
+ *  (`held`). */
+export function resetRoot(wmuxDir: string, held: readonly string[]): { ok: true } | { ok: false; error: string } {
   try {
-    const { used } = readRootChoice(wmuxDir);
+    let used: string[];
+    try {
+      used = readRootChoice(wmuxDir).used;
+    } catch {
+      used = [...new Set(held)];
+      fs.renameSync(fileOf(wmuxDir), `${fileOf(wmuxDir)}.unreadable`);
+    }
     atomicWriteJSONSync(fileOf(wmuxDir), { version: VERSION, root: null, used }, { durable: true });
     return { ok: true };
   } catch (err) {

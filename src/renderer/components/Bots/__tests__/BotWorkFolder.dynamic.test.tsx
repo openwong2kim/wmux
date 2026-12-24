@@ -79,9 +79,11 @@ it('a drop is named by its token, never by a path, and what happened is said', a
   const port = fakePort();
   const drop = (p: BotWorkFolderPort, token: string | null = 'tok') => putDrop(BOT, 'Desk', async () => token, t, p);
   expect(await drop(port)).toEqual({ message: 'bots.folder.put Desk a.pdf', level: 'info' });
-  expect(port.put).toHaveBeenCalledWith({ botId: BOT, token: 'tok', skipPhotos: true });
+  expect(port.put).toHaveBeenCalledWith({ botId: BOT, token: 'tok' });
   expect(await drop(port, null)).toMatchObject({ level: 'error' });
   expect(await drop(fakePort({}, { put: async () => ({ ok: true, put: [], refused: [{ name: 'big.iso', reason: 'size' }] }) }))).toEqual({ message: 'bots.folder.refused.size big.iso', level: 'error' });
+  // Some went in, some did not: both are said.
+  expect(await drop(fakePort({}, { put: async () => ({ ok: true, put: ['a.pdf'], refused: [{ name: 'b', reason: 'folder' }] }) }))).toEqual({ message: 'bots.folder.put Desk a.pdf bots.folder.refused.folder b', level: 'error' });
   expect(await drop(fakePort({}, { put: async () => { throw new Error('gone'); } }))).toMatchObject({ level: 'error' });
 });
 
@@ -97,6 +99,12 @@ it('the place of the folders: Use default only once another was picked; a refusa
   await act(async () => $('[data-testid="bot-root-reset"]')!.click());
   expect($('[role="alert"]')?.textContent).toBe('No.');
   expect(host.textContent).toContain('/d/wmux-bots');
+  // A saved place that cannot be read: Use default is there to mend it.
+  Object.assign(wf, { root: async () => ({ ok: false, error: 'Unreadable.', resettable: true }), resetRoot: async () => ({ ok: true, path: '/h/wmux/bots', chosen: false }) });
+  await act(async () => root.render(<BotRootSetting key="unreadable" t={t} disabled={false} />));
+  await act(async () => $('[data-testid="bot-root-reset"]')!.click());
+  expect(host.textContent).toContain('/h/wmux/bots');
+  expect($('[data-testid="bot-root-reset"]')).toBeNull();
 });
 
 it('says where a new bot works, for the name as it is typed; a late answer for an older name is dropped', async () => {

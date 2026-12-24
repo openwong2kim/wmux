@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { dataSuffix } from '../../shared/constants';
 import { getWmuxDir } from '../../daemon/config';
-import { readRootChoice } from './botRootChoice';
+import { readRootChoice, RootUnreadableError } from './botRootChoice';
 import { isWin32UnsafeName, strictlyInside } from './roomFiles';
 
 const NAME_MAX = 60;
@@ -93,12 +93,18 @@ export function ensureBotWorkFolder(
   save: (folder: { path: string }) => boolean,
   givenRoot?: string,
   givenRoots?: readonly string[],
+  /** The places the owner picked. */
+  givenPicked?: readonly string[],
 ): WorkFolder {
   try {
     const newRoot = givenRoot ?? botWorkRoot();
     const roots = givenRoots ?? botWorkRoots();
     const kept = bot.folder?.path;
     const root = kept ? [newRoot, ...roots].find((r) => path.dirname(path.resolve(kept)) === path.resolve(r)) ?? newRoot : newRoot;
+    // A place the owner picked may be on a drive that is not there now: an
+    // empty folder made in its stead would hide that.
+    const picked = givenPicked ?? readRootChoice(getWmuxDir()).used;
+    if (picked.some((p) => path.resolve(p) === path.resolve(root)) && !fs.existsSync(root)) return { ok: false, reason: `${root} is not there; connect its drive, or pick another place in Settings › Bots` };
     fs.mkdirSync(root, { recursive: true });
     if (fs.lstatSync(root).isSymbolicLink()) return { ok: false, reason: 'the folder that holds the bots\' work folders is a link' };
     if (kept) {
@@ -128,6 +134,7 @@ export function ensureBotWorkFolder(
     }
     return { ok: false, reason: 'no free name for the bot\'s work folder' };
   } catch (err) {
+    if (err instanceof RootUnreadableError) return { ok: false, reason: err.message };
     return { ok: false, reason: `the work folder could not be made (${(err as NodeJS.ErrnoException).code ?? 'error'})` };
   }
 }

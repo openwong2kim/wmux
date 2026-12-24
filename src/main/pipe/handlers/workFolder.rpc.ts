@@ -10,11 +10,13 @@
 // run (botFiles.ts setRoutineWriteNotice).
 
 import os from 'node:os';
+import path from 'node:path';
 import { dialog, ipcMain, shell, type BrowserWindow, type OpenDialogOptions, type WebContents } from 'electron';
 import { BOT_ID_RE, type BotProfile } from '../../../shared/bot';
 import { BOT_WORK_FOLDER_IPC, FOLDER_RPC, type BotWorkFolderPutResult, type BotWorkFolderSimpleResult, type BotWorkFolderView, type BotWorkPreview, type BotWorkRootView, type FolderMoveResult } from '../../../shared/botWorkFolder';
 import { dataSuffix } from '../../../shared/constants';
 import { dmThreadId } from '../../../shared/room';
+import { ROOM_ATTACHMENT_LIMITS } from '../../../shared/roomAttachments';
 import { accountConfigDirsDefault } from '../../agents/botWorkerFence';
 import type { RpcContext } from '../../../shared/rpc';
 import { botCwd } from '../../factory/BotRuntime';
@@ -23,7 +25,7 @@ import { homeShortPath } from '../../factory/botCreate';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { getBotFileRecords } from '../../factory/botFileRecords';
 import { sayRoutineRefusal, setRoutineWriteNotice } from '../../factory/botFiles';
-import { keptVersions, putFiles, restoreVersion } from '../../factory/botFolderOwner';
+import { keptVersions, putFiles, putPhotos, restoreVersion } from '../../factory/botFolderOwner';
 import { chooseRoot, readRootChoice, resetRoot } from '../../factory/botRootChoice';
 import { botSandboxDenyRead } from '../../factory/botExecSandbox';
 import { moveInFolder } from '../../factory/botFolderMove';
@@ -34,6 +36,7 @@ import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/fact
 import { getFactLog } from '../../factory/factLog';
 import { guestGateProvenance, lookGate } from '../../factory/wakeTaint';
 import { getWakeQueue } from '../../factory/wakeQueue';
+import { resolveAccessiblePath } from '../../ipc/handlers/fs.handler';
 import { takeDroppedPaths } from '../../ipc/handlers/remote.handler';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 
@@ -86,6 +89,8 @@ export interface WorkFolderIpcDeps {
   folder: (botId: string) => WorkFolder;
   /** shell.openPath: '' when it opened. */
   open: (abs: string) => Promise<string>;
+  /** The places the bots' folders are in now. */
+  held: () => string[];
   /** The folder the owner picks; null: none. */
   pick: () => Promise<string | null>;
   dropped?: (token: unknown, senderId: number) => string[] | null;
@@ -114,7 +119,7 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
       const root = botWorkRoot(undefined, undefined, deps.wmuxDir());
       return { ok: true, path: root, shown: homeShortPath(root, os.homedir()), chosen: readRootChoice(deps.wmuxDir()).root !== null };
     } catch {
-      return { ok: false, error: 'The place of the bots\' files could not be read.' };
+      return { ok: false, error: 'The saved place of the bots\' files cannot be read. Use default starts over; the bots keep their folders.', resettable: true };
     }
   };
   return {
@@ -131,16 +136,19 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
     root: async (e: Sender): Promise<BotWorkRootView> => (isMainWindowSender(e, getWindow()) ? rootView() : DENIED),
     chooseRoot: async (e: Sender): Promise<BotWorkRootView> => {
       if (!isMainWindowSender(e, getWindow())) return DENIED;
+      const now = rootView();
+      if (!now.ok) return now;
       const picked = await deps.pick();
-      if (!picked) return rootView();
+      if (!picked) return now;
+      const known = botWorkRoots(undefined, undefined, deps.wmuxDir());
       const secrets = botSandboxDenyRead({ botDir: '', wmuxDir: deps.wmuxDir(), env: process.env, accountConfigDirs: accountConfigDirsDefault() })
-        .filter((p) => !botWorkRoots(undefined, undefined, deps.wmuxDir()).includes(p));
-      const r = chooseRoot(deps.wmuxDir(), picked, secrets, dataSuffix());
+        .filter((p) => !known.includes(p));
+      const r = chooseRoot(deps.wmuxDir(), picked, secrets, known, dataSuffix());
       return r.ok ? rootView() : r;
     },
     resetRoot: async (e: Sender): Promise<BotWorkRootView> => {
       if (!isMainWindowSender(e, getWindow())) return DENIED;
-      const r = resetRoot(deps.wmuxDir());
+      const r = resetRoot(deps.wmuxDir(), deps.held());
       return r.ok ? rootView() : r;
     },
     read: async (e: Sender, req: unknown): Promise<BotWorkFolderView> => {
@@ -160,7 +168,14 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
       if ('error' in n) return n;
       const paths = (deps.dropped ?? takeDroppedPaths)(n.req.token, (e.sender as WebContents).id);
       if (!paths) return { ok: false, error: 'Drop the files again.' };
-      return putFiles(n.folder, paths, { skipPhotos: n.req.skipPhotos === true });
+      return putFiles(n.folder, paths);
+    },
+    putPhotos: async (e: Sender, req: unknown): Promise<BotWorkFolderPutResult> => {
+      const n = withFolder(e, req);
+      if ('error' in n) return n;
+      const paths = n.req.paths;
+      if (!Array.isArray(paths) || paths.length === 0 || paths.length > ROOM_ATTACHMENT_LIMITS.PER_MESSAGE || !paths.every((p): p is string => typeof p === 'string')) return { ok: false, error: 'paths must be the message\'s photos' };
+      return putPhotos(n.folder, paths, resolveAccessiblePath);
     },
     restore: async (e: Sender, req: unknown): Promise<BotWorkFolderSimpleResult> => {
       const n = withFolder(e, req);
@@ -188,6 +203,7 @@ function registerWorkFolderIpc(getWindow: () => BrowserWindow | null, deps: Work
   ipcMain.handle(BOT_WORK_FOLDER_IPC.read, h.read);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.open, h.open);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.put, h.put);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.putPhotos, h.putPhotos);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.restore, h.restore);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.preview, h.preview);
   ipcMain.handle(BOT_WORK_FOLDER_IPC.root, h.root);
@@ -210,7 +226,7 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
   }));
   return {
     start() {
-      offIpc = registerWorkFolderIpc(deps.getMainWindow, { wmuxDir: deps.wmuxDir, bot: (botId) => getBotStore()?.get(botId) ?? null, folder: folderOf, open: (abs) => shell.openPath(abs), pick: () => pickFolder(deps.getMainWindow) });
+      offIpc = registerWorkFolderIpc(deps.getMainWindow, { wmuxDir: deps.wmuxDir, bot: (botId) => getBotStore()?.get(botId) ?? null, folder: folderOf, open: (abs) => shell.openPath(abs), held: () => (getBotStore()?.list() ?? []).flatMap((b) => (b.folder ? [path.dirname(b.folder.path)] : [])), pick: () => pickFolder(deps.getMainWindow) });
       setRoutineWriteNotice((botId, wakeId, reason) => {
         const bot = getBotStore()?.get(botId);
         if (!bot) return;

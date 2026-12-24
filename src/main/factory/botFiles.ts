@@ -280,6 +280,9 @@ async function decide(toolName: string, input: Record<string, unknown>, ctx: Bot
   }
   // Not as the bot left it: the owner's own version, kept before it changes.
   if (there && !ctx.records.leftSo(ctx.botId, rel, at.real)) {
+    // What it holds of outside text is known by content from now on: the
+    // copy may come back when its path says nothing any more.
+    if (!ctx.records.remember(ctx.botId, ctx.folder, at.real)) return refuse(`${rel} is not changed: wmux could not record what it holds; try again`);
     const failed = keepOwnersVersion(ctx.wmuxDir, ctx.botId, rel, at.real);
     if (failed) return refuse(`${rel} is not changed: ${failed}`);
   }
