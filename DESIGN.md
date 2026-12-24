@@ -810,7 +810,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, Look around (below), Who can ask
+  its work folder (below), the commands switch with its log and rules, Look around (below), Who can ask
   (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
@@ -1017,11 +1017,21 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   schedule while a signed-in task can run only once per bot conversation.
   The first-run panel offers the same form under its repository line, as
   the muted text button "Start from a recipe…".
-- **Commands (2026-10-21):** under Memory, only where the bot runs
-  commands at all (a Claude SDK bot, the OS sandbox present, a new enough
-  Claude Code), a Commands row: first "Let this bot run commands" with a
-  Switch (on by default; off, the bot holds none of the command tools) and
-  a muted hint; then Recent, main's decisions newest first, 20 at a time
+- **Work folder:** the path on a main-text mono line (muted "Made when it
+  is first needed" before there is one) with a secondary Open folder at its
+  end, and a muted hint. Under it, only when there are any, "Your versions,
+  kept before the bot changed them": a mono line each with a muted time and
+  a muted Restore, five at a time with Show more. Restore acts at once and
+  says so in one muted line, since the replaced version is kept too; a
+  refusal is one red line. Files dropped on the bot's chat that are no
+  photos go into the folder and a toast names them. Delete bot's confirm
+  says the folder stays. No fills, no chips.
+- **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
+  "Let this bot run commands and keep files" with a
+  Switch (on by default; off, the bot holds neither the command nor the file
+  tools) and
+  a muted hint; where the bot runs no commands (no OS sandbox, an older
+  Claude Code) the row is Files, "Let this bot keep files", without the rules; then Recent, main's decisions newest first, 20 at a time
   with a muted Show more: the command or path on a main-text mono line,
   under it one muted line — Allowed, or Refused in the danger red (the
   word only), the time, the tool, where it was decided (a reviewer
@@ -1036,7 +1046,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   folder.", with Allow anyway and Cancel. A rule covers only a line that
   is that one command, with no redirect. Main's refusal shows as one red
   line. The reviewer itself is one factory-wide switch in Settings ›
-  Bots, "Review unlisted bot commands" (on by default).
+  Bots, "Review unlisted bot commands" (on by default). Above it, "Bots'
+  files": the place of the work folders on a mono line, a ghost Use default
+  once another was picked, and a secondary Choose….
   Last, Your rules, one mono line each with a muted Remove that acts at
   once; empty lists are one muted line. No fills, no chips.
 - **Messages in runs (owner decision 2026-12-22, replacing the 2026-10-14

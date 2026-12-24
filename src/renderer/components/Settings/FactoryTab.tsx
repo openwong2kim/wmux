@@ -45,6 +45,7 @@ import BotAvatar from '../Room/BotAvatar';
 import { botKindLabel, templateLabel } from '../Room/roomFormat';
 import { SettingsSection, SettingRow, SettingNote } from './SettingsLayout';
 import { ApprovalRules } from './ApprovalRules';
+import { BotRootSetting } from './BotRootSetting';
 import Button from '../ui/Button';
 import Switch from '../ui/Switch';
 import Select from '../ui/Select';
@@ -1033,6 +1034,9 @@ export function FactoryTab({ settingsPort, botPort, pickFolder, claudeAuthPort }
         </SettingRow>
         <SettingRow id="factoryverifierownprs" label={t('settings.factory.verifierOwnPrs')} description={t('settings.factory.verifierOwnPrsDesc')}>
           <Switch checked={settings?.verifierOnOwnerPrs === true} disabled={off} onCheckedChange={(v) => void patch({ verifierOnOwnerPrs: v })} />
+        </SettingRow>
+        <SettingRow id="factorybotroot" label={t('bots.root.label')} description={t('bots.root.desc')}>
+          <BotRootSetting t={t} disabled={off} />
         </SettingRow>
         <SettingRow id="factorycommandreviewer" label={t('bots.commands.reviewerSetting')}>
           <Switch checked={settings?.botCommandReviewer !== false} disabled={off} onCheckedChange={(v) => void patch({ botCommandReviewer: v })} data-testid="factory-command-reviewer" aria-label={t('bots.commands.reviewerSetting')} />

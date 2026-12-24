@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import type { RoomCard as RoomCardData } from '../../../shared/room';
 import { ROOM_ATTACHMENT_LIMITS } from '../../../shared/roomAttachments';
+import { isMessagePhoto } from '../../../shared/botWorkFolder';
 import { roomsApi, type RoomsApi } from '../../hooks/useRoomSync';
 import Dialog, { DialogBody, DialogHeader } from '../ui/Dialog';
 
@@ -17,7 +18,7 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 
 /** The formats a room takes (PNG and JPEG), by a picked file's name. */
 export function isRoomPhotoPath(path: string): boolean {
-  return /\.(?:png|jpe?g)$/i.test(path);
+  return isMessagePhoto(path);
 }
 
 export const ROOM_PHOTO_LIMIT = ROOM_ATTACHMENT_LIMITS.PER_MESSAGE;
@@ -30,16 +31,18 @@ export function photoOnlyCard(card: Pick<RoomCardData, 'attachments' | 'body'>):
 /**
  * A file dropped on the window while the Bots page shows belongs to the open
  * composer. AppLayout owns the window-wide drop; the mounted composer
- * registers here (the newest registration takes it).
+ * registers here (the newest registration takes it). `registerDrop` names the
+ * drop to main, for files that go into a bot's work folder.
  */
-let dropTarget: ((paths: string[]) => void) | null = null;
-export function registerBotsDropTarget(take: (paths: string[]) => void): () => void {
+type BotsDrop = (paths: string[], registerDrop?: () => Promise<string | null>) => void;
+let dropTarget: BotsDrop | null = null;
+export function registerBotsDropTarget(take: BotsDrop): () => void {
   dropTarget = take;
   return () => { if (dropTarget === take) dropTarget = null; };
 }
-export function deliverBotsDrop(paths: string[]): boolean {
+export function deliverBotsDrop(paths: string[], registerDrop?: () => Promise<string | null>): boolean {
   if (!dropTarget) return false;
-  dropTarget(paths);
+  dropTarget(paths, registerDrop);
   return true;
 }
 

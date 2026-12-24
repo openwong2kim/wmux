@@ -327,6 +327,9 @@ export interface TaskFolderPorts {
   changed?: () => void;
   /** A folder a stop kept was removed after TASK_FOLDER_KEPT_TTL_MS: one
    *  card in the task's thread. Absent: no card. */
+  /** Copy what a research task's report hands over to its bot's work folder
+   *  (botResearchResults.ts). Called once its folder is recorded as kept. */
+  keepResults?: (entry: LedgerEntry, folder: string) => Promise<unknown>;
   keptFolderCleaned?: (info: KeptFolderCleaned) => void;
 }
 
@@ -867,6 +870,7 @@ async function cleanTaskFolderNow(
         }).then(() => true, () => false);
         // Not kept unless recorded: the next pass tries again.
         if (!recorded) return fail('its kept record could not be written');
+        await ports.keepResults?.(entry, mission.folder).catch((err: unknown) => log(`[factory] results of ${entry.id} not copied to the bot's folder: ${String(err)}`));
       }
       return 'skipped';
     }

@@ -1,0 +1,129 @@
+// ─── A bot's page: its work folder ──────────────────────────────────────────
+//
+// Where the bot keeps the owner's files (shared/botWorkFolder.ts), through the
+// preload bridge `electronAPI.factory.workFolder` (main-window IPC): the path
+// with Open folder, and under it the versions main kept of files the bot
+// changed, newest first, each with Restore. Restore asks nothing: the file as
+// it is now is kept first, so it can be taken back the same way. A drop on the
+// bot's chat goes through here too (`putDrop`).
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Button from '../ui/Button';
+import { FOCUS_RING } from '../focusRing';
+import { getFactoryBotPort } from '../Room/factoryPorts';
+import { timeAgo } from '../../utils/timeAgo';
+import type { BotWorkFolderPutRequest, BotWorkFolderPutResult, BotWorkFolderSimpleResult, BotWorkFolderView } from '../../../shared/botWorkFolder';
+
+type T = (key: string, vars?: Record<string, string | number>) => string;
+
+export interface BotWorkFolderPort {
+  readonly available: boolean;
+  read(botId: string): Promise<BotWorkFolderView>;
+  open(botId: string): Promise<BotWorkFolderSimpleResult>;
+  put(req: BotWorkFolderPutRequest): Promise<BotWorkFolderPutResult>;
+  restore(req: { botId: string; id: string }): Promise<BotWorkFolderSimpleResult>;
+}
+
+const UNAVAILABLE = { ok: false as const, error: 'Work folders are not available in this build.' };
+
+let port: BotWorkFolderPort | null = null;
+
+export function getBotWorkFolderPort(): BotWorkFolderPort {
+  if (port) return port;
+  const b = (globalThis as { electronAPI?: { factory?: { workFolder?: Partial<BotWorkFolderPort> } } }).electronAPI?.factory?.workFolder;
+  return {
+    available: !!b?.read && !!b.open && !!b.put && !!b.restore,
+    read: (botId) => b?.read?.(botId) ?? Promise.resolve(UNAVAILABLE),
+    open: (botId) => b?.open?.(botId) ?? Promise.resolve(UNAVAILABLE),
+    put: (req) => b?.put?.(req) ?? Promise.resolve(UNAVAILABLE),
+    restore: (req) => b?.restore?.(req) ?? Promise.resolve(UNAVAILABLE),
+  };
+}
+
+/** Tests, or a host that wires it another way. */
+export function setBotWorkFolderPort(next: BotWorkFolderPort | null): void {
+  port = next;
+}
+
+/** How many kept versions show before Show more, and how many more it adds. */
+export const KEPT_PAGE = 5;
+
+/** The files of a drop go into the bot's folder. What to say, and how. Photos
+ *  are the message's, so `skipPhotos`. */
+export async function putDrop(botId: string, name: string, registerDrop: () => Promise<string | null>, t: T, p: BotWorkFolderPort = getBotWorkFolderPort()): Promise<{ message: string; level: 'info' | 'error' } | null> {
+  const token = await registerDrop();
+  const r = token ? await p.put({ botId, token, skipPhotos: true }).catch(() => null) : null;
+  if (!r) return { message: t('bots.folder.putFailed'), level: 'error' };
+  if (!r.ok) return { message: r.error, level: 'error' };
+  if (r.refused.length > 0) {
+    const first = r.refused[0];
+    return { message: t(`bots.folder.refused.${first.reason}`, { name: first.name }), level: 'error' };
+  }
+  return r.put.length > 0 ? { message: t('bots.folder.put', { name, files: r.put.join(', ') }), level: 'info' } : null;
+}
+
+export function BotWorkFolder({ botId, t, Row, port: p = getBotWorkFolderPort() }: {
+  botId: string; t: T; port?: BotWorkFolderPort;
+  Row: (props: { label: string; testId?: string; hint?: React.ReactNode; children: React.ReactNode }) => React.ReactElement;
+}): React.ReactElement | null {
+  const [view, setView] = useState<Extract<BotWorkFolderView, { ok: true }> | null>(null);
+  const [shown, setShown] = useState(KEPT_PAGE);
+  const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const reload = useCallback(() => {
+    if (!p.available) return;
+    p.read(botId).then((r) => { if (r?.ok) setView(r); }, () => undefined);
+  }, [p, botId]);
+  useEffect(() => {
+    reload();
+    return getFactoryBotPort().subscribe(reload);
+  }, [reload]);
+  if (!p.available || !view?.available) return null;
+  const act = (run: () => Promise<BotWorkFolderSimpleResult>, failed: string, done?: string): void => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setNote(null);
+    run().then((r) => setNote(r.ok ? (done ? { text: done, failed: false } : null) : { text: r.error, failed: true }), () => setNote({ text: failed, failed: true }))
+      .finally(() => {
+        inFlight.current = false;
+        setBusy(false);
+        reload();
+      });
+  };
+  return (
+    <Row label={t('bots.folder.label')} testId="work-folder" hint={t('bots.folder.hint')}>
+      <div className="flex items-center gap-2" data-bot-work-folder>
+        <span className={`min-w-0 flex-1 truncate text-[12px] ${view.path ? 'font-mono text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`} title={view.path ?? undefined}>{view.path ?? t('bots.folder.none')}</span>
+        <Button size="sm" variant="secondary" disabled={busy} data-testid="bot-work-folder-open" onClick={() => act(() => p.open(botId), t('bots.folder.openFailed'))}>{t('bots.folder.open')}</Button>
+      </div>
+      {view.kept.length > 0 && (
+        <div className="mt-2 text-[12px]" data-bot-kept-files>
+          <span className="text-[var(--text-muted)]">{t('bots.folder.kept')}</span>
+          <ul className="space-y-0.5">
+            {view.kept.slice(0, shown).map((k) => (
+              <li key={k.id} data-bot-kept-file={k.path} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-[var(--text-main)]" title={k.path}>{k.path}</span>
+                <span className="shrink-0 text-[11px] text-[var(--text-muted)]">{timeAgo(k.at)}</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid={`bot-kept-restore-${k.id}`}
+                  aria-label={t('bots.folder.restoreFile', { file: k.path })}
+                  onClick={() => act(() => p.restore({ botId, id: k.id }), t('bots.folder.restoreFailed'), t('bots.folder.restored', { file: k.path }))}
+                  className={`shrink-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-50 ${FOCUS_RING}`}
+                >
+                  {t('bots.folder.restore')}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {view.kept.length > shown && (
+            <button type="button" data-testid="bot-kept-more" onClick={() => setShown((n) => n + KEPT_PAGE)} className={`mt-0.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}>{t('bots.commands.showMore')}</button>
+          )}
+        </div>
+      )}
+      {note && <p role={note.failed ? 'alert' : 'status'} className={`mt-1 text-[11px] ${note.failed ? 'text-[var(--accent-red)]' : 'text-[var(--text-muted)]'}`}>{note.text}</p>}
+    </Row>
+  );
+}

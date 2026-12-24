@@ -63,6 +63,7 @@ import { IconFanOut, IconGear, IconImage, IconPlus } from '../icons';
 import { ChatAttachmentChips } from '../Chat/ChatAttachmentViews';
 import { spliceAtCaret, type ChatAttachment } from '../Chat/chatAttachments';
 import { DictationButton, dictationAvailable } from '../Dictation/DictationButton';
+import { getBotWorkFolderPort, putDrop } from './BotWorkFolder';
 import { CardPhotos, ROOM_PHOTO_LIMIT, isRoomPhotoPath, photoOnlyCard, registerBotsDropTarget } from './BotsPhotos';
 import BotsFilePanel, { CardFiles, type OpenRoomFile } from './BotsFiles';
 import { renderBrainMarkdown, type MarkdownOptions } from '../shared/BrainMarkdown';
@@ -1715,9 +1716,18 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     }
     inputRef.current?.focus();
   }, [refusal, t]);
-  const addPhotosRef = useRef(addPhotos);
-  addPhotosRef.current = addPhotos;
-  useEffect(() => (readOnly ? undefined : registerBotsDropTarget((paths) => void addPhotosRef.current(paths))), [readOnly]);
+  // In a bot's 1:1, dropped files that are no photos go into its work folder.
+  const takeDrop = (paths: string[], registerDrop?: () => Promise<string | null>): void => {
+    const files = paths.filter((p) => !isRoomPhotoPath(p));
+    const bot = conversation.kind === 'bot' && conversation.row.bot.engine.kind === 'claude-sdk' && registerDrop && getBotWorkFolderPort().available ? conversation.row.bot : null;
+    if (refusal || !bot || !registerDrop || files.length === 0) { void addPhotos(paths); return; }
+    const photosToo = paths.filter(isRoomPhotoPath);
+    if (photosToo.length > 0) void addPhotos(photosToo);
+    void putDrop(bot.id, bot.name, registerDrop, t).then((said) => { if (said) useStore.getState().pushToast(said); });
+  };
+  const takeDropRef = useRef(takeDrop);
+  takeDropRef.current = takeDrop;
+  useEffect(() => (readOnly ? undefined : registerBotsDropTarget((paths, registerDrop) => takeDropRef.current(paths, registerDrop))), [readOnly]);
   const pickPhotos = useCallback(async () => {
     const bridge = api === undefined ? roomsApi() : api;
     const picked = await bridge?.pickAttachments?.().catch(() => null);

@@ -315,6 +315,19 @@ async function exchangePairCode(
   return { ok: true, token: parsed.token };
 }
 
+// A send names an OS drop by the token preload asked for when the drop
+// happened (REMOTE_DROP_REGISTER), never by a path. One use each.
+const dropTokens = new Map<string, { senderId: number; paths: string[]; expiresAt: number }>();
+
+/** The paths of a drop on the window `senderId`, taken once (a bot's work
+ *  folder takes dropped files too, pipe/handlers/workFolder.rpc.ts). */
+export function takeDroppedPaths(token: unknown, senderId: number): string[] | null {
+  const drop = typeof token === 'string' ? dropTokens.get(token) : undefined;
+  if (!drop || drop.senderId !== senderId || drop.expiresAt <= Date.now()) return null;
+  dropTokens.delete(token as string);
+  return drop.paths;
+}
+
 export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => void {
   const { store, attachments } = deps;
   const makeAttentionSubscriber =
@@ -334,9 +347,6 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
   // Same lifetime as allowInputCache. A miss is probed before a send; a host's
   // 403 `uploads-disabled:` is written back, so the next send asks no one.
   const uploadGrantsCache = new Map<string, UploadGrants>(); // hostId -> upload grants
-  // A send names an OS drop by the token preload asked for when the drop
-  // happened (REMOTE_DROP_REGISTER), never by a path. One use each.
-  const dropTokens = new Map<string, { senderId: number; paths: string[]; expiresAt: number }>();
   // The send in flight per stream (one at a time per pane), and which view
   // started it: closing that view or the stream stops it.
   const sendsInFlight = new Map<string, { viewer: string; controller: AbortController }>(); // stream attachId -> send

@@ -9,23 +9,31 @@
 // The module also says a routine's refused write to the owner, one line per
 // run (botFiles.ts setRoutineWriteNotice).
 
-import { shell } from 'electron';
-import { FOLDER_RPC, type FolderMoveResult } from '../../../shared/botWorkFolder';
+import { dialog, ipcMain, shell, type BrowserWindow, type OpenDialogOptions } from 'electron';
+import { BOT_ID_RE, type BotProfile } from '../../../shared/bot';
+import { BOT_WORK_FOLDER_IPC, FOLDER_RPC, type BotWorkFolderPutResult, type BotWorkFolderSimpleResult, type BotWorkFolderView, type BotWorkRootView, type FolderMoveResult } from '../../../shared/botWorkFolder';
+import { dataSuffix } from '../../../shared/constants';
 import { dmThreadId } from '../../../shared/room';
+import { accountConfigDirsDefault } from '../../agents/botWorkerFence';
 import type { RpcContext } from '../../../shared/rpc';
 import { botCwd } from '../../factory/BotRuntime';
 import { BOT_SWITCHED_OFF, logBotExecDecision } from '../../factory/botExec';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { getBotFileRecords } from '../../factory/botFileRecords';
 import { sayRoutineRefusal, setRoutineWriteNotice } from '../../factory/botFiles';
+import { keptVersions, putFiles, restoreVersion } from '../../factory/botFolderOwner';
+import { chooseRoot, readRootChoice, resetRoot } from '../../factory/botRootChoice';
+import { botSandboxDenyRead } from '../../factory/botExecSandbox';
 import { moveInFolder } from '../../factory/botFolderMove';
 import { noticeBot } from '../../factory/botNotices';
 import { getBotStore } from '../../factory/botStore';
-import { ensureBotWorkFolder, type WorkFolder } from '../../factory/botWorkFolder';
+import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, type WorkFolder } from '../../factory/botWorkFolder';
 import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/factoryHost';
 import { getFactLog } from '../../factory/factLog';
 import { guestGateProvenance, lookGate } from '../../factory/wakeTaint';
 import { getWakeQueue } from '../../factory/wakeQueue';
+import { takeDroppedPaths } from '../../ipc/handlers/remote.handler';
+import { isMainWindowSender } from '../../ipc/mainWindowSender';
 
 export interface FolderHandlerDeps {
   wmuxDir: () => string;
@@ -67,18 +75,128 @@ export async function handleFolderMove(raw: unknown, ctx: RpcContext | undefined
   }
 }
 
+const DENIED = { ok: false as const, error: 'only the wmux window may do this' };
+const NO_BOT = { ok: false as const, error: 'no such bot' };
+
+export interface WorkFolderIpcDeps {
+  wmuxDir: () => string;
+  bot: (botId: string) => BotProfile | null;
+  folder: (botId: string) => WorkFolder;
+  /** shell.openPath: '' when it opened. */
+  open: (abs: string) => Promise<string>;
+  /** The folder the owner picks; null: none. */
+  pick: () => Promise<string | null>;
+  dropped?: (token: unknown, senderId: number) => string[] | null;
+}
+
+type Sender = Parameters<typeof isMainWindowSender>[0];
+
+/** The bodies of the owner's handlers. The folder is always main's own, of the
+ *  bot named; the window names no path. */
+export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, deps: WorkFolderIpcDeps) {
+  const named = (e: Sender, req: unknown): { bot: BotProfile; req: Record<string, unknown> } | { ok: false; error: string } => {
+    if (!isMainWindowSender(e, getWindow())) return DENIED;
+    const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : {};
+    const bot = typeof r.botId === 'string' && BOT_ID_RE.test(r.botId) ? deps.bot(r.botId) : null;
+    return bot ? { bot, req: r } : NO_BOT;
+  };
+  const withFolder = (e: Sender, req: unknown): { bot: BotProfile; req: Record<string, unknown>; folder: string } | { ok: false; error: string } => {
+    const n = named(e, req);
+    if ('error' in n) return n;
+    if (n.bot.engine.kind !== 'claude-sdk') return { ok: false, error: 'This bot keeps no files.' };
+    const f = deps.folder(n.bot.id);
+    return f.ok ? { ...n, folder: f.path } : { ok: false, error: `The work folder cannot be used: ${f.reason}.` };
+  };
+  const rootView = (): BotWorkRootView => {
+    try {
+      return { ok: true, path: botWorkRoot(undefined, undefined, deps.wmuxDir()), chosen: readRootChoice(deps.wmuxDir()).root !== null };
+    } catch {
+      return { ok: false, error: 'The place of the bots\' files could not be read.' };
+    }
+  };
+  return {
+    root: async (e: Sender): Promise<BotWorkRootView> => (isMainWindowSender(e, getWindow()) ? rootView() : DENIED),
+    chooseRoot: async (e: Sender): Promise<BotWorkRootView> => {
+      if (!isMainWindowSender(e, getWindow())) return DENIED;
+      const picked = await deps.pick();
+      if (!picked) return rootView();
+      const secrets = botSandboxDenyRead({ botDir: '', wmuxDir: deps.wmuxDir(), env: process.env, accountConfigDirs: accountConfigDirsDefault() })
+        .filter((p) => !botWorkRoots(undefined, undefined, deps.wmuxDir()).includes(p));
+      const r = chooseRoot(deps.wmuxDir(), picked, secrets, dataSuffix());
+      return r.ok ? rootView() : r;
+    },
+    resetRoot: async (e: Sender): Promise<BotWorkRootView> => {
+      if (!isMainWindowSender(e, getWindow())) return DENIED;
+      const r = resetRoot(deps.wmuxDir());
+      return r.ok ? rootView() : r;
+    },
+    read: async (e: Sender, req: unknown): Promise<BotWorkFolderView> => {
+      const n = named(e, req);
+      if ('error' in n) return n;
+      const folder = n.bot.folder?.path ?? null;
+      return { ok: true, available: n.bot.engine.kind === 'claude-sdk', path: folder, kept: keptVersions(deps.wmuxDir(), n.bot.id, folder) };
+    },
+    open: async (e: Sender, req: unknown): Promise<BotWorkFolderSimpleResult> => {
+      const n = withFolder(e, req);
+      if ('error' in n) return n;
+      const failed = await deps.open(n.folder);
+      return failed ? { ok: false, error: `The folder could not be opened: ${failed}` } : { ok: true };
+    },
+    put: async (e: Sender, req: unknown): Promise<BotWorkFolderPutResult> => {
+      const n = withFolder(e, req);
+      if ('error' in n) return n;
+      const paths = (deps.dropped ?? takeDroppedPaths)(n.req.token, e.sender.id);
+      if (!paths) return { ok: false, error: 'Drop the files again.' };
+      return putFiles(n.folder, paths, { skipPhotos: n.req.skipPhotos === true });
+    },
+    restore: async (e: Sender, req: unknown): Promise<BotWorkFolderSimpleResult> => {
+      const n = withFolder(e, req);
+      if ('error' in n) return n;
+      return restoreVersion(deps.wmuxDir(), n.bot.id, n.folder, typeof n.req.id === 'string' ? n.req.id : '', getBotFileRecords(deps.wmuxDir()));
+    },
+  };
+}
+
+/** An isolated instance (WMUX_DATA_SUFFIX) started with WMUX_TEST_BOT_ROOT
+ *  takes that folder instead of asking, so a live check can drive the picker. */
+async function pickFolder(getWindow: () => BrowserWindow | null): Promise<string | null> {
+  const test = process.env.WMUX_DATA_SUFFIX ? process.env.WMUX_TEST_BOT_ROOT : undefined;
+  if (test) return test;
+  const opts: OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] };
+  const win = getWindow();
+  const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled ? null : r.filePaths[0] ?? null;
+}
+
+function registerWorkFolderIpc(getWindow: () => BrowserWindow | null, deps: WorkFolderIpcDeps): () => void {
+  const h = workFolderIpcHandlers(getWindow, deps);
+  const off = (): void => { for (const c of Object.values(BOT_WORK_FOLDER_IPC)) ipcMain.removeHandler(c); };
+  off();
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.read, h.read);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.open, h.open);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.put, h.put);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.restore, h.restore);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.root, h.root);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.chooseRoot, h.chooseRoot);
+  ipcMain.handle(BOT_WORK_FOLDER_IPC.resetRoot, h.resetRoot);
+  return off;
+}
+
 registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>, deps) => {
+  let offIpc: (() => void) | null = null;
+  const folderOf = (botId: string): WorkFolder => {
+    const store = getBotStore();
+    const bot = store?.get(botId);
+    return store && bot ? ensureBotWorkFolder(bot, (folder) => store.setFolder(botId, folder).ok) : { ok: false, reason: 'the bots are not running yet' };
+  };
   router.register(FOLDER_RPC.move, async (raw, ctx?: RpcContext) => handleFolderMove(raw, ctx, {
     wmuxDir: deps.wmuxDir,
-    folder: (botId) => {
-      const store = getBotStore();
-      const bot = store?.get(botId);
-      return store && bot ? ensureBotWorkFolder(bot, (folder) => store.setFolder(botId, folder).ok) : { ok: false, reason: 'the bots are not running yet' };
-    },
+    folder: folderOf,
     trash: (abs) => shell.trashItem(abs),
   }));
   return {
     start() {
+      offIpc = registerWorkFolderIpc(deps.getMainWindow, { wmuxDir: deps.wmuxDir, bot: (botId) => getBotStore()?.get(botId) ?? null, folder: folderOf, open: (abs) => shell.openPath(abs), pick: () => pickFolder(deps.getMainWindow) });
       setRoutineWriteNotice((botId, wakeId, reason) => {
         const bot = getBotStore()?.get(botId);
         if (!bot) return;
@@ -98,6 +216,8 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
     },
     dispose() {
       setRoutineWriteNotice(null);
+      offIpc?.();
+      offIpc = null;
     },
   };
 });

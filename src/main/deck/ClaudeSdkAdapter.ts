@@ -981,11 +981,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     const stops = this._stops;
     // A repository read never reaches the bots' work folders: what is there
     // may put a mark on the conversation (botFiles.ts).
-    const workRoots = [...(folder ? [path.dirname(folder)] : []), ...botWorkRoots()];
+    const workRoots = (): string[] => [...(folder ? [path.dirname(folder)] : []), ...botWorkRoots()];
     const repoRead = (toolName: string, input: Record<string, unknown>): Decision | null => {
       if (!root) return null;
       const r = evaluateBotRepoRead(toolName, input, root);
-      if (r.ok && workRoots.some((w) => touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), w))) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
+      if (r.ok && workRoots().some((w) => touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), w))) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
       return r;
     };
     const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];

@@ -317,6 +317,17 @@ export class BotFileRecords {
     if (this.unsaved && this.data) this.save(this.data);
   }
 
+  /** The file is the owner's again (they put their version back): nothing is
+   *  recorded at its path. */
+  release(botId: string, rel: string): void {
+    const d = this.load();
+    const files = d?.bots.get(botId);
+    if (!d || !files?.has(keyOf(rel))) return;
+    const next = new Map(files);
+    next.delete(keyOf(rel));
+    this.save({ ...d, bots: new Map(d.bots).set(botId, next) });
+  }
+
   /** What the bot made takes up, of what is still where it is recorded. */
   madeBytes(botId: string, root: string): number {
     let n = 0;

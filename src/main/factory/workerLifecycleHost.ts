@@ -31,7 +31,11 @@ import { lastUserInputAt } from '../notification/idleSuppression';
 import { botWorkerSessionRecord, guardSessionLaunch, noteGuardedLaunchTyped } from '../agents/botWorkerMergeGuard';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotRuntime } from './BotRuntime';
+import { botCommandsEnabled } from './botCommandRules';
+import { getBotFileRecords } from './botFileRecords';
+import { keepResearchResults } from './botResearchResults';
 import { getBotStore } from './botStore';
+import { ensureBotWorkFolder } from './botWorkFolder';
 import { getFactorySettings } from './factorySettings';
 import { getRoomWriter } from './roomWriter';
 import { readTaskFolder, taskFolderFromMissions } from './verifyPreset';
@@ -592,6 +596,14 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       },
       gateRunning: (taskId: string) => getSharedTaskGateRunner()?.isRunning(taskId) === true,
       changed,
+      keepResults: async (entry: LedgerEntry, folder: string) => {
+        const store = getBotStore();
+        const bot = store?.get(entry.dispatch?.origin.botId ?? '');
+        // Switched off, the bot keeps no files: the owner may not want a folder.
+        if (!store || !bot || bot.engine.kind !== 'claude-sdk' || !botCommandsEnabled(bot.id)) return;
+        const f = ensureBotWorkFolder(bot, (made) => store.setFolder(bot.id, made).ok);
+        if (f.ok) await keepResearchResults(entry, folder, { botId: bot.id, folder: f.path, records: getBotFileRecords() });
+      },
       // A kept folder removed after its TTL: one card in the task's thread
       // (recorded when it was kept), else the bot's 1:1 in its room.
       keptFolderCleaned: (c: KeptFolderCleaned) => {

@@ -37,6 +37,7 @@ import { BotConnections } from './BotConnections';
 import { BotRecipeChecklist } from './BotRecipes';
 import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
+import { BotWorkFolder } from './BotWorkFolder';
 import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
@@ -422,6 +423,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 <Row label={t('botsPage.models.workerModel')}>
                   <WorkerModelFields agent={form.workerAgent} model={form.workerModel} effort={form.workerEffort} onModel={(m) => edit({ workerModel: m })} onEffort={(e) => edit({ workerEffort: e })} t={t} />
                 </Row>
+                <BotWorkFolder botId={bot.id} t={t} Row={Row} />
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
                 <LookRows botId={bot.id} t={t} />
                 <Row label={t('botsPage.askers.title')} testId="askers">

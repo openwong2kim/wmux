@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+// The work folder on a bot's page (its path, Open folder, the kept versions
+// with Restore), what a drop on the chat says, and the setting for its place.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BotWorkFolderView } from '../../../../shared/botWorkFolder';
+import { BotRootSetting } from '../../Settings/BotRootSetting';
+import { BotWorkFolder, KEPT_PAGE, putDrop, type BotWorkFolderPort } from '../BotWorkFolder';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const BOT = 'bot-0000000a';
+const t = (key: string, vars?: Record<string, string | number>) => (vars ? `${key} ${Object.values(vars).join(' ')}` : key);
+const Row = ({ label, children }: { label: string; children: React.ReactNode }) => <div data-row={label}>{children}</div>;
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  delete (globalThis as { electronAPI?: unknown }).electronAPI;
+});
+const $ = (sel: string) => host.querySelector(sel) as HTMLElement | null;
+
+function fakePort(view: Partial<Extract<BotWorkFolderView, { ok: true }>> = {}, over: Partial<BotWorkFolderPort> = {}): BotWorkFolderPort {
+  return {
+    available: true,
+    read: async () => ({ ok: true, available: true, path: '/h/wmux/bots/Desk', kept: [], ...view }),
+    open: vi.fn(async () => ({ ok: true as const })),
+    put: vi.fn(async () => ({ ok: true as const, put: ['a.pdf'], refused: [] })),
+    restore: vi.fn(async () => ({ ok: true as const })),
+    ...over,
+  };
+}
+
+describe('BotWorkFolder', () => {
+  it('shows nothing for a bot that keeps no files', async () => {
+    await act(async () => root.render(<BotWorkFolder botId={BOT} t={t} Row={Row} port={fakePort({ available: false })} />));
+    expect(host.innerHTML).toBe('');
+  });
+
+  it('shows the path, or that there is none yet, and opens it', async () => {
+    const port = fakePort();
+    await act(async () => root.render(<BotWorkFolder botId={BOT} t={t} Row={Row} port={port} />));
+    expect($('[data-bot-work-folder]')?.textContent).toContain('/h/wmux/bots/Desk');
+    expect($('[data-bot-kept-files]')).toBeNull();
+    await act(async () => $('[data-testid="bot-work-folder-open"]')!.click());
+    expect(port.open).toHaveBeenCalledWith(BOT);
+    await act(async () => root.render(<BotWorkFolder key="none" botId={BOT} t={t} Row={Row} port={fakePort({ path: null })} />));
+    expect($('[data-bot-work-folder]')?.textContent).toContain('bots.folder.none');
+  });
+
+  it('lists kept versions a page at a time and puts one back; a refusal is said', async () => {
+    const kept = Array.from({ length: KEPT_PAGE + 2 }, (_, i) => ({ id: `k${i}`, path: `f${i}.md`, size: 1, at: Date.now() }));
+    const port = fakePort({ kept });
+    await act(async () => root.render(<BotWorkFolder botId={BOT} t={t} Row={Row} port={port} />));
+    expect(host.querySelectorAll('[data-bot-kept-file]')).toHaveLength(KEPT_PAGE);
+    await act(async () => $('[data-testid="bot-kept-more"]')!.click());
+    expect(host.querySelectorAll('[data-bot-kept-file]')).toHaveLength(KEPT_PAGE + 2);
+    await act(async () => $('[data-testid="bot-kept-restore-k1"]')!.click());
+    expect(port.restore).toHaveBeenCalledWith({ botId: BOT, id: 'k1' });
+    expect($('[role="status"]')?.textContent).toBe('bots.folder.restored f1.md');
+    vi.mocked(port.restore).mockResolvedValueOnce({ ok: false, error: 'It is a link.' });
+    await act(async () => $('[data-testid="bot-kept-restore-k2"]')!.click());
+    expect($('[role="alert"]')?.textContent).toBe('It is a link.');
+  });
+});
+
+it('a drop is named by its token, never by a path, and what happened is said', async () => {
+  const port = fakePort();
+  const drop = (p: BotWorkFolderPort, token: string | null = 'tok') => putDrop(BOT, 'Desk', async () => token, t, p);
+  expect(await drop(port)).toEqual({ message: 'bots.folder.put Desk a.pdf', level: 'info' });
+  expect(port.put).toHaveBeenCalledWith({ botId: BOT, token: 'tok', skipPhotos: true });
+  expect(await drop(port, null)).toMatchObject({ level: 'error' });
+  expect(await drop(fakePort({}, { put: async () => ({ ok: true, put: [], refused: [{ name: 'big.iso', reason: 'size' }] }) }))).toEqual({ message: 'bots.folder.refused.size big.iso', level: 'error' });
+  expect(await drop(fakePort({}, { put: async () => { throw new Error('gone'); } }))).toMatchObject({ level: 'error' });
+});
+
+it('the place of the folders: Use default only once another was picked; a refusal keeps the path', async () => {
+  const chooseRoot = vi.fn(async () => ({ ok: true as const, path: '/d/wmux-bots', chosen: true }));
+  const wf = { root: async () => ({ ok: true, path: '/h/wmux/bots', chosen: false }), chooseRoot, resetRoot: vi.fn(async () => ({ ok: false, error: 'No.' })) };
+  (globalThis as { electronAPI?: unknown }).electronAPI = { factory: { workFolder: wf } };
+  await act(async () => root.render(<BotRootSetting t={t} disabled={false} />));
+  expect(host.textContent).toContain('/h/wmux/bots');
+  expect($('[data-testid="bot-root-reset"]')).toBeNull();
+  await act(async () => $('[data-testid="bot-root-choose"]')!.click());
+  expect(host.textContent).toContain('/d/wmux-bots');
+  await act(async () => $('[data-testid="bot-root-reset"]')!.click());
+  expect($('[role="alert"]')?.textContent).toBe('No.');
+  expect(host.textContent).toContain('/d/wmux-bots');
+});
