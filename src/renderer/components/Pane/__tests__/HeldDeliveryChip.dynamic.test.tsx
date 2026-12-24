@@ -82,4 +82,23 @@ describe('HeldDeliveryChip', () => {
     expect(chip()?.dataset.heldSide).toBe('both');
     expect(chip()?.title).toBe('2 messages wait to be typed here; wmux types them when the agent can take them. Waiting for B.worker');
   });
+
+  it('text of wmux in the input box: the chip says one Enter sends it, for a notice, a stored message, and with others behind it', () => {
+    act(() => root.render(<HeldDeliveryChip ptyId="pty-target" paneId="pane-target" />));
+    const words = 'A message from wmux is in the input box. Press Enter to send it.';
+    for (const held of [
+      [{ ptyId: 'pty-target', taskId: '', count: 1, inBox: true as const }],
+      [{ ptyId: 'pty-target', taskId: 't1', count: 1, inBox: true as const }, { ptyId: 'pty-target', taskId: 't2', count: 2 }],
+    ]) {
+      act(() => useStore.getState().setHeldDeliveries(held));
+      expect(chip()?.textContent).toBe('Press Enter to send');
+      expect(chip()?.title).toBe(words);
+    }
+    // Out of the box: the ones behind it wait as before.
+    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-target', taskId: 't2', count: 2 }]));
+    expect(chip()?.textContent).toBe('2 held');
+    // Another pane's box is not this pane's.
+    act(() => useStore.getState().setHeldDeliveries([{ ptyId: 'pty-other', taskId: '', count: 1, inBox: true }]));
+    expect(chip()).toBeNull();
+  });
 });
