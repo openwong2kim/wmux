@@ -2,6 +2,7 @@ import { useRef, useState, useEffect, useCallback } from 'react';
 import BrowserToolbar from './BrowserToolbar';
 import { useT } from '../../hooks/useT';
 import { useStore } from '../../stores';
+import { useBrowserAgentControl } from '../../hooks/useBrowserAgentControl';
 import { selectHelpRequestForSurface } from '../../stores/slices/browserHelpSlice';
 import type { BrowserHelpOutcome } from '../../../shared/browserHelp';
 import {
@@ -19,6 +20,7 @@ import { splitShownTerminal } from '../Pane/surfaceKinds';
 import { BROWSER_ZOOM_EVENT, stepPageZoom, type BrowserZoomDetail } from '../../../shared/browserZoom';
 import { injectText } from '../AgentToolbar/inject';
 import { IconX } from '../icons';
+import Button from '../ui/Button';
 
 // The <webview> intrinsic comes from @types/react's built-in
 // WebViewHTMLAttributes — with the automatic JSX runtime (React.JSX
@@ -125,6 +127,13 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
   const isPrivate = isPrivateBrowserPartition(partition);
   // A bot's page is main's, in a window of its own (hooks/useBotPages.ts).
   const botPage = !!botOfBrowserPartition(partition);
+  const held = useBrowserAgentControl(surfaceId)?.mode === 'user';
+  const openBotPage = () => {
+    void window.electronAPI.browser.botPages.open(surfaceId, {
+      theme: document.documentElement.getAttribute('data-theme') ?? 'tint',
+      words: { held: t('browser.botPage.held'), handBack: t('browser.agent.handBack'), done: t('browser.help.done'), cancel: t('browser.help.cancel'), asks: t('browser.botPage.asks'), ok: t('browser.botPage.ok') },
+    });
+  };
   const [sessionReady, setSessionReady] = useState(() => !isPrivate || isPrivateSessionReady());
   useEffect(() => {
     if (sessionReady) return;
@@ -932,10 +941,11 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
       <div className="flex-1 relative overflow-hidden" style={{ backgroundColor: 'var(--bg-base)' }}>
         {botPage ? (
         <div className="flex flex-col items-center justify-center gap-1.5 w-full h-full" data-bot-page>
-          <span style={{ fontSize: 13, color: 'var(--text-sub)' }}>{t('browser.botPage')}</span>
+          <span style={{ fontSize: 13, color: 'var(--text-sub)' }}>{t(held ? 'browser.botPage.held' : 'browser.botPage')}</span>
           <span className="text-xs text-[var(--text-muted)] truncate max-w-[80%]" style={{ fontFamily: 'ui-monospace, monospace' }}>
             {initialUrl}
           </span>
+          <Button size="sm" className="mt-2" data-bot-page-open onClick={openBotPage}>{t('browser.botPage.open')}</Button>
         </div>
         ) : !sessionReady ? null : discarded ? (
         <button

@@ -51,7 +51,7 @@ import {
   type BrowserAgentControlState,
   type LentLiveTab,
 } from '../shared/browserAgentControl';
-import { BOT_PAGES_IPC, type BotPageState, type BotTab } from '../shared/botPages';
+import { BOT_PAGES_IPC, type BotPageLook, type BotPageState, type BotTab } from '../shared/botPages';
 import {
   BROWSER_POLICY_IPC,
   type BrowserPolicyReadResult,
@@ -1479,6 +1479,7 @@ const electronAPI = {
     botPages: {
       sync: (tabs: BotTab[]): Promise<unknown> => ipcRenderer.invoke(BOT_PAGES_IPC.sync, tabs),
       navigate: (surfaceId: string, url: string): Promise<unknown> => ipcRenderer.invoke(BOT_PAGES_IPC.navigate, surfaceId, url),
+      open: (surfaceId: string, look: BotPageLook): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(BOT_PAGES_IPC.open, surfaceId, look),
       onChanged: (callback: (state: BotPageState) => void) => {
         const listener = (_e: Electron.IpcRendererEvent, state: BotPageState) => callback(state);
         ipcRenderer.on(BOT_PAGES_IPC.changed, listener);

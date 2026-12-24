@@ -57,6 +57,11 @@ export class FrameSessions {
     return this.byFrame.get(frameId);
   }
 
+  /** The sessions of all frames of another site there are now. */
+  all(): string[] {
+    return [...this.byFrame.values()];
+  }
+
   /** Has every frame of another site, however deep, wait for `prepare` before
    *  its scripts run. Call before the page loads anything. */
   async prepareEach(prepare: (sessionId: string) => Promise<unknown>): Promise<void> {

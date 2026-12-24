@@ -1,5 +1,6 @@
 import type { ElectronAPI, McpRegisterTargetResult, McpTargetStatusPayload } from '../preload/preload';
 import type { QuickLaunchAPI } from '../preload/quickLaunchPreload';
+import type { BotPageAPI } from '../preload/botPagePreload';
 import type { BrokerSetting, BrokerSettingPayload } from './mcpBroker';
 import type {
   AgySensorInstallResult,
@@ -111,6 +112,8 @@ declare global {
   interface Window {
     /** Only in the quick-launch composer window (quickLaunchPreload.ts). */
     quickLaunchAPI: QuickLaunchAPI;
+    /** Only in the bar above a bot's page (botPagePreload.ts). */
+    botPageAPI: BotPageAPI;
     electronAPI: ElectronAPI & {
       /** `registerDrop` names this OS drop to main by a one-use token (sends to another PC's pane). */
       onFileDrop: (callback: (paths: string[], registerDrop: () => Promise<string | null>) => void) => () => void;

@@ -538,6 +538,11 @@ export class WebviewCdpManager {
     this.onWake = hooks.onWake;
   }
 
+  /** Whether an action of an agent's runs on the tab. */
+  isBusy(surfaceId: string): boolean {
+    return (this.guestState.get(surfaceId)?.leases ?? 0) > 0;
+  }
+
   isDiscarded(surfaceId: string): boolean {
     return this.guestState.get(surfaceId)?.discarded === true;
   }

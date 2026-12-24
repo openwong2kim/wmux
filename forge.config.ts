@@ -696,6 +696,12 @@ const config: ForgeConfig = {
           config: 'vite.preload.config.ts',
           target: 'preload',
         },
+        {
+          // The bar above a bot's page: its own, minimal preload too.
+          entry: 'src/preload/botPagePreload.ts',
+          config: 'vite.preload.config.ts',
+          target: 'preload',
+        },
       ],
       renderer: [
         {

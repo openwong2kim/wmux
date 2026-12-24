@@ -2500,6 +2500,18 @@ A pane is a terminal column plus, when it needs one, a work area.
   strip and draw in the left column. Browser, editor, preview, diff and board
   tabs are work surfaces and draw in the work area on the right. A pane holding only one
   kind draws it across the whole pane under one strip, as before.
+- **A bot's browser tab holds no page.** Its area shows one line (who has
+  the page now: the bot, or the person), the address and Open the page
+  (secondary); its row shows the address and Stop / Take
+  over, nothing that acts on a page. Open the page brings the page up in a
+  window of its own, under a 44px bar on `--bg-mantle`: the address with its
+  host in the main text colour and never the page's title, "You have this
+  page. The bot waits." and Hand back (secondary). An open request of the
+  bot's adds a second 44px row: the red dot, its words, Cancel and Done
+  (primary). While it is open, the page's own alert or confirm is a native box
+  on that window: "<host> asks:", the page's words quoted as plain text, OK and
+  Cancel, Cancel the default. The bot is held as long as the window is open; closing it hides
+  the page, then the bot goes on.
 - **One header line.** The work strip sits on the pane header's line, split
   where the body is split: the body's separator continues up through the
   header as the seam between the two strips. Dragging the separator moves

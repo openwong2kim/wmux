@@ -1,0 +1,83 @@
+/* The bar above a bot's page (DESIGN.md, Browser help). The page itself is a
+   view of its own below it, so nothing here may be taller than main's
+   BOT_BAR heights (shared/botPages.ts). */
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-mantle);
+}
+
+.bot-page-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--text-main);
+  border-bottom: 1px solid var(--surface-hairline);
+}
+
+.bot-page-address {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 200px;
+  white-space: nowrap;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.bot-page-address > span {
+  flex: none;
+}
+.bot-page-address strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* Cut at the left: the ellipsis goes where the line ends, and that is left here. */
+  direction: rtl;
+  font-weight: 600;
+  color: var(--text-main);
+}
+.bot-page-address > .bot-page-path {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bot-page-held {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+.bot-page-row button {
+  flex: none;
+}
+
+.bot-page-help {
+  background: var(--bg-surface);
+}
+.bot-page-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-red);
+}
+.bot-page-prompt {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 34px;
+  overflow: hidden;
+  line-height: 17px;
+}
