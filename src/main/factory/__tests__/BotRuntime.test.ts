@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, signedInRefusal } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, signedInRefusal } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -1330,6 +1330,35 @@ describe('BotRuntime', () => {
     again.runtime.wake(id, { threadId: 'general' });
     await settle(10);
     expect(conversationMaybeSignedIn(id)).toBe(false);
+  });
+
+  it('what a conversation read in a connected folder is on disk before the read goes on, and comes back with it', async () => {
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    r.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    r.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    await noteConversationSaved(id, ['connectedRead', 'noSearch']);
+    // Not one tick later: another store reads the file as it is now.
+    const now = new BotSessionStore(botSessionsPath(dir));
+    now.load();
+    expect(now.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    expect(conversationNoted(id, 'noSearch')).toBe(true);
+    again.adapters.at(-1)!.end();
+    await settle(10);
   });
 
   it('a new conversation is not shown what the bot wrote in a marked one, and still is shown the owner\'s words and another bot\'s', async () => {

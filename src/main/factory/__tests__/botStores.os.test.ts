@@ -99,12 +99,19 @@ describe('BotStore', () => {
     const folder = { path: path.join(dir, 'work', 'Desk') };
     expect(store.setFolder(r.bot.id, folder)).toMatchObject({ ok: true, bot: { folder } });
     expect(store.setFolder(r.bot.id, { path: 'relative' }).ok).toBe(false);
+    const connected = [{ path: path.join(dir, 'docs'), access: 'ask' as const, outside: true as const }];
+    expect(store.setConnected(r.bot.id, [...connected, { path: 'relative', access: 'ask' }, { path: path.join(dir, 'new'), access: 'later' as never }])).toMatchObject({ ok: true });
     store.update(r.bot.id, { name: 'Renamed' });
     await store.flush();
     const again = new BotStore(botsFilePath(dir));
     again.load();
-    expect(again.get(r.bot.id)).toMatchObject({ name: 'Renamed', folder });
-    expect(pipeProfile(again.get(r.bot.id)!, { forBot: true }).folder).toBeUndefined();
+    // An access this build does not know is read-only.
+    expect(again.get(r.bot.id)).toMatchObject({ name: 'Renamed', folder, connected: [...connected, { path: path.join(dir, 'new'), access: 'read' }] });
+    expect(pipeProfile(again.get(r.bot.id)!, { forBot: true })).not.toHaveProperty('folder');
+    expect(pipeProfile(again.get(r.bot.id)!, { forBot: true })).not.toHaveProperty('connected');
+    expect(again.setConnected(r.bot.id, []).ok).toBe(true);
+    expect(again.get(r.bot.id)).not.toHaveProperty('connected');
+    await again.flush();
   });
 
   it('a bot added from a file is created off and turned on only with the confirm, which clears the mark', async () => {

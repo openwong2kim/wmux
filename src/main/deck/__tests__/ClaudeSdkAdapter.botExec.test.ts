@@ -31,12 +31,14 @@ vi.mock('../../account/AccountRotationService', () => ({
 
 import { ClaudeSdkAdapter, DEFAULT_ALLOWED_TOOLS, DISALLOWED_TOOLS, BOT_DISALLOWED_TOOLS, BOT_EXEC_PROMPT } from '../ClaudeSdkAdapter';
 import { __resetBotFileRecordsForTesting, getBotFileRecords } from '../../factory/botFileRecords';
+import { GREP_CHECK_MS } from '../../factory/connectedFolders';
+import type { ConnectedFolder } from '../../../shared/botConnectedFolder';
 import type { WorkFolder } from '../../factory/botWorkFolder';
 import type { BrainEvent } from '../BrainAdapter';
 import type { BotBinding } from '../../../shared/bot';
 import type { BotClaudeAuth } from '../../factory/claudeApiKey';
 import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
-import { __resetConversationMarksForTesting, startConversation } from '../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationNoted, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -84,7 +86,7 @@ async function drain(it: AsyncIterable<BrainEvent>): Promise<BrainEvent[]> {
   return out;
 }
 
-async function botOptions(opts: { exec?: boolean; repoRoot?: string; auth?: () => BotClaudeAuth } = {}): Promise<Record<string, unknown>> {
+async function botOptions(opts: { exec?: boolean; repoRoot?: string; auth?: () => BotClaudeAuth; connected?: () => ConnectedFolder[] } = {}): Promise<Record<string, unknown>> {
   let seen: Record<string, unknown> = {};
   const adapter = new ClaudeSdkAdapter({
     bot: {
@@ -94,6 +96,7 @@ async function botOptions(opts: { exec?: boolean; repoRoot?: string; auth?: () =
       wmuxDir: dir,
       repoRoot: opts.repoRoot,
       auth: opts.auth,
+      ...(opts.connected ? { connected: opts.connected, closedToCommands: () => opts.connected!().map((f) => f.path) } : {}),
       ...(opts.exec === undefined ? {} : { exec: async () => (opts.exec ? { ok: true as const, version: '2.1.305' } : { ok: false as const, reason: 'no sandbox' }) }),
     },
     workspaceId: BINDING.workspaceId,
@@ -120,6 +123,64 @@ interface SandboxShape {
   credentials: { envVars: Array<{ name: string; mode: string }> };
 }
 const canUse = (o: Record<string, unknown>) => o.canUseTool as (n: string, i: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+describe('connected folders', () => {
+  const post = (o: Record<string, unknown>) => (o.hooks as { PostToolUse: Array<{ hooks: Hook[]; timeout?: number }> }).PostToolUse[0];
+  const decision = (r: unknown) => (r as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason?: string; updatedInput?: Record<string, unknown> } }).hookSpecificOutput;
+  let docs: string;
+  let list: ConnectedFolder[];
+  beforeEach(() => {
+    const top = fs.realpathSync.native(dir);
+    docs = path.join(top, 'docs');
+    fs.mkdirSync(path.join(docs, 'app'), { recursive: true });
+    fs.writeFileSync(path.join(docs, 'a.md'), 'words');
+    fs.writeFileSync(path.join(docs, 'app', '.eslintrc'), 'words');
+    list = [{ path: docs, access: 'ask' }];
+    setConversationMarkSaver(async () => undefined);
+  });
+
+  it('are read, not written; the repository in one keeps its own rules; commands do not reach them', async () => {
+    const app = path.join(docs, 'app');
+    const o = await botOptions({ exec: true, repoRoot: app, connected: () => list });
+    const pre = preHook(o);
+    const ask = async (tool_name: string, tool_input: Record<string, unknown>) => decision(await pre({ tool_name, tool_input }));
+    expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'allow', updatedInput: { file_path: path.join(docs, 'a.md') } });
+    expect(conversationNoted(BINDING.botId, 'connectedRead')).toBe(true);
+    expect(await ask('Read', { file_path: path.join(app, '.eslintrc') })).toMatchObject({ permissionDecision: 'allow' });
+    fs.writeFileSync(path.join(docs, '.env'), 'x');
+    expect(await ask('Read', { file_path: path.join(docs, '.env') })).toMatchObject({ permissionDecision: 'deny' });
+    expect(await ask('Write', { file_path: path.join(docs, 'n.md'), content: 'x' })).toMatchObject({ permissionDecision: 'deny' });
+    expect((o.sandbox as SandboxShape).filesystem.denyRead).toContain(docs);
+    expect((o.sandbox as SandboxShape).filesystem.allowRead).toEqual([work]);
+    expect(o.systemPrompt).toContain(docs);
+    // Let go in the middle of the turn: at once.
+    list = [];
+    expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'deny' });
+  });
+
+  it('have every search result checked before the model sees it, in time for claude to wait for it', async () => {
+    const o = await botOptions({ connected: () => list });
+    const { hooks: [hook], timeout } = post(o);
+    expect(timeout).toBeGreaterThan(GREP_CHECK_MS / 1000 + 10);
+    const input = { pattern: 'x', path: docs };
+    expect(decision(await preHook(o)({ tool_name: 'Grep', tool_input: input, tool_use_id: 'c1' }))).toMatchObject({ permissionDecision: 'allow' });
+    const result = (content: string) => ({ mode: 'content', filenames: [], content });
+    expect(await hook({ tool_name: 'Grep', tool_input: input, tool_use_id: 'c1', tool_response: result(`${path.join(docs, 'a.md')}:1:words`) })).toEqual({});
+    fs.writeFileSync(path.join(docs, '.token'), 'dummy');
+    for (const tool_use_id of ['c1', undefined]) {
+      const kept = await hook({ tool_name: 'Grep', tool_input: input, tool_use_id, tool_response: result(`${path.join(docs, '.token')}:1:dummy`) });
+      expect(kept).toMatchObject({ hookSpecificOutput: { updatedToolOutput: { mode: 'content', filenames: [], content: expect.stringContaining('left out') } } });
+      expect(JSON.stringify(kept)).not.toContain('dummy');
+    }
+  });
+
+  it('are none in a turn without a work folder', async () => {
+    folderMade = { ok: false, reason: 'x' };
+    const o = await botOptions({ connected: () => list });
+    expect(o.tools).toEqual([]);
+    expect(o.systemPrompt).not.toContain(docs);
+  });
+});
 
 describe('bot options with commands', () => {
   it('a stop while the sandbox is still being checked sends nothing', async () => {

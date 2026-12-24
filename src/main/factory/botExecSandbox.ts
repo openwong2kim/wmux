@@ -11,7 +11,7 @@
 //     command, botExec.ts);
 //   - files: writes only in the bot's work folder; no reads anywhere in the
 //     home folder and on no other drive (deny by default, DRIVE_ROOTS)
-//     except that one, and the bot's repository when it is on a drive. That
+//     except that one; a repository is read with the file tools. That
 //     includes claude's shell snapshots: the folder holds one per session of
 //     every project, the file name is chosen at random when claude starts,
 //     and no setting moves or turns them off (only CLAUDE_CONFIG_DIR, which
@@ -87,9 +87,6 @@ export interface BotSandboxInput {
   botDir: string;
   /** A folder they do neither in: the bot's hidden one, the session's cwd. */
   hiddenDir?: string;
-  /** The bot's repository: read where it lies on another drive, as nothing
-   *  under the home folder is. */
-  repoRoot?: string;
   /** Folders of the owner's no command reads (connectedFolders.ts). */
   closed?: readonly string[];
   /** wmux's data folder. */
@@ -176,24 +173,8 @@ export function botSandboxDenyRead(input: BotSandboxInput): string[] {
 /** Where macOS, Linux and WSL mount other drives (on WSL, Windows' own). */
 export const DRIVE_ROOTS: readonly string[] = ['/Volumes', '/mnt', '/media', '/run/media'];
 
-const isUnder = (root: string, p: string): boolean => p === root || p.startsWith(root.endsWith('/') ? root : `${root}/`);
-
-/** The bot's repository, by its real path, when it is on another drive. */
-function repoOnDrive(input: BotSandboxInput): string[] {
-  if (!input.repoRoot) return [];
-  try {
-    const real = fs.realpathSync.native(input.repoRoot);
-    const home = fs.realpathSync.native(input.home ?? os.homedir());
-    return DRIVE_ROOTS.some((d) => isUnder(d, real) && real !== d) && !isUnder(home, real) && !isUnder(real, home)
-      // What is opened here wins over every deny.
-      && !(input.closed ?? []).some((c) => isUnder(c, real) || isUnder(real, c)) ? [real] : [];
-  } catch {
-    return [];
-  }
-}
-
-/** The SDK `sandbox` option of a bot session that runs commands. Reads the
- *  disk for the token paths and the repository's real path. */
+/** The SDK `sandbox` option of a bot session that runs commands. Pure apart
+ *  from the token path helpers. */
 export function botSandboxSettings(input: BotSandboxInput): Record<string, unknown> {
   return {
     enabled: true,
@@ -209,9 +190,8 @@ export function botSandboxSettings(input: BotSandboxInput): Record<string, unkno
       // The drives are no part of botSandboxDenyRead: workers' fences and the
       // choice of the bots' place use that list too.
       denyRead: [...botSandboxDenyRead(input), ...DRIVE_ROOTS, ...(input.closed ?? [])],
-      // Re-opened inside what is denied: the bot's work folder, and its
-      // repository on another drive.
-      allowRead: [input.botDir, ...repoOnDrive(input)],
+      // Re-opened inside what is denied: the bot's work folder only.
+      allowRead: [input.botDir],
       // The session's cwd, which claude would open to writes.
       ...(input.hiddenDir ? { denyWrite: [input.hiddenDir] } : {}),
     },

@@ -537,7 +537,7 @@ const BOT_GRANTABLE_TOOLS: readonly string[] = [...BOT_FILE_TOOLS, ...BOT_EXEC_T
 
 /** What a bot that may run commands is told (the rest is decided by main). */
 export const BOT_EXEC_PROMPT =
-  'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder or another drive but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository under the home folder: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
+  'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder or another drive but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
 const FOLDER_MOVE_TOOL = 'mcp__wmux__folder_move';
 
@@ -1171,11 +1171,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       // A stored bot secret never reaches the model in a tool's result: the
       // result goes on with each value replaced by its marker.
       const replaced = (out: unknown): Record<string, unknown> => (out === undefined ? {} : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: out } });
-      const redacted = (): Record<string, unknown> => {
+      const redacted = (result: unknown = hookInput.tool_response): Record<string, unknown> => {
         try {
           // A read may be a window of a file (offset/limit): pieces of a
           // value at its edges, and lines inside one, are masked too.
-          const out = redactStoredSecretsDeep(hookInput.tool_response, { edges: true });
+          const out = redactStoredSecretsDeep(result, { edges: true });
           return out === hookInput.tool_response ? {} : replaced(out);
         } catch {
           return replaced(withheldToolOutput(toolName, 'it could not be checked for stored secrets.'));
@@ -1190,10 +1190,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         return folder ? { folder, path: String((hookInput.tool_input as { path?: unknown }).path) } : undefined;
       })();
       if (searched && connectedCtx) {
-        const why = await checkConnectedGrep(hookInput.tool_response, searched.folder, searched.path, connectedCtx).catch(() => 'it could not be checked');
-        if (!why) return redacted();
-        logDenied('Grep', why);
-        return replaced(withheldToolOutput('Grep', `${why}.`));
+        const r = await checkConnectedGrep(hookInput.tool_response, searched.folder, searched.path, connectedCtx).catch(() => ({ ok: false as const, why: 'it could not be checked' }));
+        if (r.ok) return redacted(r.response);
+        logDenied('Grep', r.why);
+        return replaced(withheldToolOutput('Grep', `${r.why}.`));
       }
       let withhold = true;
       try {
@@ -1234,7 +1234,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     } catch {
       accountConfigDirs = [];
     }
-    options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, repoRoot: bot.repoRoot, closed: bot.closedToCommands?.() ?? [], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+    options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, closed: bot.closedToCommands?.() ?? [], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
   /** Bot mode, every session: the engine's web search where the owner

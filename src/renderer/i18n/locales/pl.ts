@@ -3164,7 +3164,7 @@ export const pl = {
   'room.notice.bot.error': "{bot} napotkał błąd",
   'room.notice.bot.signedOut': "{bot} jest wylogowany z Claude",
   'room.notice.conversation.refused': "{bot} nie może zrobić tu wszystkiego",
-  'room.notice.conversation.refused.body': "Bot przeczytał tu tekst z zewnątrz lub dane z zalogowanego konta, więc części rzeczy nie robi. W nowej rozmowie dostanie Twoją wiadomość ponownie, bez tego, co przeczytał. Ten czat zostaje.",
+  'room.notice.conversation.refused.body': "Bot przeczytał tu tekst z zewnątrz, dane z zalogowanego konta lub folder wyłączony z wyszukiwania, więc części rzeczy nie robi. W nowej rozmowie dostanie Twoją wiadomość ponownie, bez tego, co przeczytał. Ten czat zostaje.",
   'room.signIn': "Zaloguj się",
   'room.notice.worker.reportAfterEnd': "Worker zadania \"{title}\" zgłosił się po jego zakończeniu",
   'room.notice.worker.reportAfterEnd.body': "Zadanie było już zakończone, więc zgłoszenia nie zapisano i zadanie pozostaje bez zmian. Bot, który je uruchomił, został wybudzony z wiadomością workera.",

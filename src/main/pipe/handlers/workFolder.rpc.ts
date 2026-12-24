@@ -193,10 +193,14 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
 }
 
 /** An isolated instance (WMUX_DATA_SUFFIX) started with WMUX_TEST_BOT_ROOT
- *  (WMUX_TEST_CONNECT_FOLDER for a folder to connect) takes that folder instead of asking, so a live check can drive the picker. */
-async function pickFolder(getWindow: () => BrowserWindow | null, testVar: 'WMUX_TEST_BOT_ROOT' | 'WMUX_TEST_CONNECT_FOLDER' = 'WMUX_TEST_BOT_ROOT'): Promise<string | null> {
-  const test = process.env.WMUX_DATA_SUFFIX ? process.env[testVar] : undefined;
-  if (test) return test;
+ *  takes that folder instead of asking, so a live check can drive the picker. */
+async function pickFolder(getWindow: () => BrowserWindow | null): Promise<string | null> {
+  const test = process.env.WMUX_DATA_SUFFIX ? process.env.WMUX_TEST_BOT_ROOT : undefined;
+  return test || askFolder(getWindow);
+}
+
+/** The system's own dialog. */
+async function askFolder(getWindow: () => BrowserWindow | null): Promise<string | null> {
   const opts: OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] };
   const win = getWindow();
   const r = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
@@ -255,7 +259,7 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
       offConnected = registerConnectedIpc(deps.getMainWindow, {
         bot: (botId) => getBotStore()?.get(botId) ?? null,
         save: (botId, folders) => getBotStore()?.setConnected(botId, folders).ok === true,
-        pick: () => pickFolder(deps.getMainWindow, 'WMUX_TEST_CONNECT_FOLDER'),
+        pick: () => askFolder(deps.getMainWindow),
         places: () => guardedPlaces(deps.wmuxDir()),
       });
       setRoutineWriteNotice((botId, wakeId, reason) => {

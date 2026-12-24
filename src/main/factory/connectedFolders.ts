@@ -13,7 +13,8 @@
 //     the records hold as outside text (a bot's file the owner moved there),
 //     or the owner said the folder's files count as such;
 //   - a search is checked again by the files its result names, before the
-//     model sees it: what cannot be checked in time is withheld.
+//     model sees it: what is closed is left out of it, and one that cannot be
+//     checked in time is withheld.
 // The disk is looked at by a process of its own with a time limit
 // (folderProbe.ts), never by main. A conversation's marks and notes are on
 // disk before a read is allowed. Commands never get these folders
@@ -185,16 +186,21 @@ export async function decideConnectedRead(toolName: string, input: Record<string
 export const GREP_CHECK_MS = 8_000;
 const CANDIDATES_MAX = 20_000;
 
-/** Why the result of a Grep in `folder` is withheld, or null: it may go on.
- *  `searched`: what was searched; one file was looked at before the call. */
-export async function checkConnectedGrep(response: unknown, folder: ConnectedFolder, searched: string, ctx: ConnectedContext): Promise<string | null> {
-  const failed = 'its files could not be checked in time; search in a subfolder';
-  const check = async (): Promise<string | null> => {
-    const r = response && typeof response === 'object' ? (response as { filenames?: unknown; content?: unknown }) : null;
+export type GrepCheck = { ok: true; response: unknown } | { ok: false; why: string };
+
+/** What of a Grep's result in `folder` goes on: the same object when all of it
+ *  does, one without the files that are closed, or why none does. `searched`:
+ *  what was searched; one file was looked at before the call. */
+export async function checkConnectedGrep(response: unknown, folder: ConnectedFolder, searched: string, ctx: ConnectedContext): Promise<GrepCheck> {
+  const failed: GrepCheck = { ok: false, why: 'its files could not be checked in time; search in a subfolder' };
+  const all: GrepCheck = { ok: true, response };
+  const check = async (): Promise<GrepCheck> => {
+    const r = response && typeof response === 'object' ? (response as { filenames?: unknown; content?: unknown; numLines?: unknown; numFiles?: unknown }) : null;
     if (!r) return failed;
-    const lines = typeof r.content === 'string' ? r.content.split(/\r?\n/).filter((l) => l !== '' && l !== '--') : [];
+    const lines = typeof r.content === 'string' ? r.content.split('\n') : [];
+    const bare = (l: string): boolean => l.trim() === '' || l === '--';
     const listed = Array.isArray(r.filenames) ? r.filenames.filter((f): f is string => typeof f === 'string') : [];
-    if (lines.length === 0 && listed.length === 0) return null;
+    if (lines.every(bare) && listed.length === 0) return all;
     // A line is a path, then `:` or `-`, then more; a name may hold both. Every
     // beginning of it that lies in the folder is asked about.
     const inside = (p: string): boolean => path.isAbsolute(p) && within(folder.path, p);
@@ -212,17 +218,25 @@ export async function checkConnectedGrep(response: unknown, folder: ConnectedFol
     const found = new Map(at.files.map((f) => [f.asked, f]));
     // Content of the one file that was searched carries no name.
     const single = perLine.every((l) => l.length === 0) && listed.length === 0;
-    if (!single && (perLine.some((l) => !l.some((p) => found.has(p))) || listed.some((f) => !found.has(path.resolve(searched, f))))) return failed;
-    for (const f of at.files) {
-      if (!within(folder.path, f.real)) return 'it named a file outside the folder';
-      if (pathRefusal(f.real, folder, ctx) ?? pathRefusal(f.asked, folder, ctx)) return 'it included a file that is closed; search a narrower path or glob';
-    }
-    if (sizes === null || at.files.some((f) => marks(f, ctx.records))) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
-    return null;
+    if (!single && (perLine.some((l, i) => !bare(lines[i]) && !l.some((p) => found.has(p))) || listed.some((f) => !found.has(path.resolve(searched, f))))) return failed;
+    const closed = new Set(at.files.filter((f) => !within(folder.path, f.real) || pathRefusal(f.real, folder, ctx) !== null || pathRefusal(f.asked, folder, ctx) !== null).map((f) => f.asked));
+    if (sizes === null || at.files.some((f) => !closed.has(f.asked) && marks(f, ctx.records))) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
+    if (closed.size === 0) return all;
+    // A line two names fit goes when either is closed.
+    const left = lines.filter((_, i) => !perLine[i].some((p) => closed.has(p)));
+    const names = listed.filter((f) => !closed.has(path.resolve(searched, f)));
+    return {
+      ok: true,
+      response: {
+        ...r,
+        ...(typeof r.content === 'string' ? { content: [...left, 'wmux: results in closed files were left out.'].join('\n'), ...(r.numLines === undefined ? {} : { numLines: left.length + 1 }) } : {}),
+        ...(Array.isArray(r.filenames) ? { filenames: names, ...(listed.length > 0 ? { numFiles: names.length } : {}) } : {}),
+      },
+    };
   };
   let timer: NodeJS.Timeout | undefined;
   try {
-    return await Promise.race([check(), new Promise<string>((done) => { timer = setTimeout(() => done(failed), GREP_CHECK_MS); })]);
+    return await Promise.race([check(), new Promise<GrepCheck>((done) => { timer = setTimeout(() => done(failed), GREP_CHECK_MS); })]);
   } catch {
     return failed;
   } finally {
@@ -253,7 +267,7 @@ export function placeRefusal(real: string, ctx: PlaceContext): string | null {
   if (['/Volumes', '/mnt', '/media', '/run/media'].includes(keyOf(real, 'linux'))) return 'That holds every drive. Pick one of them, or a folder.';
   const library = path.join(home, 'Library');
   const clouds = [path.join(library, 'Mobile Documents'), path.join(library, 'CloudStorage')];
-  if (platform === 'darwin' && (within('/System', real) || within('/Library', real) || within('/private/var', real) || (within(library, real) && !clouds.some((c) => within(c, real))))) return 'That folder is the system\'s or your apps\'. Pick another one.';
+  if (platform === 'darwin' && ((!within(home, real) && ['/System', '/Library', '/private/var'].some((s) => within(s, real))) || (within(library, real) && !clouds.some((c) => within(c, real))))) return 'That folder is the system\'s or your apps\'. Pick another one.';
   const system = platform === 'win32' ? [env.APPDATA, env.LOCALAPPDATA, env.ProgramData, env.SystemRoot, env.ProgramFiles] : [];
   if (system.some((s) => !!s && (within(s, real) || within(real, s)))) return 'That folder is the system\'s or your apps\'. Pick another one.';
   if (within(home, real) && closedNameOf(path.relative(home, real))) return 'That folder holds settings or keys. Pick another one.';

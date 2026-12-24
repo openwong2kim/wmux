@@ -130,39 +130,58 @@ describe('a read in a connected folder', () => {
 
 describe('a search result from a connected folder', () => {
   const check = (response: unknown, searched = folder.path, c = ctx) => checkConnectedGrep(response, folder, searched, c);
-  const content = (...lines: string[]) => ({ mode: 'content', filenames: [], content: lines.join('\n') });
+  const content = (...lines: string[]) => ({ mode: 'content', filenames: [], content: lines.join('\n'), numLines: lines.length });
+  const failed = { ok: false, why: expect.stringContaining('could not be checked') };
 
-  it('goes on when every file it names may be read', async () => {
+  it('goes on as it is when every file it names may be read', async () => {
     const a = put('docs/a-1:b.md');
     const b = put('docs/c d.md');
-    expect(await check(content(`${a}:3:see .env`, `${a}-4-x`, '--', `${b}:1:.bashrc-like`))).toBeNull();
-    expect(await check({ mode: 'files_with_matches', filenames: [a, b] })).toBeNull();
-    expect(await check({ mode: 'count', filenames: [], content: `${a}:2` })).toBeNull();
-    expect(await check(content())).toBeNull();
+    for (const r of [content(`${a}:3:see .env`, `${a}-4-x`, '--', `${b}:1:.bashrc-like`), { mode: 'files_with_matches', filenames: [a, b] }, { mode: 'count', filenames: [], content: `${a}:2` }, content()]) {
+      const c = await check(r);
+      expect(c.ok && c.response).toBe(r);
+    }
     // One file was searched: its lines carry no name, and it was looked at before.
-    expect(await check(content('1:words', '3-more'), a)).toBeNull();
+    expect(await check(content('1:words', '3-more'), a)).toMatchObject({ ok: true });
     expect(mark).not.toHaveBeenCalled();
   });
 
-  it('is withheld with a closed file, another bot\'s, a line of no known file, and when it cannot be checked', async () => {
+  it('leaves out what is closed: hidden, a key\'s, another bot\'s, what leads out', async () => {
     const a = put('docs/a.md');
-    expect(await check(content(`${a}:1:x`, `${put('docs/sub/.token')}:1:x`))).toMatch(/closed/);
-    expect(await check({ filenames: [put('docs/wmux-bots/Other/n.md')] })).toMatch(/closed/);
-    expect(await check(content(`${a}:1:x`, 'who knows'))).toMatch(/could not be checked/);
-    expect(await check(content(`${path.join(folder.path, 'gone.md')}:1:x`))).toMatch(/could not be checked/);
-    expect(await check(null)).toMatch(/could not be checked/);
+    const hidden = put('docs/sub/.token', 'dummy');
+    const other = put('docs/wmux-bots/Other/n.md');
+    const r = await check(content(`${a}:1:x`, `${hidden}:1:dummy`, `${hidden}-2-dummy`, `${other}:1:dummy`));
+    expect(r).toMatchObject({ ok: true, response: { mode: 'content', filenames: [], numLines: 2 } });
+    const said = (r as { response: { content: string } }).response.content;
+    expect(said).toContain(`${a}:1:x`);
+    expect(said).not.toContain('dummy');
+    expect(await check({ mode: 'files_with_matches', numFiles: 3, filenames: [a, hidden, other] })).toEqual({ ok: true, response: { mode: 'files_with_matches', numFiles: 1, filenames: [a] } });
+    if (process.platform !== 'win32') {
+      const link = path.join(folder.path, 'link.md');
+      fs.symlinkSync(put('elsewhere/x.md'), link);
+      expect(await check({ filenames: [link], numFiles: 1 })).toMatchObject({ response: { filenames: [] } });
+      // Two names fit the line, one of them closed.
+      put('docs/sub/.token-9', 'x');
+      expect(JSON.stringify(await check(content(`${hidden}-9-dummy`)))).not.toContain('dummy');
+    }
+  });
+
+  it('is withheld with a line of no known file, and when it cannot be checked', async () => {
+    const a = put('docs/a.md');
+    expect(await check(content(`${a}:1:x`, 'who knows'))).toEqual(failed);
+    expect(await check(content(`${path.join(folder.path, 'gone.md')}:1:x`))).toEqual(failed);
+    expect(await check(null)).toEqual(failed);
     const throws = { ...ctx, probe: (async () => { throw new Error('x'); }) as unknown as typeof probeFolder };
-    expect(await check(content(`${a}:1:x`), folder.path, throws)).toMatch(/could not be checked/);
+    expect(await check(content(`${a}:1:x`), folder.path, throws)).toEqual(failed);
   });
 
   it('marks the conversation for content known as outside text, or is withheld when that cannot be saved', async () => {
     marked('from the web');
     const lines = content(`${put('docs/m.md', 'from the web')}:1:from the web`);
-    expect(await check(lines)).toBeNull();
+    expect(await check(lines)).toMatchObject({ ok: true });
     expect(mark).toHaveBeenCalledTimes(1);
-    expect(await check(lines, folder.path, { ...ctx, mark: async () => { throw new Error('disk'); } })).toMatch(/could not be checked/);
+    expect(await check(lines, folder.path, { ...ctx, mark: async () => { throw new Error('disk'); } })).toEqual(failed);
     // The bot's own work folder lies in it: its files are read as any other.
-    expect(await check({ filenames: [put('docs/wmux-bots/Desk/mine.md')] })).toBeNull();
+    expect(await check({ filenames: [put('docs/wmux-bots/Desk/mine.md')] })).toMatchObject({ ok: true });
   });
 
   it('is withheld past its time', async () => {
@@ -170,7 +189,7 @@ describe('a search result from a connected folder', () => {
     try {
       const r = check(content(`${path.join(folder.path, 'a.md')}:1:x`), folder.path, { ...ctx, probe: (() => new Promise(() => undefined)) as unknown as typeof probeFolder });
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(await r).toMatch(/could not be checked/);
+      expect(await r).toEqual(failed);
     } finally {
       vi.useRealTimers();
     }

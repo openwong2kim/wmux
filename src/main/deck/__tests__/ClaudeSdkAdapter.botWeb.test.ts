@@ -31,8 +31,8 @@ import { ClaudeSdkAdapter } from '../ClaudeSdkAdapter';
 import type { BotBinding } from '../../../shared/bot';
 import { BOT_WEB_LIMITS, BotWebGate, checkWebSearchInput } from '../../factory/botWeb';
 import { setRedactedSecrets } from '../../factory/secretRedaction';
-import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
-import { __resetConversationMarksForTesting, conversationMarks, conversationTainted, holdSignedInForWake, markConversation, maybeSignedInNoted, noteWordsShown, releaseWakeHold, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
+import { WakeTaint, routineHoldsBoth, setWakeTaint } from '../../factory/wakeTaint';
+import { __resetConversationMarksForTesting, conversationMarks, conversationTainted, holdSignedInForWake, markConversation, maybeSignedInNoted, noteConversationSaved, noteWordsShown, releaseWakeHold, setConversationMarkSaver, startConversation, takeMarkRefusals } from '../../factory/conversationMarks';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -107,6 +107,29 @@ async function turn(opts: { web?: () => boolean; exec?: boolean } = {}) {
 const query = { query: 'wmux release notes' };
 
 describe('a bot\'s web search', () => {
+  it('ends after a read in a folder kept out of it, also when resumed, and in a routine that holds both', async () => {
+    setConversationMarkSaver(async () => undefined);
+    const t = await turn({ web: () => true });
+    await noteConversationSaved(BINDING.botId, ['connectedRead']);
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    // The owner's turn goes on after the first search; a routine's does not.
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    expect(routineHoldsBoth(BINDING.botId)).toBeNull();
+    running = wake({ kind: 'routine', routineId: 'r' } as unknown as WakeReason);
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('nobody watches it') });
+    running = wake({ kind: 'human', text: 'run it', source: 'desktop' });
+    await noteConversationSaved(BINDING.botId, ['noSearch']);
+    takeMarkRefusals(BINDING.botId);
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('keeps out of web searches') });
+    expect([...takeMarkRefusals(BINDING.botId)]).toEqual(['noSearch']);
+    // As its saved record brings it back; a new conversation has none of it.
+    startConversation(BINDING.botId, { tainted: false, signedIn: false }, { notes: ['noSearch'] });
+    expect(await t.ask(query)).toMatchObject({ ok: false });
+    startConversation(BINDING.botId, { tainted: false, signedIn: false }, { fresh: true });
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    await t.finish();
+  });
+
   it('the gate itself refuses a guest\'s wake, a look, and a conversation that once ran a wake that could not be told', async () => {
     const mark = vi.fn(async () => undefined);
     const gate = new BotWebGate(BINDING.botId, { enabled: () => true, ended: () => false, mark });

@@ -64,7 +64,7 @@ export function BotConnectedFolders({ botId, t, Row, port: p = getBotConnectedPo
         <div className="text-[var(--text-main)]">{t(`bots.connected.${key}`)}</div>
         <div className="text-[11px] text-[var(--text-muted)]">{t(`bots.connected.${key}Hint`)}</div>
       </div>
-      <Switch checked={on} disabled={busy} aria-label={t(`bots.connected.${key}`)} data-testid={`bot-connected-${key}`} onChange={(next) => act(() => p.set({ botId, path, [key]: next }))} />
+      <Switch checked={on} disabled={busy} aria-label={t(`bots.connected.${key}`)} data-testid={`bot-connected-${key}`} onCheckedChange={(next) => act(() => p.set({ botId, path, [key]: next }))} />
     </div>
   );
   return (

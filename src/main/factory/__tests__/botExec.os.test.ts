@@ -693,20 +693,12 @@ describe('home is denied by default', () => {
 });
 
 describe('other drives', () => {
-  afterEach(() => vi.restoreAllMocks());
   const home = '/Users/someone';
-  const rules = (work: string, repoRoot?: string) => (botSandboxSettings({ botDir: work, wmuxDir: path.join(home, '.wmux'), home, platform: 'darwin', env: {}, listDir: () => [], ...(repoRoot ? { repoRoot } : {}) }) as { filesystem: { denyRead: string[]; allowRead: string[]; allowWrite: string[] } }).filesystem;
 
-  it.skipIf(process.platform === 'win32')('are not read, but for the work folder and the repository there', () => {
-    vi.spyOn(fs.realpathSync, 'native').mockImplementation(((p: string) => (p === '/Volumes/Macintosh HD/Users/someone/proj' ? '/Users/someone/proj' : p === '/Users/someone/link' ? '/Volumes/Disk/real' : p)) as typeof fs.realpathSync.native);
-    const work = '/Users/someone/wmux/bots/Desk';
-    expect(rules(work).denyRead).toEqual(expect.arrayContaining(['/Volumes', '/mnt', '/media', '/run/media']));
+  it('are not read, but for a work folder there', () => {
+    const rules = (work: string) => (botSandboxSettings({ botDir: work, wmuxDir: path.join(home, '.wmux'), home, platform: 'darwin', env: {}, listDir: () => [] }) as { filesystem: { denyRead: string[]; allowRead: string[] } }).filesystem;
+    expect(rules('/Users/someone/wmux/bots/Desk').denyRead).toEqual(expect.arrayContaining(['/Volumes', '/mnt', '/media', '/run/media']));
     expect(rules('/Volumes/Disk/wmux-bots/Desk').allowRead).toEqual(['/Volumes/Disk/wmux-bots/Desk']);
-    // A repository is read there, not written; by its real path.
-    expect(rules(work, '/Volumes/Disk/repo')).toMatchObject({ allowRead: [work, '/Volumes/Disk/repo'], allowWrite: [work] });
-    expect(rules(work, '/Users/someone/link').allowRead).toEqual([work, '/Volumes/Disk/real']);
-    // One under the home folder stays closed to commands, whatever its spelling, and so does a whole mount root.
-    for (const repo of ['/Users/someone/proj', '/Volumes/Macintosh HD/Users/someone/proj', '/Volumes', '/opt/proj']) expect(rules(work, repo).allowRead, repo).toEqual([work]);
   });
 
   it('are no part of the list the workers\' fences use', () => {

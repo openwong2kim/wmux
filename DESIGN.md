@@ -1029,6 +1029,12 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   Photos alone, up to what a message takes, are staged on the message with
   a secondary "Put in its folder" beside them. Delete bot's confirm
   says the folder stays. No fills, no chips.
+- **Connected folders:** under the work folder, one line per folder the
+  owner connected (the path on a main-text mono line, a muted Rules and a
+  muted Disconnect that acts at once), then a secondary "Connect a folder…".
+  Rules opens the folder's two switches under its line, each with a muted
+  hint; one that came on by itself (Downloads) is shown open, with one muted
+  line that says why. A folder that is not taken is one red line.
 - **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
   "Let this bot run commands and keep files" with a
   Switch (on by default; off, the bot holds neither the command nor the file

@@ -358,6 +358,8 @@ export function __resetConversationMarksForTesting(): void {
   ids.clear();
   ofWake.clear();
   maybeSignedIn.clear();
+  notes.clear();
+  unsavedNotes.clear();
   refusedBy.clear();
   listener = null;
 }
