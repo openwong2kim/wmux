@@ -2,7 +2,7 @@ import type { GitSyncStatus } from '../../shared/types';
 import { normalizeWorktreePath } from '../../shared/workTask';
 import { getExecEnv } from '../../shared/execEnv';
 import { BoundedRevalidatingStore } from '../cache/boundedRevalidatingStore';
-import { execInPaneFolder } from './paneFolderExec';
+import { readFilesInPaneFolder } from './paneFolderExec';
 
 /**
  * Sidebar git sync status — dirty count + ahead/behind vs upstream, from one
@@ -86,7 +86,7 @@ export class GitSyncStatusCache {
       cmd: string,
       args: string[],
       opts: { cwd: string; timeout: number; env: NodeJS.ProcessEnv; windowsHide: boolean; maxBuffer: number },
-    ) => Promise<{ stdout: string }> = execInPaneFolder,
+    ) => Promise<{ stdout: string }> = readFilesInPaneFolder,
   ) {}
 
   /**

@@ -4,6 +4,10 @@
 // from the shared PR cache) and the three writes it can start: commit
 // everything, push to the upstream, create a PR.
 //
+// The status is read while the page is open, like the counts beside a pane
+// (metadata/paneFolderExec.ts). The remote is asked for its default branch
+// only on a press of Create PR.
+//
 // Every command is argv (never a shell); a push never prompts and names its
 // refspec, so push.default / remote.*.push cannot publish other branches.
 // Each write is pinned to the branch and HEAD the user saw: it is refused if
@@ -24,6 +28,7 @@ import { getExecEnv } from '../../shared/execEnv';
 import { configuredForge, forgeHosts } from '../../shared/forgeHosts';
 import { ghIssueEnv } from '../github/GhIssueService';
 import { isGithubForgeHost, parseRemoteHost } from '../github/PrProvider';
+import { execInPaneFolder, readFilesInPaneFolder } from '../metadata/paneFolderExec';
 import { prStatusCache } from '../metadata/PrStatusCache';
 import type { PrStatus } from '../../shared/types';
 
@@ -42,8 +47,9 @@ export interface ShipStatus {
   conflicts: number;
   /** A merge or cherry-pick in progress in this worktree. */
   inProgress: boolean;
-  /** The remote's default branch, null when it cannot be read. */
-  defaultBranch: string | null;
+  /** The remote's default branch; null when it was asked and did not tell,
+   *  not there while it would have to be asked. */
+  defaultBranch?: string | null;
   /** The last commit's subject, the Create PR title's starting point. */
   headSubject: string;
   pr: { state: PrStatus['state']; url: string } | null;
@@ -98,7 +104,7 @@ export interface ShipCommitOptions {
 export const SHIP_TEXT_MAX = 10_000;
 /** How long one of ShipActions' git calls may run before it is stopped. */
 export const SHIP_GIT_TIMEOUT_MS = 30_000;
-/** How long a default branch read from the remote (ls-remote) is believed. */
+/** How long a default branch the remote told (ls-remote) is believed. */
 const DEFAULT_BRANCH_TTL_MS = 10 * 60_000;
 
 /** branch / HEAD / upstream / ahead-behind / dirty / conflicts from `git status --porcelain=v2 --branch`. Pure. */
@@ -297,8 +303,12 @@ function folderGone(err: unknown, cwd: string, exists: (p: string) => boolean): 
 /** A git / gh failure in the ship result's shape. */
 type Failed = Extract<ShipActionResult, { ok: false }>;
 
+/** Runs what the page reads by itself, as the counts beside a pane are read. */
+const readRun: Run = (cmd, args, opts) =>
+  (args[0] === 'status' ? readFilesInPaneFolder : execInPaneFolder)(cmd, args, { ...opts, maxBuffer: MAX_OUTPUT });
+
 export class ShipActions {
-  private defaultBranches = new Map<string, { value: string | null; at: number }>();
+  private defaultBranches = new Map<string, { value: string; at: number }>();
 
   constructor(
     private run: Run = spawnRun,
@@ -308,29 +318,39 @@ export class ShipActions {
     private exists: (p: string) => boolean = existsSync,
     /** Streams the secret check's git reads (shared/secretGuard.ts). */
     private gitLines: (cwd: string, env?: NodeJS.ProcessEnv) => GitLines = spawnGitLines,
+    /** Runs the reads of the status. */
+    private runRead: Run = readRun,
   ) {}
 
   /** git with its messages untranslated (LANGUAGE / LC_MESSAGES only: paths
    *  and encodings keep the user's locale), so its output can be classified. */
-  private git(args: string[], cwd: string, timeout = SHIP_GIT_TIMEOUT_MS, extraEnv: NodeJS.ProcessEnv = {}): Promise<{ stdout: string }> {
-    return this.run('git', args, { cwd, env: { ...getExecEnv(), LANGUAGE: 'C', LC_MESSAGES: 'C', ...extraEnv }, timeout });
+  private git(args: string[], cwd: string, timeout = SHIP_GIT_TIMEOUT_MS, extraEnv: NodeJS.ProcessEnv = {}, run = this.run): Promise<{ stdout: string }> {
+    return run('git', args, { cwd, env: { ...getExecEnv(), LANGUAGE: 'C', LC_MESSAGES: 'C', ...extraEnv }, timeout });
   }
 
-  /** origin/HEAD, else the remote's HEAD as ls-remote reports it (cached), else null. */
-  private async defaultBranch(cwd: string): Promise<string | null> {
+  /** git() for what the page reads while it is open. */
+  private read(args: string[], cwd: string): Promise<{ stdout: string }> {
+    return this.git(args, cwd, SHIP_GIT_TIMEOUT_MS, {}, this.runRead);
+  }
+
+  /** origin/HEAD, else the remote's HEAD as ls-remote told it a while ago or,
+   *  with `ask`, tells it now: null when it does not, undefined without `ask`. */
+  private async defaultBranch(cwd: string, ask: boolean): Promise<string | null | undefined> {
     try {
-      const { stdout } = await this.git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd);
+      const { stdout } = await this.read(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd);
       const name = stdout.trim().replace(/^origin\//, '');
       if (name) return name;
-    } catch { /* origin/HEAD not set: ask the remote */ }
+    } catch { /* origin/HEAD not set: only the remote knows */ }
     const hit = this.defaultBranches.get(cwd);
     if (hit && this.now() - hit.at < DEFAULT_BRANCH_TTL_MS) return hit.value;
-    let value: string | null = null;
+    if (!ask) return undefined;
     try {
-      value = parseSymrefHead((await this.git(['ls-remote', '--symref', 'origin', 'HEAD'], cwd, 15_000, { GIT_TERMINAL_PROMPT: '0' })).stdout);
-    } catch { /* unreachable remote: unknown */ }
-    this.defaultBranches.set(cwd, { value, at: this.now() });
-    return value;
+      const value = parseSymrefHead((await this.git(['ls-remote', '--symref', 'origin', 'HEAD'], cwd, 15_000, { GIT_TERMINAL_PROMPT: '0' })).stdout);
+      if (value) this.defaultBranches.set(cwd, { value, at: this.now() });
+      return value;
+    } catch {
+      return null; // unreachable: the next press asks again
+    }
   }
 
   /** A refusal when the secret check found secret files or key-shaped values,
@@ -343,24 +363,26 @@ export class ShipActions {
   /** A merge or cherry-pick in progress in the worktree at `cwd`. */
   private async inProgress(cwd: string): Promise<boolean> {
     try {
-      const { stdout } = await this.git(['rev-parse', '--git-path', 'MERGE_HEAD', '--git-path', 'CHERRY_PICK_HEAD'], cwd);
+      const { stdout } = await this.read(['rev-parse', '--git-path', 'MERGE_HEAD', '--git-path', 'CHERRY_PICK_HEAD'], cwd);
       return stdout.split('\n').map((l) => l.trim()).filter(Boolean).some((p) => this.exists(path.resolve(cwd, p)));
     } catch {
       return false;
     }
   }
 
-  async status(cwd: string): Promise<ShipStatusResult> {
+  /** `ask` on a press of Create PR: the remote is asked for a default branch
+   *  that is not known here. */
+  async status(cwd: string, ask = false): Promise<ShipStatusResult> {
     let parsed: ReturnType<typeof parseStatusV2>;
     try {
-      parsed = parseStatusV2((await this.git(['status', '--porcelain=v2', '--branch'], cwd)).stdout);
+      parsed = parseStatusV2((await this.read(['status', '--porcelain=v2', '--branch', '--ignore-submodules=dirty'], cwd)).stdout);
     } catch (err) {
       return folderGone(err, cwd, this.exists) ? { ok: false, error: failure(err), reason: 'missing-folder' } : { ok: false, error: failure(err) };
     }
     const [inProgress, defaultBranch, headSubject, pr] = await Promise.all([
       this.inProgress(cwd),
-      this.defaultBranch(cwd),
-      this.git(['log', '-1', '--format=%s'], cwd).then(({ stdout }) => stdout.trim()).catch(() => ''),
+      this.defaultBranch(cwd, ask),
+      this.read(['log', '-1', '--format=%s'], cwd).then(({ stdout }) => stdout.trim()).catch(() => ''),
       parsed.branch ? this.prOf(cwd, parsed.branch).catch(() => null) : Promise.resolve(null),
     ]);
     return {
@@ -487,7 +509,7 @@ export class ShipActions {
         // The commits the PR shows: not on its base (gh's own per-branch
         // gh-merge-base, else the default branch).
         const pinned = await this.git(['config', '--get', `branch.${expect.branch}.gh-merge-base`], cwd).then(({ stdout }) => stdout.trim(), () => '');
-        const base = pinned || await this.defaultBranch(cwd);
+        const base = pinned || await this.defaultBranch(cwd, true);
         const run = this.gitLines(cwd);
         const refused = this.secretRefusal(
           await scanCommits(run, await reviewRange(run, expect.head, base ? `refs/remotes/origin/${base}` : null)),
