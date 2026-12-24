@@ -692,6 +692,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
         canGoForward={canGoForward}
         isActive={isActive}
         isPrivate={isPrivate}
+        addressOnly={botPage}
         inspecting={inspecting}
         surfaceId={surfaceId}
         agentStatusHidden={!!helpRequest}

@@ -59,6 +59,7 @@ const DISCARD_AFTER_MS =
 // after the wake signal. Longer than waitForTarget's default 5s because the
 // page has to fully reload before dom-ready re-registers it.
 const WAKE_TIMEOUT_MS = 15_000;
+const MAX_EARLY_NOTES = 5;
 
 /**
  * Workspace ownership test for a target or guest (#695).
@@ -185,6 +186,8 @@ export class WebviewCdpManager {
     this.dialogNoteSink = fn;
   }
 
+  private readonly earlyNotes = new Map<string, GuestDialogNote[]>();
+
   private readonly dialogs = new GuestDialogs({
     answer: async (surfaceId, accept, text) => {
       const session = this.sessions.get(surfaceId);
@@ -198,6 +201,9 @@ export class WebviewCdpManager {
     note: (surfaceId, note) => {
       const session = this.sessions.get(surfaceId);
       if (session) this.dialogNoteSink?.(session.webContentsId, note);
+      // A bot's page is given out only once its first address is on its way;
+      // what it asked until then is told then.
+      else if (this.guestState.get(surfaceId)?.botId) this.earlyNotes.set(surfaceId, [...(this.earlyNotes.get(surfaceId) ?? []), note].slice(-MAX_EARLY_NOTES));
     },
     sheets: this.guestSheets(),
   });
@@ -231,7 +237,7 @@ export class WebviewCdpManager {
   }
 
   /** The answer to a question a bot's page asks (BotPages.ts). */
-  answerDialog(surfaceId: string, type: string, message: string, held: boolean): { accept: boolean; text?: string } {
+  answerDialog(surfaceId: string, type: string, message: string, held: boolean): { accept: boolean; text?: string; flood?: boolean } {
     return this.dialogs.decide(surfaceId, type, message, held);
   }
 
@@ -407,6 +413,8 @@ export class WebviewCdpManager {
     } catch (err) {
       console.warn('[WebviewCdpManager] capture attach failed:', err);
     }
+    for (const note of this.earlyNotes.get(surfaceId) ?? []) this.dialogNoteSink?.(webContentsId, note);
+    this.earlyNotes.delete(surfaceId);
 
     const pending = this.waiters.get(surfaceId);
     if (pending) {
@@ -544,12 +552,14 @@ export class WebviewCdpManager {
   forget(surfaceId: string): void {
     const gs = this.guestState.get(surfaceId);
     if (gs) gs.discarded = false;
+    this.earlyNotes.delete(surfaceId);
   }
 
   /** A bot's tab that exists without a page (BotPages.ts): the next call that
    *  needs one wakes it. */
   noteAsleep(surfaceId: string, botId: string, workspaceId: string): void {
-    if (this.sessions.has(surfaceId)) return;
+    // Its last page may still be on its way out.
+    this.unregister(surfaceId);
     Object.assign(this.ensureGuestState(surfaceId), { discarded: true, visible: false, botId, workspaceId });
     // A call may wait for the tab already: the window answers it before it tells of the tab.
     if (this.waiters.has(surfaceId)) void this.ensureAwake(surfaceId, workspaceId);

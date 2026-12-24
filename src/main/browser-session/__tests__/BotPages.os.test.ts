@@ -20,7 +20,7 @@ vi.mock('electron', () => {
       let gone = false;
       this.webContents = {
         id: ids++, handlers, loadURL: vi.fn(async () => undefined), close: vi.fn(() => { gone = true; }), isDestroyed: () => gone,
-        on: (name: string, fn: (...args: unknown[]) => void) => { handlers.set(name, fn); }, once: vi.fn(), setWindowOpenHandler: vi.fn(),
+        on: (name: string, fn: (...args: unknown[]) => void) => { handlers.set(name, fn); }, once: vi.fn(), setWindowOpenHandler: vi.fn(), setAudioMuted: vi.fn(),
         listenerCount: (name: string) => (name === '-run-dialog' && made.asks ? 1 : 0), removeAllListeners: (name: string) => { handlers.delete(name); },
         debugger: { isAttached: () => true, on: (name: string, fn: (...args: unknown[]) => void) => { if (name !== 'message') return; const before = handlers.get('debugger'); handlers.set('debugger', (...args) => { before?.(...args); fn(...args); }); }, sendCommand: vi.fn(async () => ({})) },
       } as never;
@@ -33,7 +33,7 @@ vi.mock('../../spellcheckSetting', () => ({ spellcheckEnabled: () => false }));
 
 import { setBotBrowserClearer } from '../botBrowserSession';
 import { readBotTabs, type BotTab } from '../../../shared/botPages';
-import { BotPages } from '../BotPages';
+import { BotPages, REFUSED_COMMANDS_JS } from '../BotPages';
 import { guestPreferences } from '../guestPage';
 
 const TAB: BotTab = { surfaceId: 's1', workspaceId: 'ws', partition: 'persist:wmux-bot-0000beef', url: 'https://example.com/a' };
@@ -41,7 +41,7 @@ const platform = process.platform;
 const on = (p: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value: p });
 
 function rig() {
-  const deps = { asleep: vi.fn(), register: vi.fn(async () => undefined), forget: vi.fn(), changed: vi.fn(), answer: vi.fn(() => ({ accept: true, text: 'typed' })), refused: vi.fn() };
+  const deps = { asleep: vi.fn(), register: vi.fn(async () => undefined), forget: vi.fn(), changed: vi.fn(), answer: vi.fn((): { accept: boolean; text?: string; flood?: boolean } => ({ accept: true, text: 'typed' })), refused: vi.fn() };
   return { deps, pages: new BotPages(deps) };
 }
 
@@ -97,7 +97,11 @@ describe('BotPages', () => {
     expect([made.views[0].webContents.close.mock.calls.length, made.windows.map((w) => w.destroyed)]).toEqual([1, [true, false]]);
     pages.closeAll();
     expect(made.windows.map((w) => w.destroyed)).toEqual([true, true]);
-    expect(pages.has('s2')).toBe(true);
+    // The tab is there, asleep; it wakes only if the app stays after all.
+    expect(deps.asleep).toHaveBeenLastCalledWith('s2', 'bot-0000beef', 'ws');
+    expect(pages.wake('s2')).toBe(false);
+    pages.reopen();
+    expect(pages.wake('s2')).toBe(true);
   });
 
   it('tells the window where the page is, and wakes there again', async () => {
@@ -152,6 +156,14 @@ describe('BotPages', () => {
     made.views[0].webContents.handlers.get('-run-dialog')!({ dialogType: 'confirm', messageText: 'Delete?' }, reply);
     expect(deps.answer).toHaveBeenCalledWith('s1', 'confirm', 'Delete?');
     expect(reply).toHaveBeenCalledWith(true, 'typed');
+    // One that asks without end waits a moment for each answer.
+    deps.answer.mockReturnValue({ accept: false, flood: true });
+    vi.useFakeTimers();
+    made.views[0].webContents.handlers.get('-run-dialog')!({ dialogType: 'alert', messageText: 'x' }, reply);
+    expect(reply).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(500);
+    expect(reply).toHaveBeenLastCalledWith(false, '');
+    vi.useRealTimers();
     made.asks = false;
     pages.wake('s2');
     await vi.waitFor(() => expect(deps.register).toHaveBeenCalledTimes(2), { timeout: 5_000 });
@@ -165,14 +177,35 @@ describe('BotPages', () => {
     await vi.waitFor(() => expect(deps.register).toHaveBeenCalled(), { timeout: 5_000 });
     const page = made.views[0].webContents;
     page.handlers.get('login')!({}, {}, { host: 'example.com' });
+    const certificate = vi.fn(), preventDefault = vi.fn();
+    page.handlers.get('select-client-certificate')!({ preventDefault }, 'https://example.com', [{}], certificate);
+    expect([preventDefault.mock.calls.length, certificate.mock.calls]).toEqual([1, [[]]]);
+    deps.refused.mockClear();
+    page.handlers.get('login')!({}, {}, { host: 'example.com' });
     page.debugger.sendCommand.mockClear();
     page.handlers.get('debugger')!({}, 'Target.attachedToTarget', { sessionId: 'far', targetInfo: { targetId: 'f' } });
     await vi.waitFor(() => expect(page.debugger.sendCommand).toHaveBeenLastCalledWith('Runtime.runIfWaitingForDebugger', {}, 'far'), { timeout: 5_000 });
     expect(page.debugger.sendCommand.mock.calls.filter((c) => c[2] === 'far').map(([m]) => m)).toEqual([
-      'Page.enable', 'Page.addScriptToEvaluateOnNewDocument', 'Page.setInterceptFileChooserDialog', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger',
+      'Page.enable', 'Page.addScriptToEvaluateOnNewDocument', 'Page.addScriptToEvaluateOnNewDocument', 'Page.setInterceptFileChooserDialog', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger',
     ]);
     page.handlers.get('debugger')!({}, 'Page.fileChooserOpened', {});
     expect(deps.refused.mock.calls).toEqual([['s1', 'sign-in question', 'example.com'], ['s1', 'file chooser', '']]);
+  });
+
+  it('takes printing and copying away from a page, however it spells them, and no other command', () => {
+    const native = vi.fn((_command: string) => true);
+    class Document { execCommand(command: unknown): boolean { return native(String(command)); } }
+    const window: Record<string, unknown> = { print: native };
+    new Function('window', 'Document', REFUSED_COMMANDS_JS)(window, Document);
+    const page = new Document();
+    let reads = 0;
+    const changing = { toString: () => (reads++ ? 'copy' : 'bold') };
+    (window['print'] as () => void)();
+    expect(['print', 'copy', 'CUT', 'Copy'].map((c) => page.execCommand(c))).toEqual([false, false, false, false]);
+    expect(native).not.toHaveBeenCalled();
+    expect([page.execCommand('selectAll'), page.execCommand('constructor'), page.execCommand(changing)]).toEqual([true, true, true]);
+    expect(native.mock.calls).toEqual([['selectAll'], ['constructor'], ['bold']]);
+    expect(() => { 'use strict'; Object.defineProperty(Document.prototype, 'execCommand', { value: native }); }).toThrow();
   });
 
   it('takes only bots\' tabs from the window', () => {

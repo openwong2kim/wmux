@@ -984,7 +984,6 @@ export default function AppLayout() {
   // Always-on for the same reason as the approval bridge: a request must land in
   // the store (and jump to its pane) whichever surface the operator is on.
   useBrowserHelpBridge();
-  useBotPages();
   useUsageLimitBridge();
   useProviderWaitBridge();
   usePaneTreePauseBridge();
@@ -1139,6 +1138,7 @@ export default function AppLayout() {
   // New agent sessions counted by main, toward the sidebar's star row. Taken
   // only once the saved session is restored, so loadSession cannot drop them.
   useStarPromptSessionBridge(sessionLoaded);
+  useBotPages(sessionLoaded);
   // Company seat worktrees nothing uses any more: swept once the saved
   // session is in the store (its folders are kept), and after a workspace goes.
   useCompanySeatSweep(sessionLoaded);

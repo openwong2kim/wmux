@@ -57,6 +57,9 @@ describe('a bot\'s tab', () => {
     render(panel('persist:wmux-bot-0000beef'));
     expect(document.querySelector('webview')).toBeNull();
     expect(document.querySelector('[data-bot-page]')?.textContent).toContain('https://example.com');
+    // Nothing in the row that would act on a page.
+    expect(document.querySelector<HTMLInputElement>('form input')?.readOnly).toBe(true);
+    expect(document.querySelector('[title="Reload"], [aria-label*="nspect"]')).toBeNull();
   });
 });
 

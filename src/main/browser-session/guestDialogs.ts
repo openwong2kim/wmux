@@ -160,7 +160,7 @@ export class GuestDialogs {
    * (BotPages.ts). Yes only as armed, for the agent's own input; else no.
    * `held`: the tab is the person's now, and an answer armed before is void.
    */
-  decide(surfaceId: string, type: string, message: string, held: boolean): { accept: boolean; text?: string } {
+  decide(surfaceId: string, type: string, message: string, held: boolean): { accept: boolean; text?: string; flood?: boolean } {
     const state = this.surface(surfaceId);
     const now = this.now();
     const raisedByInput = [...state.dispatches].some((dispatch) => dispatch.expires > now);
@@ -168,7 +168,8 @@ export class GuestDialogs {
     if (armed || held) state.armed = undefined;
     // A page that asks without end is answered each time, and reported a few
     // times for each of the agent's inputs.
-    if (armed || state.told < MAX_ANSWERS_PER_WINDOW) {
+    const flood = !armed && state.told >= MAX_ANSWERS_PER_WINDOW;
+    if (!flood) {
       state.told++;
       this.deps.note(surfaceId, {
         type,
@@ -177,7 +178,7 @@ export class GuestDialogs {
         at: now,
       });
     }
-    return { accept: armed?.accept ?? false, ...(armed?.text !== undefined && { text: armed.text }) };
+    return { accept: armed?.accept ?? false, ...(armed?.text !== undefined && { text: armed.text }), ...(flood && { flood }) };
   }
 
   /** Something a bot's page asked for that it does not get. */

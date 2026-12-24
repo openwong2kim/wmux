@@ -19,8 +19,10 @@ export function botTabsOf(workspaces: readonly Workspace[]): BotTab[] {
  * passes a new address on, and stores the address a page is at. Not in the
  * tab's own panel, which is mounted only while its workspace is.
  */
-export function useBotPages(): void {
+export function useBotPages(sessionLoaded: boolean): void {
   useEffect(() => {
+    // Before the saved session is back the store has no bot tabs, and main would close every page.
+    if (!sessionLoaded) return;
     const api = window.electronAPI?.browser?.botPages;
     if (!api) return;
     let told = '';
@@ -33,7 +35,7 @@ export function useBotPages(): void {
     };
     tell(useStore.getState().workspaces);
     const offStore = useStore.subscribe((s, before) => { if (s.workspaces !== before.workspaces) tell(s.workspaces); });
-    const offChanged = api.onChanged(({ surfaceId, url }) => { if (url) useStore.getState().updateBrowserUrl(surfaceId, url); });
+    const offChanged = api.onChanged(({ surfaceId, url }) => useStore.getState().updateBrowserUrl(surfaceId, url));
     const onNavigate = (e: Event) => {
       const detail = (e as CustomEvent<BrowserNavigateDetail>).detail;
       if (detail && botTabsOf(useStore.getState().workspaces).some((t) => t.surfaceId === detail.surfaceId)) void api.navigate(detail.surfaceId, detail.url);
@@ -44,5 +46,5 @@ export function useBotPages(): void {
       offChanged();
       document.removeEventListener(BROWSER_NAVIGATE_EVENT, onNavigate);
     };
-  }, []);
+  }, [sessionLoaded]);
 }

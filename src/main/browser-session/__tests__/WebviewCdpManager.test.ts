@@ -668,6 +668,28 @@ describe('WebviewCdpManager discard mode (#517 slice C)', () => {
     expect(onWake).toHaveBeenCalledExactlyOnceWith('b2');
   });
 
+  it('a bot tab whose page is still on its way out sleeps, and wakes with a new page', async () => {
+    manager.noteAsleep('b1', 'bot-0000beef', 'ws-1');
+    await manager.register('b1', 42, 'ws-1');
+    expect(manager.isDiscarded('b1')).toBe(false);
+    manager.setDiscardHooks({ onWake: (sid) => { void manager.register(sid, 43, 'ws-1'); } });
+    manager.noteAsleep('b1', 'bot-0000beef', 'ws-1');
+    expect([manager.isDiscarded('b1'), manager.getTarget('b1', 'ws-1')]).toEqual([true, null]);
+    const awake = manager.ensureAwake('b1', 'ws-1');
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await awake)?.webContentsId).toBe(43);
+  });
+
+  it('tells what a bot page asked before it was given out, once it is', async () => {
+    const told = vi.fn();
+    manager.setDialogNoteSink(told);
+    manager.noteAsleep('b1', 'bot-0000beef', 'ws-1');
+    manager.noteRefused('b1', 'sign-in question', 'example.com');
+    expect(told).not.toHaveBeenCalled();
+    await manager.register('b1', 42, 'ws-1');
+    expect(told).toHaveBeenCalledExactlyOnceWith(42, expect.objectContaining({ type: 'sign-in question' }));
+  });
+
   it('ensureAwake wakes a discarded guest and resolves once it re-registers', async () => {
     const onDiscard = vi.fn((sid: string) => manager.unregister(sid));
     // Renderer remounts on wake → dom-ready re-registers the surface.

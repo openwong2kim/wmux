@@ -56,7 +56,7 @@ describe('GuestDialogs', () => {
     });
 
     it('answers a page that asks without end each time, and reports it a few times for each input', () => {
-      for (let n = 0; n < 50; n++) expect(dialogs.decide('s', 'alert', 'again', false)).toEqual({ accept: false });
+      for (let n = 0; n < 50; n++) expect(dialogs.decide('s', 'alert', 'again', false)).toEqual(n < 3 ? { accept: false } : { accept: false, flood: true });
       expect(notes).toHaveLength(3);
       // The answer to the agent's next press is not lost to what came before it.
       dialogs.beginDispatch('s');

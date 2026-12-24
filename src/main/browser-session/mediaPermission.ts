@@ -19,10 +19,10 @@ type PermissionSession = Pick<Session, 'setPermissionRequestHandler' | 'setPermi
 const MEDIA = new Set(['media', 'display-capture']);
 const MEDIA_AND_NOTIFICATIONS = new Set(['media', 'display-capture', 'notifications']);
 const NOTIFICATIONS = new Set(['notifications']);
-/** What a bot's own browser profile refuses: media as above, the clipboard's
- *  content, location, notifications, opening another app, and taking over the
+/** What a bot's own browser profile refuses: media as above, reading and
+ *  writing the clipboard, location, notifications, opening another app, and taking over the
  *  screen, the pointer or the keyboard. */
-const BOT_BROWSER = new Set(['media', 'display-capture', 'clipboard-read', 'deprecated-sync-clipboard-read', 'geolocation', 'geolocation-approximate', 'notifications', 'openExternal',
+const BOT_BROWSER = new Set(['media', 'display-capture', 'clipboard-read', 'deprecated-sync-clipboard-read', 'clipboard-sanitized-write', 'geolocation', 'geolocation-approximate', 'notifications', 'openExternal',
   'fullscreen', 'pointerLock', 'keyboardLock']);
 
 function refuse(ses: PermissionSession, refused: ReadonlySet<string>): void {

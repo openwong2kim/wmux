@@ -10,12 +10,10 @@ export interface BotTab {
   url: string;
 }
 
-/** What main tells the window of a page it cannot see. */
+/** Main to the window: where a page it cannot see went. */
 export interface BotPageState {
   surfaceId: string;
-  url?: string;
-  title?: string;
-  loading?: boolean;
+  url: string;
 }
 
 export const BOT_PAGES_IPC = {
@@ -23,7 +21,7 @@ export const BOT_PAGES_IPC = {
   sync: 'browser:bot-pages:sync',
   /** renderer → main: open an address in a bot's tab. */
   navigate: 'browser:bot-pages:navigate',
-  /** main → renderer: a page went somewhere, or loads. */
+  /** main → renderer: a page went somewhere. */
   changed: 'browser:bot-pages:changed',
 } as const;
 

@@ -10,6 +10,7 @@ import { BrowserWindow, WebContentsView, type WebContents } from 'electron';
 import { botOfBrowserPartition } from '../../shared/botBrowser';
 import type { BotPageState, BotTab } from '../../shared/botPages';
 import { markAuxiliaryWindow } from '../window/auxiliaryWindows';
+import { FRAME_WORLD_NAME } from './frameAccess';
 import { applyGuestRules, guestPreferences, setOwnSize } from './guestPage';
 import { frameSessionsOf } from './pageTyping';
 
@@ -20,7 +21,7 @@ export interface BotPagesDeps {
   forget: (surfaceId: string) => void;
   changed: (state: BotPageState) => void;
   /** The answer to a page's alert, confirm or prompt. */
-  answer: (surfaceId: string, type: string, message: string) => { accept: boolean; text?: string };
+  answer: (surfaceId: string, type: string, message: string) => { accept: boolean; text?: string; flood?: boolean };
   /** Something a page asked for that it does not get, for the agent to know. */
   refused: (surfaceId: string, type: string, message: string) => void;
 }
@@ -30,17 +31,21 @@ const PAGE = { width: 1280, height: 800 };
 
 /** How long a tab's first address may take before the tab is given out anyway. */
 const FIRST_LOAD_MS = 2_000;
+/** How long a page waits for an answer once it asks without end. */
+const FLOOD_MS = 500;
 /** Electron's own event for a page's alert, confirm and prompt. */
 const ASKS = '-run-dialog';
 /** Printing opens a dialog on the person's screen whatever window the page is
- *  in, and nothing in main can refuse it. Before any script of the page's. */
-const NO_PRINTING_JS = `(() => {
+ *  in, and copying puts the page's text on their clipboard; nothing in main can
+ *  refuse these two commands. Before any script of the page's. */
+export const REFUSED_COMMANDS_JS = `(() => {
   const { apply } = Reflect, lower = String.prototype.toLowerCase, text = String, real = Document.prototype.execCommand;
+  const refused = { __proto__: null, print: 1, copy: 1, cut: 1 };
   const set = (on, name, value) => Object.defineProperty(on, name, { value, writable: false, configurable: false });
   set(window, 'print', () => undefined);
   set(Document.prototype, 'execCommand', function (name, ...rest) {
     const command = text(name);
-    return apply(lower, command, []) === 'print' ? false : apply(real, this, [command, ...rest]);
+    return refused[apply(lower, command, [])] ? false : apply(real, this, [command, ...rest]);
   });
 })()`;
 
@@ -52,6 +57,8 @@ const webAddress = (url: string): string => (/^https?:\/\//i.test(url) ? url : '
 
 export class BotPages {
   private readonly tabs = new Map<string, BotTab>();
+  /** The app is quitting: no page is made any more. */
+  private closed = false;
   private readonly pages = new Map<string, { host: BrowserWindow; view: WebContentsView; ready: boolean }>();
 
   constructor(private readonly deps: BotPagesDeps) {}
@@ -82,7 +89,7 @@ export class BotPages {
    *  and gets none (unknown tab, deleted bot, a system this is not for). */
   wake(surfaceId: string): boolean {
     const tab = this.tabs.get(surfaceId);
-    if (!tab || !botPagesSupported()) return false;
+    if (!tab || this.closed || !botPagesSupported()) return false;
     if (this.pages.has(surfaceId)) return true;
     const rules = guestPreferences(tab.partition);
     if (!rules) return false;
@@ -95,6 +102,7 @@ export class BotPages {
     view.setBounds({ x: 0, y: 0, ...PAGE });
     setOwnSize(view.webContents, PAGE);
     applyGuestRules(view.webContents);
+    view.webContents.setAudioMuted(true);
     void this.start(tab, view.webContents).catch((err) => {
       console.warn(`[bot-pages] ${surfaceId}: ${err instanceof Error ? err.message : String(err)}`);
       if (this.pages.get(surfaceId)?.view === view) this.lost(surfaceId);
@@ -130,12 +138,22 @@ export class BotPages {
     if (events.listenerCount(ASKS) > 0) {
       events.removeAllListeners(ASKS);
       events.on(ASKS, (info: { dialogType: string; messageText: string }, reply: (accept: boolean, text: string) => void) => {
-        const { accept, text } = this.deps.answer(surfaceId, info.dialogType, info.messageText);
-        reply(accept, text ?? '');
+        const { accept, text, flood } = this.deps.answer(surfaceId, info.dialogType, info.messageText);
+        // A page that asks without end waits for each answer, and main does not.
+        if (flood) setTimeout(() => { if (!page.isDestroyed()) reply(accept, text ?? ''); }, FLOOD_MS);
+        else reply(accept, text ?? '');
       });
+    } else {
+      console.warn(`[bot-pages] ${surfaceId}: Electron does not ask for a page's dialogs; they are all answered no`);
     }
     // With no answer Electron gives up the sign-in, and shows nothing.
     page.on('login', (_e, _details, auth) => this.deps.refused(surfaceId, 'sign-in question', auth.host));
+    // A certificate names the person: the page gets none, and Electron must not pick one.
+    page.on('select-client-certificate', (event, _url, _list, reply: (certificate?: Electron.Certificate) => void) => {
+      event.preventDefault();
+      reply();
+      this.deps.refused(surfaceId, 'certificate question', '');
+    });
     const dbg = page.debugger;
     if (!dbg.isAttached()) dbg.attach('1.3');
     dbg.on('message', (_e, method) => { if (method === 'Page.fileChooserOpened') this.deps.refused(surfaceId, 'file chooser', ''); });
@@ -143,7 +161,9 @@ export class BotPages {
       const send = (method: string, params?: object) => (sessionId ? dbg.sendCommand(method, params, sessionId) : dbg.sendCommand(method, params));
       return Promise.all([
         send('Page.enable'),
-        send('Page.addScriptToEvaluateOnNewDocument', { source: NO_PRINTING_JS, runImmediately: true }),
+        send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, runImmediately: true }),
+        // The world an agent's script in a frame runs in has commands of its own.
+        send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, worldName: FRAME_WORLD_NAME, runImmediately: true }),
         send('Page.setInterceptFileChooserDialog', { enabled: true }),
       ]);
     };
@@ -174,27 +194,30 @@ export class BotPages {
   /** Every page, before the app quits or installs an update: a window that is
    *  left would hold it up. */
   closeAll(): void {
-    for (const surfaceId of [...this.pages.keys()]) this.sleep(surfaceId);
+    this.closed = true;
+    for (const surfaceId of [...this.pages.keys()]) this.lost(surfaceId);
+  }
+
+  /** The install did not happen: tabs may wake again. */
+  reopen(): void {
+    this.closed = false;
   }
 
   private follow(surfaceId: string, page: WebContents): void {
-    const tell = (state: Omit<BotPageState, 'surfaceId'>) => {
+    const tell = (url: string) => {
       const tab = this.tabs.get(surfaceId);
       if (!tab || this.pages.get(surfaceId)?.view.webContents !== page) return;
-      if (state.url !== undefined) tab.url = state.url;
-      this.deps.changed({ surfaceId, ...state });
+      tab.url = url;
+      this.deps.changed({ surfaceId, url });
     };
-    page.on('did-navigate', (_e, url) => tell({ url }));
-    page.on('did-navigate-in-page', (_e, url, isMainFrame) => { if (isMainFrame) tell({ url }); });
-    page.on('page-title-updated', (_e, title) => tell({ title }));
+    page.on('did-navigate', (_e, url) => tell(url));
+    page.on('did-navigate-in-page', (_e, url, isMainFrame) => { if (isMainFrame) tell(url); });
     // A page that was never drawn drops every press and key. Asking for one
     // small picture after each load is what ends that (measured).
     page.on('dom-ready', () => {
       if (!page.debugger.isAttached()) return;
       void page.debugger.sendCommand('Page.captureScreenshot', { clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => undefined);
     });
-    page.on('did-start-loading', () => tell({ loading: true }));
-    page.on('did-stop-loading', () => tell({ loading: false }));
     // The page is let go with its process; the next call wakes a new one.
     page.on('render-process-gone', () => { if (this.pages.get(surfaceId)?.view.webContents === page) this.lost(surfaceId); });
   }

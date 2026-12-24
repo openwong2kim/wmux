@@ -48,13 +48,13 @@ describe('a bot\'s browser session', () => {
     expect((sessions.get('persist:wmux-default') as typeof ses).setPermissionRequestHandler).not.toHaveBeenCalled();
     const request = ses.setPermissionRequestHandler.mock.calls[0][0] as (wc: null, p: string, cb: (ok: boolean) => void) => void;
     const check = ses.setPermissionCheckHandler.mock.calls[0][0] as (wc: null, p: string) => boolean;
-    for (const p of ['clipboard-read', 'deprecated-sync-clipboard-read', 'geolocation', 'geolocation-approximate', 'notifications', 'media', 'display-capture', 'openExternal', 'fullscreen', 'pointerLock', 'keyboardLock']) {
+    for (const p of ['clipboard-read', 'clipboard-sanitized-write', 'deprecated-sync-clipboard-read', 'geolocation', 'geolocation-approximate', 'notifications', 'media', 'display-capture', 'openExternal', 'fullscreen', 'pointerLock', 'keyboardLock']) {
       const answer = vi.fn();
       request(null, p, answer);
       expect(answer, p).toHaveBeenCalledWith(false);
       expect(check(null, p), p).toBe(false);
     }
-    expect(check(null, 'clipboard-sanitized-write')).toBe(true);
+    expect(check(null, 'sensors')).toBe(true);
     const [event, onDownload] = ses.on.mock.calls[0] as [string, (e: { preventDefault: () => void }) => void];
     const preventDefault = vi.fn();
     onDownload({ preventDefault });

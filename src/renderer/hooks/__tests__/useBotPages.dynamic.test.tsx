@@ -19,7 +19,7 @@ const workspace = (id: string, shown: unknown[], stashed: unknown[] = []): Works
 let root: Root;
 let changed: (state: BotPageState) => void;
 const api = { sync: vi.fn(async () => undefined), navigate: vi.fn(async () => undefined), onChanged: vi.fn((cb: typeof changed) => { changed = cb; return () => undefined; }) };
-const Bridge = () => { useBotPages(); return null; };
+const Bridge = ({ loaded }: { loaded: boolean }) => { useBotPages(loaded); return null; };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -27,7 +27,7 @@ beforeEach(() => {
   (window as unknown as { electronAPI: unknown }).electronAPI = { browser: { botPages: api } };
   useStore.setState({ workspaces: [workspace('ws', [tab('mine', 'persist:wmux-default'), tab('bot', BOT)])] });
   root = createRoot(document.createElement('div'));
-  act(() => root.render(<Bridge />));
+  act(() => root.render(<Bridge loaded />));
 });
 afterEach(() => { act(() => root.unmount()); });
 
@@ -43,6 +43,18 @@ describe('useBotPages', () => {
     expect(api.sync).toHaveBeenCalledOnce();
     act(() => useStore.setState({ workspaces: [workspace('ws', [tab('mine', 'persist:wmux-default')])] }));
     expect(api.sync).toHaveBeenLastCalledWith([]);
+  });
+
+  it('says nothing until the saved session is back', () => {
+    act(() => root.unmount());
+    api.sync.mockClear();
+    root = createRoot(document.createElement('div'));
+    act(() => root.render(<Bridge loaded={false} />));
+    act(() => useStore.setState({ workspaces: [workspace('ws', [])] }));
+    expect(api.sync).not.toHaveBeenCalled();
+    act(() => { useStore.setState({ workspaces: [workspace('ws', [tab('bot', BOT)])] }); });
+    act(() => root.render(<Bridge loaded />));
+    expect(api.sync).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ surfaceId: 'bot' })]);
   });
 
   it('stores where a page went, and passes on a new address for a bot\'s tab only', () => {
