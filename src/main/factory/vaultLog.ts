@@ -42,9 +42,21 @@ export interface SecretUse {
   items?: readonly string[];
   /** Connections whose sign-in is used, by name. */
   signIns?: readonly string[];
+  /** The owner was asked about this use: when they said yes, or that they
+   *  started the worker again themselves. */
+  allowed?: { at: number } | { by: 'owner_resume' };
 }
 
 type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync' | 'lstatSync' | 'readFileSync'>;
+
+/** A title as a line holds it: stored values are masked as the title has them
+ *  (also wrapped over two lines), without the indent of a wrapped line, and
+ *  with the white space joined (a value that has spaces of its own). */
+function cleanTitle(raw: string | undefined): string {
+  if (!raw) return '';
+  const unindented = redactStoredSecrets(raw).replace(/\s*[\r\n\u2028\u2029]\s*/g, '\n');
+  return redactSecrets(redactStoredSecrets(redactStoredSecrets(unindented).replace(/\s+/g, ' ').trim())).slice(0, SECRET_USES_LIMITS.TITLE_MAX);
+}
 
 export class SecretUseLog {
   constructor(
@@ -58,16 +70,19 @@ export class SecretUseLog {
    *  may be given out. */
   record(use: SecretUse): string | null {
     const id = randomBytes(6).toString('hex');
-    // Stored values are masked as the title has them (also wrapped over two
-    // lines), without the indent of a wrapped line, and with the white space
-    // joined (a value that has spaces of its own).
-    const unindented = redactStoredSecrets(use.title ?? '').replace(/\s*[\r\n\u2028\u2029]\s*/g, '\n');
-    const title = use.title ? redactSecrets(redactStoredSecrets(redactStoredSecrets(unindented).replace(/\s+/g, ' ').trim())).slice(0, SECRET_USES_LIMITS.TITLE_MAX) : '';
+    const title = cleanTitle(use.title);
     return this.write({
       v: 1, id, at: this.now(), actor: use.actor, purpose: use.purpose,
       ...(use.botId ? { botId: use.botId } : {}), ...(use.taskId ? { taskId: use.taskId } : {}), ...(title ? { title } : {}),
       ...(use.items?.length ? { items: [...use.items] } : {}), ...(use.signIns?.length ? { signIns: [...use.signIns] } : {}),
+      ...(use.allowed ? { allowed: use.allowed } : {}),
     }) ? id : null;
+  }
+
+  /** A line for a use the owner was asked about that did not happen: they
+   *  said no, or the question ended unanswered. Best effort. */
+  notAllowed(ask: { botId: string; items: readonly string[]; titles: readonly string[]; outcome: 'refused' | 'lapsed' }): void {
+    this.write({ v: 1, id: randomBytes(6).toString('hex'), at: this.now(), actor: 'bot', botId: ask.botId, items: [...ask.items], title: cleanTitle(ask.titles.join(', ')), outcome: ask.outcome });
   }
 
   /** A later line for the use `id`: its worker's launch reported a failure.
@@ -93,7 +108,12 @@ export class SecretUseLog {
   /** The tasks whose workers were given keys, as far back as the files go: a
    *  launch that reported a failure left none. */
   tasksGivenKeys(): Set<string> {
-    const uses = new Map<string, string>();
+    return new Set(this.keysGiven().keys());
+  }
+
+  /** Those tasks, each with the names of the keys its worker was given. */
+  keysGiven(): Map<string, string[]> {
+    const uses = new Map<string, { taskId: string; items: string[] }>();
     for (let n = SECRET_USES_LIMITS.FILES - 1; n >= 0; n -= 1) {
       let text: string;
       try {
@@ -111,12 +131,14 @@ export class SecretUseLog {
         if (typeof l.id !== 'string') continue;
         if (l.outcome === 'launch_failed') uses.delete(l.id);
         else if (l.outcome === 'pane_replaced') {
-          for (const [id, task] of uses) if (task === l.taskId) uses.delete(id);
+          for (const [id, u] of uses) if (u.taskId === l.taskId) uses.delete(id);
         }
-        else if ((l.purpose === 'worker' || l.purpose === 'resume') && typeof l.taskId === 'string' && Array.isArray(l.items) && l.items.length > 0) uses.set(l.id, l.taskId);
+        else if ((l.purpose === 'worker' || l.purpose === 'resume') && typeof l.taskId === 'string' && Array.isArray(l.items) && l.items.length > 0) uses.set(l.id, { taskId: l.taskId, items: l.items.filter((n): n is string => typeof n === 'string') });
       }
     }
-    return new Set(uses.values());
+    const given = new Map<string, string[]>();
+    for (const u of uses.values()) given.set(u.taskId, [...new Set([...(given.get(u.taskId) ?? []), ...u.items])]);
+    return given;
   }
 
   private file(n: number): string {

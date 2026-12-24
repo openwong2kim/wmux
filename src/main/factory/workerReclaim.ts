@@ -69,6 +69,7 @@ import { sessionHostDir, sessionsStartedIn } from '../worktask/stopSessionsInDir
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import { STOPPED_BY_OWNER } from './factoryStop';
 import { fanoutTaskShortId } from '../../shared/fanoutCallerNudge';
+import type { ResumedBy } from './secretGrants';
 import type { WorkerSlots } from './workerSlots';
 import { getAgentSlots, type AgentSlots } from './agentSlots';
 import type { BotNoticeInput } from './botNotices';
@@ -1599,6 +1600,13 @@ export type WorkerResumeResult =
   | { ok: false; code: WorkerResumeCode; message: string; /** no_slot: the agent cap in force. */ cap?: number };
 
 /** What a resume asks for when the worker's pane is gone. */
+/** Who asks for a resume; `phone`: the owner, from a paired phone. */
+export type ResumeActor = { kind: 'owner'; phone?: true } | { kind: 'bot'; botId: string };
+
+function resumedBy(by: ResumeActor): ResumedBy {
+  return by.kind === 'bot' ? 'bot' : by.phone ? 'phone' : 'owner';
+}
+
 export interface WorkerRespawnInput {
   taskId: string;
   botId: string;
@@ -1609,6 +1617,7 @@ export interface WorkerRespawnInput {
   /** The resume line (resumeLineFor). */
   line: string;
   permissionMode?: PermissionMode;
+  resumedBy: ResumedBy;
 }
 
 export interface WorkerResumePorts {
@@ -1684,10 +1693,11 @@ export interface WorkerResumePorts {
    *  again only in a new pane (a running shell cannot take a new gateway
    *  lease), so a live pane of it is closed first. */
   gatewayTask?: (taskId: string) => boolean;
-  /** Why the task's worker may not start again in its open pane: all keys
-   *  are locked and that pane's shell holds one. Asked, with the pane as the
+  /** Why the task's worker may not start again in its open pane: that pane's
+   *  shell holds a key, and all keys are locked or the owner is asked before
+   *  each use of it. Asked, with the pane as the
    *  daemon reports it, before anything is typed there. Absent: never. */
-  keysLocked?: (taskId: string, pane: WorkerSessionInfo) => string | null;
+  keysLocked?: (taskId: string, pane: WorkerSessionInfo, by: ResumedBy) => string | null;
   /** Whether the bot's live conversation has taken in outside text
    *  (unknown: true). */
   senderConversationTainted?: (botId: string) => boolean;
@@ -1749,7 +1759,7 @@ function refuse(code: WorkerResumeCode, message: string): WorkerResumeResult {
 export async function resumeWorker(
   ports: WorkerResumePorts,
   taskId: string,
-  by: { kind: 'owner' } | { kind: 'bot'; botId: string },
+  by: ResumeActor,
   message?: string,
   /** Called once the line is typed (a launch slot hands over to the
    *  resumed-worker count here). */
@@ -1804,10 +1814,12 @@ export async function ownerResumeWorker(
   taskId: string,
   ports: () => WorkerResumePorts | null = getWorkerResumePorts,
   slots: () => AgentSlots | null = getAgentSlots,
+  phone = false,
 ): Promise<WorkerResumeResult> {
+  const by: ResumeActor = phone ? { kind: 'owner', phone: true } : { kind: 'owner' };
   const p = ports();
   if (!p) return refuse('not_started', 'The factory is not running.');
-  if (p.store.get(taskId)?.state === 'resumed') return resumeWorker(p, taskId, { kind: 'owner' });
+  if (p.store.get(taskId)?.state === 'resumed') return resumeWorker(p, taskId, by);
   // A resume of this task under way answers busy before a slot is asked
   // for: a second request never reads as "no free slot".
   if (resuming.has(taskId)) return refuse('busy', 'this worker is being resumed already');
@@ -1823,7 +1835,7 @@ export async function ownerResumeWorker(
     if (slot?.ok) slot.release();
   };
   try {
-    return await resumeWorker(p, taskId, { kind: 'owner' }, undefined, release);
+    return await resumeWorker(p, taskId, by, undefined, release);
   } finally {
     release();
   }
@@ -1832,7 +1844,7 @@ export async function ownerResumeWorker(
 async function resumeOnce(
   ports: WorkerResumePorts,
   taskId: string,
-  by: { kind: 'owner' } | { kind: 'bot'; botId: string },
+  by: ResumeActor,
   message: string | undefined,
   onLaunched: (() => void) | undefined,
   book: (botId: string) => void,
@@ -1886,7 +1898,7 @@ async function resumeOnce(
   if (stopped()) return refuse('not_now', 'the bot\'s work was stopped while this resume was under way');
   const live = sessions.find((s) => s.id === pane.sessionId);
   if (!live) return respawnOnce(ports, rec, pane, line, sessions, by, message, onLaunched, stopped, stillOk);
-  const locked = ports.keysLocked?.(rec.taskId, live) ?? null;
+  const locked = ports.keysLocked?.(rec.taskId, live, resumedBy(by)) ?? null;
   if (locked) return refuse('not_now', locked);
   // A task with signed-in connections: its idle pane goes, and the worker
   // starts again in a new one with new gateway leases.
@@ -1933,7 +1945,7 @@ async function resumeOnce(
   }
   const prepared = await ports.prepareLine?.(pane.sessionId, line);
   if (stopped()) return refuse('not_now', 'the bot\'s work was stopped while this resume was under way');
-  const late = stillOk?.() ?? ports.keysLocked?.(rec.taskId, live) ?? null;
+  const late = stillOk?.() ?? ports.keysLocked?.(rec.taskId, live, resumedBy(by)) ?? null;
   if (late) return refuse('not_now', late);
   // A new launch of the task, on disk before the line is typed.
   let gen: number | null = null;
@@ -1966,7 +1978,7 @@ async function respawnOnce(
   pane: ReclaimedSession,
   line: string,
   sessions: readonly WorkerSessionInfo[],
-  by: { kind: 'owner' } | { kind: 'bot'; botId: string },
+  by: ResumeActor,
   message: string | undefined,
   onLaunched: (() => void) | undefined,
   stopped: () => boolean,
@@ -2014,6 +2026,7 @@ async function respawnOnce(
       cwd: folder,
       line,
       ...(pane.permissionMode ? { permissionMode: pane.permissionMode } : {}),
+      resumedBy: resumedBy(by),
     });
   } catch (err) {
     r = { ok: false, message: String(err) };
@@ -2075,7 +2088,7 @@ async function launched(
   sessionId: string,
   resumeSessionId: string,
   workspaceId: string,
-  by: { kind: 'owner' } | { kind: 'bot'; botId: string },
+  by: ResumeActor,
   message: string | undefined,
   onLaunched: (() => void) | undefined,
   where: 'folder' | 'newPane',

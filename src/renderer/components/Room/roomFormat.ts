@@ -177,7 +177,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['gate.skipped', false], ['gate.busy', true], ['gate.noBase', true], ['gate.refused', false],
   ['gate.notRunNoBot', true], ['gate.notRunNoWorktree', true], ['gate.notRunNoBaseRef', true],
   ['research.completed', true], ['research.unverified', true], ['research.notCompleted', false], ['task.merged', true],
-  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true],
+  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
   ['verify.passed', false], ['verify.killed', false], ['verify.failed', false], ['verify.skipped', false],
@@ -303,8 +303,9 @@ function budgetNoticeKeys(code: string, args: Readonly<Record<string, string | n
 /** A system card's words in the reader's language, from its stable code
  *  (RoomCard.notice); null for a card with none or a code this build does
  *  not know (its English title and body are shown). Pure over `t`. */
-export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'>, t: T, now: number = Date.now()): { title: string; body: string } | null {
-  const notice = card.actor.kind === 'system' ? card.notice : undefined;
+export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & Partial<Pick<RoomCard, 'kind'>>, t: T, now: number = Date.now()): { title: string; body: string } | null {
+  // Main writes the notice: on its own cards, and on an approval card.
+  const notice = card.actor.kind === 'system' || card.kind === 'approval' ? card.notice : undefined;
   const wordedBody = notice ? NOTICE_CODES.get(notice.code) : undefined;
   if (!notice || wordedBody === undefined) return null;
   const args = notice.args ?? {};

@@ -420,7 +420,7 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   // one superseded it, the bots were turned off): the body comes back.
   useEffect(() => { if (!answers) setEditing(false); }, [answers]);
   const isPlan = card.kind === 'plan';
-  const shown = ownerCardText(card, ctx.botNames, ctx.idLabels);
+  const shown = ownerCardText(card, ctx.botNames, ctx.idLabels, t);
   const rawTitle = isPlan ? planTextWithNames(shown.title, ctx.nameOf, t) : shown.title;
   const rawBody = (isPlan ? planTextWithNames(shown.body, ctx.nameOf, t) : shown.body).trim();
   // A body that repeats the title is printed once (a card with answers keeps

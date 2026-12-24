@@ -17,6 +17,7 @@ registerFactoryRpcModule('approvals', (router, deps: FactoryHostDeps) => {
   let startFailure: string | null = null;
   registerApprovalRpc(router, getApprovalService, () => startFailure);
   let off: (() => void) | null = null;
+  let offKeyAsks: (() => void) | null = null;
   return {
     async start() {
       const [{ getFactLog }, { getBotDirectory }, { getRoomWriter, resolveRoomPorts, runningWake: roomWake }, laneGh, { currentWakeItem, latestOwnerWakeThread, getWakeQueue }, { getBotRuntime }, { getWakeTaint }, { getApprovalMergeHost }, { BOT_EVENT }] = await Promise.all([
@@ -35,6 +36,7 @@ registerFactoryRpcModule('approvals', (router, deps: FactoryHostDeps) => {
       const { getRoutineApprovalHost } = await import('../pipe/handlers/routine.rpc');
       const { noticeBot } = await import('./botNotices');
       const { getApprovalActHost } = await import('./actHost');
+      const [{ getKeyAsks }, { startKeyAsks }] = await Promise.all([import('./keyAsk'), import('./keyAskModule')]);
       let service: ApprovalService;
       try {
         service = new ApprovalService({
@@ -74,6 +76,7 @@ registerFactoryRpcModule('approvals', (router, deps: FactoryHostDeps) => {
           ownerProfile: getOwnerProfileApprovalHost,
           routines: getRoutineApprovalHost,
           acts: getApprovalActHost,
+          keyUse: getKeyAsks,
         });
       } catch (err) {
         startFailure = String(err);
@@ -83,6 +86,7 @@ registerFactoryRpcModule('approvals', (router, deps: FactoryHostDeps) => {
       }
       startFailure = null;
       setApprovalService(service);
+      offKeyAsks = startKeyAsks(deps.wmuxDir());
       // Requests kept from the last run are waiting again.
       noteBotApprovalsChanged();
       const log = getFactLog();
@@ -101,6 +105,8 @@ registerFactoryRpcModule('approvals', (router, deps: FactoryHostDeps) => {
     dispose() {
       off?.();
       off = null;
+      offKeyAsks?.();
+      offKeyAsks = null;
       getApprovalService()?.stop();
       setApprovalService(null);
     },

@@ -163,6 +163,9 @@ describe('buildWakePrompt — group rooms and routines', () => {
     expect(text).toContain('````held-fanout\n');
     expect(text).toContain('idempotency_key "wake:w-1:1"');
     // Fenced whole: the bot replays them (their size is bounded where they are kept).
+    const allowed = buildWakePrompt({ item: item({ kind: 'held_fanout', heldId: 'held-4', heldAt: 1, titles: ['verify #7'], args, tainted: false, allowedAt: Date.UTC(2026, 9, 19, 9) }), profile });
+    expect(allowed).toContain('The owner allowed (at 2026-10-19T09:00:00.000Z) the fan-out you asked for');
+    expect(allowed).not.toContain('worker slot is free');
     const long = buildWakePrompt({ item: item({ kind: 'held_fanout', heldId: 'held-3', heldAt: 1, titles: ['x'], args: { titles: ['x'], prompt: `${'p'.repeat(6_000)}END` }, tainted: false }), profile });
     expect(long).toContain('END"');
     expect(long).not.toContain('…(truncated)');

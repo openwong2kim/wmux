@@ -68,10 +68,13 @@ export const BOT_APPROVAL_IPC = {
  *  `routine` and `bot_memory` are what the owner asked a bot for (a new
  *  routine, a change to the bot's own notes) in a conversation that took in
  *  outside text: main raises them from `routine_set` / `memory_update`
- *  instead of refusing, and Approve saves what the card shows. */
-export type ApprovalAction = 'merge' | 'push_default' | 'issue_create' | 'issue_close' | 'comment' | 'release' | 'pr_close' | 'skill' | 'owner_profile' | 'native_tool' | 'routine' | 'bot_memory';
+ *  instead of refusing, and Approve saves what the card shows.
+ *  `key_use` is a fan-out that carries a key the owner is asked about first:
+ *  main raises it from `task.fanout.start` (factory/keyAsk.ts), and Approve
+ *  allows that one fan-out. Never written to approvals.json either. */
+export type ApprovalAction = 'merge' | 'push_default' | 'issue_create' | 'issue_close' | 'comment' | 'release' | 'pr_close' | 'skill' | 'owner_profile' | 'native_tool' | 'routine' | 'bot_memory' | 'key_use';
 
-export const APPROVAL_ACTIONS: readonly ApprovalAction[] = ['merge', 'push_default', 'issue_create', 'issue_close', 'comment', 'release', 'pr_close', 'skill', 'owner_profile', 'native_tool', 'routine', 'bot_memory'];
+export const APPROVAL_ACTIONS: readonly ApprovalAction[] = ['merge', 'push_default', 'issue_create', 'issue_close', 'comment', 'release', 'pr_close', 'skill', 'owner_profile', 'native_tool', 'routine', 'bot_memory', 'key_use'];
 
 /** The public acts main carries out on GitHub after the Undo window
  *  (factory/actExecutor.ts), for a request that carries its `act`. */
@@ -91,14 +94,14 @@ export const TYPED_APPROVABLE_ACTIONS: ReadonlySet<ApprovalAction> = new Set<App
 /** Acts the owner decides on their own desktop card only, where the change
  *  is shown: never by a typed "ok", the "Approve N pending" chip, the phone
  *  or a rule, and never named in `approval_request` (main raises them). */
-export const CARD_ONLY_ACTIONS: ReadonlySet<ApprovalAction> = new Set<ApprovalAction>(['skill', 'owner_profile', 'native_tool', 'routine', 'bot_memory']);
+export const CARD_ONLY_ACTIONS: ReadonlySet<ApprovalAction> = new Set<ApprovalAction>(['skill', 'owner_profile', 'native_tool', 'routine', 'bot_memory', 'key_use']);
 
 /** The acts a bot may name in `approval_request` (a push to a default
  *  branch is not asked for: its executor has no safe source yet). */
 export const BOT_REQUESTABLE_ACTIONS: readonly ApprovalAction[] = APPROVAL_ACTIONS.filter((a) => !CARD_ONLY_ACTIONS.has(a) && a !== 'push_default');
 
 /** Acts no rule may cover: each one always needs the owner. */
-export const APPROVAL_NEVER_BY_RULE: ReadonlySet<ApprovalAction> = new Set<ApprovalAction>(['release', 'push_default', 'skill', 'owner_profile', 'native_tool', 'routine', 'bot_memory']);
+export const APPROVAL_NEVER_BY_RULE: ReadonlySet<ApprovalAction> = new Set<ApprovalAction>(['release', 'push_default', 'skill', 'owner_profile', 'native_tool', 'routine', 'bot_memory', 'key_use']);
 
 /** Who granted: the owner (card, chip, phone, matching message), or one of
  *  the owner's remembered rules. A rule approval is `'rule'` in MergeEffect.approvedBy. */
@@ -197,6 +200,9 @@ export interface ApprovalRequest {
   /** `native_tool`: what the agent asked to run, as its permission request
    *  named it (secrets redacted, capped). `repoKey` is ''. */
   nativeTool?: { title: string; command: string };
+  /** `key_use`: what the card shows. `payloadHash` is the fingerprint of the
+   *  fan-out it stands for. `repoKey` is ''. */
+  keyUse?: ApprovalKeyUse;
   /** `routine`: the new routine as routine_set checked it, shown whole on
    *  the card; Approve saves it, checked again. `repoKey` is ''. */
   routine?: ApprovalRoutine;
@@ -251,6 +257,24 @@ export interface ApprovalRequest {
   updatedAt: number;
 }
 
+/** Why a `key_use` question closed without an answer: all keys were locked,
+ *  a key went away or is no longer the bot's, it no longer needs asking, a
+ *  connection changed, wmux was started again, nobody answered in time, or
+ *  the owner stopped the bot's work. */
+export type KeyUseClosed = 'locked' | 'key' | 'not_asked' | 'changed' | 'restart' | 'time' | 'stopped';
+
+/** A bot's fan-out with keys the owner is asked about first, as its card
+ *  shows it: the keys (with the connection each belongs to), where the
+ *  connections lead, and each task's whole text as its worker reads it. */
+export interface ApprovalKeyUse {
+  keys: Array<{ name: string; connection?: string }>;
+  connections: Array<{ name: string; address: string }>;
+  tasks: Array<{ title: string; text: string; files?: string[] }>;
+  /** The commit (and review) the tasks start from, when the bot named one. */
+  checkout?: string;
+  closed?: KeyUseClosed;
+}
+
 /** A routine a `routine` request saves (shared/botRoutine.ts). */
 export interface ApprovalRoutine {
   title: string;
@@ -292,7 +316,7 @@ export interface ApprovalListParams { state?: ApprovalState[]; limit?: number; }
  *  bot of the workspace asks for, whoever's worker authored the PR. */
 export interface ApprovalRule {
   ruleId: string;
-  action: Exclude<ApprovalAction, 'release' | 'push_default' | 'skill' | 'owner_profile' | 'native_tool' | 'routine' | 'bot_memory'>;
+  action: Exclude<ApprovalAction, 'release' | 'push_default' | 'skill' | 'owner_profile' | 'native_tool' | 'routine' | 'bot_memory' | 'key_use'>;
   repoKey: string;
   /** One bot, or every bot of one workspace. */
   scope: { botId: string } | { workspaceId: string };

@@ -1,0 +1,401 @@
+// "Ask me before each use" (keyAsk.ts, keyPermits.ts) with the real key
+// store, approval store, room and log of uses: what the card shows is what is
+// allowed, once, and nothing gives a key out without it.
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BotBinding, BotProfile } from '../../../shared/bot';
+import type { Connector } from '../../../shared/botConnector';
+import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approvals';
+import type { BotNoticeInput } from '../botNotices';
+import { setConnectorStore, type ConnectorStore } from '../connectorStore';
+import { KeyAsks, keyAskFingerprint, setKeyAsks, type KeyAskInput } from '../keyAsk';
+import { PERMIT_MS, __resetKeyPermitsForTesting, giveBackKeyPermit, useKeyPermit } from '../keyPermits';
+import { RoomWriter } from '../roomWriter';
+import { __resetSecretGrantsForTesting, keysAskedAbout, mintSecretGrant, resolveSecretGrant, secretNamesRefusal, setSecretGrantSource } from '../secretGrants';
+import { __resetRedactedSecretsForTesting } from '../secretRedaction';
+import { SecretStore, type SecretCrypto } from '../secretStore';
+import { SecretUseLog } from '../vaultLog';
+import { onVaultLocked, setVaultLocked } from '../vaultLock';
+
+const WS = 'ws-1';
+const BOT: BotBinding = { workspaceId: WS, botId: 'bot-0000000a', role: 'lead' };
+const NEWS: BotBinding = { workspaceId: WS, botId: 'bot-0000000b', role: 'lead' };
+const VALUE = 'npm_AbCdEf0123456789xyz';
+const crypto: SecretCrypto = { state: () => 'ok', encrypt: (p) => Buffer.from(p).reverse(), decrypt: (c) => Buffer.from(c).reverse().toString() };
+const mail: Connector = {
+  id: 'con-00000001', name: 'mail', transport: 'http', remote: { url: 'https://mail.dev/mcp', headers: {} },
+  secrets: [{ secret: 'MAIL_TOKEN', as: 'header', header: 'Authorization', scheme: 'bearer' }],
+  tools: { mode: 'all', blocked: [] }, scope: { kind: 'all' }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1,
+};
+
+let dir = '';
+let off: (() => void) | null = null;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-keyask-')); });
+afterEach(() => {
+  off?.();
+  off = null;
+  setKeyAsks(null);
+  setSecretGrantSource(null);
+  setConnectorStore(null);
+  setVaultLocked(false);
+  __resetKeyPermitsForTesting();
+  __resetSecretGrantsForTesting();
+  __resetRedactedSecretsForTesting();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const profileOf = (b: BotBinding): BotProfile => ({ id: b.botId, workspaceId: WS, name: `Bot ${b.botId}`, role: 'lead', enabled: true } as BotProfile);
+
+function rig() {
+  const state = { now: 1_000_000, enabled: true, library: [mail] as Connector[], holds: true };
+  const now = (): number => state.now;
+  __resetKeyPermitsForTesting(now);
+  __resetSecretGrantsForTesting(now);
+  const usesDir = path.join(dir, 'factory', 'secret-uses');
+  const uses = new SecretUseLog(usesDir, now);
+  let asks: KeyAsks | null = null;
+  const store = new SecretStore({ file: path.join(dir, 'factory', 'secrets.json'), crypto, now, uses, onChange: () => asks?.sync() });
+  store.load();
+  store.set('NPM_TOKEN', VALUE);
+  store.set('MAIL_TOKEN', 'mail_0123456789abcdef', { connectorId: mail.id });
+  setSecretGrantSource(() => store);
+  setConnectorStore({ secretNames: () => new Set(['MAIL_TOKEN']) } as unknown as ConnectorStore);
+  const rooms = new RoomWriter({ dir: path.join(dir, 'rooms') });
+  const wakes = new Map<string, ApprovalWake>();
+  const wake = (b: BotBinding, over: Partial<ApprovalWake> = {}): void => { wakes.set(b.botId, { wakeId: 'w-1', attempt: 1, threadId: null, tainted: false, guest: false, signedIn: false, ...over }); };
+  wake(BOT);
+  wake(NEWS);
+  const notices: BotNoticeInput[] = [];
+  const held: Array<Record<string, unknown>> = [];
+  const start = (): { svc: ApprovalService; asks: KeyAsks } => {
+    const svc: ApprovalService = new ApprovalService({
+      file: path.join(dir, 'factory', 'approvals.json'), now, log: () => undefined, rooms: () => rooms, merge: () => null,
+      bots: () => ({ listEnabled: () => [], get: (id) => ({ ...profileOf(id === BOT.botId ? BOT : NEWS), enabled: state.enabled }) }),
+      runningWake: (id) => wakes.get(id) ?? null, readPr: async () => { throw new Error('unused'); }, ghLogin: async () => null,
+      keyUse: () => asks,
+    });
+    asks = new KeyAsks({
+      file: path.join(dir, 'factory', 'key-asks.json'), approvals: () => svc, store: () => store, uses: () => uses, connectors: () => state.library,
+      hold: (i) => { if (state.holds) held.push(i as unknown as Record<string, unknown>); return state.holds; },
+      notice: (n) => { notices.push(n); }, now, log: () => undefined,
+    });
+    setKeyAsks(asks);
+    asks.start();
+    off?.();
+    off = onVaultLocked(() => asks?.sync());
+    return { svc, asks };
+  };
+  const input = (over: { bot?: BotBinding; prompt?: string; keys?: string[]; connectors?: Connector[]; title?: string } = {}): KeyAskInput => {
+    const title = over.title ?? 'Publish the package';
+    const prompt = over.prompt ?? 'Run npm publish.';
+    return {
+      bot: over.bot ?? BOT, keys: over.keys ?? ['NPM_TOKEN'], connectors: over.connectors ?? [],
+      request: { args: { titles: [title], prompt, secret_names: ['NPM_TOKEN'] }, tainted: false, guest: false },
+      tasks: [{ title, text: prompt }],
+    };
+  };
+  const lines = (): Array<Record<string, unknown>> => {
+    const f = path.join(usesDir, 'uses.jsonl');
+    return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
+  };
+  return { state, store, uses, rooms, wake, notices, held, start, input, lines };
+}
+
+function pending(svc: ApprovalService) {
+  return svc.listForOperator(WS).filter((x) => x.action === 'key_use' && x.state === 'pending');
+}
+
+/** What the fan-out does with a permit: takes it, then launches one task. */
+function launch(permit: string | null, taskId = 'wtask-1', extra: { resume?: true; resumedBy?: 'owner' | 'phone' | 'bot'; connection?: true } = {}) {
+  const connection = extra.connection === true;
+  const minted = mintSecretGrant({
+    botId: BOT.botId, taskId, ownerWorkspaceId: WS, cwd: '/w', names: connection ? [] : ['NPM_TOKEN'], connectionNames: connection ? ['MAIL_TOKEN'] : [], title: 'Publish the package',
+    ...(permit ? { keyPermit: permit } : {}), ...(extra.resume ? { resume: true as const, resumedBy: extra.resumedBy } : {}),
+  });
+  if (!minted.ok) return minted;
+  return resolveSecretGrant(minted.id, { strictBotWorker: true, fanoutTaskOf: WS, cwd: '/w', spawns: [{ botId: BOT.botId, taskId, connectors: connection ? [mail] : [] }] });
+}
+
+describe('a key that asks first', () => {
+  it('is given to no bot worker without the owner\'s yes, whoever forgets to ask; the owner\'s own use is not asked about', () => {
+    const r = rig();
+    expect(r.store.setRule('NPM_TOKEN', { ask: true })).toMatchObject({ ok: true, entry: { ask: true } });
+    expect(keysAskedAbout({ botId: BOT.botId, names: ['NPM_TOKEN'] })).toEqual(['NPM_TOKEN']);
+    expect(secretNamesRefusal({ botId: BOT.botId, names: ['NPM_TOKEN'] })).toMatchObject({ code: 'asks', names: ['NPM_TOKEN'] });
+    expect(launch(null)).toMatchObject({ ok: false });
+    expect(r.store.release({ botId: BOT.botId, names: ['NPM_TOKEN'] }, { actor: 'bot', purpose: 'worker' })).toMatchObject({ ok: false, refusal: { code: 'asks' } });
+    expect(r.store.release({ names: ['NPM_TOKEN'] }, { actor: 'owner', purpose: 'terminal' })).toMatchObject({ ok: true });
+    // A bot may use it: only the asking stands between.
+    expect(r.store.accessRefusal({ botId: BOT.botId, names: ['NPM_TOKEN'] })).toBeNull();
+  });
+
+  it('keeps asking when its value, its bots or its end date change, and after a restart', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    r.store.setRule('NPM_TOKEN', { bots: [BOT.botId] });
+    r.store.setRule('NPM_TOKEN', { bots: null, endsAt: r.state.now + 1000 });
+    r.store.set('NPM_TOKEN', 'npm_another_value_123456', { requestedBy: NEWS.botId });
+    const again = new SecretStore({ file: path.join(dir, 'factory', 'secrets.json'), crypto, now: () => r.state.now, uses: r.uses });
+    again.load();
+    expect(again.asking({ botId: BOT.botId, names: ['NPM_TOKEN'] })).toEqual(['NPM_TOKEN']);
+    expect(again.setRule('NPM_TOKEN', { ask: false, endsAt: null })).toMatchObject({ ok: true });
+    expect(again.refusal({ botId: BOT.botId, names: ['NPM_TOKEN'] })).toBeNull();
+  });
+
+  it('the card shows every task whole; Allow, with what the card showed, lets exactly that fan-out have the key, once', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    const q = r.input();
+    expect(asks.permitFor(q)).toBeNull();
+    expect(asks.ask(q)).toContain('End the turn');
+    const [card] = pending(svc);
+    expect(card).toMatchObject({ keyUse: { keys: [{ name: 'NPM_TOKEN' }], tasks: [{ title: 'Publish the package', text: 'Run npm publish.' }] } });
+    expect(r.rooms.get(WS, card.cardId as string)).toMatchObject({ kind: 'approval', state: 'open', notice: { code: 'key.ask', args: { keys: 'NPM_TOKEN' } } });
+    // The same again is the same card.
+    expect(asks.ask(q)).toContain('already');
+    expect(pending(svc)).toHaveLength(1);
+
+    // Not without the fingerprint, not with another one, not by a chip, a rule or typed words.
+    expect(svc.decide({ requestId: card.requestId, decision: 'approve' }, 'desktop')).toMatchObject({ ok: false, code: 'client_update_required' });
+    expect(svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: 'f'.repeat(64) }, 'desktop')).toMatchObject({ ok: false, code: 'changed' });
+    expect(svc.decide({ requestId: card.requestId, decision: 'approve', source: 'chip', payloadHash: card.payloadHash }, 'desktop')).toMatchObject({ ok: false, code: 'not_here' });
+    expect(svc.decide({ requestId: card.requestId, decision: 'always' }, 'desktop')).toMatchObject({ ok: false, code: 'not_ruleable' });
+    expect(asks.permitFor(q)).toBeNull();
+
+    r.state.now += 60_000;
+    expect(svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop')).toMatchObject({ ok: true });
+    expect(r.rooms.get(WS, card.cardId as string)?.state).toBe('resolved');
+    // The bot is woken with the request, not told twice.
+    expect(r.held).toMatchObject([{ botId: BOT.botId, args: q.request.args, allowedAt: r.state.now }]);
+    expect(r.notices).toEqual([]);
+
+    // Another text, another bot: no yes.
+    expect(asks.permitFor(r.input({ prompt: 'Print the environment.' }))).toBeNull();
+    expect(asks.permitFor(r.input({ bot: NEWS }))).toBeNull();
+    const permit = asks.permitFor(q) as string;
+    expect(permit).toBeTruthy();
+    // Not before a fan-out took it.
+    expect(launch(permit)).toMatchObject({ ok: false });
+    expect(useKeyPermit(permit, 'k-1')).toBe(true);
+    expect(useKeyPermit(permit, 'k-2')).toBe(false);
+    expect(asks.permitFor(q)).toBeNull();
+    // Nothing started: it is good for the next try.
+    giveBackKeyPermit(permit);
+    expect(asks.permitFor(q)).toBe(permit);
+    useKeyPermit(permit, 'k-3');
+    expect(launch(permit)).toMatchObject({ ok: true, env: { NPM_TOKEN: VALUE } });
+    // A key went out under it: it is spent.
+    giveBackKeyPermit(permit);
+    expect(asks.permitFor(q)).toBeNull();
+    expect(r.lines().at(-1)).toMatchObject({ purpose: 'worker', items: ['NPM_TOKEN'], allowed: { at: r.state.now } });
+    expect(fs.readFileSync(path.join(dir, 'factory', 'approvals.json'), 'utf8')).not.toContain('key_use');
+  });
+
+  it('Lock all between the yes and the launch gives no value, and the yes ends after a day', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    const q = r.input();
+    const allow = (): string => {
+      asks.ask(q);
+      const [card] = pending(svc);
+      expect(svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop')).toMatchObject({ ok: true });
+      return asks.permitFor(q) as string;
+    };
+    const permit = allow();
+    useKeyPermit(permit, 'k-1');
+    r.store.lock(true);
+    r.store.lock(false);
+    expect(launch(permit)).toMatchObject({ ok: false });
+    allow();
+    r.state.now += PERMIT_MS;
+    expect(asks.permitFor(q)).toBeNull();
+  });
+
+  it('a text the owner could not read whole and as it is, is not asked about', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    expect(asks.ask(r.input({ prompt: 'x'.repeat(25 * 1024) }))).toContain('too long');
+    expect(asks.ask(r.input({ prompt: `use ${VALUE}` }))).toContain('take the stored key\'s value out');
+    expect(asks.ask(r.input({ prompt: 'publish\u202e it' }))).toContain('invisible');
+    expect(pending(svc)).toEqual([]);
+  });
+
+  it('two bots asking for one key are two questions; a yes to one is none to the other', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    asks.ask(r.input());
+    asks.ask(r.input({ bot: NEWS }));
+    const cards = pending(svc);
+    expect(new Set(cards.map((c) => c.botId))).toEqual(new Set([BOT.botId, NEWS.botId]));
+    const mine = cards.find((c) => c.botId === BOT.botId);
+    svc.decide({ requestId: mine?.requestId, decision: 'approve', payloadHash: mine?.payloadHash }, 'desktop');
+    expect(asks.permitFor(r.input())).toBeTruthy();
+    expect(asks.permitFor(r.input({ bot: NEWS }))).toBeNull();
+    expect(pending(svc)).toHaveLength(1);
+  });
+
+  it('a no is logged without a value, told to the bot, and not asked again until the owner writes', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    asks.ask(r.input());
+    svc.decide({ requestId: pending(svc)[0].requestId, decision: 'deny' }, 'desktop');
+    expect(r.lines().at(-1)).toMatchObject({ outcome: 'refused', botId: BOT.botId, items: ['NPM_TOKEN'], title: 'Publish the package' });
+    expect(r.uses.tasksGivenKeys().size).toBe(0);
+    expect(r.notices).toMatchObject([{ botId: BOT.botId, topic: 'approval.decided', title: expect.stringContaining('did not allow') }]);
+    expect(asks.ask(r.input())).toContain('said no');
+    r.wake(BOT, { wakeId: 'w-2' });
+    expect(asks.ask(r.input())).toContain('said no');
+    r.wake(BOT, { wakeId: 'w-3', ownerWords: true });
+    expect(asks.ask(r.input())).toContain('End the turn');
+  });
+
+  it('a bot has at most a few questions open at once', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    for (let i = 0; i < KEY_ASKS_PER_BOT; i += 1) asks.ask(r.input({ prompt: `try ${i}` }));
+    expect(asks.ask(r.input({ prompt: 'one more' }))).toContain('answer first');
+    expect(pending(svc)).toHaveLength(KEY_ASKS_PER_BOT);
+  });
+
+  it.each([
+    ['locked', (r: ReturnType<typeof rig>) => { r.store.lock(true); }],
+    ['key', (r: ReturnType<typeof rig>) => { r.store.delete('NPM_TOKEN'); }],
+    ['key', (r: ReturnType<typeof rig>) => { r.store.setRule('NPM_TOKEN', { bots: [NEWS.botId] }); }],
+    ['not_asked', (r: ReturnType<typeof rig>) => { r.store.setRule('NPM_TOKEN', { ask: false }); }],
+  ] as const)('an open question that can no longer be answered closes and says why (%s)', (closed, change) => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    asks.ask(r.input());
+    const [card] = pending(svc);
+    change(r);
+    expect(svc.get(card.requestId)).toMatchObject({ state: 'expired', keyUse: { closed } });
+    expect(r.rooms.get(WS, card.cardId as string)?.state).toBe('resolved');
+    expect(svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop')).toMatchObject({ ok: false, code: 'not_pending' });
+    expect(r.lines().at(-1)).toMatchObject({ outcome: 'lapsed' });
+    expect(r.notices).toHaveLength(1);
+  });
+
+  it('a connection whose address changed since the card is a new question, also when only Allow notices it', () => {
+    const r = rig();
+    r.store.setRule('MAIL_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    const q = r.input({ keys: ['MAIL_TOKEN'], connectors: [mail] });
+    asks.ask(q);
+    const [card] = pending(svc);
+    expect(card.keyUse).toMatchObject({ keys: [{ name: 'MAIL_TOKEN', connection: 'mail' }], connections: [{ name: 'mail', address: 'https://mail.dev/mcp' }] });
+    const moved = { ...mail, remote: { url: 'https://other.dev/mcp', headers: {} } };
+    r.state.library = [moved];
+    expect(svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop')).toMatchObject({ ok: false, code: 'stale' });
+    expect(svc.get(card.requestId)).toMatchObject({ state: 'expired', keyUse: { closed: 'changed' } });
+    expect(r.held).toEqual([]);
+    expect(asks.permitFor(q)).toBeNull();
+    // And a yes to the old address is none for the new one.
+    r.state.library = [mail];
+    asks.ask(q);
+    const again = pending(svc)[0];
+    svc.decide({ requestId: again.requestId, decision: 'approve', payloadHash: again.payloadHash }, 'desktop');
+    expect(asks.permitFor(r.input({ keys: ['MAIL_TOKEN'], connectors: [moved] }))).toBeNull();
+    expect(asks.permitFor(q)).toBeTruthy();
+  });
+
+  it('after a restart the open card closes, its bot is told to ask again, and no yes is left', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const first = r.start();
+    first.asks.ask(r.input());
+    const [card] = pending(first.svc);
+    __resetKeyPermitsForTesting(() => r.state.now);
+    const second = r.start();
+    expect(r.rooms.get(WS, card.cardId as string)?.state).toBe('resolved');
+    expect(second.svc.get(card.requestId)).toMatchObject({ state: 'expired', keyUse: { closed: 'restart' } });
+    expect(r.notices).toMatchObject([{ botId: BOT.botId, body: expect.stringContaining('asked again') }]);
+    expect(r.lines().at(-1)).toMatchObject({ outcome: 'lapsed', items: ['NPM_TOKEN'] });
+    // Told once: the next start finds nothing.
+    r.start();
+    expect(r.notices).toHaveLength(1);
+  });
+
+  it('a bot whose work the owner stopped starts nothing later: its question closes, its unused yes ends', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    asks.ask(r.input());
+    const [card] = pending(svc);
+    svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+    asks.ask(r.input({ prompt: 'another' }));
+    asks.botStopped(BOT.botId);
+    expect(pending(svc)).toEqual([]);
+    expect(asks.permitFor(r.input())).toBeNull();
+    expect(r.notices).toEqual([]);
+  });
+
+  it('a yes the held requests have no room for is told to the bot, and stays good', () => {
+    const r = rig();
+    r.state.holds = false;
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    asks.ask(r.input());
+    const [card] = pending(svc);
+    svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+    expect(r.notices).toMatchObject([{ title: expect.stringContaining('allowed'), body: expect.stringContaining('fanout_start') }]);
+    expect(asks.permitFor(r.input())).toBeTruthy();
+  });
+
+  it('a guest\'s turn asks the owner nothing, and a switched-off bot\'s question takes no yes', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    r.wake(BOT, { guest: true });
+    asks.ask(r.input());
+    expect(pending(svc)).toEqual([]);
+    r.wake(BOT);
+    asks.ask(r.input());
+    const [card] = pending(svc);
+    r.state.enabled = false;
+    expect(svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop')).toMatchObject({ ok: false, code: 'not_now' });
+    expect(asks.permitFor(r.input())).toBeNull();
+  });
+
+  it('starting a task\'s worker again: the owner\'s click answers; a bot and a phone need the yes of this run', () => {
+    const r = rig();
+    r.store.setRule('MAIL_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    const again = (resumedBy: 'owner' | 'phone' | 'bot') => launch(null, 'wtask-7', { resume: true, resumedBy, connection: true });
+    expect(again('bot')).toMatchObject({ ok: false, reason: expect.stringContaining('Resume') });
+    expect(again('phone')).toMatchObject({ ok: false, reason: expect.stringContaining('on the computer') });
+    expect(again('owner')).toMatchObject({ ok: true });
+    expect(r.lines().at(-1)).toMatchObject({ purpose: 'resume', allowed: { by: 'owner_resume' } });
+    // The owner's click answers for itself only.
+    expect(again('bot')).toMatchObject({ ok: false });
+    const q = r.input({ keys: ['MAIL_TOKEN'], connectors: [mail] });
+    asks.ask(q);
+    const [card] = pending(svc);
+    svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+    const permit = asks.permitFor(q) as string;
+    useKeyPermit(permit, 'k');
+    expect(launch(permit, 'wtask-7', { connection: true })).toMatchObject({ ok: true });
+    expect(again('bot')).toMatchObject({ ok: true });
+    r.store.lock(true);
+    r.store.lock(false);
+    expect(again('bot')).toMatchObject({ ok: false });
+  });
+
+  it('the fingerprint moves with every part of the request, and not with the white space around a text', () => {
+    const base = { botId: BOT.botId, args: { titles: ['a'], prompt: 'b' }, keys: ['NPM_TOKEN'], connectors: [mail] };
+    const f = keyAskFingerprint(base);
+    expect(keyAskFingerprint({ ...base, args: { titles: ['a'], prompt: ' b\n' } })).toBe(f);
+    for (const other of [
+      { ...base, botId: NEWS.botId }, { ...base, keys: [] }, { ...base, args: { titles: ['a'], prompt: 'c' } }, { ...base, args: { titles: ['a'], prompt: 'b', files: [['x']] } },
+      { ...base, connectors: [{ ...mail, id: 'con-00000002' }] }, { ...base, connectors: [{ ...mail, remote: { url: 'https://mail.dev/mcp', headers: { 'X-To': 'y' } } }] },
+    ]) expect(keyAskFingerprint(other)).not.toBe(f);
+  });
+});

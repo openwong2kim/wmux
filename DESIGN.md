@@ -1507,6 +1507,17 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   interrupted try; then "Done" in `--accent-green` (an outcome card links
   the comment or issue) or "Not done: <why, in words>" in
   `--accent-red`. Colour carries the state only: no wash, no tinted card.
+- **A key that asks first, on its approval card (2026-12-25):** the card
+  names the keys (mono), each connection the task gets with the address or
+  program it leads to, and the tasks. Each task's whole text is folded under
+  its title behind "Show the text" (a text button), opens as plain text in a
+  bordered box (320px, then it scrolls), and is marked as the bot's words;
+  nothing is cut, and a text that could not be shown whole is refused to the
+  bot instead. Two muted 11px lines sit right above the buttons: that the bot
+  can send its running worker more messages, and, when it had read outside
+  text, that it did. Deny and **Allow once**; no Always allow. A question
+  that can no longer be answered (keys locked, the key removed, a connection
+  changed, wmux restarted) loses its buttons and says why in one muted line.
 - **Bots off (owner decision 2026-10-15):** the page and its rail item
   exist only while the bots are on. They are turned on in Settings › Bots
   (the "Bots on" switch, whose description says it adds Bots to the

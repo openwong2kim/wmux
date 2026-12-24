@@ -80,6 +80,8 @@ export interface HeldFanout {
   wakeKind?: HeldWakeKind;
   /** The wake that asked for it (earlierRuns.ts). */
   askedBy?: string;
+  /** The owner allowed its keys then (keyAsk.ts); absent, it waited for a slot only. */
+  allowedAt?: number;
 }
 
 export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args'> & {
@@ -223,6 +225,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
     ...(typeof r.handoffId === 'string' ? { handoffId: r.handoffId } : {}),
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
     ...(ok(r.askedBy) ? { askedBy: r.askedBy } : {}),
+    ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
   };
 }
 
@@ -295,6 +298,7 @@ export class HeldFanouts {
       ...(input.handoffId ? { handoffId: input.handoffId } : {}),
       ...(input.wakeKind ? { wakeKind: input.wakeKind } : {}),
       ...(input.askedBy ? { askedBy: input.askedBy } : {}),
+      ...(input.allowedAt !== undefined ? { allowedAt: input.allowedAt } : {}),
     };
     // The same request refused again (a retry from the same thread and
     // handoff) is held once, as the latest.
@@ -496,6 +500,7 @@ export class HeldFanouts {
           ...(typeof h.guest === 'boolean' ? { guest: h.guest } : {}), ...(h.handoffId ? { handoffId: h.handoffId } : {}),
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
           ...(h.askedBy ? { askedBy: h.askedBy } : {}),
+          ...(h.allowedAt !== undefined ? { allowedAt: h.allowedAt } : {}),
         },
         priority: 1,
         ...(h.threadId ? { threadId: h.threadId } : {}),
@@ -538,10 +543,24 @@ export class HeldFanouts {
 }
 
 let instance: HeldFanouts | null = null;
+const forgetListeners = new Set<(botId: string) => void>();
+
+/** Told when the owner stopped a bot's work (forgetHeldFanouts). */
+export function onHeldFanoutsForgotten(fn: (botId: string) => void): () => void {
+  forgetListeners.add(fn);
+  return () => { forgetListeners.delete(fn); };
+}
 
 /** The owner stopped a bot's work: what it had held does not start later.
  *  Never throws. */
 export function forgetHeldFanouts(botId: string): void {
+  for (const fn of [...forgetListeners]) {
+    try {
+      fn(botId);
+    } catch {
+      /* the others still hear it */
+    }
+  }
   try {
     instance?.dropFor(botId);
   } catch {

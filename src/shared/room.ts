@@ -235,7 +235,7 @@ export interface RoomCard {
   /** `job_changed` only: whose job changed and from what, so Undo restores
    *  `previous` (null: there was none). */
   jobChange?: { botId: string; previous: string | null; next: string | null };
-  /** Main-written, system cards only: what the card says as a stable code
+  /** Main-written, system and approval cards only: what the card says as a stable code
    *  and its values, so the reader's language words it (CardNotice). The
    *  title and body stay the English text, shown for a code the reader does
    *  not know. */

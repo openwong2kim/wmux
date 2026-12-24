@@ -1,0 +1,289 @@
+// ─── "Ask me before each use": the question to the owner ───────────────────
+//
+// A bot's fan-out that carries a key with the `ask` rule (vaultAccess.ts)
+// does not start: main shows the owner an approval card (`key_use`,
+// approvals.ts) with the keys, the connections they belong to and where
+// those lead, and every task's whole text as the worker would read it. Allow
+// makes a permit (keyPermits.ts) for exactly that fan-out and hands the
+// request to the held fan-outs (heldFanouts.ts), which wake the bot with its
+// arguments once a worker slot is free; the bot starts it from that turn.
+//
+// What the card shows is what the permit is for: `fingerprint` covers the
+// bot, the arguments, the keys and the connections' records. Allow echoes it,
+// and it is worked out again then, so a connection changed since is a new
+// question. Text that could not be shown whole and as it is (too long, a
+// stored value or an invisible character in it) is not asked about.
+//
+// The questions live in memory, like the permits. `key-asks.json` holds only
+// which cards are open (names, titles, no text): after a restart those cards
+// close and their bots are told to ask again.
+
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { BotBinding } from '../../shared/bot';
+import type { ApprovalKeyUse, KeyUseClosed } from '../../shared/botApproval';
+import type { Connector } from '../../shared/botConnector';
+import { hasHiddenText } from '../../shared/botTextScan';
+import { parseThreadId, type ThreadId } from '../../shared/room';
+import type { HeldFanoutArgs } from '../../shared/wake';
+import type { HeldFanoutRequest } from '../pipe/handlers/fanout.rpc';
+import { atomicReadJSONSync, atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
+import type { ApprovalService, StoredApproval } from './approvals';
+import type { BotNoticeInput } from './botNotices';
+import { HELD_ARGS_MAX_BYTES, sanitizeHeldFanoutArgs } from './heldFanouts';
+import { dropKeyPermits, findKeyPermit, grantKeyPermit } from './keyPermits';
+import { redactStoredSecretsDeep } from './secretRedaction';
+import type { SecretStore } from './secretStore';
+import type { SecretUseLog } from './vaultLog';
+
+export const KEY_ASKS_FILENAME = 'key-asks.json';
+
+/** What a fan-out would do with the keys that are asked about. */
+export interface KeyAskInput {
+  bot: BotBinding;
+  /** The request as a hold keeps it; its `args` are the bot's own. */
+  request: HeldFanoutRequest;
+  /** The keys the owner is asked about. */
+  keys: readonly string[];
+  /** The fan-out's connections, as the library has them now. */
+  connectors: readonly Connector[];
+  /** Its tasks as their workers read them. */
+  tasks: ApprovalKeyUse['tasks'];
+}
+
+type Fingerprinted = Pick<KeyAskInput, 'keys' | 'connectors'> & { botId: string; args: HeldFanoutArgs };
+
+/** What the owner's yes is for (sha256). Pure. */
+export function keyAskFingerprint(a: Fingerprinted): string {
+  const connectors = a.connectors.map((c) => [c.id, c.name, c.transport, c.remote ?? null, c.stdio ?? null, c.secrets, c.tools]);
+  // The white space around a text is no part of the task (fanout.rpc trims it).
+  const args = JSON.stringify(a.args, (_k, v: unknown) => (typeof v === 'string' ? v.trim() : v));
+  return createHash('sha256').update(JSON.stringify([a.botId, args, [...a.keys].sort(), connectors])).digest('hex');
+}
+
+/** Where a connection leads: its address, or the program it runs. Pure. */
+export function connectorAddress(c: Pick<Connector, 'remote' | 'stdio'>): string {
+  return c.remote?.url ?? [c.stdio?.command ?? '', ...(c.stdio?.args ?? [])].join(' ').trim();
+}
+
+interface OpenAsk extends KeyAskInput { fingerprint: string }
+
+interface AskRecord { requestId: string; cardId: string; botId: string; workspaceId: string; threadId: ThreadId; keys: string[]; titles: string[]; tainted: boolean; at: number }
+
+export interface KeyAskPorts {
+  /** `<wmuxDir>/factory/key-asks.json` */
+  file: string;
+  approvals: () => Pick<ApprovalService, 'askKeyUse' | 'withdraw' | 'lapsedKeyUse'> | null;
+  store: () => Pick<SecretStore, 'accessRefusal' | 'asking' | 'locked'> | null;
+  uses: () => Pick<SecretUseLog, 'notAllowed'> | null;
+  /** The bot's connections as the library has them now. */
+  connectors: (botId: string) => readonly Connector[];
+  /** Keep the request for a worker slot and wake the bot with it. False: not kept. */
+  hold: (input: HeldFanoutRequest & { botId: string; workspaceId: string; allowedAt: number }) => boolean;
+  notice: (n: BotNoticeInput) => void;
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+const CLOSED_WORDS: Readonly<Record<KeyUseClosed, string>> = {
+  locked: 'the owner locked all keys. Do not start it again until the owner unlocks them',
+  key: 'a key it names was removed, or is no longer yours to use. Tell the owner if the work still needs it',
+  not_asked: 'the owner no longer wants to be asked about that key. When the work is still wanted, start it now with fanout_start',
+  changed: 'a connection it names changed since. When the work is still wanted, start it again with fanout_start: the owner is asked again',
+  restart: 'wmux was started again before the owner answered. When the work is still wanted, start it again with fanout_start: the owner is asked again',
+  time: 'the owner did not answer in time. Do not ask again unless the work is still wanted',
+  stopped: 'the owner stopped your work',
+};
+
+export class KeyAsks {
+  private readonly open = new Map<string, OpenAsk>();
+  private records: AskRecord[] = [];
+  private readonly now: () => number;
+
+  constructor(private readonly ports: KeyAskPorts) {
+    this.now = ports.now ?? Date.now;
+  }
+
+  /** The owner's unused yes to exactly this fan-out, or null. */
+  permitFor(a: KeyAskInput): string | null {
+    return findKeyPermit(a.bot.botId, keyAskFingerprint({ ...a, botId: a.bot.botId, args: a.request.args }));
+  }
+
+  /** Put the question to the owner. What the bot is told: its fan-out did
+   *  not start, and what happens next. */
+  ask(a: KeyAskInput): string {
+    const names = a.keys.join(', ');
+    const args = a.request.args;
+    if (!sanitizeHeldFanoutArgs(args)) {
+      return `the owner is asked before each use of ${names}, and these task texts are too long to show them whole: keep the arguments under ${Math.floor(HELD_ARGS_MAX_BYTES / 1024)} KB together (put long material in a file the worker reads)`;
+    }
+    if (JSON.stringify(redactStoredSecretsDeep(args)) !== JSON.stringify(args)) {
+      return `the owner is asked before each use of ${names} and reads the task's text: take the stored key's value out of it (the worker has it in its environment)`;
+    }
+    if (hasHiddenText(JSON.stringify(args)) || a.tasks.some((t) => hasHiddenText(t.text) || hasHiddenText(t.title))) {
+      return `the owner is asked before each use of ${names} and reads the task's text, which holds invisible characters: write it again without them`;
+    }
+    const approvals = this.ports.approvals();
+    if (!approvals) return 'approvals are not running yet, so the owner cannot be asked about the key';
+    const fingerprint = keyAskFingerprint({ ...a, botId: a.bot.botId, args });
+    const of = (name: string): Connector | undefined => a.connectors.find((c) => c.secrets.some((s) => s.secret === name));
+    const keyUse: ApprovalKeyUse = {
+      keys: a.keys.map((name) => ({ name, ...(of(name) ? { connection: of(name)?.name } : {}) })),
+      connections: a.connectors.map((c) => ({ name: c.name, address: connectorAddress(c) })),
+      tasks: a.tasks.map((t) => ({ ...t })),
+      ...(args.checkout ? { checkout: args.checkout.fetch_ref ? `${args.checkout.fetch_ref} (${args.checkout.sha})` : args.checkout.sha } : {}),
+    };
+    const r = approvals.askKeyUse(a.bot, { keyUse, payloadHash: fingerprint });
+    if (!r.ok) return r.message;
+    if (r.duplicate) return `the owner has the card for exactly this already (${names}). Nothing started. End the turn: you are woken once they answer`;
+    this.open.set(r.request.requestId, { ...a, fingerprint });
+    this.records = [...this.records, {
+      requestId: r.request.requestId, cardId: r.request.cardId ?? '', botId: a.bot.botId, workspaceId: a.bot.workspaceId, threadId: r.request.threadId,
+      keys: [...a.keys], titles: a.tasks.map((t) => t.title), tainted: r.request.tainted, at: this.now(),
+    }];
+    if (!this.save()) {
+      // A card that a restart could not close is not shown.
+      approvals.withdraw(r.request.requestId, { closed: 'stopped' });
+      return 'the question to the owner could not be stored, so nothing started';
+    }
+    return `not started yet: the owner is asked before each use of ${names}, and now has a card with the whole task. End the turn: once they allow it you are woken with these arguments to start it. Do not start it another way`;
+  }
+
+  /** Allow was pressed on the card. */
+  approve(r: Pick<StoredApproval, 'requestId' | 'payloadHash'>): { ok: true; held: boolean } | { ok: false; why: string; closed: KeyUseClosed } {
+    const a = this.open.get(r.requestId);
+    if (!a) return { ok: false, why: 'wmux was started again since: the bot asks again', closed: 'restart' };
+    const closed = this.closedNow(a);
+    if (closed) return { ok: false, why: closed === 'changed' ? 'a connection of this task changed since the card was written: the bot asks again' : 'the key cannot be used now', closed };
+    grantKeyPermit({ botId: a.bot.botId, items: a.keys.map((id) => ({ kind: 'key' as const, id })), fingerprint: a.fingerprint });
+    this.forget(r.requestId);
+    let held = false;
+    try {
+      held = this.ports.hold({ ...a.request, botId: a.bot.botId, workspaceId: a.bot.workspaceId, allowedAt: this.now() });
+    } catch (err) {
+      this.log(`[factory] an allowed fan-out of bot ${a.bot.botId} was not kept: ${String(err)}`);
+    }
+    if (!held) {
+      this.tell(a, r.requestId, 'allowed', `The owner allowed the use of ${a.keys.join(', ')} for ${titles(a.tasks.map((t) => t.title))}.`, 'Start it now with fanout_start and exactly the arguments you sent before; other arguments are a new question.');
+    }
+    return { ok: true, held };
+  }
+
+  /** A question ended without a yes. `gone`: its bot was deleted. */
+  ended(r: Pick<StoredApproval, 'requestId' | 'botId' | 'workspaceId' | 'threadId' | 'tainted' | 'keyUse'>, how: 'denied' | 'gone' | KeyUseClosed): void {
+    this.forget(r.requestId);
+    const keys = (r.keyUse?.keys ?? []).map((k) => k.name);
+    const names = (r.keyUse?.tasks ?? []).map((t) => t.title);
+    this.ports.uses()?.notAllowed({ botId: r.botId, items: keys, titles: names, outcome: how === 'denied' ? 'refused' : 'lapsed' });
+    if (how === 'gone' || how === 'stopped') return;
+    const at = { bot: { botId: r.botId, workspaceId: r.workspaceId }, threadId: r.threadId, tainted: r.tainted };
+    if (how === 'denied') this.tell(at, r.requestId, how, `The owner did not allow the use of ${keys.join(', ')} for ${titles(names)}.`, 'It did not start. Do not ask again, also not in other words, unless the owner brings it up. Go on without it, or say what cannot be done without it.');
+    else this.tell(at, r.requestId, how, `The question about ${keys.join(', ')} for ${titles(names)} was closed.`, `It did not start: ${CLOSED_WORDS[how]}.`);
+  }
+
+  /** The keys, their rules or the lock changed: a question that can no
+   *  longer be answered closes, and a permit for a key that is gone ends. */
+  sync(): void {
+    const store = this.ports.store();
+    // Judged with no bot: which bot may use a key is asked again at its release.
+    dropKeyPermits((p) => !store || store.accessRefusal({ names: p.names }) !== null);
+    for (const [id, a] of [...this.open]) {
+      const closed = this.closedNow(a);
+      if (closed) this.ports.approvals()?.withdraw(id, { closed });
+    }
+  }
+
+  /** The owner stopped the bot's work: nothing it asked for starts later. */
+  botStopped(botId: string): void {
+    dropKeyPermits((p) => p.botId === botId);
+    for (const [id, a] of [...this.open]) if (a.bot.botId === botId) this.ports.approvals()?.withdraw(id, { closed: 'stopped' });
+  }
+
+  /** After a start: the cards the last run left open close, and their bots
+   *  are told. */
+  start(): void {
+    let raw: { version?: unknown; asks?: unknown } | null = null;
+    try {
+      raw = fs.existsSync(this.ports.file) ? atomicReadJSONSync(this.ports.file) : null;
+    } catch (err) {
+      this.log(`[factory] ${KEY_ASKS_FILENAME} not read: ${String(err)}`);
+    }
+    const left = (Array.isArray(raw?.asks) ? raw.asks : []).map(parseRecord).filter((r): r is AskRecord => r !== null);
+    for (const r of left) {
+      const keyUse: ApprovalKeyUse = { keys: r.keys.map((name) => ({ name })), connections: [], tasks: r.titles.map((title) => ({ title, text: '' })), closed: 'restart' };
+      this.ports.approvals()?.lapsedKeyUse({ ...r, keyUse });
+      this.ended({ ...r, keyUse }, 'restart');
+    }
+    if (left.length > 0) this.save();
+  }
+
+  /** Why the question can no longer be answered, or null. */
+  private closedNow(a: OpenAsk): KeyUseClosed | null {
+    const store = this.ports.store();
+    if (!store) return 'key';
+    if (store.locked) return 'locked';
+    const own = new Set(a.connectors.flatMap((c) => c.secrets.map((s) => s.secret)));
+    const ask = { botId: a.bot.botId, names: a.keys.filter((k) => !own.has(k)), connectionNames: a.keys.filter((k) => own.has(k)) };
+    if (store.accessRefusal(ask)) return 'key';
+    if (store.asking(ask).length < a.keys.length) return 'not_asked';
+    const library = this.ports.connectors(a.bot.botId);
+    const connectors = a.connectors.map((c) => library.find((x) => x.name === c.name));
+    if (connectors.some((c) => !c)) return 'changed';
+    return keyAskFingerprint({ botId: a.bot.botId, args: a.request.args, keys: a.keys, connectors: connectors as Connector[] }) === a.fingerprint ? null : 'changed';
+  }
+
+  private tell(at: { bot: Pick<BotBinding, 'botId' | 'workspaceId'>; threadId?: ThreadId; request?: HeldFanoutRequest; tainted?: boolean }, requestId: string, how: string, title: string, body: string): void {
+    const threadId = at.threadId ?? at.request?.threadId;
+    this.ports.notice({
+      botId: at.bot.botId, workspaceId: at.bot.workspaceId, key: `approval:${requestId}:${how}`, topic: 'approval.decided', title, body,
+      ...(threadId ? { threadId } : {}),
+      ...((at.tainted ?? at.request?.tainted) ? { tainted: true } : {}),
+    });
+  }
+
+  private forget(requestId: string): void {
+    this.open.delete(requestId);
+    const before = this.records.length;
+    this.records = this.records.filter((r) => r.requestId !== requestId);
+    if (this.records.length !== before) this.save();
+  }
+
+  private save(): boolean {
+    try {
+      fs.mkdirSync(path.dirname(this.ports.file), { recursive: true });
+      atomicWriteJSONSync(this.ports.file, { version: 1, asks: this.records });
+      return true;
+    } catch (err) {
+      this.log(`[factory] ${KEY_ASKS_FILENAME} not written: ${String(err)}`);
+      return false;
+    }
+  }
+
+  private log(line: string): void {
+    (this.ports.log ?? ((l: string) => console.warn(l)))(line);
+  }
+}
+
+function titles(list: readonly string[]): string {
+  return list.map((t) => `"${t.replace(/\s+/g, ' ')}"`).join(', ');
+}
+
+function parseRecord(raw: unknown): AskRecord | null {
+  const r = raw as AskRecord | null;
+  const text = (v: unknown): v is string => typeof v === 'string' && v.length <= 300;
+  if (!r || typeof r !== 'object' || ![r.requestId, r.cardId, r.botId, r.workspaceId].every((v) => text(v) && v.length > 0)) return null;
+  const threadId = parseThreadId(r.threadId);
+  if (!threadId || !Array.isArray(r.keys) || !r.keys.every(text) || !Array.isArray(r.titles) || !r.titles.every(text) || !Number.isSafeInteger(r.at)) return null;
+  return { requestId: r.requestId, cardId: r.cardId, botId: r.botId, workspaceId: r.workspaceId, threadId, keys: r.keys, titles: r.titles, tainted: r.tainted !== false, at: r.at };
+}
+
+let current: KeyAsks | null = null;
+
+export function getKeyAsks(): KeyAsks | null {
+  return current;
+}
+
+export function setKeyAsks(next: KeyAsks | null): void {
+  current = next;
+}

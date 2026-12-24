@@ -15,11 +15,17 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { BOT_SECRET_LIMITS, SECRET_GRANT_ID_RE, isBotSecretName, type SecretGrantId } from '../../shared/botSecret';
 import { isConnectionKey } from './connectorStore';
+import { keyPermitAllowedAt, keyPermitCovers, noteKeyGiven, taskKeyAllowed } from './keyPermits';
 import type { SecretStore } from './secretStore';
 import { LOCKED_MEANWHILE, secretRefusalText, type SecretRefusal } from './vaultAccess';
 import { isVaultLocked, vaultLockGeneration } from './vaultLock';
 
-export type SecretGrantSource = Pick<SecretStore, 'readyRefusal' | 'release' | 'markUsed' | 'launchFailed'>;
+export type SecretGrantSource = Pick<SecretStore, 'readyRefusal' | 'release' | 'markUsed' | 'launchFailed' | 'asking'>;
+
+/** Who starts a task's worker again: the owner at this computer, whose click
+ *  answers for a key that is asked about first; the owner from a phone, or
+ *  the bot, which need the owner's yes of this run (keyPermits.ts). */
+export type ResumedBy = 'owner' | 'phone' | 'bot';
 
 interface Grant {
   botId: string;
@@ -34,6 +40,9 @@ interface Grant {
   /** For the line in the log of keys' use (vaultLog.ts). */
   title?: string;
   resume?: true;
+  resumedBy?: ResumedBy;
+  /** The owner's yes the fan-out took (keyPermits.ts). */
+  keyPermit?: string;
   /** Lock all voids the grants minted before it (vaultLock.ts). */
   lockGeneration: number;
   expiresAt: number;
@@ -67,9 +76,29 @@ export function parseSecretNames(raw: unknown): string[] | null {
   return names.length === raw.length ? names : null;
 }
 
+/** Whether the owner said yes to this worker's use of a key. */
+function allowedFor(g: Pick<Grant, 'botId' | 'taskId' | 'resumedBy' | 'keyPermit'>): (name: string) => boolean {
+  return (name) => g.resumedBy === 'owner' || keyPermitCovers(g.keyPermit, g.botId, name) || (g.resumedBy !== undefined && taskKeyAllowed(g.taskId, g.botId, name));
+}
+
+/** Why a worker with a key that is asked about first is not started again
+ *  without the owner's own click in wmux. Pure. */
+export function resumeAsksText(names: readonly string[], by: ResumedBy): string {
+  return by === 'phone'
+    ? `wmux asks you before each use of ${names.join(', ')}: resume this worker on the computer`
+    : `the owner is asked before each use of ${names.join(', ')}, and wmux was started again since they allowed this task: the owner can resume it with Resume, or start the work as a new task with fanout_start, which asks them`;
+}
+
+/** Which of these keys the owner is asked about before the bot's worker gets
+ *  them. */
+export function keysAskedAbout(ask: { botId: string; names: readonly string[]; connectionNames?: readonly string[] }): string[] {
+  return source?.()?.asking(ask) ?? [];
+}
+
 /** Why the bot's worker cannot get these keys now (the fan-out is refused
- *  before anything starts), or null. */
-export function secretNamesRefusal(ask: { botId: string; names: readonly string[]; connectionNames?: readonly string[] }): (SecretRefusal & { message: string }) | null {
+ *  before anything starts), or null. `allowed`: whether the owner said yes to
+ *  a key that is asked about first (absent: no). */
+export function secretNamesRefusal(ask: { botId: string; names: readonly string[]; connectionNames?: readonly string[]; allowed?: (name: string) => boolean }): (SecretRefusal & { message: string }) | null {
   const s = source?.() ?? null;
   const r: SecretRefusal | null = s ? s.readyRefusal(ask) : { code: 'not_running', names: [...ask.names] };
   return r && { ...r, message: secretRefusalText(r, ask.connectionNames) };
@@ -77,7 +106,7 @@ export function secretNamesRefusal(ask: { botId: string; names: readonly string[
 
 /** Mint one single-use grant for one worker spawn, or say why not (the task
  *  is then not launched). */
-export function mintSecretGrant(input: { botId: string; taskId: string; ownerWorkspaceId: string; cwd: string; names: readonly string[]; connectionNames?: readonly string[]; title?: string; resume?: true }): { ok: true; id: SecretGrantId } | { ok: false; reason: string } {
+export function mintSecretGrant(input: { botId: string; taskId: string; ownerWorkspaceId: string; cwd: string; names: readonly string[]; connectionNames?: readonly string[]; title?: string; resume?: true; resumedBy?: ResumedBy; keyPermit?: string }): { ok: true; id: SecretGrantId } | { ok: false; reason: string } {
   const now = clock();
   sweep(now);
   const connectionNames = [...(input.connectionNames ?? [])];
@@ -90,8 +119,8 @@ export function mintSecretGrant(input: { botId: string; taskId: string; ownerWor
   if (input.names.some((n) => isConnectionKey(n)) || connectionNames.some((n) => !isConnectionKey(n))) {
     return { ok: false, reason: 'a key it names changed between a bot\'s own and a connection\'s' };
   }
-  const refusal = secretNamesRefusal({ botId: input.botId, names: input.names, connectionNames });
-  if (refusal) return { ok: false, reason: refusal.message };
+  const refusal = secretNamesRefusal({ botId: input.botId, names: input.names, connectionNames, allowed: allowedFor(input) });
+  if (refusal) return { ok: false, reason: refusal.code === 'asks' && input.resume ? resumeAsksText(refusal.names, input.resumedBy ?? 'bot') : refusal.message };
   const id = `sg-${crypto.randomBytes(24).toString('base64url')}`;
   grants.set(id, {
     botId: input.botId,
@@ -101,7 +130,8 @@ export function mintSecretGrant(input: { botId: string; taskId: string; ownerWor
     names: [...input.names],
     connectionNames,
     ...(input.title ? { title: input.title } : {}),
-    ...(input.resume ? { resume: true as const } : {}),
+    ...(input.resume ? { resume: true as const, resumedBy: input.resumedBy ?? 'bot' } : {}),
+    ...(input.keyPermit ? { keyPermit: input.keyPermit } : {}),
     lockGeneration: vaultLockGeneration(),
     expiresAt: now + BOT_SECRET_LIMITS.GRANT_TTL_MS,
   });
@@ -153,12 +183,19 @@ export function resolveSecretGrant(
   const s = source?.() ?? null;
   if (!s) return { ok: false, reason: 'the key store is not running' };
   const names = [...grant.names, ...grant.connectionNames];
+  const ask = { botId: grant.botId, names: grant.names, connectionNames: grant.connectionNames };
+  const asked = s.asking(ask).length > 0;
+  const allowedAt = keyPermitAllowedAt(grant.keyPermit);
   const r = s.release(
-    { botId: grant.botId, names: grant.names, connectionNames: grant.connectionNames },
-    { actor: 'bot', taskId: grant.taskId, purpose: grant.resume ? 'resume' : 'worker', ...(grant.title ? { title: grant.title } : {}) },
+    { ...ask, allowed: allowedFor(grant) },
+    {
+      actor: 'bot', taskId: grant.taskId, purpose: grant.resume ? 'resume' : 'worker', ...(grant.title ? { title: grant.title } : {}),
+      ...(!asked ? {} : allowedAt !== null ? { allowed: { at: allowedAt } } : grant.resumedBy === 'owner' ? { allowed: { by: 'owner_resume' as const } } : {}),
+    },
   );
   if (!r.ok) return { ok: false, reason: secretRefusalText(r.refusal, grant.connectionNames) };
   uses.set(id, r.useId);
+  if (grant.keyPermit) noteKeyGiven(grant.keyPermit, grant.taskId);
   try {
     s.markUsed(names, grant.botId);
   } catch { /* use is best effort; the spawn goes on */ }
