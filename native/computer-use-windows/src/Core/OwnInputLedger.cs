@@ -54,6 +54,8 @@ public sealed class OwnInputLedger
 
     private void SeePerson(uint lastInput, uint now)
     {
+        // The clock wraps, so ticks can be compared over 24 days only. A helper can live longer.
+        if (haveOwn && !callOpen && unchecked(now - ownTick) > int.MaxValue / 2) haveOwn = false;
         if (lastInput == 0) personTick = now;
         else if (OwnUntil(now) is not { } own || ForegroundReturn.Later(lastInput, own)) personTick = lastInput;
     }

@@ -49,6 +49,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
     /// <summary>The round under "Only when I'm away": nobody types, and the probe presses a key when the person is to come back.</summary>
     private const string Away = "away";
     private const int AwayMs = 2_000;
+    private const string PersonThere = "the person is there";
 
     private readonly List<string> failures = [];
     private readonly StringBuilder table = new("| | App | Step | Result | ms |\n| --- | --- | --- | --- | --- |\n");
@@ -108,7 +109,8 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             {
                 foreach (var (name, window) in windows) Try($"{place}, {name}", () => Steps(new App(this, place, name, window, person, Log(name)), place, name));
             }
-            if (place == Away) watch.Seen.Clear();
+            // While the person is there nothing may move, as in the other rounds.
+            if (place == Away) watch.Seen.RemoveAll(s => !s.Contains(PersonThere));
             else if (place == Taken) watch.Seen.RemoveAll(s => s.Contains("the front went to"));
             foreach (var seen in watch.Seen) Fail($"{place}: {seen}");
             table.Append($"| {place} | front and pointer | looked at every millisecond | {(watch.Seen.Count == 0 ? place == Taken ? "the pointer never moved" : "never moved" : $"**moved {watch.Seen.Count} times**")} | |\n");
@@ -499,7 +501,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         public void WhileAway()
         {
             Native.PressCtrl();
-            foreach (var step in new[] { "real click, the person is there", "real click, right after" })
+            foreach (var step in new[] { $"real click, {PersonThere}", $"real click right after, {PersonThere}" })
             {
                 int had = Lines().Length;
                 var (answer, ms) = Send(step, Click(), allow: true);
@@ -560,9 +562,9 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
                 there &= Native.GetForegroundWindow() != person;
                 var clock = Stopwatch.StartNew();
                 Native.PressCtrl();
-                Wait.Until(() => Native.GetForegroundWindow() == person, BackMs);
+                bool back = Wait.Until(() => Native.GetForegroundWindow() == person, BackMs);
                 long ms = clock.ElapsedMilliseconds;
-                Report(step, !there ? "the app was not in front, so nothing was tested" : GoesBack(), "the front went back", ms);
+                Report(step, !there ? "the app was not in front, so nothing was tested" : back ? GoesBack() : $"the front was not back after {BackMs} ms", "the front went back", ms);
                 NobodyThere();
             }
         }

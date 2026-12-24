@@ -76,6 +76,12 @@ internal static class AwayFront
         lock (Lock)
         {
             if (timer == null) return null;
+            if (!leaving && !InputDesktop.IsDefault())
+            {
+                // Behind the lock screen no window can be put in front yet: Tick does it later.
+                acting = false;
+                return null;
+            }
             timer.Dispose();
             timer = null;
             acting = false;
@@ -100,8 +106,9 @@ internal static class AwayFront
         PInvoke.SetForegroundWindow(theirs.Handle);
         // Windows refuses the change to a process that did not send the last
         // input, which was the person's: the no-op key pair, as in GiveBack.
-        if (!FrontKeeper.Arrived(theirs.Handle) && Input.SendNoOpKeyPair(leaving: leaving))
+        if (!FrontKeeper.Arrived(theirs.Handle))
         {
+            if (!Input.SendNoOpKeyPair(leaving: leaving)) return ForegroundReturn.Describe(ReturnDecision.ReturnRefused);
             PInvoke.SetForegroundWindow(theirs.Handle);
             if (!FrontKeeper.Arrived(theirs.Handle)) return ForegroundReturn.Describe(ReturnDecision.ReturnRefused);
         }

@@ -254,7 +254,9 @@ snapshot is the v1.1 token saver.
     the front, before its next key or click, and the window they left gets
     the front back. The same happens between two actions when a window of an
     agent's was left in front, such as an open dialog. An action stopped
-    midway answers `delivered_unverified`.
+    midway answers `delivered_unverified`. On macOS, keys they press while the
+    helper itself is typing show only when that ends; a moved mouse shows at
+    once.
   - Input nobody can tell from the person's counts as theirs, so a helper that
     just started may wait three minutes although nobody is there. A helper
     without `whenAway` is treated as under `never`.

@@ -188,10 +188,10 @@ internal static unsafe class Input
     /// <summary>Counts a UIA pattern call, right before it is made (a call that throws may still have run).</summary>
     public static void CountSemantic()
     {
-        GiveBack.RequireAway();
-        lock (Lock) sent++;
         // The call may inject a key pair (VK 0xB9) that moves GetLastInputInfo.
+        // First, as it throws when the person is back, and then nothing was sent.
         GiveBack.NoteOwnInput(call: true);
+        lock (Lock) sent++;
     }
 
     /// <summary>A key or mouse button this helper pressed is still down.</summary>
@@ -262,8 +262,8 @@ internal static unsafe class Input
     {
         foreach (var e in events)
         {
-            if (e.Kind != InputKind.Key) ownPoints.Add(new((int)Math.Round(e.X), (int)Math.Round(e.Y)));
-            if (e.Kind == InputKind.Other) continue;
+            if (e.Kind is InputKind.Button or InputKind.Other) ownPoints.Add(new((int)Math.Round(e.X), (int)Math.Round(e.Y)));
+            if (e.Kind is InputKind.Other or InputKind.Unicode) continue;
             int vk = e.Kind == InputKind.Key ? e.Code : e.Code switch { 0 => 0x01, 1 => 0x02, _ => 0x04 };
             foreach (int one in KeyFamilies.FirstOrDefault(f => f.Contains(vk)) ?? [vk]) if (one < ownKeys.Length) ownKeys[one] = true;
         }

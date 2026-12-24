@@ -42,6 +42,15 @@ public class OwnInputLedgerTests
     }
 
     [Fact]
+    public void InputWeeksAfterOursIsThePersons()
+    {
+        var own = new OwnInputLedger();
+        own.Note(call: false, now: 1_000, lastBefore: 100);
+        const uint weeks = 1_000 + 2_147_486_000;
+        Assert.Equal(0u, own.PersonIdle(lastInput: weeks, now: weeks));
+    }
+
+    [Fact]
     public void InputNobodyCanTellApartIsThePersons()
     {
         // A new helper: the last input may have been that of the helper before it.
