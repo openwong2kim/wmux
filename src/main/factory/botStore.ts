@@ -289,6 +289,13 @@ function sanitizeRepo(raw: unknown): BotProfile['repo'] | null {
   return { repoKey, repoPath: path.normalize(r.repoPath), ...(isOriginPin(r.originPin) ? { originPin: r.originPin } : {}) };
 }
 
+/** A stored work folder; one that cannot be read is dropped (a new one is
+ *  made, never the old one taken over). */
+function sanitizeFolder(raw: unknown): BotProfile['folder'] | undefined {
+  const p = raw && typeof raw === 'object' ? (raw as { path?: unknown }).path : undefined;
+  return typeof p === 'string' && p.length <= 4096 && !p.includes('\0') && path.isAbsolute(p) ? { path: path.normalize(p) } : undefined;
+}
+
 function sanitizeParked(raw: unknown): BotProfile['parked'] | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -370,6 +377,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     triggers,
     budget,
     ...(repo ? { repo } : {}),
+    ...(sanitizeFolder(r.folder) ? { folder: sanitizeFolder(r.folder) } : {}),
     ...(avatar ? { avatar } : {}),
     ...(isIdentitySlot(r.hue) ? { hue: r.hue } : {}),
     enabled: r.enabled,
@@ -945,6 +953,19 @@ export class BotStore implements BotDirectoryApi {
     if (!cur) return refuse('not_found', `no bot ${botId}`);
     const r = this.update(botId, { job });
     return r.ok ? { ...r, previous: cur.job ?? null } : r;
+  }
+
+  /** Keep the bot's work folder. Only main calls this, for a folder it just
+   *  made (botWorkFolder.ts). */
+  setFolder(botId: string, folder: { path: string }): BotStoreResult {
+    const cur = this.bots.get(botId);
+    if (!cur) return refuse('not_found', `no bot ${botId}`);
+    const kept = sanitizeFolder(folder);
+    if (!kept) return refuse('invalid_argument', 'a work folder needs an absolute path');
+    const next: BotProfile = { ...cur, folder: kept, updatedAt: this.now() };
+    this.bots.set(botId, next);
+    this.changed();
+    return { ok: true, bot: copyProfile(next) };
   }
 
   /** Set (or, with null, clear) a bot's picture. Only the main window's

@@ -71,7 +71,7 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
-import { conversationMarks, conversationTainted } from './conversationMarks';
+import { conversationMaybeSignedIn, conversationMarks, conversationTainted } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
@@ -841,6 +841,25 @@ export function runningWakeAttended(botId: string): boolean {
     return c.taint.wakeTainted(item) === false && conversationTainted(botId) === false;
   } catch {
     return false;
+  }
+}
+
+/** What the wake `botId` is running now may write in the bot's work folder
+ *  (botFiles.ts): nothing unless its reason is one of ATTENDED_WAKE_KINDS, it
+ *  is known clean, and no signed-in task's data may be in the conversation.
+ *  `outside`: the conversation has taken in outside text (its own web search,
+ *  say), which keeps commands off (runningWakeAttended) but not every write.
+ *  `no` when it cannot be told. */
+export function runningWakeWrites(botId: string): 'no' | 'outside' | 'clean' {
+  const c = current;
+  if (!c) return 'no';
+  try {
+    const item = c.runningWake(botId)?.item;
+    if (!item || !ATTENDED_WAKE_KINDS.has(item.reason.kind)) return 'no';
+    if (c.taint.wakeTainted(item) !== false || conversationMaybeSignedIn(botId)) return 'no';
+    return conversationTainted(botId) === false ? 'clean' : 'outside';
+  } catch {
+    return 'no';
   }
 }
 

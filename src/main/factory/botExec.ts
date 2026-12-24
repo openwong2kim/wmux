@@ -1,8 +1,8 @@
-// ─── Bot commands — main's decision on Bash, Write, Edit and Read ──────────
+// ─── Bot commands — main's decision on Bash ────────────────────────────────
 //
 // A Claude SDK bot on a machine where the OS sandbox runs
-// (botExecSandbox.ts) holds Bash, Write and Edit, and Read for its own
-// folder. ClaudeSdkAdapter wires this decision into the session twice: a
+// (botExecSandbox.ts) holds Bash, in its work folder (botWorkFolder.ts); its
+// file tools there are decided by botFiles.ts. ClaudeSdkAdapter wires this decision into the session twice: a
 // PreToolUse hook (the gate, run for every call) and canUseTool (the same
 // decision again). The guest gate (applyGuestToolGate) stays in front of both.
 //
@@ -24,12 +24,12 @@
 // An allowed call runs as main rebuilt it (every word quoted, every command
 // as `\command <name>`, past the owner's aliases and functions), with
 // `dangerouslyDisableSandbox` and `run_in_background` removed and its
-// timeout clamped to BOT_EXEC_TIMEOUT_MS.
+// timeout clamped to BOT_EXEC_TIMEOUT_MS. Before that, a line that would read
+// a file recorded with outside text is settled (botFiles.ts
+// settleBotCommand), and main puts the work folder in front of it
+// (botCommandFloor.ts commandInFolder).
 //
-// Write and Edit: attended, then the path is checked inside the bot's folder
-// (botFolderPath.ts). Read: inside the bot's folder (a bot with a
-// repository also reads that, botRepoRead.ts). Every decision on Bash, Write
-// and Edit is logged with its layer, a short reason and the parsed command,
+// Every decision on Bash, Write and Edit is logged with its layer, a short reason and the parsed command,
 // with stored secrets masked, and handed to the owner's decision log
 // (botCommandLog.ts, through setBotExecDecisionSink).
 //
@@ -38,19 +38,20 @@
 
 import { decideBotCommand, type BotCommandRule } from './botCommandAllow';
 import { BOT_COMMAND_REVIEWER_LIMITS, reviewerRefusal, type BotCommandReviewer, type ReviewCode, type ReviewFolder, type ReviewOutcome } from './botCommandReviewer';
-import { checkBotFolderPath, type BotFolderDeps } from './botFolderPath';
+import type { BotFolderDeps } from './botFolderPath';
 import { redactStoredSecrets } from './secretRedaction';
 import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 
-/** The built-in tools a bot that runs commands holds besides Read. */
-export const BOT_EXEC_TOOLS: readonly string[] = ['Bash', 'Write', 'Edit'];
+/** The built-in tool a bot that runs commands holds besides its file tools
+ *  (botFiles.ts). */
+export const BOT_EXEC_TOOLS: readonly string[] = ['Bash'];
 
 /** The longest a bot's command may run. */
 export const BOT_EXEC_TIMEOUT_MS = 120_000;
 
 export interface BotExecContext {
   botId: string;
-  /** The bot's own folder (the session's cwd). */
+  /** The bot's work folder, where its commands run. */
   botDir: string;
   /** The repository the bot reads, if any (`git -C` may name it). */
   repoRoot?: string;
@@ -63,7 +64,7 @@ export interface BotExecContext {
   fs?: BotFolderDeps;
 }
 
-export type BotExecLayer = 'attended' | 'parse' | 'floor' | 'allowlist' | 'rule' | 'unlisted' | 'script' | 'reviewer' | 'path' | 'input' | 'off';
+export type BotExecLayer = 'attended' | 'parse' | 'floor' | 'allowlist' | 'rule' | 'unlisted' | 'script' | 'reviewer' | 'path' | 'input' | 'off' | 'outside';
 
 /** An `unlisted` line as the reviewer sees it and as it would run. */
 export interface UnlistedCommand {
@@ -87,8 +88,8 @@ export function sanitizeBashInput(input: Record<string, unknown>): Record<string
   return out;
 }
 
-const UNATTENDED = 'commands and file edits run only in a turn the owner started (their message or the run button)';
-const SWITCHED_OFF = 'the owner switched this bot\'s commands off';
+const UNATTENDED = 'commands run only in a turn the owner started (their message or the run button)';
+export const BOT_SWITCHED_OFF = 'the owner switched this bot\'s commands and file tools off';
 
 /** Why an unattended call is refused: a conversation that holds data from a
  *  signed-in task, or outside text, says so. `otherwise`: the decision on
@@ -97,20 +98,20 @@ function unattendedReason(botId: string, otherwise: BotExecDecision): string {
   const only = otherwise.ok || otherwise.layer === 'unlisted';
   // A live conversation's marks, the mark held for its running wake included.
   const live = conversationMarks(botId) !== null;
-  if (live && conversationSignedIn(botId)) return signedInRefusal('run commands or edit files', botId, only);
+  if (live && conversationSignedIn(botId)) return signedInRefusal('run commands', botId, only);
   if (live && conversationTainted(botId)) {
     if (only) noteMarkRefusal(botId, 'tainted');
-    return 'this conversation has taken in outside text, so commands and file edits do not run in it';
+    return 'this conversation has taken in outside text, so commands do not run in it';
   }
   return UNATTENDED;
 }
 
 /** The refusal of a call made while the owner's switch is off. */
 export function botExecSwitchedOff(command?: string): BotExecDecision {
-  return { ok: false, layer: 'off', reason: SWITCHED_OFF, ...(command !== undefined ? { command } : {}) };
+  return { ok: false, layer: 'off', reason: BOT_SWITCHED_OFF, ...(command !== undefined ? { command } : {}) };
 }
 
-/** Main's decision on one Bash, Write, Edit or Read call of a bot. */
+/** Main's decision on one Bash call of a bot. */
 export function evaluateBotExecTool(toolName: string, input: Record<string, unknown>, ctx: BotExecContext): BotExecDecision {
   let enabled = true;
   try {
@@ -119,10 +120,6 @@ export function evaluateBotExecTool(toolName: string, input: Record<string, unkn
     enabled = false;
   }
   if (!enabled) return botExecSwitchedOff(toolName === 'Bash' && typeof input.command === 'string' ? input.command.slice(0, 200) : undefined);
-  if (toolName === 'Read') {
-    const r = checkBotFolderPath(input.file_path, ctx.botDir, ctx.fs);
-    return r.ok ? { ok: true, layer: 'path', input: { ...input, file_path: r.real } } : { ok: false, layer: 'path', reason: `${String(input.file_path)}: ${r.reason}` };
-  }
   if (!BOT_EXEC_TOOLS.includes(toolName)) return { ok: false, layer: 'input', reason: `${toolName} is not a command tool` };
   let attended = false;
   try {
@@ -130,28 +127,22 @@ export function evaluateBotExecTool(toolName: string, input: Record<string, unkn
   } catch {
     attended = false;
   }
-  if (toolName === 'Bash') {
-    if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId, evaluateBotExecTool(toolName, input, { ...ctx, attended: () => true })), command: typeof input.command === 'string' ? input.command.slice(0, 200) : undefined };
-    let rules: readonly BotCommandRule[] = [];
-    try {
-      rules = ctx.rules();
-    } catch {
-      rules = [];
-    }
-    const d = decideBotCommand(input.command, { botDir: ctx.botDir, repoRoot: ctx.repoRoot, fs: ctx.fs, rules });
-    if (!d.ok) {
-      // `unlisted` is refused here; reviewUnlistedCommand may take it up.
-      if (d.layer === 'unlisted') return { ok: false, layer: d.layer, reason: d.reason, command: d.command, unlisted: { run: d.run, argv: d.argv, offList: d.offList } };
-      return { ok: false, layer: d.layer, reason: d.reason, command: d.command };
-    }
-    // It runs as main rebuilt it from the approved words (botCommandFloor.ts
-    // commandLineToRun), never as the model wrote it.
-    return { ok: true, layer: d.matched === 'rule' ? 'rule' : d.layer, input: { ...sanitizeBashInput(input), command: d.run }, command: d.command };
+  if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId, evaluateBotExecTool(toolName, input, { ...ctx, attended: () => true })), command: typeof input.command === 'string' ? input.command.slice(0, 200) : undefined };
+  let rules: readonly BotCommandRule[] = [];
+  try {
+    rules = ctx.rules();
+  } catch {
+    rules = [];
   }
-  if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId, evaluateBotExecTool(toolName, input, { ...ctx, attended: () => true })) };
-  const r = checkBotFolderPath(input.file_path, ctx.botDir, ctx.fs);
-  if (!r.ok) return { ok: false, layer: 'path', reason: `${String(input.file_path)}: ${r.reason}` };
-  return { ok: true, layer: 'path', input: { ...input, file_path: r.real } };
+  const d = decideBotCommand(input.command, { botDir: ctx.botDir, repoRoot: ctx.repoRoot, fs: ctx.fs, rules });
+  if (!d.ok) {
+    // `unlisted` is refused here; reviewUnlistedCommand may take it up.
+    if (d.layer === 'unlisted') return { ok: false, layer: d.layer, reason: d.reason, command: d.command, unlisted: { run: d.run, argv: d.argv, offList: d.offList } };
+    return { ok: false, layer: d.layer, reason: d.reason, command: d.command };
+  }
+  // It runs as main rebuilt it from the approved words (botCommandFloor.ts
+  // commandLineToRun), never as the model wrote it.
+  return { ok: true, layer: d.matched === 'rule' ? 'rule' : d.layer, input: { ...sanitizeBashInput(input), command: d.run }, command: d.command };
 }
 
 export interface ReviewGate {
@@ -232,7 +223,7 @@ export function setBotExecDecisionSink(next: BotExecDecisionSink | null): void {
   decisionSink = next;
 }
 
-/** One log line per decision on Bash, Write or Edit (never a secret). */
+/** One log line per decision on Bash, or on a file write (never a secret). */
 export function logBotExecDecision(botId: string, toolName: string, d: BotExecDecision, log: (line: string) => void = console.warn): void {
   const target = toolName === 'Bash' ? d.command : d.ok ? (d.input.file_path as string | undefined) : undefined;
   const entry = {
