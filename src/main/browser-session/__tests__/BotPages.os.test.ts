@@ -1,0 +1,182 @@
+// The pages of bots' browser tabs: made by main, one never-shown window each.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const made = vi.hoisted(() => ({ asks: true, windows: [] as Array<Record<string, unknown>>, views: [] as Array<{ options: { webPreferences: Record<string, unknown> }; webContents: FakePage }> }));
+interface FakePage { id: number; handlers: Map<string, (...args: unknown[]) => void>; loadURL: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; isDestroyed: () => boolean; debugger: { sendCommand: ReturnType<typeof vi.fn> } }
+vi.mock('electron', () => {
+  let ids = 100;
+  class BrowserWindow {
+    destroyed = false;
+    contentView = { addChildView: vi.fn() };
+    constructor(readonly options: Record<string, unknown>) { made.windows.push(this as never); }
+    isDestroyed() { return this.destroyed; }
+    destroy() { this.destroyed = true; }
+  }
+  class WebContentsView {
+    webContents: FakePage;
+    setBounds = vi.fn();
+    constructor(readonly options: { webPreferences: Record<string, unknown> }) {
+      const handlers = new Map<string, (...args: unknown[]) => void>();
+      let gone = false;
+      this.webContents = {
+        id: ids++, handlers, loadURL: vi.fn(async () => undefined), close: vi.fn(() => { gone = true; }), isDestroyed: () => gone,
+        on: (name: string, fn: (...args: unknown[]) => void) => { handlers.set(name, fn); }, once: vi.fn(), setWindowOpenHandler: vi.fn(),
+        listenerCount: (name: string) => (name === '-run-dialog' && made.asks ? 1 : 0), removeAllListeners: (name: string) => { handlers.delete(name); },
+        debugger: { isAttached: () => true, on: (name: string, fn: (...args: unknown[]) => void) => { if (name !== 'message') return; const before = handlers.get('debugger'); handlers.set('debugger', (...args) => { before?.(...args); fn(...args); }); }, sendCommand: vi.fn(async () => ({})) },
+      } as never;
+      made.views.push(this as never);
+    }
+  }
+  return { app: { getPath: () => '' }, BrowserWindow, WebContentsView, webContents: {}, session: { fromPartition: () => ({ on: () => undefined, setPermissionRequestHandler: () => undefined, setPermissionCheckHandler: () => undefined }) } };
+});
+vi.mock('../../spellcheckSetting', () => ({ spellcheckEnabled: () => false }));
+
+import { setBotBrowserClearer } from '../botBrowserSession';
+import { readBotTabs, type BotTab } from '../../../shared/botPages';
+import { BotPages } from '../BotPages';
+import { guestPreferences } from '../guestPage';
+
+const TAB: BotTab = { surfaceId: 's1', workspaceId: 'ws', partition: 'persist:wmux-bot-0000beef', url: 'https://example.com/a' };
+const platform = process.platform;
+const on = (p: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value: p });
+
+function rig() {
+  const deps = { asleep: vi.fn(), register: vi.fn(async () => undefined), forget: vi.fn(), changed: vi.fn(), answer: vi.fn(() => ({ accept: true, text: 'typed' })), refused: vi.fn() };
+  return { deps, pages: new BotPages(deps) };
+}
+
+beforeEach(() => { made.asks = true; made.windows.length = made.views.length = 0; on('darwin'); });
+afterEach(() => { on(platform); setBotBrowserClearer(null); });
+
+describe('BotPages', () => {
+  it('makes no page for a tab the window has, only once something wakes it', async () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB]);
+    expect(deps.asleep).toHaveBeenCalledExactlyOnceWith('s1', 'bot-0000beef', 'ws');
+    expect(made.windows).toHaveLength(0);
+    expect(pages.wake('s1')).toBe(true);
+    await vi.waitFor(() => expect(made.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/a'), { timeout: 5_000 });
+    const page = made.views[0].webContents;
+    // Blank first (else no command is answered), then set up, then its address, then given out.
+    expect(page.loadURL.mock.calls.map(([url]) => url)).toEqual(['about:blank', 'https://example.com/a']);
+    const set = page.debugger.sendCommand.mock.invocationCallOrder;
+    expect(set[0]).toBeGreaterThan(page.loadURL.mock.invocationCallOrder[0]);
+    expect(set[set.length - 1]).toBeLessThan(page.loadURL.mock.invocationCallOrder[1]);
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalledOnce(), { timeout: 5_000 });
+    expect(deps.register.mock.invocationCallOrder[0]).toBeGreaterThan(page.loadURL.mock.invocationCallOrder[1]);
+    expect(pages.wake('s1')).toBe(true);
+    expect(made.views).toHaveLength(1);
+  });
+
+  it('holds the page to the rules of every in-app page, in the bot\'s own profile, in a window that never shows', () => {
+    const { pages } = rig();
+    pages.sync([TAB]);
+    pages.wake('s1');
+    expect(made.views[0].options.webPreferences).toEqual({ ...guestPreferences(TAB.partition), partition: TAB.partition, disableDialogs: true });
+    expect((made.windows[0] as { options: unknown }).options).toMatchObject({ show: false, focusable: false, skipTaskbar: true });
+  });
+
+  it('makes none for a deleted bot, an unknown tab, or on a system it was not measured on', () => {
+    const { pages } = rig();
+    pages.sync([TAB]);
+    expect(pages.wake('other')).toBe(false);
+    for (const p of ['linux', 'win32'] as const) { on(p); expect(pages.wake('s1'), p).toBe(false); }
+    on('darwin');
+    setBotBrowserClearer(async () => undefined, () => true);
+    expect(pages.wake('s1')).toBe(false);
+    expect(made.windows).toHaveLength(0);
+  });
+
+  it('closes the page and its window with the tab, and all of them before a quit', () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB, { ...TAB, surfaceId: 's2' }]);
+    pages.wake('s1');
+    pages.wake('s2');
+    pages.sync([{ ...TAB, surfaceId: 's2' }]);
+    expect(deps.forget).toHaveBeenCalledExactlyOnceWith('s1');
+    expect([made.views[0].webContents.close.mock.calls.length, made.windows.map((w) => w.destroyed)]).toEqual([1, [true, false]]);
+    pages.closeAll();
+    expect(made.windows.map((w) => w.destroyed)).toEqual([true, true]);
+    expect(pages.has('s2')).toBe(true);
+  });
+
+  it('tells the window where the page is, and wakes there again', async () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB]);
+    pages.wake('s1');
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalled(), { timeout: 5_000 });
+    made.views[0].webContents.handlers.get('did-navigate')!({}, 'https://example.com/b');
+    expect(deps.changed).toHaveBeenCalledWith({ surfaceId: 's1', url: 'https://example.com/b' });
+    pages.sync([TAB]); // the window's list still has the old address
+    pages.sleep('s1');
+    pages.wake('s1');
+    await vi.waitFor(() => expect(made.views[1].webContents.loadURL).toHaveBeenCalledWith('https://example.com/b'), { timeout: 5_000 });
+    // A late event of the page that went says nothing.
+    deps.changed.mockClear();
+    made.views[0].webContents.handlers.get('did-navigate')!({}, 'https://example.com/old');
+    expect(deps.changed).not.toHaveBeenCalled();
+  });
+
+  it('sleeps again when the page\'s process ends, and opens web addresses only', async () => {
+    const { deps, pages } = rig();
+    pages.sync([{ ...TAB, url: 'file:///etc/hosts' }]);
+    pages.wake('s1');
+    await vi.waitFor(() => expect(made.views[0].webContents.loadURL).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    expect(made.views[0].webContents.loadURL).toHaveBeenLastCalledWith('about:blank');
+    made.views[0].webContents.handlers.get('render-process-gone')!();
+    expect(made.windows[0].destroyed).toBe(true);
+    expect(deps.asleep).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens a new address in the page, or once it wakes, and asks for one small picture after a load', async () => {
+    const { pages } = rig();
+    pages.sync([TAB]);
+    pages.navigate('s1', 'https://example.com/n1');
+    pages.navigate('s1', 'javascript:alert(1)');
+    pages.wake('s1');
+    const page = made.views[0].webContents;
+    await vi.waitFor(() => expect(page.loadURL).toHaveBeenCalledWith('https://example.com/n1'), { timeout: 5_000 });
+    pages.navigate('s1', 'https://example.com/n2');
+    expect(page.loadURL).toHaveBeenLastCalledWith('https://example.com/n2');
+    expect(page.loadURL).not.toHaveBeenCalledWith('javascript:alert(1)');
+    page.handlers.get('dom-ready')!();
+    expect(page.debugger.sendCommand).toHaveBeenLastCalledWith('Page.captureScreenshot', expect.objectContaining({ clip: expect.objectContaining({ width: 1, height: 1 }) }));
+  });
+
+  it('answers a page\'s questions itself, and leaves Electron\'s own no when it is not asked', async () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB, { ...TAB, surfaceId: 's2' }]);
+    pages.wake('s1');
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalled(), { timeout: 5_000 });
+    const reply = vi.fn();
+    made.views[0].webContents.handlers.get('-run-dialog')!({ dialogType: 'confirm', messageText: 'Delete?' }, reply);
+    expect(deps.answer).toHaveBeenCalledWith('s1', 'confirm', 'Delete?');
+    expect(reply).toHaveBeenCalledWith(true, 'typed');
+    made.asks = false;
+    pages.wake('s2');
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    expect(made.views[1].webContents.handlers.has('-run-dialog')).toBe(false);
+  });
+
+  it('refuses a file chooser and a sign-in and says so, and sets every frame of another site up before it runs', async () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB]);
+    pages.wake('s1');
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalled(), { timeout: 5_000 });
+    const page = made.views[0].webContents;
+    page.handlers.get('login')!({}, {}, { host: 'example.com' });
+    page.debugger.sendCommand.mockClear();
+    page.handlers.get('debugger')!({}, 'Target.attachedToTarget', { sessionId: 'far', targetInfo: { targetId: 'f' } });
+    await vi.waitFor(() => expect(page.debugger.sendCommand).toHaveBeenLastCalledWith('Runtime.runIfWaitingForDebugger', {}, 'far'), { timeout: 5_000 });
+    expect(page.debugger.sendCommand.mock.calls.filter((c) => c[2] === 'far').map(([m]) => m)).toEqual([
+      'Page.enable', 'Page.addScriptToEvaluateOnNewDocument', 'Page.setInterceptFileChooserDialog', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger',
+    ]);
+    page.handlers.get('debugger')!({}, 'Page.fileChooserOpened', {});
+    expect(deps.refused.mock.calls).toEqual([['s1', 'sign-in question', 'example.com'], ['s1', 'file chooser', '']]);
+  });
+
+  it('takes only bots\' tabs from the window', () => {
+    expect(readBotTabs([TAB, { ...TAB, partition: 'persist:wmux-default' }, { ...TAB, url: 1 }, null, 'x'])).toEqual([TAB]);
+    expect(readBotTabs('x')).toEqual([]);
+  });
+});

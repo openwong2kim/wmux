@@ -1869,6 +1869,7 @@ export const en = {
   'browser.privateTab': "Private tab",
   'browser.privateTooltip': "Private tab: cookies and site data stay in memory and are erased when the last private tab closes. Not restored after a restart.",
   'browser.discarded': 'Suspended to save memory — click to reload',
+  'browser.botPage': 'The bot works in this page in the background',
   // browser_request_help — the in-pane bar. 'someone talking' copy: the agent's
   // own prompt carries the ask, so these are only the verbs and the label.
   'browser.help.barLabel': 'The agent needs you to finish a step in this page',

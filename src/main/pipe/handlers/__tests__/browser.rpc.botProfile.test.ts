@@ -2,6 +2,11 @@
 // and nobody's profile switch moves such a tab.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Which systems bots browse on: the same answer here on every one.
+const pages = vi.hoisted(() => ({ supported: true }));
+vi.mock('../../../browser-session/BotPages', () => ({ botPagesSupported: () => pages.supported }));
+
 import type { BrowserWindow } from 'electron';
 import { RpcRouter } from '../../RpcRouter';
 import { registerBrowserRpc } from '../browser.rpc';
@@ -62,6 +67,7 @@ beforeEach(() => {
   sendToRendererMock.mockReset();
   sendToRendererMock.mockImplementation(async () => ({ ok: true }));
   backend = 'builtin';
+  pages.supported = true;
   asleep = [];
   held = [];
   tabs = [tab('own', 1, own), tab('owners', 2, 'persist:wmux-default'), tab('others', 3, `persist:wmux-${OTHER}`)];
@@ -103,6 +109,15 @@ const result = (res: unknown) => (res as { result: Record<string, unknown> }).re
 const error = (res: unknown) => (res as { error?: string }).error ?? '';
 
 describe('a browser worker\'s tabs', () => {
+  it('opens, reads and wakes nothing on a system bots do not browse on yet', async () => {
+    pages.supported = false;
+    for (const [method, params] of [['browser.open', { url: 'https://example.com/' }], ['browser.evaluate', { expression: '1' }], ['browser.tabs', { action: 'list' }]] as const) {
+      expect(JSON.stringify(await send(WORKER, method, params)), method).toContain('only on macOS for now');
+    }
+    expect(sendToRendererMock).not.toHaveBeenCalled();
+    expect(cdp.ensureAwake).not.toHaveBeenCalled();
+  });
+
   it('acts on its own bot\'s tab, named or not, and on no other', async () => {
     expect(result(await send(WORKER, 'browser.evaluate', { expression: '1', surfaceId: 'own' }))).toMatchObject({ value: 'own' });
     expect(result(await send(WORKER, 'browser.evaluate', { expression: '1' }))).toMatchObject({ value: 'own' });

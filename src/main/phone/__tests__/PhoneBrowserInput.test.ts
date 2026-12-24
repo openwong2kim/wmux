@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WebContents } from 'electron';
-import { phoneBrowserHistoryEntry, withPhoneBrowserInputFocus } from '../PhoneBrowserInput';
+import { setOwnSize } from '../../browser-session/guestPage';
+import { phoneBrowserHistoryEntry, phoneBrowserNativeBounds, withPhoneBrowserInputFocus } from '../PhoneBrowserInput';
 
 function fixture(focused = false) {
   return {id:1,isDestroyed:()=>false,focus:vi.fn(),debugger:{sendCommand:vi.fn(async (method:string) =>
@@ -104,5 +105,14 @@ describe('phone browser history entry (builtin)', () => {
     pane.move(2);
     expect(() => back?.go()).toThrow('page changed');
     expect(pane.navigationHistory.goToIndex).not.toHaveBeenCalled();
+  });
+});
+
+describe('the size of a page main made itself', () => {
+  it('is the one main gave it, at the page\'s zoom: no element in the window has it', async () => {
+    const page = { getZoomFactor: () => 2, hostWebContents: undefined } as unknown as WebContents;
+    await expect(phoneBrowserNativeBounds(page)).rejects.toThrow('host unavailable');
+    setOwnSize(page, { width: 1280, height: 800 });
+    expect(await phoneBrowserNativeBounds(page)).toEqual({ width: 640, height: 400 });
   });
 });

@@ -82,6 +82,7 @@ import { usePrivateBrowserCleanup } from '../../hooks/usePrivateBrowserCleanup';
 import { useResizeGuard } from '../../hooks/useResizeGuard';
 import { useApprovalInboxBridge } from '../../hooks/useApprovalInboxBridge';
 import { useBrowserHelpBridge } from '../../hooks/useBrowserHelpBridge';
+import { useBotPages } from '../../hooks/useBotPages';
 import { useUsageLimitBridge } from '../../hooks/useUsageLimitBridge';
 import { useProviderWaitBridge } from '../../hooks/useProviderWaitBridge';
 import { usePaneTreePauseBridge } from '../../hooks/usePaneTreePauseBridge';
@@ -983,6 +984,7 @@ export default function AppLayout() {
   // Always-on for the same reason as the approval bridge: a request must land in
   // the store (and jump to its pane) whichever surface the operator is on.
   useBrowserHelpBridge();
+  useBotPages();
   useUsageLimitBridge();
   useProviderWaitBridge();
   usePaneTreePauseBridge();

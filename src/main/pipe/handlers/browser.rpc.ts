@@ -120,7 +120,8 @@ import { BrowserCaptureManager } from '../../browser-session/BrowserCaptureManag
 import { validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
 import { isPasteKey, parsePageKey } from './cdpKeys';
-import { FrameSessions, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
+import { botPagesSupported } from '../../browser-session/BotPages';
+import { frameSessionsOf, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
   BROWSER_TABS_SCOPES,
@@ -1345,8 +1346,6 @@ function frameWorldsOf(wc: WebContents): FrameWorlds {
   return worlds;
 }
 
-const frameSessionsByGuest = new WeakMap<WebContents, FrameSessions>();
-
 /** Said with a press that went out but left no trace: not an error, since the
  *  page may have acted on it and pressing again would do it twice. */
 const KEY_UNSEEN_NOTE = 'The page gave no sign of the key; look before pressing it again.';
@@ -1355,9 +1354,7 @@ function typingPageOf(wc: WebContents): TypingPage {
   const send: TypingPage['send'] = (method, params, sessionId) => (
     sessionId === undefined ? wc.debugger.sendCommand(method, params) : wc.debugger.sendCommand(method, params, sessionId)
   ) as Promise<unknown>;
-  let frames = frameSessionsByGuest.get(wc);
-  if (!frames) frameSessionsByGuest.set(wc, frames = new FrameSessions(wc.debugger));
-  return { contents: wc, send, worlds: frameWorldsOf(wc), frames, stopIfHeld };
+  return { contents: wc, send, worlds: frameWorldsOf(wc), frames: frameSessionsOf(wc), stopIfHeld };
 }
 
 /** The frame a call names, from its params, or undefined for the top document. */
@@ -2220,6 +2217,7 @@ export function registerBrowserRpc(
     if (backend() !== 'builtin') {
       throw new Error(`${method}: a bot browses only in the built-in browser, and the app is set to another one (Settings, Browser). Do not retry; report it in your task.`);
     }
+    if (!botPagesSupported()) throw new Error(`${method}: a bot browses only on macOS for now. Do not retry; report it in your task.`);
     if (params['private'] === true) throw new Error(`${method}: private tabs are not available to a browser worker.`);
     // The clipboard is the owner's: a page's paste event would hand it over.
     if (method === 'browser.press.cdp' && isPasteKey(String(params['key'] ?? ''))) {

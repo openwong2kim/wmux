@@ -48,6 +48,17 @@ export function applyGuestRules(contents: WebContents): void {
   });
 }
 
+const ownSize = new WeakMap<WebContents, { width: number; height: number }>();
+
+/** Notes the size of a page main made itself: no element in the window has it. */
+export function setOwnSize(page: WebContents, size: { width: number; height: number }): void {
+  ownSize.set(page, size);
+}
+
+export function ownSizeOf(page: WebContents): { width: number; height: number } | undefined {
+  return ownSize.get(page);
+}
+
 /** The window a page is shown in. */
 export function hostWindowOf(page: WebContents): BrowserWindow | null {
   const host = page.hostWebContents;

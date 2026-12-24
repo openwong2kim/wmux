@@ -654,6 +654,20 @@ describe('WebviewCdpManager discard mode (#517 slice C)', () => {
     expect(onDiscard).not.toHaveBeenCalled();
   });
 
+  it('a tab noted asleep is a sleeping tab of its bot, and is woken for a call that already waits for it', async () => {
+    const onWake = vi.fn((sid: string) => { void manager.register(sid, 43, 'ws-1'); });
+    manager.setDiscardHooks({ onWake });
+    manager.noteAsleep('b1', 'bot-0000beef', 'ws-1');
+    expect([manager.isDiscarded('b1'), manager.sleepingBotTab('bot-0000beef', 'ws-1'), manager.botOfTab('b1')]).toEqual([true, 'b1', 'bot-0000beef']);
+    expect(onWake).not.toHaveBeenCalled();
+    // The window answers "opened" before it tells main of the tab.
+    const waiting = manager.waitForTarget('b2', 3_000, 'ws-1');
+    manager.noteAsleep('b2', 'bot-0000beef', 'ws-1');
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await waiting).surfaceId).toBe('b2');
+    expect(onWake).toHaveBeenCalledExactlyOnceWith('b2');
+  });
+
   it('ensureAwake wakes a discarded guest and resolves once it re-registers', async () => {
     const onDiscard = vi.fn((sid: string) => manager.unregister(sid));
     // Renderer remounts on wake → dom-ready re-registers the surface.

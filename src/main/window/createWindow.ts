@@ -1,5 +1,6 @@
 import { spellcheckEnabled } from '../spellcheckSetting';
 import { guestPreferences } from '../browser-session/guestPage';
+import { botOfBrowserPartition } from '../../shared/botBrowser';
 import { app, BrowserWindow, nativeTheme, powerMonitor, screen, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
@@ -380,8 +381,9 @@ export function createWindow(
   mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
     delete webPreferences.preload;
     delete (webPreferences as Record<string, unknown>)['preloadURL'];
+    // A bot's tab has no <webview>: main makes its page (BotPages.ts).
     const rules = guestPreferences(params.partition);
-    if (!rules) {
+    if (!rules || botOfBrowserPartition(params.partition ?? '')) {
       event.preventDefault();
       return;
     }

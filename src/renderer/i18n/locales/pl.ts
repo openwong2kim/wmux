@@ -1821,6 +1821,7 @@ export const pl = {
   'browser.privateTab': "Prywatna karta",
   'browser.privateTooltip': "Prywatna karta: pliki cookie i dane witryn są tylko w pamięci i znikają po zamknięciu ostatniej prywatnej karty. Nie jest przywracana po ponownym uruchomieniu.",
   'browser.discarded': 'Wstrzymano, aby oszczędzić pamięć — kliknij, aby wczytać ponownie',
+  'browser.botPage': 'Bot pracuje na tej stronie w tle',
   'browser.help.barLabel': 'Agent prosi o wykonanie jednego kroku na tej stronie',
   'browser.help.done': 'Gotowe',
   'browser.help.cancel': 'Anuluj',

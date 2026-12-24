@@ -10,6 +10,7 @@ import {
   type BrowserNavigateDetail,
 } from '../../utils/browserPane';
 import { isPrivateBrowserPartition } from '../../../shared/privateBrowser';
+import { botOfBrowserPartition } from '../../../shared/botBrowser';
 import { isPrivateSessionReady, privateSessionReady } from '../../utils/privateSessionGate';
 import { formatElementHandoff, parseElementRect, parseInspectedElement, ELEMENT_STYLE_KEYS, HANDOFF_NOTE_MAX, type InspectedElement } from '../../../shared/browserElementHandoff';
 import { findWorkspaceSurfaceById } from '../../utils/paneTraversal';
@@ -122,6 +123,8 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
   // private tab just closed) before its <webview> mounts — otherwise that wipe
   // would take this tab's cookies with it. Normal tabs never wait.
   const isPrivate = isPrivateBrowserPartition(partition);
+  // A bot's page is main's, in a window of its own (hooks/useBotPages.ts).
+  const botPage = !!botOfBrowserPartition(partition);
   const [sessionReady, setSessionReady] = useState(() => !isPrivate || isPrivateSessionReady());
   useEffect(() => {
     if (sessionReady) return;
@@ -347,7 +350,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
   }, [effectiveVisible, restoreFromDiscard]);
 
   const handleNavigate = useCallback((url: string) => {
-    if (!isSafeBrowserUrl(url)) return;
+    if (!isSafeBrowserUrl(url) || botPage) return;
     if (!sessionReady) {
       // No webview yet: it mounts on the target URL once the session is ready.
       setMountSrc(url);
@@ -371,7 +374,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
       wv.setAttribute('src', url);
     }
     setCurrentUrl(url);
-  }, [isReady, discarded, sessionReady]);
+  }, [isReady, discarded, sessionReady, botPage]);
 
   // Imperative navigation channel for openUrlInBrowserPane (terminal link
   // clicks, sidebar port badges, browser.open RPC). The store's browserUrl is
@@ -683,7 +686,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
 
       {/* Toolbar */}
       <BrowserToolbar
-        currentUrl={currentUrl}
+        currentUrl={botPage ? initialUrl : currentUrl}
         isLoading={isLoading}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
@@ -926,7 +929,14 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
           <webview> is unmounted entirely so the guest renderer process dies
           and its memory is reclaimed; remounting reloads mountSrc. */}
       <div className="flex-1 relative overflow-hidden" style={{ backgroundColor: 'var(--bg-base)' }}>
-        {!sessionReady ? null : discarded ? (
+        {botPage ? (
+        <div className="flex flex-col items-center justify-center gap-1.5 w-full h-full" data-bot-page>
+          <span style={{ fontSize: 13, color: 'var(--text-sub)' }}>{t('browser.botPage')}</span>
+          <span className="text-xs text-[var(--text-muted)] truncate max-w-[80%]" style={{ fontFamily: 'ui-monospace, monospace' }}>
+            {initialUrl}
+          </span>
+        </div>
+        ) : !sessionReady ? null : discarded ? (
         <button
           type="button"
           onClick={restoreFromDiscard}

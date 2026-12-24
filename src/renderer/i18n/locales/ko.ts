@@ -1657,6 +1657,7 @@ export const ko = {
   'browser.privateTab': "시크릿 탭",
   'browser.privateTooltip': "시크릿 탭: 쿠키와 사이트 데이터는 메모리에만 남고 마지막 시크릿 탭을 닫으면 지워집니다. 재시작 후 복원되지 않습니다.",
   'browser.discarded': '메모리 절약을 위해 내려갔습니다 — 클릭하면 다시 로드됩니다',
+  'browser.botPage': '봇이 이 페이지에서 백그라운드로 작업합니다',
   'browser.help.barLabel': '에이전트가 이 페이지에서 한 단계를 마쳐 달라고 요청했습니다',
   'browser.help.done': '완료',
   'browser.help.cancel': '취소',

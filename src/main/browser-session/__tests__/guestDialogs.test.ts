@@ -27,6 +27,44 @@ describe('GuestDialogs', () => {
     expect(notes).toEqual([]);
   });
 
+  describe('decide: a page whose questions main answers itself', () => {
+    const answers = () => notes.map((n) => n.answer);
+
+    it('says no, unless the agent armed an answer and its own input raised the question', () => {
+      expect(dialogs.decide('s', 'confirm', 'Delete?', false)).toEqual({ accept: false });
+      dialogs.arm('s', true, 'name');
+      expect(dialogs.decide('s', 'confirm', 'from a timer', false)).toEqual({ accept: false });
+      dialogs.beginDispatch('s');
+      expect(dialogs.decide('s', 'prompt', 'Name?', false)).toEqual({ accept: true, text: 'name' });
+      // Once.
+      expect(dialogs.decide('s', 'confirm', 'And this?', false)).toEqual({ accept: false });
+      expect(answers()).toEqual(['dismissed', 'dismissed', 'accepted (pre-armed)', 'dismissed']);
+    });
+
+    it('voids an armed yes when the person stops the agents, also after they hand the tab back', () => {
+      dialogs.arm('s', true);
+      dialogs.disarm('s');
+      dialogs.beginDispatch('s');
+      expect(dialogs.decide('s', 'confirm', 'Delete?', false)).toEqual({ accept: false });
+    });
+
+    it('voids an armed yes on a tab the person has taken', () => {
+      dialogs.arm('s', true);
+      dialogs.beginDispatch('s');
+      expect(dialogs.decide('s', 'confirm', 'Delete?', true)).toEqual({ accept: false });
+      expect(dialogs.decide('s', 'confirm', 'Delete?', false)).toEqual({ accept: false });
+    });
+
+    it('answers a page that asks without end each time, and reports it a few times for each input', () => {
+      for (let n = 0; n < 50; n++) expect(dialogs.decide('s', 'alert', 'again', false)).toEqual({ accept: false });
+      expect(notes).toHaveLength(3);
+      // The answer to the agent's next press is not lost to what came before it.
+      dialogs.beginDispatch('s');
+      dialogs.decide('s', 'confirm', 'Delete?', false);
+      expect(notes[3]).toMatchObject({ message: 'Delete?', answer: 'dismissed' });
+    });
+  });
+
   it('dismisses at once while driven, and reports it with the page text capped', async () => {
     dialogs.opening('s', 'alert', 'x'.repeat(300), true);
     await settled();

@@ -51,6 +51,7 @@ import {
   type BrowserAgentControlState,
   type LentLiveTab,
 } from '../shared/browserAgentControl';
+import { BOT_PAGES_IPC, type BotPageState, type BotTab } from '../shared/botPages';
 import {
   BROWSER_POLICY_IPC,
   type BrowserPolicyReadResult,
@@ -1473,6 +1474,16 @@ const electronAPI = {
       const listener = (_e: Electron.IpcRendererEvent, surfaceId: string) => callback(surfaceId);
       ipcRenderer.on('browser:wake', listener);
       return () => { ipcRenderer.removeListener('browser:wake', listener); };
+    },
+    // Bots' tabs: main makes their pages (src/shared/botPages.ts).
+    botPages: {
+      sync: (tabs: BotTab[]): Promise<unknown> => ipcRenderer.invoke(BOT_PAGES_IPC.sync, tabs),
+      navigate: (surfaceId: string, url: string): Promise<unknown> => ipcRenderer.invoke(BOT_PAGES_IPC.navigate, surfaceId, url),
+      onChanged: (callback: (state: BotPageState) => void) => {
+        const listener = (_e: Electron.IpcRendererEvent, state: BotPageState) => callback(state);
+        ipcRenderer.on(BOT_PAGES_IPC.changed, listener);
+        return () => { ipcRenderer.removeListener(BOT_PAGES_IPC.changed, listener); };
+      },
     },
     // "Agent is driving" marker + Stop / Take over (src/shared/browserAgentControl.ts).
     // Main owns the state; the renderer reads it and sends the user's intents.

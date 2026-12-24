@@ -52,6 +52,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('a bot\'s tab', () => {
+  it('has no page in the window, only its address: main makes the page', () => {
+    render(panel('persist:wmux-bot-0000beef'));
+    expect(document.querySelector('webview')).toBeNull();
+    expect(document.querySelector('[data-bot-page]')?.textContent).toContain('https://example.com');
+  });
+});
+
 describe('private BrowserPanel waits for a pending session wipe', () => {
   it('mounts the webview only after the in-flight clear resolves', async () => {
     let finish!: () => void;
