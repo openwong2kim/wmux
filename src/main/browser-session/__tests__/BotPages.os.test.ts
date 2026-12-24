@@ -208,6 +208,24 @@ describe('BotPages', () => {
     expect(() => { 'use strict'; Object.defineProperty(Document.prototype, 'execCommand', { value: native }); }).toThrow();
   });
 
+  it('sleeps when the page closes itself, and wakes with a new one', async () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB]);
+    pages.wake('s1');
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalled(), { timeout: 5_000 });
+    const page = made.views[0].webContents;
+    page.isDestroyed = () => true;
+    page.handlers.get('destroyed')!();
+    expect(page.close).not.toHaveBeenCalled();
+    expect(made.windows[0].destroyed).toBe(true);
+    expect(deps.asleep).toHaveBeenCalledTimes(2);
+    expect(pages.wake('s1')).toBe(true);
+    expect(made.views).toHaveLength(2);
+    // Its own end after that says nothing about the new one.
+    page.handlers.get('destroyed')!();
+    expect(made.windows[1].destroyed).toBe(false);
+  });
+
   it('takes only bots\' tabs from the window', () => {
     expect(readBotTabs([TAB, { ...TAB, partition: 'persist:wmux-default' }, { ...TAB, url: 1 }, null, 'x'])).toEqual([TAB]);
     expect(readBotTabs('x')).toEqual([]);

@@ -59,7 +59,7 @@ export class BotPages {
   private readonly tabs = new Map<string, BotTab>();
   /** The app is quitting: no page is made any more. */
   private closed = false;
-  private readonly pages = new Map<string, { host: BrowserWindow; view: WebContentsView; ready: boolean }>();
+  private readonly pages = new Map<string, { host: BrowserWindow; view: WebContentsView; page: WebContents; ready: boolean }>();
 
   constructor(private readonly deps: BotPagesDeps) {}
 
@@ -97,7 +97,7 @@ export class BotPages {
     markAuxiliaryWindow(host);
     // A page's own alert() would bring this window up on the person's screen.
     const view = new WebContentsView({ webPreferences: { ...rules, partition: tab.partition, disableDialogs: true } });
-    this.pages.set(surfaceId, { host, view, ready: false });
+    this.pages.set(surfaceId, { host, view, page: view.webContents, ready: false });
     host.contentView.addChildView(view);
     view.setBounds({ x: 0, y: 0, ...PAGE });
     setOwnSize(view.webContents, PAGE);
@@ -116,7 +116,7 @@ export class BotPages {
     if (page.isDestroyed()) return;
     await this.prepare(tab.surfaceId, page);
     const entry = this.pages.get(tab.surfaceId);
-    if (entry?.view.webContents !== page) return;
+    if (entry?.page !== page) return;
     this.follow(tab.surfaceId, page);
     entry.ready = true;
     // Told of only once it is on its way: a call that opens another address
@@ -179,7 +179,7 @@ export class BotPages {
     tab.url = url;
     const page = this.pages.get(surfaceId);
     // One still being made opens the tab's address when it is ready.
-    if (page?.ready && !page.view.webContents.isDestroyed()) void page.view.webContents.loadURL(url).catch(() => undefined); // did-fail-load is the page's own to show
+    if (page?.ready && !page.page.isDestroyed()) void page.page.loadURL(url).catch(() => undefined); // did-fail-load is the page's own to show
   }
 
   /** Lets a page go; the tab stays, asleep. */
@@ -188,7 +188,7 @@ export class BotPages {
     if (!page) return;
     this.pages.delete(surfaceId);
     // A view's page outlives its window: it is closed by itself.
-    if (!page.view.webContents.isDestroyed()) page.view.webContents.close({ waitForBeforeUnload: false });
+    if (!page.page.isDestroyed()) page.page.close({ waitForBeforeUnload: false });
     if (!page.host.isDestroyed()) page.host.destroy();
   }
 
@@ -207,7 +207,7 @@ export class BotPages {
   private follow(surfaceId: string, page: WebContents): void {
     const tell = (url: string) => {
       const tab = this.tabs.get(surfaceId);
-      if (!tab || this.pages.get(surfaceId)?.view.webContents !== page) return;
+      if (!tab || this.pages.get(surfaceId)?.page !== page) return;
       tab.url = url;
       this.deps.changed({ surfaceId, url });
     };
@@ -219,8 +219,10 @@ export class BotPages {
       if (!page.debugger.isAttached()) return;
       void page.debugger.sendCommand('Page.captureScreenshot', { clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => undefined);
     });
-    // The page is let go with its process; the next call wakes a new one.
-    page.on('render-process-gone', () => { if (this.pages.get(surfaceId)?.view.webContents === page) this.lost(surfaceId); });
+    // A page may close itself, and it is let go with its process; the next call
+    // wakes a new one.
+    page.on('destroyed', () => { if (this.pages.get(surfaceId)?.page === page) this.lost(surfaceId); });
+    page.on('render-process-gone', () => { if (this.pages.get(surfaceId)?.page === page) this.lost(surfaceId); });
   }
 
   /** The page is gone; its tab sleeps, for the next call to wake. */
