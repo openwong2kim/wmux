@@ -29,7 +29,7 @@ const FIELDS =
   '<style>.upper,#login{text-transform:uppercase}.req::after{content:" Required *";text-transform:uppercase}' +
   '.quoted::before{content:open-quote}.quoted::after{content:close-quote}</style>' +
   field('upper', 'Token') + field('req', 'Name') + field('quoted', 'Title') + '<button id="login">Log in</button>' +
-  '<select aria-label="Policy"><option value="t">Test</option><option value="r">Release</option></select>';
+  '<select aria-label="Policy"><option value="t">Test</option><option value="r">Release</option></select><input id="unnamed" type="range">';
 /** What Chrome calls each of them, by id. */
 const NAMES = { upper: 'TOKEN', req: 'Name REQUIRED *', quoted: '“Title”', login: 'LOG IN' };
 
@@ -86,26 +86,52 @@ for (const mode of MODES) {
       const page = (await h.browser().newPage()) as Page;
       await page.goto(h.origin());
       const snapshot = await generateSnapshot(page);
-      const state = () => page.evaluate(() => [document.documentElement.outerHTML, Object.keys(globalThis).length]);
+      const state = () => page.evaluate(() => [document.documentElement.outerHTML, Object.getOwnPropertyNames(globalThis).length]);
       const before = await state();
       expect(await resolveRef(page, refFor(snapshot, 'LOG IN'))).not.toBeNull();
       expect(await state()).toEqual(before);
       await page.close();
     });
 
-    it('does not find an element that was removed, or that is called something else by now', async (ctx) => {
+    it('keeps to the time it is given while the page is blocked', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = (await h.browser().newPage()) as Page;
+      await page.goto(h.origin());
+      const ref = refFor(await generateSnapshot(page), 'LOG IN');
+      // Blocks only once getByRole has had its (empty) answer.
+      const context = page.context();
+      const open = context.newCDPSession.bind(context);
+      const spy = vi.spyOn(context, 'newCDPSession').mockImplementation(async (target) => {
+        const session = await open(target);
+        void page.evaluate(() => { const end = Date.now() + 2_000; while (Date.now() < end); }).catch(() => undefined);
+        return session;
+      });
+      const started = Date.now();
+      expect(await resolveRef(page, ref, { timeout: 200 })).toBeNull();
+      expect(Date.now() - started).toBeLessThan(1_500);
+      spy.mockRestore();
+      await page.close();
+    });
+
+    it('does not find an element that was removed or hidden, or that is called something else by now', async (ctx) => {
       if (h.skipUnless(ctx)) return;
       const page = (await h.browser().newPage()) as Page;
       await page.goto(h.origin());
       const snapshot = await generateSnapshot(page);
       const login = refFor(snapshot, 'LOG IN');
       const token = refFor(snapshot, 'TOKEN');
+      const hidden = refFor(snapshot, 'Name REQUIRED *');
+      const unnamed = refFor(snapshot, 'slider');
       await page.evaluate(() => {
         (document.querySelector('#login') as HTMLElement).textContent = 'Log out';
         document.querySelector('#upper')?.remove();
+        document.querySelector('#req')?.setAttribute('style', 'display:none');
+        document.querySelector('#unnamed')?.setAttribute('style', 'display:none');
       });
       expect(await resolveRef(page, login)).toBeNull();
       expect(await resolveRef(page, token)).toBeNull();
+      expect(await resolveRef(page, hidden)).toBeNull();
+      expect(await resolveRef(page, unnamed)).toBeNull();
       await page.close();
     });
   });

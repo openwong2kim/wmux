@@ -1000,6 +1000,13 @@ async function approachElement(
 }
 
 /**
+ * Ends a refusal that came after the pointer walked to the source: nothing was
+ * pressed, but the page may have reacted to the hover. browser_drag reads it
+ * (dragRefusal in mcp/playwright/tools/interaction.ts).
+ */
+const DRAG_POINTER_MOVED = ' Nothing was pressed, but the pointer had already moved there.';
+
+/**
  * The two points of a drag, taken in ONE read. Asked for one after the other,
  * bringing the target into view moved the page under the source's point, and
  * the press landed on whatever was there by then.
@@ -5415,7 +5422,9 @@ export function registerBrowserRpc(
     // and walk the rest of the way once if the source did.
     for (let walk = 0; !touch && walk < 2; walk++) {
       await movePointerTo(wc, target.webContentsId, from.x, from.y);
-      const now = await dragPoints(wc, sourceSelector, targetSelector);
+      const now = await dragPoints(wc, sourceSelector, targetSelector).catch((error: unknown) => {
+        throw new Error(`${error instanceof Error ? error.message : String(error)}${DRAG_POINTER_MOVED}`);
+      });
       to = now.to;
       if (Math.hypot(now.from.x - from.x, now.from.y - from.y) < 1) break;
       if (walk === 0) from = now.from;
@@ -5423,7 +5432,7 @@ export function registerBrowserRpc(
     if (!(await pointIsOnTarget(wc, sourceSelector, from))) {
       throw new Error(
         `browser.drag.cdp: ${sourceSelector} is not the element at (${Math.round(from.x)}, ${Math.round(from.y)}) ` +
-        `— it is moving, or something is covering it. Refusing to drag what is there instead.`,
+        `— it is moving, or something is covering it. Refusing to drag what is there instead.${touch ? '' : DRAG_POINTER_MOVED}`,
       );
     }
 
