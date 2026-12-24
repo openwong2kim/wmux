@@ -5,7 +5,7 @@
 // as it is typed; nothing is made before the bot needs it. The line stays out
 // where main cannot say.
 import { useEffect, useState } from 'react';
-import { getBotWorkFolderPort, type BotWorkFolderPort } from './BotWorkFolder';
+import { getBotWorkFolderPort, onBotRootChanged, type BotWorkFolderPort } from './BotWorkFolder';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -14,12 +14,14 @@ type T = (key: string, vars?: Record<string, string | number>) => string;
 export function WorksIn({ name, t, labelled = false, port: p = getBotWorkFolderPort() }: { name: string | null; t: T; labelled?: boolean; port?: Pick<BotWorkFolderPort, 'preview'> }): React.ReactElement | null {
   const typed = name?.trim() ?? '';
   const [path, setPath] = useState<string | null>(null);
+  const [root, setRoot] = useState(0);
+  useEffect(() => onBotRootChanged(() => setRoot((n) => n + 1)), []);
   const preview = p.preview;
   useEffect(() => {
     let live = true;
     preview?.(typed).then((r) => { if (live) setPath(r.ok ? r.path : null); }, () => { if (live) setPath(null); });
     return () => { live = false; };
-  }, [preview, typed]);
+  }, [preview, typed, root]);
   if (!path) return null;
   const each = typed === '';
   return (

@@ -4,6 +4,7 @@
 // owner picked a place, Use default. A bot that has a folder keeps it.
 import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
+import { botRootChanged } from '../Bots/BotWorkFolder';
 import type { BotWorkRootView } from '../../../shared/botWorkFolder';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -21,13 +22,18 @@ export function BotRootSetting({ t, disabled }: { t: T; disabled: boolean }): Re
   const [resettable, setResettable] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const run = (ask?: () => Promise<BotWorkRootView>): void => {
+  const run = (ask?: () => Promise<BotWorkRootView>, changes = true): void => {
     if (!ask || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
     ask().then((r) => {
-      if (r?.ok) { setView(r); setResettable(false); return; }
+      if (r?.ok) {
+        setView(r);
+        setResettable(false);
+        if (changes) botRootChanged();
+        return;
+      }
       setError(r?.error ?? t('bots.root.failed'));
       if (r?.resettable) setResettable(true);
     }, () => setError(t('bots.root.failed'))).finally(() => {
@@ -35,7 +41,7 @@ export function BotRootSetting({ t, disabled }: { t: T; disabled: boolean }): Re
       setBusy(false);
     });
   };
-  useEffect(() => run(bridge()?.root), []);
+  useEffect(() => run(bridge()?.root, false), []);
   return (
     <div className="min-w-0" data-bot-root-setting>
       <div className="flex items-center gap-2">

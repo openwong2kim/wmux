@@ -416,6 +416,7 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
             <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
           </div>
         )}
+        <p data-bots-web-note className="text-[11px] leading-snug text-[var(--text-muted)]">{t('bots.web.newBots')}</p>
         {/* The other ways to begin are quiet links, so Start stays the one
             action the card leads with. */}
         {workspace && (

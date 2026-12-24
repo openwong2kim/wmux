@@ -520,6 +520,22 @@ describe('Add bot: the repository comes from the workspace', () => {
     expect(create).toHaveBeenLastCalledWith({ workspaceId: WS, name: 'Dev', repoFolder: '/src/picked' });
   });
 
+  it('the same folder picked again is looked at again', async () => {
+    const answers: FactoryBotRepoSuggestion[] = [
+      { ok: false, code: 'not_a_repo', message: 'no' },
+      { ok: true, repoKey: 'github.com/acme/notes', root: '/src/notes', displayRoot: '~/src/notes', inherited: false },
+    ];
+    let n = 0;
+    const { port } = formPort([], async () => ({ ok: false, code: 'no_folder' }));
+    const checkRepo = vi.fn(async () => answers[Math.min(n++, 1)]);
+    await renderForm({ ...port, checkRepo }, []);
+    await act(async () => q<HTMLButtonElement>('factory-add-bot-folder')!.click());
+    expect(q('factory-add-bot-repo-row')!.getAttribute('data-repo-kind')).toBe('none');
+    await act(async () => q<HTMLButtonElement>('factory-add-bot-folder')!.click());
+    expect(checkRepo.mock.calls).toEqual([['/src/picked'], ['/src/picked']]);
+    expect(q('factory-add-bot-repo')!.textContent).toBe('acme/notes·~/src/notes');
+  });
+
   it('a remembered None: only the button that connects one, never a suggestion', async () => {
     const { port, create } = formPort([], async () => ({ ok: false, code: 'none' }));
     await renderForm(port, []);

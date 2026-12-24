@@ -77,7 +77,7 @@ export function chooseRoot(wmuxDir: string, picked: string, secrets: readonly st
     // The home folder itself is among them for the bots' commands; a place in
     // it is what most owners pick.
     if (secrets.map(real).some((s) => s !== real(home) && (within(s, root) || within(root, s)))) return { ok: false, error: 'That folder holds settings or keys. Pick another one.' };
-    for (let at = place; ; at = path.dirname(at)) {
+    for (let at = root; ; at = path.dirname(at)) {
       if (fs.existsSync(path.join(at, '.git'))) return { ok: false, error: 'That folder is in a git repository. Pick one outside it.' };
       if (path.dirname(at) === at) break;
     }

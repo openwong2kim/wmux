@@ -62,5 +62,11 @@ describe('settingsSave: who can ask', () => {
     expect(settingsSave(b, base, { ...base, askers: { mode: 'only-me' } }, '', t)).toEqual({ ok: true, patch: { askers: { mode: 'only-me' } } });
     expect(settingsSave(b, base, { ...base, askers: { mode: 'everyone-trusted' } }, '', t)).toEqual({ ok: true, patch: { askers: null } });
     expect(settingsForm(bot(), '', null).askers).toEqual({ mode: 'everyone-trusted' });
+    // Search the web: sent only when changed, and only on Claude.
+    const off = settingsForm(bot(), '', null);
+    expect(off.web).toBe(false);
+    expect(settingsSave(bot(), off, { ...off, web: true }, '', (k) => k)).toMatchObject({ ok: true, patch: { web: true } });
+    expect(settingsSave(bot(), off, off, '', (k) => k)).toEqual({ ok: true, patch: {} });
+    expect(settingsForm(bot({ engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } as never }), '', null).web).toBeNull();
   });
 });
