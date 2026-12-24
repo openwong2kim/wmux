@@ -719,7 +719,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         library: () => library,
         overview: async () => {
           const store = getBotSkillStore();
-          const bots = (await import('../../factory/botStore')).getBotDirectory()?.list() ?? [];
+          const bots = (await import('../../factory/botStore')).getBotStore()?.list({}) ?? [];
           return store ? bots.filter((b) => !isOwnHermesEngine(b.engine)).map((b) => ({ botId: b.id, name: b.name, skills: store.overview(b.id).map(({ name, version }) => ({ name, version })) })) : [];
         },
       });
