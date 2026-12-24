@@ -138,7 +138,7 @@ describe('a browser worker\'s tabs', () => {
     // No picture, no address with what a form put in it, no question about a field.
     expect(error(await send(WORKER, 'browser.screenshot', { surfaceId: 'own' }))).toContain('BROWSER_NO_PICTURE');
     wc.getURL = () => 'https://own.example/find?name=Jane&x="1"';
-    const reply = wc.debugger.sendCommand.getMockImplementation()!;
+    const reply = wc.debugger.sendCommand.getMockImplementation() as (m: string, p?: object) => Promise<unknown>;
     wc.debugger.sendCommand.mockImplementation(async (m: string, p?: { expression?: string }) => (p?.expression === 'read()' ? { result: { value: { url: wc.getURL(), text: `URL: ${wc.getURL()} end` } } } : reply(m, p)));
     expect(result(await send(WORKER, 'browser.evaluate', { expression: 'read()', surfaceId: 'own' })).value).toEqual({ url: 'https://own.example/find', text: 'URL: https://own.example/find end' });
     expect(error(await send(WORKER, 'browser.click.cdp', { selector: '#band option:checked', surfaceId: 'own' }))).toContain('BROWSER_FIELD_MASKED');
