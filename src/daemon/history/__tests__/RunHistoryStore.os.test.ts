@@ -38,13 +38,14 @@ describe('durable phone results', () => {
     expect(reloaded[0]?.failure).toBeUndefined();
     expect(reloaded[1]?.failure).toEqual({ reason: 'rate-limited', provider: 'claude', message: 'You hit your limit', at: 150 });
   });
-  it('records a Codex turn its relay reported failed once, and not its Stop as completed', () => {
+  // The notify bridge names the turn `turn-id`, the hooks bridge `turn_id`.
+  it.each(['turn-id', 'turn_id'])('records a Codex turn its relay reported failed once, and not its Stop (%s) as completed', (field) => {
     const failure = { reason: 'quota' as const, provider: 'codex' as const, providerCode: 'usageLimitExceeded', at: 300, turnId: 't1:c.1' };
     const store = new RunHistoryStore(root);
     store.codexTurnFailed('pane',{},'Codex CLI','turn-9',failure);
     store.codexTurnFailed('pane',{},'Codex CLI','turn-9',failure);
     const stop = (turn: string): HookAgentEventData => ({ ...signal('agent.stop','complete',400), agent:'Codex CLI',
-      signal:{ kind:'agent.stop', agent:'codex', agentSessionId:'thread-1', cwd:'/repo', payload:{ 'turn-id': turn }, ts:400 } });
+      signal:{ kind:'agent.stop', agent:'codex', agentSessionId:'thread-1', cwd:'/repo', payload:{ [field]: turn }, ts:400 } });
     store.ingest('pane',{},stop('turn-9'));
     store.ingest('pane',{},stop('turn-10'));
     expect(new RunHistoryStore(root).list().entries.map(e => [e.outcome, e.failure?.providerCode])).toEqual([['completed', undefined], ['failed', 'usageLimitExceeded']]);
