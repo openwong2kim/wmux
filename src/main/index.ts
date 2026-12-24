@@ -311,7 +311,7 @@ import { FirstRunOrchestrator } from './firstRun/FirstRunOrchestrator';
 import { registerFirstRunHandlers } from './firstRun';
 import { isSquirrelInstallerEvent } from './squirrel';
 import { FIRSTRUN_RELAUNCH_ENV, hookShouldRelaunch, relaunchWaitMs, relaunchWithoutInheritance } from './squirrelRelaunch';
-import { terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
+import { hookTimeLeftMs, terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
 import { STOPPED_DAEMON_EXIT_WAIT_MS, daemonStageRootIn, removeDaemonRuntimeStagesAfterExit } from './daemon/daemonRuntimeStage';
 // Static imports (NOT require('./...')) so rollup inlines these into the
 // single .vite/build/index.js bundle. A dynamic require left literal in the
@@ -539,7 +539,7 @@ if (process.platform === 'win32') {
       // Menu link and a running daemon behind. So every step fits inside
       // UNINSTALL_HOOK_BUDGET_MS of process start, and one that doesn't is
       // logged as skipped instead of running into the cancel.
-      const hookTimeLeft = (): number => UNINSTALL_HOOK_BUDGET_MS - process.uptime() * 1000;
+      const hookTimeLeft = (): number => hookTimeLeftMs(UNINSTALL_HOOK_BUDGET_MS, process.uptime());
 
       // Remove startup registry entry
       try { autostart.disableAutostart(); } catch { /* best-effort */ }
@@ -571,9 +571,9 @@ if (process.platform === 'win32') {
       // then remove the copies. Its exit wait leaves time for the PATH edit.
       try {
         const stageRoot = daemonStageRootIn(getWmuxDir());
-        // Listing and kills are bounded too, so a slow query cannot eat the
+        // Each step of the stop is bounded too, so a slow one cannot eat the
         // time the shortcut and PATH steps need.
-        const found = terminateStagedDaemons(stageRoot, Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
+        const found = terminateStagedDaemons(stageRoot, { liveness: checkProcessLiveness }, () => Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
         if (found === null) {
           // Not knowing whether a daemon runs from a copy is not "none": keep them.
           console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
