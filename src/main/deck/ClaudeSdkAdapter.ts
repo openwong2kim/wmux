@@ -42,7 +42,7 @@ import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/w
 import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
 import { getBotFileRecords, type WriteEnd } from '../factory/botFileRecords';
 import { sweepOwnersVersions } from '../factory/botFileCopies';
-import { botWorkRoot, type WorkFolder } from '../factory/botWorkFolder';
+import { botWorkRoots, type WorkFolder } from '../factory/botWorkFolder';
 import { commandInFolder } from '../factory/botCommandFloor';
 import { BOT_EXEC_TOOLS, BOT_SWITCHED_OFF, botExecSwitchedOff, evaluateBotExecTool, logBotExecDecision, reviewUnlistedCommand, type BotExecDecision } from '../factory/botExec';
 import { BOT_COMMAND_REVIEWER_LIMITS, BotCommandReviewer, sdkReviewerAsk } from '../factory/botCommandReviewer';
@@ -975,11 +975,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     const stops = this._stops;
     // A repository read never reaches the bots' work folders: what is there
     // may put a mark on the conversation (botFiles.ts).
-    const workRoot = folder ? path.dirname(folder) : botWorkRoot();
+    const workRoots = [...(folder ? [path.dirname(folder)] : []), ...botWorkRoots()];
     const repoRead = (toolName: string, input: Record<string, unknown>): Decision | null => {
       if (!root) return null;
       const r = evaluateBotRepoRead(toolName, input, root);
-      if (r.ok && touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), workRoot)) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
+      if (r.ok && workRoots.some((w) => touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), w))) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
       return r;
     };
     const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];

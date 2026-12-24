@@ -16,15 +16,14 @@ registerToolModule({
     host.tool(
       'folder_move',
       'Move, rename or sort files and folders in your work folder, and put what the owner no longer wants into the Trash. '
-        + 'Folders on the way are made. Nothing is overwritten: a name that is taken stops it. '
-        + 'It works in order and stops at the first item it cannot do; the answer lists what was done. '
-        + 'In a routine, or once the conversation has taken in outside text, it takes only files you made.',
+        + 'Folders on the way are made; nothing is overwritten. It stops at the first item it cannot do and lists what was done. '
+        + 'In a routine, or after outside text, it takes only files you made.',
       {
         moves: z.array(z.object({
           from: PATH,
-          to: PATH.describe('The whole new path. A folder that exists, or a path ending with /, takes the file under its own name.'),
+          to: PATH.describe('The whole new path; an existing folder, or a path ending with /, keeps the name.'),
         })).max(FOLDER_MOVE_LIMITS.ITEMS).optional(),
-        trash: z.array(PATH).max(FOLDER_MOVE_LIMITS.ITEMS).optional().describe('Files or folders for the Trash, after the moves.'),
+        trash: z.array(PATH).max(FOLDER_MOVE_LIMITS.ITEMS).optional().describe('Files or folders, after the moves.'),
       },
       async ({ moves, trash }) => ({ ...(await deps.callRpc(FOLDER_RPC.move, { ...(moves ? { moves } : {}), ...(trash ? { trash } : {}) })) }),
     );

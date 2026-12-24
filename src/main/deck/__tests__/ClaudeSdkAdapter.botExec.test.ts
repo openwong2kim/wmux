@@ -374,7 +374,8 @@ describe('bot options with commands', () => {
     ] as WakeReason[]) {
       running = wake(reason);
       expect(await pre({ tool_name: 'Bash', tool_input: { command: 'ls' } }), reason.kind).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/owner started/) } });
-      expect(await canUse(o)('Write', { file_path: 'a.md', content: '' }), reason.kind).toMatchObject({ behavior: 'deny' });
+      // A routine saves files (botFiles.ts); nothing else unattended does.
+      expect(await canUse(o)('Write', { file_path: 'a.md', content: '' }), reason.kind).toMatchObject({ behavior: reason.kind === 'routine' ? 'allow' : 'deny' });
     }
     running = wake({ kind: 'manual', by: 'human' });
     expect(await pre({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
