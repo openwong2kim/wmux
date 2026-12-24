@@ -3293,7 +3293,13 @@ export function registerInputRpc(
     const checks: DeliveryGuard = guard ?? { beforePaste: plainBeforePaste, beforeEnter: plainBeforeEnter, leaveOnEnterRefusal: true };
     guard = {
       ...checks,
-      beforePaste: async () => (await checks.beforePaste()) ?? order?.boxEmpty?.() ?? null,
+      beforePaste: async () => {
+        const why = await checks.beforePaste();
+        if (why) return why;
+        const settled = order?.boxEmpty?.() ?? null;
+        pastedEarlier = settled !== null;
+        return settled;
+      },
       verifyAgent: checkAgent,
       canTypeAgain: () => order?.canKeep() === true,
       notePasted: (pasted) => { ownPaste = unsentPasteOf(pasted); },
@@ -3309,6 +3315,8 @@ export function registerInputRpc(
     /** Names this delivery's one paste, when its message is kept to type again. */
     const pasteId = order?.leftInBox ? randomUUID() : undefined;
     const unsentPasteOf = (pasted: string): UnsentPaste => ({ ...shownOf(pasted), ...(onlyCopy ? { onlyCopy } : {}), ...(pasteId ? { pasteId } : {}) });
+    /** The answer is about an earlier paste of the same notice: this delivery wrote nothing. */
+    let pastedEarlier = false;
     /** This delivery's paste as the pane got it, once written. */
     let ownPaste: UnsentPaste | undefined;
     /** The daemon's side of an unsent paste, while this delivery holds its lock. */
@@ -3399,6 +3407,7 @@ export function registerInputRpc(
     let ownWrites = 0;
     /** A paste left in the box, recorded while the pane's delivery locks are still held, so the next delivery sees it. */
     const rememberUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
+      if (pastedEarlier) return result;
       const kept = await holdUnsent(result, keysBefore);
       if (kept.ok || !kept.pasted || kept.cleared || TAKEN_BACK_FINAL.has(kept.reason) || !pasteId || !ownPaste || !order?.leftInBox) return kept;
       // The daemon's own word that it knows this paste by its id: an older one, or a hold a key already ended, does not.
@@ -3430,7 +3439,8 @@ export function registerInputRpc(
     };
     /** One log line for every delivery pasted and then not submitted. */
     const noteUnsent = (result: GatedSubmitResult): GatedSubmitResult => {
-      if (!result.ok && result.pasted) {
+      if (!result.ok && pastedEarlier) logLine(`[delivery] pane ${JSON.stringify(ptyId)}: nothing typed: ${result.detail}`);
+      else if (!result.ok && result.pasted) {
         const box = result.cleared ? 'taken back' : result.pasteShown === false ? 'left in the input box' : 'left as it is';
         logLine(`[delivery] pane ${JSON.stringify(ptyId)}: pasted, not submitted (${result.reason}; ${box}): ${result.detail}`);
       }

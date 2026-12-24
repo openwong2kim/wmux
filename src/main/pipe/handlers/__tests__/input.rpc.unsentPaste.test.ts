@@ -1011,6 +1011,9 @@ describe('a channel mention\'s notice left in the box', () => {
     const res = await send(wiring);
     expect(mentionNudgeSettled(res as never)).toBe(true);
     expect(written()).toEqual([PASTE]);
+    // Nothing was pasted by that try: the daemon is told of no paste, so the pane is not held.
+    expect(daemonHold!.reports).toHaveLength(1);
+    expect(daemonHold!.held['pty-a']).toBe(false);
     // The next mention is a new notice.
     expect(await send(wiring, { senderMentions: [{ channelId: 'ch-1', seq: 5 }] })).toMatchObject({ ok: true });
     expect(written()).toEqual([PASTE, PASTE, '\r']);
