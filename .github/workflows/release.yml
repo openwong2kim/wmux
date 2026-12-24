@@ -70,7 +70,7 @@ jobs:
       # included. The action's own default (600 s) is shorter than a person
       # takes to notice and approve a request; the job's 360-minute limit still
       # bounds the whole run.
-      SIGNPATH_WAIT_SECONDS: '7200'
+      SIGNPATH_WAIT_SECONDS: '18000'
       # The computer-use helper is a separate SignPath artifact (an inner exe,
       # signed before forge packages it), so it needs its own artifact
       # configuration: repo VARIABLE SIGNPATH_HELPER_ARTIFACT_CONFIGURATION_SLUG.
