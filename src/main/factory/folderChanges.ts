@@ -18,7 +18,8 @@
 //   - never two at work in one folder, nor in one inside another: not before
 //     the process of the last one is really over, also one of an earlier run
 //     of wmux;
-//   - a journal that cannot be read is left where it is, and said.
+//   - a journal that cannot be read is left where it is, and said, and nothing
+//     is approved until the owner has dismissed it: it may have stopped half way.
 //
 // Outside text goes along: a file that carries it is recorded by content and
 // by its new place (botFileRecords.ts) before it is there.
@@ -44,6 +45,10 @@ const VERSION = 1;
 const ID_RE = /^chg-[0-9a-f]{16}$/;
 /** Before its journal is there; nothing of it was shown to anybody. */
 const MAKING = 'making-';
+/** A journal that cannot be read, once the owner has seen it. */
+const DISMISSED = 'dismissed-';
+/** Ended ones kept per bot. */
+const ENDED_MAX = 50;
 /** How long the Trash may take to answer. */
 const TRASH_MS = 20_000;
 
@@ -57,6 +62,8 @@ interface Step extends ApplierStep {
   /** 'doing' and 'undoing' are written before the step begins. 'left': an Undo
    *  could not take it back. */
   status: 'todo' | 'doing' | 'done' | 'undoing' | 'undone' | 'left';
+  /** Left, and it had not come to its end. */
+  half?: true;
   why?: string;
 }
 
@@ -93,6 +100,7 @@ export interface FolderChangeDeps {
   changed?: (view: FolderChangeView) => void;
   now?: () => number;
   /** Tests. */
+  trashMs?: number;
   open?: typeof openApplier;
   stillRuns?: (pid: number, id: string) => Promise<boolean>;
 }
@@ -100,6 +108,8 @@ export interface FolderChangeDeps {
 const abs = (p: Place): string => path.join(p.root, ...p.rel);
 const relOf = (p: Place): string => p.rel.join('/');
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && !v.includes('\0');
+/** The names in a path. */
+const namesOf = (p: string): string[] => path.normalize(p).split(/[\\/]+/).filter((n) => n && n !== '.');
 /** One spelling where names that differ in case, or in how letters are
  *  composed, may be one file. */
 const keyOf = (p: string): string => path.normalize(p).normalize('NFC').toLowerCase();
@@ -120,6 +130,8 @@ const DISK: Readonly<Record<string, string>> = {
   open: 'it is open in a program',
   taken: 'there is a file by that name already',
   changed: 'it was changed since',
+  aside: 'a version of the file is kept under this name, as its own name was taken',
+  records: 'wmux could not save its records',
   ENOSPC: 'the drive is full',
   EROFS: 'the drive cannot be written',
   EACCES: 'the system does not allow it',
@@ -173,6 +185,10 @@ export class FolderChanges {
   private readonly busy = new Map<string, readonly string[]>();
   /** Per bot: proposals are made one after the other. */
   private readonly proposing = new Map<string, Promise<unknown>>();
+  /** Per change: what the Trash was asked and has not answered. */
+  private readonly trashing = new Map<string, Promise<unknown>>();
+  /** Per change: its journal is written one after the other. */
+  private readonly saving = new Map<string, Promise<void>>();
   private readonly dir: string;
   private readonly now: () => number;
 
@@ -222,6 +238,19 @@ export class FolderChanges {
   /** Where the journals are that could not be read. */
   unreadablePaths(): string[] {
     return [...this.unreadable].map((id) => path.join(this.dir, id));
+  }
+
+  /** The owner has seen that one cannot be read: it holds nothing up any more,
+   *  and stays on the disk. */
+  async dismissUnreadable(id: string): Promise<boolean> {
+    if (!this.unreadable.has(id)) return false;
+    try {
+      await fs.promises.rename(path.join(this.dir, id), path.join(this.dir, DISMISSED + id));
+    } catch {
+      return false;
+    }
+    this.unreadable.delete(id);
+    return true;
   }
 
   list(botId?: string): FolderChangeView[] {
@@ -295,9 +324,8 @@ export class FolderChanges {
       if (looked) return no(looked);
       for (const s of steps) {
         // As the disk spells them: a short name for a closed one is closed.
-        const why = this.nameRefusal(s.from ?? null, s.to, path.basename(s.source ?? relOf(s.from as Place)), outside);
+        const why = this.stepRefusal(ctx.botId, s, outside);
         if (why) return no(`${relOf(s.to)}: ${why}`);
-        if (s.from && this.carriesOutside(ctx.botId, s)) s.outside = true;
       }
       const late = refusal();
       if (late) return no(late);
@@ -313,6 +341,7 @@ export class FolderChanges {
       await fs.promises.rename(making, path.join(this.dir, id));
       this.all.set(id, c);
       for (const old of this.all.values()) if (old !== c && old.botId === c.botId && old.state === 'pending' && overlap(old.roots, c.roots)) await this.end(old, 'replaced').catch(() => undefined);
+      await this.trimEnded(c.botId);
       this.tell(c);
       return { ok: true, change: view(c) };
     } finally {
@@ -329,7 +358,8 @@ export class FolderChanges {
     const f = deepest(given, this.deps.connected(botId).map((c) => ({ root: c.path, access: c.access })));
     if (!f) return 'it is not in a connected folder';
     if (f.access === 'read') return 'the owner set that folder to read only';
-    const rel = path.normalize(given).slice(f.root.length).split(/[\\/]+/).filter((s) => s && s !== '.');
+    // By names: the folder may be spelled with other letters of the same look.
+    const rel = namesOf(given).slice(namesOf(f.root).length);
     return rel.length > 0 ? { root: f.root, rel } : 'name a file in the folder';
   }
 
@@ -357,9 +387,17 @@ export class FolderChanges {
     return of(from.root)?.noSearch && !of(to.root)?.noSearch ? 'its folder is kept out of web searches and the other one is not, so the file stays; the owner can move it, or switch that on there' : null;
   }
 
+  /** A step that was looked at: may it be, by its names and by what the file
+   *  carries? Notes that it carries outside text. */
+  private stepRefusal(botId: string, s: Step, outside: boolean): string | null {
+    if (this.carriesOutside(botId, s)) s.outside = true;
+    return this.nameRefusal(s.from ?? null, s.to, path.basename(s.source ?? relOf(s.from as Place)), outside || s.outside === true);
+  }
+
   private carriesOutside(botId: string, s: Step): boolean {
-    const f = this.deps.connected(botId).find((c) => c.path === s.from?.root);
-    return f?.outside === true || this.deps.records.placedOutside(abs(s.from as Place)) || (s.id.length === 64 && this.deps.records.isMarked(s.id));
+    if (s.id.length === 64 && this.deps.records.isMarked(s.id)) return true;
+    if (!s.from) return false;
+    return this.deps.connected(botId).find((c) => c.path === s.from?.root)?.outside === true || this.deps.records.placedOutside(abs(s.from));
   }
 
   /** Copy the new files out of the work folder; why not, or null. */
@@ -436,10 +474,17 @@ export class FolderChanges {
     if (this.now() - c.at >= FOLDER_CHANGE_LIMITS.PENDING_MS) return this.settle(() => this.end(c, 'expired'), c);
     const unfinished = [...this.all.values()].find((o) => o.state === 'stopped' && overlap(o.roots, c.roots));
     if (unfinished) return no('an earlier change in this folder stopped half way; finish it or put it back first');
+    if (this.unreadable.size > 0) return no(`the record of an earlier change cannot be read, and it may have stopped half way: ${this.unreadablePaths().join(', ')}`);
     return this.work(c, async (applier) => {
-      const looked = this.stillMay(c) ?? await this.lookWith(applier, c.roots, c.steps);
-      if (looked) {
-        await this.end(c, 'refused', looked);
+      let why = this.stillMay(c) ?? await this.lookWith(applier, c.roots, c.steps);
+      // It was denied, replaced or let go of meanwhile. From here to 'applying'
+      // nothing waits.
+      if (c.state !== 'pending') return;
+      why ??= this.stillMay(c);
+      for (const s of c.steps) why ??= this.stepRefusal(c.botId, s, c.outside);
+      if (!why && hashOf(c) !== c.hash) why = 'it is not what was shown any more';
+      if (why) {
+        await this.end(c, 'refused', why);
         return;
       }
       await this.apply(c, applier);
@@ -481,9 +526,20 @@ export class FolderChanges {
     for (const c of [...this.all.values()]) {
       if (c.state === 'pending' && now - c.at >= FOLDER_CHANGE_LIMITS.PENDING_MS) await this.end(c, 'expired').catch(() => undefined);
       if ((c.state === 'applied' || FINAL.has(c.state)) && now - c.since >= FOLDER_CHANGE_LIMITS.KEEP_MS && !this.busy.has(c.id)) {
-        await fs.promises.rm(path.join(this.dir, c.id), { recursive: true, force: true }).then(() => { this.all.delete(c.id); }, () => undefined);
+        await this.drop(c);
       }
     }
+    for (const botId of new Set([...this.all.values()].map((c) => c.botId))) await this.trimEnded(botId);
+  }
+
+  private async trimEnded(botId: string): Promise<void> {
+    const ended = [...this.all.values()].filter((c) => c.botId === botId && FINAL.has(c.state) && !this.busy.has(c.id)).sort((a, b) => b.since - a.since);
+    for (const c of ended.slice(ENDED_MAX)) await this.drop(c);
+  }
+
+  private async drop(c: Change): Promise<void> {
+    await this.saving.get(c.id);
+    await fs.promises.rm(path.join(this.dir, c.id), { recursive: true, force: true }).then(() => { this.all.delete(c.id); }, () => undefined);
   }
 
   // ── At work ───────────────────────────────────────────────────────────────
@@ -493,6 +549,8 @@ export class FolderChanges {
     const now = this.deps.connected(c.botId);
     if (!c.roots.every((r) => now.some((f) => f.path === r && f.access !== 'read'))) return 'the folder is not connected any more, or read only';
     for (const s of c.steps) {
+      // A folder inside it, connected since, has rules of its own.
+      if ([s.to, ...(s.from ? [s.from] : [])].some((p) => deepest(abs(p), now.map((f) => ({ root: f.path })))?.root !== p.root)) return 'the connected folders changed since';
       const why = s.from ? this.rulesRefusal(c.botId, s.from, s.to) : null;
       if (why) return why;
     }
@@ -525,7 +583,8 @@ export class FolderChanges {
       const over = (): void => { this.busy.delete(c.id); };
       if (applier) {
         applier.close();
-        void applier.gone.then(over);
+        // Also not before the Trash answered: it may still take the file.
+        void Promise.all([applier.gone, this.trashing.get(c.id)]).then(over);
       } else over();
     }
   }
@@ -538,6 +597,7 @@ export class FolderChanges {
       if (s.status === 'done') continue;
       const why = this.stillMay(c);
       if (why) return this.to(c, 'stopped', why);
+      if (this.carriesOutside(c.botId, s)) s.outside = true;
       if (s.outside && !this.deps.records.placeOutside(abs(s.to), s.id.length === 64 ? { hash: s.id, size: s.size } : null)) return this.to(c, 'stopped', 'wmux could not save its records');
       s.status = 'doing';
       delete s.why;
@@ -561,7 +621,7 @@ export class FolderChanges {
     if (!open.ok) return this.to(c, 'stopped', said(open));
     for (const s of [...c.steps].reverse()) {
       if (s.status === 'todo' || s.status === 'undone') continue;
-      const forward = s.status === 'doing';
+      const forward = s.status === 'doing' || s.half === true;
       if (!forward) s.status = 'undoing';
       delete s.why;
       await this.save(c);
@@ -570,15 +630,19 @@ export class FolderChanges {
         s.why = said(r);
         // The drive, not the file: the rest would say the same.
         if (['timeout', 'gone', 'ended', 'spawn', 'error', 'EIO', 'ENXIO'].includes(r.code)) return this.to(c, 'stopped', s.why);
+        if (forward && (s.status as Step['status']) !== 'undoing') s.half = true;
         s.status = 'left';
       } else {
+        delete s.half;
         s.status = 'undone';
         if (s.dirs > 0) await applier.ask({ cmd: 'tidy', step: wire(s), dirs: s.dirs });
       }
       await this.save(c);
     }
     const left = c.steps.filter((s) => s.status === 'left').length;
-    await this.to(c, 'undone', left > 0 ? `${left} of ${c.steps.length} could not be put back` : undefined);
+    // What is left can be tried again: its file may only be open now.
+    if (left > 0) return this.to(c, 'applied', `${left} of ${c.steps.length} could not be put back`);
+    await this.to(c, 'undone');
     await fs.promises.rm(path.join(this.dir, c.id, 'new'), { recursive: true, force: true }).catch(() => undefined);
   }
 
@@ -590,19 +654,20 @@ export class FolderChanges {
       if (!r.ok || r.state === 'before') return r;
       if (r.state === 'other') return { ok: false, code: 'changed', what: path.basename(abs(s.to)) };
       s.status = 'undoing';
+      delete s.half;
       await this.save(c);
     }
     if (s.op === 'move') {
-      const r = await applier.ask({ cmd: 'do', step: { ...step, from: step.to, to: step.from as Place } });
-      if (r.ok && s.outside) this.deps.records.placeOutside(abs(s.from as Place), null);
-      return r;
+      // Known at its old place before it is there again.
+      if (s.outside && !this.deps.records.placeOutside(abs(s.from as Place), null)) return { ok: false, code: 'records' };
+      return applier.ask({ cmd: 'do', step: { ...step, from: step.to, to: step.from as Place } });
     }
     // A new file: unchanged, it goes to the Trash. Main asks for that, so only
     // right after the folder answered.
     const at = await applier.ask({ cmd: 'back', step });
     if (!at.ok || at.state === 'before') return at;
     if (at.state === 'other') return { ok: false, code: 'changed', what: path.basename(abs(s.to)) };
-    const trashed = await this.toTrash(abs(s.to));
+    const trashed = await this.toTrash(c.id, abs(s.to));
     if (trashed === 'late') return { ok: false, code: 'timeout' };
     const after = await applier.ask({ cmd: 'back', step });
     if (!after.ok || after.state !== 'after') return after.ok && after.state === 'other' ? { ok: false, code: 'changed' } : after;
@@ -613,12 +678,15 @@ export class FolderChanges {
     return applier.ask({ cmd: 'take', step, into });
   }
 
-  private async toTrash(p: string): Promise<'asked' | 'late'> {
+  private async toTrash(id: string, p: string): Promise<'asked' | 'late'> {
     let timer: NodeJS.Timeout | undefined;
+    const asked = this.deps.trash(p).catch(() => undefined);
+    this.trashing.set(id, asked);
+    void asked.then(() => { if (this.trashing.get(id) === asked) this.trashing.delete(id); });
     try {
       return await Promise.race([
-        this.deps.trash(p).then(() => 'asked' as const, () => 'asked' as const),
-        new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), TRASH_MS); }),
+        asked.then(() => 'asked' as const),
+        new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), this.deps.trashMs ?? TRASH_MS); }),
       ]);
     } finally {
       clearTimeout(timer);
@@ -632,7 +700,10 @@ export class FolderChanges {
   }
 
   private async save(c: Change): Promise<void> {
-    await atomicWriteJSON(this.file(c.id), c, { durable: true });
+    const mine = (this.saving.get(c.id) ?? Promise.resolve()).then(() => atomicWriteJSON(this.file(c.id), c, { durable: true }));
+    const settled = mine.catch(() => undefined).then(() => { if (this.saving.get(c.id) === settled) this.saving.delete(c.id); });
+    this.saving.set(c.id, settled);
+    await mine;
   }
 
   private async to(c: Change, state: FolderChangeState, message?: string): Promise<void> {

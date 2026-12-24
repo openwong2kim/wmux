@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedFolder } from '../../../shared/botConnectedFolder';
 import { FOLDER_CHANGE_LIMITS, type FolderChangeView } from '../../../shared/botFolderChange';
+import { deliberateSleep } from '../../../test-utils/waitFor';
 import { BotFileRecords } from '../botFileRecords';
 import type { BotFilesContext } from '../botFiles';
 import { APPLIER_MARK, APPLIER_SCRIPT, openApplier } from '../folderApplier';
@@ -270,6 +271,173 @@ describe('killed at any step', () => {
   }, 180_000);
 });
 
+describe('the owner\'s own save', () => {
+  /** An editor that writes beside the file and renames over it. */
+  const saves = (p: string) => `const n=${JSON.stringify(`${p}.sav`)};fs.writeFileSync(n,'newer');fs.renameSync(n,${JSON.stringify(p)});`;
+  const kill = (k: number) => `if(k++===${k})process.kill(process.pid,'SIGKILL');`;
+
+  it('over a file that is being moved is never lost, killed at any step or not', async () => {
+    const from = path.join(down, 'a.txt');
+    for (let k = -1; k < 12; k++) {
+      put(from, 'a');
+      const c = make();
+      const v = await proposed(c, [{ move: from, to: path.join(docs, 'a.txt') }]);
+      (c as unknown as { deps: FolderChangeDeps }).deps.open = scripted(`let k=0;const at=(name,after)=>{if(name==='link'&&after){${saves(from)}}${kill(k)}};`);
+      expect(await c.approve(v.id, v.hash), `${k}`).toMatchObject({ change: { state: 'stopped' } });
+      await free(c);
+      const again = make();
+      await again.load();
+      await again[k % 2 ? 'finish' : 'putBack'](v.id);
+      await free(again);
+      // Killed before the link, there was no save.
+      expect(fs.readFileSync(from, 'utf8'), `${k}`).toBe(k === 0 ? 'a' : 'newer');
+      expect(fs.readdirSync(down)).toEqual(['a.txt']);
+      for (const d of [docs, path.join(dir, 'data')]) { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); }
+      records = new BotFileRecords(path.join(dir, 'data'));
+    }
+  }, 60_000);
+
+  it('after a crash between the two names is not lost either', async () => {
+    const from = put(path.join(down, 'a.txt'), 'a');
+    const c = make();
+    const v = await proposed(c, [{ move: from, to: path.join(docs, 'a.txt') }]);
+    (c as unknown as { deps: FolderChangeDeps }).deps.open = scripted("const at=(n,w)=>{if(n==='link'&&w)process.kill(process.pid,'SIGKILL')};");
+    await c.approve(v.id, v.hash);
+    await free(c);
+    fs.writeFileSync(`${from}.sav`, 'newer');
+    fs.renameSync(`${from}.sav`, from);
+    (c as unknown as { deps: FolderChangeDeps }).deps.open = openApplier;
+    for (const way of ['finish', 'putBack'] as const) {
+      await c[way](v.id);
+      await free(c);
+      expect(tree()).toEqual({ 'Downloads/a.txt': 'newer', 'Documents/a.txt': 'a' });
+    }
+  });
+
+  it.each([['with links', ''], ['without links', NO_LINKS]])('over a new file that an Undo copies out is never lost (%s)', async (_n, more) => {
+    const to = path.join(docs, 'n.txt');
+    for (let k = -1; k < 8; k++) {
+      const c = make({ trash: async () => { throw new Error('no Trash'); }, open: scripted('const at=()=>{};', more) });
+      const v = await proposed(c, [{ put: put(path.join(work, 'n.txt'), 'n'), to }]);
+      await c.approve(v.id, v.hash);
+      await free(c);
+      (c as unknown as { deps: FolderChangeDeps }).deps.open = scripted(`let k=0;const at=(name,after)=>{if(name==='copy-out'&&after){${saves(to)}}${kill(k)}};`, more);
+      await c.putBack(v.id);
+      await free(c);
+      const again = make({ trash: async () => { throw new Error('no Trash'); }, open: scripted('const at=()=>{};', more) });
+      await again.load();
+      await again.putBack(v.id);
+      await free(again);
+      expect(tree(), `${k}`).toEqual(k === 0 ? {} : { 'Documents/n.txt': 'newer' });
+      for (const d of [docs, path.join(dir, 'data')]) { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); }
+      records = new BotFileRecords(path.join(dir, 'data'));
+    }
+  }, 60_000);
+
+  it('a disk that fails, but did it, keeps one whole file; one that did nothing keeps the source alone', async () => {
+    const from = put(path.join(down, 'a.txt'), 'a');
+    const to = path.join(docs, 'a.txt');
+    for (const [did, code] of [[true, 'EIO'], [false, 'EPERM']] as const) {
+      const c = make();
+      const v = await proposed(c, [{ move: from, to }]);
+      (c as unknown as { deps: FolderChangeDeps }).deps.open = scripted('const at=()=>{};', `const mv=fs.renameSync;fs.renameSync=(a,b)=>{if(a===${JSON.stringify(from)}){if(${did})mv(a,b);const e=new Error('x');e.code='${code}';throw e}mv(a,b)}`);
+      expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped' } });
+      await free(c);
+      expect([fs.existsSync(from), fs.existsSync(to)]).toEqual([!did, did]);
+      (c as unknown as { deps: FolderChangeDeps }).deps.open = openApplier;
+      expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+      expect(tree()).toEqual({ 'Downloads/a.txt': 'a' });
+      await free(c);
+    }
+  });
+
+  it('a full disk leaves no empty file under the new name', async () => {
+    const c = make({ open: scripted('const at=()=>{};', `${NO_LINKS};const w=fs.writeFileSync;fs.writeFileSync=(f,...a)=>{if(typeof f==='number'){const e=new Error('full');e.code='ENOSPC';throw e}w(f,...a)}`) });
+    const v = await proposed(c, [{ move: put(path.join(down, 'a.txt'), 'a'), to: path.join(docs, 'a.txt') }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('full') } });
+    expect(tree()).toEqual({ 'Downloads/a.txt': 'a' });
+  });
+});
+
+describe('what changes while the owner decides', () => {
+  it('denied, replaced, or let go of while it is looked at, nothing is done', async () => {
+    const from = put(path.join(down, 'a.txt'), 'a');
+    const start = tree();
+    for (const [state, end] of [
+      ['denied', (c: FolderChanges, id: string) => c.deny(id)],
+      ['expired', (c: FolderChanges) => c.forget(BOT)],
+      ['replaced', (c: FolderChanges) => proposed(c, [{ move: from, to: path.join(docs, 'b.txt') }])],
+    ] as const) {
+      const c = make();
+      const v = await proposed(c, [{ move: from, to: path.join(docs, 'a.txt') }]);
+      let once = false;
+      (c as unknown as { deps: FolderChangeDeps }).deps.open = ((id: string) => {
+        const a = openApplier(id);
+        return { ...a, ask: async (m: Parameters<typeof a.ask>[0]) => { const r = await a.ask(m); if (m.cmd === 'check' && !once) { once = true; await end(c, v.id); } return r; } };
+      }) as typeof openApplier;
+      expect(await c.approve(v.id, v.hash)).toMatchObject({ ok: true, change: { state } });
+      await free(c);
+      expect(tree()).toEqual(start);
+      const again = make();
+      await again.load();
+      expect(again.get(v.id)?.state).toBe(state);
+    }
+  });
+
+  it('rules the owner set since count: outside text, and a folder inside it with its own', async () => {
+    const c = make();
+    put(path.join(docs, 'in', 'x.txt'));
+    const v = await proposed(c, [{ move: put(path.join(down, 'a.txt')), to: path.join(docs, 'in', 'a.txt') }]);
+    list = [...list, { path: path.join(docs, 'in'), access: 'read' }];
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'refused', message: expect.stringContaining('changed since') } });
+    list = list.slice(0, 2);
+    await free(c);
+    const w = await proposed(c, [{ move: path.join(down, 'a.txt'), to: path.join(docs, 'AGENTS.md') }]);
+    const z = await proposed(c, [{ move: path.join(down, 'a.txt'), to: path.join(docs, 'z.txt') }]);
+    expect(c.get(w.id)?.state).toBe('replaced');
+    list = [{ ...list[0], outside: true }, list[1]];
+    expect(await c.propose({ steps: [{ move: path.join(down, 'a.txt'), to: path.join(docs, 'AGENTS.md') }] }, ctx)).toMatchObject({ ok: false });
+    expect(await c.approve(z.id, z.hash)).toMatchObject({ change: { state: 'applied' } });
+    expect(records.placedOutside(path.join(docs, 'z.txt'))).toBe(true);
+    // Back at its old place it is known there, before it is there.
+    await free(c);
+    const place = vi.spyOn(records, 'placeOutside').mockReturnValueOnce(false);
+    expect(await c.putBack(z.id)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('records') }] } });
+    expect(fs.existsSync(path.join(docs, 'z.txt'))).toBe(true);
+    place.mockRestore();
+    await free(c);
+    expect(await c.putBack(z.id)).toMatchObject({ change: { state: 'undone' } });
+    expect(records.placedOutside(path.join(down, 'a.txt'))).toBe(true);
+  });
+
+  it('a folder and a path in it spelled with other forms of the same letters meet', async () => {
+    const [nfd, nfc] = ['NFD', 'NFC'].map((f) => path.join(dir, '\ud55c\uae00 \uc790\ub8cc'.normalize(f)));
+    for (const [root, given] of [[nfd, nfc], [nfc, nfd]]) {
+      const c = make();
+      fs.mkdirSync(root);
+      list = [{ path: down, access: 'ask' }, { path: root, access: 'ask' }];
+      const v = await proposed(c, [{ move: put(path.join(down, 'a.txt'), 'a'), to: path.join(given, '2026', 'a.txt') }]);
+      expect(v.steps[0].to).toBe(path.join(root, '2026', 'a.txt'));
+      await c.approve(v.id, v.hash);
+      expect(fs.readFileSync(path.join(root, '2026', 'a.txt'), 'utf8')).toBe('a');
+      await free(c);
+      fs.rmSync(root, { recursive: true });
+    }
+  });
+
+  it('keeps the newest ended ones of a bot only', async () => {
+    const c = make();
+    const from = put(path.join(work, 'a.txt'));
+    for (let i = 0; i < 53; i++) {
+      now += 1;
+      await c.deny((await proposed(c, [{ put: from, to: path.join(docs, `${i}.txt`) }])).id);
+    }
+    await c.prune();
+    expect(c.list().map((v) => path.basename(v.steps[0].to)).slice(-1)).toEqual(['3.txt']);
+    expect(c.list()).toHaveLength(50);
+  }, 60_000);
+});
+
 describe('at work', () => {
   it('without links, a name somebody takes meanwhile is not overwritten, and a file of theirs is not taken for the reserved one', async () => {
     const from = put(path.join(down, 'a.txt'), 'a');
@@ -373,9 +541,29 @@ describe('at work', () => {
     // Also with the folder disconnected since.
     list = [];
     const r = await c.putBack(v.id);
-    expect(r).toMatchObject({ change: { state: 'undone', message: '1 of 3 could not be put back', steps: [{ done: false }, { done: true, why: expect.stringContaining('changed since') }, { done: false }] } });
+    expect(r).toMatchObject({ change: { state: 'applied', message: '1 of 3 could not be put back', steps: [{ done: false }, { done: true, why: expect.stringContaining('changed since') }, { done: false }] } });
     expect(tree()).toEqual({ 'Documents/n.txt': 'n and the owner\'s', 'Downloads/a.txt': 'a' });
     expect(fs.readdirSync(work).length).toBe(3);
+    // The rest can be taken back later, here once the file is as it was.
+    await free(c);
+    fs.writeFileSync(path.join(docs, 'n.txt'), 'n');
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    expect(tree()).toEqual({ 'Downloads/a.txt': 'a' });
+  });
+
+  it('holds the folder until the Trash has answered', async () => {
+    let answer = (): void => undefined;
+    const c = make({ trashMs: 30, trash: (p) => new Promise((resolve) => { answer = () => { fs.unlinkSync(p); resolve(); }; }) });
+    const v = await proposed(c, [{ put: put(path.join(work, 'n.txt'), 'n'), to: path.join(docs, 'n.txt') }]);
+    await c.approve(v.id, v.hash);
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'stopped' } });
+    await deliberateSleep(300, 'the process is over long before, and the folder still held');
+    expect(await c.putBack(v.id)).toMatchObject({ ok: false, error: expect.stringContaining('another change') });
+    answer();
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    expect(tree()).toEqual({});
   });
 
   it('a journal it cannot read, or of a newer wmux, is left as it is and said', async () => {
@@ -388,10 +576,20 @@ describe('at work', () => {
       fs.writeFileSync(file, text);
       const again = make();
       await again.load();
-      expect([again.list(), again.unreadablePaths()]).toEqual([[], [path.dirname(file)]]);
+      expect([again.get(v.id), again.unreadablePaths()]).toEqual([null, [path.dirname(file)]]);
       now += FOLDER_CHANGE_LIMITS.KEEP_MS * 2;
       await again.prune();
       expect(fs.readFileSync(file, 'utf8')).toBe(text);
+      // Nothing is approved before the owner dismissed it.
+      const next = await proposed(again, [{ put: path.join(work, 'a.txt'), to: path.join(docs, 'b.txt') }]);
+      expect(await again.approve(next.id, next.hash)).toMatchObject({ ok: false, error: expect.stringContaining(path.dirname(file)) });
+      expect([await again.dismissUnreadable('chg-0000000000000000'), await again.dismissUnreadable(v.id)]).toEqual([false, true]);
+      expect(await again.approve(next.id, next.hash)).toMatchObject({ change: { state: 'applied' } });
+      await free(again);
+      fs.unlinkSync(path.join(docs, 'b.txt'));
+      const kept = path.join(path.dirname(path.dirname(file)), `dismissed-${v.id}`);
+      expect(fs.readFileSync(path.join(kept, 'change.json'), 'utf8')).toBe(text);
+      fs.renameSync(kept, path.dirname(file));
     }
   });
 });

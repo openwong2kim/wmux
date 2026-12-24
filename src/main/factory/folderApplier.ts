@@ -13,9 +13,12 @@
 // the name is taken; where the disk has no links, the name is first reserved: a
 // file made there by an exclusive create, which holds the step's own word (its
 // random `tmp`). Only a file that holds exactly that is replaced or removed, now
-// or after a crash. A file is
-// known by its content (`id`: sha256, or size and time when it is too big to
-// read whole).
+// or after a crash. Nor does it remove a name it only looked at before: a
+// program may save over it in between. The name is moved aside (`aside`, made
+// from `tmp`, so the journal has it), looked at there, and removed only when it
+// is the file meant, else put back. After a crash what is aside is settled
+// first, the same way. A file is known by its content (`id`: sha256, or size
+// and time when it is too big to read whole).
 
 import { spawn } from 'node:child_process';
 
@@ -71,6 +74,8 @@ export const APPLIER_SCRIPT = `
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
 const at=()=>{};
 const BIG=${APPLIER_LIMITS.HASH_BYTES}n,parent=process.ppid;
+// Windows keeps a small file in its index and says it has no blocks.
+const EMPTY=process.platform==='win32'?4096n:0n;
 const PACKAGE=/[.](app|bundle|framework|plugin|kext|pkg|mpkg|rtfd|pages|numbers|key|photoslibrary|photolibrary|aplibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|band|logicx|lrdata|lrlibrary|sparsebundle|xcodeproj|xcworkspace|playground|scptd|download)$/i;
 const PART=/[.](crdownload|part|partial|download|opdownload)$/i;
 let roots=new Map(),dev=null;
@@ -84,23 +89,38 @@ function rootsStand(){for(const [r,d] of roots){let ok=false;try{ok=fs.realpathS
 function parentOf(p){let dir=p.root,missing=0;for(const n of p.rel.slice(0,-1)){dir=path.join(dir,n);if(missing){missing++;continue}const s=stat(dir);if(!s){missing=1;continue}if(s.isSymbolicLink())throw new No('link',n);if(!s.isDirectory())throw new No('not-folder',n);if(s.dev!==dev)throw new No('volume',n);if(PACKAGE.test(n))throw new No('package',n)}return{dir,missing}}
 const abs=p=>path.join(p.root,...p.rel);
 const real=p=>path.relative(p.root,path.join(fs.realpathSync.native(parentOf(p).dir),path.basename(fs.realpathSync.native(abs(p))))).split(path.sep);
-function source(p){parentOf(p);const f=abs(p),n=path.basename(f),s=stat(f);if(!s)throw new No('missing',n);if(s.isSymbolicLink())throw new No('link',n);if(!s.isFile())throw new No('not-file',n);if(s.nlink>1n)throw new No('hard-link',n);if(s.dev!==dev)throw new No('volume',n);if(s.size>0n&&s.blocks===0n)throw new No('not-downloaded',n);if(PART.test(n))throw new No('downloading',n);for(const l of ['~$'+n,'~$'+n.slice(2),'.~lock.'+n+'#'])if(stat(path.join(path.dirname(f),l)))throw new No('open',n);return s}
+function source(p){parentOf(p);const f=abs(p),n=path.basename(f),s=stat(f);if(!s)throw new No('missing',n);if(s.isSymbolicLink())throw new No('link',n);if(!s.isFile())throw new No('not-file',n);if(s.nlink>1n)throw new No('hard-link',n);if(s.dev!==dev)throw new No('volume',n);if(s.size>EMPTY&&s.blocks===0n)throw new No('not-downloaded',n);if(PART.test(n))throw new No('downloading',n);for(const l of ['~$'+n,'~$'+n.slice(2),'.~lock.'+n+'#'])if(stat(path.join(path.dirname(f),l)))throw new No('open',n);return s}
 function sync(p){const fd=fs.openSync(p,'r+');try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
 const drop=(name,p)=>{if(stat(p))change(name,()=>fs.unlinkSync(p))};
 const mine=(q,p,s)=>!!s&&s.isFile()&&s.size===BigInt(q.tmp.length)&&fs.readFileSync(p,'latin1')===q.tmp;
 // A step as three names: what is carried (the temporary file, or the source),
 // and the target.
 function names(q){const to=abs(q.to);return{to,tmp:path.join(path.dirname(to),q.tmp),from:q.op==='move'?abs(q.from):null}}
-function where(q){const n=names(q);parentOf(q.to);if(q.from)parentOf(q.from);const t=stat(n.to),c=q.op==='put'?null:stat(n.from);
+const same=(a,b)=>!!a&&!!b&&a.ino===b.ino&&a.dev===b.dev&&a.nlink>1n;
+const aside=(q,p)=>path.join(path.dirname(p),q.tmp.slice(0,-4)+'-old.tmp');
+// Whether what was at p, and is aside now, is only a second name, or our word.
+function spare(q,p,a,s){if(mine(q,a,s)||same(s,stat(p)))return true;if(q.op!=='move')return false;const f=abs(q.from),t=abs(q.to);return same(s,stat(p===f?t:f))}
+function restore(q,a,p){const t=stat(p);if(t&&!mine(q,p,t))throw new No('aside',path.basename(a));
+ if(!t){let linked=false;try{change('restore',()=>fs.linkSync(a,p));linked=true}catch(e){if(e.code==='EEXIST')throw new No('aside',path.basename(a))}
+  if(linked){change('unlink',()=>fs.unlinkSync(a));return}reserve(q,p)}
+ change('restore',()=>fs.renameSync(a,p))}
+function away(q,p,ok){const a=aside(q,p);change('aside',()=>fs.renameSync(p,a));const s=stat(a);if(s&&(ok?ok(a,s):spare(q,p,a,s))){change('unlink',()=>fs.unlinkSync(a));return}if(s)restore(q,a,p);throw new No('changed',path.basename(p))}
+function settle(q){for(const p of q.op==='move'?[abs(q.from),abs(q.to)]:[abs(q.to)]){const a=aside(q,p),s=stat(a);if(!s)continue;if(spare(q,p,a,s))change('unlink',()=>fs.unlinkSync(a));else restore(q,a,p)}}
+function reserve(q,to){change('reserve',()=>{let fd;try{fd=fs.openSync(to,'wx')}catch(e){if(e.code==='EEXIST')throw new No('taken',path.basename(to));throw e}
+ try{fs.writeFileSync(fd,q.tmp);fs.fsyncSync(fd)}catch(e){try{const a=fs.fstatSync(fd,{bigint:true}),b=stat(to);if(b&&a.ino===b.ino&&a.dev===b.dev&&b.size<=BigInt(q.tmp.length))fs.unlinkSync(to)}catch{}throw e}finally{fs.closeSync(fd)}})}
+function where(q){const n=names(q);parentOf(q.to);if(q.from)parentOf(q.from);settle(q);const t=stat(n.to),c=q.op==='put'?null:stat(n.from);
  if(q.op==='put'){if(!t)return'before';if(mine(q,n.to,t)&&stat(n.tmp))return'reserved';return t.isFile()&&idOf(n.to,t)===q.id?'after':'other'}
  if(!c)return t&&t.isFile()&&idOf(n.to,t)===q.id?'after':'other';
  if(!c.isFile()||idOf(n.from,c)!==q.id)return'other';
  if(!t)return'before';if(mine(q,n.to,t))return'reserved';
- return t.ino===c.ino&&t.dev===c.dev&&c.nlink===2n?'linked':'other'}
+ return same(t,c)?'linked':'other'}
 function folders(p){let dir=p.root;for(const n of p.rel.slice(0,-1)){dir=path.join(dir,n);if(!stat(dir))change('mkdir',()=>{try{fs.mkdirSync(dir)}catch(e){if(e.code!=='EEXIST')throw e}})}parentOf(p)}
 function publish(q,carried,to){let linked=false;try{change('link',()=>fs.linkSync(carried,to));linked=true}catch(e){if(e.code==='EEXIST')throw new No('taken',path.basename(to));if(e.code==='EXDEV')throw new No('volume');if(e.code==='ENOENT'||e.code==='EIO'||e.code==='ENXIO'||e.code==='ENOSPC'||e.code==='EROFS')throw e}
- if(!linked){try{change('reserve',()=>fs.writeFileSync(to,q.tmp,{flag:'wx',flush:true}))}catch(e){if(e.code==='EEXIST')throw new No('taken',path.basename(to));throw e}return fill(q)}
- try{change('unlink',()=>fs.unlinkSync(carried))}catch(e){change('unlink-new',()=>fs.unlinkSync(to));throw e}
+ if(!linked){reserve(q,to);return fill(q)}
+ if(q.op==='put'){change('unlink',()=>fs.unlinkSync(carried));return{ok:true,state:'after'}}
+ // An error does not say whether it happened: the new name goes only while the
+ // old one is there.
+ try{away(q,carried)}catch(e){if(!e.no&&same(stat(carried),stat(to)))try{away(q,to)}catch{}throw e}
  return{ok:true,state:'after'}}
 function carry(q){const n=names(q);
  if(q.op==='move'){source(q.from);folders(q.to);return n.from}
@@ -116,15 +136,18 @@ const COMMANDS={
   const have=q.to.rel.slice(0,-1-p.missing),rest=q.to.rel.slice(have.length),up=fs.realpathSync.native(path.join(q.to.root,...have));out.to=[...path.relative(q.to.root,up).split(path.sep).filter(Boolean),...rest];return out},
  do(m){const q=m.step,n=names(q),w=where(q);
   if(w==='after'){if(q.op==='put')drop('clean',n.tmp);return{ok:true,state:'after'}}
-  if(w==='linked'){change('unlink',()=>fs.unlinkSync(n.from));return{ok:true,state:'after'}}
+  if(w==='linked'){away(q,n.from);return{ok:true,state:'after'}}
   if(w==='reserved')return fill(q);
   if(w==='other')throw new No(stat(n.to)&&(q.op==='put'||stat(n.from))?'taken':'changed',path.basename(n.from||n.to));
   return publish(q,carry(q),n.to)},
- back(m){const q=m.step,n=names(q),w=where(q);if(q.op==='move'){if(w==='linked'){change('unlink-new',()=>fs.unlinkSync(n.to));return{ok:true,state:'before'}}if(w==='reserved')change('unlink-new',()=>fs.unlinkSync(n.to));return{ok:true,state:w==='reserved'?'before':w}}
-  if(w==='reserved')change('unlink-new',()=>fs.unlinkSync(n.to));drop('clean',n.tmp);return{ok:true,state:w==='reserved'?'before':w}},
+ back(m){const q=m.step,n=names(q),w=where(q);if(q.op==='move'){if(w==='linked'||w==='reserved'){away(q,n.to);return{ok:true,state:'before'}}return{ok:true,state:w}}
+  if(w==='reserved')away(q,n.to);drop('clean',n.tmp);return{ok:true,state:w==='reserved'?'before':w}},
  take(m){const q=m.step,n=names(q);if(where(q)!=='after')throw new No('changed',path.basename(n.to));
-  change('copy-out',()=>{fs.copyFileSync(n.to,m.into,fs.constants.COPYFILE_EXCL);sync(m.into)});if(hash(m.into)!==q.id||where(q)!=='after')throw new No('changed',path.basename(n.to));
-  change('unlink-new',()=>fs.unlinkSync(n.to));return{ok:true,state:'before'}},
+  const e=path.extname(m.into),b=m.into.slice(0,m.into.length-e.length);let into=m.into;
+  // One of a try that was cut short may be there.
+  for(let k=2;;k++)try{change('copy-out',()=>fs.copyFileSync(n.to,into,fs.constants.COPYFILE_EXCL));break}catch(x){if(x.code!=='EEXIST'||k>20)throw x;into=b+'-'+k+e}
+  sync(into);if(hash(into)!==q.id)throw new No('changed',path.basename(n.to));
+  away(q,n.to,(a,s)=>s.isFile()&&hash(a)===q.id);return{ok:true,state:'before'}},
  tidy(m){const own=m.step.to.rel.slice(0,-1);for(let k=0;k<m.dirs;k++){const dir=path.join(m.step.to.root,...own.slice(0,own.length-k));try{change('rmdir',()=>fs.rmdirSync(dir))}catch{break}}return{ok:true}},
 };
 function answer(m){try{if(m.cmd!=='open')rootsStand();return COMMANDS[m.cmd](m)}catch(e){
