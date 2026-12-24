@@ -174,7 +174,7 @@ function evalError(reply: EvalReply): Error {
 }
 
 /** Run `fn` in the frame's world, once more on a fresh world if the cached one has gone. */
-async function inWorld<T>(
+export async function inWorld<T>(
   worlds: FrameWorlds,
   frameId: string,
   expectLoaderId: string | undefined,
