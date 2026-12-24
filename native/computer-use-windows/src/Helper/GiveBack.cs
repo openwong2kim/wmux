@@ -109,6 +109,8 @@ internal static unsafe class GiveBack
         public uint TargetPid;
         public bool KeepFront;
         public bool Refuse;
+        /// <summary>The user never lends the front: FrontKeeper looks after it instead.</summary>
+        public bool Kept;
         public uint Since;
         public HashSet<HWND> TargetWindowsBefore = [];
         public System.Drawing.Point? CursorBefore;
@@ -142,6 +144,13 @@ internal static unsafe class GiveBack
             scope.Since = LastInput();
             Own.BeginAction(scope.Since);
         }
+        if (refuseForeground && Flag(p, "neverFront"))
+        {
+            scope.Kept = true;
+            FrontKeeper.Begin(target.Window, target.Pid);
+            return scope;
+        }
+        FrontKeeper.Stop();
         scope.Previous = Win.Root(PInvoke.GetForegroundWindow());
         scope.Target = target.Window;
         scope.TargetPid = target.Pid;
@@ -149,7 +158,7 @@ internal static unsafe class GiveBack
         if (scope.Previous == HWND.Null || Win.InTargetWindow(scope.Previous, target.Window, target.Pid)) return scope;
         scope.PreviousPid = Win.OwnerPid(scope.Previous);
         scope.PreviousClass = Win.ClassName(scope.Previous);
-        scope.KeepFront = KeepFront(p);
+        scope.KeepFront = Flag(p, "keepFront");
         scope.Refuse = refuseForeground;
         if (PInvoke.GetCursorPos(out var cursor)) scope.CursorBefore = cursor;
         uint thread = PInvoke.GetWindowThreadProcessId(target.Window);
@@ -161,8 +170,8 @@ internal static unsafe class GiveBack
         return scope;
     }
 
-    private static bool KeepFront(Params p) =>
-        p.Raw.TryGetPropertyValue("keepFront", out var n) && n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+    private static bool Flag(Params p, string name) =>
+        p.Raw.TryGetPropertyValue(name, out var n) && n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     /// <summary>
     /// The pre-wait: while the user's own input is younger than a second,
@@ -206,6 +215,12 @@ internal static unsafe class GiveBack
     {
         // The action is over (it may have thrown inside a UIA call).
         CallDone();
+        if (scope.Kept)
+        {
+            bool anything;
+            lock (Lock) anything = Own.ActionSent || actionPosted;
+            return FrontKeeper.End(anything);
+        }
         if (!scope.Active) return null;
         bool sent, posted;
         long settle;
