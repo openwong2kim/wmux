@@ -39,6 +39,7 @@ jobs:
 
   build:
     needs: server
+    if: false  # rehearsal of the macOS and Linux legs only
     runs-on: windows-latest
     permissions:
       contents: write
@@ -645,7 +646,7 @@ jobs:
   # uploads, so the pipeline structure can be validated before certs exist.
   macos:
     name: Build macOS (${{ matrix.os }})
-    needs: [server, build]
+    needs: [server]
     if: vars.ENABLE_CROSS_PLATFORM_RELEASE == 'true'
     runs-on: ${{ matrix.os }}
     permissions:
@@ -940,7 +941,7 @@ jobs:
   # AppImage), so no manifest is published here.
   linux:
     name: Build Linux
-    needs: [server, build]
+    needs: [server]
     if: vars.ENABLE_CROSS_PLATFORM_RELEASE == 'true'
     runs-on: ubuntu-22.04
     permissions:
