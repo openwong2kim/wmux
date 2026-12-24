@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { sameFileId } from '../../shared/sameFileId';
 import { FOLDER_MOVE_LIMITS, type FolderMoveResult } from '../../shared/botWorkFolder';
 import { FOLDER_MOVED, folderInPlace, outsideNameRefusal, overWakeLimit, sayRoutineRefusal, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
 import { checkBotFolderPath } from './botFolderPath';
@@ -36,6 +37,9 @@ function parse(raw: unknown): { moves: Array<{ from: string; to: string }>; tras
 }
 
 const lstat = (p: string): fs.Stats | null => fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+const identity = (p: string): fs.BigIntStats => fs.lstatSync(p, { bigint: true });
+/** The name as the disk has it. */
+const onDisk = (p: string): string => fs.realpathSync.native(p);
 
 /** Rename without ever replacing: a file is linked to its new name first,
  *  which fails when the name is taken. */
@@ -130,11 +134,13 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
     }
     if (to.real.startsWith(from.real + path.sep)) return stop(`${from.rel}: a folder is not moved into itself`);
     const there = lstat(to.real);
-    const sameFile = there !== null && there.ino === from.st.ino && there.dev === from.st.dev;
+    const sameFile = there !== null && sameFileId(identity(to.real), identity(from.real));
+    // One entry of the folder under two spellings (`a.md` and `A.md`, or
+    // letters composed another way) is one name, however many links it has
+    // elsewhere: taking the "old" one away would take the only one.
+    const same = sameFile && (from.rel.toLowerCase() === rel.toLowerCase() || onDisk(to.real) === onDisk(from.real));
     // Both names, one file: wmux ended between the two halves of this move.
-    const half = sameFile && from.st.isFile() && Number(from.st.nlink) === 2 && from.rel !== rel;
-    // The same name in another spelling.
-    const same = sameFile && !half && from.rel.toLowerCase() === rel.toLowerCase();
+    const half = sameFile && !same && from.st.isFile() && Number(from.st.nlink) === 2;
     if (!half && from.st.isFile() && Number(from.st.nlink) > 1) return stop(`${from.rel}: it is a hard link`);
     if (there && !same && !half) return stop(`${rel} is taken; nothing is overwritten`);
     if (from.rel === rel) continue;

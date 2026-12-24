@@ -396,6 +396,16 @@ describe('folder_move', () => {
     expect(list()).toEqual(['b.md']);
   });
 
+  it.each([['a.md', 'A.md'], ['caf\u00e9.md', 'cafe\u0301.md']])('a file with a second link outside the folder, given its own name in another spelling (%s), stays', async (from, to) => {
+    const file = put(from, 'x');
+    const elsewhere = path.join(dir, 'elsewhere.md');
+    fs.linkSync(file, elsewhere);
+    await move({ moves: [{ from, to }] });
+    expect(list()).toHaveLength(1);
+    expect(fs.readFileSync(path.join(ctx.folder, list()[0]), 'utf8')).toBe('x');
+    expect(fs.statSync(elsewhere).nlink).toBe(2);
+  });
+
   it('stops between two items when the turn is stopped, another began, or a signed-in task\'s data came', async () => {
     const turn = running;
     for (const [change, back] of [[() => { running = null; }, () => { running = turn; }], [() => { running = { ...turn!, id: 'other' }; }, () => { running = turn; }], [() => markConversation(BOT, 'signedIn'), () => fresh()]] as const) {
