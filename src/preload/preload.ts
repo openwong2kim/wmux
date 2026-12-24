@@ -1406,6 +1406,13 @@ const electronAPI = {
       ipcRenderer.invoke('browser:clear-private-session'),
     // A bot's own tab waits for main's bot list before its page is made.
     botTabsReady: (): Promise<void> => ipcRenderer.invoke('browser:bot-tabs-ready'),
+    // The workspaces whose bot browser task is open.
+    openBotTasks: (): Promise<string[]> => ipcRenderer.invoke('browser:open-bot-tasks'),
+    onOpenBotTasks: (callback: (workspaceIds: string[]) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, ids: string[]) => callback(ids);
+      ipcRenderer.on('browser:open-bot-tasks', listener);
+      return () => { ipcRenderer.removeListener('browser:open-bot-tasks', listener); };
+    },
     // A bot's own browser profile: close its tabs and remove what it holds.
     clearBotData: (botId: string): Promise<{ ok: true } | { ok: false; error: string }> =>
       ipcRenderer.invoke('browser:clear-bot-data', botId),

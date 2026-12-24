@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import { RpcRouter } from '../../RpcRouter';
 import { registerBrowserRpc } from '../browser.rpc';
-import { validateResolvedNavigationUrl } from '../../../security/navigationPolicy';
+import { leadsToThisComputer, validateResolvedNavigationUrl } from '../../../security/navigationPolicy';
 import { paneClaimOn } from './claimedCaller';
+import { deliberateSleep } from '../../../../test-utils/waitFor';
 import { browserWorkerAnswer } from '../../../browser-session/botBrowserAccess';
 import { BROWSER_WORKER_REFUSED_RPC, BROWSER_WORKER_RPC } from '../../../../shared/botBrowser';
 
@@ -29,7 +30,7 @@ vi.mock('electron', () => ({
   session: { fromPartition: (p: string) => sessions.from(p) },
   webContents: { fromId: (id: number) => contents.get(id) },
 }));
-vi.mock('../../../security/navigationPolicy', () => ({ validateResolvedNavigationUrl: vi.fn(async () => ({ valid: true })) }));
+vi.mock('../../../security/navigationPolicy', () => ({ validateResolvedNavigationUrl: vi.fn(async () => ({ valid: true })), leadsToThisComputer: vi.fn(async (u: string) => /\/\/(localhost|127\.)/.test(u)) }));
 vi.mock('../_bridge', () => ({ sendToRenderer: sendToRendererMock }));
 
 const BOT = 'bot-0000beef';
@@ -302,6 +303,53 @@ describe('a browser worker\'s tabs', () => {
       expect(sentInput().some(([, p]) => (p as unknown as { type: string }).type === 'mousePressed')).toBe(false);
     });
 
+    it('a target a banner moved while the page was looked at again is not pressed', async () => {
+      let hits = 0;
+      const run = async (stillThere: boolean) => {
+        hits = 0;
+        looks({ card: 'none', ageMs: 9_000 });
+        const answer = contents.get(1)!.debugger.sendCommand.getMockImplementation()!;
+        contents.get(1)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => (
+          p?.expression?.includes('const hit = document.elementFromPoint(') ? { result: { value: ++hits === 1 || stillThere } } : answer(method, p as never)));
+        return error(await send(WORKER, 'browser.click.cdp', { selector: '#go', surfaceId: 'own' }));
+      };
+      expect(await run(false)).toContain('the target moved');
+      expect(sentInput().some(([, p]) => (p as unknown as { type: string }).type === 'mousePressed')).toBe(false);
+      expect(await run(true)).toBe('');
+    });
+
+    it('sends no input once the call is too old, whatever it waited for; a slow address check is cut off', async () => {
+      vi.useFakeTimers();
+      try {
+        looks({ card: 'none', ageMs: 9_000 });
+        // The address answers, but only after the caller gave up.
+        vi.mocked(validateResolvedNavigationUrl).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ valid: true } as never), 30_000)));
+        contents.get(1)!.getURL = () => 'https://slow.example/';
+        let answer: unknown;
+        void send(WORKER, 'browser.type.cdp', { text: 'x', surfaceId: 'own' }).then((r) => { answer = r; });
+        await vi.advanceTimersByTimeAsync(6_100);
+        expect(error(answer as never)).toContain('BROWSER_PAGE_BUSY');
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(sentInput()).toEqual([]);
+        // The page answers the last look late: past the deadline nothing goes in.
+        vi.mocked(validateResolvedNavigationUrl).mockImplementation(async () => ({ valid: true }) as never);
+        contents.get(1)!.getURL = () => 'https://own.example/';
+        const quick = contents.get(1)!.debugger.sendCommand.getMockImplementation()!;
+        let hits = 0;
+        contents.get(1)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => {
+          if (p?.expression?.includes('const hit = document.elementFromPoint(') && ++hits === 2) await deliberateSleep(9_000, 'a page that answers late (fake timers)');
+          return quick(method, p as never);
+        });
+        const late = send(WORKER, 'browser.click.cdp', { selector: '#go', surfaceId: 'own' });
+        await vi.advanceTimersByTimeAsync(12_000);
+        expect(error(await late)).toContain('BROWSER_PAGE_BUSY');
+        expect(sentInput().some(([, p]) => (p as unknown as { type: string }).type === 'mousePressed')).toBe(false);
+      } finally {
+        vi.mocked(validateResolvedNavigationUrl).mockImplementation(async () => ({ valid: true }) as never);
+        vi.useRealTimers();
+      }
+    });
+
     it('a page that keeps changing is answered before the caller gives up, and gets no input afterwards', async () => {
       vi.useFakeTimers();
       try {
@@ -345,6 +393,19 @@ describe('a browser worker\'s tabs', () => {
     sendToRendererMock.mockImplementation(async (_w: unknown, m: string) => (m === 'browser.tabs' ? { ok: true, action: 'list', tabs: [{ surfaceId: 'own', url: 'u', botId: BOT }] } : { ok: true }));
     for (const params of [{ openerKey: 'k' }, {}]) expect(error(await send(WORKER, 'browser.open', { url: 'https://a.example', ...params }))).toContain('own is held');
     expect(sendToRendererMock.mock.calls.every(([, m]) => m === 'browser.tabs')).toBe(true);
+  });
+
+  it('opens and acts on no page of this computer, and says who does; another caller still may', async () => {
+    sendToRendererMock.mockImplementation(async (_w: unknown, m: string) => (m === 'browser.tabs' ? { ok: true, action: 'list', tabs: [] } : { ok: true, surfaceId: 'own' }));
+    for (const [method, params] of [['browser.open', {}], ['browser.navigate', { surfaceId: 'own' }], ['browser.tabs', { action: 'new' }]] as const) {
+      expect(JSON.stringify(await send(WORKER, method, { ...params, url: 'http://localhost:3000/' })), method).toContain('An ordinary worker does that');
+    }
+    expect(sendToRendererMock.mock.calls.filter(([, m]) => m === 'browser.open' || m === 'browser.navigate')).toEqual([]);
+    contents.get(1)!.getURL = () => 'http://127.0.0.1:8080/';
+    expect(error(await send(WORKER, 'browser.screenshot', { surfaceId: 'own' }))).toContain('this computer');
+    vi.mocked(leadsToThisComputer).mockClear();
+    await send(OWNER, 'browser.navigate', { url: 'http://localhost:3000/', surfaceId: 'owners' });
+    expect(leadsToThisComputer).not.toHaveBeenCalled();
   });
 
   it('neither acts nor looks where a link led to an address it may not open; it may leave', async () => {

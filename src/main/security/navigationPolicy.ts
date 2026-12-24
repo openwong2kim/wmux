@@ -7,5 +7,6 @@
  */
 export {
   DNS_LOOKUP_TIMEOUT_MS,
+  leadsToThisComputer,
   validateResolvedNavigationUrl,
 } from '../../shared/navigationPolicy';

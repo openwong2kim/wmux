@@ -121,7 +121,7 @@ import { buildUserAgentOverride } from '../../../shared/uaMetadata';
 import { PRIVATE_BROWSER_PARTITION } from '../../../shared/privateBrowser';
 import { WebviewCdpManager } from '../../browser-session/WebviewCdpManager';
 import { BrowserCaptureManager } from '../../browser-session/BrowserCaptureManager';
-import { validateResolvedNavigationUrl } from '../../security/navigationPolicy';
+import { leadsToThisComputer, validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
 import { parseKeyPress } from './cdpKeys';
 import {
@@ -1297,6 +1297,9 @@ function frameWorldsOf(wc: WebContents): FrameWorlds {
 /** A person's input on a page, and looking at it, as a bot's browser worker
  *  does them (paymentStop). */
 const BOT_INPUT_METHODS: ReadonlySet<string> = new Set(['browser.click.cdp', 'browser.type.cdp', 'browser.press.cdp', 'browser.hover.cdp', 'browser.drag.cdp']);
+/** Calls that may name an address to open. */
+const BOT_OPEN_METHODS: ReadonlySet<string> = new Set(['browser.open', 'browser.navigate', 'browser.tabs']);
+const LOOPBACK_REFUSED = 'BROWSER_ADDRESS_REFUSED: a browser task does not open or act on pages of this computer (localhost). An ordinary worker does that: say so in your report, and go on with another page.';
 /** Leaving or closing a page. */
 const BOT_LEAVE_METHODS: ReadonlySet<string> = new Set(['browser.navigate', 'browser.goBack', 'browser.close']);
 /** How long the answer about an address serves (addressStop). */
@@ -1304,10 +1307,20 @@ const ADDRESS_VERDICT_MS = 30_000;
 /** How long a page has been there before a browser worker acts on it. */
 const PAGE_SETTLE_MS = 4_000;
 /** The longest a worker's call is held before its input is sent, and once more
- *  before a press: together well inside the MCP client's 10 s, after which the
- *  worker would try again what main still does. */
+ *  before a press. */
 const WORKER_STOP_MS = 6_000;
 const PRESS_STOP_MS = 1_500;
+/** From when a worker's call arrives, what it waited for its tab included: no
+ *  input is sent later. Inside the MCP client's 10 s, after which the worker
+ *  may try again what would otherwise still happen. */
+const WORKER_INPUT_MS = 8_500;
+/** When each worker's call under way must have sent its input. */
+const inputDeadlines = new WeakMap<RpcContext, number>();
+const inputDeadline = (ctx: RpcContext | undefined): number => (ctx && inputDeadlines.get(ctx)) ?? Infinity;
+/** Asked right before any input. */
+const inputInTime = (method: string, ctx: RpcContext | undefined): void => {
+  if (Date.now() > inputDeadline(ctx)) throw new Error(`${method}: BROWSER_PAGE_BUSY: the page took too long, so nothing was sent to it. Take a new snapshot, then try again.`);
+};
 const settlesBy = <T>(until: number, p: Promise<T>, late: T): Promise<T> => {
   let timer: NodeJS.Timeout | undefined;
   return Promise.race([p, new Promise<T>((resolve) => { timer = setTimeout(() => resolve(late), Math.max(0, until - Date.now())); })])
@@ -1501,6 +1514,17 @@ async function frameTargetPoint(
     await movePointerTo(wc, webContentsId, point.x, point.y);
     if (!(await target.hits(point))) throw refuse(point);
     return point;
+  } finally {
+    await target.release();
+  }
+}
+
+/** Whether `point` is still on `selector` in that frame. */
+async function frameTargetHit(wc: WebContents, frame: { frameId: string; loaderId?: string }, selector: string, point: FramePoint): Promise<boolean> {
+  const target = await FrameTarget.resolve(cdpSendOf(wc), frameWorldsOf(wc), frame.frameId, frame.loaderId, selector);
+  if (!(target instanceof FrameTarget)) return false;
+  try {
+    return await target.hits(point);
   } finally {
     await target.release();
   }
@@ -2237,7 +2261,11 @@ export function registerBrowserRpc(
    *  itself: it neither acts nor looks there. One answer per address serves a
    *  while, since a wait asks many times a second. */
   const addressVerdicts = new Map<string, { at: number; refuse: string | null }>();
-  const addressStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant): Promise<void> => {
+  const addressStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, until: number): Promise<void> => {
+    // What it asks to open: this computer's own pages too are not a browser
+    // task's. Any other verdict is the handler's to give.
+    const asked = typeof params['url'] === 'string' && BOT_OPEN_METHODS.has(method) ? params['url'] : '';
+    if (asked && (await settlesBy(until, leadsToThisComputer(asked), false))) throw new Error(`${method}: ${LOOPBACK_REFUSED}`);
     if (!BOT_INPUT_METHODS.has(method) && !BOT_LOOK_METHODS.has(method)) return;
     const target = webviewCdpManager.getTarget(typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined, grant.workspaceId);
     const url = (target && webContents.fromId(target.webContentsId))?.getURL() ?? '';
@@ -2246,14 +2274,17 @@ export function registerBrowserRpc(
     try { origin = new URL(url).origin; } catch { return; }
     let verdict = addressVerdicts.get(origin);
     if (!verdict || Date.now() - verdict.at > ADDRESS_VERDICT_MS) {
-      const r = await validateResolvedNavigationUrl(origin, navigationPolicy());
+      const late = Symbol('late');
+      const r = await settlesBy<Awaited<ReturnType<typeof validateResolvedNavigationUrl>> | typeof late>(until, validateResolvedNavigationUrl(origin, navigationPolicy()), late);
+      const own = r === late ? late : await settlesBy<boolean | typeof late>(until, leadsToThisComputer(origin), late);
+      if (r === late || own === late) throw new Error(`${method}: BROWSER_PAGE_BUSY: the page's address could not be checked in time, so nothing was done. Try again.`);
       // An address that does not resolve now shows no page of its own.
-      verdict = { at: Date.now(), refuse: r.valid || r.unresolved ? null : r.reason ?? 'not allowed' };
+      verdict = { at: Date.now(), refuse: own ? LOOPBACK_REFUSED : r.valid || r.unresolved ? null : `BROWSER_ADDRESS_REFUSED: the page led to an address a browser worker may not open (${r.reason ?? 'not allowed'}). Go back, or open another page.` };
       addressVerdicts.delete(origin);
       addressVerdicts.set(origin, verdict);
       if (addressVerdicts.size > MAX_LIFECYCLE_TARGETS) addressVerdicts.delete(addressVerdicts.keys().next().value as string);
     }
-    if (verdict.refuse) throw new Error(`${method}: BROWSER_ADDRESS_REFUSED: the page led to an address a browser worker may not open (${verdict.refuse}). Go back, or open another page.`);
+    if (verdict.refuse) throw new Error(`${method}: ${verdict.refuse}`);
   };
 
   /** On a page that takes a payment a browser worker's input is refused and
@@ -2319,16 +2350,21 @@ export function registerBrowserRpc(
 
   /** What stops a browser worker's call. The address is read again after the
    *  payment check, whose wait is long enough for a page to lead elsewhere. */
-  const workerStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext, until = Date.now() + WORKER_STOP_MS, wait = true): Promise<void> => {
-    await addressStop(method, params, grant);
+  const workerStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext, stopMs = WORKER_STOP_MS, wait = true): Promise<void> => {
+    const until = Math.min(Date.now() + stopMs, inputDeadline(ctx));
+    await addressStop(method, params, grant, until);
     await paymentStop(method, params, grant, ctx, until, wait);
-    await addressStop(method, params, grant);
+    await addressStop(method, params, grant, until);
   };
   /** Once more right before a press, whose way to the target takes a moment.
    *  No waiting here: a page that is new by now is not the one the target was
-   *  found on, so nothing is pressed. */
-  const pressStop = async (method: RpcMethod, params: Record<string, unknown>, surfaceId: string, ctx: RpcContext | undefined): Promise<void> => {
-    if (ctx?.browserWorker) await workerStop(method, { ...params, surfaceId }, ctx.browserWorker, ctx, Date.now() + PRESS_STOP_MS, false);
+   *  found on, so nothing is pressed. `onTarget`: the page may also have
+   *  moved under the point meanwhile (a banner came in). */
+  const pressStop = async (method: RpcMethod, params: Record<string, unknown>, surfaceId: string, ctx: RpcContext | undefined, onTarget: () => Promise<boolean>): Promise<void> => {
+    if (!ctx?.browserWorker) return;
+    await workerStop(method, { ...params, surfaceId }, ctx.browserWorker, ctx, PRESS_STOP_MS, false);
+    if (!(await onTarget())) throw new Error(`${method}: the target moved, or something came over it, so nothing was pressed. Take a new snapshot, then try again.`);
+    inputInTime(method, ctx);
   };
 
   /** A call that names a bot's tab and is not that bot's worker's (which
@@ -2343,6 +2379,7 @@ export function registerBrowserRpc(
     register: (method, handler) =>
       rawRouter.register(method, (params, ctx) => {
         if (ctx?.browserWorker) {
+          inputDeadlines.set(ctx, Date.now() + WORKER_INPUT_MS);
           return botTabCall(method, params, ctx.browserWorker)
             .then(async (own) => {
               if (!('answer' in own)) await workerStop(method, own.params, ctx.browserWorker as BrowserWorkerGrant, ctx);
@@ -5167,7 +5204,7 @@ export function registerBrowserRpc(
    * params: { expression: string, surfaceId?: string, timeoutMs?: number }
    * `timeoutMs` ends a script that runs longer, and it is not run a second time.
    */
-  registerLeased('browser.evaluate', async (params, scope) => {
+  registerLeased('browser.evaluate', async (params, scope, ctx) => {
     const expression = typeof params['expression'] === 'string' ? params['expression'] : '';
     if (!expression) throw new Error('browser.evaluate: missing "expression"');
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
@@ -5177,6 +5214,8 @@ export function registerBrowserRpc(
 
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.evaluate: WebContents unavailable');
+
+    if (params['input'] === true) inputInTime('browser.evaluate', ctx);
 
     // A frame is read in its own isolated world, never in the top document:
     // no executeJavaScript fallback here, which would run in the wrong one.
@@ -5366,7 +5405,7 @@ export function registerBrowserRpc(
    * This simulates real keyboard input, which works with React/controlled inputs.
    * params: { text: string, surfaceId?: string }
    */
-  registerLeased('browser.type.cdp', async (params, scope) => {
+  registerLeased('browser.type.cdp', async (params, scope, ctx) => {
     const text = typeof params['text'] === 'string' ? params['text'] : '';
     if (!text) throw new Error('browser.type.cdp: missing "text"');
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
@@ -5378,6 +5417,7 @@ export function registerBrowserRpc(
     if (!wc || wc.isDestroyed()) throw new Error('browser.type.cdp: WebContents unavailable');
 
     // Use Input.insertText for reliable text input (handles CJK, React inputs, etc.)
+    inputInTime('browser.type.cdp', ctx);
     await wc.debugger.sendCommand('Input.insertText', { text });
     return { ok: true, text };
   });
@@ -5408,10 +5448,12 @@ export function registerBrowserRpc(
     const presses = params['clickCount'] === 2 ? 2 : 1;
     const touch = presses === 1 && touchPresetActive(wc);
 
+    let onTarget = async (): Promise<boolean> => true;
     const frame = frameParam(params);
     if (frame && !selector) throw new Error('browser.click.cdp: "frameId" needs a "selector"');
     if (frame && selector) {
       const point = await frameTargetPoint(wc, target.webContentsId, frame, selector, 'browser.click.cdp', !touch);
+      onTarget = () => frameTargetHit(wc, frame, selector, point);
       x = point.x;
       y = point.y;
     } else if (selector) {
@@ -5425,13 +5467,14 @@ export function registerBrowserRpc(
       const point = touch
         ? await touchTargetPoint(wc, selector, 'browser.click.cdp')
         : await approachElement(wc, target.webContentsId, selector, 'browser.click.cdp');
+      onTarget = () => pointIsOnTarget(wc, selector, point);
       x = point.x;
       y = point.y;
     } else if (!touch) {
       await movePointerTo(wc, target.webContentsId, x, y);
     }
 
-    await pressStop('browser.click.cdp', params, target.surfaceId, ctx);
+    await pressStop('browser.click.cdp', params, target.surfaceId, ctx, onTarget);
 
     if (touch) {
       try {
@@ -5506,7 +5549,7 @@ export function registerBrowserRpc(
    * enter through the browser's own input pipeline and carry no such marker.
    * params: { selector: string, surfaceId?: string }
    */
-  registerLeased('browser.hover.cdp', async (params, scope) => {
+  registerLeased('browser.hover.cdp', async (params, scope, ctx) => {
     const selector = typeof params['selector'] === 'string' ? params['selector'] : '';
     if (!selector) throw new Error('browser.hover.cdp: missing "selector"');
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
@@ -5517,6 +5560,7 @@ export function registerBrowserRpc(
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.hover.cdp: WebContents unavailable');
 
+    inputInTime('browser.hover.cdp', ctx);
     const point = await approachElement(wc, target.webContentsId, selector, 'browser.hover.cdp');
     // Still a mouse move under a touchscreen preset, deliberately: a hover has
     // no touch equivalent, and refusing would turn every hover-gated menu into
@@ -5572,7 +5616,7 @@ export function registerBrowserRpc(
       );
     }
 
-    await pressStop('browser.drag.cdp', params, target.surfaceId, ctx);
+    await pressStop('browser.drag.cdp', params, target.surfaceId, ctx, async () => (await pointIsOnTarget(wc, sourceSelector, from)) && pointIsOnTarget(wc, targetSelector, to));
 
     // A drag under a touchscreen preset is a finger sliding across the glass:
     // the same three phases as below, on the input the emulated device has.
@@ -5624,7 +5668,7 @@ export function registerBrowserRpc(
    * Press a keyboard key via CDP Input events.
    * params: { key: string, surfaceId?: string }
    */
-  registerLeased('browser.press.cdp', async (params, scope) => {
+  registerLeased('browser.press.cdp', async (params, scope, ctx) => {
     const key = typeof params['key'] === 'string' ? params['key'] : '';
     if (!key) throw new Error('browser.press.cdp: missing "key"');
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
@@ -5640,6 +5684,7 @@ export function registerBrowserRpc(
     // keydown, and rejects multi-char text with a pointer to browser.type.cdp
     // (issue #353). parseKeyPress throwing surfaces as the RPC error.
     const { keyDown, keyUp } = parseKeyPress(key);
+    inputInTime('browser.press.cdp', ctx);
     await wc.debugger.sendCommand('Input.dispatchKeyEvent', keyDown);
     await wc.debugger.sendCommand('Input.dispatchKeyEvent', keyUp);
 

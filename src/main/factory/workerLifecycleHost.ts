@@ -99,6 +99,7 @@ import { sendToRenderer } from '../pipe/handlers/_bridge';
 import { respawnWorkerMode } from '../../shared/workerLaunch';
 import { BROWSER_PRESET } from '../../shared/botBrowser';
 import { botBrowserSignedIn } from '../browser-session/BotBrowserState';
+import { browserTasksChanged } from '../browser-session/openBrowserTasks';
 import { createWorkerLaunchRecovery } from './workerLaunchRecovery';
 import { LAUNCH_PROBE_CONFIRM_TIMEOUT_MS, LAUNCH_PROBE_TIMEOUT_MS } from '../worktask/fanoutLaunchProbe';
 import type { PermissionMode } from '../../shared/agentResume';
@@ -726,7 +727,10 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
           const row = ledger.get(taskId);
           if (!row) return null;
           const r = await ledger.rebindTaskWorkspace({ id: taskId, taskWorkspaceId: workspaceId, actor: { kind: 'system', workspaceId: 'daemon' }, expectedRev: row.rev });
-          if (r.ok) return { from: row.rev, to: r.entry.rev };
+          if (r.ok) {
+            browserTasksChanged();
+            return { from: row.rev, to: r.entry.rev };
+          }
           if (r.error !== 'stale_rev') return null;
         }
         return null;

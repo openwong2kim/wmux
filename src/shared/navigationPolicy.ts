@@ -1,5 +1,5 @@
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import {
   validateNavigationAddress,
   validateNavigationUrl,
@@ -100,6 +100,28 @@ function validateResolvedAddress(address: string, options: NavigationPolicyOptio
   const family = isIP(address);
   if (family === 4 || family === 6) return validateNavigationAddress(address, options);
   return { valid: false, reason: `Resolved non-IP address: ${address}` };
+}
+
+const LOOPBACK = new BlockList();
+LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4');
+LOOPBACK.addAddress('::1', 'ipv6');
+const isLoopback = (address: string): boolean => LOOPBACK.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
+
+/** Whether an address is a page of this computer: a loopback address or
+ *  `localhost`, by name or as it resolves. False for one that does not
+ *  resolve or is no address. */
+export async function leadsToThisComputer(url: string): Promise<boolean> {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  if (!host) return false;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (isIP(host)) return isLoopback(host);
+  const found = await lookupWithTimeout(host, DNS_LOOKUP_TIMEOUT_MS);
+  return found.ok && found.addresses.some((a) => isLoopback(a.address));
 }
 
 export async function validateResolvedNavigationUrl(

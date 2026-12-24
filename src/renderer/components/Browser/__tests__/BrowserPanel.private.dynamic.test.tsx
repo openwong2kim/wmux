@@ -11,6 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import BrowserPanel from '../BrowserPanel';
 import BrowserToolbar, { privateBadgeCompact } from '../BrowserToolbar';
 import { useStore } from '../../../stores';
+import { __setOpenBrowserTasksForTesting } from '../../../hooks/useOpenBrowserTasks';
 import { PRIVATE_BROWSER_PARTITION } from '../../../../shared/privateBrowser';
 import { beginPrivateSessionClear, isPrivateSessionReady } from '../../../utils/privateSessionGate';
 import { __resetBotTabsGateForTesting } from '../../../utils/botTabsGate';
@@ -62,8 +63,11 @@ describe('a browser tab behind another one', () => {
       return [display, opacity];
     };
     expect(styleOf('persist:wmux-default', false)).toEqual(['none', '']);
+    expect(styleOf('persist:wmux-bot-0000beef', false)).toEqual(['none', '']); // its task ended
+    act(() => __setOpenBrowserTasksForTesting(['ws-test']));
     expect(styleOf('persist:wmux-bot-0000beef', false)).toEqual(['flex', '0.001']);
     expect(styleOf('persist:wmux-bot-0000beef', true)).toEqual(['flex', '']);
+    act(() => __setOpenBrowserTasksForTesting([]));
     render(panel('persist:wmux-default'));
   });
 });

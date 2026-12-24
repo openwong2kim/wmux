@@ -12,6 +12,7 @@ import {
 import { isPrivateBrowserPartition } from '../../../shared/privateBrowser';
 import { isPrivateSessionReady, privateSessionReady } from '../../utils/privateSessionGate';
 import { UNSEEN_LIVE_STYLE } from '../../utils/unseenLive';
+import { useBrowserTaskOpen } from '../../hooks/useOpenBrowserTasks';
 import { botTabsReady, isBotTabsReady } from '../../utils/botTabsGate';
 import { botOfBrowserPartition } from '../../../shared/botBrowser';
 import { formatElementHandoff, parseElementRect, parseInspectedElement, ELEMENT_STYLE_KEYS, HANDOFF_NOTE_MAX, type InspectedElement } from '../../../shared/browserElementHandoff';
@@ -127,7 +128,8 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
   // list. Normal tabs never wait.
   const isPrivate = isPrivateBrowserPartition(partition);
   const isBotTab = botOfBrowserPartition(partition) !== null;
-  const unseenLive = isBotTab && !(visible ?? isActive);
+  const taskOpen = useBrowserTaskOpen(workspaceId);
+  const unseenLive = isBotTab && taskOpen && !(visible ?? isActive);
   const [sessionReady, setSessionReady] = useState(() => (isPrivate ? isPrivateSessionReady() : !isBotTab || isBotTabsReady()));
   useEffect(() => {
     if (sessionReady) return;
@@ -668,7 +670,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
       style={{
         position: 'absolute',
         inset: 0,
-        display: (visible ?? isActive) || isBotTab ? 'flex' : 'none',
+        display: (visible ?? isActive) || unseenLive ? 'flex' : 'none',
         // A bot's worker goes on in its tab behind another one.
         ...(unseenLive ? UNSEEN_LIVE_STYLE : {}),
       }}

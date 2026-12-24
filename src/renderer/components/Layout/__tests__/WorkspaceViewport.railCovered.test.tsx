@@ -25,6 +25,7 @@ vi.mock('../../Pane/PaneContainer', () => ({
 
 import { WorkspaceViewport } from '../WorkspaceViewport';
 import { useStore } from '../../../stores';
+import { __setOpenBrowserTasksForTesting } from '../../../hooks/useOpenBrowserTasks';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -115,6 +116,8 @@ describe('WorkspaceViewport under a rail page', () => {
       ...ws(id), rootPane: { type: 'leaf', id: `${id}-root`, surfaces: [{ id: `${id}-tab`, ptyId: '', surfaceType: 'browser', browserPartition }], activeSurfaceId: `${id}-tab` } as unknown as Workspace['rootPane'],
     });
     const style = (id: string) => { const s = (document.querySelector(`[data-panes="${id}"]`)?.parentElement as HTMLElement | undefined)?.style; return s && [s.display, s.opacity]; };
+    __setOpenBrowserTasksForTesting(['bot']);
+    cleanups.unshift(() => __setOpenBrowserTasksForTesting([]));
     mount({ workspaces: [ws('w1'), ws('w2'), holding('bot', 'persist:wmux-bot-0000beef'), holding('own', 'persist:wmux-default')] });
     expect([style('bot'), style('own'), style('w2')]).toEqual([['flex', '0.001'], ['none', ''], ['none', '']]);
     expect(seen.get('bot')).toBe(false);
@@ -124,5 +127,10 @@ describe('WorkspaceViewport under a rail page', () => {
     expect(style('bot')).toEqual(['flex', '0.001']);
     act(() => useStore.setState({ appRoute: 'workspaces', activeWorkspaceId: 'w1', multiviewIds: ['w1', 'w2'] } as never));
     expect([style('bot'), style('own')]).toEqual([['flex', '0.001'], undefined]);
+    // The task ended: like any other workspace.
+    act(() => __setOpenBrowserTasksForTesting([]));
+    expect(style('bot')).toBeUndefined();
+    act(() => useStore.setState({ multiviewIds: [] } as never));
+    expect(style('bot')).toEqual(['none', '']);
   });
 });

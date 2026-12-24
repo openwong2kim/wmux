@@ -249,6 +249,7 @@ import { WebviewCdpManager } from './browser-session/WebviewCdpManager';
 import { claimCdpPort, dropDebuggingSwitches, probeCdpEndpointWithRetry, releaseCdpPortOnExit } from './browser-session/cdpPort';
 import { clearPrivateBrowserSession, trackPrivateBrowserContents } from './browser-session/privateSession';
 import { browserWorkerAnswer } from './browser-session/botBrowserAccess';
+import { browserTasksChanged, onBrowserTasksChanged, openBrowserTaskWorkspaces } from './browser-session/openBrowserTasks';
 import { BotBrowserState, noteOwnerActedInTab, setBotBrowserState } from './browser-session/BotBrowserState';
 import { BROWSER_PRESET } from '../shared/botBrowser';
 import { clearBotBrowserData, clearDeletedBotBrowsers, getBotBrowserClearer, setBotBrowserClearer } from './browser-session/botBrowserSession';
@@ -2419,6 +2420,12 @@ if (sessionManager.readPrStatusEnabled() === false) setPrStatusEnabled(false);
 let settleBotTabs: () => void = () => undefined;
 const botTabsReady = new Promise<void>((resolve) => { settleBotTabs = resolve; });
 ipcMain.handle('browser:bot-tabs-ready', () => botTabsReady);
+const openBrowserTasks = (): string[] => openBrowserTaskWorkspaces(getTaskLedger().list({ openOnly: true }));
+onBrowserTasksChanged(() => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('browser:open-bot-tasks', openBrowserTasks());
+});
+getTaskLedger().onTransition((t) => { if (t.entry.dispatch?.preset === BROWSER_PRESET) browserTasksChanged(); });
+ipcMain.handle('browser:open-bot-tasks', (event) => (isTrustedMainFrameSender(event, () => mainWindow) ? openBrowserTasks() : []));
 ipcMain.handle('browser:clear-bot-data', async (event, botId: unknown): Promise<{ ok: true } | { ok: false; error: string }> => {
   if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
   if (typeof botId !== 'string' || !getBotStore()?.get(botId)) return { ok: false, error: 'no such bot' };

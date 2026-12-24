@@ -19,6 +19,7 @@ import { useT } from '../../hooks/useT';
 import { botOfBrowserPartition } from '../../../shared/botBrowser';
 import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import { UNSEEN_LIVE_STYLE } from '../../utils/unseenLive';
+import { useBrowserTaskOpen, useOpenBrowserTasks } from '../../hooks/useOpenBrowserTasks';
 import PaneContainer from '../Pane/PaneContainer';
 import { ALL_PANE_CORNERS } from '../Pane/paneCorners';
 import { multiviewGridStyle, type MultiviewArrangement } from '../../utils/multiviewGrid';
@@ -56,7 +57,8 @@ export const WorkspaceSlot = memo(function WorkspaceSlot({
   const shown = isActive && !railCovered;
   // A bot's worker clicks and types in its tab while nobody looks at this
   // workspace (UNSEEN_LIVE_STYLE).
-  const keepsLayout = !shown && holdsBotTab(workspace);
+  const taskOpen = useBrowserTaskOpen(workspace.id);
+  const keepsLayout = !shown && taskOpen && holdsBotTab(workspace);
   return (
     <div
       inert={keepsLayout || undefined}
@@ -218,6 +220,7 @@ export function WorkspaceViewport() {
   const workspaces = useStore((s) => s.workspaces);
   const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
   const multiviewIds = useStore((s) => s.multiviewIds);
+  const openBrowserTasks = useOpenBrowserTasks();
   const multiviewArrangement = useStore((s) => s.multiviewArrangement);
   // Cold-park (TASK-9): parked ids render a placeholder instead of PaneContainer.
   const parkedWorkspaceIds = useStore((s) => s.parkedWorkspaceIds);
@@ -284,7 +287,7 @@ export function WorkspaceViewport() {
           />
         ))}
         {/* No other workspace is mounted here, but a bot's worker goes on in its tab. */}
-        {workspaces.filter((ws) => !multiviewIds.includes(ws.id) && holdsBotTab(ws)).map((ws) => (
+        {workspaces.filter((ws) => !multiviewIds.includes(ws.id) && openBrowserTasks.has(ws.id) && holdsBotTab(ws)).map((ws) => (
           <WorkspaceSlot key={ws.id} workspace={ws} isActive={false} parked={parkedWorkspaceIds[ws.id] === true} />
         ))}
       </div>
