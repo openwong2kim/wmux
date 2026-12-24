@@ -3613,7 +3613,7 @@ export const en = {
   'bots.connected.outside': "Treat its files as outside text",
   'bots.connected.outsideHint': "For folders with files from other people. After reading there, the bot runs no commands and changes only its own files in that conversation.",
   'bots.connected.noSearch': "No web search after reading",
-  'bots.connected.noSearchHint': "After reading there, the bot searches the web no more in that conversation. Its workers do not read the folder. What it hands on or saves in its work folder is not covered.",
+  'bots.connected.noSearchHint': "After reading there, the bot searches the web no more in that conversation. New workers in the worker fence do not read the folder either, unless their repository lies in it. What it hands on or saves in its work folder is not covered.",
   'bots.connected.note.downloads': "Files in Downloads mostly come from elsewhere, so they count as outside text. You can switch that off.",
   'bots.connected.note.repository': "This is a git repository. To let the bot's workers change its code, choose it under Repository as well.",
   'bots.folder.label': "Work folder",

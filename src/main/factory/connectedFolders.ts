@@ -8,7 +8,9 @@
 //   - what: nothing whose name starts with a dot, nor the names a key, a
 //     wallet or a password list usually has. Names cannot catch everything;
 //   - where: inside the folder as the disk resolves it, and it still is the
-//     folder that was connected. The other bots' work folders stay out;
+//     folder that was connected. The bots' work folders stay out, the bot's
+//     own too: that one has its own way in, which knows its files by path
+//     (botFiles.ts), not by content alone;
 //   - a file is the owner's, so it marks nothing, unless its content is one
 //     the records hold as outside text (a bot's file the owner moved there),
 //     or the owner said the folder's files count as such;
@@ -95,10 +97,8 @@ export interface ConnectedContext {
   records: Pick<BotFileRecords, 'markedSizes' | 'isMarked'>;
   /** The bot's folders now, as the profile has them. */
   now: () => readonly ConnectedFolder[];
-  /** The other bots' work folders, and what holds them (never read here). */
+  /** What holds the bots' work folders (never read here). */
   closed: () => readonly string[];
-  /** The bot's own work folder. */
-  own: string | null;
   enabled: () => boolean;
   /** Tests. */
   probe?: typeof probeFolder;
@@ -112,24 +112,22 @@ const no = (reason: string): No => ({ ok: false, reason });
 const NOT_NOW = 'that folder does not answer now (its drive may be off or asleep, or the system is asking the owner); say so, and go on without it';
 const NOT_SAVED = 'wmux could not save this conversation\'s state, so nothing is read there; try again later';
 
-/** In a place no connected folder opens: another bot's files. */
-function closedPlace(p: string, ctx: Pick<ConnectedContext, 'closed' | 'own'>): boolean {
-  return !(ctx.own !== null && within(ctx.own, p)) && ctx.closed().some((c) => within(c, p));
-}
-
 function pathRefusal(p: string, folder: ConnectedFolder, ctx: ConnectedContext): string | null {
   const hit = closedNameOf(path.relative(folder.path, p));
   if (hit) return `it is closed (${hit})`;
-  return closedPlace(p, ctx) ? 'it is another bot\'s work folder' : null;
+  return ctx.closed().some((c) => within(c, p)) ? 'it is in the bots\' work folders; your own is read by its own path' : null;
 }
 
 /** Whether the content behind these facts counts as outside text: what cannot
  *  be compared does. */
 const marks = (f: Pick<FileFacts, 'hash'>, records: ConnectedContext['records']): boolean => f.hash !== undefined && (f.hash.length !== 64 || records.isMarked(f.hash));
 
+/** `searchedFile`: a Grep of one file, whose result names none. */
+export type ConnectedDecision = BotFilesDecision & { searchedFile?: boolean };
+
 /** Main's decision on one Read, Grep or Glob in `folder`, the folder as the
  *  turn began with it. */
-export async function decideConnectedRead(toolName: string, input: Record<string, unknown>, folder: ConnectedFolder, ctx: ConnectedContext): Promise<BotFilesDecision> {
+export async function decideConnectedRead(toolName: string, input: Record<string, unknown>, folder: ConnectedFolder, ctx: ConnectedContext): Promise<ConnectedDecision> {
   const given = toolName === 'Read' ? input.file_path : input.path;
   if (typeof given !== 'string' || !path.isAbsolute(given) || given.includes('\0')) return no('give the whole path');
   const names = given.split(/[\\/]+/);
@@ -178,20 +176,39 @@ export async function decideConnectedRead(toolName: string, input: Record<string
   }
   const last = refusal();
   if (last) return no(last);
-  return { ok: true, input: { ...input, [toolName === 'Read' ? 'file_path' : 'path']: at.real } };
+  return { ok: true, input: { ...input, [toolName === 'Read' ? 'file_path' : 'path']: at.real }, ...(toolName === 'Grep' && at.file ? { searchedFile: true } : {}) };
+}
+
+/** A search of the repository that takes in connected folders: what a read
+ *  there leaves on the conversation, saved before it runs. Why it does not
+ *  run, or null. */
+export async function noteCoveredFolders(searched: string, ctx: ConnectedContext): Promise<string | null> {
+  try {
+    const covered = ctx.now().filter((f) => within(searched, f.path));
+    if (covered.length === 0) return null;
+    await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(covered.some((f) => f.noSearch) ? ['noSearch' as const] : [])]);
+    if (covered.some((f) => f.outside)) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
+    return null;
+  } catch {
+    return NOT_SAVED;
+  }
 }
 
 /** Longest the check of one search result takes; well under the hook's own
  *  time (ClaudeSdkAdapter), past which claude goes on with the original. */
 export const GREP_CHECK_MS = 8_000;
 const CANDIDATES_MAX = 20_000;
+/** The longest name and path a file has: what is longer is no path. */
+const NAME_MAX = 255;
+const PATH_MAX = 4096;
 
 export type GrepCheck = { ok: true; response: unknown } | { ok: false; why: string };
 
 /** What of a Grep's result in `folder` goes on: the same object when all of it
  *  does, one without the files that are closed, or why none does. `searched`:
- *  what was searched; one file was looked at before the call. */
-export async function checkConnectedGrep(response: unknown, folder: ConnectedFolder, searched: string, ctx: ConnectedContext): Promise<GrepCheck> {
+ *  what was searched, `file` when that was one file: looked at before the
+ *  call, and named by no line. */
+export async function checkConnectedGrep(response: unknown, folder: ConnectedFolder, searched: { path: string; file: boolean }, ctx: ConnectedContext): Promise<GrepCheck> {
   const failed: GrepCheck = { ok: false, why: 'its files could not be checked in time; search in a subfolder' };
   const all: GrepCheck = { ok: true, response };
   const check = async (): Promise<GrepCheck> => {
@@ -207,24 +224,28 @@ export async function checkConnectedGrep(response: unknown, folder: ConnectedFol
     const perLine = lines.map((l) => {
       const out: string[] = [];
       if (!inside(l)) return out;
-      for (let i = folder.path.length; i < l.length; i++) if (l[i] === ':' || l[i] === '-') out.push(l.slice(0, i));
+      let name = folder.path.length;
+      for (let i = folder.path.length; i < Math.min(l.length, PATH_MAX); i++) {
+        if (l[i] === path.sep) name = i;
+        else if (i - name > NAME_MAX) break;
+        if (l[i] === ':' || l[i] === '-') out.push(l.slice(0, i));
+      }
       return out;
     });
-    const asked = new Set([...listed.map((f) => path.resolve(searched, f)), ...perLine.flat()]);
+    const asked = new Set([...listed.map((f) => path.resolve(searched.path, f)), ...perLine.flat()]);
     if (asked.size > CANDIDATES_MAX) return failed;
     const sizes = ctx.records.markedSizes();
     const at = await (ctx.probe ?? probeFolder)({ op: 'files', root: folder.path, paths: [...asked], sizes: sizes ?? [] }, GREP_CHECK_MS - 2_000);
     if (!at.ok || at.root !== folder.path) return failed;
     const found = new Map(at.files.map((f) => [f.asked, f]));
-    // Content of the one file that was searched carries no name.
-    const single = perLine.every((l) => l.length === 0) && listed.length === 0;
-    if (!single && (perLine.some((l, i) => !bare(lines[i]) && !l.some((p) => found.has(p))) || listed.some((f) => !found.has(path.resolve(searched, f))))) return failed;
+    const single = searched.file && perLine.every((l) => l.length === 0) && listed.length === 0;
+    if (!single && (perLine.some((l, i) => !bare(lines[i]) && !l.some((p) => found.has(p))) || listed.some((f) => !found.has(path.resolve(searched.path, f))))) return failed;
     const closed = new Set(at.files.filter((f) => !within(folder.path, f.real) || pathRefusal(f.real, folder, ctx) !== null || pathRefusal(f.asked, folder, ctx) !== null).map((f) => f.asked));
     if (sizes === null || at.files.some((f) => !closed.has(f.asked) && marks(f, ctx.records))) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
     if (closed.size === 0) return all;
     // A line two names fit goes when either is closed.
     const left = lines.filter((_, i) => !perLine[i].some((p) => closed.has(p)));
-    const names = listed.filter((f) => !closed.has(path.resolve(searched, f)));
+    const names = listed.filter((f) => !closed.has(path.resolve(searched.path, f)));
     return {
       ok: true,
       response: {

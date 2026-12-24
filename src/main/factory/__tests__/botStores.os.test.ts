@@ -108,7 +108,7 @@ describe('BotStore', () => {
     // An access this build does not know is read-only.
     expect(again.get(r.bot.id)).toMatchObject({ name: 'Renamed', folder, connected: [...connected, { path: path.join(dir, 'new'), access: 'read' }] });
     expect(pipeProfile(again.get(r.bot.id)!, { forBot: true })).not.toHaveProperty('folder');
-    expect(pipeProfile(again.get(r.bot.id)!, { forBot: true })).not.toHaveProperty('connected');
+    for (const forBot of [true, false]) expect(pipeProfile(again.get(r.bot.id)!, { forBot })).not.toHaveProperty('connected');
     expect(again.setConnected(r.bot.id, []).ok).toBe(true);
     expect(again.get(r.bot.id)).not.toHaveProperty('connected');
     await again.flush();

@@ -34,7 +34,7 @@ import { resolveBackgroundLaunch, type BackgroundLaunch } from '../account/backg
 import { mintBotToken, mintCommanderToken, revokeCommanderToken } from './commanderTrust';
 import { writeBotTokenHandoff, type BotTokenHandoff } from '../factory/botTokenHandoff';
 import type { ConnectedFolder } from '../../shared/botConnectedFolder';
-import { checkConnectedGrep, connectedDenyRules, connectedPrompt, decideConnectedRead, deepest, within, type ConnectedContext } from '../factory/connectedFolders';
+import { checkConnectedGrep, connectedDenyRules, connectedPrompt, decideConnectedRead, deepest, noteCoveredFolders, within, type ConnectedContext, type ConnectedDecision } from '../factory/connectedFolders';
 import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOutputNamesProtected } from '../factory/botRepoRead';
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
@@ -1019,13 +1019,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     };
     // The folders the owner connected: the turn's, as long as they still are.
     const connected = files ? this._turnConnected : [];
-    const otherBots = (): string[] => {
-      const own = files?.folder ?? null;
-      const roots = [...(own ? [path.dirname(own)] : []), ...botWorkRoots()];
-      return [...new Set(roots)];
-    };
+    const botPlaces = (): string[] => [...new Set(workRoots())];
     const connectedCtx: ConnectedContext | null = files && connected.length > 0
-      ? { botId, records: files.records, now: () => bot.connected?.() ?? [], closed: otherBots, own: files.folder, enabled: execEnabled }
+      ? { botId, records: files.records, now: () => bot.connected?.() ?? [], closed: botPlaces, enabled: execEnabled }
       : null;
     /** The connected folder a call's path lies in: the deepest place wins, the
      *  repository on a tie. */
@@ -1036,7 +1032,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       return deepest(given, places)?.folder ?? null;
     };
     /** Searches in a connected folder, whose results are checked. */
-    const searches = new Map<string, { folder: ConnectedFolder; path: string }>();
+    const searches = new Map<string, { folder: ConnectedFolder; path: string; file: boolean }>();
     const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];
     const first = async (toolName: string, raw: unknown): Promise<Decision> => {
       const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
@@ -1083,6 +1079,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const repo = inWork
         ? relative === null ? null : repoRead(toolName, { ...input, [toolName === 'Read' ? 'file_path' : 'path']: relative || '.' })
         : repoRead(toolName, input);
+      if (repo?.ok && connectedCtx && toolName !== 'Read') {
+        const why = await noteCoveredFolders(String(repo.input.path), connectedCtx);
+        if (why) return { ok: false, reason: why };
+      }
       if (repo?.ok || (repo && given === undefined)) return repo;
       const own: BotFilesDecision = execEnabled() ? await decideBotFileTool(toolName, input, files) : { ok: false, reason: BOT_SWITCHED_OFF };
       return own.ok || !repo ? own : { ok: false, reason: `${repo.reason}; ${own.reason}` };
@@ -1101,7 +1101,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       }
       if (d.ok && toolName === 'Grep' && callId !== undefined) {
         const folder = connectedOf(toolName, raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
-        if (folder) searches.set(callId, { folder, path: String(d.input.path) });
+        if (folder) searches.set(callId, { folder, path: String(d.input.path), file: (d as ConnectedDecision).searchedFile === true });
       }
       return d;
     };
@@ -1117,7 +1117,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     };
     const connectedRules = (f: ConnectedFolder): string[] => {
       const own = [root, files?.folder].filter((p): p is string => !!p);
-      const out = otherBots().filter((r) => within(f.path, r)).flatMap((r) => {
+      const out = botPlaces().filter((r) => within(f.path, r)).flatMap((r) => {
         try {
           return fs.readdirSync(r, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(r, e.name)).filter((p) => !own.some((o) => within(p, o)));
         } catch {
@@ -1185,12 +1185,12 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       // A search in a connected folder: by its call, or, should claude name
       // none, by what it searched.
       const callId = hookInput.tool_use_id ?? toolUseId;
-      const searched = (callId === undefined ? undefined : searches.get(callId)) ?? ((): { folder: ConnectedFolder; path: string } | undefined => {
+      const searched = (callId === undefined ? undefined : searches.get(callId)) ?? ((): { folder: ConnectedFolder; path: string; file: boolean } | undefined => {
         const folder = connectedOf('Grep', (hookInput.tool_input ?? {}) as Record<string, unknown>);
-        return folder ? { folder, path: String((hookInput.tool_input as { path?: unknown }).path) } : undefined;
+        return folder ? { folder, path: String((hookInput.tool_input as { path?: unknown }).path), file: false } : undefined;
       })();
       if (searched && connectedCtx) {
-        const r = await checkConnectedGrep(hookInput.tool_response, searched.folder, searched.path, connectedCtx).catch(() => ({ ok: false as const, why: 'it could not be checked' }));
+        const r = await checkConnectedGrep(hookInput.tool_response, searched.folder, searched, connectedCtx).catch(() => ({ ok: false as const, why: 'it could not be checked' }));
         if (r.ok) return redacted(r.response);
         logDenied('Grep', r.why);
         return replaced(withheldToolOutput('Grep', `${r.why}.`));

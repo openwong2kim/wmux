@@ -124,7 +124,7 @@ export interface BotWorkerGuardDeps {
    *  its worktree (default: its task ledger row). */
   taskFacts?: (taskWorkspaceId: string) => { ownerWorkspaceId?: string; gitCommonDir?: string; gitWorktreeDir?: string } | null;
   /** The fence's own inputs, for tests (its hook runtime, home, env). */
-  fence?: Pick<WorkerFenceAttachInput, 'runtime' | 'home' | 'env' | 'accountConfigDirs' | 'platform' | 'claudeTempRoots'>;
+  fence?: Pick<WorkerFenceAttachInput, 'runtime' | 'home' | 'env' | 'accountConfigDirs' | 'platform' | 'claudeTempRoots' | 'closedFolders'>;
 }
 
 /** pty.handler points the guard at the app's MCP bundle and the owner's

@@ -174,6 +174,15 @@ describe('connected folders', () => {
     }
   });
 
+  it('in the repository, count as read when a search of it takes them in', async () => {
+    list = [{ path: path.join(docs, 'app'), access: 'ask', noSearch: true }];
+    const pre = preHook(await botOptions({ repoRoot: docs, connected: () => list }));
+    expect(decision(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(docs, 'a.md') } }))).toMatchObject({ permissionDecision: 'allow' });
+    expect(conversationNoted(BINDING.botId, 'noSearch')).toBe(false);
+    expect(decision(await pre({ tool_name: 'Grep', tool_input: { pattern: 'x' } }))).toMatchObject({ permissionDecision: 'allow' });
+    expect(conversationNoted(BINDING.botId, 'noSearch')).toBe(true);
+  });
+
   it('are none in a turn without a work folder', async () => {
     folderMade = { ok: false, reason: 'x' };
     const o = await botOptions({ connected: () => list });

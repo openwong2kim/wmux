@@ -3000,7 +3000,7 @@ export const ko = {
   'bots.connected.outside': "파일을 외부 글로 취급",
   'bots.connected.outsideHint': "다른 사람이 만든 파일이 있는 폴더에 알맞습니다. 이 폴더를 읽은 대화에서는 봇이 명령을 실행하지 않고 자기가 만든 파일만 바꿉니다.",
   'bots.connected.noSearch': "읽은 뒤에는 웹 검색 안 함",
-  'bots.connected.noSearchHint': "이 폴더를 읽은 대화에서는 봇이 더 이상 웹을 검색하지 않습니다. 봇의 워커도 이 폴더를 읽지 않습니다. 봇이 다른 곳에 전달하거나 작업 폴더에 저장한 내용에는 적용되지 않습니다.",
+  'bots.connected.noSearchHint': "이 폴더를 읽은 대화에서는 봇이 더 이상 웹을 검색하지 않습니다. 워커 펜스 안에서 새로 시작하는 워커도 이 폴더를 읽지 않습니다. 단, 워커의 저장소가 이 폴더 안에 있으면 읽습니다. 봇이 다른 곳에 전달하거나 작업 폴더에 저장한 내용에는 적용되지 않습니다.",
   'bots.connected.note.downloads': "다운로드 폴더의 파일은 대부분 외부에서 온 것이라 외부 글로 취급합니다. 끌 수 있습니다.",
   'bots.connected.note.repository': "git 저장소입니다. 봇의 워커가 코드를 바꾸게 하려면 저장소 항목에서도 선택하세요.",
   'bots.folder.label': "작업 폴더",

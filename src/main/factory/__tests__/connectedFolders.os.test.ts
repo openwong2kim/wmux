@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedFolder } from '../../../shared/botConnectedFolder';
 import type { BotProfile } from '../../../shared/bot';
 import { BotFileRecords, contentHash } from '../botFileRecords';
-import { checkConnectedGrep, closedNameOf, connectedDenyRules, decideConnectedRead, deepest, isDownloads, placeRefusal, type ConnectedContext, type PlaceContext } from '../connectedFolders';
+import { checkConnectedGrep, closedNameOf, connectedDenyRules, decideConnectedRead, deepest, isDownloads, noteCoveredFolders, placeRefusal, type ConnectedContext, type PlaceContext } from '../connectedFolders';
 import { connectedFolderHandlers } from '../connectedFolderOwner';
-import { probeFolder } from '../folderProbe';
+import { __resetFolderProbeForTesting, probeFolder } from '../folderProbe';
 
 const BOT = 'bot-0000000a';
 let dir: string;
@@ -43,7 +43,7 @@ beforeEach(() => {
   records = new BotFileRecords(path.join(dir, 'data'));
   mark.mockClear();
   note.mockClear();
-  ctx = { botId: BOT, records, now: () => list, closed: () => [path.join(dir, 'docs', 'wmux-bots')], own: path.join(dir, 'docs', 'wmux-bots', 'Desk'), enabled: () => true, reads: () => ({ wake: 'w1' }), mark, note };
+  ctx = { botId: BOT, records, now: () => list, closed: () => [path.join(dir, 'docs', 'wmux-bots')], enabled: () => true, reads: () => ({ wake: 'w1' }), mark, note };
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -74,7 +74,13 @@ describe('a read in a connected folder', () => {
       expect(await read(path.join(folder.path, 'link.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('outside the folder') });
       expect(await read(path.join(folder.path, 'plain.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('closed') });
     }
-    expect(await read(put('docs/wmux-bots/Other/a.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('another bot') });
+    expect(await read(put('docs/wmux-bots/Other/a.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('work folders') });
+    // The bot's own is read by its own path alone, a link to it included.
+    expect(await read(put('docs/wmux-bots/Desk/mine.md'))).toMatchObject({ ok: false });
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(path.join(folder.path, 'wmux-bots', 'Desk', 'mine.md'), path.join(folder.path, 'to-mine.md'));
+      expect(await read(path.join(folder.path, 'to-mine.md'))).toMatchObject({ ok: false, reason: expect.stringContaining('work folders') });
+    }
     expect(note).not.toHaveBeenCalled();
   });
 
@@ -120,16 +126,24 @@ describe('a read in a connected folder', () => {
     expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch']);
   });
 
-  it('never waits for a drive that does not answer', async () => {
+  it('never waits for a drive that does not answer, and lets it be for a while', async () => {
+    __resetFolderProbeForTesting();
     const started = Date.now();
-    expect(await probeFolder({ op: 'look', root: dir, target: dir, sizes: [] }, 1)).toEqual({ ok: false, code: 'timeout' });
+    const look = (root: string, ms?: number) => probeFolder({ op: 'look', root, target: root, sizes: [] }, ms);
+    expect(await look(dir, 1)).toEqual({ ok: false, code: 'timeout' });
+    expect(await look(dir)).toEqual({ ok: false, code: 'timeout' });
     expect(Date.now() - started).toBeLessThan(2_000);
+    // Another folder answers as before, more asks at once than there may be processes too.
+    expect((await Promise.all(Array.from({ length: 7 }, () => look(folder.path)))).every((r) => r.ok)).toBe(true);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+    expect(await look(dir)).toMatchObject({ ok: true });
+    vi.mocked(Date.now).mockRestore();
     expect(await read(put('docs/a.md'), { ...ctx, probe: (async () => ({ ok: false, code: 'timeout' })) as unknown as typeof probeFolder })).toMatchObject({ ok: false, reason: expect.stringContaining('does not answer') });
   });
 });
 
 describe('a search result from a connected folder', () => {
-  const check = (response: unknown, searched = folder.path, c = ctx) => checkConnectedGrep(response, folder, searched, c);
+  const check = (response: unknown, one: string | null = null, c = ctx) => checkConnectedGrep(response, folder, { path: one ?? folder.path, file: one !== null }, c);
   const content = (...lines: string[]) => ({ mode: 'content', filenames: [], content: lines.join('\n'), numLines: lines.length });
   const failed = { ok: false, why: expect.stringContaining('could not be checked') };
 
@@ -170,8 +184,10 @@ describe('a search result from a connected folder', () => {
     expect(await check(content(`${a}:1:x`, 'who knows'))).toEqual(failed);
     expect(await check(content(`${path.join(folder.path, 'gone.md')}:1:x`))).toEqual(failed);
     expect(await check(null)).toEqual(failed);
+    // Lines without a name are one searched file's, and nothing else's.
+    expect(await check(content('1:words', '3-more'))).toEqual(failed);
     const throws = { ...ctx, probe: (async () => { throw new Error('x'); }) as unknown as typeof probeFolder };
-    expect(await check(content(`${a}:1:x`), folder.path, throws)).toEqual(failed);
+    expect(await check(content(`${a}:1:x`), null, throws)).toEqual(failed);
   });
 
   it('marks the conversation for content known as outside text, or is withheld when that cannot be saved', async () => {
@@ -179,21 +195,45 @@ describe('a search result from a connected folder', () => {
     const lines = content(`${put('docs/m.md', 'from the web')}:1:from the web`);
     expect(await check(lines)).toMatchObject({ ok: true });
     expect(mark).toHaveBeenCalledTimes(1);
-    expect(await check(lines, folder.path, { ...ctx, mark: async () => { throw new Error('disk'); } })).toEqual(failed);
-    // The bot's own work folder lies in it: its files are read as any other.
-    expect(await check({ filenames: [put('docs/wmux-bots/Desk/mine.md')] })).toMatchObject({ ok: true });
+    expect(await check(lines, null, { ...ctx, mark: async () => { throw new Error('disk'); } })).toEqual(failed);
+    // The bot's own file from the web, which the owner added a line to: known by
+    // its path alone, so this way in leaves it out.
+    const news = put('docs/wmux-bots/Desk/news.md', 'from the web\nand mine');
+    expect(await check({ filenames: [news], numFiles: 1 })).toEqual({ ok: true, response: { filenames: [], numFiles: 0 } });
+  });
+
+  it('takes long lines of dashes: what is longer than a name can be is no path', async () => {
+    const a = put('docs/a.md');
+    const asked: number[] = [];
+    const probe = (async (q: { paths: string[] }) => { asked.push(q.paths.length); return probeFolder(q as never); }) as unknown as typeof probeFolder;
+    const lines = Array.from({ length: 60 }, (_, k) => `${a}:${k}:${'-'.repeat(3_000)}`);
+    expect(await check(content(...lines), null, { ...ctx, probe })).toMatchObject({ ok: true });
+    expect(asked[0]).toBeLessThan(20_000);
   });
 
   it('is withheld past its time', async () => {
     vi.useFakeTimers();
     try {
-      const r = check(content(`${path.join(folder.path, 'a.md')}:1:x`), folder.path, { ...ctx, probe: (() => new Promise(() => undefined)) as unknown as typeof probeFolder });
+      const r = check(content(`${path.join(folder.path, 'a.md')}:1:x`), null, { ...ctx, probe: (() => new Promise(() => undefined)) as unknown as typeof probeFolder });
       await vi.advanceTimersByTimeAsync(10_000);
       expect(await r).toEqual(failed);
     } finally {
       vi.useRealTimers();
     }
   });
+});
+
+it('a search of the repository that takes in connected folders leaves on the conversation what a read there does', async () => {
+  expect(await noteCoveredFolders(path.join(dir, 'elsewhere'), ctx)).toBeNull();
+  expect(note).not.toHaveBeenCalled();
+  expect(await noteCoveredFolders(dir, ctx)).toBeNull();
+  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead']);
+  expect(mark).not.toHaveBeenCalled();
+  list = [{ ...folder, outside: true, noSearch: true }];
+  expect(await noteCoveredFolders(dir, ctx)).toBeNull();
+  expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead', 'noSearch']);
+  expect(mark).toHaveBeenCalledTimes(1);
+  expect(await noteCoveredFolders(dir, { ...ctx, note: async () => { throw new Error('disk'); } })).toMatch(/could not save/);
 });
 
 describe('what may be connected', () => {

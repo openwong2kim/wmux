@@ -60,6 +60,9 @@ const maybeSignedIn = new Set<string>();
  *  one after which it searches the web no more. Saved with it. */
 export type ConversationNote = 'connectedRead' | 'noSearch';
 const notes = new Map<string, Set<ConversationNote>>();
+/** The same of a wake's own conversation: gone with it, never saved. */
+const wakeNotes = new Map<string, Set<ConversationNote>>();
+const notesOf = (botId: string): Map<string, Set<ConversationNote>> => (ofWake.has(botId) ? wakeNotes : notes);
 /** Bots with a note that is not known to be on disk. */
 const unsavedNotes = new Set<string>();
 let saver: ((botId: string) => Promise<void>) | null = null;
@@ -81,6 +84,7 @@ export function startConversation(botId: string, init: ConversationMarks, opts: 
   ids.set(botId, opts.id ?? randomUUID());
   if (opts.ofWake) ofWake.add(botId);
   else ofWake.delete(botId);
+  wakeNotes.delete(botId);
   if (!opts.ofWake) {
     maybeSignedIn.delete(botId);
     if (opts.maybeSignedIn) maybeSignedIn.add(botId);
@@ -144,6 +148,7 @@ export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof Con
 export function endConversation(botId: string): void {
   marks.delete(botId);
   ids.delete(botId);
+  wakeNotes.delete(botId);
   ofWake.delete(botId);
   heldForWake.delete(botId);
 }
@@ -194,9 +199,9 @@ export function maybeSignedInNoted(botId: string): boolean {
   return !ofWake.has(botId) && maybeSignedIn.has(botId);
 }
 
-/** Whether the bot's own conversation has the note. */
+/** Whether the bot's live conversation has the note. */
 export function conversationNoted(botId: string, note: ConversationNote): boolean {
-  return !ofWake.has(botId) && notes.get(botId)?.has(note) === true;
+  return notesOf(botId).get(botId)?.has(note) === true;
 }
 
 /** All of them, for its saved record. */
@@ -204,14 +209,19 @@ export function conversationNotes(botId: string): ConversationNote[] {
   return ofWake.has(botId) ? [] : [...(notes.get(botId) ?? [])];
 }
 
-/** Note it on the bot's own conversation and resolve once that is on disk;
- *  rejects as markConversationSaved does. A wake's own conversation takes
- *  none: it reads no connected folder. */
+/** Note it on the bot's live conversation and resolve once that is on disk;
+ *  rejects as markConversationSaved does. A wake's own conversation is never
+ *  resumed, so there is nothing to save. */
 export async function noteConversationSaved(botId: string, add: readonly ConversationNote[]): Promise<void> {
   const m = marks.get(botId);
-  if (!m || ofWake.has(botId)) throw new Error('no conversation of the bot\'s own');
-  const had = notes.get(botId) ?? new Set<ConversationNote>();
-  notes.set(botId, had);
+  if (!m) throw new Error('no live conversation');
+  const kept = notesOf(botId);
+  const had = kept.get(botId) ?? new Set<ConversationNote>();
+  kept.set(botId, had);
+  if (ofWake.has(botId)) {
+    for (const n of add) had.add(n);
+    return;
+  }
   if (add.some((n) => !had.has(n))) unsavedNotes.add(botId);
   for (const n of add) had.add(n);
   if (!unsavedNotes.has(botId)) return;
@@ -359,6 +369,7 @@ export function __resetConversationMarksForTesting(): void {
   ofWake.clear();
   maybeSignedIn.clear();
   notes.clear();
+  wakeNotes.clear();
   unsavedNotes.clear();
   refusedBy.clear();
   listener = null;

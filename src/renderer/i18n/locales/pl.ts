@@ -3558,7 +3558,7 @@ export const pl = {
   'bots.connected.outside': "Traktuj jego pliki jak tekst z zewnątrz",
   'bots.connected.outsideHint': "Dla folderów z plikami od innych osób. Po ich odczytaniu bot w tej rozmowie nie uruchamia poleceń i zmienia tylko własne pliki.",
   'bots.connected.noSearch': "Bez wyszukiwania w sieci po odczycie",
-  'bots.connected.noSearchHint': "Po odczycie bot w tej rozmowie nie szuka już w sieci, a jego workery nie czytają tego folderu. Nie dotyczy to tego, co bot przekaże dalej lub zapisze w swoim folderze roboczym.",
+  'bots.connected.noSearchHint': "Po odczycie bot w tej rozmowie nie szuka już w sieci. Nowe workery w ogrodzeniu też nie czytają tego folderu, chyba że leży w nim ich repozytorium. Nie dotyczy to tego, co bot przekaże dalej lub zapisze w swoim folderze roboczym.",
   'bots.connected.note.downloads': "Pliki w folderze Pobrane zwykle pochodzą z zewnątrz, więc liczą się jako tekst z zewnątrz. Możesz to wyłączyć.",
   'bots.connected.note.repository': "To repozytorium git. Aby workery bota mogły zmieniać jego kod, wybierz je też w polu Repozytorium.",
   'bots.folder.label': "Folder roboczy",

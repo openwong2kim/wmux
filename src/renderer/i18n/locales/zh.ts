@@ -3732,7 +3732,7 @@ export const zh = {
   'bots.connected.outside': "将其中的文件视为外部文本",
   'bots.connected.outsideHint': "适合包含他人文件的文件夹。读取后，机器人在该对话中不运行命令，只修改自己创建的文件。",
   'bots.connected.noSearch': "读取后不再搜索网页",
-  'bots.connected.noSearchHint': "读取后，机器人在该对话中不再搜索网页，它的工作代理也不读取该文件夹。它转交或保存到工作文件夹的内容不受此限制。",
+  'bots.connected.noSearchHint': "读取后，机器人在该对话中不再搜索网页，在工作者围栏中新启动的工作代理也不读取该文件夹，除非其仓库就在其中。它转交或保存到工作文件夹的内容不受此限制。",
   'bots.connected.note.downloads': "“下载”中的文件大多来自外部，因此视为外部文本。你可以关闭此项。",
   'bots.connected.note.repository': "这是一个 git 仓库。若要让机器人的工作代理修改代码，请同时在“仓库”中选择它。",
   'bots.folder.label': "工作文件夹",

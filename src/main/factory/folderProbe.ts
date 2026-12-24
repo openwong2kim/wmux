@@ -5,7 +5,8 @@
 // stop the whole app until it answers. So a short-lived process of its own
 // looks (this executable as Node), and main waits a limited time for it: past
 // that it is killed, and the answer is "not available now", also when it is
-// stuck in the disk and does not die.
+// stuck in the disk and does not die. A folder that did not answer is not asked
+// again for a while, and at most a few such processes look at one at a time.
 
 import { spawn } from 'node:child_process';
 
@@ -14,6 +15,10 @@ export const PROBE_LIMITS = Object.freeze({
   /** The largest file it reads whole to compare its content. */
   HASH_BYTES: 200 * 1024 * 1024,
   OUT_BYTES: 8 * 1024 * 1024,
+  /** Processes at one folder at once, stuck ones included. */
+  AT_ONCE: 4,
+  /** A folder that did not answer is let be this long. */
+  REST_MS: 30_000,
 });
 
 /** What a file's content is, where its size is one of the asked ones: its
@@ -69,8 +74,18 @@ let s='';process.stdin.setEncoding('utf8').on('data',c=>{s+=c}).on('end',()=>{le
 
 export type ProbeResult<K extends keyof ProbeAnswer> = ProbeAnswer[K] | { ok: false; code: string };
 
+/** Per folder: the processes at it now, those that wait, and until when it is
+ *  let be. */
+interface Place { running: number; waiting: Array<() => void>; restUntil: number }
+const places = new Map<string, Place>();
+
 /** Never rejects. `code`: the disk's, or 'timeout'. */
 export function probeFolder<Q extends ProbeRequest>(request: Q, ms: number = PROBE_LIMITS.MS): Promise<ProbeResult<Q['op']>> {
+  // A folder the owner picks is always looked at.
+  const key = request.op === 'place' ? null : request.root;
+  const place: Place = (key === null ? undefined : places.get(key)) ?? { running: 0, waiting: [], restUntil: 0 };
+  if (key !== null) places.set(key, place);
+  if (place.restUntil > Date.now()) return Promise.resolve({ ok: false, code: 'timeout' });
   return new Promise((resolve) => {
     let out = '';
     let done = false;
@@ -82,29 +97,63 @@ export function probeFolder<Q extends ProbeRequest>(request: Q, ms: number = PRO
       child?.unref();
       resolve(r);
     };
-    const timer = setTimeout(() => end({ ok: false, code: 'timeout' }), ms);
+    const timer = setTimeout(() => {
+      // One that only waited its turn says nothing about the folder.
+      if (child) place.restUntil = Date.now() + PROBE_LIMITS.REST_MS;
+      end({ ok: false, code: 'timeout' });
+    }, ms);
     let child: ReturnType<typeof spawn> | null = null;
-    try {
-      const env: NodeJS.ProcessEnv = { ELECTRON_RUN_AS_NODE: '1' };
-      for (const k of ['PATH', 'HOME', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'TMPDIR']) if (process.env[k] !== undefined) env[k] = process.env[k];
-      child = spawn(process.execPath, ['-e', SCRIPT], { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
-    } catch {
-      end({ ok: false, code: 'spawn' });
-      return;
-    }
-    child.on('error', () => end({ ok: false, code: 'spawn' }));
-    child.stdin?.on('error', () => undefined);
-    child.stdout?.setEncoding('utf8').on('data', (c: string) => {
-      out += c;
-      if (out.length > PROBE_LIMITS.OUT_BYTES) end({ ok: false, code: 'too-much' });
-    });
-    child.on('close', () => {
-      try {
-        end(JSON.parse(out) as ProbeResult<Q['op']>);
-      } catch {
-        end({ ok: false, code: 'error' });
+    let left = false;
+    /** The process is gone, not only given up on. */
+    const leave = (): void => {
+      if (left) return;
+      left = true;
+      place.running -= 1;
+      place.waiting.shift()?.();
+      if (key !== null && place.running === 0 && place.waiting.length === 0 && place.restUntil <= Date.now()) places.delete(key);
+    };
+    const start = (): void => {
+      if (done) {
+        place.waiting.shift()?.();
+        return;
       }
-    });
-    child.stdin?.end(JSON.stringify(request));
+      place.running += 1;
+      run();
+    };
+    const run = (): void => {
+      try {
+        const env: NodeJS.ProcessEnv = { ELECTRON_RUN_AS_NODE: '1' };
+        for (const k of ['PATH', 'HOME', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'TMPDIR']) if (process.env[k] !== undefined) env[k] = process.env[k];
+        child = spawn(process.execPath, ['-e', SCRIPT], { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+      } catch {
+        end({ ok: false, code: 'spawn' });
+        leave();
+        return;
+      }
+      child.on('error', () => {
+        end({ ok: false, code: 'spawn' });
+        leave();
+      });
+      child.stdin?.on('error', () => undefined);
+      child.stdout?.setEncoding('utf8').on('data', (c: string) => {
+        out += c;
+        if (out.length > PROBE_LIMITS.OUT_BYTES) end({ ok: false, code: 'too-much' });
+      });
+      child.on('close', () => {
+        leave();
+        try {
+          end(JSON.parse(out) as ProbeResult<Q['op']>);
+        } catch {
+          end({ ok: false, code: 'error' });
+        }
+      });
+      child.stdin?.end(JSON.stringify(request));
+    };
+    if (place.running < PROBE_LIMITS.AT_ONCE) start();
+    else place.waiting.push(start);
   });
+}
+
+export function __resetFolderProbeForTesting(): void {
+  places.clear();
 }

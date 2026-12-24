@@ -968,8 +968,9 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
     ...workerFenceCredentialPaths({ botDir: input.cwd ?? input.dir, wmuxDir: input.dir, env, home, accountConfigDirs: accountDirs, ...(input.platform ? { platform: input.platform } : {}) }),
     ...workerFenceDataDirSecrets(input.dir),
     // Not one the worker's own files lie in, or that lies in them: it could
-    // not work there.
-    ...(input.closedFolders ?? []).filter((f) => ![input.cwd, input.expectedGit?.gitCommonDir].some((own) => !!own && (isWithin(own, f) || isWithin(f, own)))),
+    // not work there. They are real paths already, and not looked at here: a
+    // drive that is off would hold main up.
+    ...(input.closedFolders ?? []).filter((f) => ![input.cwd, input.expectedGit?.gitCommonDir].some((own) => !!own && (isWithin(realOrResolved(own), f) || isWithin(f, realOrResolved(own))))),
   ];
   // The fence's file checks are a hook: a claude that loads none is not fenced.
   const hookRisk = claudeLineHookRisk(input.line);

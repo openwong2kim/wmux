@@ -127,6 +127,19 @@ describe('a bot\'s web search', () => {
     expect(await t.ask(query)).toMatchObject({ ok: false });
     startConversation(BINDING.botId, { tainted: false, signedIn: false }, { fresh: true });
     expect(await t.ask(query)).toMatchObject({ ok: true });
+    // A wake's own conversation (a routine's, say) holds its notes too, with
+    // nothing to save, and leaves the bot's own as it was.
+    setConversationMarkSaver(async () => { throw new Error('nothing of it is saved'); });
+    startConversation(BINDING.botId, { tainted: false, signedIn: false }, { ofWake: true });
+    running = wake({ kind: 'routine', routineId: 'r' } as unknown as WakeReason);
+    await noteConversationSaved(BINDING.botId, ['connectedRead']);
+    markConversation(BINDING.botId, 'tainted');
+    expect(routineHoldsBoth(BINDING.botId)).toContain('nobody watches it');
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('nobody watches it') });
+    await noteConversationSaved(BINDING.botId, ['noSearch']);
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('keeps out of web searches') });
+    startConversation(BINDING.botId, { tainted: false, signedIn: false }, { ofWake: true });
+    expect(routineHoldsBoth(BINDING.botId)).toBeNull();
     await t.finish();
   });
 
