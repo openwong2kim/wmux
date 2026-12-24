@@ -53,7 +53,7 @@ let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; to
   /** A take-back takes this long. */
   erasing?: Promise<void>;
   /** It names main's pastes by id (absent: an older daemon): what the box holds and what it erased. */
-  ids?: Record<string, { held?: string; erased: string[] }>;
+  ids?: Record<string, { held?: string; erased: string[]; watched?: string; handled?: string[] }>;
   /** Its next take-back erases, but the answer is lost. */
   loseAnswer?: boolean } | null;
 /** The state of every task (null: it cannot be read). */
@@ -64,8 +64,6 @@ let unreadable: number;
 let heldChunks: number;
 /** How long the pane has had no key. */
 let idleMs: number;
-/** The daemon's key count epoch (a daemon started again has another). */
-let epoch: string | undefined;
 /** Runs on every sleep (the paste-submit delay among them): a key typed in that window. */
 let onSleep: () => void;
 /** Runs on every presence read, with its phase: a key typed while the Enter's is read. */
@@ -94,7 +92,6 @@ function harness() {
         agentName: paneAgent, agentStatus: 'waiting', agentVerified: true, incarnationId: 'inc-1',
         inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: idleMs,
         ...(noCount ? {} : { keyInputRevision: count }),
-        ...(epoch ? { keyEpoch: epoch } : {}),
         ...(daemonHold ? { unsentPasteHeld: daemonHold.held[id] ?? false } : {}),
         ...(daemonHold?.ids ? { unsentPasteIds: daemonHold.ids[id] ?? { erased: [] } } : {}),
       };
@@ -212,7 +209,6 @@ beforeEach(() => {
   daemonHold = null;
   taskState = 'open';
   idleMs = 60_000;
-  epoch = undefined;
   unreadable = 0;
   heldChunks = 1;
   onSleep = () => undefined;
@@ -985,17 +981,19 @@ describe('a channel mention\'s notice left in the box', () => {
   const M1 = { senderMentions: [{ channelId: 'ch-1', seq: 4 }] };
   const PASTE = `\x1b[200~${NOTICE}\x1b[201~`;
   const send = (wiring: ReturnType<typeof harness>, opts: Record<string, unknown> = M1) => wiring.gatedSubmit('pty-a', NOTICE, 'Claude Code', opts as never);
-  const leave = async (wiring: ReturnType<typeof harness>): Promise<void> => {
+  const leave = async (wiring: ReturnType<typeof harness>, opts: Record<string, unknown> = M1): Promise<void> => {
     answers = [PROCESS, PROCESS, NOT_SHOWN];
-    const res = await send(wiring);
+    const res = await send(wiring, opts);
     // Not a delivery yet for the renderer, which sends it again.
     expect(res).toMatchObject({ ok: false, pasted: true });
     expect(mentionNudgeSettled(res as never)).toBe(false);
     answers = [PROCESS];
   };
-  const out = (erased: boolean): void => {
-    const ids = daemonHold!.ids!['pty-a'];
-    daemonHold!.ids!['pty-a'] = { erased: [...ids.erased, ...(erased ? [ids.held as string] : [])] };
+  /** The hold ends; `how` is what the daemon knows of the paste. */
+  const out = (how: 'handled' | 'watched' | 'erased' | 'unknown'): void => {
+    const { held, erased } = daemonHold!.ids!['pty-a'];
+    const id = held as string;
+    daemonHold!.ids!['pty-a'] = { erased: [...erased, ...(how === 'erased' ? [id] : [])], handled: how === 'handled' ? [id] : [], ...(how === 'watched' ? { watched: id } : {}) };
     daemonHold!.held['pty-a'] = false;
     keys['pty-a'] = (keys['pty-a'] ?? 0) + 1;
   };
@@ -1004,14 +1002,13 @@ describe('a channel mention\'s notice left in the box', () => {
     daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
   });
 
-  it('submitted or cleared by the person: not typed again, and it counts as delivered for the renderer', async () => {
+  it('submitted or cleared by the person: not typed again, it counts as delivered for the renderer, and the pane is free', async () => {
     const wiring = harness();
     await leave(wiring);
-    out(false);
-    const res = await send(wiring);
-    expect(mentionNudgeSettled(res as never)).toBe(true);
+    out('handled');
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
     expect(written()).toEqual([PASTE]);
-    // Nothing was pasted by that try: the daemon is told of no paste, so the pane is not held.
+    // That try pasted nothing: the daemon is told of no paste.
     expect(daemonHold!.reports).toHaveLength(1);
     expect(daemonHold!.held['pty-a']).toBe(false);
     // The next mention is a new notice.
@@ -1019,8 +1016,21 @@ describe('a channel mention\'s notice left in the box', () => {
     expect(written()).toEqual([PASTE, PASTE, '\r']);
   });
 
-  it('erased by wmux, by another writer or for this try itself: typed again, once', async () => {
-    for (const before of [() => out(true), () => undefined]) {
+  it('just out of the box, its end not known yet: refused and tried again, not typed', async () => {
+    const wiring = harness();
+    await leave(wiring);
+    out('watched');
+    const res = await send(wiring);
+    expect(res).toMatchObject({ ok: false, composerNotPlain: true });
+    expect(mentionNudgeSettled(res as never)).toBe(false);
+    const { watched } = daemonHold!.ids!['pty-a'];
+    daemonHold!.ids!['pty-a'] = { erased: [], handled: [watched as string] };
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
+    expect(written()).toEqual([PASTE]);
+  });
+
+  it('erased by wmux, before this try or for it, or its end never known: typed again, once', async () => {
+    for (const before of [() => out('erased'), () => undefined, () => out('unknown')]) {
       daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
       writes = [];
       keys = {};
@@ -1032,41 +1042,14 @@ describe('a channel mention\'s notice left in the box', () => {
     }
   });
 
-  it('a key that answered a dialog over the box ended the hold, the notice is still there: not settled', async () => {
+  it('two mentions in one notice, then one of them alone: not typed again; a new one beside an old one is', async () => {
     const wiring = harness();
-    await leave(wiring);
-    out(false);
-    answers = [{ tier: 'none', reason: 'composer-busy', pasteShown: false }];
-    const res = await send(wiring);
-    expect(mentionNudgeSettled(res as never)).toBe(false);
-    answers = [PROCESS];
-    draft['pty-a'] = true;
-    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(false);
-    // Submitted now.
-    draft['pty-a'] = false;
+    const two = { senderMentions: [{ channelId: 'ch-1', seq: 4 }, { channelId: 'ch-1', seq: 5 }] };
+    await leave(wiring, two);
+    out('handled');
     expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
     expect(written()).toEqual([PASTE]);
-  });
-
-  it('left while the daemon did not answer: its id proves nothing, so it is typed again', async () => {
-    const wiring = harness();
-    onPresence = (phase) => { if (phase === 'enter') unreadable = 2; };
-    await leave(wiring);
-    onPresence = () => undefined;
-    unreadable = 0;
-    out(false);
-    expect(await send(wiring)).toMatchObject({ ok: true });
-  });
-
-  it('two mentions in one notice, then one of them alone: neither is typed again', async () => {
-    const wiring = harness();
-    const both = { senderMentions: [{ channelId: 'ch-1', seq: 4 }, { channelId: 'ch-1', seq: 5 }] };
-    answers = [PROCESS, PROCESS, NOT_SHOWN];
-    await send(wiring, both);
-    answers = [PROCESS];
-    out(false);
-    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
-    expect(written()).toEqual([PASTE]);
+    expect(await send(wiring, { senderMentions: [{ channelId: 'ch-1', seq: 5 }, { channelId: 'ch-1', seq: 6 }] })).toMatchObject({ ok: true });
   });
 
   it('still there and not taken back: refused, and tried again later', async () => {
@@ -1076,28 +1059,21 @@ describe('a channel mention\'s notice left in the box', () => {
     const res = await send(wiring);
     expect(res).toMatchObject({ ok: false, composerNotPlain: true });
     expect(mentionNudgeSettled(res as never)).toBe(false);
-    out(false);
+    out('handled');
     expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
   });
 
-  it('typed for an agent started since, a daemon started again, or with an older daemon', async () => {
-    for (const [name, change] of [
-      ['new agent', (w: ReturnType<typeof harness>) => { out(false); w.agentEnded('pty-a'); }],
-      ['daemon started again', () => { epoch = 'e2'; daemonHold!.ids = {}; daemonHold!.held = {}; }],
-      ['pane torn down', () => { out(false); dropped('pty-a'); }],
-      ['another agent', () => { out(false); paneAgent = 'Claude Code 2'; }],
-    ] as const) {
-      epoch = 'e1';
-      paneAgent = 'Claude Code';
+  it('typed for an agent started since, for a pane torn down, and with an older daemon', async () => {
+    for (const change of [(w: ReturnType<typeof harness>) => { w.agentEnded('pty-a'); }, () => { dropped('pty-a'); }]) {
       daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
       writes = [];
       keys = {};
       const wiring = harness();
       await leave(wiring);
+      out('handled');
       change(wiring);
-      expect(await send(wiring), name).toMatchObject({ ok: true });
+      expect(await send(wiring)).toMatchObject({ ok: true });
     }
-    epoch = undefined;
     daemonHold = { held: {}, reports: [], accept: true };
     writes = [];
     keys = {};

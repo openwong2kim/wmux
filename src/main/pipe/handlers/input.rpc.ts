@@ -3182,14 +3182,11 @@ export function registerInputRpc(
     /** A live message only: the daemon took its paste back whole, so store it before the next delivery gets the pane. */
     keep?: (refusal: GatedSubmitRefusal) => Promise<boolean>;
     /** Its paste stays in the input box and the daemon holds the pane for it by this id: keep the message with it, before the next delivery gets the pane. */
-    /** `known`: the daemon answered that it knows the paste by this id. */
-    leftInBox?: (refusal: GatedSubmitRefusal, pasteId: string, known: boolean) => Promise<boolean>;
+    leftInBox?: (refusal: GatedSubmitRefusal, pasteId: string) => Promise<boolean>;
     /** A live message only: an earlier one of the task sits in the box and is typed first, so this one is refused, with this detail. Asked before anything is taken out. */
     waitsForBox?: () => Promise<string | null>;
     /** A message whose own paste was left in the box, asked once an earlier paste was taken back: why it is not typed, or null. */
     boxOpened?: (state: Awaited<ReturnType<DaemonClient['getAgentState']>>) => GatedSubmitRefusal | null;
-    /** Right before the paste, with the input box read empty: why nothing is typed, or null. */
-    boxEmpty?: () => GatedSubmitRefusal | null;
   }
 
   /** The gated delivery itself: every check, the paste and the Enter. */
@@ -3290,16 +3287,8 @@ export function registerInputRpc(
         ? { ok: false, reason: 'user_typing', detail: 'delivery: someone typed in the target pane' }
         : null;
     };
-    const checks: DeliveryGuard = guard ?? { beforePaste: plainBeforePaste, beforeEnter: plainBeforeEnter, leaveOnEnterRefusal: true };
     guard = {
-      ...checks,
-      beforePaste: async () => {
-        const why = await checks.beforePaste();
-        if (why) return why;
-        const settled = order?.boxEmpty?.() ?? null;
-        pastedEarlier = settled !== null;
-        return settled;
-      },
+      ...(guard ?? { beforePaste: plainBeforePaste, beforeEnter: plainBeforeEnter, leaveOnEnterRefusal: true }),
       verifyAgent: checkAgent,
       canTypeAgain: () => order?.canKeep() === true,
       notePasted: (pasted) => { ownPaste = unsentPasteOf(pasted); },
@@ -3315,8 +3304,6 @@ export function registerInputRpc(
     /** Names this delivery's one paste, when its message is kept to type again. */
     const pasteId = order?.leftInBox ? randomUUID() : undefined;
     const unsentPasteOf = (pasted: string): UnsentPaste => ({ ...shownOf(pasted), ...(onlyCopy ? { onlyCopy } : {}), ...(pasteId ? { pasteId } : {}) });
-    /** The answer is about an earlier paste of the same notice: this delivery wrote nothing. */
-    let pastedEarlier = false;
     /** This delivery's paste as the pane got it, once written. */
     let ownPaste: UnsentPaste | undefined;
     /** The daemon's side of an unsent paste, while this delivery holds its lock. */
@@ -3407,13 +3394,12 @@ export function registerInputRpc(
     let ownWrites = 0;
     /** A paste left in the box, recorded while the pane's delivery locks are still held, so the next delivery sees it. */
     const rememberUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
-      if (pastedEarlier) return result;
       const kept = await holdUnsent(result, keysBefore);
       if (kept.ok || !kept.pasted || kept.cleared || TAKEN_BACK_FINAL.has(kept.reason) || !pasteId || !ownPaste || !order?.leftInBox) return kept;
       // The daemon's own word that it knows this paste by its id: an older one, or a hold a key already ended, does not.
       const state = await readStateForHold(true);
       if (state && pasteFateOf(state.unsentPasteIds, pasteId) === 'gone') return kept;
-      if (!(await order.leftInBox(kept, pasteId, state !== null))) logLine(`[delivery] pane ${JSON.stringify(ptyId)}: the message left in the input box could not be stored; it is not typed again if a later delivery takes it out`);
+      if (!(await order.leftInBox(kept, pasteId))) logLine(`[delivery] pane ${JSON.stringify(ptyId)}: the message left in the input box could not be stored; it is not typed again if a later delivery takes it out`);
       return kept;
     };
     const holdUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
@@ -3439,8 +3425,7 @@ export function registerInputRpc(
     };
     /** One log line for every delivery pasted and then not submitted. */
     const noteUnsent = (result: GatedSubmitResult): GatedSubmitResult => {
-      if (!result.ok && pastedEarlier) logLine(`[delivery] pane ${JSON.stringify(ptyId)}: nothing typed: ${result.detail}`);
-      else if (!result.ok && result.pasted) {
+      if (!result.ok && result.pasted) {
         const box = result.cleared ? 'taken back' : result.pasteShown === false ? 'left in the input box' : 'left as it is';
         logLine(`[delivery] pane ${JSON.stringify(ptyId)}: pasted, not submitted (${result.reason}; ${box}): ${result.detail}`);
       }
@@ -3807,60 +3792,44 @@ export function registerInputRpc(
     return taskId && !isRemoteTaskId(taskId) ? taskId : undefined;
   };
 
-  /** How often an agent's process ended in each pane: an exit while a message was taken back means it is not typed again. */
-  const agentEnds = new Map<string, number>();
-
-  /** The agent a paste is meant for, as it is when the pane's locks are held. */
-  interface PastedFor { agentName: string | null; incarnationId: string; keyEpoch: string | undefined; ends: number; start: SessionStartReceipt | undefined }
-  const pastedForNow = (ptyId: string, now: { agentName: string | null; incarnationId: string; keyEpoch?: string }): PastedFor =>
-    ({ agentName: now.agentName, incarnationId: now.incarnationId, keyEpoch: now.keyEpoch, ends: agentEnds.get(ptyId) ?? 0, start: deps.readSessionStart?.(ptyId) });
-  /** It is still the one there: no exit, no other name or session, no new start (a clear is not one). */
-  const stillThere = (ptyId: string, then: PastedFor, now: { agentName: string | null; incarnationId: string }): boolean => {
-    if (now.agentName !== then.agentName || now.incarnationId !== then.incarnationId || (agentEnds.get(ptyId) ?? 0) !== then.ends) return false;
-    const start = deps.readSessionStart?.(ptyId);
-    return !start || start.at === then.start?.at || (start.source !== 'startup' && start.source !== 'resume');
-  };
-
   /**
    * Channel mentions whose notice was left in a pane's input box, with the paste's id. The renderer sends a mention's
    * notice again until it counts as delivered, and cannot tell one the person submitted (or cleared) from one wmux
-   * erased: only the last is typed again.
+   * erased. The daemon can: it saw the notice in the box, and then the box empty with no key of wmux's own
+   * (unsentBoxWatch.ts). Only that is taken as delivered; in any other case the notice is typed again.
    */
-  const leftNotices = new Map<string, Map<string, { pasteId: string; agent: PastedFor }>>();
+  const leftNotices = new Map<string, Map<string, string>>();
   /** What `deliverGated` asks about the notice of `mentions`. */
   const noticeOrder = (ptyId: string, mentions: NonNullable<GatedSubmitOptions['senderMentions']>): TaskOrder => {
     const keys = mentions.map((m) => `${m.channelId}#${m.seq}`);
-    let agent: PastedFor | undefined;
-    let taken = false;
     return {
       canKeep: () => false,
       boxOpened: (state) => {
         if (!state) return null;
-        agent = pastedForNow(ptyId, state);
         const notices = leftNotices.get(ptyId);
-        // A daemon started again (another key epoch) does not know the paste: typed, as a new one.
-        taken = keys.every((key) => {
-          const left = notices?.get(key);
-          return !!left && left.agent.keyEpoch === state.keyEpoch && stillThere(ptyId, left.agent, state) && pasteFateOf(state.unsentPasteIds, left.pasteId) === 'gone';
-        });
-        return null;
+        const left = keys.flatMap((key) => notices?.get(key) ?? []);
+        const ids = state.unsentPasteIds;
+        if (left.some((id) => id === ids?.watched)) {
+          return { ok: false, reason: 'input_mode', detail: 'delivery: this notice was in the input box a moment ago; nothing was typed until the box is seen empty', composerNotPlain: true };
+        }
+        const handled = left.length === keys.length && left.every((id) => ids?.handled?.includes(id));
+        // Typed now, or settled: either way the old paste says nothing more.
+        if (handled || left.every((id) => id !== ids?.held)) for (const key of keys) notices?.delete(key);
+        return handled
+          ? { ok: false, reason: 'input_mode', detail: 'delivery: this notice was already in the input box and was submitted or cleared there, so it is not typed again', pasted: true, cleared: false, pasteShown: true }
+          : null;
       },
-      // Any key ends the daemon's hold, one that answers a dialog over the box too: only an empty box says that the
-      // notice left it.
-      boxEmpty: () => {
-        if (!taken) return null;
-        for (const key of keys) leftNotices.get(ptyId)?.delete(key);
-        return { ok: false, reason: 'input_mode', detail: 'delivery: this notice was already in the input box and was submitted or cleared there, so it is not typed again', pasted: true, cleared: false, pasteShown: true };
-      },
-      leftInBox: async (_refusal, pasteId, known) => {
-        if (!agent || !known) return false;
-        const notices = leftNotices.get(ptyId) ?? new Map<string, { pasteId: string; agent: PastedFor }>();
+      leftInBox: async (_refusal, pasteId) => {
+        const notices = leftNotices.get(ptyId) ?? new Map<string, string>();
         leftNotices.set(ptyId, notices);
-        for (const key of keys) notices.set(key, { pasteId, agent });
+        for (const key of keys) notices.set(key, pasteId);
         return true;
       },
     };
   };
+
+  /** How often an agent's process ended in each pane: an exit while a message was taken back means it is not typed again. */
+  const agentEnds = new Map<string, number>();
 
   /**
    * Keep a delivery to type later (pendingDeliveries.ts), on a pane whose
@@ -3949,9 +3918,13 @@ export function registerInputRpc(
           stored: true,
         };
       }
-      let pastedFor: PastedFor | null = null;
+      let pastedFor: { agentName: string | null; incarnationId: string; ends: number; start: SessionStartReceipt | undefined } | null = null;
       /** The agent the paste was meant for is still the one there: no exit, no other name or session, no new start (a clear is not one). */
-      const sameAgent = (now: { agentName: string | null; incarnationId: string }): boolean => !!pastedFor && stillThere(ptyId, pastedFor, now);
+      const sameAgent = (now: { agentName: string | null; incarnationId: string }): boolean => {
+        if (!pastedFor || now.agentName !== pastedFor.agentName || now.incarnationId !== pastedFor.incarnationId || (agentEnds.get(ptyId) ?? 0) !== pastedFor.ends) return false;
+        const start = deps.readSessionStart?.(ptyId);
+        return !start || start.at === pastedFor.start?.at || (start.source !== 'startup' && start.source !== 'resume');
+      };
       /** The task's message in the box: this one waits behind it, or passes it. */
       let waited = false;
       let passed: PendingDelivery | undefined;
@@ -3974,7 +3947,7 @@ export function registerInputRpc(
           return `delivery: an earlier message on task ${JSON.stringify(orderTask)} is still in the input box and is typed first; nothing was written${taskId ? '' : '. This one is too long to keep behind it: send it again in a moment'}`;
         },
         opened: (now) => {
-          pastedFor = now && pastedForNow(ptyId, now);
+          pastedFor = now && { agentName: now.agentName, incarnationId: now.incarnationId, ends: agentEnds.get(ptyId) ?? 0, start: deps.readSessionStart?.(ptyId) };
         },
         ...(taskId ? {
           keep: (refusal) => storeForLater(ptyId, taskId, text, agent, opts, refusal.reason, refusal.freshContextApplied === true, sameAgent),

@@ -6968,8 +6968,9 @@ function registerRpcHandlers(
       // #3393 — additive: the input box holds a delivery's paste left
       // unsubmitted (unsentPasteHold.ts), with its clears applied now.
       unsentPasteHeld: unsentPasteHolds?.held(id) === true,
-      // Additive: which of main's pastes that is, and which ones were erased from the box since, by any delivery.
-      unsentPasteIds: unsentPasteHolds?.pasteIds(id) ?? { erased: [] },
+      // Additive: which of main's pastes that is, which ones were erased from the box since, by any delivery, and which
+      // the person submitted or cleared.
+      unsentPasteIds: { ...(unsentPasteHolds?.pasteIds(id) ?? { erased: [] }), ...unsentBoxWatch?.pasteIds(id) },
     };
   }
   // Deliveries wait for a verified agent process (deliveryPresence.ts): what
