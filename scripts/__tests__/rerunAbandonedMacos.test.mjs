@@ -119,21 +119,33 @@ describe('api', () => {
   function apiWith(answers) {
     const pauses = [];
     const methods = [];
+    const signals = [];
     const fetch = async (_url, init) => {
       methods.push(init.method ?? 'GET');
+      signals.push(init.signal);
       const answer = answers.shift();
       if (answer instanceof Error) throw answer;
       return answer;
     };
     const setTimeout = (resolve, ms) => { pauses.push(ms); resolve(); };
     const api = new Function('fetch', 'setTimeout', 'console', `${apiSource}\nreturn api;`)(fetch, setTimeout, { log() {} });
-    return { api, pauses, methods };
+    return { api, pauses, methods, signals };
   }
 
   it('asks again after a 5xx or a lost connection, with a pause before each try', async () => {
     const { api, pauses } = apiWith([refused(502), new TypeError('fetch failed'), ok({ total_count: 1 })]);
     await expect(api('/jobs')).resolves.toEqual({ total_count: 1 });
     expect(pauses).toEqual([5_000, 15_000]);
+  });
+
+  it('gives every try a time limit of its own, and all of them fit into the job', async () => {
+    const { api, signals } = apiWith([new DOMException('timed out', 'TimeoutError'), ok({})]);
+    await expect(api('/jobs')).resolves.toEqual({});
+    expect(signals).toHaveLength(2);
+    expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
+    expect(signals[0]).not.toBe(signals[1]);
+    const tryMs = Number(/TRY_MS = ([\d_]+)/.exec(apiSource)[1].replaceAll('_', ''));
+    expect(3 * tryMs + 20_000).toBeLessThan(doc.jobs.rerun['timeout-minutes'] * 60_000);
   });
 
   it('gives up after the third 5xx and names it', async () => {

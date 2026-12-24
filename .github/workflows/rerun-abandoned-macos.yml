@@ -106,12 +106,15 @@ jobs:
           // api:start
           /** The pauses between the three tries of one read. */
           const PAUSES_MS = [5_000, 15_000];
+          /** One try's own limit: fetch waits 300 s for an answer, as long as this whole job may run. */
+          const TRY_MS = 30_000;
           const api = async (path, init = {}) => {
             for (let tries = 0; ; tries += 1) {
               let failure;
               try {
                 const res = await fetch(`https://api.github.com/repos/${process.env.REPO}${path}`, {
                   ...init,
+                  signal: AbortSignal.timeout(TRY_MS),
                   headers: {
                     accept: 'application/vnd.github+json',
                     authorization: `Bearer ${process.env.GH_TOKEN}`,
