@@ -15,7 +15,7 @@ import type { SkillLibrary } from './skillLibrary';
 import type { EarlierSkillStore, HeldSkillWindow, SkillReviewStore, SkillWindowTokens } from './skillReviews';
 
 export interface SkillWindowDeps {
-  store: Pick<BotSkillStore, 'held' | 'approvedText' | 'approveText'>;
+  store: Pick<BotSkillStore, 'held' | 'lastApproved' | 'approvedText' | 'approveText'>;
   reviews: SkillReviewStore;
   earlier: Pick<EarlierSkillStore, 'list'>;
   /** The owner's own skills. */
@@ -45,7 +45,7 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
       const r = deps.reviews.open(p.id);
       if (r) {
         // A change of a text from outside is one too.
-        const has = deps.store.held(r.botId, r.name).hash;
+        const has = deps.store.lastApproved(r.botId, r.name);
         src = { kind: 'proposal', botId: r.botId, name: r.name, files: r.files, hash: r.hash, version: r.version, description: r.description, reviewId: r.id, reason: r.reason, origin: has ? deps.originOf(r.botId, r.name, has) : undefined };
       }
     } else if (p.kind === 'library') {
@@ -139,7 +139,7 @@ export function decideSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: n
         ? { ok: false as const, message: 'this bot is gone or off, or takes no skill from here' }
         : waits && waits.hash !== win.waits.get(botId)
         ? { ok: false as const, message: `it proposed ${win.name} ${waits.version} since this window opened; open the skill again` }
-        : deps.store.approveText(botId, win.name, win.files, win.hash, win.bases.get(botId) ?? null, { from: win.origin ?? 'own', ...(win.kind === 'proposal' ? {} : { whole: true as const }) });
+        : deps.store.approveText(botId, win.name, win.files, win.hash, win.bases.get(botId) ?? null, { from: win.origin ?? 'own', ...(win.kind === 'proposal' && botId === win.botId ? {} : { whole: true as const }) });
       results.push(res.ok ? { botId, ok: true } : { botId, ok: false, error: res.message });
       if (!res.ok || !bot) continue;
       if ('replacedApprovalId' in res && res.replacedApprovalId) deps.withdraw(res.replacedApprovalId);

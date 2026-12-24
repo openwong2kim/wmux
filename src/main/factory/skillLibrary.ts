@@ -110,15 +110,17 @@ function namedPaths(text: string): string[] {
 }
 
 const TOO_SLOW = 'It did not answer in time. It may be on a network drive or not downloaded yet. Copy it to this computer, then pick the copy.';
-/** Reads that passed their deadline and have not ended: one at a time. */
-let stuck = false;
+const STILL_STUCK = 'Two folders picked before still do not answer, so no other can be read now. Restart wmux, then pick a skill on this computer.';
+/** Reads that passed their deadline and have not ended. Each keeps one of
+ *  Node's four file threads: a second may, so that a copy can be read. */
+let stuck = 0;
+const STUCK_MAX = 2;
 
 /** Read the SKILL.md or the skill folder at `picked` (a path of main's own
  *  dialog) as one wmux skill, or say why not. Runs nothing, and never holds
  *  up main: a place that does not answer is given up at the deadline. */
 export async function readSkillSource(picked: string, opts: { fsx?: AsyncReadFs; deadlineMs?: number } = {}): Promise<{ ok: true; draft: DraftSkill } | { ok: false; error: string }> {
-  // A read that hangs keeps one of Node's few file threads: never a second.
-  if (stuck) return { ok: false, error: TOO_SLOW };
+  if (stuck >= STUCK_MAX) return { ok: false, error: STILL_STUCK };
   let late = false;
   let timer: NodeJS.Timeout | undefined;
   const run = readSource(picked, opts.fsx ?? NODE_FS_ASYNC, () => { if (late) throw new Error('past its deadline'); })
@@ -131,8 +133,8 @@ export async function readSkillSource(picked: string, opts: { fsx?: AsyncReadFs;
   clearTimeout(timer);
   if (r) return r;
   late = true;
-  stuck = true;
-  void run.finally(() => { stuck = false; });
+  stuck += 1;
+  void run.finally(() => { stuck -= 1; });
   return { ok: false, error: TOO_SLOW };
 }
 
@@ -202,7 +204,7 @@ async function readSource(picked: string, fsx: AsyncReadFs, stopped: () => void)
   const from = new Map<string, string>();
   let license: string | undefined = typeof conv.fields.license === 'string' ? conv.fields.license : undefined;
   let total = 0;
-  const texts = [{ name: SKILL_FILE, content: read.text }];
+  const texts = [{ name: SKILL_FILE, content: read.text }, { name: SKILL_FILE, content: conv.described }];
   for (const f of found.files) {
     stopped();
     if (f === main) continue;

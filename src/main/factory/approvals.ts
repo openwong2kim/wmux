@@ -832,7 +832,7 @@ const TEMPLATE_SKILL_REASON = SKILL_CARD_LINES.template;
 const EVERYDAY_SKILL_REASON = SKILL_CARD_LINES.everyday;
 
 /** A skill text wmux ships, by its name and hash; null when it ships none. */
-function bundledSkill(name: string, hash: string): { content: string; reason: string; picked?: true } | null {
+export function bundledSkill(name: string, hash: string): { content: string; reason: string; picked?: true } | null {
   const texts = isEverydaySkill(name)
     ? Object.values(BOT_EVERYDAY_SKILLS[name]).map((content: string) => ({ content, reason: EVERYDAY_SKILL_REASON, picked: true as const }))
     : Object.prototype.hasOwnProperty.call(BOT_TEMPLATE_SKILLS, name) ? [{ content: BOT_TEMPLATE_SKILLS[name as BotTemplateSkillName], reason: TEMPLATE_SKILL_REASON }] : [];

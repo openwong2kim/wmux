@@ -38,7 +38,7 @@ import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillOriginStore, 
 import { SkillLibrary } from '../../factory/skillLibrary';
 import { registerSkillLibraryIpc } from '../../ipc/handlers/skillLibrary.handler';
 import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../../factory/skillWindow';
-import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
+import { bundledSkill, getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
@@ -675,7 +675,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         const origins = new SkillOriginStore({ wmuxDir });
         const originOf = (botId: string, name: string, hash: string): SkillWindowView['origin'] => skillOriginOf(origins, botId, name, hash);
         const earlier = new EarlierSkillStore({ wmuxDir, originOf });
-        setBotSkillStore(new BotSkillStore({ wmuxDir, earlier, approved: noteSkillOrigin(origins, recordedOrigin), superseded: (botId, name) => reviews.replaced(botId, name), removed: (botId) => { reviews.removeBot(botId); earlier.removeBot(botId); origins.removeBot(botId); } }));
+        setBotSkillStore(new BotSkillStore({ wmuxDir, earlier, approved: noteSkillOrigin(origins, recordedOrigin, (name, hash) => bundledSkill(name, hash) !== null), superseded: (botId, name) => reviews.replaced(botId, name), removed: (botId) => { reviews.removeBot(botId); earlier.removeBot(botId); origins.removeBot(botId); } }));
         long = { reviews, earlier, origins, originOf };
         setSkillReviews(reviews);
         library = new SkillLibrary({ wmuxDir });

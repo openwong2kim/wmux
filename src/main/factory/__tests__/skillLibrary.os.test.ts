@@ -106,7 +106,7 @@ describe('a skill read from a folder', () => {
 });
 
 describe('a place that is slow, and files that are no plain text', () => {
-  it('gives up a read that does not answer, starts no second one behind it, and reads again once it ended', async () => {
+  it('gives up a read that does not answer, still reads a copy, waits with a third, and reads again once they ended', async () => {
     const dir = folder({ 'SKILL.md': `${HEAD}x\n` });
     let answer: () => void = () => undefined;
     const waits = new Promise<void>((done) => { answer = done; });
@@ -114,12 +114,15 @@ describe('a place that is slow, and files that are no plain text', () => {
     const openSync = vi.fn(NODE_FS_ASYNC.openSync);
     const slow = await readSkillSource(dir, { fsx: { ...NODE_FS_ASYNC, entries, openSync }, deadlineMs: 20 });
     expect(slow).toMatchObject({ ok: false, error: expect.stringContaining('did not answer in time') });
-    expect(await error(dir)).toContain('did not answer in time');
+    // One hangs: the copy the owner was told to make is read.
+    expect(await error(dir)).toBe('taken');
+    await readSkillSource(dir, { fsx: { ...NODE_FS_ASYNC, entries, openSync }, deadlineMs: 20 });
+    expect(await error(dir)).toContain('Restart wmux');
     answer();
-    await vi.waitFor(async () => expect(await error(dir)).toBe('taken'));
-    // The late one stops where it is.
-    expect(entries).toHaveBeenCalledTimes(1);
-    expect(openSync.mock.calls.length).toBeLessThanOrEqual(1);
+    await vi.waitFor(async () => expect(await error(dir)).toBe('taken'), { timeout: 10_000 });
+    // The late ones stop where they are.
+    expect(entries).toHaveBeenCalledTimes(2);
+    expect(openSync.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it('stops listing a folder at the limit, and still finds its SKILL.md', async () => {
@@ -144,6 +147,8 @@ describe('a place that is slow, and files that are no plain text', () => {
     expect(await error(folder({ 'SKILL.md': `${HEAD}x\n`, 'login.md': 'Use abcd\u00adefgh.' }, 'k1'))).toContain('"login.md" holds');
     expect(await error(folder({ 'SKILL.md': `${HEAD}abcd\u200befgh\n` }, 'k2'))).not.toBe('taken');
     expect(await error(folder({ 'SKILL.md': '---\nname: trip\ndescription: Plans.\n---\nx\n', LICENSE: 'For abcdefgh only' }, 'k3'))).toContain('the licence');
+    // Written with an escape, it is the key once the header is read.
+    expect(await error(folder({ 'SKILL.md': '---\nname: trip\ndescription: "Use \\u0061bcdefgh now."\n---\nx\n' }, 'k4'))).toContain('"SKILL.md" holds');
   });
 
   it('a long name with an emoji at the cut is kept as it was written', async () => {
