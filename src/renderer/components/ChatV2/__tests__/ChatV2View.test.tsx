@@ -8,7 +8,7 @@ import { CHATV2_ANSWER_ARM_MS } from '../../../../shared/chatv2/limits';
 import type { Block } from '../../../../shared/chatv2/session';
 import { setChatV2BridgeForTests } from '../bridge';
 import { ApprovalCard, PinnedApproval, QuestionCard, readableError } from '../Cards';
-import { deliverChatDrop } from '../../Chat/chatAttachments';
+import { deliverChatDrop, dropOnChat } from '../../Chat/chatAttachments';
 import { chatV2Error } from '../../../../shared/chatv2/ipc';
 import { enqueueMessage, setStaged } from '../Composer';
 import ChatV2View from '../ChatV2View';
@@ -1004,6 +1004,15 @@ describe('ChatV2View', () => {
     await act(async () => { release?.(); });
     await flush();
     expect(sent().map((p) => p.text)).toEqual(['after the change']);
+  });
+
+  it('takes a file dropped before its composer was drawn, and the focus with it', async () => {
+    mock.stageAttachment = async (file: string) => ({ ok: true, path: file, name: file.split('/').pop() ?? file, kind: 'file', size: 3 });
+    dropOnChat('daemon-early', ['/repo/notes.md'], () => true);
+    await act(async () => root.render(<ChatV2View paneId="daemon-early" active onTerminal={() => undefined} />));
+    await flush();
+    expect(host.querySelector('[data-attachment]')?.textContent).toBe('notes.md');
+    expect(document.activeElement).toBe(host.querySelector('textarea'));
   });
 
   it('attaches any file to the first message, as a file chip, and sends it with the new chat', async () => {

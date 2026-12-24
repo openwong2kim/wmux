@@ -25,6 +25,7 @@ import { useStore } from '../../../stores';
 import { registerChatDropTarget, registerChatInsertTarget } from '../../Chat/chatAttachments';
 import { registerMirrorDropTarget } from '../../Remote/mirrorFileSend';
 import { FLOATING_DROP_ID } from '../fileDrop';
+import { isSplitWorkExpanded } from '../../Pane/Pane';
 import { useFileDrop } from '../useFileDrop';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -45,6 +46,16 @@ const before = useStore.getState();
 const token = vi.fn(async () => 'token');
 
 function Probe() { overBots = useFileDrop(); return null; }
+
+/** A pane whose work area is expanded: its terminal column is drawn again only once a terminal is its active tab. */
+function ExpandedPane() {
+  useFileDrop();
+  const active = useStore((s) => (s.workspaces[0].rootPane as { children: PaneLeaf[] }).children[1].activeSurfaceId);
+  const expanded = isSplitWorkExpanded(true, [{ id: 'm' }], [{ id: 'f' }], active);
+  return createElement('div', { 'data-pane-root': 'right', 'data-pane-workspace': 'w' },
+    createElement('div', { className: 'head' }),
+    createElement('div', { hidden: expanded }, createElement('textarea', { className: 'xterm-helper-textarea' })));
+}
 
 /** Every workspace's panes on the screen, with the parts of a pane a drop can meet. */
 function show(...workspaces: Workspace[]) {
@@ -163,6 +174,43 @@ describe('a file dropped on a pane', () => {
     expect(typed()).toEqual([]);
   });
 
+  it('puts typing into another PC\'s terminal that an expanded work area had hidden', () => {
+    const offsetParent = vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get')
+      .mockImplementation(function (this: HTMLElement) { return this.closest('[hidden]') ? null : document.body; });
+    undo.push(() => offsetParent.mockRestore(), registerMirrorDropTarget('m', vi.fn()));
+    const tabs = [surface('m', { ptyId: '', surfaceType: 'remote-terminal' }), surface('f', { ptyId: '', surfaceType: 'editor' })];
+    show(workspace('w', [leaf('left', [surface('l')]), leaf('right', tabs, 'f')]));
+    host.lastElementChild!.remove();
+    act(() => root.render(createElement(ExpandedPane)));
+    drag('drop', pane('right', '.head'));
+    expect(document.activeElement).toBe(host.querySelector('textarea'));
+  });
+
+  it('waits for a chat composer that is not drawn yet, then is a chip there and takes the focus', async () => {
+    show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r', { viewMode: 'chat' })])]));
+    drag('drop', pane('right'));
+    const [take, focus] = [vi.fn(), vi.fn()];
+    undo.push(registerChatDropTarget('pty-r', take), registerChatInsertTarget('pty-r', { insert: () => true, focus }));
+    await Promise.resolve();
+    expect(take).toHaveBeenCalledExactlyOnceWith(['/tmp/a b.txt']);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(typed()).toEqual([]);
+    const again = vi.fn();
+    undo.push(registerChatDropTarget('pty-r', again));
+    expect(again).not.toHaveBeenCalled();
+  });
+
+  it('leaves the focus alone when another pane is the active one by the time the composer is there', async () => {
+    show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r', { viewMode: 'chat' })])]));
+    drag('drop', pane('right'));
+    act(() => { useStore.getState().focusPaneSurface('w', 'left', 'l'); });
+    const [take, focus] = [vi.fn(), vi.fn()];
+    undo.push(registerChatDropTarget('pty-r', take), registerChatInsertTarget('pty-r', { insert: () => true, focus }));
+    await Promise.resolve();
+    expect(take).toHaveBeenCalledOnce();
+    expect(focus).not.toHaveBeenCalled();
+  });
+
   it.each(['editor', 'diff', 'browser', 'placeholder'] as const)('is refused by a pane showing a %s: no mark, no drop, nothing in the focused pane', (surfaceType) => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r', { ptyId: '', surfaceType: surfaceType as Surface['surfaceType'] })])]));
     drag('dragover', pane('left'));
@@ -207,6 +255,21 @@ describe('a file dropped on a pane', () => {
     expect(drag('dragover', '#sidebar').dropEffect).toBe('none');
     expect([overBots, marked()]).toEqual([false, null]);
     drag('drop', '#sidebar');
+    expect(typed()).toEqual([]);
+  });
+
+  it('is refused while another PC\'s workspace, or the question which one to open, covers the panes', () => {
+    show(workspace('w', [leaf('left', [surface('l')])]));
+    const covers = [
+      { activeRemoteKey: 'k', remoteWorkspaces: [{ key: 'k' }] as never },
+      { activeRemoteKey: null, pcRail: { ...before.pcRail, activePcId: 'pc' }, pcRailHosts: [{ id: 'pc', label: 'PC' }] as never },
+    ];
+    for (const state of covers) {
+      useStore.setState(state);
+      expect(drag('dragover', '#sidebar').dropEffect).toBe('none');
+      expect(marked()).toBeNull();
+      drag('drop', '#sidebar');
+    }
     expect(typed()).toEqual([]);
   });
 
