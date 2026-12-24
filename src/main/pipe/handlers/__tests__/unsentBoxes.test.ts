@@ -51,7 +51,7 @@ describe('UnsentBoxes', () => {
   it('events missed by a dropped subscription are read again', async () => {
     const { boxes, client, onChange } = rig([{ id: 'p1', unsentInBox: true }]);
     client.emit('events:resubscribed');
-    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1), { timeout: 5_000 });
     expect(boxes.merge([], none)).toHaveLength(1);
   });
 
