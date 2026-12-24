@@ -656,6 +656,18 @@ describe.skipIf(process.platform === 'win32')('the native statusline runtime', (
     expect(commandOf(t)).toBe('bunx ccusage');
   });
 
+  it('a crash between the backup write and the settings write loses nothing: remove still restores', () => {
+    const t = target('acc');
+    forcedOverForeign(t);
+    const before = fs.readFileSync(t.settingsPath, 'utf8');
+    const paths = nativePaths([t]);
+    installStatusline(paths);
+    // What a crash there leaves: the backup already names the native command, the settings do not.
+    fs.writeFileSync(t.settingsPath, before);
+    expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
+    expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
   it('at boot, an entry whose native copy is gone goes back to node', () => {
     const t = target('acc');
     const paths = nativePaths([t]);

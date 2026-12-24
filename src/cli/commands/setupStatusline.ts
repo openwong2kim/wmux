@@ -267,17 +267,23 @@ export function statuslineNativeRuntime(paths: SetupStatuslinePaths): string | n
  * remove still recognises the entry it wrote and puts the old line back.
  * Null when that backup could not be rewritten: the caller then leaves the
  * entry as it is. Otherwise `undo` puts the backup back as it was, for a
- * settings write that then fails, so backup and entry never disagree.
+ * settings write that then fails. Between the two writes, and after a crash
+ * there, the entry is still `live`: the rewritten backup names both commands.
  */
 function carryBackup(paths: SetupStatuslinePaths, settingsPath: string, live: unknown, command: string): { undo: () => void } | null {
   const none = { undo: () => undefined };
   if (live === command) return none;
   const backup = readBackup(paths, settingsPath);
   if (backup.kind === 'unreadable') return null;
-  if (backup.kind !== 'entry' || backup.entry.wroteCommand !== live) return none;
-  const { statusLine, wroteCommand } = backup.entry;
-  if (!writeBackup(paths, settingsPath, statusLine, command)) return null;
-  return { undo: () => { writeBackup(paths, settingsPath, statusLine, wroteCommand); } };
+  if (backup.kind !== 'entry' || !isBackupFor(backup.entry, live)) return none;
+  const { statusLine } = backup.entry;
+  if (!writeBackup(paths, settingsPath, statusLine, command, live as string)) return null;
+  return { undo: () => { writeBackup(paths, settingsPath, statusLine, live as string); } };
+}
+
+/** Whether `live` is the command this backup was saved for. */
+function isBackupFor(entry: ReplacedBackup, live: unknown): boolean {
+  return live !== undefined && (live === entry.wroteCommand || live === entry.previousCommand);
 }
 
 // ----- Replaced-entry backups ----------------------------------------------
@@ -327,6 +333,9 @@ interface ReplacedBackup {
   /** What wmux wrote in its place. A restore is only safe while this is still
    *  the live value — anything else means the operator has moved on. */
   wroteCommand: string;
+  /** The wmux command `wroteCommand` is taking over from, still live if the
+   *  settings write after this backup never happened. */
+  previousCommand?: string;
   at: string;
 }
 
@@ -370,11 +379,13 @@ function writeBackup(
   settingsPath: string,
   statusLine: unknown,
   wroteCommand: string,
+  previousCommand?: string,
 ): boolean {
   const entry: ReplacedBackup = {
     settingsPath,
     statusLine,
     wroteCommand,
+    ...(previousCommand !== undefined && { previousCommand }),
     at: new Date().toISOString(),
   };
   try {
@@ -652,7 +663,7 @@ export function removeStatusline(paths: SetupStatuslinePaths): StatuslineOutcome
     // had already moved on from pushed back into their settings.
     const restorable =
       backup.kind === 'entry' &&
-      live === backup.entry.wroteCommand &&
+      isBackupFor(backup.entry, live) &&
       isRestorableStatusLine(backup.entry.statusLine);
     if (restorable) {
       load.settings.statusLine = (backup as { entry: ReplacedBackup }).entry.statusLine;
