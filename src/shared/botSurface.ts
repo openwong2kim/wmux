@@ -80,6 +80,8 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   BOT_RPC.setJob, BOT_RPC.stopMyWork, BOT_RPC.resumeWorker,
   // A bot steers its own live worker and closes its own questions.
   BOT_RPC.workerMessage, BOT_RPC.questionClose,
+  // A bot reads one web page (the owner's switch on its profile).
+  BOT_RPC.webRead,
   // A bot's message to a pane its owner handed it (shared/botHand.ts).
   PANE_SEND_RPC,
   ROUTINE_RPC.set, ROUTINE_RPC.list, ROUTINE_RPC.pause,
@@ -135,6 +137,7 @@ export const BOT_TOOL_RPC = {
   worker_message: [BOT_RPC.workerMessage],
   pane_send: [PANE_SEND_RPC],
   question_close: [BOT_RPC.questionClose],
+  web_read: [BOT_RPC.webRead],
   routine_set: [ROUTINE_RPC.set],
   routine_list: [ROUTINE_RPC.list],
   routine_pause: [ROUTINE_RPC.pause],
@@ -258,6 +261,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'pane_send',
   // repository reads
   'pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read',
+  // one web page as text (the owner's switch, a Claude bot's)
+  'web_read',
   // outputs main records
   'pr_verdict', 'plan_propose',
   // owner-held acts
@@ -320,15 +325,19 @@ export const BOT_TEARDOWN_DENY: ReadonlySet<string> = COMMANDER_TEARDOWN_DENY;
 /** The tools of a `room-post` bot (a bot on My Hermes): `room_post` only. */
 export const ROOM_POST_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(['room_post']);
 
+/** The tools of a `no-web` bot (a Hermes bot wmux runs): all but `web_read`. */
+export const NO_WEB_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(SHARED_SURFACE_TOOLS.filter((t) => t !== 'web_read'));
+
 /** The methods a `room-post` bot token reaches: its MCP child's handshake
  *  (BOT_BASE_RPC) and `room.post`. */
 export const ROOM_POST_SURFACE_RPC: ReadonlySet<string> = new Set<string>([...BOT_BASE_RPC, ROOM_RPC.post]);
 
 /** The tools a bot MCP server lists for `narrowing` (`--bot-surface=`):
- *  the shared surface when absent, `room_post` for `room-post`, and nothing
- *  for any other value. Pure. */
+ *  the shared surface when absent, `room_post` for `room-post`, all but
+ *  `web_read` for `no-web`, and nothing for any other value. Pure. */
 export function botSurfaceTools(narrowing: string | undefined): ReadonlySet<string> {
   if (narrowing === undefined) return SHARED_SURFACE.tools;
+  if (narrowing === 'no-web') return NO_WEB_SURFACE_TOOLS;
   return narrowing === 'room-post' ? ROOM_POST_SURFACE_TOOLS : new Set<string>();
 }
 
@@ -340,6 +349,7 @@ export function botSurfaceRefusal(role: BotRole, method: string, narrowing?: Bot
   // A binding whose tag is no role is malformed: nothing passes.
   if (!isBotRole(role) || !SHARED_SURFACE.rpc.has(method)) return 'surface';
   if (narrowing === 'room-post' && !ROOM_POST_SURFACE_RPC.has(method)) return 'surface';
+  if (narrowing === 'no-web' && (BOT_TOOL_RPC.web_read as readonly string[]).includes(method)) return 'surface';
   return null;
 }
 

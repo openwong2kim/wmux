@@ -916,14 +916,14 @@ function runningSuggestion(botId: string): boolean {
 }
 
 /** Why a routine, or a turn on a look around's suggestion, sends nothing
- *  further out (no web search, no new worker), or null: nobody watches the
+ *  further out (no web search, no web page, no new worker), or null: nobody watches the
  *  one, the other was asked for in outside words, and its conversation holds
  *  both outside text and what it read in a connected folder. */
 export function routineHoldsBoth(botId: string): string | null {
   if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
-  if (runningSuggestion(botId)) return 'this turn is on a suggestion, whose words came from what a look around read, and the conversation has read one of the owner\'s connected folders, so it searches no more and starts no worker; finish with what you have, or tell the owner, who can ask for it in their own words';
+  if (runningSuggestion(botId)) return 'this turn is on a suggestion, whose words came from what a look around read, and the conversation has read one of the owner\'s connected folders, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner, who can ask for it in their own words';
   return runningRoutineWake(botId) !== null
-    ? 'this routine has read outside text and one of the owner\'s connected folders, and nobody watches it, so it searches no more and starts no worker; finish with what you have, or tell the owner'
+    ? 'this routine has read outside text and one of the owner\'s connected folders, and nobody watches it, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner'
     : null;
 }
 

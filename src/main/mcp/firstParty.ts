@@ -386,6 +386,7 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'bot.stopMyWork',
   'bot.resumeWorker',
   'bot.workerMessage',
+  'bot.webRead',
   'bot.paneSend',
   'bot.questionClose',
   'routine.set',

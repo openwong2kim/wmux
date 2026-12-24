@@ -86,6 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
+import { noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
 import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
@@ -366,6 +367,9 @@ export interface BotRuntimePorts {
    *  stand, the other bots' replies to a room message, the language to
    *  write in, the owner's clock. */
   wakeContext?: (profile: BotProfile, item: WakeItem, renewedAt?: number) => Partial<WakePromptInput>;
+  /** What the owner wrote in the message or answer a wake runs on
+   *  (ownerAsked.ts ownerWordsOf). */
+  ownerWords?: (item: WakeItem) => string;
   /** A turn finished: the bot's open questions the owner's words in it
    *  answered close (handoffRouter.ts closeAnsweredInChat). */
   onTurnDone?: (profile: BotProfile, item: WakeItem) => void;
@@ -1483,6 +1487,7 @@ export class BotRuntime {
     let routine: WakeRoutineSummary | null = null;
     let thread: WakePromptThread | null = null;
     try {
+      if (profile.web === true) noteOwnerAddresses(profile.id, ports.ownerWords?.(item) ?? '');
       // A mail or calendar wake is shown none of the 1:1 it lands in: its
       // turn starts from someone else's words. A check-back carries only
       // its numbers and sentence: it posts to the 1:1 but reads none of it.
@@ -1502,6 +1507,7 @@ export class BotRuntime {
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
           : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn || c.marks?.maybeSignedIn ? c.marks : undefined) }] : []));
         for (const c of shown) noteWordsShown(profile.id, c.marks);
+        if (profile.web === true) noteOwnerCards(profile.id, shown, this.deps.queue.list?.() ?? []);
         const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length;
         if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(shown.some(isBare) ? { titleOnly: shown.filter(isBare).map((c) => c.seq) } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
       }
@@ -1521,6 +1527,7 @@ export class BotRuntime {
         handoff = (this.deps.resolveHandoff ?? ports.resolveHandoff)?.(r.handoffId) ?? null;
       } else if (r.kind === 'routine') {
         routine = ports.resolveRoutine?.(r.routineId) ?? null;
+        if (profile.web === true && routine?.web && routine.botId === profile.id) noteOwnerAddresses(profile.id, routine.web);
       }
     } catch (err) {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
