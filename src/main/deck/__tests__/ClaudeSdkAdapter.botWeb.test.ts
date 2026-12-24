@@ -153,6 +153,29 @@ describe('a bot\'s web search', () => {
     expect(mark).not.toHaveBeenCalled();
   });
 
+  it('a search that does not go out uses none of the day up', async () => {
+    const usage: BotUsage = { turns: [], workers: [] };
+    const now = Date.now();
+    let on = true;
+    let save: () => Promise<void> = async () => { throw new Error('disk full'); };
+    const gate = new BotWebGate(BINDING.botId, { enabled: () => on, ended: () => false, mark: () => save(), take: (peek) => takeSearch(usage, now, peek) });
+    running = wake({ kind: 'human', text: 'look it up', source: 'desktop' });
+    expect(await gate.decide(query, 'u1')).toMatchObject({ ok: false, reason: expect.stringContaining('could not save') });
+    // Switched off while the mark was being saved.
+    save = async () => { on = false; };
+    expect(await gate.decide(query, 'u2')).toMatchObject({ ok: false, reason: expect.stringContaining('switched web search off') });
+    expect(usage.searches ?? []).toEqual([]);
+    on = true;
+    save = async () => undefined;
+    // The hook and canUseTool ask about one call: one search.
+    expect((await Promise.all([gate.decide(query, 'u3'), gate.decide(query, 'u3')])).every((d) => d.ok)).toBe(true);
+    expect(usage.searches).toHaveLength(1);
+    // Asked together, no more than a turn's go out.
+    const many = await Promise.all(Array.from({ length: 12 }, (_, i) => gate.decide(query, `m${i}`)));
+    expect(many.filter((d) => d.ok)).toHaveLength(BOT_WEB_LIMITS.SEARCHES_PER_TURN - 1);
+    expect(usage.searches).toHaveLength(BOT_WEB_LIMITS.SEARCHES_PER_TURN);
+  });
+
   it('the gate itself refuses a guest\'s wake, a look, and a conversation that once ran a wake that could not be told', async () => {
     const mark = vi.fn(async () => undefined);
     const gate = new BotWebGate(BINDING.botId, { enabled: () => true, ended: () => false, mark });

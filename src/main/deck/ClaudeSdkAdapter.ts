@@ -398,7 +398,7 @@ export interface BotDeps {
    *  read when a turn starts, and again on every call. Absent: off. */
   web?: () => boolean;
   /** Take one of the bot's web searches of the day; false when used up. */
-  takeSearch?: () => boolean;
+  takeSearch?: (peek?: boolean) => boolean;
 }
 
 // ─── Permission defaults (D2) ────────────────────────────────────────────────
