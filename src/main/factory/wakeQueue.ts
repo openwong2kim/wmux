@@ -33,7 +33,7 @@ import { isGuestId, sanitizeGuestName } from '../../shared/guestBots';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { BOT_ID_RE, type BotTrigger } from '../../shared/bot';
-import { WAKE_LIMITS, isHeldWakeKind, wakeReasonDedupeKey, type WakeItem, type WakeReason, type WakeState } from '../../shared/wake';
+import { WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, wakeReasonDedupeKey, type RoutineRun, type WakeItem, type WakeReason, type WakeState } from '../../shared/wake';
 import { parseThreadId, type ThreadId } from '../../shared/room';
 import { emitBotHook } from './botHooks';
 import { sanitizeTriggers } from './botStore';
@@ -183,6 +183,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.handoffId !== undefined ? { handoffId: r.handoffId as string } : {}),
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
         ...(boundedId(r.askedBy) ? { askedBy: r.askedBy } : {}),
+        ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
       };
     }
     default:
@@ -262,18 +263,18 @@ export interface WakeQueueOptions {
    *  is dropped `cross_workspace`: a bot runs in its own workspace only,
    *  which keeps a guest workspace an island. Absent: not checked. */
   botWorkspace?: (botId: string) => string | null;
-  /** The routine a fact's task was started in (LedgerDispatch.routineId), or
-   *  null: such facts share a wake only with that routine's, since it runs in
-   *  a conversation of its own. Absent: none has one. */
-  routineOfFact?: (factId: string) => string | null;
+  /** The routine run a fact's task was started in (LedgerDispatch.routineRun),
+   *  or null: such facts share a wake only with that run's, since it has a
+   *  conversation of its own. Absent: none has one. */
+  runOfFact?: (factId: string) => RoutineRun | null;
   /** Called after every change (the runtime re-schedules on it). */
   onChange?: () => void;
 }
 
-/** The one routine every fact's task was started in, or null. */
-export function routineOfFacts(factIds: readonly string[], of: (factId: string) => string | null): string | null {
-  const ids = new Set(factIds.map(of));
-  return ids.size === 1 ? [...ids][0] : null;
+/** The one routine run every fact's task was started in, or null. */
+export function runOfFacts(factIds: readonly string[], of: (factId: string) => RoutineRun | null): RoutineRun | null {
+  const runs = factIds.map(of);
+  return runs.every((r) => r && runs[0] && r.routineId === runs[0].routineId && r.wakeId === runs[0].wakeId) ? runs[0] ?? null : null;
 }
 
 export function wakeQueuePath(wmuxDir: string): string {
@@ -405,7 +406,7 @@ export class WakeQueue implements WakeSinkApi {
         (i) => i.state === 'queued'
           && i.reason.kind === 'facts'
           && triggerKey(i.reason.trigger) === key
-          && this.routineOf(i.reason.factIds) === this.routineOf(fresh)
+          && this.runKey(i.reason.factIds) === this.runKey(fresh)
           && i.threadId === threadId
           && i.reason.factIds.length + fresh.length <= max,
       );
@@ -531,8 +532,8 @@ export class WakeQueue implements WakeSinkApi {
     return [...new Set(this.items.filter((i) => i.state === 'queued').map((i) => i.botId))];
   }
 
-  private routineOf(factIds: readonly string[]): string | null {
-    return this.opts.routineOfFact ? routineOfFacts(factIds, this.opts.routineOfFact) : null;
+  private runKey(factIds: readonly string[]): string {
+    return JSON.stringify(this.opts.runOfFact ? runOfFacts(factIds, this.opts.runOfFact) : null);
   }
 
   /** tellOnly, by bot. */

@@ -25,6 +25,7 @@
  * in-flight 중복=거부.
  */
 
+import type { RoutineRun } from '../../shared/wake';
 import { botWorkerAgentPromptNote } from '../../shared/codexWorkerGuard';
 import { DEFAULT_RESEARCH_CRITERIA } from '../../shared/nonCodeTaskEvidence';
 import { ensureSecretHook } from '../git/secretHookHost';
@@ -446,8 +447,8 @@ export interface FanOutRequest {
    *  Recorded on each task's ledger row; see
    *  LedgerDispatch.handoffId. */
   handoffId?: string;
-  /** A bot's fan-out: the routine run it was started in (LedgerDispatch.routineId). */
-  routineId?: string;
+  /** A bot's fan-out: the routine run it was started in (LedgerDispatch.routineRun). */
+  routineRun?: RoutineRun;
   workflow?: { id: string; step: number };
   /** Main-only verified predecessor commit; code tasks still get a branch. */
   workflowBaseSha?: string;
@@ -1020,7 +1021,7 @@ export class FanOutService {
       ...(req.checkout ? { checkout: { sha: req.checkout.sha } } : {}),
       ...(req.threadId ? { threadId: req.threadId } : {}),
       ...(req.handoffId ? { handoffId: req.handoffId } : {}),
-      ...(req.routineId ? { routineId: req.routineId } : {}),
+      ...(req.routineRun ? { routineRun: req.routineRun } : {}),
       ...(req.workflow ? { workflow: req.workflow } : {}),
       ...(req.repoKey ? { repoKey: req.repoKey } : {}),
       ...(req.originPin ? { originPin: req.originPin } : {}),
@@ -1352,7 +1353,7 @@ export class FanOutService {
         ...(req.preset ? { preset: req.preset } : {}),
         ...(req.threadId ? { threadId: req.threadId } : {}),
         ...(req.handoffId ? { handoffId: req.handoffId } : {}),
-      ...(req.routineId ? { routineId: req.routineId } : {}),
+      ...(req.routineRun ? { routineRun: req.routineRun } : {}),
       ...(req.workflow ? { workflow: req.workflow } : {}),
         ...(req.mayLaunch ? { mayLaunch: req.mayLaunch } : {}),
         ...(req.accountPick ? { accountPick: req.accountPick } : {}),
@@ -1533,8 +1534,8 @@ export class FanOutService {
     threadId?: string;
     /** See FanOutRequest.handoffId. */
     handoffId?: string;
-    /** See FanOutRequest.routineId. */
-    routineId?: string;
+    /** See FanOutRequest.routineRun. */
+    routineRun?: RoutineRun;
   workflow?: { id: string; step: number };
     /** See FanOutRequest.repoKey. */
     repoKey?: string;
@@ -2207,7 +2208,7 @@ export class FanOutService {
                 ...(plan && !ctx.checkout && ctx.baseOid ? { baseOid: ctx.baseOid } : {}),
                 ...(ctx.threadId ? { threadId: ctx.threadId } : {}),
                 ...(ctx.handoffId ? { handoffId: ctx.handoffId } : {}),
-                ...(ctx.routineId ? { routineId: ctx.routineId } : {}),
+                ...(ctx.routineRun ? { routineRun: ctx.routineRun } : {}),
                 ...(ctx.workflow ? { workflow: ctx.workflow } : {}),
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),

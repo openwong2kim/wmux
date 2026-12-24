@@ -13,6 +13,7 @@
 // when it believes it is done. `completed` is reserved for the brain, after a
 // gate pass — a worker cannot self-certify.
 
+import type { RoutineRun } from './wake';
 import type { A2aRemoteProgressV1 } from './a2aRemote';
 import type { LedgerDispatchBrowser } from './botBrowser';
 import type { CompletionEvidence } from './types';
@@ -348,10 +349,10 @@ export interface LedgerDispatch {
    *  handoff: a `result` sent from them, with no replyTo, is that handoff's
    *  result. Absent = none. */
   handoffId?: string;
-  /** A bot's task: the routine whose run started it, when that run had a
-   *  conversation of its own. Its result wakes the bot in such a one too, never
-   *  in the bot's own (BotRuntime.ts). Absent = none. */
-  routineId?: string;
+  /** A bot's task: the routine run that started it, when that run had a
+   *  conversation of its own. Its result wakes the bot in such a one too, not in
+   *  the bot's own (BotRuntime.ts). Absent = none, as for a workflow's step. */
+  routineRun?: RoutineRun;
   /** A bot's task: the connections its worker was started with (names). */
   connectors?: string[];
   /** A bot's task: which of `connectors` go through main's gateway (signed-in

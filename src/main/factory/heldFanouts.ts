@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { BotBudget } from '../../shared/bot';
 import { parseThreadId, type ThreadId } from '../../shared/room';
-import { WAKE_LIMITS, isHeldWakeKind, type HeldFanoutArgs, type HeldWakeKind, type WakeItem } from '../../shared/wake';
+import { WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, type HeldFanoutArgs, type HeldWakeKind, type RoutineRun, type WakeItem } from '../../shared/wake';
 import { FANOUT_MAX_TASKS, FANOUT_PROMPT_MAX_BYTES } from '../../shared/workTask';
 import { workerSlotsFull } from './budget';
 import { onHolderInputsChanged } from './holderInputs';
@@ -80,6 +80,8 @@ export interface HeldFanout {
   wakeKind?: HeldWakeKind;
   /** The wake that asked for it (earlierRuns.ts). */
   askedBy?: string;
+  /** The routine run it was asked in (LedgerDispatch.routineRun). */
+  routineRun?: RoutineRun;
 }
 
 export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args'> & {
@@ -223,6 +225,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
     ...(typeof r.handoffId === 'string' ? { handoffId: r.handoffId } : {}),
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
     ...(ok(r.askedBy) ? { askedBy: r.askedBy } : {}),
+    ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
   };
 }
 
@@ -295,6 +298,7 @@ export class HeldFanouts {
       ...(input.handoffId ? { handoffId: input.handoffId } : {}),
       ...(input.wakeKind ? { wakeKind: input.wakeKind } : {}),
       ...(input.askedBy ? { askedBy: input.askedBy } : {}),
+      ...(input.routineRun ? { routineRun: input.routineRun } : {}),
     };
     // The same request refused again (a retry from the same thread and
     // handoff) is held once, as the latest.
@@ -496,6 +500,7 @@ export class HeldFanouts {
           ...(typeof h.guest === 'boolean' ? { guest: h.guest } : {}), ...(h.handoffId ? { handoffId: h.handoffId } : {}),
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
           ...(h.askedBy ? { askedBy: h.askedBy } : {}),
+          ...(h.routineRun ? { routineRun: h.routineRun } : {}),
         },
         priority: 1,
         ...(h.threadId ? { threadId: h.threadId } : {}),

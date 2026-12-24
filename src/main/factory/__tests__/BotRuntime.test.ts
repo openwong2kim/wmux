@@ -20,11 +20,12 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, setSignedInStaysOut, signedInRefusal } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
 import type { WakeReason } from '../../../shared/wake';
+import type { RoutineRun } from '../../../shared/wake';
 
 /** A scripted engine session: each send waits for the test to end the turn. */
 class FakeAdapter implements BrainAdapter {
@@ -104,7 +105,7 @@ interface Rig {
   spawns: BotEngineSpawnInput[];
 }
 
-function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; onStatus?: BotRuntimeDeps['onStatus']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles']; routineOfFact?: BotRuntimeDeps['routineOfFact'] } = {}): Rig {
+function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; onStatus?: BotRuntimeDeps['onStatus']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles']; runOfFact?: BotRuntimeDeps['runOfFact']; runTasks?: BotRuntimeDeps['runTasks'] } = {}): Rig {
   const store = new BotStore(botsFilePath(dir), { now: () => clock });
   const sessions = new BotSessionStore(botSessionsPath(dir));
   let runtime: BotRuntime | null = null;
@@ -112,7 +113,7 @@ function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; loa
     now: () => clock,
     isBotEnabled: (id) => store.get(id)?.enabled === true,
     onChange: () => runtime?.kick(),
-    ...(opts.routineOfFact ? { routineOfFact: opts.routineOfFact } : {}),
+    ...(opts.runOfFact ? { runOfFact: opts.runOfFact } : {}),
   });
   if (opts.load) {
     store.load();
@@ -135,7 +136,8 @@ function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; loa
     ...(opts.claudeAccountName ? { claudeAccountName: opts.claudeAccountName } : {}),
     ...(opts.resolveTasks ? { resolveTasks: opts.resolveTasks } : {}),
     ...(opts.resolveTaskFiles ? { resolveTaskFiles: opts.resolveTaskFiles } : {}),
-    ...(opts.routineOfFact ? { routineOfFact: opts.routineOfFact } : {}),
+    ...(opts.runOfFact ? { runOfFact: opts.runOfFact } : {}),
+    ...(opts.runTasks ? { runTasks: opts.runTasks } : {}),
     ...(timers ? {
       setTimer: (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); return timers.length; },
       clearTimer: () => undefined,
@@ -427,13 +429,15 @@ describe('BotRuntime', () => {
   });
 
   it('the result of a worker a web bot\'s routine started runs in a clean conversation of its own, told what the routine is for', async () => {
-    const tasks: Record<string, string> = { news: 'r-1', other: 'r-2' };
-    const routineOfFact = (id: string) => tasks[/^task\.done:(.+)@/.exec(id)?.[1] ?? ''] ?? null;
+    const tasks: Record<string, RoutineRun> = { news: { routineId: 'r-1', wakeId: 'w-a' }, other: { routineId: 'r-1', wakeId: 'w-b' } };
+    const runOfFact = (id: string) => tasks[/^task\.done:(.+)@/.exec(id)?.[1] ?? ''] ?? null;
+    let paused = false;
+    const runTasks = vi.fn(() => [{ taskId: 'news', title: 'Task news', status: 'completed' }, { taskId: 'two', title: 'The second one', status: 'working' }, { taskId: 'three', title: 'The third one', status: 'completed', summary: 'found by the third', tainted: true as const }]);
     setBotRuntimePorts({
-      wakeTainted: (item) => item.reason.kind === 'facts', wakeSignedIn: () => false,
-      resolveRoutine: (routineId) => ({ routineId, title: 'Morning news', prompt: 'Post three lines.', schedule: 'daily at 09:00' }) as never,
+      wakeTainted: (item) => item.reason.kind === 'facts' && !item.reason.factIds[0].startsWith('task.done:other'), wakeSignedIn: () => false,
+      resolveRoutine: (routineId) => ({ routineId, title: 'Morning news', prompt: 'Post three lines.', schedule: 'daily at 09:00', ...(paused ? { paused: true } : {}) }) as never,
     });
-    const r = rig({ routineOfFact, resolveTasks: (ids) => ids.map((taskId) => ({ taskId, title: `Task ${taskId}`, status: 'completed', summary: 'words from a page' })) });
+    const r = rig({ runOfFact, runTasks, resolveTasks: (ids) => ids.map((taskId) => ({ taskId, title: `Task ${taskId}`, status: 'completed', summary: 'words from a page' })) });
     const id = createBot(r);
     const facts = (factId: string) => must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'facts', factIds: [factId], trigger: { kind: 'task.done' } }, priority: 1, threadId: 'general' }));
     const end = async () => { r.adapters.at(-1)!.end(); await settle(10); };
@@ -445,7 +449,7 @@ describe('BotRuntime', () => {
     facts('task.done:news@1');
     await settle(10);
     expect(r.adapters).toHaveLength(1);
-    expect(r.runtime.currentRoutine(id)).toBeNull();
+    expect(r.runtime.currentRoutineRun(id)).toBeNull();
     await end();
     r.sessions.set(id, { ...must(own) });
     expect(r.store.update(id, { web: true }).ok).toBe(true);
@@ -463,7 +467,7 @@ describe('BotRuntime', () => {
     r.runtime.wake(id, { text: 'still there?', threadId: 'general' });
     await settle(10);
     expect(r.adapters.at(-1)!.started?.resumeSessionId).toBe(saved?.sessionId);
-    // Waiting together, but never in one wake: another task's is the bot's own, another routine's that routine's.
+    // Waiting together, but never in one wake: another task's is the bot's own, another run's that run's.
     const [mine, plain, others] = [facts('task.done:news@2'), facts('task.done:code@2'), facts('task.done:other@2')];
     expect(new Set([mine.id, plain.id, others.id]).size).toBe(3);
     await end();
@@ -473,18 +477,47 @@ describe('BotRuntime', () => {
     expect(prompt).toContain('A run of your routine "Morning news"');
     expect(prompt).toContain('Post three lines.');
     expect(prompt).toContain('words from a page');
+    // And what else the run started, so nothing is started twice and the last one sees them all.
+    expect(runTasks).toHaveBeenLastCalledWith(id, tasks.news);
+    expect(prompt).toContain('What else that run started (2)');
+    expect(prompt).toContain('found by the third');
+    expect(prompt).toContain('Some of it is still being worked on');
     // What it starts from here belongs to the routine as well, and its card reads as one.
-    expect(r.runtime.currentRoutine(id)).toBe('r-1');
+    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
     expect(cardMarksOf(id)).toMatchObject({ tainted: true, routine: true });
     await end();
     // The plain one marks the bot's own, as before.
     expect(r.queue.running(id)?.id).toBe(plain.id);
-    expect(r.runtime.currentRoutine(id)).toBeNull();
+    expect(r.runtime.currentRoutineRun(id)).toBeNull();
     expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Morning news');
     await end();
     expect(r.sessions.get(id)).toMatchObject({ tainted: true });
-    expect(r.runtime.currentRoutine(id)).toBe('r-2');
+    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.other);
+    // Clean itself, but told what a tainted one reported.
+    expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
+    paused = true;
     await end();
+    // Workers that waited for a slot start in a conversation of the run's too; a paused routine goes no further.
+    const held = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'h', heldAt: 1, titles: ['x'], tainted: false, guest: false, routineRun: tasks.news }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect(r.queue.running(id)?.id).toBe(held.id);
+    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    const last = must(r.adapters.at(-1)!.prompts.at(-1));
+    expect(last).toContain('which is paused now');
+    expect(last).not.toContain('Post three lines.');
+    await end();
+  });
+
+  it('a routine\'s card that holds a signed-in worker\'s report is left out of the bot\'s own prompt and marks it when read', () => {
+    const id = 'bot-0000000a';
+    const card = { botId: id, conversation: 'r', tainted: true as const, signedIn: true as const, ofWake: true as const, routine: true as const };
+    startConversation(id, { tainted: false, signedIn: false }, { fresh: true });
+    expect(routineWords(id, card)).toBe(false);
+    expect(cardMarkNews(id, card)).toBe('signedIn');
+    expect(routineWords(id, { ...card, signedIn: undefined })).toBe(true);
+    // A mail's card stays as it was.
+    expect(cardMarkNews(id, { ...card, routine: undefined })).toBeNull();
+    __resetConversationMarksForTesting();
   });
 
   it('a routine held by the budget waits as its newest firing only', async () => {

@@ -53,7 +53,7 @@ import path from 'node:path';
 import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, botWebApart, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import { inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
-import { WAKE_LIMITS, type WakeItem, type WakeReason } from '../../shared/wake';
+import { WAKE_LIMITS, type RoutineRun, type WakeItem, type WakeReason } from '../../shared/wake';
 import type { BrainAdapter, BrainEvent, BrainImage } from '../deck/BrainAdapter';
 import { USAGE_LIMIT_UNKNOWN_HOLD_MS, findClaudeUsageLimitNotice, parseUsageLimitReset, usageLimitHoldEndsAt } from '../../shared/usageLimit';
 import { emitBotHook } from './botHooks';
@@ -79,9 +79,9 @@ import {
   type WakeRosterEntry,
   type WakeRoutineSummary,
   type WakeTaskFiles,
-  type WakeTaskSummary,
+  type RunTask, type WakeTaskSummary,
 } from './wakePrompt';
-import { routineOfFacts, type WakeQueue } from './wakeQueue';
+import { runOfFacts, type WakeQueue } from './wakeQueue';
 import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
@@ -239,8 +239,10 @@ export interface BotRuntimeDeps {
   resolveFacts?: (ids: readonly string[]) => Fact[];
   /** Resolve fan-out task ids to their ledger rows. */
   resolveTasks?: (taskIds: readonly string[]) => WakeTaskSummary[];
-  /** The routine a fact's task was started in (LedgerDispatch.routineId). */
-  routineOfFact?: (factId: string) => string | null;
+  /** The routine run a fact's task was started in (LedgerDispatch.routineRun). */
+  runOfFact?: (factId: string) => RoutineRun | null;
+  /** Everything such a run started. */
+  runTasks?: (botId: string, run: RoutineRun) => RunTask[];
   /** The files of the bot's done tasks it has not settled, by task id
    *  (bot.rpc.ts wakeTaskFiles). Read before the prompt is built: a task's
    *  folder is named by the daemon. */
@@ -312,8 +314,8 @@ interface RunningTurn {
   offSwitch: boolean;
   /** The BotStatus.ownerMessages last told to the window (pushWaiting). */
   waiting?: string;
-  /** The routine whose own conversation it runs in. */
-  routineId?: string;
+  /** The routine run whose own conversation it is. */
+  routineRun?: RoutineRun;
   /** It started on My Hermes, whatever the profile says since. */
   own: boolean;
   /** Ends the turn's wait on the engine now. */
@@ -1501,16 +1503,27 @@ export class BotRuntime {
     return { ok: true, live };
   }
 
-  /** The routine a wake is a run of, or whose workers it tells of; null for
-   *  any other. */
-  private routineOfWake(item: WakeItem): string | null {
-    if (item.reason.kind === 'routine') return item.reason.routineId;
-    return item.reason.kind === 'facts' && this.deps.routineOfFact ? routineOfFacts(item.reason.factIds, this.deps.routineOfFact) : null;
+  /** The routine run a wake is, or whose workers it tells of or starts; null
+   *  for any other. */
+  private runOfWake(item: WakeItem): RoutineRun | null {
+    const r = item.reason;
+    if (r.kind === 'routine') return { routineId: r.routineId, wakeId: item.id };
+    if (r.kind === 'held_fanout') return r.routineRun ?? null;
+    return r.kind === 'facts' && this.deps.runOfFact ? runOfFacts(r.factIds, this.deps.runOfFact) : null;
   }
 
-  /** The routine whose own conversation the bot's turn runs in, or null. */
-  currentRoutine(botId: string): string | null {
-    return this.running.get(botId)?.routineId ?? null;
+  /** The routine run whose own conversation the bot's turn is, or null. */
+  currentRoutineRun(botId: string): RoutineRun | null {
+    return this.running.get(botId)?.routineRun ?? null;
+  }
+
+  /** What else the run of a wake started, for a wake that is not the run
+   *  itself. */
+  private otherRunTasks(botId: string, item: WakeItem): RunTask[] | null {
+    const run = this.currentRoutineRun(botId);
+    if (!run || item.reason.kind === 'routine') return null;
+    const told = item.reason.kind === 'facts' ? item.reason.factIds.map(taskIdOfFactId) : [];
+    return (this.deps.runTasks?.(botId, run) ?? []).filter((t) => !told.includes(t.taskId));
   }
 
   private async wakeTaskFiles(botId: string, item: WakeItem, forOwner = false): Promise<ReadonlyMap<string, WakeTaskFiles>> {
@@ -1546,7 +1559,7 @@ export class BotRuntime {
         const bringsBack = (c: RoomCard): boolean => maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
           && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake));
         // What a routine wrote after it went to the web: its title alone.
-        const isBare = (c: RoomCard): boolean => c.actor.kind === 'bot' && routineWords(profile.id, c.marks) && !inRoutineOwn(profile.id);
+        const isBare = (c: RoomCard): boolean => c.actor.kind === 'bot' && routineWords(profile.id, c.marks) && !inRoutineOwn(profile.id) && !bringsBack(c);
         const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (isBare(c) || (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c)) ? [c]
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
           : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn || c.marks?.maybeSignedIn ? c.marks : undefined) }] : []));
@@ -1564,8 +1577,6 @@ export class BotRuntime {
           && !this.factRefused(profile, r.trigger, f));
         const taskIds = r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null);
         if (taskIds.length > 0) tasks = (this.deps.resolveTasks?.(taskIds) ?? []).map((t) => ({ ...t, ...taskFiles.get(t.taskId) }));
-        const routineId = this.running.get(profile.id)?.routineId;
-        if (routineId) routine = ports.resolveRoutine?.(routineId) ?? null;
         const parentId = ports.taskHandoff?.(item);
         if (parentId) taskParent = (this.deps.resolveHandoff ?? ports.resolveHandoff)?.(parentId) ?? null;
       } else if (r.kind === 'handoff' || r.kind === 'mention') {
@@ -1573,6 +1584,8 @@ export class BotRuntime {
       } else if (r.kind === 'routine') {
         routine = ports.resolveRoutine?.(r.routineId) ?? null;
       }
+      const run = this.currentRoutineRun(profile.id);
+      if (run && r.kind !== 'routine') routine = ports.resolveRoutine?.(run.routineId) ?? null;
     } catch (err) {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
     }
@@ -1603,7 +1616,8 @@ export class BotRuntime {
         look = null;
       }
     }
-    return buildWakePrompt({ ...extras, item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    const runTasks = this.otherRunTasks(profile.id, item);
+    return buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
   }
 
   private async runTurn(profile: BotProfile, item: WakeItem): Promise<void> {
@@ -1624,8 +1638,8 @@ export class BotRuntime {
     // of the bot's own conversation. It starts clean, and is judged as the
     // bot's own would be.
     // So does the result of a worker such a run started.
-    const routineId = this.routineOfWake(item);
-    const cleanOwn = routineId !== null && ((profile.web === true && profile.engine.kind === 'claude-sdk') || botWebApart(profile)) && !guestWake;
+    const routineRun = this.runOfWake(item);
+    const cleanOwn = routineRun !== null && ((profile.web === true && profile.engine.kind === 'claude-sdk') || botWebApart(profile)) && !guestWake;
     const ownConversation = guestWake || this.googleWake(item) || look || cleanOwn;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
@@ -1665,7 +1679,7 @@ export class BotRuntime {
         && item.reason.fresh === (conversationId(botId) ?? this.deps.sessions.get(botId)?.conversation);
       clearSources(botId);
       const s = this.session(profile, { ephemeral: ownConversation, renew, ...(cleanOwn ? { routine: true } : {}) });
-      if (run && cleanOwn) run.routineId = routineId;
+      if (run && cleanOwn) run.routineRun = routineRun;
       if (s.ok && renew) this.renewedFor.add(item.id);
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
@@ -1766,6 +1780,8 @@ export class BotRuntime {
         ownPrompt = ownHermesPrompt(item.reason.kind === 'human' ? item.reason.text : routine?.prompt ?? '');
       }
       if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
+      // Its prompt tells what the run's other workers reported as well.
+      if (this.otherRunTasks(botId, item)?.some((t) => t.summary && t.tainted)) markConversation(botId, 'tainted');
       // What a signed-in task's worker read reaches this conversation now,
       // a guest's conversation of its own included (a wake of unknown
       // provenance runs there; its marks are never saved). A wake that

@@ -40,6 +40,9 @@ export interface WakeTaskSummary {
   threadId?: string;
 }
 
+/** A task a routine's run started; `tainted`: its report is outside text. */
+export type RunTask = Pick<WakeTaskSummary, 'taskId' | 'title' | 'status' | 'summary'> & { tainted?: true };
+
 /** What wakeTaskFiles adds to a task's summary. */
 export type WakeTaskFiles = Required<Pick<WakeTaskSummary, 'files'>> & Pick<WakeTaskSummary, 'filesLeftOut' | 'threadId'>;
 
@@ -167,7 +170,11 @@ export interface WakePromptInput {
   /** The wake is guest-sourced (wakeTaint.ts wakeGuest): its thread shows
    *  guest cards. Absent: a `guest` wake only. */
   guestCards?: boolean;
-  /** A routine wake's routine (routines.ts), when it could be read. */
+  /** A wake that goes on with a routine's run in a conversation of its own
+   *  (LedgerDispatch.routineRun): what else that run started. */
+  runTasks?: readonly RunTask[];
+  /** A routine wake's routine, or such a run's (routines.ts), when it could be
+   *  read. */
   routine?: WakeRoutineSummary | null;
   /** A look around's context (main/factory/lookAround.ts): what to look for
    *  in the owner's words, and the titles still listed, started lately or
@@ -290,6 +297,8 @@ export interface WakeClock {
 export interface WakeRoutineSummary {
   routineId: string;
   title: string;
+  /** It is paused now. */
+  paused?: true;
   /** What the bot asked to be told when it fires (the bot's own words). */
   prompt: string;
   /** e.g. "every 60 min", "daily at 09:00". */
@@ -678,9 +687,6 @@ export function buildWakePrompt(input: WakePromptInput): string {
             + 'Do not recreate its steps with fanout_start. Completed steps stay completed; a blocked workflow needs review, not redispatch.',
         );
       }
-      if (input.routine) {
-        lines.push('', `A run of your routine "${input.routine.title}" (${input.routine.schedule}) started this work, in a conversation of its own that is over; this one is new. Go on with what the routine asks for. What you wrote for it:`, fenceData(input.routine.prompt, 'routine'));
-      }
       const parent = input.taskParent;
       if (parent && !parent.answered) {
         lines.push(
@@ -701,6 +707,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
       break;
     }
   }
+  if (input.runTasks) lines.push(...runLines(input.routine ?? null, input.runTasks));
   if (r.kind === 'human' && r.room) {
     const replies = input.runReplies ?? [];
     if (replies.length > 0) {
@@ -796,6 +803,22 @@ function workerEngineLine(profile: BotProfile): string {
   const name = botWorkerAgentLabel(w?.agent ?? DEFAULT_BOT_WORKER_AGENT);
   const detail = w ? [w.model, w.effort ? `${w.effort} effort` : undefined].filter(Boolean).join(', ') : '';
   return `Your fan-out workers run on ${name}${detail ? ` (${detail})` : ''}${w ? ', as set in your profile' : ' (the default; the owner can change it in your profile)'}; you do not choose it.`;
+}
+
+/** A wake that goes on with a routine's run: the run's own conversation is
+ *  gone, so what the routine is for and what else it started is said here. */
+function runLines(routine: WakeRoutineSummary | null, others: readonly RunTask[]): string[] {
+  const out = [''];
+  if (!routine || routine.paused) {
+    out.push(`A run of ${routine ? `your routine "${routine.title}", which is paused now,` : 'a routine of yours that is gone'} started this work. Post what came of it when it is of use to the owner, and start nothing more for it.`);
+  } else {
+    out.push(`A run of your routine "${routine.title}" (${routine.schedule}) started this work, in a conversation of its own that is over; this one is new. Go on with what the routine asks for, and do not start again what the run already started. What you wrote for it:`, fenceData(routine.prompt, 'routine'));
+  }
+  if (others.length > 0) {
+    out.push('', `What else that run started (${others.length}):`, fenceData(JSON.stringify(others.map(({ tainted: _t, ...t }) => t), null, 2), 'tasks'));
+    if (others.some((t) => t.status === 'working' || t.status === 'submitted')) out.push('Some of it is still being worked on. When the routine needs the results together, end this turn without posting: each wakes you when it is done, with what the others reported.');
+  }
+  return out;
 }
 
 /** A `bot.notice` fact: main's own words, plain; a quoted error is data. */
