@@ -1029,6 +1029,43 @@ describe('a channel mention\'s notice left in the box', () => {
     }
   });
 
+  it('a key that answered a dialog over the box ended the hold, the notice is still there: not settled', async () => {
+    const wiring = harness();
+    await leave(wiring);
+    out(false);
+    answers = [{ tier: 'none', reason: 'composer-busy', pasteShown: false }];
+    const res = await send(wiring);
+    expect(mentionNudgeSettled(res as never)).toBe(false);
+    answers = [PROCESS];
+    draft['pty-a'] = true;
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(false);
+    // Submitted now.
+    draft['pty-a'] = false;
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
+    expect(written()).toEqual([PASTE]);
+  });
+
+  it('left while the daemon did not answer: its id proves nothing, so it is typed again', async () => {
+    const wiring = harness();
+    onPresence = (phase) => { if (phase === 'enter') unreadable = 2; };
+    await leave(wiring);
+    onPresence = () => undefined;
+    unreadable = 0;
+    out(false);
+    expect(await send(wiring)).toMatchObject({ ok: true });
+  });
+
+  it('two mentions in one notice, then one of them alone: neither is typed again', async () => {
+    const wiring = harness();
+    const both = { senderMentions: [{ channelId: 'ch-1', seq: 4 }, { channelId: 'ch-1', seq: 5 }] };
+    answers = [PROCESS, PROCESS, NOT_SHOWN];
+    await send(wiring, both);
+    answers = [PROCESS];
+    out(false);
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
+    expect(written()).toEqual([PASTE]);
+  });
+
   it('still there and not taken back: refused, and tried again later', async () => {
     const wiring = harness();
     await leave(wiring);
@@ -1045,8 +1082,10 @@ describe('a channel mention\'s notice left in the box', () => {
       ['new agent', (w: ReturnType<typeof harness>) => { out(false); w.agentEnded('pty-a'); }],
       ['daemon started again', () => { epoch = 'e2'; daemonHold!.ids = {}; daemonHold!.held = {}; }],
       ['pane torn down', () => { out(false); dropped('pty-a'); }],
+      ['another agent', () => { out(false); paneAgent = 'Claude Code 2'; }],
     ] as const) {
       epoch = 'e1';
+      paneAgent = 'Claude Code';
       daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
       writes = [];
       keys = {};
