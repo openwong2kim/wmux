@@ -5653,6 +5653,7 @@ export const zh = {
   'schedules.routines.paused.files.disconnected': "已暂停（文件夹未连接）",
   'schedules.routines.paused.files.switched_off': "已暂停（文件工具已关闭）",
   'schedules.routines.paused.files.many': "已暂停（文件夹中文件过多）",
+  'schedules.routines.paused.files.newer': "已暂停（列表来自更新版本的 wmux）",
   'schedules.routines.done.fired': "已完成",
   'schedules.routines.done.missed': "已错过（未运行）",
   'schedules.cancel': "取消",

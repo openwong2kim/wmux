@@ -90,8 +90,9 @@ export interface RoutineQuietHours { start: string; end: string; }
 export type RoutinePauseReason = 'bot' | 'owner' | 'stop' | 'park' | 'off' | 'refused' | 'files';
 
 /** Why a folder is not watched any more: it is not connected to the bot, the
- *  bot's file tools are off, or it holds more names than are looked at. */
-export type RoutineFilesStop = 'disconnected' | 'switched_off' | 'many';
+ *  bot's file tools are off, it holds more names than are looked at, or a
+ *  newer wmux wrote what is known of it. */
+export type RoutineFilesStop = 'disconnected' | 'switched_off' | 'many' | 'newer';
 
 /** How a one-time routine ended: it fired, or its time passed unfired (the
  *  app was off for longer than the grace window, or the bot could not run). */

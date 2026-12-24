@@ -6135,6 +6135,7 @@ export const ko = {
   'schedules.routines.paused.files.disconnected': "멈춤 (폴더 연결 해제됨)",
   'schedules.routines.paused.files.switched_off': "멈춤 (파일 도구 꺼짐)",
   'schedules.routines.paused.files.many': "멈춤 (폴더에 파일이 너무 많음)",
+  'schedules.routines.paused.files.newer': "멈춤 (더 새로운 wmux가 만든 목록)",
   'schedules.routines.done.fired': "완료",
   'schedules.routines.done.missed': "놓침 (실행 안 됨)",
   'schedules.routines.pause': "멈추기",

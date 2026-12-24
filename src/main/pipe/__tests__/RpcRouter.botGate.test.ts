@@ -350,6 +350,26 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
     }
   });
 
+  it('a turn that new files started talks with its room and proposes; hand-offs, workers, memory and approvals are refused', async () => {
+    tracker(() => item({ kind: 'routine', routineId: 'r-1', dueAt: 1, files: true }));
+    router.register('folder.propose' as RpcMethod, async (_params, ctx) => { seen.push({ method: 'folder.propose' as RpcMethod, ctx }); return { ok: true }; });
+    const refusals: BotRefusal[] = [];
+    const off = router.onBotRefused((r) => refusals.push(r));
+    const token = mintBotToken(VERIFIER);
+    const refused = ['handoff.send', 'task.fanout.start', 'bot.workerMessage', 'memory.update', 'routine.set', 'skill.propose', 'botApproval.request', 'pr.read'];
+    try {
+      for (const method of ['room.post', 'room.read', 'folder.propose']) expect(await call(method, token), method).toMatchObject({ ok: true });
+      for (const method of refused) expect((await call(method, token)).ok, method).toBe(false);
+      expect(refusals.map((r) => [r.method, r.reason])).toEqual(refused.map((m) => [m, 'files']));
+      // A routine of another kind is not held to it.
+      tracker(() => item({ kind: 'routine', routineId: 'r-1', dueAt: 1 }));
+      expect(await call('memory.update', token)).toMatchObject({ ok: true });
+    } finally {
+      off();
+      revokeCommanderToken(token);
+    }
+  });
+
   it('the same bot in an owner turn is not gated by it', async () => {
     tracker(() => item({ kind: 'human', text: 'hi', source: 'desktop' }));
     const token = mintBotToken(VERIFIER);

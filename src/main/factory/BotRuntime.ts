@@ -83,7 +83,7 @@ import {
 } from './wakePrompt';
 import type { WakeQueue } from './wakeQueue';
 import { redactStoredSecrets } from './secretRedaction';
-import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
+import { noteFilesTurn, ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
 import { noteOwnerAddresses, noteOwnerCards } from './webAddresses';
@@ -361,9 +361,11 @@ export interface BotRuntimePorts {
   factAuthorRefused?: (profile: BotProfile, trigger: BotTrigger, fact: Fact) => boolean;
   /** A routine as its wake shows it (the routines module). */
   resolveRoutine?: (routineId: string) => WakeRoutineSummary | null;
-  /** The new files of a `files` routine's wake `dueAt` (fileWatch.ts); null:
-   *  a routine of another kind. */
-  routineFiles?: (routineId: string, dueAt: number) => FilesForWake | null;
+  /** The new files of a `files` routine's wake `dueAt` (fileWatch.ts): asked
+   *  once a turn, right before it begins. */
+  routineFiles?: (routineId: string, dueAt: number) => FilesForWake;
+  /** The owner cut that turn: its files are not handed over again. */
+  routineFilesCut?: (routineId: string, dueAt: number) => void;
   /** The handoff a task wake answers (the one its tasks were started
    *  for), or null. */
   taskHandoff?: (item: WakeItem) => string | null;
@@ -1596,7 +1598,7 @@ export class BotRuntime {
     // bot's own would be.
     // Also one started by new files, whatever the bot may do: their names are
     // somebody else's words.
-    const files = item.reason.kind === 'routine' ? ports.routineFiles?.(item.reason.routineId, item.reason.dueAt) ?? null : null;
+    const files: FilesForWake | null = item.reason.kind === 'routine' && item.reason.files ? ports.routineFiles?.(item.reason.routineId, item.reason.dueAt) ?? { ok: false } : null;
     const cleanOwn = item.reason.kind === 'routine' && (profile.web === true || files !== null) && profile.engine.kind === 'claude-sdk' && !guestWake;
     const ownConversation = guestWake || this.googleWake(item) || look || cleanOwn;
     const own = isOwnHermesEngine(profile.engine);
@@ -1713,6 +1715,7 @@ export class BotRuntime {
       // is on its conversation, before they are.
       if (files?.ok) {
         if (!s.live.ephemeral) throw new Error('new files run in a conversation of their own');
+        noteFilesTurn(item.id, files.folder);
         markConversation(botId, 'tainted');
         await noteConversationSaved(botId, ['connectedRead', ...(files.noSearch ? ['noSearch' as const] : [])]);
       }
@@ -1923,6 +1926,7 @@ export class BotRuntime {
     const at = this.now();
     const startedAt = this.running.get(botId)?.startedAt;
     this.running.delete(botId);
+    noteFilesTurn(item.id, null);
     // Quitting: the item stays `running` on disk, so the next start marks it
     // interrupted (R8) instead of replaying it.
     if (this.disposed) return;
@@ -1972,6 +1976,7 @@ export class BotRuntime {
       }
     } else if (outcome === 'interrupted') {
       this.deps.queue.interrupt(item.id);
+      if (item.reason.kind === 'routine' && item.reason.files) ports.routineFilesCut?.(item.reason.routineId, item.reason.dueAt);
       // Cut by the off switch: reported like a turn a quit cut (R8).
       if (offSwitch) {
         emitBotHook({

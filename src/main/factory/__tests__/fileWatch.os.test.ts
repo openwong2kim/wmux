@@ -60,7 +60,7 @@ describe('what is new in a folder', () => {
     s.base = 'missed';
     expect(look(f('old.pdf'), f('while.pdf'), f('growing.pdf', { size: 1 }))).toEqual([]);
     expect(look(f('old.pdf'), f('while.pdf'), f('growing.pdf', { size: 2 }), f('now.pdf'))).toEqual(['missed while.pdf']);
-    expect(look(f('old.pdf'), f('while.pdf'), f('growing.pdf', { size: 2 }), f('now.pdf'))).toEqual(['growing.pdf', 'now.pdf']);
+    expect(look(f('old.pdf'), f('while.pdf'), f('growing.pdf', { size: 2 }), f('now.pdf'))).toEqual(['missed growing.pdf', 'now.pdf']);
   });
 
   it('leaves hidden, closed and the system\'s names out', () => {
@@ -106,6 +106,7 @@ describe('a files routine', () => {
   let wakes: WakeItem[];
   let blocked: boolean;
   let placed: Array<{ p: string; id: string; size: number }>;
+  let more: BotRoutine[];
   let at: ReturnType<FileWatchDeps['folder']>;
   let queued: boolean;
   const pauseFiles = vi.fn((_id: string, why: never) => { routine = { ...routine, state: 'paused', paused: { reason: 'files', at: now, files: why } }; });
@@ -114,25 +115,28 @@ describe('a files routine', () => {
   const make = (over: Partial<FileWatchDeps> = {}) => new FileWatch({
     dir: path.join(dir, 'watch'),
     routines: {
-      list: () => [routine],
+      list: () => [routine, ...more],
       pauseFiles: pauseFiles as never,
       fireFiles: (id, dueAt) => {
         if (!queued) return false;
         // Saved before it is queued.
         expect(JSON.parse(fs.readFileSync(path.join(dir, 'watch', `${id}.json`), 'utf8'))).toMatchObject({ batch: { dueAt } });
-        wakes.push({ id: `w-${wakes.length}`, botId: BOT, workspaceId: 'ws', reason: { kind: 'routine', routineId: id, dueAt }, priority: 2, enqueuedAt: now, attempts: 0, state: 'queued' });
+        wakes.push({ id: `w-${wakes.length}`, botId: BOT, workspaceId: 'ws', reason: { kind: 'routine', routineId: id, dueAt, files: true }, priority: 2, enqueuedAt: now, attempts: 0, state: 'queued' });
         return true;
       },
     },
-    wakes: () => ({ list: () => wakes }) as never,
+    wakes: () => ({ list: (q: { states?: WakeState[] } = {}) => wakes.filter((w) => !q.states || q.states.includes(w.state)) }) as never,
     folder: () => at,
-    changes: () => ({ waitsIn: () => blocked, placed: (p: string) => placed.filter((x) => x.p === p) }) as never,
+    changes: () => ({ waitsIn: () => blocked, placed: () => (p: string) => placed.filter((x) => x.p === p) }) as never,
     now: () => now,
     ...over,
   });
   const looks = async (k = 1, w = watch) => { for (let i = 0; i < k; i++) { now += FILE_WATCH.LOOK_MS; await w.look(); } };
   const names = () => { const w = wakes.at(-1); const x = w?.reason.kind === 'routine' ? watch.forWake(ID, w.reason.dueAt) : null; return x?.ok ? x.names.map((q) => JSON.parse(q) as string).sort() : null; };
   const last = (state: WakeState, more: Partial<WakeItem> = {}) => { Object.assign(wakes.at(-1)!, { state, ...more }); };
+
+  /** Its turn had the names and is through. */
+  const done = () => { names(); last('done'); };
 
   beforeEach(async () => {
     dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-watch-')));
@@ -143,6 +147,7 @@ describe('a files routine', () => {
     wakes = [];
     blocked = false;
     placed = [];
+    more = [];
     queued = true;
     at = { ok: true, noSearch: true, readOnly: false };
     pauseFiles.mockClear();
@@ -207,10 +212,10 @@ describe('a files routine', () => {
     expect(wakes).toEqual([]);
     await looks();
     expect(names()).toEqual(['a.pdf']);
-    for (let i = 0; i < 8; i++) { last('done'); put(`n${i}.pdf`); await looks(2); }
+    for (let i = 0; i < 8; i++) { done(); put(`n${i}.pdf`); await looks(2); }
     expect(wakes).toHaveLength(FILE_WATCH.PER_HOUR);
     expect(watch.counts(ID)).toMatchObject({ waiting: 3 });
-    last('done');
+    done();
     now += 3_600_000;
     await looks();
     expect(names()).toEqual(['n5.pdf', 'n6.pdf', 'n7.pdf']);
@@ -226,7 +231,7 @@ describe('a files routine', () => {
     last('interrupted');
     put('while closed.pdf');
     let read = false;
-    watch = make({ changes: () => (read ? { waitsIn: () => blocked, placed: () => [] } : null) });
+    watch = make({ changes: () => (read ? { waitsIn: () => blocked, placed: () => () => [] } : null) as never });
     // The journals are read a moment after the start.
     await looks(2);
     expect(wakes).toHaveLength(2);
@@ -334,6 +339,121 @@ describe('a files routine', () => {
     routine = { ...routine, schedule: { kind: 'interval', everyMs: 3_600_000 } };
     await looks();
     expect(fs.readdirSync(path.join(dir, 'watch'))).toEqual([]);
+  });
+
+  it('after a restart no wake is called ready before its files are read, and a turn that did not get them loses none', async () => {
+    put('a.pdf');
+    await looks(2);
+    // Restored, started and ended before anybody read the names.
+    watch = make();
+    watch.start();
+    expect(watch.ready()).toBe(false);
+    expect(watch.forWake(ID, (wakes[0].reason as { dueAt: number }).dueAt)).toEqual({ ok: false });
+    last('done');
+    await watch.look();
+    expect(watch.ready()).toBe(true);
+    await looks();
+    expect([wakes.length, names()]).toEqual([2, ['a.pdf']]);
+    // Closed right after a turn that had them: not handed over again.
+    await looks();
+    last('done');
+    watch.dispose();
+    watch = make();
+    await looks(3);
+    expect(wakes).toHaveLength(2);
+  });
+
+  it('two of one bot on one folder go one after the other, and a change proposed meanwhile keeps the turn from starting', async () => {
+    routine = { ...routine, schedule: { kind: 'files', folder, endings: ['pdf'] } };
+    more = [{ ...routine, id: 'r-00000002', schedule: { kind: 'files', folder, endings: ['csv'] } }];
+    await looks(2);
+    put('a.pdf');
+    put('b.csv');
+    await looks(3);
+    expect(wakes.map((w) => (w.reason as { routineId: string }).routineId)).toEqual([ID]);
+    // The owner's own turn proposed something there while the wake waited.
+    blocked = true;
+    expect(names()).toBeNull();
+    last('done');
+    await looks(2);
+    expect([wakes.length, watch.counts(ID)]).toEqual([1, { waiting: 1, missed: 0 }]);
+    blocked = false;
+    await looks();
+    expect(names()).toEqual(['a.pdf']);
+    // Its own proposal does not take the files from a turn that is tried again.
+    blocked = true;
+    expect(names()).toEqual(['a.pdf']);
+    last('done');
+    blocked = false;
+    await looks(2);
+    expect(wakes.map((w) => (w.reason as { routineId: string }).routineId)).toEqual([ID, ID, 'r-00000002']);
+  });
+
+  it('is read from the backup when a crash left only that, and a newer wmux\'s file is not written over', async () => {
+    blocked = true;
+    put('a.pdf');
+    await looks(2);
+    blocked = false;
+    const file = path.join(dir, 'watch', `${ID}.json`);
+    fs.renameSync(file, `${file}.bak`);
+    watch = make();
+    await looks();
+    expect(names()).toEqual(['a.pdf']);
+    const newer = JSON.stringify({ version: 2, other: true });
+    fs.writeFileSync(file, newer);
+    watch = make();
+    await looks(2);
+    expect(pauseFiles).toHaveBeenLastCalledWith(ID, 'newer');
+    expect(fs.readFileSync(file, 'utf8')).toBe(newer);
+    expect(watch.ready()).toBe(true);
+  });
+
+  it('runs a turn again only with what is still there, also under a new name, and none when nothing is', async () => {
+    put('a.pdf');
+    put('b.pdf');
+    await looks(2);
+    last('running');
+    fs.renameSync(path.join(folder, 'a.pdf'), path.join(folder, 'renamed.pdf'));
+    fs.rmSync(path.join(folder, 'b.pdf'));
+    await looks();
+    last('dropped', { dropped: { code: 'expired' } });
+    await looks(2);
+    expect([wakes.length, names()]).toEqual([2, ['renamed.pdf']]);
+    fs.rmSync(path.join(folder, 'renamed.pdf'));
+    last('dropped', { dropped: { code: 'expired' } });
+    await looks(4);
+    expect(wakes).toHaveLength(2);
+    expect(watch.counts(ID)).toEqual({ waiting: 0, missed: 0 });
+  });
+
+  it('a stop is noted at once, and wakes of a clock that ran ahead do not count', async () => {
+    put('a.pdf');
+    await looks(2);
+    const { dueAt } = wakes[0].reason as { dueAt: number };
+    names();
+    watch.cut(ID, dueAt + 1);
+    expect(watch.counts(ID)).toEqual({ waiting: 1, missed: 0 });
+    watch.cut(ID, dueAt);
+    expect(watch.counts(ID)).toEqual({ waiting: 0, missed: 1 });
+    last('interrupted');
+    for (let i = 0; i < 5; i++) { put(`n${i}.pdf`); await looks(2); done(); }
+    expect(wakes).toHaveLength(FILE_WATCH.PER_HOUR);
+    now -= 5 * 3_600_000;
+    put('later.pdf');
+    await looks(2);
+    expect(names()).toEqual(['later.pdf']);
+  });
+
+  it('what was there when it was made stays known when wmux closes before that was whole', async () => {
+    routine = { ...routine, id: 'r-00000003' };
+    put('early.pdf', 'part');
+    await looks();
+    watch = make();
+    put('early.pdf', 'part and more');
+    put('closed.pdf');
+    await looks(3);
+    expect(wakes).toEqual([]);
+    expect(watch.counts('r-00000003')).toEqual({ waiting: 0, missed: 1 });
   });
 
   it('with none, there is no timer and no process', async () => {

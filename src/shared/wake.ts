@@ -35,7 +35,7 @@ export type WakeReason =
   | { kind: 'manual'; by: 'human' }
   /** One firing of the bot's own routine (shared/botRoutine.ts). `dueAt`
    *  is the slot it fired for (a missed slot fires once, at its latest). */
-  | { kind: 'routine'; routineId: string; dueAt: number }
+  | { kind: 'routine'; routineId: string; dueAt: number; files?: true }
   /** Another bot's room card named this bot in `mentions`
    *  (RoomPostParams). Main routes it as a handoff `to:{kind:'bot', botId}`
    *  so the chain's runId / depth / per-run caps apply; `handoffId` is that

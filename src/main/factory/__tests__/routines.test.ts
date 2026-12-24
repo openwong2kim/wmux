@@ -126,7 +126,7 @@ describe('a routine started by new files', () => {
     expect(r.store.tick()).toEqual([]);
     expect(r.store.runNow(A, 'r-files0001')).toMatchObject({ ok: false });
     expect(r.store.fireFiles('r-files0001', clock)).toBe(true);
-    expect(r.wakes).toMatchObject([{ reason: { kind: 'routine', routineId: 'r-files0001', dueAt: clock }, priority: 2 }]);
+    expect(r.wakes).toMatchObject([{ reason: { kind: 'routine', routineId: 'r-files0001', dueAt: clock, files: true }, priority: 2, threadId: `dm:${A}` }]);
     expect(r.facts[0].payload).toEqual({ routineId: 'r-files0001', title: 'Sort', dueAt: clock });
     // A wake the queue let go of is tried again, with no card at every try.
     r.store.couldNotStart({ id: 'w', botId: A, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-files0001', dueAt: clock }, priority: 2, enqueuedAt: 1, attempts: 0, state: 'dropped', dropped: { code: 'queue_full' } });

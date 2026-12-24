@@ -6481,6 +6481,7 @@ export const pl = {
   'schedules.routines.paused.files.disconnected': "Wstrzymana (folder odłączony)",
   'schedules.routines.paused.files.switched_off': "Wstrzymana (narzędzia plikowe wyłączone)",
   'schedules.routines.paused.files.many': "Wstrzymana (za dużo plików w folderze)",
+  'schedules.routines.paused.files.newer': "Wstrzymana (lista z nowszej wersji wmux)",
   'schedules.routines.done.fired': "Wykonana",
   'schedules.routines.done.missed': "Pominięta (nie uruchomiono)",
   'schedules.routines.pause': "Wstrzymaj",

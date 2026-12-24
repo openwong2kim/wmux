@@ -70,7 +70,7 @@ import { runningOwnerCardProof, runningOwnerWords, type OwnerCardProof } from '.
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
 import { getBotDirectory, getBotStore } from '../../factory/botStore';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
-import { FileWatch, type FileWatchDeps, type WatchedFolder } from '../../factory/fileWatch';
+import { FileWatch, setFileWatch, type FileWatchDeps, type WatchedFolder } from '../../factory/fileWatch';
 import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
@@ -414,6 +414,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         return;
       }
       setRoutineStore(store);
+      setFileWatch(files);
       setBotRuntimePorts({
         resolveRoutine: (routineId) => {
           const r = getRoutineStore()?.get(routineId);
@@ -432,6 +433,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
             : null;
         },
         routineFiles: (routineId, dueAt) => files.forWake(routineId, dueAt),
+        routineFilesCut: (routineId, dueAt) => files.cut(routineId, dueAt),
         onBotLifecycle: (botId, event) => onBotLifecycle(getRoutineStore(), botId, event),
         pauseRefusedRoutine: (botId, routineId) => getRoutineStore()?.pauseRefused(botId, routineId) ?? false,
       });
@@ -480,6 +482,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         powerMonitor.off('suspend', sleep);
         powerMonitor.off('resume', wake);
         files.dispose();
+        setFileWatch(null);
         if (firstResume) clearTimeout(firstResume);
       };
     },

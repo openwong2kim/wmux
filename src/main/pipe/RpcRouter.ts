@@ -13,8 +13,8 @@ import { METHOD_CAPABILITY, isAlwaysEnforcedMethod, type RequiredCapability } fr
 import { isLocalExternalWireContext } from '../mcp/rpcProvenance';
 import { noteCommanderTokenUse, resolveCommanderToken } from '../deck/commanderTrust';
 import { COMMANDER_TEARDOWN_DENY } from '../../shared/commanderSurface';
-import { GUEST_SAFE_RPC, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_RPC, LOOK_TURN_SURFACE_REFUSAL, botSurfaceRefusal, type BotRefusal } from '../../shared/botSurface';
-import { guestGateProvenance, lookGate } from '../factory/wakeTaint';
+import { FILES_SAFE_RPC, FILES_TURN_SURFACE_REFUSAL, GUEST_SAFE_RPC, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_RPC, LOOK_TURN_SURFACE_REFUSAL, botSurfaceRefusal, type BotRefusal } from '../../shared/botSurface';
+import { filesTurn, guestGateProvenance, lookGate } from '../factory/wakeTaint';
 import type { EnforcementMode } from '../mcp/enforcementMode';
 import type { ApprovalQueue } from '../mcp/ApprovalQueue';
 import {
@@ -488,6 +488,15 @@ export class RpcRouter {
             id: request.id,
             ok: false,
             error: `method ${request.method}: ${LOOK_TURN_SURFACE_REFUSAL}`,
+          };
+        }
+        // One started by new files: only FILES_SAFE_RPC passes.
+        if (!FILES_SAFE_RPC.has(request.method) && filesTurn(binding.bot.botId)) {
+          this.notifyBotRefused({ at: Date.now(), bot: { ...binding.bot }, method: request.method, reason: 'files' });
+          return {
+            id: request.id,
+            ok: false,
+            error: `method ${request.method}: ${FILES_TURN_SURFACE_REFUSAL}`,
           };
         }
       }

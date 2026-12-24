@@ -94,15 +94,15 @@ describe('a proposal', () => {
     const v = await proposed(c, [{ move: from, to }]);
     expect([c.waitsIn(BOT, down), c.waitsIn(BOT, path.join(docs, 'Bills')), c.waitsIn(BOT, path.join(dir, 'elsewhere')), c.waitsIn('bot-0000000b', down)]).toEqual([true, true, false, false]);
     // Nothing was done there yet.
-    expect(c.placed(from)).toEqual([]);
+    expect(c.placed()(from)).toEqual([]);
     const save = (c as unknown as { save: (x: { steps: Array<{ status: string }> }) => Promise<void> }).save.bind(c);
-    vi.spyOn(c as unknown as { save: typeof save }, 'save').mockImplementation(async (x) => { if (x.steps[0].status === 'doing') during = c.placed(to); await save(x); });
+    vi.spyOn(c as unknown as { save: typeof save }, 'save').mockImplementation(async (x) => { if (x.steps[0].status === 'doing') during = c.placed()(to); await save(x); });
     expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied' } });
     const one = [{ id: contentHash('bill'), size: 4 }];
-    expect([during, c.placed(from), c.placed(to), c.waitsIn(BOT, down)]).toEqual([one, one, one, false]);
+    expect([during, c.placed()(from), c.placed()(to), c.waitsIn(BOT, down)]).toEqual([one, one, one, false]);
     await free(c);
     await c.putBack(v.id);
-    expect(c.placed(from)).toEqual(one);
+    expect(c.placed()(from)).toEqual(one);
   });
 
   it('is only for a turn that may write, folders not set to read only, and names that are open there, old and new', async () => {

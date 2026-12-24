@@ -283,11 +283,20 @@ export class FolderChanges {
     return [...this.all.values()].some((c) => c.botId === botId && ['pending', 'applying', 'stopped', 'undoing'].includes(c.state) && overlap(c.roots, [folder]));
   }
 
-  /** The files that a step of any bot's change took from `p` or put there, from
-   *  the moment it began. */
-  placed(p: string): Array<{ id: string; size: number }> {
-    const key = keyOf(p);
-    return [...this.all.values()].flatMap((c) => c.steps.filter((s) => s.status !== 'todo' && [s.to, ...(s.from ? [s.from] : [])].some((e) => keyOf(abs(e)) === key)).map((s) => ({ id: s.id, size: s.size })));
+  /** The files that a step of any bot's change took from a path or put there,
+   *  from the moment it began: asked by the path, as it is now. */
+  placed(): (p: string) => ReadonlyArray<{ id: string; size: number }> {
+    const at = new Map<string, Array<{ id: string; size: number }>>();
+    for (const c of this.all.values()) {
+      for (const s of c.steps) {
+        if (s.status === 'todo') continue;
+        for (const e of [s.to, ...(s.from ? [s.from] : [])]) {
+          const key = keyOf(abs(e));
+          at.set(key, [...(at.get(key) ?? []), { id: s.id, size: s.size }]);
+        }
+      }
+    }
+    return (p) => at.get(keyOf(p)) ?? [];
   }
 
   // ── The bot ───────────────────────────────────────────────────────────────

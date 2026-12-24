@@ -152,7 +152,8 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
     case 'manual':
       return r.by === 'human' ? { kind: 'manual', by: 'human' } : null;
     case 'routine':
-      return boundedId(r.routineId) && Number.isSafeInteger(r.dueAt) ? { kind: 'routine', routineId: r.routineId, dueAt: r.dueAt as number } : null;
+      if (r.files !== undefined && r.files !== true) return null;
+      return boundedId(r.routineId) && Number.isSafeInteger(r.dueAt) ? { kind: 'routine', routineId: r.routineId, dueAt: r.dueAt as number, ...(r.files === true ? { files: true as const } : {}) } : null;
     case 'mention':
       return boundedId(r.cardId) && boundedId(r.handoffId) && typeof r.fromBotId === 'string' && BOT_ID_RE.test(r.fromBotId)
         ? { kind: 'mention', cardId: r.cardId, handoffId: r.handoffId, fromBotId: r.fromBotId }

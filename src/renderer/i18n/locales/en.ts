@@ -6553,6 +6553,7 @@ export const en = {
   'schedules.routines.paused.files.disconnected': "Paused (folder not connected)",
   'schedules.routines.paused.files.switched_off': "Paused (file tools off)",
   'schedules.routines.paused.files.many': "Paused (too many files in the folder)",
+  'schedules.routines.paused.files.newer': "Paused (its list is from a newer wmux)",
   'schedules.routines.done.fired': "Done",
   'schedules.routines.done.missed': "Missed (not run)",
   'schedules.routines.pause': "Pause",

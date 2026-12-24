@@ -103,7 +103,9 @@ const FILES_STOPS: Readonly<Record<RoutineFilesStop, string>> = {
   disconnected: 'Its folder is not connected to the bot any more.',
   switched_off: 'The bot\'s file tools are switched off.',
   many: 'Its folder holds more names than wmux watches (20,000).',
+  newer: 'A newer version of wmux keeps the list of its files, and this one does not write over it.',
 };
+const FILES_MAY = 'In a run it reads only that folder, sees the names in your other connected folders, writes only to you in this chat, and changes nothing there without your approval.';
 const DONE_REASONS: readonly RoutineDoneReason[] = ['fired', 'missed'];
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 /** An ISO 8601 date and time (seconds optional; no offset = local time). */
@@ -940,9 +942,10 @@ export class RoutineStore {
       const item = this.deps.wakes()?.enqueue({
         botId: bot.id,
         workspaceId: bot.workspaceId,
-        reason: { kind: 'routine', routineId: r.id, dueAt },
+        reason: { kind: 'routine', routineId: r.id, dueAt, ...(r.schedule.kind === 'files' ? { files: true as const } : {}) },
         priority: 2,
-        threadId: r.threadId ?? GENERAL_THREAD,
+        // One started by new files talks with the owner alone.
+        threadId: r.schedule.kind === 'files' ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD,
       });
       return !!item;
     } catch (err) {
@@ -1008,7 +1011,7 @@ export class RoutineStore {
 
   private card(r: StoredRoutine, actor: Party, verb: string, why?: string): void {
     try {
-      const threadId = (r.threadId ?? GENERAL_THREAD) as ThreadId;
+      const threadId = (r.schedule.kind === 'files' ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD) as ThreadId;
       const replyTo = actor.kind === 'bot' ? this.deps.replyTo?.(actor.botId, r.workspaceId, threadId) : undefined;
       this.deps.rooms()?.append({
         workspaceId: r.workspaceId,
@@ -1016,7 +1019,7 @@ export class RoutineStore {
         kind: 'routine',
         actor,
         title: `${verb}: ${r.title}`,
-        body: `${why ? `${why}\n\n` : ''}${scheduleLabel(r.schedule)}${r.quietHours && (r.schedule.kind === 'interval' || r.schedule.kind === 'files') ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}\n\n${r.prompt}`,
+        body: `${why ? `${why}\n\n` : ''}${scheduleLabel(r.schedule)}${r.quietHours && (r.schedule.kind === 'interval' || r.schedule.kind === 'files') ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}${r.schedule.kind === 'files' ? `\n${FILES_MAY}` : ''}\n\n${r.prompt}`,
         refs: { routineId: r.id, botId: r.botId },
       }, replyTo ? { replyTo } : undefined);
     } catch (err) {

@@ -6,6 +6,7 @@ import type { BotBinding, BotProfile, BotRole } from '../../../../shared/bot';
 import type { Fact, FactDraft } from '../../../../shared/facts';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem } from '../../../../shared/wake';
+import { WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
 import { ROOM_LIMITS, type RoomCard, type ThreadId } from '../../../../shared/room';
 
 const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
@@ -886,6 +887,26 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       .toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mentions no other bot') });
     // The same bot without the narrowed token is not confined by this rule.
     expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: true });
+  });
+
+  it('in a turn that new files started a bot posts only in its own 1:1 and mentions no bot', async () => {
+    const mine = bot('ws1', 'lead');
+    const dev = bot('ws1', 'lead');
+    const s = setup([mine, dev]);
+    const clean = { ...s.deps, signedIn: () => false };
+    const dm = `dm:${mine.id}`;
+    s.wake.thread = dm;
+    s.wake.id = { wakeId: 'w-files', attempt: 1 };
+    const item: WakeItem = { id: 'w-files', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1, files: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
+    const runningWake = () => ({ item, startedAt: 1 });
+    setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+    try {
+      expect(await handleRoomPost({ kind: 'status', title: 'Two bills' }, asBot(mine), clean)).toMatchObject({ ok: true, card: { threadId: dm } });
+      expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('only in your 1:1') });
+      expect(await handleRoomPost({ kind: 'status', title: 'over to you', mentions: [dev.id] }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mention no other bot') });
+    } finally {
+      setWakeTaint(null);
+    }
   });
 
   it('a question keeps the marks it was asked with, whatever conversation runs when its cards are written', async () => {
