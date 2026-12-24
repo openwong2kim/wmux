@@ -1255,7 +1255,7 @@ describe('BotRuntime', () => {
     let fail = false;
     const adapters: FakeAdapter[] = [];
     const r = rig({ engines: (): ReturnType<BotEngineFactory> => {
-      if (fail) return { ok: false, message: 'claude is missing' };
+      if (fail) return { ok: false, code: 'engine_unavailable', message: 'claude is missing' };
       adapters.push(new FakeAdapter('manual'));
       return { ok: true, adapter: adapters.at(-1)! };
     } });
