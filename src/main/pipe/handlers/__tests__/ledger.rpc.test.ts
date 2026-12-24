@@ -5,7 +5,7 @@ import path from 'node:path';
 import { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { registerLedgerRpc } from '../ledger.rpc';
 import type { RpcContext } from '../../../../shared/rpc';
-import { __resetConversationMarksForTesting, conversationMarks, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationMarks, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 
 type Handler = (params: Record<string, unknown>, ctx?: RpcContext) => Promise<unknown>;
 
@@ -127,6 +127,13 @@ describe('ledger.update', () => {
       expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 7 })).toEqual([false, true]);
       expect(await marksAfter({ taskId: 'wtask-mail', status: 'cancelled', expectedRev: 2 })).toEqual([true, true]);
       expect(await marksAfter({ taskId: 'wtask-mail', status: 'working', expectedRev: 3 })).toEqual([false, true]);
+      // A bot that goes to the web by itself gets the row without the worker's words, and no mark.
+      setSignedInStaysOut(() => true);
+      const mail = { taskId: 'wtask-mail', status: 'working', expectedRev: 3 };
+      expect(await marksAfter(mail)).toEqual([false, false]);
+      const res = (await (own.get('ledger.update') as Handler)(mail, ctx)) as { entry: Record<string, unknown> };
+      expect(res.entry).toMatchObject({ id: 'wtask-mail', status: 'cancelled' });
+      expect(JSON.stringify(res)).not.toContain('Which invoice?');
     } finally {
       __resetConversationMarksForTesting();
     }

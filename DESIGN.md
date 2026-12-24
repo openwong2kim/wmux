@@ -814,7 +814,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the commands switch with its log and rules, Search the web (a switch, on a
   bot on Claude only, on for a new bot; off, its hint starts with one line
   that offers it; its hint says that queries leave this computer and the
-  limits, the rest behind Show more), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
+  limits, the rest behind Show more; a bot on Hermes goes online by itself,
+  so words stand where the switch would, and one from before its web use was
+  marked gets one button for that, confirmed in place, with no way back), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,
@@ -1019,8 +1021,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   repository or keys); it opens a Dialog listing, under muted labels, what
   goes (main-text lines) and what stays here (muted lines), then main's
   save dialog. A key in the bot refuses the export in one red line and
-  disables Export. Add bot's footer has the muted text button "Add from a
-  file…", which opens main's open dialog and then a Dialog: muted group
+  disables Export. Add bot has the muted text button "Add from a
+  file…" on a line above its buttons, which opens main's open dialog and then a Dialog: muted group
   labels (Comes, Asks you first, Off until you turn it on, Set up yourself,
   Not included, Warnings) over plain-text lines, the job in full, a muted
   note that each skill is its own approval card, then Cancel (focus) and
@@ -1070,6 +1072,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   Photos alone, up to what a message takes, are staged on the message with
   a secondary "Put in its folder" beside them. Delete bot's confirm
   says the folder stays. No fills, no chips.
+- **Connected folders:** under the work folder, one line per folder the
+  owner connected (the path on a main-text mono line, a muted Rules and a
+  muted Disconnect that acts at once), then a secondary "Connect a folder…".
+  Rules opens the folder's two switches under its line, each with a muted
+  hint; one that came on by itself (Downloads) is shown open, with one muted
+  line that says why. A folder that is not taken is one red line. Add bot and
+  the first screen have the same button under where the bot works, with a mono
+  line and a muted Remove per picked folder; the rules stay on the bot's page.
 - **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
   "Let this bot run commands and keep files" with a
   Switch (on by default; off, the bot holds neither the command nor the file
@@ -1253,8 +1263,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   waits behind the turn, the line also shows in the conversation it was
   written in, with **Stop and send now** before Stop, a neutral secondary:
   the turn ends and the queue goes on, oldest first ("earlier ones go first"
-  when something waits before the message). Waiting stays the default. Not on
-  My Hermes. The workers themselves are rows
+  when something waits before the message). In the 1:1 with a Claude bot,
+  while a turn the owner started can take a message, **Add now** stands
+  before it, a neutral secondary: the waiting message goes into the running
+  turn, and the muted line under it says "Added", or "Will run next" when it
+  came too late. Waiting stays the default. Not on My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
   tasks the list cannot show — waiting for an agent slot, or done and
   resumable with their pane cleared — one 28px row each with Resume; three

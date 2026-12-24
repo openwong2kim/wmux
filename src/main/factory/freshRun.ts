@@ -31,7 +31,7 @@ export function offerFreshRun(writer: Pick<RoomWriter, 'get' | 'post'> | null, p
     kind: 'fact',
     actor: { kind: 'system' },
     title: `${profile.name} could not do all of this here`,
-    body: 'It has read outside text or signed-in data here, so it holds some things back. In a new conversation it gets your message again without what it read. This chat stays.',
+    body: 'It has read outside text, signed-in data or a folder you keep out of searches here, so it holds some things back. In a new conversation it gets your message again without what it read. This chat stays.',
     refs: { botId: profile.id },
     notice: { code: RERUN_NOTICE, args: { bot: profile.name } },
     clientPostId: `${CARD_KEY}${item.id}:${conversation}`,

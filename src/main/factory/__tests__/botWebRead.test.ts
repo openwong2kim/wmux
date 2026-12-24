@@ -5,7 +5,7 @@ import type { WakeItem, WakeReason } from '../../../shared/wake';
 import { registerWebReadRpc, type WebReadDeps } from '../botWebReadModule';
 import { BOT_WEB_LIMITS, clearSources, linkedSources } from '../botWeb';
 import { sanitizeUsage, takePage, type BotUsage } from '../budget';
-import { __resetConversationMarksForTesting, noteWordsShown, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, markConversation, noteConversationSaved, noteWordsShown, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { setRedactedSecrets } from '../secretRedaction';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
 import { __resetWebAddressesForTesting, cutPages, noteOwnerAddresses } from '../webAddresses';
@@ -91,6 +91,21 @@ describe('web_read', () => {
     await no();
     expect(fetch).not.toHaveBeenCalled();
     expect(order).toEqual([]);
+  });
+
+  it('opens no page after a read in a folder kept out of searches, nor in a routine that holds outside text and one of the connected folders', async () => {
+    const { read, fetch } = reader();
+    setConversationMarkSaver(async () => undefined);
+    await noteConversationSaved(BOT, ['connectedRead']);
+    markConversation(BOT, 'tainted');
+    // The owner's turn goes on; a routine's does not.
+    expect(await read('https://example.com/')).toMatchObject({ ok: true });
+    running = item({ kind: 'routine', routineId: 'r' } as unknown as WakeReason);
+    expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('nobody watches it') });
+    running = item({ kind: 'human', text: 'x', source: 'desktop' });
+    await noteConversationSaved(BOT, ['noSearch']);
+    expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('keeps out of web searches') });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('reads at most 100 pages a day, counted over a restart', async () => {

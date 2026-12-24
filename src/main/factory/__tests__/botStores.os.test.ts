@@ -75,13 +75,24 @@ describe('BotStore', () => {
     expect(bad.ok && bad.bot.importedFrom).toBeUndefined();
   });
 
-  it('web search is on for a new bot on Claude only, and the owner\'s switch survives a restart', async () => {
+  it('web search is on for a new bot on Claude, a new one on Hermes has its web use marked with no way back, and the owner\'s switch survives a restart', async () => {
     const s = new BotStore(botsFilePath(dir));
     const r = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'A' });
     if (!r.ok) throw new Error(r.message);
     expect(r.bot.web).toBe(true);
     const hermes = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'H', engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } });
-    expect(hermes.ok && hermes.bot.web).toBeUndefined();
+    if (!hermes.ok) throw new Error(hermes.message);
+    expect(hermes.bot.web).toBe(true);
+    expect(s.update(hermes.bot.id, { web: false })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(s.update(hermes.bot.id, { web: false, engine: { kind: 'claude-sdk' } }).ok).toBe(true);
+    expect(s.get(hermes.bot.id)?.web).toBeUndefined();
+    // Moved to Hermes it is marked, whatever its search switch said; moved back, search is its owner's to turn on.
+    expect(s.update(hermes.bot.id, { engine: hermes.bot.engine })).toMatchObject({ ok: true, bot: { web: true } });
+    s.update(hermes.bot.id, { engine: { kind: 'claude-sdk' } });
+    expect(s.get(hermes.bot.id)?.web).toBeUndefined();
+    s.update(hermes.bot.id, { web: true });
+    s.update(hermes.bot.id, { engine: { kind: 'claude-sdk', model: 'haiku' } });
+    expect(s.get(hermes.bot.id)?.web).toBe(true);
     const file = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'F', enabled: false, fromFile: true });
     expect(file.ok && file.bot.web).toBeUndefined();
     s.update(r.bot.id, { web: false });
@@ -104,12 +115,19 @@ describe('BotStore', () => {
     const folder = { path: path.join(dir, 'work', 'Desk') };
     expect(store.setFolder(r.bot.id, folder)).toMatchObject({ ok: true, bot: { folder } });
     expect(store.setFolder(r.bot.id, { path: 'relative' }).ok).toBe(false);
+    const connected = [{ path: path.join(dir, 'docs'), access: 'ask' as const, outside: true as const }];
+    expect(store.setConnected(r.bot.id, [...connected, { path: 'relative', access: 'ask' }, { path: path.join(dir, 'new'), access: 'later' as never }])).toMatchObject({ ok: true });
     store.update(r.bot.id, { name: 'Renamed' });
     await store.flush();
     const again = new BotStore(botsFilePath(dir));
     again.load();
-    expect(again.get(r.bot.id)).toMatchObject({ name: 'Renamed', folder });
-    expect(pipeProfile(again.get(r.bot.id)!, { forBot: true }).folder).toBeUndefined();
+    // An access this build does not know is read-only.
+    expect(again.get(r.bot.id)).toMatchObject({ name: 'Renamed', folder, connected: [...connected, { path: path.join(dir, 'new'), access: 'read' }] });
+    expect(pipeProfile(again.get(r.bot.id)!, { forBot: true })).not.toHaveProperty('folder');
+    for (const forBot of [true, false]) expect(pipeProfile(again.get(r.bot.id)!, { forBot })).not.toHaveProperty('connected');
+    expect(again.setConnected(r.bot.id, []).ok).toBe(true);
+    expect(again.get(r.bot.id)).not.toHaveProperty('connected');
+    await again.flush();
   });
 
   it('a bot added from a file is created off and turned on only with the confirm, which clears the mark', async () => {
@@ -906,6 +924,9 @@ describe('WakeQueue', () => {
     expect(sanitizeWakeReason({ ...base, room: false })).toBeNull();
     expect(sanitizeWakeReason({ ...base, lead: true })).toEqual({ ...base, lead: true });
     expect(sanitizeWakeReason({ ...base, lead: 'yes' })).toBeNull();
+    const three = { ...base, suggestion: 'sg-1', noSearch: true, drafted: true };
+    expect(sanitizeWakeReason(three)).toEqual(three);
+    for (const k of ['noSearch', 'drafted']) expect(sanitizeWakeReason({ ...three, [k]: 'yes' }), k).toBeNull();
   });
 
   it('a routine wake that waited past the fact TTL is dropped expired, like facts', () => {

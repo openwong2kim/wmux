@@ -41,6 +41,7 @@
 import { parseImportedFrom } from '../../shared/botImportApps';
 import { ASKER_LIMITS, isDefaultAskers, sanitizeBotAskers } from '../../shared/botAskers';
 import { sanitizeBotBrowser } from '../../shared/botBrowser';
+import { CONNECTED_ACCESS, CONNECTED_FOLDERS_MAX, type ConnectedFolder } from '../../shared/botConnectedFolder';
 import { isGoogleFactKind, MAX_GOOGLE_RULES, sanitizeGoogleRules } from '../../shared/googleTriggers';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -55,7 +56,7 @@ import {
   isBotRole,
   isBotTemplate,
   normalizeBotJob,
-  botEngineGatesTools,
+  botEngineGatesTools, botWebApart,
   isOwnHermesEngine,
   normalizeBotName,
   storedBotName,
@@ -72,6 +73,7 @@ import {
   HERMES_BOT_ENGINE,
   MY_HERMES_DEFAULT_PROFILE,
   identityHueIndexes,
+  isHermesEngine,
   isHermesProfileName,
   isIdentitySlot,
   myHermesEngine,
@@ -296,6 +298,19 @@ function sanitizeFolder(raw: unknown): BotProfile['folder'] | undefined {
   return typeof p === 'string' && p.length <= 4096 && !p.includes('\0') && path.isAbsolute(p) ? { path: path.normalize(p) } : undefined;
 }
 
+/** Stored connected folders; one that cannot be read is dropped. */
+function sanitizeConnected(raw: unknown): ConnectedFolder[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ConnectedFolder[] = [];
+  for (const v of raw) {
+    const f = sanitizeFolder(v);
+    if (!f || out.length >= CONNECTED_FOLDERS_MAX || out.some((o) => o.path === f.path)) continue;
+    const r = v as Record<string, unknown>;
+    out.push({ path: f.path, access: CONNECTED_ACCESS.find((a) => a === r.access) ?? 'read', ...(r.outside === true ? { outside: true as const } : {}), ...(r.noSearch === true ? { noSearch: true as const } : {}) });
+  }
+  return out;
+}
+
 function sanitizeParked(raw: unknown): BotProfile['parked'] | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -378,6 +393,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     budget,
     ...(repo ? { repo } : {}),
     ...(sanitizeFolder(r.folder) ? { folder: sanitizeFolder(r.folder) } : {}),
+    ...(sanitizeConnected(r.connected).length > 0 ? { connected: sanitizeConnected(r.connected) } : {}),
     ...(avatar ? { avatar } : {}),
     ...(isIdentitySlot(r.hue) ? { hue: r.hue } : {}),
     enabled: r.enabled,
@@ -796,9 +812,10 @@ export class BotStore implements BotDirectoryApi {
       name,
       ...(job ? { job } : {}),
       engine,
-      // Search the web is on for a new bot on Claude (botWeb.ts), not for one
+      // Search the web is on for a new bot on Claude (botWeb.ts), and what a
+      // new one on Hermes reads there is kept apart (webApart.ts); not for one
       // added from a file or another app: its owner turns it on.
-      ...(engine.kind === 'claude-sdk' && input.fromFile !== true && input.importedFrom === undefined ? { web: true as const } : {}),
+      ...((engine.kind === 'claude-sdk' || botWebApart({ engine, web: true })) && input.fromFile !== true && input.importedFrom === undefined ? { web: true as const } : {}),
       ...(workerAgent ? { workerAgent: { ...workerAgent } } : {}),
       triggers,
       budget,
@@ -857,6 +874,13 @@ export class BotStore implements BotDirectoryApi {
       const inUse = this.ownHermesRefusal(engine, botId);
       if (inUse) return refuse('invalid_argument', inUse);
       next.engine = engine;
+      // `web` says two things: on Claude the owner's search switch, on wmux's
+      // Hermes that its web use is marked. A bot that moves to Hermes is
+      // marked as a new one is; one that leaves it has search off until its
+      // owner turns it on.
+      const onHermes = (e: BotEngine): boolean => isHermesEngine(e) && !isOwnHermesEngine(e);
+      if (!onHermes(cur.engine) && onHermes(engine)) next.web = true;
+      else if (onHermes(cur.engine) && !onHermes(engine)) delete next.web;
     }
     if (patch.workerAgent !== undefined) {
       if (patch.workerAgent === null) {
@@ -926,6 +950,8 @@ export class BotStore implements BotDirectoryApi {
     }
     if (patch.web !== undefined) {
       if (typeof patch.web !== 'boolean') return refuse('invalid_argument', 'web must be true or false');
+      // Hermes would search on all the same: only the mark would go.
+      if (!patch.web && botWebApart(next)) return refuse('invalid_argument', 'wmux cannot turn a Hermes bot\'s web search off, and goes on marking what it reads there');
       if (patch.web) next.web = true;
       else delete next.web;
     }
@@ -966,6 +992,21 @@ export class BotStore implements BotDirectoryApi {
     const kept = sanitizeFolder(folder);
     if (!kept) return refuse('invalid_argument', 'a work folder needs an absolute path');
     const next: BotProfile = { ...cur, folder: kept, updatedAt: this.now() };
+    this.bots.set(botId, next);
+    this.changed();
+    return { ok: true, bot: copyProfile(next) };
+  }
+
+  /** The folders the owner connected. Only the main window's handlers call
+   *  this (pipe/handlers/workFolder.rpc.ts), with paths main resolved. */
+  setConnected(botId: string, folders: readonly ConnectedFolder[]): BotStoreResult {
+    const cur = this.bots.get(botId);
+    if (!cur) return refuse('not_found', `no bot ${botId}`);
+    if (folders.length > CONNECTED_FOLDERS_MAX) return refuse('invalid_argument', `a bot has at most ${CONNECTED_FOLDERS_MAX} connected folders`);
+    const kept = sanitizeConnected(folders);
+    const next: BotProfile = { ...cur, updatedAt: this.now() };
+    if (kept.length > 0) next.connected = kept;
+    else delete next.connected;
     this.bots.set(botId, next);
     this.changed();
     return { ok: true, bot: copyProfile(next) };
@@ -1066,6 +1107,12 @@ export function setBotStore(store: BotStore | null): void {
 
 export function getBotStore(): BotStore | null {
   return current;
+}
+
+/** The folders connected to any bot: no command of a bot, or of a worker
+ *  with a signed-in connection, reads them. */
+export function everyConnectedFolder(): string[] {
+  return [...new Set((getBotStore()?.list() ?? []).flatMap((b) => (b.connected ?? []).map((f) => f.path)))];
 }
 
 /** The bot directory for the trigger engine, or null before the factory started. */

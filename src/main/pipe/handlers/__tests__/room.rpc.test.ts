@@ -20,7 +20,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { routePlanAnswer } from '../../../factory/morningReport';
@@ -976,6 +976,27 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(mentioned(marked)?.marks).toEqual(marked.marks);
       markConversation(a.id, 'tainted');
       expect(mentioned(plain)?.marks).toBeUndefined();
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a bot that goes to the web by itself is not shown cards that hold a signed-in task\'s data, its own included', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead');
+    const s = setup([a, b]);
+    const clean = { tainted: false, signedIn: false };
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: b.id }, title: 'Plain figures' });
+      for (const [botId, conversation] of [[b.id, 'x'], [a.id, 'task:t-1']]) {
+        s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId }, title: 'Private figures', marks: { botId, conversation, tainted: true, signedIn: true } });
+      }
+      setSignedInStaysOut((id) => id === a.id);
+      expect((handleRoomRead({ threadId: 'general' }, asBot(a), s.deps) as { cards: RoomCard[] }).cards.map((c) => c.title)).toEqual(['Plain figures']);
+      expect((handleRoomSearch({ query: 'figures' }, asBot(a), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
+      expect(conversationMarks(a.id)).toEqual(clean);
+      expect((handleRoomRead({ workspaceId: 'ws1', threadId: 'general' }, OPERATOR, s.deps) as { cards: unknown[] }).cards).toHaveLength(3);
     } finally {
       __resetConversationMarksForTesting();
     }

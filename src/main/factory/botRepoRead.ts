@@ -79,7 +79,7 @@ function relativeInside(root: string, target: string): string | null {
 
 /** A glob that stays relative: no absolute or home-relative start and no
  *  `..` segment (braces and lists included). */
-function globStaysInside(glob: string): boolean {
+export function globStaysInside(glob: string): boolean {
   const g = glob.replace(/^!/, '');
   if (path.isAbsolute(g) || /^[\\/~]/.test(g) || /^[A-Za-z]:/.test(g)) return false;
   return !/(^|[\\/{,])\.\.([\\/},]|$)/.test(g);
@@ -167,12 +167,12 @@ export function evaluateBotRepoRead(
  * Glob, so a search of the repository leaves protected files out of its
  * results.
  */
-export function botRepoReadDenyRules(root: string, platform: NodeJS.Platform = process.platform): string[] {
+export function botRepoReadDenyRules(root: string, platform: NodeJS.Platform = process.platform, patterns: readonly string[] = BOT_REPO_SECRET_PATTERNS): string[] {
   let base = root.replace(/\\/g, '/').replace(/\/+$/, '');
   if (platform === 'win32' && /^[A-Za-z]:/.test(base)) base = `/${base[0].toLowerCase()}${base.slice(2)}`;
   // The root is literal: a pattern character in it is escaped (gitignore syntax).
   base = base.replace(/[[\]*?{}]/g, (c) => `\\${c}`);
-  return BOT_REPO_SECRET_PATTERNS.flatMap((p) => [`Read(/${base}/**/${p})`, `Read(/${base}/**/${p}/**)`]);
+  return patterns.flatMap((p) => [`Read(/${base}/**/${p})`, `Read(/${base}/**/${p}/**)`]);
 }
 
 /**

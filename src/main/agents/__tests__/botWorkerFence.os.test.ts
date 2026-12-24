@@ -116,6 +116,13 @@ const refusalOf = (fn: () => unknown): string => {
 };
 
 describe.skipIf(isWin)('a fenced launch', () => {
+  it('keeps the owner\'s closed folders from the worker, but for one its own files lie in', () => {
+    const inbox = path.join(home, 'Inbox');
+    const s = settingsOf(create(LINE, deps({ taskFacts: () => ({ ownerWorkspaceId: 'ws-bot', gitCommonDir: path.join(repo, '.git'), gitWorktreeDir: path.join(repo, '.git', 'worktrees', 'task-1') }), fence: { runtime: RUNTIME, home, env: {}, closedFolders: [inbox, root] } }))!.initialCommand!);
+    expect((s.sandbox as { filesystem: { denyRead: string[] } }).filesystem.denyRead).toContain(inbox);
+    expect((s.sandbox as { filesystem: { denyRead: string[] } }).filesystem.denyRead).not.toContain(root);
+  });
+
   it('writes one settings file: the fence first, the worker rules, wmux\'s status hooks, and no user settings', () => {
     const out = create(LINE);
     const line = out!.initialCommand!;
