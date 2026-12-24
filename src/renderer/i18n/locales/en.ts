@@ -3633,6 +3633,8 @@ export const en = {
   'bots.skillLibrary.shorten': "The description is too long for a bot's list. This is what bots will see; change it if it leaves out when to use the skill. {n} of {max} characters",
   'bots.skillLibrary.replaces': "You keep {version} of this skill already, and this takes its place. Bots keep the version they were given.",
   'bots.skillLibrary.leftOut': "Not included: {files}",
+  'bots.skillLibrary.more': "and {n} more",
+  'bots.skillLibrary.partly': "This folder holds more than wmux looks at, so some files are not listed.",
   'bots.skillLibrary.scripts': "Scripts are never included, so parts of this skill may not work.",
   'bots.skillLibrary.renamed': "Under another name here: {files}",
   'bots.skillLibrary.named': "The text names files that are not here: {files}",

@@ -324,13 +324,16 @@ describe('one of the owner\'s own skills', () => {
     expect(w).toMatchObject({ kind: 'library', botId: '', source: 'trip', origin: 'outside', version: '1.0.0' });
     expect(w.bots.map((b) => b.botId)).toEqual([A, B, C]);
     r.bots.set(C, bot(C, { workspaceId: 'ws-guest' }));
-    expect(r.press(w, [A, C])).toMatchObject({ results: [{ botId: A, ok: true }, { botId: C, ok: false }] });
+    expect(r.press(w, [A, B, C])).toMatchObject({ results: [{ botId: A, ok: true }, { botId: B, ok: true }, { botId: C, ok: false }] });
     expect(r.loads(A)).toEqual(['trip']);
     expect(r.open({ kind: 'give', botId: A, name: 'trip' })).toMatchObject({ origin: 'outside' });
+    // The first bot deleted: the other's copy still says it.
+    r.store.removeBot(A);
+    expect(r.open({ kind: 'give', botId: B, name: 'trip' })).toMatchObject({ origin: 'outside' });
     // Removed from the owner's skills: the bot keeps its copy.
     r.library.remove(kept.skill.id);
     expect(openSkillWindow(r.deps, { kind: 'library', id: kept.skill.id }, WIN)).toMatchObject({ ok: false });
-    expect(r.loads(A)).toEqual(['trip']);
+    expect(r.loads(B)).toEqual(['trip']);
   });
 });
 

@@ -274,6 +274,12 @@ export interface SkillDraftView {
   /** A document that has another name here. */
   renamed: Array<{ from: string; to: string }>;
   leftOut: Array<{ file: string; why: SkillLeftOutWhy; bytes?: number }>;
+  /** A script is among what is left out. */
+  scripts?: true;
+  /** The folder holds more than is looked at. */
+  partly?: true;
+  /** How many more there are than each list names. */
+  more: { leftOut: number; named: number; lines: number };
   /** Files the text names by a path that is not in the skill. */
   named: string[];
   /** Invisible characters taken out. */

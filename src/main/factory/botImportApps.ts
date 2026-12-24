@@ -388,7 +388,7 @@ export function entryOf(b: FoundBot): BotImportAppEntry {
  *  the body, and the description before its cut. */
 export function convertSkill(folderName: string, text: string): { ok: true; name: string; content: string; dropped: string[]; fields: Record<string, unknown>; body: string; described: string; unread?: true } | { ok: false; why: string } {
   const body0 = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(body0);
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(body0);
   let fields: Record<string, unknown> = {};
   let unread = false;
   if (m) {
@@ -397,11 +397,11 @@ export function convertSkill(folderName: string, text: string): { ok: true; name
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) fields = parsed as Record<string, unknown>;
     } catch {
       // Not strict YAML (an unquoted "description: Use when: …"): the plain
-      // `name:` and `description:` lines are taken as they are.
+      // `key: value` lines are taken as they are.
       unread = true;
       for (const line of m[1].split(/\r?\n/)) {
-        const kv = /^(name|description)[ \t]*:[ \t]*(.*)$/.exec(line);
-        if (kv && !(kv[1] in fields)) fields[kv[1]] = kv[2].replace(/^["']|["']$/g, '').trim();
+        const kv = /^([A-Za-z][\w-]*)[ \t]*:[ \t]*(.*)$/.exec(line);
+        if (kv && !Object.hasOwn(fields, kv[1])) fields[kv[1]] = kv[2].replace(/^["']|["']$/g, '').trim();
       }
     }
   }
@@ -412,7 +412,7 @@ export function convertSkill(folderName: string, text: string): { ok: true; name
   const firstLine = body.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? '';
   // A run of hyphens would end the front matter early when it is read.
   const described = withoutHiddenText(typeof fields.description === 'string' ? fields.description : firstLine).replace(/\s+/g, ' ').replace(/-{3,}/g, '–').trim();
-  const description = described.slice(0, SKILL_LIMITS.DESCRIPTION_MAX);
+  const description = described.slice(0, SKILL_LIMITS.DESCRIPTION_MAX).replace(/[\uD800-\uDBFF]$/, '');
   if (!description) return { ok: false, why: 'it has no description' };
   if (!body) return { ok: false, why: 'it is empty' };
   const dropped = Object.keys(fields).filter((k) => k !== 'name' && k !== 'description');

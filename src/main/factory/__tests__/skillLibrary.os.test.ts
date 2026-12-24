@@ -39,12 +39,38 @@ describe('a skill read from a folder', () => {
     }));
     expect(d).toMatchObject({ name: 'trip-planner', version: '1.0.0', source: 'trip', description: 'Plans a trip.', license: 'MIT', asks: 'Bash, Read', dropped: ['metadata'], hidden: 1 });
     expect(parseSkillFrontmatter(d.files.content)).toMatchObject({ ok: true, frontmatter: { name: 'trip-planner', version: '1.0.0' } });
-    expect(d.files.references).toEqual([{ name: 'docs-cities.md', content: 'Oslo , Rome' }, { name: 'tone.md', content: 'Kind.' }, { name: 'document-1.md', content: 'z' }]);
-    expect(d.renamed).toEqual([{ from: 'docs/cities.md', to: 'docs-cities.md' }, { from: '\uc5ec\ud589.md', to: 'document-1.md' }]);
+    expect(d.files.references).toEqual([{ name: 'document-1.md', content: 'z' }, { name: 'docs-cities.md', content: 'Oslo , Rome' }, { name: 'tone.md', content: 'Kind.' }]);
+    expect(d.renamed).toEqual([{ from: '\uc5ec\ud589.md', to: 'document-1.md' }, { from: 'docs/cities.md', to: 'docs-cities.md' }]);
     expect(d.leftOut).toEqual(expect.arrayContaining([{ file: 'scripts/go.py', why: 'script' }, { file: 'LICENSE.txt', why: 'licence' }, { file: 'logo.png', why: 'kind' }, { file: 'notes/my-secret.md', why: 'never-read' }]));
     expect(d.leftOut).toHaveLength(4);
+    expect(d).toMatchObject({ scripts: true, more: { leftOut: 0 } });
+    // The bot asks for a document by its name here.
+    expect(d.files.content).toContain('- \uc5ec\ud589.md: document-1.md\n- docs/cities.md: docs-cities.md');
     expect(d.named).toEqual(['scripts/go.py']);
     expect(d.lines).toEqual([{ file: 'SKILL.md', line: expect.any(Number), kind: 'pipe-to-shell' }]);
+  });
+
+  it('finds SKILL.md and its own documents before a big folder, and says what it did not name', () => {
+    const many = Object.fromEntries(Array.from({ length: SKILL_LIBRARY_LIMITS.ENTRIES_MAX + 5 }, (_, i) => [`Assets/${i}.png`, 'x']));
+    const d = draft(folder({ 'SKILL.md': `${HEAD}x\n`, 'guide.md': 'y', ...many, 'scripts/go.py': 'x' }));
+    expect(d.files.references.map((r) => r.name)).toEqual(['guide.md']);
+    expect(d).toMatchObject({ partly: true });
+    expect(d.leftOut).toHaveLength(SKILL_LIBRARY_LIMITS.LISTED_MAX);
+    expect(d.more.leftOut).toBeGreaterThan(200);
+    const few = draft(folder({ 'SKILL.md': `${HEAD}x\n`, ...Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`assets/${i}.png`, 'x'])), 'scripts/go.py': 'x' }, 'few'));
+    expect(few.leftOut[0]).toEqual({ file: 'scripts/go.py', why: 'script' });
+    expect(few).toMatchObject({ scripts: true, more: { leftOut: 6 } });
+  });
+
+  it('reads a header with trailing spaces, one that is no strict YAML, and a long description with an emoji at the cut', () => {
+    const spaced = draft(folder({ 'SKILL.md': '--- \nname: trip\ndescription: Plans it.\n---  \nBody\n' }, 'a'));
+    expect(spaced).toMatchObject({ name: 'trip', description: 'Plans it.' });
+    expect(spaced.files.content.endsWith('---\n\nBody\n')).toBe(true);
+    expect(draft(folder({ 'SKILL.md': '---\nname: trip\ndescription: Use when: asked\nallowed-tools: Bash\nversion: 2.1.0\nmodel: x\n---\nBody\n' }, 'b')))
+      .toMatchObject({ description: 'Use when: asked', version: '2.1.0', asks: 'Bash', dropped: ['model'] });
+    const emoji = draft(folder({ 'SKILL.md': `---\nname: trip\ndescription: ${'x'.repeat(299)}\u{1f600} more\n---\nBody\n` }, 'c'));
+    expect(emoji.described).toContain('\u{1f600}');
+    expect(emoji.description.length).toBeLessThanOrEqual(SKILL_LIMITS.DESCRIPTION_MAX);
   });
 
   it('follows no link and takes no more than fits, by name', () => {
@@ -102,10 +128,21 @@ describe('the library', () => {
     expect(lib.keep(draft(dir), 'My own words: "fine"')).toMatchObject({ ok: true, skill: { version: '1.0.0' } });
     fs.writeFileSync(path.join(dir, 'SKILL.md'), `${HEAD}Two.\n`);
     expect(lib.keep(draft(dir), 'New')).toMatchObject({ ok: true, skill: { version: '1.0.1' } });
+    // The same again changes nothing; a third text never takes 1.0.0 again.
+    expect(lib.keep(draft(dir), 'New')).toMatchObject({ ok: true, skill: { version: '1.0.1' } });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `${HEAD}Four.\n`);
+    expect(lib.keep(draft(dir), 'New')).toMatchObject({ ok: true, skill: { version: '1.0.2' } });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `${HEAD}Two.\n`);
+    expect(lib.keep(draft(dir), 'New')).toMatchObject({ ok: true, skill: { version: '1.0.3' } });
+    // A write cut short left only the backup.
+    const only = path.join(root, 'factory', 'skill-library', `${lib.list()[0].id}.json`);
+    fs.renameSync(only, `${only}.bak`);
+    expect(new SkillLibrary({ wmuxDir: root }).list()).toHaveLength(1);
+    fs.renameSync(`${only}.bak`, only);
     const again = new SkillLibrary({ wmuxDir: root, now: () => now });
     expect(again.list()).toHaveLength(1);
     const kept = again.get(again.list()[0].id);
-    expect(parseSkillFrontmatter(kept?.files.content ?? '')).toMatchObject({ ok: true, frontmatter: { description: 'New', version: '1.0.1' } });
+    expect(parseSkillFrontmatter(kept?.files.content ?? '')).toMatchObject({ ok: true, frontmatter: { description: 'New', version: '1.0.3' } });
     // Changed outside wmux: not taken.
     const file = path.join(root, 'factory', 'skill-library', `${kept?.id}.json`);
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Two.', 'Three.'));

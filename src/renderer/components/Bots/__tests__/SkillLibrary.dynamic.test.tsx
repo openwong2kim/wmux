@@ -13,7 +13,7 @@ const t = (key: string, vars?: Record<string, string | number>) => (vars ? `${ke
 const DRAFT: SkillDraftView = {
   token: 'skd-1', name: 'trip', version: '1.0.0', source: 'trip', described: `${'Plans. '.repeat(60)}`, description: 'Plans.', files: [{ name: 'SKILL.md', content: '<b>x</b>', bytes: 8 }],
   renamed: [{ from: 'docs/a.md', to: 'docs-a.md' }], leftOut: [{ file: 'go.py', why: 'script' }, { file: 'big.md', why: 'too-big', bytes: 20_000 }], named: ['go.py'], hidden: 2,
-  lines: [{ file: 'SKILL.md', line: 4, kind: 'sudo' }], dropped: ['metadata'], asks: 'Bash', license: 'MIT', replaces: '0.9.0',
+  lines: [{ file: 'SKILL.md', line: 4, kind: 'sudo' }], dropped: ['metadata'], asks: 'Bash', license: 'MIT', replaces: '0.9.0', scripts: true, partly: true, more: { leftOut: 3, named: 0, lines: 0 },
 };
 const KEPT: LibrarySkillView = { id: 'skl-1', name: 'trip', version: '1.0.0', description: 'Plans.', source: 'trip', addedAt: 1 };
 
@@ -70,7 +70,7 @@ describe('SkillLibraryDialog', () => {
 
   it('says each thing that changed, and nothing when nothing did', () => {
     const lines = draftNotes(DRAFT, t).join('\n');
-    for (const k of ['replaces(0.9.0)', 'leftOut(', '20 KB', 'scripts', 'renamed(docs/a.md → docs-a.md)', 'named(go.py)', 'line.sudo(SKILL.md,4)', 'hidden(2)', 'asks(Bash)', 'dropped(metadata)', 'license(MIT)']) expect(lines).toContain(k);
-    expect(draftNotes({ ...DRAFT, renamed: [], leftOut: [], named: [], hidden: 0, lines: [], dropped: [], asks: undefined, license: undefined, replaces: undefined }, t)).toEqual([]);
+    for (const k of ['replaces(0.9.0)', 'leftOut(', '20 KB', 'more(3)', 'partly', 'scripts', 'renamed(docs/a.md → docs-a.md)', 'named(go.py)', 'line.sudo(SKILL.md,4)', 'hidden(2)', 'asks(Bash)', 'dropped(metadata)', 'license(MIT)']) expect(lines).toContain(k);
+    expect(draftNotes({ ...DRAFT, renamed: [], leftOut: [], named: [], hidden: 0, lines: [], dropped: [], asks: undefined, license: undefined, replaces: undefined, scripts: undefined, partly: undefined, more: { leftOut: 0, named: 0, lines: 0 } }, t)).toEqual([]);
   });
 });

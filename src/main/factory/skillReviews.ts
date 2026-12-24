@@ -92,7 +92,8 @@ export class SkillReviewStore {
     } catch {
       return;
     }
-    for (const n of names) {
+    // A write cut short leaves the backup alone, which the reader takes.
+    for (const n of new Set(names.map((x) => x.replace(/\.bak$/, '')))) {
       const id = n.endsWith('.json') ? n.slice(0, -5) : '';
       if (!REVIEW_ID_RE.test(id)) continue;
       try {
@@ -234,10 +235,11 @@ export class SkillReviewStore {
     return done;
   }
 
-  /** The bot was deleted: what it proposed goes. */
+  /** The bot was deleted: what it proposed goes; what another bot got from it
+   *  stays on record for as long as any (originOf). */
   removeBot(botId: string): void {
     for (const r of [...this.all.values()]) {
-      if (r.botId === botId && removeQuietly(path.join(this.dir, `${r.id}.json`))) this.all.delete(r.id);
+      if (r.botId === botId && !r.results.some((x) => x.ok && x.botId !== botId) && removeQuietly(path.join(this.dir, `${r.id}.json`))) this.all.delete(r.id);
     }
   }
 

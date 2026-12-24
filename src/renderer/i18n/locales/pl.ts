@@ -3578,6 +3578,8 @@ export const pl = {
   'bots.skillLibrary.shorten': "Opis jest za długi na listę bota. Boty zobaczą to, co poniżej; popraw, jeśli brakuje informacji, kiedy użyć umiejętności. {n} z {max} znaków",
   'bots.skillLibrary.replaces': "Masz już wersję {version} tej umiejętności; ta zajmie jej miejsce. Boty zachowują wersję, którą dostały.",
   'bots.skillLibrary.leftOut': "Pominięto: {files}",
+  'bots.skillLibrary.more': "i jeszcze {n}",
+  'bots.skillLibrary.partly': "Ten folder zawiera więcej, niż wmux przegląda, więc część plików nie jest wymieniona.",
   'bots.skillLibrary.scripts': "Skrypty nigdy nie są dołączane, więc część tej umiejętności może nie działać.",
   'bots.skillLibrary.renamed': "Tutaj pod inną nazwą: {files}",
   'bots.skillLibrary.named': "Tekst wymienia pliki, których tu nie ma: {files}",

@@ -3752,6 +3752,8 @@ export const zh = {
   'bots.skillLibrary.shorten': "说明太长，放不进机器人的列表。机器人将看到以下内容；如果没有写明何时使用该技能，请修改。{n} / {max} 个字符",
   'bots.skillLibrary.replaces': "你已保留此技能的 {version}，它将被取代。机器人保留各自获得的版本。",
   'bots.skillLibrary.leftOut': "未包含：{files}",
+  'bots.skillLibrary.more': "以及另外 {n} 个",
+  'bots.skillLibrary.partly': "此文件夹的内容超出 wmux 查看的范围，因此有些文件未列出。",
   'bots.skillLibrary.scripts': "脚本从不包含，因此此技能的部分内容可能无法使用。",
   'bots.skillLibrary.renamed': "在此处改名：{files}",
   'bots.skillLibrary.named': "文本提到但此处没有的文件：{files}",

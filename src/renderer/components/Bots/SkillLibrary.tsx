@@ -30,14 +30,15 @@ export function skillLibraryPort(): SkillLibraryPort | null {
 /** What changed on the way in, and what is worth a look, one line each. Pure. */
 export function draftNotes(d: SkillDraftView, t: T): string[] {
   const k = (key: string, vars?: Record<string, string | number>) => t(`bots.skillLibrary.${key}`, vars);
-  const list = (xs: string[]) => xs.join(', ');
+  const list = (xs: string[], more = 0) => [...xs, ...(more > 0 ? [k('more', { n: more })] : [])].join(', ');
   return [
     ...(d.replaces ? [k('replaces', { version: d.replaces })] : []),
-    ...(d.leftOut.length > 0 ? [k('leftOut', { files: list(d.leftOut.map((f) => `${f.file} (${k(`why.${f.why}`)}${f.bytes ? `, ${Math.ceil(f.bytes / 1024)} KB` : ''})`)) })] : []),
-    ...(d.leftOut.some((f) => f.why === 'script') ? [k('scripts')] : []),
+    ...(d.leftOut.length > 0 ? [k('leftOut', { files: list(d.leftOut.map((f) => `${f.file} (${k(`why.${f.why}`)}${f.bytes ? `, ${Math.ceil(f.bytes / 1024)} KB` : ''})`), d.more.leftOut) })] : []),
+    ...(d.partly ? [k('partly')] : []),
+    ...(d.scripts ? [k('scripts')] : []),
     ...(d.renamed.length > 0 ? [k('renamed', { files: list(d.renamed.map((r) => `${r.from} → ${r.to}`)) })] : []),
-    ...(d.named.length > 0 ? [k('named', { files: list(d.named) })] : []),
-    ...(d.lines.length > 0 ? [k('lines', { lines: list(d.lines.map((l) => k(`line.${l.kind}`, { file: l.file, line: l.line }))) })] : []),
+    ...(d.named.length > 0 ? [k('named', { files: list(d.named, d.more.named) })] : []),
+    ...(d.lines.length > 0 ? [k('lines', { lines: list(d.lines.map((l) => k(`line.${l.kind}`, { file: l.file, line: l.line })), d.more.lines) })] : []),
     ...(d.hidden > 0 ? [k('hidden', { n: d.hidden })] : []),
     ...(d.asks ? [k('asks', { tools: d.asks })] : []),
     ...(d.dropped.length > 0 ? [k('dropped', { keys: list(d.dropped) })] : []),

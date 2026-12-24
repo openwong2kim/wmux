@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
-import { SKILL_LIBRARY_LIMITS, SKILL_LIMITS, SKILL_NAME_RE, SKILL_REFERENCE_NAME_RE, SKILL_VERSION_RE, type LibrarySkillView, type SkillDraftView, type SkillLeftOutWhy } from '../../shared/botSkill';
+import { SKILL_LIBRARY_LIMITS, SKILL_LIMITS, SKILL_NAME_RE, SKILL_REFERENCE_NAME_RE, SKILL_VERSION_RE, skillVersionNewer, type LibrarySkillView, type SkillDraftView, type SkillLeftOutWhy } from '../../shared/botSkill';
 import { hasHiddenText, scanBotText, withoutHiddenText } from '../../shared/botTextScan';
 import { NODE_FS, convertSkill, neverReadReason, readUnder, type ReadFs } from './botImportApps';
 import { skillHash, storedKeyIn, validateSkillProposal, type SkillFiles } from './botSkills';
@@ -72,7 +72,8 @@ function walk(folder: string, fsx: ReadFs): { files: string[]; links: string[]; 
     } catch {
       return;
     }
-    for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    // A folder's own files before what is in its folders.
+    for (const e of entries.sort((a, b) => Number(a.isDirectory()) - Number(b.isDirectory()) || (a.name < b.name ? -1 : 1))) {
       if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '__pycache__') continue;
       seen += 1;
       if (seen > SKILL_LIBRARY_LIMITS.ENTRIES_MAX) { more = true; return; }
@@ -103,8 +104,10 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
   try {
     const st = fsx.lstatSync(picked);
     if (st.isSymbolicLink()) return no('Pick the file or folder itself, not a link to it.');
-    if (st.isFile()) single = path.basename(picked);
-    folder = fsx.realpath(single ? path.dirname(picked) : picked);
+    // The name as the disk has it: a dialog may give another Unicode form.
+    const real = fsx.realpath(picked);
+    if (st.isFile()) single = path.basename(real);
+    folder = single ? path.dirname(real) : real;
   } catch {
     return no('It could not be read.');
   }
@@ -174,12 +177,13 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
     from.set(name, f);
     if (f !== name && f !== `references/${name}`) renamed.push({ from: shown(f), to: name });
   }
-  if (found.more) leave('…', 'too-many');
 
   const given = typeof conv.fields.version === 'string' ? conv.fields.version : '';
   const version = SKILL_VERSION_RE.test(given) ? given : '1.0.0';
   const description = shortDescription(conv.described);
-  const files: SkillFiles = { content: skillText(conv.name, description, version, conv.body), references };
+  // The text names a document by its old path; the bot asks by the new name.
+  const names = renamed.length > 0 ? `\n\n## Names of the documents here\n\n${renamed.map((r) => `- ${r.from}: ${r.to}`).join('\n')}` : '';
+  const files: SkillFiles = { content: skillText(conv.name, description, version, `${conv.body}${names}`), references };
   // A key refuses the whole skill, and the answer names the file only.
   const all = [{ name: SKILL_FILE, content: `${conv.described}\n${read.text}` }, ...references];
   const key = all.find((f) => redactStoredSecrets(f.content) !== f.content || scanBotText(f.content).some((x) => x.kind === 'secret'));
@@ -197,6 +201,9 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
     for (const p of namedPaths(f.content)) if (!here.has(p)) named.add(shown(p));
   }
   const max = SKILL_LIBRARY_LIMITS.LISTED_MAX;
+  // Pictures and the like last: what is missed most is named first.
+  leftOut.sort((a, b) => Number(a.why === 'kind') - Number(b.why === 'kind'));
+  const over = (n: number): number => Math.max(0, n - max);
   const asks = conv.fields['allowed-tools'];
   const asked = Array.isArray(asks) ? asks.filter((x) => typeof x === 'string').join(', ') : typeof asks === 'string' ? asks : '';
   return {
@@ -204,6 +211,8 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
     draft: {
       name: conv.name, version, source, described: conv.described.slice(0, 4_000), description, files: checked.files,
       renamed, leftOut: leftOut.slice(0, max), named: [...named].slice(0, max), hidden, lines: lines.slice(0, max),
+      more: { leftOut: over(leftOut.length), named: over(named.size), lines: over(lines.length) },
+      ...(leftOut.some((x) => x.why === 'script') ? { scripts: true as const } : {}), ...(found.more ? { partly: true as const } : {}),
       dropped: conv.dropped.filter((k) => k !== 'version' && k !== 'license' && k !== 'allowed-tools').map((k) => shown(k).slice(0, 40)).slice(0, max),
       ...(asked ? { asks: shown(asked).slice(0, 300) } : {}),
       ...(license && shown(license) ? { license: shown(license) } : {}),
@@ -243,7 +252,8 @@ export class SkillLibrary {
     } catch {
       return;
     }
-    for (const n of names) {
+    // A write cut short leaves the backup alone, which the reader takes.
+    for (const n of new Set(names.map((x) => x.replace(/\.bak$/, '')))) {
       const id = n.endsWith('.json') ? n.slice(0, -5) : '';
       if (!LIBRARY_ID_RE.test(id)) continue;
       try {
@@ -278,15 +288,15 @@ export class SkillLibrary {
     let made = withDescription(d, description);
     if (!made.ok) return made;
     let version = d.version;
-    // Another text under the version kept now would read as the same skill.
-    if (had && had.hash !== made.hash && had.version === version) {
-      const [major, minor, patch] = version.split('.').map(Number);
+    // One version, one text: the same text keeps the version it is kept
+    // under, and another one never goes back to a number used before.
+    if (had && !skillVersionNewer(version, had.version)) {
+      const same = withDescription(d, description, had.version);
+      const [major, minor, patch] = had.version.split('.').map(Number);
       const next = `${major}.${minor}.${patch + 1}`;
-      if (SKILL_VERSION_RE.test(next)) {
-        version = next;
-        made = withDescription(d, description, version);
-        if (!made.ok) return made;
-      }
+      version = same.ok && same.hash === had.hash ? had.version : SKILL_VERSION_RE.test(next) ? next : version;
+      made = withDescription(d, description, version);
+      if (!made.ok) return made;
     }
     if (storedKeyIn(made.files)) return { ok: false, error: 'This skill holds the value of a key you stored, so it is not kept.' };
     const s: LibrarySkill = {

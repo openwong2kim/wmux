@@ -3018,6 +3018,8 @@ export const ko = {
   'bots.skillLibrary.shorten': "설명이 봇의 목록에 담기에는 깁니다. 봇에게는 아래 내용이 보입니다. 언제 쓰는 스킬인지 빠졌다면 고치세요. {max}자 중 {n}자",
   'bots.skillLibrary.replaces': "이미 {version} 버전을 보관하고 있으며, 이 스킬이 그 자리를 대신합니다. 봇은 받은 버전을 그대로 씁니다.",
   'bots.skillLibrary.leftOut': "포함되지 않은 파일: {files}",
+  'bots.skillLibrary.more': "외 {n}개",
+  'bots.skillLibrary.partly': "폴더에 파일이 많아 wmux가 일부를 살펴보지 못했습니다. 그 파일은 목록에 없습니다.",
   'bots.skillLibrary.scripts': "스크립트는 포함하지 않으므로 이 스킬의 일부가 작동하지 않을 수 있습니다.",
   'bots.skillLibrary.renamed': "여기서 이름이 바뀐 파일: {files}",
   'bots.skillLibrary.named': "글에 나오지만 여기에 없는 파일: {files}",
