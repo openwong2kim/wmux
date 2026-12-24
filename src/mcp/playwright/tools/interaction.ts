@@ -40,10 +40,12 @@ import { hasTouchEmulation, touchDragFor, touchTapFor } from '../touch-input';
 import { describeToolError } from '../toolError';
 import {
   EFFECT_TRAILER_NOTE,
+  effectTagOf,
   taggedFailure,
   withEffectTrailer,
   type EffectProbe,
   type EffectState,
+  type ToolErrorCode,
 } from '../resultTrailer';
 import { settleAfterAction } from '../actionSettle';
 import {
@@ -265,6 +267,35 @@ function notNativeSelect(ref: string): string {
     `browser_click the trigger, browser_snapshot to get the option refs, then ` +
     `browser_click the option.`
   );
+}
+
+/** Fill one field; a native `<select>`, which takes a choice and no text, is sent to the tool for it. */
+async function fillField(el: TypeTarget, value: string): Promise<void> {
+  try {
+    await el.fill(value);
+  } catch (error) {
+    if (!/Element is not an <input>/.test(String(error))) throw error;
+    if (!(await el.evaluate((node) => node.nodeName === 'SELECT').catch(() => false))) throw error;
+    throw taggedFailure('element_not_interactable', 'This field is a <select>: choose its option with browser_select.', 'none');
+  }
+}
+
+/**
+ * main refuses a drag before it presses anything, in one of these words
+ * (browser.drag.cdp in browser.rpc.ts). Anything else, a timeout above all, may
+ * have come after the press. A refusal after the pointer walked to the source
+ * says so, and the page may have reacted to that.
+ */
+const DRAG_REFUSALS: ReadonlyArray<readonly [RegExp, ToolErrorCode]> = [
+  [/nothing was dragged: the source and the target do not show/, 'element_not_visible'],
+  [/nothing was dragged: |Refusing to drag /, 'element_not_interactable'],
+  [/Element not found: /, 'ref_not_found'],
+];
+
+function dragRefusal(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  const refusal = DRAG_REFUSALS.find(([words]) => words.test(message));
+  return refusal ? taggedFailure(refusal[1], message, message.includes('the pointer had already moved') ? undefined : 'none') : error;
 }
 
 /** Playwright's refusal for selectOption on a non-`<select>` element. */
@@ -1807,6 +1838,8 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         // read off the failure object (resultTrailer.ts), and the first field to
         // fail is the one the caller has to fix.
         let firstError: unknown;
+        // Whether every failure so far can prove its field was left alone.
+        let untouched = true;
         // Which fields were credentials. Decided per field BEFORE the fill, the
         // same rule and the same predicate browser_type uses: a form filled in
         // one call may well be a login form, and recording it wholesale would
@@ -1830,7 +1863,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               if (page) {
                 const el = await resolveTypeTarget(page, addr, refNotes);
                 isPassword[i] = await isPasswordElement(el);
-                await effect.dispatch(() => el.fill(field.value));
+                await effect.dispatch(() => fillField(el, field.value));
               } else {
                 const rpcSelector = rpcSelectorFor(addr, scope);
                 isPassword[i] = await rpcIsPasswordElement(rpcSelector, scope);
@@ -1839,6 +1872,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               filled++;
             } catch (err) {
               if (firstError === undefined) firstError = err;
+              if (effectTagOf(err)?.effect !== 'none') untouched = false;
               errors.push(describeToolError(err));
             }
           }
@@ -1881,7 +1915,9 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             content: [{ type: 'text' as const, text: resultText }],
             ...(filledNothing ? { isError: true } : {}),
           },
-          filledNothing ? effect.failure(firstError) : effect.success(),
+          filledNothing
+            ? { ...effect.failure(firstError), effect: effect.dispatched && !untouched ? 'unknown' : 'none' }
+            : effect.success(),
         );
       } catch (error) {
         const message = describeToolError(error);
@@ -2113,7 +2149,9 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               sourceSelector: `[data-wmux-ref="${safeSrc}"]`,
               targetSelector: `[data-wmux-ref="${safeTgt}"]`,
             }),
-          );
+          ).catch((error) => {
+            throw dragRefusal(error);
+          });
           if (res?.dispatch === 'touch') dragNote = ' (touch drag)';
         }
 
