@@ -29,6 +29,8 @@ import { isRemoteTask, type LedgerEntry } from '../../shared/ledger';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
 import { currentWakeId } from './wakeQueue';
 import { conversationMarks, conversationSignedIn, signedInRefusal } from './conversationMarks';
+import { botBrowserSignedIn } from '../browser-session/BotBrowserState';
+import { BROWSER_PRESET, OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../shared/botBrowser';
 
 export const WORKER_MESSAGE_TASK_RE = /^wtask-[A-Za-z0-9_-]{1,80}$/;
 
@@ -54,6 +56,9 @@ export interface WorkerMessagePorts {
   /** Whether the bot's live conversation holds data from a signed-in task
    *  (none: true). Default: conversationMarks.ts. */
   senderSignedIn?: (botId: string) => boolean;
+  /** Whether the bot's browser profile is signed in anywhere (unknown:
+   *  true). Default: BotBrowserState.ts. */
+  browserSignedIn?: (botId: string) => boolean;
   /** The id of the wake the bot is running now. Default: wakeQueue.ts. */
   senderWakeId?: (botId: string) => string | null;
   /** A wake's guest provenance by id. Default: wakeTaint.ts guestOfWake. */
@@ -156,6 +161,17 @@ export async function deliverWorkerMessage(
       signedIn = true;
     }
     if (signedIn) return refuse('not_now', signedInRefusal('write to a worker of another task', botId));
+  }
+  // A browser worker in a signed-in profile is steered only by a turn that no
+  // outside text started, as it is started.
+  if (row.dispatch?.preset === BROWSER_PRESET) {
+    let refused = true;
+    try {
+      refused = (ports.browserSignedIn ?? botBrowserSignedIn)(botId) !== false && (ports.senderTainted ?? runningWakeTainted)(botId) !== false;
+    } catch {
+      refused = true;
+    }
+    if (refused) return refuse('not_now', OUTSIDE_TURN_SIGNED_IN_BROWSER);
   }
   if (origin.tainted === false) {
     let tainted = true;

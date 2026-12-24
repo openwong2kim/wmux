@@ -73,6 +73,7 @@ import type { WorkerSlots } from './workerSlots';
 import { getAgentSlots, type AgentSlots } from './agentSlots';
 import type { BotNoticeInput } from './botNotices';
 import { signedInRefusal } from './conversationMarks';
+import { OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../shared/botBrowser';
 
 export const RECLAIMED_WORKERS_FILENAME = 'reclaimed-workers.json';
 export const RECLAIMED_WORKERS_VERSION = 1 as const;
@@ -1688,6 +1689,9 @@ export interface WorkerResumePorts {
    *  again only in a new pane (a running shell cannot take a new gateway
    *  lease), so a live pane of it is closed first. */
   gatewayTask?: (taskId: string) => boolean;
+  /** Whether a task is a browser task of a bot whose profile is signed in
+   *  anywhere, or not known not to be. */
+  signedInBrowserTask?: (taskId: string, botId: string) => boolean;
   /** Why the task's worker may not start again in its open pane: all keys
    *  are locked and that pane's shell holds one. Asked, with the pane as the
    *  daemon reports it, before anything is typed there. Absent: never. */
@@ -1863,6 +1867,9 @@ async function resumeOnce(
     if (ports.gatewayTask?.(taskId) === true
       && ((ports.senderTainted?.(by.botId) ?? true) !== false || (ports.senderConversationTainted?.(by.botId) ?? true) !== false)) {
       return refuse('not_now', 'a task with a signed-in connection resumes only from a wake and conversation that took in no outside text; the owner can resume it');
+    }
+    if (ports.signedInBrowserTask?.(taskId, by.botId) === true && (ports.senderTainted?.(by.botId) ?? true) !== false) {
+      return refuse('not_now', OUTSIDE_TURN_SIGNED_IN_BROWSER);
     }
     // What a signed-in task read stays in this conversation: no other
     // worker starts again from it.

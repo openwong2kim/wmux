@@ -98,6 +98,7 @@ import type { FanOutService } from '../worktask/FanOutService';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
 import { respawnWorkerMode } from '../../shared/workerLaunch';
 import { BROWSER_PRESET } from '../../shared/botBrowser';
+import { botBrowserSignedIn } from '../browser-session/BotBrowserState';
 import { createWorkerLaunchRecovery } from './workerLaunchRecovery';
 import { LAUNCH_PROBE_CONFIRM_TIMEOUT_MS, LAUNCH_PROBE_TIMEOUT_MS } from '../worktask/fanoutLaunchProbe';
 import type { PermissionMode } from '../../shared/agentResume';
@@ -735,6 +736,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       taskTainted: (taskId) => ledger.get(taskId)?.dispatch?.origin.tainted !== false,
       // A task with signed-in connections starts again only in a new pane.
       gatewayTask: (taskId) => gatewayNames(taskId).length > 0,
+      signedInBrowserTask: (taskId, botId) => ledger.get(taskId)?.dispatch?.preset === BROWSER_PRESET && botBrowserSignedIn(botId),
       keysLocked: (taskId, pane) => (noteFreshShells([pane]), isVaultLocked() && getSecretUseLog()?.tasksGivenKeys().has(taskId) ? `the worker's terminal still holds a key, and ${KEYS_LOCKED}` : null),
       senderConversationTainted: (botId) => conversationMarks(botId)?.tainted !== false,
       senderSignedIn: conversationSignedIn,

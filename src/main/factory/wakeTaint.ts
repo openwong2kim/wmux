@@ -822,6 +822,19 @@ export function runningWakeTainted(botId: string): boolean {
   }
 }
 
+/** Whether outside text started the turn `botId` is in: its wake's own mark,
+ *  and for a held browser request's retry the mark of the turn that asked for
+ *  it (the request itself stays marked). True when it cannot be told. */
+export function runningTurnFromOutside(botId: string): boolean {
+  try {
+    const reason = current?.runningWake(botId)?.item.reason;
+    if (reason?.kind === 'held_fanout' && reason.askedClean === true) return false;
+  } catch {
+    return true;
+  }
+  return runningWakeTainted(botId);
+}
+
 /** The wake reasons a person is present for: the owner's own message and
  *  the owner's run button. Everything else (timers, facts, other bots,
  *  guests) runs unattended. */

@@ -78,6 +78,9 @@ export interface HeldFanout {
    *  (its `tainted` is that wake's own mark, fanout.rpc.ts). Recorded for
    *  recipe schedules; nothing reads it yet. */
   wakeKind?: HeldWakeKind;
+  /** A browser request's: no outside text started the turn that asked for
+   *  it, though the request itself is marked (fanout.rpc.ts). */
+  askedClean?: true;
 }
 
 export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args'> & {
@@ -220,6 +223,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
     ...(typeof r.guest === 'boolean' ? { guest: r.guest } : {}),
     ...(typeof r.handoffId === 'string' ? { handoffId: r.handoffId } : {}),
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
+    ...(r.askedClean === true ? { askedClean: true as const } : {}),
   };
 }
 
@@ -286,6 +290,7 @@ export class HeldFanouts {
       ...(typeof input.guest === 'boolean' ? { guest: input.guest } : {}),
       ...(input.handoffId ? { handoffId: input.handoffId } : {}),
       ...(input.wakeKind ? { wakeKind: input.wakeKind } : {}),
+      ...(input.askedClean ? { askedClean: true as const } : {}),
     };
     // The same request refused again (a retry from the same thread and
     // handoff) is held once, as the latest.
@@ -486,6 +491,7 @@ export class HeldFanouts {
           ...(h.args ? { args: h.args } : {}), fingerprint: h.fingerprint, tainted: h.tainted,
           ...(typeof h.guest === 'boolean' ? { guest: h.guest } : {}), ...(h.handoffId ? { handoffId: h.handoffId } : {}),
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
+          ...(h.askedClean ? { askedClean: true as const } : {}),
         },
         priority: 1,
         ...(h.threadId ? { threadId: h.threadId } : {}),

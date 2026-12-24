@@ -27,6 +27,20 @@ it('remembers a sign-in until the profile is cleared', () => {
   expect(new BotBrowserState(dir).signedIn(BOT)).toBe(false);
 });
 
+it('counts every bot as signed in once the record was lost, until its profile is cleared; over restarts too', () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const file = path.join(dir, 'bot-browser-state.json');
+  for (const bad of ['{', '{}', 'null']) {
+    fs.writeFileSync(file, bad);
+    expect(new BotBrowserState(dir).signedIn(BOT), bad).toBe(true);
+  }
+  new BotBrowserState(dir).setSignedIn(BOT, false);
+  const next = new BotBrowserState(dir);
+  expect([next.signedIn(BOT), next.signedIn('bot-0000cafe')]).toEqual([false, true]);
+  next.setSignedIn(BOT, true);
+  expect(new BotBrowserState(dir).signedIn(BOT)).toBe(true);
+});
+
 it('starts empty from a file it cannot read, and takes only what it knows', () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   fs.writeFileSync(path.join(dir, 'bot-browser-state.json'), '{');

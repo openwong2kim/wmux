@@ -158,7 +158,7 @@ import { getBotRuntime } from '../../factory/BotRuntime';
 import { botResearchRoot } from '../../factory/botFolderPath';
 import { getWmuxDir } from '../../../daemon/config';
 import { RESEARCH_PRESET } from '../../../shared/ledger';
-import { BROWSER_PRESET } from '../../../shared/botBrowser';
+import { BROWSER_PRESET, OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../../shared/botBrowser';
 import { botBrowserSignedIn } from '../../browser-session/BotBrowserState';
 import type { BaseGate } from '../../worktask/TaskGateRunner';
 import { repoBaseGate } from '../../factory/verifyPreset';
@@ -173,7 +173,7 @@ import { originUrlRepoKey, readRawOriginUrl } from '../../worktask/workerGit';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { getBotFanoutReceipts } from '../../factory/botFanoutReceipts';
 import { noticeWorkerStarts, plainStartFailure, type BotWorkerStartOutcome } from '../../factory/botNotices';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, runningWakeTainted } from '../../factory/wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, runningTurnFromOutside, runningWakeTainted } from '../../factory/wakeTaint';
 import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/roomWriter';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { emitBotHook } from '../../factory/botHooks';
@@ -824,6 +824,10 @@ export interface FanOutBotPort {
   /** Whether that running wake carried outside text (factory/wakeTaint.ts);
    *  true when it cannot be told. Its tasks' dispatch carries the mark. */
   currentWakeTainted(botId: string): boolean;
+  /** Whether outside text started the turn the bot is in: that wake's own
+   *  mark, for a held browser request the mark of the wake that asked for it.
+   *  Absent: currentWakeTainted. */
+  currentTurnFromOutside?(botId: string): boolean;
   /** The reason kind of the wake the bot is running now, or null; a held
    *  fan-out's wake names the one that asked for it (when it was kept).
    *  Absent: not known. */
@@ -877,6 +881,8 @@ export interface HeldFanoutRequest {
   handoffId?: string;
   /** A signed-in request's asking wake kind (factory/heldFanouts.ts). */
   wakeKind?: HeldWakeKind;
+  /** A browser request's: no outside text started the asking turn. */
+  askedClean?: true;
 }
 
 /** The fanout_start arguments a bot sent, as its tool names them (the RPC
@@ -989,6 +995,7 @@ function defaultBotPort(): FanOutBotPort | null {
     currentWakeId: (botId) => runtime.currentTurn(botId)?.wakeId ?? null,
     currentWakeThread: (botId) => runtime.currentTurn(botId)?.threadId ?? null,
     currentWakeTainted: (botId) => runningWakeTainted(botId),
+    currentTurnFromOutside: (botId) => runningTurnFromOutside(botId),
     currentWakeKind: (botId) => {
       const item = currentWakeItem(botId);
       if (!item || item.id !== runtime.currentTurn(botId)?.wakeId) return null;
@@ -1720,6 +1727,9 @@ export function registerFanOutRpc(
     // The wake's own mark, without its conversation's (a signed-in task's
     // check reads the two apart, gatewayShapeRefusal).
     let botWakeOwnTainted = false;
+    // Outside text started the turn (a researcher's template and the
+    // conversation do not count: the owner's own message there is theirs).
+    let botTurnFromOutside = true;
     // The reason kind of that wake (a held fan-out's: the asking one's).
     let botWakeKind: HeldWakeKind | null = null;
     // The handoff that wake delivers: its tasks' wakes answer it.
@@ -1782,6 +1792,7 @@ export function registerFanOutRpc(
       // earlier wake brought into the conversation is still in it.
       botWakeOwnTainted = botPort.currentWakeTainted(bot.botId) !== false || botTemplate(botProfile) === 'researcher' || workflow?.tainted === true;
       botWakeTainted = botWakeOwnTainted || (deps.conversationTainted ?? conversationTainted)(bot.botId) !== false;
+      botTurnFromOutside = (botPort.currentTurnFromOutside ?? botPort.currentWakeTainted)(bot.botId) !== false || workflow?.tainted === true;
       botWakeKind = botPort.currentWakeKind?.(bot.botId) ?? null;
       botWakeHandoff = botPort.currentWakeHandoff?.(bot.botId) ?? undefined;
       const ordinal = /^wake:.+:([1-9][0-9]*)$/.exec(callerKey)?.[1];
@@ -2038,8 +2049,11 @@ export function registerFanOutRpc(
         if (why) return deny('FAILED_PRECONDITION', why);
         if (connectors) return deny('INVALID_ARGUMENT', 'a browser task takes no connections: it works on websites only');
         if (secretNames?.length) return deny('INVALID_ARGUMENT', 'a browser task takes no stored keys: it has no shell to use one in');
-        // As with a signed-in connection: what it reads is the bot's alone.
-        if (botBrowserSignedIn(bot.botId)) botWakeThread = dmThreadId(bot.botId);
+        if (botBrowserSignedIn(bot.botId)) {
+          if (botTurnFromOutside) return deny('FAILED_PRECONDITION', OUTSIDE_TURN_SIGNED_IN_BROWSER);
+          // As with a signed-in connection: what it reads is the bot's alone.
+          botWakeThread = dmThreadId(bot.botId);
+        }
       }
       // Only the research and browser presets run without a worktree (their own table rows).
       if (!worktree && !botResearch) return deny('NOT_AUTHORIZED', 'a bot fans out only into worktrees (worktree:false is refused)');
@@ -2104,6 +2118,8 @@ export function registerFanOutRpc(
       guest: false,
       ...(botWakeHandoff ? { handoffId: botWakeHandoff } : {}),
       ...(gatewayConnectors.length > 0 && botWakeKind ? { wakeKind: botWakeKind } : {}),
+      // The request stays marked; its retry is still the owner's own.
+      ...(botBrowser && !botTurnFromOutside ? { askedClean: true as const } : {}),
     } : undefined;
 
     // ── Global caps (live + rolling hour), reserved in this same tick ────

@@ -1,3 +1,5 @@
+import { BotBrowserState, setBotBrowserState } from '../../../browser-session/BotBrowserState';
+import { OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../../../shared/botBrowser';
 import { getWorkflowFanout } from '../../../factory/workflowFanout';
 // task.fanout.start from a factory bot (§4, §13 rule 3, R8): the repository
 // comes from the bot's profile (no anchor pane), only the role's presets and
@@ -258,7 +260,11 @@ const errorOf = (res: Record<string, unknown>): { code: string; message: string 
   return res.error as { code: string; message: string };
 };
 
+/** A record that says no bot is signed in anywhere. */
+const notSignedIn = () => new BotBrowserState(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wmux-bot-browser-')));
+
 beforeEach(() => {
+  setBotBrowserState(notSignedIn());
   setSecretUseLog(new SecretUseLog(nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-uses-')), 'secret-uses')));
   vi.clearAllMocks();
 });
@@ -1185,6 +1191,67 @@ describe('task.fanout.start — bot origin', () => {
           await r.flush();
           expect(r.start, String(why)).not.toHaveBeenCalled();
         }
+      });
+
+      describe('in a profile that is signed in to sites, or not known not to be', () => {
+        const withState = async (state: BotBrowserState | null, run: () => Promise<void>) => {
+          setBotBrowserState(state);
+          try { await run(); } finally { setBotBrowserState(notSignedIn()); }
+        };
+        const signedIn = () => { const s = notSignedIn(); s.setSignedIn(BOT_ID, true); return s; };
+        const lost = () => {
+          const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wmux-bot-browser-'));
+          fs.writeFileSync(nodePath.join(dir, 'bot-browser-state.json'), '{');
+          return new BotBrowserState(dir);
+        };
+        const on = (over: Partial<BotProfile> = {}) => rig('lead', { ...ON, ...over }, { builtinPresets: true, platform: 'darwin' });
+        beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => undefined); });
+
+        it('a turn outside text started starts none, and is told why; so when the sign-in cannot be told', async () => {
+          for (const state of [signedIn(), lost(), null]) {
+            await withState(state, async () => {
+              const r = on();
+              r.setTainted(true); // a comment, a mail, a mention, a result
+              expect(errorOf(await ask(r)).message).toBe(OUTSIDE_TURN_SIGNED_IN_BROWSER);
+              await r.flush();
+              expect(r.start).not.toHaveBeenCalled();
+            });
+          }
+          await withState(signedIn(), async () => {
+            const r = on();
+            r.setGuestSourced(true);
+            expect(errorOf(await ask(r)).message).toContain('guest');
+          });
+          const r = on(); // signed in nowhere
+          r.setTainted(true);
+          expect((await ask(r)).status).toBe('accepted');
+        });
+
+        it('the owner\'s own message starts one, also in a conversation that read outside text and by a researcher; the task keeps the mark', async () => {
+          await withState(signedIn(), async () => {
+            for (const over of [{}, { template: 'researcher' as const }]) {
+              const r = on(over);
+              r.setConversation({ tainted: true, signedIn: false });
+              expect((await ask(r)).status).toBe('accepted');
+              await r.flush();
+              expect(r.start.mock.calls[0][0] as FanOutRequest).toMatchObject({ caller: { tainted: true }, threadId: `dm:${BOT_ID}` });
+            }
+          });
+        });
+
+        it('one held for a free worker stays marked and says who asked', async () => {
+          await withState(signedIn(), async () => {
+            const r = on();
+            r.setOpen({ bot: 3, factory: 3 });
+            expect(errorOf(await ask(r)).code).toBe('RESOURCE_EXHAUSTED');
+            expect(r.port.full[0].request).toMatchObject({ tainted: true, askedClean: true });
+          });
+          const r = on(); // allowed while signed in nowhere, and held as outside text's
+          r.setTainted(true);
+          r.setOpen({ bot: 3, factory: 3 });
+          await ask(r);
+          expect(r.port.full[0].request).not.toHaveProperty('askedClean');
+        });
       });
 
       it('one still being started counts as the one that runs; research is not held by it', async () => {

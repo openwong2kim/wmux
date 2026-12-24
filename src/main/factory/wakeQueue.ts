@@ -177,6 +177,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(typeof r.guest === 'boolean' ? { guest: r.guest } : {}),
         ...(r.handoffId !== undefined ? { handoffId: r.handoffId as string } : {}),
         ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
+        ...(r.askedClean === true ? { askedClean: true as const } : {}),
       };
     }
     default:
