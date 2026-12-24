@@ -732,6 +732,102 @@ describe.each(HELPER_OSES)('Settings › Bring windows to the front ($os helper)
     await posted;
   });
 
+  describe('Only when I\'m away', () => {
+    async function away(whenAway = true) {
+      const setting = { value: 'away' as 'always' | 'away' | 'never' };
+      const made = makeService(true, os, { bringToFront: () => setting.value });
+      const input = made.helper.hello?.capabilities.input;
+      if (input && whenAway) input.whenAway = true;
+      const { snapshotId } = await made.service.getAppState(AGENT_A, { app: 'Notepad' });
+      return { ...made, setting, snapshotId, request: vi.spyOn(made.helper, 'request') };
+    }
+
+    it('leaves it to the helper whether the person is there, and tells the agent what to do then', async () => {
+      const { service, request, pending, snapshotId } = await away();
+      const step = track(service.control(AGENT_A, fg(snapshotId)));
+      await settle();
+      const [, params, beforeSend] = request.mock.calls[0];
+      beforeSend?.();
+      expect(params).toMatchObject({ foreground: 'allow', awayMs: 180_000 });
+      expect(params).not.toHaveProperty('neverFront');
+      oldest(pending).reject(new ComputerError('front_not_allowed', 'the helper says no', 'not_delivered'));
+      await settle();
+      expect(step.error).toMatchObject(refused);
+      const told = formatComputerError((step.error as ComputerError).toPayload());
+      expect(told).toContain('the user, who is at the computer and lets agents do that only when away (no keyboard or mouse for three minutes). Nothing was sent. Go on with work that does not need it, or try again later');
+      // It took nothing: another agent may have the front.
+      expect(service.inputHolder()).toBeNull();
+    });
+
+    it('does not say that nothing was sent when the person came back in the middle', async () => {
+      const { service, pending, snapshotId } = await away();
+      const step = track(service.control(AGENT_A, fg(snapshotId)));
+      await settle();
+      oldest(pending).reject(new ComputerError('front_not_allowed', 'the user came back', 'delivered_unverified'));
+      await settle();
+      expect(step.error).toMatchObject({ code: 'front_not_allowed', message: 'the user came back', disposition: 'delivered_unverified' });
+    });
+
+    it('tries in the background first, then asks for the front, and keeps the hint about tryBackground', async () => {
+      const { service, request, pending, controlCalls, snapshotId } = await away();
+      const step = track(service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a', keepFront: true }));
+      await settle();
+      request.mock.calls[0][2]?.();
+      expect(controlCalls[0].params).toMatchObject({ foreground: 'refuse', awayMs: 180_000, keepFront: true });
+      oldest(pending).reject(new ComputerError('needs_foreground', 'this needs real input (a reason; tryBackground: true tries it); nothing was sent', 'not_delivered'));
+      await settle();
+      expect(controlCalls[1].params).toMatchObject({ foreground: 'allow' });
+      oldest(pending).reject(new ComputerError('front_not_allowed', 'the helper says no', 'not_delivered'));
+      await settle();
+      expect(step.error).toMatchObject({ ...refused, message: expect.stringMatching(/try again later: a reason; tryBackground: true tries it$/) });
+    });
+
+    it('goes by the setting at the request\'s turn', async () => {
+      const { service, request, pending, done, setting, snapshotId } = await away();
+      const step = service.control(AGENT_A, { action: 'pressKey', snapshotId, key: 'a' });
+      await settle();
+      const [, params, beforeSend] = request.mock.calls[0];
+      beforeSend?.();
+      expect(params).toHaveProperty('awayMs');
+      setting.value = 'never';
+      beforeSend?.();
+      expect(params).not.toHaveProperty('awayMs');
+      expect((params as { neverFront?: boolean }).neverFront).toBe(os === 'win32' ? true : undefined);
+      done(oldest(pending));
+      await step;
+    });
+
+    it('says Never when the setting became that while the step waited', async () => {
+      const { service, request, pending, setting, snapshotId } = await away();
+      const step = track(service.control(AGENT_A, fg(snapshotId)));
+      await settle();
+      setting.value = 'never';
+      let thrown: unknown;
+      try { request.mock.calls[0][2]?.(); } catch (e) { thrown = e; }
+      oldest(pending).reject(thrown as Error);
+      await settle();
+      expect(step.error).toMatchObject({ ...refused, message: expect.stringContaining('does not let agents bring windows') });
+    });
+
+    it('asks the next helper when the one before it is gone', async () => {
+      const { service, helper, controlCalls, pending, done, snapshotId } = await away();
+      const { hello } = helper;
+      Object.assign(helper, { hello: null });
+      const step = service.control(AGENT_A, fg(snapshotId));
+      await settle();
+      expect(controlCalls).toHaveLength(1);
+      Object.assign(helper, { hello });
+      done(oldest(pending), 'foreground');
+      await step;
+    });
+
+    it('is as Never with a helper that cannot tell', async () => {
+      const { service, controlCalls, snapshotId } = await away(false);
+      await expect(service.control(AGENT_A, fg(snapshotId))).rejects.toMatchObject(refused);
+      expect(controlCalls).toEqual([]);
+    });
+  });
+
   it('a refusal, and a step the helper stopped before sending, leave the front free for another agent', async () => {
     const { service, pending, done, snapshotId } = await setUp('always');
     const b = await service.getAppState(AGENT_B, { app: 'Paint' });

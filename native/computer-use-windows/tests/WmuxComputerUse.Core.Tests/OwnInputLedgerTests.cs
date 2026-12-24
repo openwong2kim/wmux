@@ -5,6 +5,60 @@ namespace WmuxComputerUse.Core.Tests;
 public class OwnInputLedgerTests
 {
     [Fact]
+    public void ThePersonStaysAwayWhileOnlyTheHelperSendsInput()
+    {
+        var own = new OwnInputLedger();
+        own.BeginAction(1_000);
+        own.Note(call: false, now: 200_000, lastBefore: 1_000);
+        Assert.Equal(199_005u, own.PersonIdle(lastInput: 200_000, now: 200_005));
+        own.BeginAction(200_000);
+        own.Note(call: true, now: 210_000, lastBefore: 200_000);
+        Assert.Equal(209_500u, own.PersonIdle(lastInput: 210_200, now: 210_500));
+        own.CallDone(210_500);
+        Assert.Equal(219_000u, own.PersonIdle(lastInput: 210_500, now: 220_000));
+    }
+
+    [Fact]
+    public void ThePersonsInputCountsAlsoWhenOursHidIt()
+    {
+        var own = new OwnInputLedger();
+        own.BeginAction(1_000);
+        own.Note(call: false, now: 200_000, lastBefore: 1_000);
+        Assert.Equal(100u, own.PersonIdle(lastInput: 201_000, now: 201_100));
+        // They pressed at 202_000; our next batch moved the clock past it, and a new action began.
+        own.Note(call: false, now: 203_000, lastBefore: 202_000);
+        own.BeginAction(203_000);
+        Assert.Equal(2_000u, own.PersonIdle(lastInput: 203_000, now: 204_000));
+    }
+
+    [Fact]
+    public void APersonSeenBetweenOurBatchesIsBack()
+    {
+        var own = new OwnInputLedger();
+        own.Note(call: false, now: 200_000, lastBefore: 1_000);
+        own.PersonSeen(200_010);
+        own.Note(call: false, now: 200_015, lastBefore: 200_000);
+        Assert.Equal(90u, own.PersonIdle(lastInput: 200_015, now: 200_100));
+    }
+
+    [Fact]
+    public void InputWeeksAfterOursIsThePersons()
+    {
+        var own = new OwnInputLedger();
+        own.Note(call: false, now: 1_000, lastBefore: 100);
+        const uint weeks = 1_000 + 2_147_486_000;
+        Assert.Equal(0u, own.PersonIdle(lastInput: weeks, now: weeks));
+    }
+
+    [Fact]
+    public void InputNobodyCanTellApartIsThePersons()
+    {
+        // A new helper: the last input may have been that of the helper before it.
+        Assert.Equal(500u, new OwnInputLedger().PersonIdle(lastInput: 200_000, now: 200_500));
+        Assert.Equal(0u, new OwnInputLedger().PersonIdle(lastInput: 0, now: 200_500));
+    }
+
+    [Fact]
     public void AnOpenCallHidesInputUntilItReturns()
     {
         var own = new OwnInputLedger();

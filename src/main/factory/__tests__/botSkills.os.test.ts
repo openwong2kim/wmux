@@ -68,6 +68,20 @@ function store(): BotSkillStore {
   return new BotSkillStore({ wmuxDir, now: () => 1_000 });
 }
 
+/** A skill whose text an earlier version of the app took: waiting, or approved. */
+function takenBefore(name: string, body: string, state: 'proposed' | 'approved', references: Array<{ name: string; content: string }> = []): { s: BotSkillStore; hash: string } {
+  const clean = propose(store(), A, name, skillMd(name), references.length > 0 ? [{ name: references[0].name, content: 'x' }] : undefined);
+  if (state === 'approved') store().approve(A, name, clean.hash);
+  const files = { content: skillMd(name, '1.0.0', body), references };
+  const at = path.join(botSkillsRoot(wmuxDir, A), name, ...(state === 'proposed' ? ['proposed'] : []));
+  fs.writeFileSync(path.join(at, 'SKILL.md'), files.content);
+  for (const r of references) fs.writeFileSync(path.join(at, 'references', r.name), r.content);
+  const record = path.join(wmuxDir, 'factory', BOT_SKILLS_FILENAME);
+  const hash = skillHash(files);
+  fs.writeFileSync(record, fs.readFileSync(record, 'utf8').replaceAll(clean.hash, hash));
+  return { s: store(), hash };
+}
+
 function propose(s: BotSkillStore, botId: string, name: string, content = skillMd(name), references?: unknown) {
   const r = s.propose(botId, { name, content, reason: 'the owner corrected my report', ...(references ? { references } : {}) });
   if (!r.ok) throw new Error(`refused: ${r.code} ${r.message}`);
@@ -291,6 +305,22 @@ describe('skill store: writing and path containment', () => {
       expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', `a${ch}b\n`), reason: 'r' })).toMatchObject({ ok: false, code: 'invalid' });
     }
     expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', 'tab\there\n'), reason: 'r' })).toMatchObject({ ok: true });
+  });
+
+  it('refuses an inline command and invisible characters in every proposal, and again when one that waits is approved', () => {
+    const s = store();
+    for (const body of ['State: !`git status`\n', '```!\ngit status\n```\n', '~~~~!\ngit status\n~~~~\n', '    ```!\n    git status\n    ```\n', '```!sh\ngit status\n```\n', 'a$1!`git status`\n', '$ARGUMENTS!`git status`\n', '$ARGUMENTS[0]!`git status`\n', '${CLAUDE_SKILL_DIR}!`git status`\n', '!$1`git status`\n', 'a$2!$1`git status`\n', '``$1`!\ngit status\n```\n', '$ARGU$1MENTS!`git status`\n', 'a\u200bb\n', 'a\u{e0041}b\n', 'a\r\n']) {
+      expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', body), reason: 'r' }), JSON.stringify(body)).toMatchObject({ ok: false, code: 'invalid' });
+      expect(s.propose(A, { name: 'report', content: skillMd('report'), references: [{ name: 'a.md', content: body }], reason: 'r' }), JSON.stringify(body)).toMatchObject({ ok: false, code: 'invalid' });
+    }
+    expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', 'Done \u2705\ufe0f! Use `!` to negate, `Hi!` to greet, $1 for the name, `$HOME` as it is.\n\n```sh\ngit status\n```\n'), reason: 'r' })).toMatchObject({ ok: true });
+    // Written another way in the description, it reads the same.
+    for (const d of ['"Report !\\x60git status\\x60"', '"a\\u200bb"']) expect(s.propose(A, { name: 'other', content: skillMd('other', '1.0.0', undefined, d), reason: 'r' }), d).toMatchObject({ ok: false, code: 'invalid' });
+    for (const [name, body] of [['command', 'State: !`git status`\n'], ['hidden', 'a\u200bb\n']]) {
+      const waiting = takenBefore(name, body, 'proposed');
+      expect(waiting.s.approve(A, name, waiting.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringContaining('ask the bot to propose the skill again') });
+      expect(waiting.s.approved(A)).toEqual([]);
+    }
   });
 
   it('holds the size limits and the front matter\'s name', () => {
@@ -1093,6 +1123,9 @@ describe('the wake lists approved skills only', () => {
     expect(text).not.toContain('pending-one');
     expect(text).not.toContain('Waiting update');
     expect(buildWakePrompt({ item, profile: profile(A), skills: [] })).not.toContain('Your skills');
+    const told = (notForWorkers?: true) => buildWakePrompt({ item, profile: profile(A), skills: [{ name: 'report', description: 'd', ...(notForWorkers ? { notForWorkers } : {}) }] });
+    expect(told(true)).toContain('Not copied to any worker (write the steps into its task instead): report.');
+    expect(told()).not.toContain('Not copied to any worker');
     expect(text).toContain('research workers do not');
   });
 
@@ -1160,6 +1193,21 @@ describe('a worker gets the approved skills, out of git', () => {
     // A second worker adds the line once.
     await installWorkerSkills(s.approved(A), wt, { git: realGit, exclude: excludeLineOnce });
     expect(fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8').split('\n').filter((l) => l === WORKER_SKILLS_EXCLUDE_LINE)).toHaveLength(1);
+  });
+
+  it('leaves out a skill approved earlier that holds an inline command; the bot still reads it and its row says so', async () => {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo);
+    git(repo, 'init', '-q', '-b', 'main');
+    const first = store();
+    first.approve(A, 'report', propose(first, A, 'report').hash);
+    takenBefore('command', 'State: !`git status`\n', 'approved');
+    const { s } = takenBefore('in-ref', 'See a.md\n', 'approved', [{ name: 'a.md', content: '```!\ngit status\n```\n' }]);
+    expect(s.list(A).map((v) => [v.name, v.notForWorkers, v.changed])).toEqual([['command', true, undefined], ['in-ref', true, undefined], ['report', undefined, undefined]]);
+    expect(s.read(A, 'command')).toMatchObject({ ok: true });
+    expect(s.index(A).filter((e) => e.notForWorkers).map((e) => e.name)).toEqual(['command', 'in-ref']);
+    expect(await installWorkerSkills(s.approved(A), repo, { git: realGit, exclude: excludeLineOnce })).toEqual(['report']);
+    expect(fs.readdirSync(path.join(repo, '.claude', 'skills'))).toEqual(['bot-report']);
   });
 
   it('removes its copies when the repository\'s ignore rules would let them into git', async () => {

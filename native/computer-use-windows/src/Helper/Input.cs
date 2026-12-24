@@ -79,13 +79,14 @@ internal static unsafe class Input
     /// <remarks>
     /// `watch`: from GiveBack's watch after posted input, sent only while that
     /// watch is still the current one, checked and sent under GiveBack's lock
-    /// so a new request cannot begin in between.
+    /// so a new request cannot begin in between. `leaving`: shutdown gives the
+    /// front back after everything else has stopped.
     /// </remarks>
-    public static bool SendNoOpKeyPair(int? watch = null)
+    public static bool SendNoOpKeyPair(int? watch = null, bool leaving = false)
     {
         lock (Lock)
         {
-            if (stopping) return false;
+            if (stopping && !leaving) return false;
             return watch is { } w ? GiveBack.IfWatchCurrent(w, SendNoOpKeyPairLocked) : SendNoOpKeyPairLocked();
         }
     }
@@ -187,9 +188,10 @@ internal static unsafe class Input
     /// <summary>Counts a UIA pattern call, right before it is made (a call that throws may still have run).</summary>
     public static void CountSemantic()
     {
-        lock (Lock) sent++;
         // The call may inject a key pair (VK 0xB9) that moves GetLastInputInfo.
+        // First, as it throws when the person is back, and then nothing was sent.
         GiveBack.NoteOwnInput(call: true);
+        lock (Lock) sent++;
     }
 
     /// <summary>A key or mouse button this helper pressed is still down.</summary>
@@ -226,6 +228,70 @@ internal static unsafe class Input
         lock (Lock) lastPointerEnd = null;
     }
 
+    /// <summary>
+    /// Before an action that may go on only while the person is away: what
+    /// PersonActs compares with. Not before others: reading a key clears its
+    /// "pressed since", which FrontKeeper still needs.
+    /// </summary>
+    public static void WatchPerson()
+    {
+        lock (Lock)
+        {
+            strayCursor = null;
+            Array.Clear(ownKeys);
+            ownPoints.Clear();
+            for (int vk = 1; vk < downBefore.Length; vk++) downBefore[vk] = PInvoke.GetAsyncKeyState(vk) < 0;
+            cursorBefore = PInvoke.GetCursorPos(out var at) ? at : null;
+        }
+    }
+
+    // Since the action began: the keys and buttons it pressed, those that were
+    // down before it (a stuck key says nothing), and where the cursor was.
+    private static readonly bool[] ownKeys = new bool[255];
+    private static readonly bool[] downBefore = new bool[255];
+    private static System.Drawing.Point? cursorBefore;
+    private static readonly HashSet<System.Drawing.Point> ownPoints = [];
+    private static System.Drawing.Point? strayCursor;
+
+    // Keys that go down together: a side and its neutral code, and the two
+    // mouse buttons, which can be swapped.
+    private static readonly int[][] KeyFamilies = [[0x10, 0xA0, 0xA1], [0x11, 0xA2, 0xA3], [0x12, 0xA4, 0xA5], [0x01, 0x02]];
+
+    // Under Lock, before the batch goes out.
+    private static void NoteOwn(IEnumerable<InputEvent> events)
+    {
+        foreach (var e in events)
+        {
+            if (e.Kind is InputKind.Button or InputKind.Other) ownPoints.Add(new((int)Math.Round(e.X), (int)Math.Round(e.Y)));
+            if (e.Kind is InputKind.Other or InputKind.Unicode) continue;
+            int vk = e.Kind == InputKind.Key ? e.Code : e.Code switch { 0 => 0x01, 1 => 0x02, _ => 0x04 };
+            foreach (int one in KeyFamilies.FirstOrDefault(f => f.Contains(vk)) ?? [vk]) if (one < ownKeys.Length) ownKeys[one] = true;
+        }
+    }
+
+    /// <summary>
+    /// Between two batches: a key or button is down that the action did not
+    /// press, or the cursor moves: it is neither where it was nor where the
+    /// action put it, twice at different places. Once can be a program, which
+    /// sets it on the button of a dialog.
+    /// </summary>
+    public static bool PersonActs()
+    {
+        lock (Lock)
+        {
+            for (int vk = 1; vk < ownKeys.Length; vk++)
+            {
+                if (vk is not (NoOpKey or 0xE7 /* VK_PACKET, typed text */) && !ownKeys[vk] && !downBefore[vk] && PInvoke.GetAsyncKeyState(vk) < 0) return true;
+            }
+            if (cursorBefore is not { } before || !PInvoke.GetCursorPos(out var now)) return false;
+            bool Near(System.Drawing.Point p) => Math.Abs(now.X - p.X) <= 1 && Math.Abs(now.Y - p.Y) <= 1;
+            if (Near(before) || ownPoints.Any(Near)) return false;
+            bool moves = strayCursor is { } stray && !Near(stray);
+            strayCursor = now;
+            return moves;
+        }
+    }
+
     /// <summary>Takes back CountSemantic for a call that certainly did not run (not supported, disabled).</summary>
     public static void UncountSemantic()
     {
@@ -258,6 +324,7 @@ internal static unsafe class Input
         lock (Lock)
         {
             if (stopping) throw new HelperError("internal", "the helper is shutting down; nothing was sent");
+            GiveBack.RequireAway();
             preflight();
             if (back != null)
             {
@@ -276,6 +343,7 @@ internal static unsafe class Input
             var inputs = batch.Inputs.ToArray();
             var recorded = events.Where(e => !e.Up && e.Kind is InputKind.Key or InputKind.Button).ToList();
             foreach (var e in recorded) Record(e);
+            NoteOwn(events);
             if (recorded.Count > 0) Persist();
 
             // Read before SendInput: the batch's own events are stamped while it runs.

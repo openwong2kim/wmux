@@ -142,6 +142,9 @@ export interface BotSkillView {
   /** The approved version holds the value of a key stored since: a hint for
    *  the owner only — it still loads. */
   holdsKey?: true;
+  /** The approved version holds an inline command: the bot reads it, its
+   *  workers get no copy. */
+  notForWorkers?: true;
   updatedAt: number;
 }
 
@@ -149,6 +152,8 @@ export interface BotSkillView {
 export interface SkillIndexEntry {
   name: string;
   description: string;
+  /** Its workers get no copy (BotSkillView.notForWorkers). */
+  notForWorkers?: true;
 }
 
 export interface SkillListRequest { botId: string; }
