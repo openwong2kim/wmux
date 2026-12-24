@@ -9,9 +9,12 @@ describe('what a worker does, in words', () => {
     expect(ran('npm test')).toEqual({ verb: 'ran', target: 'npm' });
     expect(ran('/usr/local/bin/gh pr list')).toEqual({ verb: 'ran', target: 'gh' });
     const secret = 'q7Zk2LmX9vB4';
-    for (const command of [`curl -H "Authorization: Bearer ${secret}"`, `API_TOKEN=${secret} npm publish`, `mysql -p${secret}`, `API_TOKEN="${secret} ${secret}" run`, `"${secret}`]) {
+    for (const command of [`curl -H "Authorization: Bearer ${secret}"`, `API_TOKEN=${secret} npm publish`, `mysql -p${secret}`, `API_TOKEN="${secret} ${secret}" run`, `"${secret}`,
+      `PASS="correct ${secret} staple" gpg -d x`, `PASS='a ${secret} b' x`, `PASS=a\\ ${secret} x`, `A=1 PASS=$(gh ${secret} token) curl`, `PASS=\`${secret} b\` c`]) {
       expect(JSON.stringify(ran(command)), command).not.toContain(secret);
     }
+    expect(ran('PASS="correct horse battery" gpg')).toEqual({ verb: 'ran', target: '' });
+    expect(ran('CI=1 NODE_ENV=test npm test')).toEqual({ verb: 'ran', target: 'npm' });
     expect(ran('$(echo x) y')).toEqual({ verb: 'ran', target: '' });
   });
 

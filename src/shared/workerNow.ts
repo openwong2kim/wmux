@@ -17,10 +17,16 @@ export interface WorkerStep {
 
 /** The program a command line starts, without its arguments: they can hold a
  *  credential, and the line was cut, so half of one is not recognised. A
- *  leading `NAME=value` is skipped, value and all. '' when it is not plain. */
+ *  leading `NAME=value` is skipped only when the value is one bare word: where
+ *  a quoted or computed one ends cannot be told here. '' when not plain. */
 function programOf(command: string): string {
-  const word = command.split(' ').find((part) => !/^[A-Za-z_]\w*=/.test(part)) ?? '';
-  const name = word.split('/').pop() ?? '';
+  let rest = command.trim();
+  while (/^[A-Za-z_]\w*=/.test(rest)) {
+    const bare = /^\w+=[\w./:@%+,~-]*(?: |$)/.exec(rest);
+    if (!bare) return '';
+    rest = rest.slice(bare[0].length).trimStart();
+  }
+  const name = rest.split(' ')[0].split('/').pop() ?? '';
   return /^[A-Za-z][\w.+-]{0,23}$/.test(name) ? name : '';
 }
 
@@ -58,3 +64,7 @@ export interface WorkerSteps {
 }
 
 export const WORKER_STEPS_SHOWN = 30;
+
+/** `reading`: a long transcript is not read to its end yet; ask again. Null:
+ *  the steps cannot be counted. */
+export type WorkerStepsReply = WorkerSteps | 'reading' | null;

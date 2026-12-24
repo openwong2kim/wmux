@@ -2794,7 +2794,11 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [shownId]);
   const tree = conversation.kind === 'bot' ? conversation.tree : EMPTY_TREE;
   const shown = shownId && !openThread && !openFile && !workOpen ? workerPanelView(shownId, workers, tree, tasks, t) : null;
+  // A group chat has no tree: the live worker and its bot's tasks say the same.
   const shownRow = shown ? tree.find((r) => r.workspaceId === shownId) : undefined;
+  const shownLive = shown ? workers.find((w) => w.workspaceId === shownId) : undefined;
+  const shownRunning = shownRow ? shownRow.state === 'running' : !!shownLive && !shownLive.waiting && shownLive.cls !== 'error';
+  const shownTargets = shownRow ? !!shownRow.targets : !!shown?.taskId && taskRows.some((row) => (row.tasks ?? []).some((task) => task.taskId === shown.taskId && !task.signedIn));
   // A Stop worker under way, or one main answered partial, keeps the item
   // offered once its task is cancelled, so the owner can stop again.
   const stopUnfinished = useWorkerStopUnfinished(shown?.taskId);
@@ -3066,8 +3070,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         name={shown.name}
         state={shown.state}
         attention={shown.attention}
-        running={shownRow?.state === 'running'}
-        targets={!!shownRow?.targets}
+        running={shownRunning}
+        targets={shownTargets}
         t={t}
         onClose={() => useStore.getState().setBotsWorkerPanel(null)}
         onResume={shown.resumeTaskId && !readOnly && resumePort?.resumeWorker ? () => resumeShown(shown.resumeTaskId!) : undefined}

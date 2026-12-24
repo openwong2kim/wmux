@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkerPanelNow, WorkerRowNow, stepClock } from '../WorkerNow';
 import { useStore } from '../../../stores';
-import type { WorkerSteps } from '../../../../shared/workerNow';
+import type { WorkerSteps, WorkerStepsReply } from '../../../../shared/workerNow';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,10 +17,10 @@ const STEPS: WorkerSteps = { count: 7, startedAt: 1_000, lastAt: 119_000, recent
 const cleanups: Array<() => void> = [];
 afterEach(() => { while (cleanups.length) cleanups.pop()!(); vi.unstubAllGlobals(); });
 
-async function mount(node: React.ReactNode, steps: WorkerSteps | null, activity?: string) {
-  const ask = vi.fn(async () => steps);
+async function mount(node: React.ReactNode, steps: WorkerStepsReply, activity?: string, ago = 0) {
+  const ask = vi.fn(async (): Promise<WorkerStepsReply> => steps);
   (window as unknown as { electronAPI: unknown }).electronAPI = { chat: { steps: ask } };
-  act(() => useStore.setState({ workspaces: [ws], surfaceActivity: activity ? { 'pty-1': activity } : {} } as never));
+  act(() => useStore.setState({ workspaces: [ws], surfaceActivity: activity ? { 'pty-1': activity } : {}, surfaceActivityAt: { 'pty-1': 1_000_000 - ago }, agentClockMs: 1_000_000 } as never));
   const el = document.createElement('div');
   document.body.appendChild(el);
   const root = createRoot(el);
@@ -56,6 +56,34 @@ describe('what a worker does now', () => {
     const stopped = await mount(<WorkerPanelNow workspaceId="t1" running={false} targets t={t} />, STEPS, '→ c.ts');
     expect(stopped.el.textContent).not.toContain('nowing');
     expect((await mount(<WorkerPanelNow workspaceId="t1" running targets t={t} />, null)).el.innerHTML).toBe('');
+  });
+
+  it('drops a line not heard of again: an agent that died sends no end', async () => {
+    const { el } = await mount(<WorkerRowNow workspaceId="t1" targets t={t} />, STEPS, '$ npm test', 121_000);
+    expect(el.textContent).toBe('botsPage.steps.many(7|1:58)');
+  });
+
+  it('reads a stopped worker again when the window shows, and while a long transcript is read', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const { el, ask } = await mount(<WorkerPanelNow workspaceId="t1" running={false} targets t={t} />, STEPS);
+    expect(ask).not.toHaveBeenCalled();
+    hidden.mockRestore();
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(el.textContent).toContain('botsPage.steps.many(7|1:58)');
+
+    vi.useFakeTimers();
+    try {
+      const long = await mount(<WorkerPanelNow workspaceId="t1" running={false} targets t={t} />, 'reading');
+      expect(long.el.innerHTML).toBe('');
+      long.ask.mockResolvedValue(STEPS);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+      expect(long.el.textContent).toContain('botsPage.steps.many(7|1:58)');
+      const asked = long.ask.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+      expect(long.ask.mock.calls.length).toBeLessThanOrEqual(asked + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('writes the time as a clock', () => {

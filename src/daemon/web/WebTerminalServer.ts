@@ -4066,7 +4066,7 @@ export class WebTerminalServer {
     if (this.opts?.allowTranscript !== true || performance.now() > until) return null;
     const file = this.deps.projector?.()?.sentFileBinding(sessionId);
     const steps = file ? this.workerSteps.read(file.transcriptPath, file.agent) : null;
-    if (!steps || steps.count === 0 || steps.startedAt === undefined || steps.lastAt === undefined) return null;
+    if (!steps || steps === 'reading' || steps.count === 0 || steps.startedAt === undefined || steps.lastAt === undefined) return null;
     const last = steps.recent[steps.recent.length - 1];
     return { count: steps.count, seconds: Math.max(0, Math.floor((steps.lastAt - steps.startedAt) / 1000)), ...(last ? { last } : {}) };
   }

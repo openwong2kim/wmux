@@ -5,7 +5,8 @@
 import { useEffect, useId, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
-import { joinSteps, workerStep, type WorkerStep, type WorkerStepLine, type WorkerSteps } from '../../../shared/workerNow';
+import { joinSteps, workerStep, type WorkerStep, type WorkerStepLine, type WorkerSteps, type WorkerStepsReply } from '../../../shared/workerNow';
+import { HOOK_RUNNING_TTL_MS } from '../../stores/selectors/fleet';
 import { FOCUS_RING } from '../focusRing';
 import { IconChevron } from '../icons';
 import { collectTerminalSurfaces } from '../../utils/paneTraversal';
@@ -23,10 +24,11 @@ function useWorkerPty(workspaceId: string): string | undefined {
 }
 
 /** What the worker does now, in the present; null when it is not running a
- *  tool. Any other state replaces it, so an old line never stays. */
+ *  tool. Any other state replaces it, and one not heard of again goes with the
+ *  sidebar's (an agent that died sends no end), so an old line never stays. */
 export function useWorkerNow(workspaceId: string, running: boolean, targets: boolean, t: T): string | null {
   const pty = useWorkerPty(workspaceId);
-  const step = useStore(useShallow((s) => (running && pty ? workerStep(s.surfaceActivity[pty]) : null)));
+  const step = useStore(useShallow((s) => (running && pty && s.agentClockMs - (s.surfaceActivityAt[pty] ?? 0) < HOOK_RUNNING_TTL_MS ? workerStep(s.surfaceActivity[pty]) : null)));
   return step && nowText(step, targets, t);
 }
 
@@ -54,10 +56,11 @@ export function stepsText(steps: WorkerSteps | null, t: T): string | null {
 }
 
 /** The worker's steps, read while this is on screen; again every few seconds
- *  while it runs. */
+ *  while it runs or a long transcript is still being read. */
 export function useWorkerSteps(workspaceId: string, running: boolean): WorkerSteps | null {
   const pty = useWorkerPty(workspaceId);
-  const [read, setRead] = useState<{ pty: string; steps: WorkerSteps | null } | null>(null);
+  const [read, setRead] = useState<{ pty: string; steps: WorkerStepsReply } | null>(null);
+  const again = running || (read?.pty === pty && read?.steps === 'reading');
   useEffect(() => {
     const ask = window.electronAPI?.chat?.steps;
     if (!pty || !ask) return undefined;
@@ -69,10 +72,12 @@ export function useWorkerSteps(workspaceId: string, running: boolean): WorkerSte
       void ask(pty).then((steps) => { if (on) setRead({ pty, steps }); }, () => undefined).finally(() => { busy = false; });
     };
     go();
-    const timer = running ? setInterval(go, POLL_MS) : undefined;
-    return () => { on = false; clearInterval(timer); };
-  }, [pty, running]);
-  return read && read.pty === pty ? read.steps : null;
+    // What changed while the window was hidden.
+    document.addEventListener('visibilitychange', go);
+    const timer = again ? setInterval(go, POLL_MS) : undefined;
+    return () => { on = false; clearInterval(timer); document.removeEventListener('visibilitychange', go); };
+  }, [pty, again]);
+  return read && read.pty === pty && read.steps !== 'reading' ? read.steps : null;
 }
 
 /** On the worker's row: the line now, then the count. */

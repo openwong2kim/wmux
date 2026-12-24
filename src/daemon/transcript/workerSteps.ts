@@ -3,7 +3,7 @@
 // ahead. Read on request only (a panel or a row on screen asks), and only what
 // was appended since the last request.
 
-import { WORKER_STEPS_SHOWN, workerStep, type WorkerStep, type WorkerSteps } from '../../shared/workerNow';
+import { WORKER_STEPS_SHOWN, workerStep, type WorkerStep, type WorkerStepsReply } from '../../shared/workerNow';
 import { readRange, statTranscript } from './readTail';
 import { PARSERS } from './TranscriptActivityWatcher';
 
@@ -11,17 +11,19 @@ import { PARSERS } from './TranscriptActivityWatcher';
  *  over the next ones. */
 const CHUNK_BYTES = 1024 * 1024;
 const REQUEST_BYTES = 8 * CHUNK_BYTES;
+/** A record longer than this is passed over (a picture, a huge result). */
+const RECORD_BYTES = 4 * CHUNK_BYTES;
 /** Transcripts remembered between requests. */
 const MAX_FILES = 64;
 
-interface Tally { ino: number; offset: number; count: number; startedAt?: number; lastAt?: number; recent: WorkerStep[] }
+interface Tally { ino: number; offset: number; /** Inside a record being passed over. */ skipping?: boolean; count: number; startedAt?: number; lastAt?: number; recent: WorkerStep[] }
 
 export class WorkerStepReader {
   private readonly tallies = new Map<string, Tally>();
 
-  /** The steps in `path`; null when it cannot be read, is not an agent's we
-   *  can count, or is not read to its end yet (no half number is shown). */
-  read(path: string, agent: string): WorkerSteps | null {
+  /** The steps in `path`; null when it cannot be read or is not an agent's we
+   *  can count, `reading` before its end is reached (no half number). */
+  read(path: string, agent: string): WorkerStepsReply {
     const parse = Object.hasOwn(PARSERS, agent) ? PARSERS[agent] : undefined;
     const stat = parse && statTranscript(path);
     if (!parse || !stat) return null;
@@ -34,17 +36,24 @@ export class WorkerStepReader {
 
     let length = CHUNK_BYTES;
     for (let spent = 0; tally.offset < stat.size; spent += length) {
-      if (spent >= REQUEST_BYTES) return null;
+      if (spent >= REQUEST_BYTES) return 'reading';
       const raw = readRange(path, tally.offset, Math.min(length, stat.size - tally.offset));
       if (!raw || raw.length === 0) return null;
       const end = raw.lastIndexOf(0x0a);
       if (end < 0) {
         // The last record is still being written, or is longer than a chunk.
+        if (tally.skipping || raw.length >= RECORD_BYTES) {
+          tally.skipping = true;
+          tally.offset += raw.length;
+          continue;
+        }
         if (tally.offset + raw.length >= stat.size) break;
         length *= 2;
         continue;
       }
-      for (const line of raw.subarray(0, end).toString('utf8').split('\n')) if (line) this.note(tally, parse(line, 0));
+      const from = tally.skipping ? raw.indexOf(0x0a) : 0;
+      tally.skipping = false;
+      for (const line of raw.subarray(from, Math.max(from, end)).toString('utf8').split('\n')) if (line) this.note(tally, parse(line, 0));
       tally.offset += end + 1;
       length = CHUNK_BYTES;
     }
