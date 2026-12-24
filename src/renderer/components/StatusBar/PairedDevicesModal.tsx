@@ -4,6 +4,7 @@ import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
 import Badge from '../ui/Badge';
+import { ignoreHeldEnter } from '../ui/heldEnter';
 import { IconComputer, IconPhone, IconRemoteDevices, IconWarning } from '../icons';
 import { timeAgo } from '../../utils/timeAgo';
 import type { DeviceKind, WebDeviceListError, WebDeviceRevokeResult, WebDeviceSetInputResult, WebDeviceSummary } from '../../../shared/web';
@@ -319,6 +320,7 @@ export default function PairedDevicesModal({ onClose }: { onClose: () => void })
                           if (confirming === d.deviceId) void handleRevoke(d.deviceId);
                           else { setConfirming(d.deviceId); setRevokeError(null); }
                         }}
+                        onKeyDown={ignoreHeldEnter}
                         onBlur={() => setConfirming((c) => (c === d.deviceId ? null : c))}
                       >
                         {revoking === d.deviceId
