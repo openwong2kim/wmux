@@ -87,7 +87,7 @@ import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from '.
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
 import { clearSources } from './botWeb';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -1491,12 +1491,14 @@ export class BotRuntime {
         const renewedAt = this.deps.sessions.renewedAt(profile.id);
         const bringsBack = (c: RoomCard): boolean => maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
           && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake));
-        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c) ? [c]
+        // What a routine wrote after it went to the web: its title alone.
+        const isBare = (c: RoomCard): boolean => c.actor.kind === 'bot' && routineWords(profile.id, c.marks) && !inRoutineOwn(profile.id);
+        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (isBare(c) || (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c)) ? [c]
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
           : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn || c.marks?.maybeSignedIn ? c.marks : undefined) }] : []));
         for (const c of shown) noteWordsShown(profile.id, c.marks);
         const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length;
-        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
+        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(shown.some(isBare) ? { titleOnly: shown.filter(isBare).map((c) => c.seq) } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
       }
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's
