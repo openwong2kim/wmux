@@ -20,8 +20,8 @@ env:
   # SHA-256 of its Setup. A new rehearsal changes these two lines only.
   REHEARSAL_RUN: '51475797069'
   REHEARSAL_SHA256: 86a0703affa0905f24542700c8c41f407b91c59c8fe45bd140db02354f43c6af
-  # The branch whose installer the "branch" cases use.
-  BRANCH_UNDER_TEST: fix/windows-crash-stop-like-close
+  # What the "branch" cases install: the first branch with the others merged in.
+  BRANCHES_UNDER_TEST: fix/windows-crash-stop-like-close fix/windows-uninstall-whole-ms
 
 jobs:
   # Released builds, and a signed rehearsal build from an earlier run.
@@ -89,17 +89,27 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # An installer of the branch under test, made as release.yml makes it but
+  # An installer of the branches under test, made as release.yml makes it but
   # unsigned and with no secrets. The native helper is in it, as in a release.
   build:
-    name: build the branch under test
+    name: build the branches under test
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.BRANCH_UNDER_TEST }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Put the branches under test together
+        shell: bash
+        run: |
+          read -r first others <<< "$BRANCHES_UNDER_TEST"
+          git checkout --quiet "origin/$first"
+          for branch in $others; do
+            git -c user.name=ci -c user.email=ci@localhost merge --no-edit "origin/$branch"
+          done
+          git log -5 --format='%h %s'
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -151,4 +161,5 @@ jobs:
         include:
           - { case: e-keep-on-branch, branch: true }
           - { case: e-keep-off-branch, branch: true }
+          - { case: d-branch-many, branch: true }
     steps: *case

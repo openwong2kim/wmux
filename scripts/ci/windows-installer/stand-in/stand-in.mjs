@@ -10,8 +10,9 @@
 //
 // `silent: true` prints nothing after its start, and `raw: true` reads keys in
 // raw mode, as an agent does that waits at its prompt: such a program has no
-// reason to notice that its terminal is gone. How each process ended, as far
-// as it can tell itself, goes to beats/ends.jsonl.
+// reason to notice that its terminal is gone. Told so by the close event of
+// its console, it takes two seconds to end. How each process ended, as far as
+// it can tell itself, goes to beats/ends.jsonl.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -121,6 +122,10 @@ export function run({ name, agent = false, silent = false }) {
     process.stdin.on('data', (keys) => append('keys.jsonl', { name, keys: keys.toString('hex') }));
     process.stdin.on('end', () => append('ends.jsonl', { name, reason: 'its input ended' }));
     process.stdin.on('close', () => append('ends.jsonl', { name, reason: 'its input closed' }));
+    process.on('SIGHUP', () => {
+      append('ends.jsonl', { name, reason: 'its console closed' });
+      setTimeout(() => process.exit(0), 2000);
+    });
   }
   if (mode.silent) {
     // One finished turn, then it waits at its prompt.
