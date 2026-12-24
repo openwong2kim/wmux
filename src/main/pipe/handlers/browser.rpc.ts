@@ -2218,8 +2218,10 @@ export function registerBrowserRpc(
   };
 
   /** On a page that takes a payment a browser worker's input is refused and
-   *  the owner is asked to finish there; while they do, it does not look at
-   *  the tab either (they may be typing a card number). */
+   *  the owner is asked to finish there. It never sees a card number: it does
+   *  not look at the tab while they do, nor while a card field holds
+   *  something, and takes no picture of such a page (a payment form of
+   *  another site cannot be read, so whether it is filled is not known). */
   const paymentStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext): Promise<void> => {
     const input = BOT_INPUT_METHODS.has(method) || (method === 'browser.evaluate' && params['input'] === true);
     if (!input && !BOT_LOOK_METHODS.has(method)) return;
@@ -2227,7 +2229,6 @@ export function registerBrowserRpc(
     const { workspaceId } = grant;
     const stop = (): Error => new Error(`${method}: BROWSER_PAYMENT_PAGE: this page takes a payment, so it is the owner's to finish, and wmux asked them. Do not retry; call browser_request_help, which waits for their answer, then take a new snapshot.`);
     if (helpRequests.pendingPayment(workspaceId, surfaceId)) throw stop();
-    if (!input) return;
     const target = webviewCdpManager.getTarget(surfaceId, workspaceId);
     const wc = target ? webContents.fromId(target.webContentsId) : undefined;
     if (!wc || wc.isDestroyed()) return; // the handler says so
@@ -2238,8 +2239,13 @@ export function registerBrowserRpc(
       send,
       worlds: frameWorldsOf(wc),
     });
-    if (found === 'none') return;
+    if (found === 'none' || (found === 'payment' && !input && method !== 'browser.screenshot')) return;
     if (found === 'unknown') throw new Error(`${method}: BROWSER_PAGE_BUSY: the page did not answer, so nothing was sent to it. Take a new snapshot, then try again.`);
+    if (!input) {
+      throw new Error(`${method}: BROWSER_PAYMENT_PAGE: ${found === 'filled'
+        ? 'a card field of this page is filled in, so the page is not shown to you. Go on from another page, or report where you stopped.'
+        : 'no picture is taken of a page that takes a payment. Read it with browser_snapshot.'}`);
+    }
     const origin = browserHelpOrigin(wc.getURL());
     try {
       helpRequests.create({

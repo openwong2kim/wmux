@@ -197,6 +197,10 @@ describe('a browser worker\'s tabs', () => {
   });
 
   describe('on a page that takes a payment', () => {
+    const cardFields = (id: number, found: string) => contents.get(id)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => (
+      method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
+        : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 }
+          : { result: { value: p?.expression?.includes('cardFieldsIn') ? found : 'the page' } }));
     const INPUTS: Array<[string, Record<string, unknown>]> = [
       ['browser.click.cdp', { selector: '#pay' }], ['browser.type.cdp', { text: '\n' }], ['browser.press.cdp', { key: 'Enter' }],
       ['browser.hover.cdp', { selector: '#pay' }], ['browser.drag.cdp', { source: '#a', target: '#b' }], ['browser.evaluate', { expression: '1', input: true }],
@@ -229,6 +233,19 @@ describe('a browser worker\'s tabs', () => {
       expect(result(await send(WORKER, 'browser.evaluate', { expression: '1', surfaceId: 'own' }))).toMatchObject({ value: 'own' });
       contents.get(2)!.mainFrame.framesInSubtree = [{ url: 'https://checkout.stripe.com/c/pay/1' }];
       expect(error(await send(OWNER, 'browser.type.cdp', { text: 'x', surfaceId: 'owners' }))).toBe('');
+    });
+
+    it('never sees a filled card field, whether or not anyone is asked; empty ones it may read, not photograph', async () => {
+      cardFields(1, 'filled');
+      for (const method of ['browser.screenshot', 'browser.evaluate', 'browser.frames.read']) {
+        expect(error(await send(WORKER, method, { expression: '1', frames: [], seed: 1, surfaceId: 'own' })), method).toContain('card field of this page is filled in');
+      }
+      expect(help.listPending()).toEqual([]);
+      cardFields(1, 'empty');
+      expect(result(await send(WORKER, 'browser.evaluate', { expression: '1', surfaceId: 'own' }))).toMatchObject({ value: 'the page' });
+      expect(error(await send(WORKER, 'browser.screenshot', { surfaceId: 'own' }))).toContain('no picture');
+      cardFields(2, 'filled');
+      expect(result(await send(OWNER, 'browser.evaluate', { expression: '1', surfaceId: 'owners' }))).toMatchObject({ value: 'the page' });
     });
 
     it('a page that does not answer gets no input either', async () => {

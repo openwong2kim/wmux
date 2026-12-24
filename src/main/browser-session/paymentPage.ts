@@ -47,39 +47,49 @@ export function isPaymentAddress(raw: string): boolean {
     || PAYMENT_PATHS.some(([h, path]) => under(host, h) && path.test(u.pathname));
 }
 
-/** Whether a document shows card fields: runs in the page, in wmux's own
- *  world. Self-contained (it is sent as source text). */
-export function hasCardFields(root: Document): boolean {
+/** Whether a document shows card fields (`empty`), or holds something in one
+ *  (`filled`, shown or not): runs in the page, in wmux's own world.
+ *  Self-contained (it is sent as source text). */
+export function cardFieldsIn(root: Document): 'none' | 'empty' | 'filled' {
   const NUMBER = /card[\s_-]*(?:no\b|num|#)|cc[\s_-]*num|카드\s*번호|カード番号|卡号|卡號|numer karty|kartennummer|num[ée]ro de (?:la )?(?:carte|tarjeta)/i;
   const EXPIRY = /exp(?:iry|iration|ires|[\s_-]*(?:date|month|year|mm|yy))|mm\s*\/\s*(?:yy|aa|jj|rr)|유효\s*기간|有効期限|有效期|wa[żz]no[śs]ci/i;
   const SECURITY = /cvc|cvv|cvn\b|csc\b/i;
   const SECURITY_CODE = /security[\s_-]*code|보안\s*코드|セキュリティコード|安全码/i;
-  let number = false;
-  let other = false;
-  const check = (el: HTMLInputElement | HTMLSelectElement): boolean => {
-    if (el.type === 'hidden' || el.getClientRects().length === 0) return false;
+  // A card number beside an expiry date or a security code: one alone may be
+  // a library card, or a code from a phone.
+  const seen = { sure: false, number: false, other: false };
+  const shown = { sure: false, number: false, other: false };
+  let filled = false;
+  const isCard = (s: typeof seen): boolean => s.sure || (s.number && s.other);
+  const check = (el: HTMLInputElement | HTMLSelectElement): void => {
+    if (el.type === 'hidden') return;
     const auto = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
-    if (auto.some((t) => /^cc-(?:number|csc|exp(?:-month|-year)?)$/.test(t))) return true;
     const text = [el.name, el.id, el.title, el.getAttribute('placeholder'), el.getAttribute('aria-label'), ...Array.from(el.labels || [], (l) => l.textContent)]
       .filter(Boolean).join(' ').slice(0, 500);
-    if (SECURITY.test(text)) return true;
-    // A card number beside an expiry date or a security code: one alone may be
-    // a library card, or a code from a phone.
-    if (NUMBER.test(text)) number = true;
-    if (EXPIRY.test(text) || SECURITY_CODE.test(text)) other = true;
-    return number && other;
-  };
-  const walk = (node: Document | ShadowRoot): boolean => {
-    for (const el of Array.from(node.querySelectorAll('*'))) {
-      if ((el.tagName === 'INPUT' || el.tagName === 'SELECT') && check(el as HTMLInputElement)) return true;
-      if (el.shadowRoot && walk(el.shadowRoot)) return true;
+    const is = {
+      sure: SECURITY.test(text) || auto.some((t) => /^cc-(?:number|csc|exp(?:-month|-year)?)$/.test(t)),
+      number: NUMBER.test(text),
+      other: EXPIRY.test(text) || SECURITY_CODE.test(text),
+    };
+    if (!is.sure && !is.number && !is.other) return;
+    const visible = el.getClientRects().length > 0;
+    for (const k of ['sure', 'number', 'other'] as const) {
+      if (is[k]) seen[k] = true;
+      if (is[k] && visible) shown[k] = true;
     }
-    return false;
+    if (el.tagName === 'INPUT' && el.value.trim() !== '') filled = true;
   };
-  return walk(root);
+  const walk = (node: Document | ShadowRoot): void => {
+    for (const el of Array.from(node.querySelectorAll('*'))) {
+      if (el.tagName === 'INPUT' || el.tagName === 'SELECT') check(el as HTMLInputElement);
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(root);
+  return filled && isCard(seen) ? 'filled' : isCard(shown) ? 'empty' : 'none';
 }
 
-const CARD_FIELDS_JS = `(${String(hasCardFields)})(document)`;
+const CARD_FIELDS_JS = `(${String(cardFieldsIn)})(document)`;
 /** One read's limit: a page that does not answer is not clicked either. */
 const READ_MS = 1_500;
 
@@ -91,17 +101,17 @@ export interface PaymentPageSource {
   worlds: FrameWorlds;
 }
 
-/** `unknown`: the page itself could not be read. A child frame that cannot be
- *  read is judged by its address alone. */
-export async function paymentPageOf(page: PaymentPageSource): Promise<'payment' | 'none' | 'unknown'> {
+/** `filled`: a card field holds something. `unknown`: the page itself could not
+ *  be read. A child frame that cannot be read is judged by its address alone. */
+export async function paymentPageOf(page: PaymentPageSource): Promise<'none' | 'payment' | 'filled' | 'unknown'> {
   try {
-    if (page.addresses().some(isPaymentAddress)) return 'payment';
     const top = await evaluateInFrame(page.send, page.worlds, await page.topFrameId(), CARD_FIELDS_JS, undefined, READ_MS);
     if ('unreachable' in top) return 'unknown';
-    if (top.value === true) return 'payment';
     const children = await Promise.all((await listChildFrames(page.send)).map((f) =>
       evaluateInFrame(page.send, page.worlds, f.frameId, CARD_FIELDS_JS, f.loaderId, READ_MS).catch(() => null)));
-    return children.some((c) => c !== null && 'value' in c && c.value === true) ? 'payment' : 'none';
+    const found = [top, ...children].map((c) => (c && 'value' in c ? c.value : 'none'));
+    if (found.includes('filled')) return 'filled';
+    return found.includes('empty') || page.addresses().some(isPaymentAddress) ? 'payment' : 'none';
   } catch {
     return 'unknown';
   }

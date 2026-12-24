@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Which pages are a payment's, for a bot's browser worker.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { hasCardFields, isPaymentAddress, paymentPageOf, type PaymentPageSource } from '../paymentPage';
+import { cardFieldsIn, isPaymentAddress, paymentPageOf, type PaymentPageSource } from '../paymentPage';
 import { FrameWorlds } from '../frameAccess';
 
 describe('payment addresses', () => {
@@ -24,26 +24,37 @@ describe('card fields', () => {
     Element.prototype.getClientRects = function rects(this: Element) { return (this.closest('[data-hidden]') ? [] : [{}]) as unknown as DOMRectList; };
   });
   // As sent to the page: the function's own source.
-  const shows = (html: string): boolean => {
+  const shows = (html: string): string => {
     document.body.innerHTML = html;
     // eslint-disable-next-line no-new-func -- the page runs this text
-    return new Function(`return (${String(hasCardFields)})(document)`)() as boolean;
+    return new Function(`return (${String(cardFieldsIn)})(document)`)() as string;
   };
   it('are found by autocomplete, by name, by label and inside an open shadow root', () => {
     for (const html of [
       '<input autocomplete="section-a cc-number">', '<input name="cardCvc">', '<input name="cardNumber"><input name="exp_month">',
       '<label for="n">카드 번호</label><input id="n"><label for="e">유효기간</label><input id="e">', '<input placeholder="Card number"><input placeholder="MM / YY">',
       '<input title="카드번호 첫번째 4자리"><select name="expiryYear"></select>',
-    ]) expect(shows(html), html).toBe(true);
+    ]) expect(shows(html), html).toBe('empty');
     document.body.innerHTML = '<div id="h"></div>';
     document.getElementById('h')!.attachShadow({ mode: 'open' }).innerHTML = '<input autocomplete="cc-csc">';
-    expect(hasCardFields(document)).toBe(true);
+    expect(cardFieldsIn(document)).toBe('empty');
   });
   it('are not seen in other forms, nor where the page does not show them', () => {
     for (const html of [
       '<input name="email"><input type="password">', '<input placeholder="Library card number">', '<input aria-label="Security code"><p>We sent a text</p>',
       '<input name="discard_number"><input name="date">', '<div data-hidden><input autocomplete="cc-number"></div>', '<input type="hidden" name="cvc">', '<input name="expiry_date"><input name="passport">', '',
-    ]) expect(shows(html), html).toBe(false);
+    ]) expect(shows(html), html).toBe('none');
+  });
+});
+
+describe('a filled card field', () => {
+  const holds = (html: string) => { document.body.innerHTML = html; return cardFieldsIn(document); };
+  it('is told, shown or not, in either field of a pair', () => {
+    expect(holds('<input autocomplete="cc-number" value="4242">')).toBe('filled');
+    expect(holds('<div data-hidden><input autocomplete="cc-csc" value="123"></div>')).toBe('filled');
+    expect(holds('<input name="cardNumber" value="42"><input name="expiry">')).toBe('filled');
+    expect(holds('<input name="cvc"><input name="email" value="a@b.example">')).toBe('empty');
+    expect(holds('<input placeholder="Library card number" value="77">')).toBe('none');
   });
 });
 
@@ -59,7 +70,7 @@ describe('a page', () => {
         worlds.set(worlds.size + 1, params!.frameId as string);
         return { executionContextId: worlds.size };
       }
-      const answer = over.fields?.[worlds.get(params!.contextId as number) as string] ?? false;
+      const answer = over.fields?.[worlds.get(params!.contextId as number) as string] ?? 'none';
       if (answer instanceof Error) throw answer;
       return { result: { value: answer } };
     });
@@ -68,8 +79,9 @@ describe('a page', () => {
   it('is a payment\'s by any frame\'s address, or card fields in it or in a frame that can be read', async () => {
     expect(await paymentPageOf(page({}))).toBe('none');
     expect(await paymentPageOf(page({ addresses: ['https://shop.example/', 'https://js.stripe.com/v3/elements-inner-card-1.html'] }))).toBe('payment');
-    expect(await paymentPageOf(page({ fields: { top: true } }))).toBe('payment');
-    expect(await paymentPageOf(page({ fields: { kid: true } }))).toBe('payment');
+    expect(await paymentPageOf(page({ fields: { top: 'empty' } }))).toBe('payment');
+    expect(await paymentPageOf(page({ fields: { kid: 'empty' } }))).toBe('payment');
+    expect(await paymentPageOf(page({ fields: { kid: 'filled' } }))).toBe('filled');
   });
   it('that cannot be read is not said to be free of one; a frame that cannot be read is judged by its address', async () => {
     expect(await paymentPageOf(page({ fields: { top: new Error('gone') } }))).toBe('unknown');
