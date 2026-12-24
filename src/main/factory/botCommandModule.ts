@@ -26,6 +26,7 @@ import { resolveClaudeExecutable } from '../claude/resolveClaudeExecutable';
 import { isMainWindowSender } from '../ipc/mainWindowSender';
 import { wrapHandler } from '../ipc/wrapHandler';
 import { onBotRemoved } from './BotRuntime';
+import { getBotFileRecords } from './botFileRecords';
 import { unlistedHeads, type BotCommandRule } from './botCommandAllow';
 import { parseCommandLine } from './botCommandFloor';
 import { BOT_COMMAND_LOG_TEXT_MAX, BotCommandLog } from './botCommandLog';
@@ -283,6 +284,8 @@ registerFactoryRpcModule('bot-commands', (_router, deps: FactoryHostDeps) => {
       });
       offIpc = registerBotCommandIpc(deps.getMainWindow, { log: () => log, changed });
       offRemoved = onBotRemoved((botId) => {
+        // Its work folder stays where it is: the files are the owner's.
+        getBotFileRecords(deps.wmuxDir()).forget(botId);
         current.remove(botId).catch((err) => console.warn(`[factory] bot command log of removed bot ${botId} not deleted: ${String(err)}`));
         getBotCommandRulesStore().forgetBot(botId).catch((err) => console.warn(`[factory] bot command rules of removed bot ${botId} not deleted: ${String(err)}`));
       });

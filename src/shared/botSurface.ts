@@ -18,8 +18,9 @@
 // and only a Coordinator-template bot may name another workspace on the
 // reads listed in COORDINATOR_READ_EXTENSION.
 //
-// Bots may run sandboxed commands in their own folder (the engine's Bash,
-// Write and Edit, each call decided by main: main/factory/botExec.ts), and
+// Bots may run sandboxed commands and keep files in their work folder (the
+// engine's own tools, each call decided by main: main/factory/botExec.ts,
+// botFiles.ts), and
 // nowhere else. No bot holds terminal input, pane/surface/workspace teardown,
 // the browser or computer use: repository code is written only by fan-out
 // workers in their own worktrees. No bot parks another bot (`bot_park` is on no surface). The

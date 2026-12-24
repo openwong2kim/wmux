@@ -403,14 +403,12 @@ describe('the attended rule and the decision on each tool', () => {
 
   it('the owner\'s own message is not attended in a conversation that took in outside text or a signed-in task\'s data, nor in none', () => {
     running = wake({ kind: 'human', text: 'save the notes', source: 'desktop' });
-    expect(evaluateBotExecTool('Write', { file_path: 'a.md', content: 'x' }, ctx())).toMatchObject({ ok: true });
+    expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: true });
     markConversation('bot-1', 'signedIn');
     expect(runningWakeAttended('bot-1')).toBe(false);
-    for (const [tool, input] of [['Write', { file_path: 'a.md', content: 'x' }], ['Edit', { file_path: 'notes.md', old_string: 'a', new_string: 'b' }], ['Bash', { command: 'ls' }]] as const) {
-      expect(evaluateBotExecTool(tool, input, ctx())).toMatchObject({ ok: false, layer: 'attended', reason: expect.stringContaining('holds data from a signed-in task') });
-    }
+    expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: false, layer: 'attended', reason: expect.stringContaining('holds data from a signed-in task') });
     startConversation('bot-1', { tainted: true, signedIn: false });
-    expect(evaluateBotExecTool('Write', { file_path: 'a.md', content: 'x' }, ctx())).toMatchObject({ ok: false, layer: 'attended', reason: expect.stringContaining('outside text') });
+    expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: false, layer: 'attended', reason: expect.stringContaining('outside text') });
     // A wake that cannot be told clean holds the signed-in mark: the refusal says so.
     startConversation('bot-1', { tainted: false, signedIn: false });
     holdSignedInForWake('bot-1');
@@ -420,12 +418,9 @@ describe('the attended rule and the decision on each tool', () => {
     expect(runningWakeAttended('bot-1')).toBe(false);
   });
 
-  it('Bash, Write and Edit are refused unattended; Read of the folder is not', () => {
+  it('Bash is refused unattended', () => {
     running = wake({ kind: 'routine', routineId: 'r', dueAt: 1 });
     expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: false, layer: 'attended' });
-    expect(evaluateBotExecTool('Write', { file_path: 'a.md', content: '' }, ctx())).toMatchObject({ ok: false, layer: 'attended' });
-    expect(evaluateBotExecTool('Edit', { file_path: 'notes.md', old_string: 'a', new_string: 'b' }, ctx())).toMatchObject({ ok: false, layer: 'attended' });
-    expect(evaluateBotExecTool('Read', { file_path: 'notes.md' }, ctx())).toMatchObject({ ok: true });
     running = null;
     expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: false, layer: 'attended' });
   });
@@ -434,8 +429,6 @@ describe('the attended rule and the decision on each tool', () => {
     running = wake({ kind: 'human', text: 'hi', source: 'phone' });
     const d = evaluateBotExecTool('Bash', { command: 'ls', timeout: 600_000, run_in_background: true, dangerouslyDisableSandbox: true, description: 'list' }, ctx());
     expect(d).toEqual({ ok: true, layer: 'allowlist', command: 'ls', input: { command: "\\command 'ls'", timeout: BOT_EXEC_TIMEOUT_MS, description: 'list' } });
-    expect(evaluateBotExecTool('Write', { file_path: 'a.md', content: 'x' }, ctx())).toEqual({ ok: true, layer: 'path', input: { file_path: path.join(botDir, 'a.md'), content: 'x' } });
-    expect(evaluateBotExecTool('Write', { file_path: path.join(outside, 'target.txt'), content: 'x' }, ctx())).toMatchObject({ ok: false, layer: 'path' });
     expect(evaluateBotExecTool('Bash', { command: 'make' }, ctx())).toMatchObject({ ok: false, layer: 'unlisted' });
   });
 
@@ -577,8 +570,10 @@ describe('the sandbox settings', () => {
     const home = '/Users/someone';
     const wmuxDir = path.join(home, '.wmux');
     const bot = path.join(wmuxDir, 'factory', 'bots', 'bot-1');
+    const work = path.join(home, 'wmux', 'bots', 'Desk');
     const s = botSandboxSettings({
-      botDir: bot,
+      botDir: work,
+      hiddenDir: bot,
       wmuxDir,
       home,
       platform: 'darwin',
@@ -590,12 +585,13 @@ describe('the sandbox settings', () => {
       credentials: { envVars: Array<{ name: string; mode: string }> };
     };
     expect(s).toMatchObject({ enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false });
-    expect(s.filesystem.allowWrite).toEqual([bot]);
+    expect(s.filesystem.allowWrite).toEqual([work]);
     expect(s.filesystem.denyRead).toEqual(expect.arrayContaining([
       wmuxDir, path.join(home, '.claude'), path.join(home, '.ssh'), path.join(home, '.aws'), path.join(home, '.config', 'gh'),
       path.join(home, 'Library', 'Keychains'), '/Users/someone/claude-work', path.join(wmuxDir, 'factory', 'claude-api-config'),
     ]));
-    expect(s.filesystem.allowRead).toEqual([bot]);
+    expect(s.filesystem.allowRead).toEqual([work]);
+    expect(s.filesystem.denyRead).toContain(bot);
     expect(s.filesystem.denyRead).toContain(path.join(wmuxDir, 'factory', 'claude-api-config', 'shell-snapshots'));
     // Every domain is denied by the proxy itself, never asked of the session.
     expect(s.network).toMatchObject({ allowedDomains: [], deniedDomains: ['*'], allowAllUnixSockets: false, allowLocalBinding: false });
@@ -611,6 +607,31 @@ describe('the sandbox settings', () => {
   });
 });
 
+describe('the bot\'s hidden folder', () => {
+  it('its research tasks\' old place is not read; in the work folder that name is the owner\'s', () => {
+    fs.mkdirSync(path.join(botDir, 'research', 'batch-1'), { recursive: true });
+    fs.writeFileSync(path.join(botDir, 'research', 'batch-1', 'mail.md'), 'x');
+    fs.symlinkSync(path.join(botDir, 'research'), path.join(botDir, 'to-research'));
+    for (const p of ['research/batch-1/mail.md', './research/new.md', 'Research/batch-1/mail.md', 'to-research/batch-1/mail.md']) {
+      expect(checkBotFolderPath(p, botDir, undefined, { hidden: true }), p).toMatchObject({ ok: false, reason: expect.stringContaining('research task') });
+    }
+    expect(checkBotFolderPath('notes.md', botDir, undefined, { hidden: true }).ok).toBe(true);
+    expect(checkBotFolderPath('research/batch-1/mail.md', botDir).ok).toBe(true);
+  });
+});
+
+describe('file names that mean another file', () => {
+  it('a hard link is refused, and on Windows a stream, a trailing dot or space, a device', () => {
+    fs.linkSync(path.join(outside, 'target.txt'), path.join(botDir, 'hard.txt'));
+    expect(checkBotFolderPath('hard.txt', botDir)).toMatchObject({ ok: false, reason: 'it is a hard link' });
+    const win = { platform: 'win32' as const, realpath: (p: string) => fs.realpathSync.native(p), lstat: (p: string) => fs.lstatSync(p, { throwIfNoEntry: false }) ?? null };
+    for (const p of ['notes.md:x', 'notes.md::$DATA', 'notes.md.', 'notes.md ', 'sub./a.md', 'nul', 'con.md']) {
+      expect(checkBotFolderPath(p, botDir, win), p).toMatchObject({ ok: false, reason: expect.stringContaining('Windows') });
+    }
+    expect(checkBotFolderPath('notes.md', botDir, win).ok).toBe(true);
+  });
+});
+
 describe('home is denied by default', () => {
   it('denies all of home, re-opens only the bot folder and the shell snapshots, and names every wmux instance', () => {
     const home = '/home/someone';
@@ -620,8 +641,10 @@ describe('home is denied by default', () => {
       [path.join(home, '.local', 'share')]: ['wmux'],
     };
     const bot = path.join(home, '.wmux', 'factory', 'bots', 'bot-1');
+    const work = path.join(home, 'wmux', 'bots', 'Desk');
     const s = botSandboxSettings({
-      botDir: bot,
+      botDir: work,
+      hiddenDir: bot,
       wmuxDir: path.join(home, '.wmux'),
       home,
       platform: 'linux',
@@ -640,9 +663,10 @@ describe('home is denied by default', () => {
     expect(s.filesystem.denyRead).not.toContain(path.join(home, '.config', 'other'));
     // `.pypirc` and `projects` sit under the denied home: no list needed.
     // Claude's shell snapshots (every session's) stay denied too.
-    expect(s.filesystem.allowRead).toEqual([bot]);
+    expect(s.filesystem.allowRead).toEqual([work]);
+    expect(s.filesystem.denyRead).toContain(bot);
     expect(s.filesystem.denyRead).toContain(path.join(home, '.claude', 'shell-snapshots'));
-    expect(s.filesystem.allowWrite).toEqual([bot]);
+    expect(s.filesystem.allowWrite).toEqual([work]);
     // System folders are never denied.
     for (const sys of ['/usr', '/bin', '/opt/homebrew', '/etc']) expect(s.filesystem.denyRead.some((p) => sys === p || sys.startsWith(`${p}/`))).toBe(false);
   });
@@ -650,7 +674,7 @@ describe('home is denied by default', () => {
   it('on macOS the app\'s Application Support folders are named too', () => {
     const home = '/Users/someone';
     const s = botSandboxSettings({
-      botDir: path.join(home, '.wmux', 'factory', 'bots', 'b'),
+      botDir: path.join(home, 'wmux', 'bots', 'B'),
       wmuxDir: path.join(home, '.wmux'),
       home,
       platform: 'darwin',
