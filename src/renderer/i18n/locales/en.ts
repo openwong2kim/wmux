@@ -3213,6 +3213,8 @@ export const en = {
   'room.notice.memory.tidied': "Tidied its notes · {count} changes",
   'room.notice.skill.archived': "Skill archived: {skill}",
   'room.notice.skill.archived.body': "It no longer loads for this bot or its workers; the bot's next wake says not to apply it.",
+  'room.notice.skill.toRead': "A skill waits for you to read it: {skill} {version}",
+  'room.notice.skill.toRead.body': "It is too long for an approval card. Nothing of it loads until you approve it on the bot's settings page, in wmux on this computer.",
   'room.notice.secret.deleted': "Key deleted: {name}",
   'room.notice.secret.deleted.body': "The owner deleted it from the keys in Settings. Workers already running keep it until they stop, and the bot's next wake is told it is gone.",
   'room.notice.secret.declined': "Key not available: {name}",

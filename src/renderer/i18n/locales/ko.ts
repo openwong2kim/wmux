@@ -2598,6 +2598,8 @@ export const ko = {
   'room.notice.memory.tidied': "메모를 정리했어요 · 변경 {count}개",
   'room.notice.skill.archived': "스킬 보관됨: {skill}",
   'room.notice.skill.archived.body': "이 봇과 워커에서 더 이상 불러오지 않아요. 봇의 다음 깨우기에 이 스킬을 적용하지 말라고 알려요.",
+  'room.notice.skill.toRead': "읽어 볼 스킬이 있어요: {skill} {version}",
+  'room.notice.skill.toRead.body': "승인 카드에 담기에는 길어요. 이 컴퓨터의 wmux에서 봇 설정 페이지를 열어 승인하기 전에는 아무것도 불러오지 않아요.",
   'room.notice.secret.deleted': "키 삭제됨: {name}",
   'room.notice.secret.deleted.body': "소유자가 설정의 키 목록에서 삭제했어요. 이미 실행 중인 워커는 멈출 때까지 갖고 있고, 봇의 다음 깨우기에 키가 없어졌다고 알려요.",
   'room.notice.secret.declined': "키 없음: {name}",

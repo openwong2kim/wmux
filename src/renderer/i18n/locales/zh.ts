@@ -3347,6 +3347,8 @@ export const zh = {
   'room.notice.memory.tidied': "整理了笔记 · {count} 处更改",
   'room.notice.skill.archived': "技能已归档：{skill}",
   'room.notice.skill.archived.body': "此机器人及其工作者不再加载它；机器人下次唤醒时会被告知不要再应用它。",
+  'room.notice.skill.toRead': "有一个技能等你阅读：{skill} {version}",
+  'room.notice.skill.toRead.body': "它太长，放不进审批卡片。在这台电脑的 wmux 中打开机器人的设置页并批准之前，不会加载任何内容。",
   'room.notice.secret.deleted': "密钥已删除：{name}",
   'room.notice.secret.deleted.body': "所有者已在设置的密钥中将其删除。已在运行的工作进程在停止前仍会保留它，机器人下次唤醒时会被告知它已不存在。",
   'room.notice.secret.declined': "没有该密钥：{name}",

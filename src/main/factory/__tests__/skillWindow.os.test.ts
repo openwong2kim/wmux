@@ -1,0 +1,247 @@
+// The owner's window for one skill: what it shows is what the press approves,
+// once, for the bots named; a long proposal, giving a skill to other bots, and
+// one step back. The files live apart from what an app without it reads.
+
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({ app: {}, ipcMain: { handle: vi.fn(), removeHandler: vi.fn() }, BrowserWindow: class {} }));
+
+import { myHermesEngine, type BotProfile } from '../../../shared/bot';
+import { BOT_SKILL_RPC, SKILL_LIMITS, SKILL_WINDOW_LIMITS, type SkillWindowView } from '../../../shared/botSkill';
+import { dmThreadId } from '../../../shared/room';
+import { BotSkillStore, botSkillsRoot, skillHash } from '../botSkills';
+import type { BotNoticeInput } from '../botNotices';
+import { EarlierSkillStore, SkillReviewStore, SkillWindowTokens } from '../skillReviews';
+import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../skillWindow';
+import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
+import { registerSkillHandlers } from '../../pipe/handlers/skill.rpc';
+
+const WS = 'ws-1';
+const A = 'bot-0000000a';
+const B = 'bot-0000000b';
+const C = 'bot-0000000c';
+const H = 'bot-0000000d';
+const WIN = 7;
+const bot = (id: string, more: Partial<BotProfile> = {}): BotProfile => ({ version: 1, id, workspaceId: WS, role: 'lead', name: id.slice(-1).toUpperCase(), engine: { kind: 'claude-sdk' }, triggers: [], budget: {}, enabled: true, createdAt: 0, updatedAt: 0, ...more } as BotProfile);
+const md = (name: string, version: string, body: string) => `---\nname: ${name}\ndescription: How to do ${name}\nversion: ${version}\n---\n${body}\n`;
+const LONG = 'Read the whole of it.\n'.repeat(500);
+
+let dir = '';
+let now = 1_000;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-skw-')); now = 1_000; });
+afterEach(() => { __resetRedactedSecretsForTesting(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+function rig() {
+  const bots = new Map([bot(A), bot(B), bot(C), bot(H, { engine: myHermesEngine() })].map((b) => [b.id, b]));
+  const reviews = new SkillReviewStore({ wmuxDir: dir, now: () => now });
+  const earlier = new EarlierSkillStore({ wmuxDir: dir });
+  const store = new BotSkillStore({ wmuxDir: dir, now: () => now, earlier, removed: (id) => { reviews.removeBot(id); earlier.removeBot(id); } });
+  const notices: BotNoticeInput[] = [];
+  const withdrawn: string[] = [];
+  const deps: SkillWindowDeps = {
+    store, reviews, earlier, tokens: new SkillWindowTokens(() => now), now: () => now,
+    bots: { get: (id) => bots.get(id) ?? null, listEnabled: () => [...bots.values()].filter((b) => b.enabled) },
+    guest: (ws) => ws === 'ws-guest',
+    withdraw: (id) => withdrawn.push(id), changed: () => undefined, notice: (n) => notices.push(n),
+  };
+  const have = (botId: string, name: string, version: string, body: string) => {
+    const p = store.propose(botId, { name, content: md(name, version, body), reason: 'r' });
+    if (!p.ok) throw new Error(p.message);
+    expect(store.approve(botId, name, p.hash)).toMatchObject({ ok: true });
+  };
+  const long = (botId = A, name = 'guide', body = LONG, version = '1.0.0') => {
+    const p = store.prepareProposal(botId, { name, content: md(name, version, body), reason: 'r' }, { long: true });
+    if (!p.ok) throw new Error(p.message);
+    const r = reviews.add({ botId, workspaceId: WS, threadId: dmThreadId(botId), name, hash: p.hash, version: p.version, description: p.description, reason: 'Learned it.', files: p.prepared.files });
+    if (!r.ok) throw new Error(r.message);
+    return r.review;
+  };
+  const open = (req: unknown): SkillWindowView => {
+    const r = openSkillWindow(deps, req, WIN);
+    if (!r.ok) throw new Error(r.error);
+    return r.window;
+  };
+  const press = (w: SkillWindowView, botIds: string[], more: object = {}, sender = WIN) => decideSkillWindow(deps, { token: w.token, hash: w.hash, botIds, ...more }, sender);
+  const loads = (botId: string) => store.index(botId).map((s) => s.name);
+  return { bots, store, reviews, earlier, deps, notices, withdrawn, have, long, open, press, loads };
+}
+
+describe('a proposal too long for a card', () => {
+  it('waits apart from the skills, is shown whole, and loads for each bot ticked only after the press', () => {
+    const r = rig();
+    const review = r.long();
+    expect(r.store.list(A)).toEqual([]);
+    expect(r.reviews.list(A)).toEqual([{ id: review.id, name: 'guide', version: '1.0.0', description: 'How to do guide', at: 1_000 }]);
+    const w = r.open({ kind: 'review', id: review.id });
+    expect(w.files).toEqual([{ name: 'SKILL.md', content: md('guide', '1.0.0', LONG), bytes: expect.any(Number) }]);
+    expect(w.files[0].content.length).toBeGreaterThan(SKILL_LIMITS.DIFF_MAX);
+    // The bot that proposed it first; never one on the owner's own Hermes.
+    expect(w.bots.map((b) => b.botId)).toEqual([A, B, C]);
+    expect(r.loads(A)).toEqual([]);
+    expect(r.press(w, [A, B])).toEqual({ ok: true, results: [{ botId: A, ok: true }, { botId: B, ok: true }] });
+    expect([A, B, C].map(r.loads)).toEqual([['guide'], ['guide'], []]);
+    expect(r.notices.map((n) => [n.botId, n.title])).toEqual([[A, 'The owner approved your skill guide 1.0.0.'], [B, 'The owner gave you the skill guide 1.0.0.']]);
+    expect(r.reviews.list(A)).toEqual([]);
+    // Its record stays, its text does not.
+    const file = fs.readFileSync(path.join(dir, 'factory', 'skill-reviews', `${review.id}.json`), 'utf8');
+    expect(JSON.parse(file).review).toMatchObject({ state: 'decided', results: [{ botId: A, ok: true }, { botId: B, ok: true }] });
+    expect(fs.readdirSync(path.join(dir, 'factory', 'skill-reviews'))).toEqual([`${review.id}.json`]);
+    expect(file).not.toContain('Read the whole');
+  });
+
+  it('the press counts once, in its own window, for the text and the bots shown, and not for ever', () => {
+    const r = rig();
+    const id = r.long().id;
+    let w = r.open({ kind: 'review', id });
+    expect(r.press(w, [A], {}, WIN + 1)).toMatchObject({ ok: false });
+    expect(r.press(w, [A])).toMatchObject({ ok: true });
+    expect(r.press(w, [B])).toMatchObject({ ok: false });
+    expect(r.loads(B)).toEqual([]);
+    const other = r.long(A, 'other').id;
+    for (const [ids, more] of [[[A], { hash: 'x' }], [[], {}], [[A, A], {}], [[H], {}], [['bot-0000000f'], {}], ['x', {}]] as Array<[string[], object]>) {
+      w = r.open({ kind: 'review', id: other });
+      expect(r.press(w, ids, more), JSON.stringify([ids, more])).toMatchObject({ ok: false });
+    }
+    w = r.open({ kind: 'review', id: other });
+    now += SKILL_WINDOW_LIMITS.TOKEN_TTL_MS;
+    expect(r.press(w, [A])).toMatchObject({ ok: false });
+    expect(r.loads(A)).toEqual(['guide']);
+  });
+
+  it('given to others only, it still waits for its own bot; turned down, it goes', () => {
+    const r = rig();
+    const id = r.long().id;
+    expect(r.press(r.open({ kind: 'review', id }), [B])).toMatchObject({ ok: true });
+    expect(r.reviews.list(A)).toHaveLength(1);
+    expect(r.open({ kind: 'review', id }).bots.find((b) => b.botId === B)).toMatchObject({ has: '1.0.0', same: true });
+    expect(r.press(r.open({ kind: 'review', id }), [A], { deny: true })).toMatchObject({ ok: false });
+    expect(r.press(r.open({ kind: 'review', id }), [], { deny: true })).toEqual({ ok: true, results: [] });
+    expect(r.reviews.list(A)).toEqual([]);
+    expect(r.loads(A)).toEqual([]);
+    expect(openSkillWindow(r.deps, { kind: 'review', id }, WIN)).toMatchObject({ ok: false });
+  });
+
+  it('a newer one takes its place, also under an open window; it lapses after a day; a changed file is not opened', () => {
+    const r = rig();
+    const first = r.long();
+    const w = r.open({ kind: 'review', id: first.id });
+    const second = r.long(A, 'guide', `${LONG}More.\n`);
+    expect(r.press(w, [A])).toMatchObject({ ok: false });
+    expect(r.reviews.list(A).map((x) => x.id)).toEqual([second.id]);
+    const file = path.join(dir, 'factory', 'skill-reviews', `${second.id}.json`);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('More.', 'Less.'));
+    expect(new SkillReviewStore({ wmuxDir: dir, now: () => now }).list(A)).toEqual([]);
+    now += SKILL_WINDOW_LIMITS.WAITING_TTL_MS;
+    expect(r.reviews.list(A)).toEqual([]);
+    for (let i = 0; i < SKILL_WINDOW_LIMITS.WAITING_PER_BOT; i += 1) r.long(A, `n-${i}`);
+    expect(() => r.long(A, 'one-more')).toThrow(/already wait/);
+  });
+
+  it('a key stored since is neither shown nor approved', () => {
+    const r = rig();
+    const id = r.long(A, 'guide', `${LONG}Use abcdefgh.\n`).id;
+    const w = r.open({ kind: 'review', id });
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(r.press(w, [A])).toMatchObject({ ok: false });
+    expect(openSkillWindow(r.deps, { kind: 'review', id }, WIN)).toMatchObject({ ok: false });
+    expect(fs.readFileSync(path.join(dir, 'factory', 'skill-reviews', `${id}.json`), 'utf8')).not.toContain('abcdefgh');
+    expect(r.loads(A)).toEqual([]);
+  });
+
+  it('skill_propose leads there from a clean conversation only, and says so', async () => {
+    const r = rig();
+    const handlers = new Map<string, (raw: unknown, ctx: unknown) => Promise<unknown>>();
+    let tainted = false;
+    const noted: unknown[] = [];
+    registerSkillHandlers({ register: (m: string, h: never) => { handlers.set(m, h); } } as never, {
+      store: () => r.store, emit: () => undefined, reviews: () => r.reviews, conversationTainted: () => tainted, conversationSignedIn: () => false, guestWake: () => false, wakeTainted: () => false, ownerCard: () => null,
+      approvals: () => ({ longSkillAsk: () => ({ ok: true, reason: 'Learned it.', threadId: dmThreadId(A) }) }) as never,
+      noteLong: async (_ws, _t, x) => { noted.push(x.name); return true; },
+    });
+    const propose = () => handlers.get(BOT_SKILL_RPC.propose)?.({ name: 'guide', content: md('guide', '1.0.0', LONG), reason: 'r' }, { bot: { workspaceId: WS, botId: A, role: 'lead' } });
+    expect(await propose()).toMatchObject({ ok: true, pending: true });
+    expect(await propose()).toMatchObject({ ok: true, duplicate: true });
+    expect(noted).toEqual(['guide']);
+    r.reviews.removeBot(A);
+    tainted = true;
+    expect(await propose()).toMatchObject({ ok: false });
+    expect(r.reviews.list(A)).toEqual([]);
+  });
+});
+
+describe('giving a skill to other bots', () => {
+  it('copies the approved text, and refuses one whose version changed under the open window', () => {
+    const r = rig();
+    r.have(A, 'report', '1.0.0', 'Run the gate.');
+    r.have(B, 'report', '2.0.0', 'My own way.');
+    const w = r.open({ kind: 'give', botId: A, name: 'report' });
+    expect(w.bots).toEqual([{ botId: B, name: 'B', has: '2.0.0' }, { botId: C, name: 'C' }]);
+    expect(w).not.toHaveProperty('diff');
+    r.have(B, 'report', '2.1.0', 'My newer way.');
+    expect(r.press(w, [B, C])).toEqual({ ok: true, results: [{ botId: B, ok: false, error: expect.stringContaining('changed on this bot') }, { botId: C, ok: true }] });
+    expect(r.store.held(B, 'report').version).toBe('2.1.0');
+    expect(r.press(r.open({ kind: 'give', botId: A, name: 'report' }), [B])).toMatchObject({ results: [{ ok: true }] });
+    expect(r.store.held(B, 'report').version).toBe('1.0.0');
+    expect(openSkillWindow(r.deps, { kind: 'give', botId: A, name: 'report' }, WIN)).toMatchObject({ ok: false });
+  });
+
+  it('a bot of a guest workspace gives its skills to nobody', () => {
+    const r = rig();
+    r.have(A, 'report', '1.0.0', 'Run the gate.');
+    r.bots.set(A, bot(A, { workspaceId: 'ws-guest' }));
+    expect(openSkillWindow(r.deps, { kind: 'give', botId: A, name: 'report' }, WIN)).toMatchObject({ ok: false });
+    expect(r.open({ kind: 'review', id: r.long().id }).bots.map((b) => b.botId)).toEqual([A]);
+  });
+
+  it('takes back a proposal waiting on a card, and does not give a skill changed on disk', () => {
+    const r = rig();
+    r.have(A, 'report', '1.0.0', 'Run the gate.');
+    const p = r.store.propose(C, { name: 'report', content: md('report', '1.0.0', 'Mine.'), reason: 'r' });
+    if (!p.ok) throw new Error();
+    r.store.attachApproval(C, 'report', p.hash, 'apr-1');
+    expect(r.press(r.open({ kind: 'give', botId: A, name: 'report' }), [C])).toMatchObject({ results: [{ ok: true }] });
+    expect(r.withdrawn).toEqual(['apr-1']);
+    expect(r.store.list(C)[0]).not.toHaveProperty('proposed');
+    fs.appendFileSync(path.join(botSkillsRoot(dir, A), 'report', 'SKILL.md'), 'x');
+    expect(openSkillWindow(r.deps, { kind: 'give', botId: A, name: 'report' }, WIN)).toMatchObject({ ok: false });
+  });
+});
+
+describe('one step back', () => {
+  it('keeps the version an approve replaced, goes back to it on a press, and forward again', () => {
+    const r = rig();
+    expect(openSkillWindow(r.deps, { kind: 'back', botId: A, name: 'report' }, WIN)).toMatchObject({ ok: false });
+    r.have(A, 'report', '1.0.0', 'The old way.');
+    r.have(A, 'report', '1.1.0', 'The new way.');
+    expect(r.earlier.info(A)).toEqual([{ name: 'report', version: '1.0.0', at: 1_000 }]);
+    const w = r.open({ kind: 'back', botId: A, name: 'report' });
+    expect(w).toMatchObject({ version: '1.0.0', bots: [{ botId: A, has: '1.1.0' }] });
+    expect(w.diff).toContain('- The new way.');
+    expect(w.diff).toContain('+ The old way.');
+    expect(r.press(w, [A])).toMatchObject({ results: [{ ok: true }] });
+    expect(r.store.approvedText(A, 'report')?.files.content).toContain('The old way.');
+    expect(r.notices.at(-1)?.title).toBe('The owner took your skill report back to version 1.0.0.');
+    expect(new EarlierSkillStore({ wmuxDir: dir }).info(A)).toEqual([{ name: 'report', version: '1.1.0', at: 1_000 }]);
+  });
+
+  it('keeps no version with a key stored since, none beyond the limit, and nothing of a deleted bot', () => {
+    const r = rig();
+    r.have(A, 'login', '1.0.0', 'Use abcdefgh.');
+    r.have(A, 'login', '1.1.0', 'Use the key.');
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(openSkillWindow(r.deps, { kind: 'back', botId: A, name: 'login' }, WIN)).toMatchObject({ ok: false });
+    const file = path.join(dir, 'factory', 'skill-earlier', `${A}.json`);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('abcdefgh');
+    const files = (n: number) => ({ content: md(`s-${n}`, '1.0.0', 'x'.repeat(15_000)), references: [] });
+    for (let n = 0; n < 80; n += 1) expect(r.earlier.keep(A, { name: `s-${n}`, version: '1.0.0', at: n, hash: skillHash(files(n)), files: files(n) })).toBe(true);
+    expect(fs.statSync(file).size).toBeLessThan(SKILL_WINDOW_LIMITS.EARLIER_BYTES_PER_BOT * 1.2);
+    expect(r.earlier.info(A).at(-1)?.name).toBe('s-79');
+    r.long();
+    r.store.removeBot(A);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(fs.readdirSync(path.join(dir, 'factory', 'skill-reviews'))).toEqual([]);
+  });
+});

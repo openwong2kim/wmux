@@ -98,6 +98,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/connector.rpc.ts#saveConnector': { kind: 'not-bots', why: 'the connector store' },
   'src/main/pipe/handlers/connector.rpc.ts#start': { kind: 'not-bots', why: 'the connector store' },
   'src/main/pipe/handlers/factoryRead.rpc.ts#enabledBots': { kind: 'closed', why: 'plan leads and repositories; plan.propose refuses a crossing item' },
+  'src/main/factory/skillWindow.ts#openSkillWindow': { kind: 'owner', why: 'the bots the owner may give a skill to; listEnabled leaves out guest workspaces, and one of a guest workspace gives to none' },
   'src/main/pipe/handlers/folder.rpc.ts#botIds': { kind: 'owner', why: 'bot ids for the owner\'s bot folders' },
   'src/main/pipe/handlers/folder.rpc.ts#listFolders': { kind: 'not-bots', why: 'the bot folder store' },
   'src/main/pipe/handlers/folder.rpc.ts#start': { kind: 'not-bots', why: 'the bot folder store' },

@@ -206,6 +206,8 @@ export interface EarlierSkill {
 /** Per bot and skill, the approved version before the one it has now. */
 export class EarlierSkillStore {
   private readonly dir: string;
+  /** Read once per bot: the settings page asks on every bot event. */
+  private readonly read = new Map<string, EarlierSkill[]>();
 
   constructor(opts: { wmuxDir: string }) {
     this.dir = path.join(opts.wmuxDir, 'factory', 'skill-earlier');
@@ -219,8 +221,9 @@ export class EarlierSkillStore {
    *  text is not the one that was approved, is dropped from the file. */
   list(botId: string): EarlierSkill[] {
     if (!BOT_ID_RE.test(botId)) return [];
-    let raw: unknown[] = [];
-    try {
+    const known = this.read.get(botId);
+    let raw: unknown[] = known ?? [];
+    if (!known) try {
       const v = readVersionedFile(this.file(botId), FILE_VERSION)?.skills;
       raw = Array.isArray(v) ? v : [];
     } catch {
@@ -232,7 +235,13 @@ export class EarlierSkillStore {
         && isFiles(e.files) && skillHash(e.files) === e.hash && !storedKeyIn(e.files);
     });
     if (kept.length !== raw.length) this.write(botId, kept);
+    this.read.set(botId, kept);
     return kept;
+  }
+
+  /** Which skills have one, without their text or its checks. */
+  info(botId: string): Array<{ name: string; version: string; at: number }> {
+    return (this.read.get(botId) ?? this.list(botId)).map((e) => ({ name: e.name, version: e.version, at: e.at }));
   }
 
   /** Keep `e` in place of the one kept before; the oldest go when the bot's
@@ -246,6 +255,7 @@ export class EarlierSkillStore {
   }
 
   removeBot(botId: string): boolean {
+    this.read.delete(botId);
     return BOT_ID_RE.test(botId) && removeQuietly(this.file(botId));
   }
 
@@ -263,6 +273,7 @@ export class EarlierSkillStore {
       atomicWriteJSONSync(this.file(botId), { version: FILE_VERSION, skills });
       // The write's backup would still hold what was dropped.
       fs.rmSync(`${this.file(botId)}.bak`, { force: true });
+      this.read.set(botId, skills);
       return true;
     } catch (err) {
       console.warn(`[factory] the earlier skill versions of ${botId} not written: ${String(err)}`);

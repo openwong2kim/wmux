@@ -3158,6 +3158,8 @@ export const pl = {
   'room.notice.memory.tidied': "Uporządkowano notatki · zmiany: {count}",
   'room.notice.skill.archived': "Umiejętność zarchiwizowana: {skill}",
   'room.notice.skill.archived.body': "Nie jest już wczytywana dla tego bota ani jego workerów; przy następnym wybudzeniu bot dowie się, by jej nie stosować.",
+  'room.notice.skill.toRead': "Umiejętność czeka na przeczytanie: {skill} {version}",
+  'room.notice.skill.toRead.body': "Jest za długa na kartę zatwierdzenia. Nic z niej się nie wczyta, dopóki nie zatwierdzisz jej na stronie ustawień bota, w wmux na tym komputerze.",
   'room.notice.secret.deleted': "Klucz usunięty: {name}",
   'room.notice.secret.deleted.body': "Właściciel usunął go z kluczy w Ustawieniach. Działające workery zachowają go do zatrzymania, a przy następnym wybudzeniu bot dowie się, że go nie ma.",
   'room.notice.secret.declined': "Brak klucza: {name}",

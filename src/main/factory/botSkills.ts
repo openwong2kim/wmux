@@ -433,6 +433,8 @@ export class BotSkillStore {
     wmuxDir: string; now?: () => number; writeRecord?: (file: string, data: unknown) => void;
     /** Where the approved version an approve replaces is kept (skillReviews.ts). */
     earlier?: { keep(botId: string, e: { name: string; hash: string; version: string; at: number; files: SkillFiles }): boolean };
+    /** A deleted bot's skills went: what else is kept of them goes too. */
+    removed?: (botId: string) => void;
   }) {
     this.now = opts.now ?? Date.now;
     this.file = path.join(opts.wmuxDir, 'factory', BOT_SKILLS_FILENAME);
@@ -888,6 +890,7 @@ export class BotSkillStore {
       root = null;
     }
     if (root && lstatOrNull(root)?.isDirectory()) fs.rmSync(root, { recursive: true, force: true });
+    this.opts.removed?.(botId);
     return true;
   }
 
@@ -1031,6 +1034,8 @@ export class BotSkillStore {
     try {
       // The approved SKILL.md and references/ are written from the bytes
       // just hashed, never moved from proposed/.
+      // A bot given this skill has no folder for it yet.
+      if (!lstatOrNull(d.dir)) fs.mkdirSync(d.dir, { mode: 0o700 });
       tmp = this.writeFresh(d.dir, files);
       backup = fs.mkdtempSync(path.join(d.dir, '.bak-'));
       for (const n of [SKILL_FILE, REFERENCES_DIR]) {

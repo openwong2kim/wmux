@@ -1284,10 +1284,9 @@ export class ApprovalService {
     return { ok: true, request: approvalView(this.get(record.requestId) ?? record) };
   }
 
-  /** A bot's skill proposal (the skills module, from `skill_propose`): one
-   *  `skill` request whose card shows the diff. No repository is needed and
-   *  no rule ever approves it. */
-  proposeSkill(bot: BotBinding, input: SkillApprovalInput): { ok: true; request: ApprovalView } | Refusal {
+  /** Whether a bot may propose a skill now, and what the owner is told of it:
+   *  its profile, its line and the thread. */
+  private skillAsk(bot: BotBinding, input: Pick<SkillApprovalInput, 'name' | 'version' | 'reason'>): { ok: true; wake: ApprovalWake; profile: BotProfile; reason: string } | Refusal {
     const wake = this.ports.runningWake(bot.botId);
     if (!wake) return refuse('not_running', 'a bot proposes a skill only during a wake');
     // An approved skill is read in every later wake.
@@ -1303,6 +1302,23 @@ export class ApprovalService {
     const reason = withoutOwnerQuotes(given, this.ownerTexts(bot.workspaceId)) || `${ACTION_TITLE.skill} ${input.name} ${input.version}.`;
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
+    return { ok: true, wake, profile, reason };
+  }
+
+  /** proposeSkill's checks for a skill too long for a card (skillReviews.ts):
+   *  the bot's line and the thread its notice goes to. Stores nothing. */
+  longSkillAsk(bot: BotBinding, input: Pick<SkillApprovalInput, 'name' | 'version' | 'reason'>): { ok: true; reason: string; threadId: ThreadId } | Refusal {
+    const asked = this.skillAsk(bot, input);
+    return asked.ok ? { ok: true, reason: asked.reason, threadId: this.conversationThread(bot.botId, asked.wake) } : asked;
+  }
+
+  /** A bot's skill proposal (the skills module, from `skill_propose`): one
+   *  `skill` request whose card shows the diff. No repository is needed and
+   *  no rule ever approves it. */
+  proposeSkill(bot: BotBinding, input: SkillApprovalInput): { ok: true; request: ApprovalView } | Refusal {
+    const asked = this.skillAsk(bot, input);
+    if (!asked.ok) return asked;
+    const { wake, profile, reason } = asked;
     const skillLines = skillCardLines(input.update, input.diff, ROOM_LIMITS.CARD_BODY_MAX - askLine(profile, reason).length - 1);
     // Measured as the room stores it (stored secrets redacted), so the card
     // the owner reads is the whole change.
