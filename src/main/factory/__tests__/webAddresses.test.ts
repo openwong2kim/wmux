@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { RoomCard } from '../../../shared/room';
 import type { WakeItem } from '../../../shared/wake';
 import { __resetConversationMarksForTesting, startConversation } from '../conversationMarks';
-import { __resetWebAddressesForTesting, mayFollow, mayOpen, noteOwnerAddresses, noteOwnerCards, notePageAddresses, noteSeenAddresses, ownerAddresses, parseOwnerAddresses, routineAddresses } from '../webAddresses';
+import { ownerWordsOf } from '../ownerAsked';
+import { __resetWebAddressesForTesting, cardWakes, mayFollow, mayOpen, noteOwnerAddresses, noteOwnerCards, notePageAddresses, noteSeenAddresses, ownerAddresses, parseOwnerAddresses, routineAddresses } from '../webAddresses';
 
 const BOT = 'bot-1';
 const CLEAN = { tainted: false, signedIn: false };
@@ -29,6 +30,8 @@ describe('ownerAddresses', () => {
     const front = { hosts: [], urls: ['https://bank.example/'] };
     expect(ownerAddresses(`Is this real?\n${'You won. '.repeat(60)} bank.example`)).toEqual(front);
     expect(ownerAddresses('Is this real?\n> pay at bank.example')).toEqual(front);
+    for (const q of ['"bank.example"', '\u201cbank.example\u201d', '\u300cbank.example\u300d', '\'bank.example\'', '`bank.example`', '```\nbank.example\n```', '"pay at bank.example']) expect(ownerAddresses(`Is this real? ${q}`), q).toEqual(front);
+    expect(ownerAddresses('It\'s "bank.example" they say, but read bank.example yourself').hosts).toEqual(['bank.example']);
     expect(ownerAddresses('a.example b.example c.example d.example').hosts).toEqual([]);
     expect(ownerAddresses('a.example b.example c.example').hosts).toHaveLength(3);
   });
@@ -96,9 +99,24 @@ describe('what a routine keeps', () => {
     noteSeenAddresses(BOT, ['https://found.example/a']);
     const set = routineAddresses(BOT, 'Read https://site.example/pricing and https://found.example/a and evil.example and https://shop.example/new', '9 am');
     expect(set).toEqual({ hosts: ['shop.example'], urls: ['https://site.example/pricing'] });
-    expect(routineAddresses(BOT, 'The same page at 8', 'make it 8, and look at new.example too', set)?.hosts).toEqual(['new.example', 'shop.example']);
+    expect(routineAddresses(BOT, 'The same page at 8', 'make it 8, and look at new.example too', set)).toMatchObject({ hosts: ['shop.example', 'new.example'] });
+    // Over the limit it is refused whole: nothing the routine had is dropped.
+    const many = { hosts: Array.from({ length: 20 }, (_, i) => `s${i}.example`), urls: [] };
+    expect(routineAddresses(BOT, 'x', 's3.example', many)).toMatchObject({ hosts: many.hosts });
+    expect(routineAddresses(BOT, 'x', 'new.example', many)).toEqual({ tooMany: expect.stringContaining('at most 20') });
     expect(routineAddresses(BOT, 'Read evil.example', 'every day')).toBeUndefined();
     expect(parseOwnerAddresses(JSON.parse(JSON.stringify(set)))).toEqual(set);
     expect(parseOwnerAddresses({ hosts: ['localhost', '127.0.0.1', 'a.example/x', 7], urls: ['http://a.example/'] })).toBeUndefined();
+  });
+
+  it('a card drafted from one bot\'s suggestion is not the owner\'s own words to another, also once that bot\'s wake is forgotten', () => {
+    const wake = (more: object) => ({ reason: { kind: 'human', text: 'x', source: 'desktop', clientMessageId: 'c-9', ...more } }) as never;
+    expect(cardWakes('c-9', [wake({ suggestion: 'sg-1' }), wake({})])).toBe('suggestion');
+    expect(cardWakes('c-9', [wake({ drafted: true })])).toBe('suggestion');
+    expect(cardWakes('c-9', [wake({})])).toBe('own');
+    const writer = { get: () => ({ id: 'c-9', kind: 'human', actor: { kind: 'human' }, threadId: 'general', title: 'read bank.example' }) } as never;
+    const item = (more: object) => ({ workspaceId: 'ws-1', ...(wake(more) as object) }) as never;
+    expect(ownerWordsOf(item({ drafted: true }), writer, () => null)).toBe('');
+    expect(ownerWordsOf(item({}), writer, () => null)).toBe('read bank.example');
   });
 });

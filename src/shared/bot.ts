@@ -427,8 +427,9 @@ export interface BotBinding { workspaceId: string; botId: string; role: BotRole;
 
 /** A bot token's narrowed surface. `room-post`: a bot on My Hermes (the
  *  owner's own Hermes) holds one wmux tool, `room_post`; RpcRouter refuses
- *  every other method for its token. Absent: the shared bot surface. */
-export type BotSurfaceNarrowing = 'room-post';
+ *  every other method for its token. `no-web`: a Hermes bot wmux runs, which
+ *  has web tools of its own: all but `web_read`. Absent: the shared surface. */
+export type BotSurfaceNarrowing = 'room-post' | 'no-web';
 
 const BINDING_WORKSPACE_RE = /^[A-Za-z0-9._-]{1,80}$/;
 

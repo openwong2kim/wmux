@@ -68,7 +68,7 @@ import { getBotDirectory } from '../../factory/botStore';
 import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
 import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
-import { cardWords, ownerAddresses, parseOwnerAddresses, routineAddresses } from '../../factory/webAddresses';
+import { cardWords, ownerAddresses, routineAddresses, routineWeb } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
 import { summarizeHandoff } from '../../factory/handoffRouter';
@@ -311,7 +311,7 @@ export function routineApprovalHost(store: () => RoutineStore | null, cards: () 
         // address the approved card shows, that address only.
         const card = r.ownerCardId ? cards()?.get(r.workspaceId, r.ownerCardId) : null;
         const said = ownerAddresses(card ? cardWords(card) : '');
-        return parseOwnerAddresses({ hosts: said.hosts, urls: [...new Set([...said.urls, ...ownerAddresses(`${f.title}\n${f.prompt}`).urls])] });
+        return routineWeb({ hosts: said.hosts, urls: [...new Set([...said.urls, ...ownerAddresses(`${f.title}\n${f.prompt}`).urls])] });
       });
       return res.ok ? null : res.message;
     },
