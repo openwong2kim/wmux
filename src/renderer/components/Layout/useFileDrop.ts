@@ -17,6 +17,7 @@ export function useFileDrop(): boolean {
 
   useEffect(() => {
     let target: FileDropTarget | null = null;
+    let dragging = false;
 
     const mark = (paneId: string | null) => {
       const { paneDropTarget, setPaneDropTarget } = useStore.getState();
@@ -25,6 +26,7 @@ export function useFileDrop(): boolean {
     };
     const aim = (e: DragEvent) => {
       if (!isFileDrag(e.dataTransfer)) return;
+      dragging = true;
       const state = useStore.getState();
       const bots = state.appRoute === 'bots';
       setOverBots(bots);
@@ -32,6 +34,7 @@ export function useFileDrop(): boolean {
       mark(target?.paneId ?? null);
     };
     const clear = () => {
+      dragging = false;
       setOverBots(false);
       mark(null);
     };
@@ -45,6 +48,9 @@ export function useFileDrop(): boolean {
     const onLeave = (e: DragEvent) => {
       if (isFileDrag(e.dataTransfer) && e.relatedTarget === null) clear();
     };
+    // No pointer event arrives during a drag, so one means it is over, also when
+    // the page was not told. Without it a mark could stay.
+    const onPointer = () => { if (dragging) clear(); };
     const onDrop = (e: DragEvent) => {
       aim(e);
       if (isFileDrag(e.dataTransfer)) clear();
@@ -68,6 +74,7 @@ export function useFileDrop(): boolean {
     window.addEventListener('dragover', refuse);
     window.addEventListener('dragleave', onLeave, true);
     window.addEventListener('drop', onDrop, true);
+    window.addEventListener('pointermove', onPointer, true);
     return () => {
       removeDrop();
       window.removeEventListener('dragenter', onEnter, true);
@@ -75,7 +82,8 @@ export function useFileDrop(): boolean {
       window.removeEventListener('dragover', refuse);
       window.removeEventListener('dragleave', onLeave, true);
       window.removeEventListener('drop', onDrop, true);
-      mark(null);
+      window.removeEventListener('pointermove', onPointer, true);
+      clear();
     };
   }, []);
 

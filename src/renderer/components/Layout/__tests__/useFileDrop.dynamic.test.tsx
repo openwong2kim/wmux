@@ -119,6 +119,17 @@ describe('a file dropped on a pane', () => {
     expect(marked()).toBeNull();
   });
 
+  it('takes the mark away once the pointer moves again, and leaves a pane drag\'s mark alone', () => {
+    show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r')])]));
+    const move = () => act(() => { host.dispatchEvent(new Event('pointermove', { bubbles: true })); });
+    drag('dragover', pane('right'));
+    move();
+    expect(marked()).toBeNull();
+    act(() => useStore.getState().setPaneDropTarget({ paneId: 'left', edge: 'top' }));
+    move();
+    expect(marked()).toBe('left');
+  });
+
   it('finds the pane in another workspace on the screen, which becomes the active one', () => {
     show(workspace('w1', [leaf('a', [surface('a')])]), workspace('w2', [leaf('b', [surface('b')]), leaf('c', [surface('c')])]));
     drag('dragover', pane('c'));
