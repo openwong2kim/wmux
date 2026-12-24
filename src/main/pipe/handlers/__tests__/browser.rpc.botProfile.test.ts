@@ -308,9 +308,9 @@ describe('a browser worker\'s tabs', () => {
       const run = async (stillThere: boolean) => {
         hits = 0;
         looks({ card: 'none', ageMs: 9_000 });
-        const answer = contents.get(1)!.debugger.sendCommand.getMockImplementation()!;
+        const answer = contents.get(1)!.debugger.sendCommand.getMockImplementation() as unknown as (method: string, p?: { expression?: string }) => Promise<unknown>;
         contents.get(1)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => (
-          p?.expression?.includes('const hit = document.elementFromPoint(') ? { result: { value: ++hits === 1 || stillThere } } : answer(method, p as never)));
+          p?.expression?.includes('const hit = document.elementFromPoint(') ? { result: { value: ++hits === 1 || stillThere } } : answer(method, p)));
         return error(await send(WORKER, 'browser.click.cdp', { selector: '#go', surfaceId: 'own' }));
       };
       expect(await run(false)).toContain('the target moved');
@@ -334,11 +334,11 @@ describe('a browser worker\'s tabs', () => {
         // The page answers the last look late: past the deadline nothing goes in.
         vi.mocked(validateResolvedNavigationUrl).mockImplementation(async () => ({ valid: true }) as never);
         contents.get(1)!.getURL = () => 'https://own.example/';
-        const quick = contents.get(1)!.debugger.sendCommand.getMockImplementation()!;
+        const quick = contents.get(1)!.debugger.sendCommand.getMockImplementation() as unknown as (method: string, p?: { expression?: string }) => Promise<unknown>;
         let hits = 0;
         contents.get(1)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => {
           if (p?.expression?.includes('const hit = document.elementFromPoint(') && ++hits === 2) await deliberateSleep(9_000, 'a page that answers late (fake timers)');
-          return quick(method, p as never);
+          return quick(method, p);
         });
         const late = send(WORKER, 'browser.click.cdp', { selector: '#go', surfaceId: 'own' });
         await vi.advanceTimersByTimeAsync(12_000);
