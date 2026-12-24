@@ -13,6 +13,7 @@ import { PENDING_PER_PANE_CAP, PENDING_TEXT_MAX } from '../../../../shared/heldD
 import type { BrowserWindow } from 'electron';
 import type { PTYManager } from '../../../pty/PTYManager';
 import { sendToRenderer } from '../_bridge';
+import { mentionNudgeSettled } from '../../../../renderer/hooks/channelMentionFlush';
 
 vi.mock('../_bridge', () => ({ sendToRenderer: vi.fn() }));
 
@@ -63,6 +64,8 @@ let unreadable: number;
 let heldChunks: number;
 /** How long the pane has had no key. */
 let idleMs: number;
+/** The daemon's key count epoch (a daemon started again has another). */
+let epoch: string | undefined;
 /** Runs on every sleep (the paste-submit delay among them): a key typed in that window. */
 let onSleep: () => void;
 /** Runs on every presence read, with its phase: a key typed while the Enter's is read. */
@@ -91,6 +94,7 @@ function harness() {
         agentName: paneAgent, agentStatus: 'waiting', agentVerified: true, incarnationId: 'inc-1',
         inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: idleMs,
         ...(noCount ? {} : { keyInputRevision: count }),
+        ...(epoch ? { keyEpoch: epoch } : {}),
         ...(daemonHold ? { unsentPasteHeld: daemonHold.held[id] ?? false } : {}),
         ...(daemonHold?.ids ? { unsentPasteIds: daemonHold.ids[id] ?? { erased: [] } } : {}),
       };
@@ -208,6 +212,7 @@ beforeEach(() => {
   daemonHold = null;
   taskState = 'open';
   idleMs = 60_000;
+  epoch = undefined;
   unreadable = 0;
   heldChunks = 1;
   onSleep = () => undefined;
@@ -972,5 +977,92 @@ describe('a message left in the box and erased later is typed again', () => {
     }
     expect(count('A')).toBe(5);
     expect(wiring.heldCounts()).toEqual([]);
+  });
+});
+
+describe('a channel mention\'s notice left in the box', () => {
+  const NOTICE = '[wmux-channel] mention in #ops';
+  const M1 = { senderMentions: [{ channelId: 'ch-1', seq: 4 }] };
+  const PASTE = `\x1b[200~${NOTICE}\x1b[201~`;
+  const send = (wiring: ReturnType<typeof harness>, opts: Record<string, unknown> = M1) => wiring.gatedSubmit('pty-a', NOTICE, 'Claude Code', opts as never);
+  const leave = async (wiring: ReturnType<typeof harness>): Promise<void> => {
+    answers = [PROCESS, PROCESS, NOT_SHOWN];
+    const res = await send(wiring);
+    // Not a delivery yet for the renderer, which sends it again.
+    expect(res).toMatchObject({ ok: false, pasted: true });
+    expect(mentionNudgeSettled(res as never)).toBe(false);
+    answers = [PROCESS];
+  };
+  const out = (erased: boolean): void => {
+    const ids = daemonHold!.ids!['pty-a'];
+    daemonHold!.ids!['pty-a'] = { erased: [...ids.erased, ...(erased ? [ids.held as string] : [])] };
+    daemonHold!.held['pty-a'] = false;
+    keys['pty-a'] = (keys['pty-a'] ?? 0) + 1;
+  };
+
+  beforeEach(() => {
+    daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+  });
+
+  it('submitted or cleared by the person: not typed again, and it counts as delivered for the renderer', async () => {
+    const wiring = harness();
+    await leave(wiring);
+    out(false);
+    const res = await send(wiring);
+    expect(mentionNudgeSettled(res as never)).toBe(true);
+    expect(written()).toEqual([PASTE]);
+    // The next mention is a new notice.
+    expect(await send(wiring, { senderMentions: [{ channelId: 'ch-1', seq: 5 }] })).toMatchObject({ ok: true });
+    expect(written()).toEqual([PASTE, PASTE, '\r']);
+  });
+
+  it('erased by wmux, by another writer or for this try itself: typed again, once', async () => {
+    for (const before of [() => out(true), () => undefined]) {
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+      writes = [];
+      keys = {};
+      const wiring = harness();
+      await leave(wiring);
+      before();
+      expect(await send(wiring)).toMatchObject({ ok: true });
+      expect(written()).toEqual([PASTE, PASTE, '\r']);
+    }
+  });
+
+  it('still there and not taken back: refused, and tried again later', async () => {
+    const wiring = harness();
+    await leave(wiring);
+    daemonHold!.takeBack = 'left';
+    const res = await send(wiring);
+    expect(res).toMatchObject({ ok: false, composerNotPlain: true });
+    expect(mentionNudgeSettled(res as never)).toBe(false);
+    out(false);
+    expect(mentionNudgeSettled(await send(wiring) as never)).toBe(true);
+  });
+
+  it('typed for an agent started since, a daemon started again, or with an older daemon', async () => {
+    for (const [name, change] of [
+      ['new agent', (w: ReturnType<typeof harness>) => { out(false); w.agentEnded('pty-a'); }],
+      ['daemon started again', () => { epoch = 'e2'; daemonHold!.ids = {}; daemonHold!.held = {}; }],
+      ['pane torn down', () => { out(false); dropped('pty-a'); }],
+    ] as const) {
+      epoch = 'e1';
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+      writes = [];
+      keys = {};
+      const wiring = harness();
+      await leave(wiring);
+      change(wiring);
+      expect(await send(wiring), name).toMatchObject({ ok: true });
+    }
+    epoch = undefined;
+    daemonHold = { held: {}, reports: [], accept: true };
+    writes = [];
+    keys = {};
+    const wiring = harness();
+    await leave(wiring);
+    daemonHold.held['pty-a'] = false;
+    keys['pty-a'] = 1;
+    expect(await send(wiring)).toMatchObject({ ok: true });
   });
 });
