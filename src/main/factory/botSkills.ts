@@ -997,6 +997,11 @@ export class BotSkillStore {
     return { ...waits, hash: rec.approved.hash, version: rec.approved.version, ...(this.verified(botId, name, rec) ? {} : { changed: true as const }) };
   }
 
+  /** The version of `name` the owner approved last, archived since or not. */
+  lastApproved(botId: string, name: string): string | null {
+    return this.record(botId, name)?.approved?.hash ?? null;
+  }
+
   /** The approved text of one skill as it loads, or null. */
   approvedText(botId: string, name: string): { files: SkillFiles; hash: string; version: string; description: string } | null {
     const rec = BOT_ID_RE.test(botId) && SKILL_NAME_RE.test(name) ? this.record(botId, name) : null;

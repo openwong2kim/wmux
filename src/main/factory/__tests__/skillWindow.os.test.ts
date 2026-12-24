@@ -376,6 +376,28 @@ describe('where a text came from', () => {
     expect(r.open({ kind: 'give', botId: B, name: 'trip' }).origin).toBeUndefined();
   });
 
+  it('is that of the proposing bot only, archived since or not', () => {
+    const r = rig();
+    for (const id of [A, C]) {
+      r.have(id, 'trip', '1.0.0', `Plan it, ${id}.`);
+      r.marks.set(id, 'trip', r.store.held(id, 'trip').hash as string, 'outside');
+    }
+    r.store.archive(A, 'trip');
+    const long = r.open({ kind: 'review', id: r.long(A, 'trip', LONG, '1.1.0').id });
+    expect(long.origin).toBe('outside');
+    r.press(long, [A, B]);
+    expect(r.open({ kind: 'give', botId: B, name: 'trip' })).toMatchObject({ origin: 'outside' });
+    // B's own text for C is no change of what C had.
+    r.have(B, 'plan', '1.0.0', 'Mine.');
+    r.have(C, 'plan', '1.0.0', 'Theirs.');
+    r.marks.set(C, 'plan', r.store.held(C, 'plan').hash as string, 'outside');
+    r.press(r.open({ kind: 'review', id: r.long(B, 'plan', LONG, '1.1.0').id }), [B, C]);
+    expect(r.marks.get(C, 'plan', r.store.held(C, 'plan').hash as string)).toBe('own');
+    // Nor is a text that comes with wmux.
+    noteSkillOrigin(r.marks, () => null, () => true)({ botId: C, name: 'plan', hash: 'h', before: null });
+    expect(r.marks.get(C, 'plan', 'h')).toBe('own');
+  });
+
   it('a file it cannot read is never written over', () => {
     const file = path.join(dir, 'factory', 'skill-origins.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });

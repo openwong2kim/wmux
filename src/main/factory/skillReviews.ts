@@ -319,10 +319,12 @@ export function originAfter(direct: SkillOrigin, before: SkillOrigin | null): Sk
   return direct === 'outside' || before === 'outside' ? 'outside' : direct === 'unknown' || before === 'unknown' ? 'unknown' : 'own';
 }
 
-/** BotSkillStore's `approved`: the mark of the version now approved. */
-export function noteSkillOrigin(origins: SkillOriginStore, recorded: (botId: string, name: string, hash: string) => SkillOrigin | null) {
+/** BotSkillStore's `approved`: the mark of the version now approved.
+ *  `shipped`: a text that comes with wmux, which is a change of none. */
+export function noteSkillOrigin(origins: SkillOriginStore, recorded: (botId: string, name: string, hash: string) => SkillOrigin | null, shipped: (name: string, hash: string) => boolean = () => false) {
   const known = (botId: string, name: string, hash: string): SkillOrigin => origins.get(botId, name, hash) ?? recorded(botId, name, hash) ?? 'unknown';
   return (e: { botId: string; name: string; hash: string; before: string | null } & SkillTextFrom): void => {
+    if (shipped(e.name, e.hash)) { origins.set(e.botId, e.name, e.hash, 'own'); return; }
     const direct = e.from ?? known(e.botId, e.name, e.hash);
     origins.set(e.botId, e.name, e.hash, originAfter(direct, e.before && !e.whole ? known(e.botId, e.name, e.before) : null));
   };
