@@ -35,17 +35,17 @@ const SCHEDULE = z
     }),
     z.object({
       kind: z.literal('files'),
-      folder: z.string().min(1).max(1000).describe('Whole path of a connected folder.'),
-      endings: z.array(z.string().regex(/^[A-Za-z0-9]{1,12}$/)).min(1).max(20).optional().describe('Only these file endings, e.g. ["pdf"].'),
+      folder: z.string().min(1).max(1000).describe('A connected folder.'),
+      endings: z.array(z.string().regex(/^[A-Za-z0-9]{1,12}$/)).min(1).max(20).optional().describe('e.g. ["pdf"]'),
     }),
   ])
-  .describe('Every N minutes, daily at a local time, once at a date and time, or when new files come into a connected folder.');
+  .describe('Every N minutes, daily at a local time, once at a date and time, or when new files come.');
 
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 const QUIET_HOURS = z
   .object({ start: HHMM, end: HHMM })
-  .describe('Runs of an interval in this local HH:MM window are skipped (22:00-07:00 wraps midnight); new files wait until it ends. A change without it clears it.');
+  .describe('Interval runs in this local HH:MM window are skipped (22:00-07:00 wraps midnight); new files wait. A change without it clears it.');
 
 type ScheduleArg = z.infer<typeof SCHEDULE>;
 
