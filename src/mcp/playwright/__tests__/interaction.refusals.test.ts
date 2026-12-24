@@ -68,7 +68,7 @@ describe('browser_fill that filled nothing', () => {
   const lost = { fill: async () => { throw new Error('Execution context was destroyed'); }, evaluate: async () => false };
   const fill = (elements: Record<string, unknown>) => {
     resolved.elements = elements;
-    state.page = { isClosed: () => false, url: () => 'http://x/', on() {}, off() {}, evaluate: async () => null };
+    state.page = { isClosed: () => false, url: () => 'http://x/', on: () => undefined, off: () => undefined, evaluate: async () => null };
     return call('browser_fill', { fields: Object.keys(elements).map((ref) => ({ ref, value: 'v' })) });
   };
 
