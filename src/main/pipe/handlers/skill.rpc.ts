@@ -29,12 +29,12 @@ import { app, ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, isOwnHermesEngine, type BotEventPayload, type BotProfile } from '../../../shared/bot';
 import { dmThreadId, type ThreadId } from '../../../shared/room';
 import type { RoomWriter } from '../../factory/roomWriter';
-import { BOT_SKILL_IPC, BOT_SKILL_RPC, type SkillOfferResult } from '../../../shared/botSkill';
+import { BOT_SKILL_IPC, BOT_SKILL_RPC, type SkillOfferResult, type SkillWindowView } from '../../../shared/botSkill';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
 import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
-import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillReviewStore, SkillWindowTokens } from '../../factory/skillReviews';
+import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillReviewStore, SkillWindowTokens, type SkillReview } from '../../factory/skillReviews';
 import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../../factory/skillWindow';
 import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
@@ -66,7 +66,7 @@ export interface SkillHandlerDeps {
   /** Skills too long for a card, for the owner's window, and the notice that
    *  leads there. Missing: such a proposal is refused. */
   reviews?: () => SkillReviewStore | null;
-  noteLong?: (workspaceId: string, threadId: ThreadId, r: { id: string; name: string; version: string }) => Promise<boolean>;
+  noteLong?: (workspaceId: string, threadId: ThreadId, r: { id: string; botId: string; name: string; version: string }) => Promise<string | null>;
   /** The versions before the current ones, and the owner's window. */
   earlier?: () => Pick<EarlierSkillStore, 'info'> | null;
   window?: () => Promise<SkillWindowDeps | null>;
@@ -198,10 +198,12 @@ async function proposeLongSkill(
   if (!added.ok) return added;
   const message = 'It is long, so the owner reads it in a window of its own; a notice in the chat leads there. Nothing loads until they approve it.';
   if (added.duplicate) return { ok: true, duplicate: true, pending: true, message };
-  if (!(await deps.noteLong(bot.workspaceId, ask.threadId, added.review))) {
+  const line = await deps.noteLong(bot.workspaceId, ask.threadId, added.review);
+  if (!line) {
     reviews.settle(added.review.id, 'expired');
     return refuse('write_failed', 'the owner could not be told of the skill; propose it again');
   }
+  reviews.noted(added.review.id, line);
   // The owner knows of this one: what waited of that name ends.
   reviews.replaced(bot.botId, name, added.review.id);
   const card = store.waitingProposals().find((w) => w.botId === bot.botId && w.name === name);
@@ -212,8 +214,8 @@ async function proposeLongSkill(
 
 /** The notice of a long proposal, in the bot's conversation thread: worded
  *  from its code (`skill.toRead`) in the reader's language. */
-export function postSkillToReadCard(writer: Pick<RoomWriter, 'append'> | null, workspaceId: string, threadId: ThreadId, r: { id: string; name: string; version: string }): boolean {
-  return !!writer?.append({
+export function postSkillToReadCard(writer: Pick<RoomWriter, 'append'> | null, workspaceId: string, threadId: ThreadId, r: { id: string; botId: string; name: string; version: string }): string | null {
+  return writer?.append({
     workspaceId,
     threadId,
     kind: 'fact',
@@ -221,7 +223,10 @@ export function postSkillToReadCard(writer: Pick<RoomWriter, 'append'> | null, w
     title: `A skill waits for you to read it: ${r.name} ${r.version}`,
     body: 'It is too long for an approval card. Nothing of it loads until you open it, read it and approve it in wmux on this computer.',
     notice: { code: 'skill.toRead', args: { skill: r.name, version: r.version, review: r.id } },
-  });
+    refs: { botId: r.botId },
+    // Open while it waits: it counts under Needs you (shared/botsWork.ts).
+    state: 'open',
+  })?.id ?? null;
 }
 
 /** skill.propose from a conversation that took in outside text: a new skill
@@ -538,7 +543,7 @@ export function registerSkillIpc(getWindow: () => BrowserWindow | null, deps: Sk
     if (!store) return { ok: false, error: 'skills are not running yet' };
     const botId = obj(req).botId;
     if (typeof botId !== 'string') return { ok: false, error: 'botId is required' };
-    const earlier = new Map((deps.earlier?.()?.info(botId) ?? []).map((e) => [e.name, { version: e.version, at: e.at }]));
+    const earlier = new Map((deps.earlier?.()?.info(botId) ?? []).filter((e) => store.held(botId, e.name).hash === e.replacedBy).map((e) => [e.name, { version: e.version, at: e.at }]));
     const skills = store.list(botId).map((s) => (s.state === 'approved' && earlier.has(s.name) ? { ...s, earlier: earlier.get(s.name) } : s));
     return { ok: true, skills, reviews: deps.reviews?.()?.list(botId) ?? [] };
   });
@@ -613,6 +618,23 @@ export async function installBotSkillsInWorktree(botId: string, worktree: string
   }
 }
 
+/** The chat line of a proposal that ended no longer waits. Best effort. */
+function closeSkillLine(r: SkillReview): void {
+  if (!r.cardId) return;
+  const { workspaceId, cardId } = r;
+  void import('../../factory/roomWriter').then(({ getRoomWriter }) => {
+    const writer = getRoomWriter();
+    if (writer?.get(workspaceId, cardId)?.state === 'open') writer.setState(workspaceId, cardId, 'resolved');
+  }).catch((err) => console.warn(`[factory] skill line not closed: ${String(err)}`));
+}
+
+/** Where a bot's text of that hash came from: its approval, or the window
+ *  that gave it. Undefined: written by the bot, or shipped with wmux. */
+function skillOriginOf(botId: string, name: string, hash: string): SkillWindowView['origin'] {
+  const o = getSkillReviews()?.originOf(botId, name, hash) ?? getApprovalService()?.skillOrigin(botId, name, hash) ?? 'unknown';
+  return o === 'own' ? undefined : o;
+}
+
 /** The archive card, in the thread the owner last woke the bot in (its 1:1
  *  otherwise). Best effort: a failure is logged. */
 function noteArchivedInRoom(botId: string, name: string): void {
@@ -640,8 +662,8 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
       if (getBotSkillStore()) return;
       try {
         const wmuxDir = deps.wmuxDir();
-        const reviews = new SkillReviewStore({ wmuxDir });
-        const earlier = new EarlierSkillStore({ wmuxDir });
+        const reviews = new SkillReviewStore({ wmuxDir, ended: closeSkillLine });
+        const earlier = new EarlierSkillStore({ wmuxDir, originOf: skillOriginOf });
         setBotSkillStore(new BotSkillStore({ wmuxDir, earlier, superseded: (botId, name) => reviews.replaced(botId, name), removed: (botId) => { reviews.removeBot(botId); earlier.removeBot(botId); } }));
         long = { reviews, earlier };
         setSkillReviews(reviews);
@@ -672,6 +694,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         if (!store || !long || !bots) return null;
         return {
           store, ...long, tokens, bots, guest: (ws) => isGuestWorkspace(ws) !== false,
+          originOf: skillOriginOf,
           withdraw: (approvalId) => void getApprovalService()?.withdraw(approvalId),
           changed: (botId) => emit({ type: 'skills-changed', botId }),
           notice: (n) => void noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n),
@@ -685,6 +708,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
       void import('../../factory/botStore').then(({ getBotDirectory }) => {
         const dir = getBotDirectory();
         if (dir && long) {
+          for (const r of long.reviews.endedLines()) closeSkillLine(r);
           for (const id of long.reviews.botIds()) if (!dir.get(id)) long.reviews.removeBot(id);
           for (const id of long.earlier.botIds()) if (!dir.get(id)) long.earlier.removeBot(id);
         }

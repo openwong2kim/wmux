@@ -97,7 +97,7 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
     <Dialog width={640} onClose={onClose} closeOnEscape={!busy} initialFocusRef={cancelRef} data-testid="skill-window">
       <DialogHeader
         title={win ? t(`bots.skillWindow.title.${win.kind}`, { skill: win.name, version: win.version }) : t('bots.skillWindow.title')}
-        description={win?.reason ? t('bots.skillWindow.reason', { name: nameOf(win.botId), reason: win.reason }) : win?.description || undefined}
+        description={win?.reason ? t('bots.skillWindow.reason', { name: nameOf(win.botId), reason: win.reason }) : win?.description ? t('bots.skillWindow.says', { text: win.description }) : undefined}
       />
       <DialogBody>
         {error && <p role="alert" className="m-0 text-[12px] text-[var(--accent-red)]">{error}</p>}
@@ -112,7 +112,9 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
         )}
         {win && !results && (
           <div className="flex flex-col gap-3">
+            {win.origin && <p data-testid="skill-window-origin" className={note}>{t(`bots.skillWindow.origin.${win.origin}`)}</p>}
             <p className={note}>{t('bots.skillWindow.readFirst')}</p>
+            {win.stillHave && <p data-testid="skill-window-still" className={note}>{t('bots.skillWindow.stillHave', { names: win.stillHave.join(', ') })}</p>}
             <div role="group" aria-label={t('bots.skillWindow.files')} className="flex flex-wrap gap-1">
               {win.diff !== undefined && tab(CHANGES, t('bots.skillWindow.changes'), '')}
               {win.files.map((f) => tab(f.name, f.name, opened.has(f.name) ? size(f.bytes, t) : `${size(f.bytes, t)} · ${t('bots.skillWindow.notOpened')}`))}

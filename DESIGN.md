@@ -937,8 +937,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   wmux's own sentences are in the app's language, the text stays as written.
   A proposal too long for a card has none: a system line in the chat and a row
   above the skills list each have a small neutral **Open to read**, which opens
-  the skill window, a Dialog (640px) that says wmux cannot judge an
-  instruction, then shows one file at a time as plain text in a mono block that
+  the skill window; the line counts under Needs you, and stands there, until the
+  owner decides. The window is a Dialog (640px): the bot's own words are led in
+  as such ("Ada asks:", "Its description says:"), one muted line says when the
+  text came from outside or that nobody knows, another that wmux cannot judge an
+  instruction, then it shows one file at a time as plain text in a mono block that
   scrolls. Its files are neutral toggle chips with their size, "not opened"
   until opened, and What changes comes first when the bot has a version. Under it,
   a checkbox per bot with what it has now and any waiting proposal of its own

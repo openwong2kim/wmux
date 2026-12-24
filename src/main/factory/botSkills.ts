@@ -432,7 +432,7 @@ export class BotSkillStore {
   constructor(private readonly opts: {
     wmuxDir: string; now?: () => number; writeRecord?: (file: string, data: unknown) => void;
     /** Where the approved version an approve replaces is kept (skillReviews.ts). */
-    earlier?: { keep(botId: string, e: { name: string; hash: string; version: string; at: number; files: SkillFiles }): boolean; drop(botId: string, name: string): void };
+    earlier?: { keep(botId: string, e: { name: string; hash: string; version: string; at: number; replacedBy: string; files: SkillFiles }): boolean; drop(botId: string, name: string): void };
     /** A proposal of `name` was written, approved on its card, or the skill
      *  archived: a long one waiting elsewhere is no longer the newest. */
     superseded?: (botId: string, name: string) => void;
@@ -972,9 +972,9 @@ export class BotSkillStore {
   /** What `botId` has of `name` now, for the owner's window: the hash of the
    *  version they approved last (null: none, or archived), that version, and
    *  the version of a proposal waiting on a card. */
-  held(botId: string, name: string): { hash: string | null; version?: string; changed?: true; waits?: string } {
+  held(botId: string, name: string): { hash: string | null; version?: string; changed?: true; waits?: { hash: string; version: string } } {
     const rec = BOT_ID_RE.test(botId) && SKILL_NAME_RE.test(name) ? this.record(botId, name) : null;
-    const waits = rec?.proposed ? { waits: rec.proposed.version } : {};
+    const waits = rec?.proposed ? { waits: { hash: rec.proposed.hash, version: rec.proposed.version } } : {};
     if (rec?.state !== 'approved' || !rec.approved) return { hash: null, ...waits };
     return { ...waits, hash: rec.approved.hash, version: rec.approved.version, ...(this.verified(botId, name, rec) ? {} : { changed: true as const }) };
   }
@@ -1076,7 +1076,7 @@ export class BotSkillStore {
       restore();
       return refuse('write_failed', `skill ${name} could not be recorded as approved`);
     }
-    if (replaces && !(before && this.opts.earlier?.keep(botId, { name, hash: replaces.hash, version: before.version, at: replaces.at, files: before.files }))) this.opts.earlier?.drop(botId, name);
+    if (replaces && !(before && this.opts.earlier?.keep(botId, { name, hash: replaces.hash, version: before.version, at: replaces.at, replacedBy: hash, files: before.files }))) this.opts.earlier?.drop(botId, name);
     // Leftovers never load: the record names the approved hash.
     removeQuietly(backup);
     removeQuietly(proposedDir);

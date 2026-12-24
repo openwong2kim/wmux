@@ -36,8 +36,11 @@ afterEach(() => { __resetRedactedSecretsForTesting(); fs.rmSync(dir, { recursive
 
 function rig() {
   const bots = new Map([bot(A), bot(B), bot(C), bot(H, { engine: myHermesEngine() })].map((b) => [b.id, b]));
-  const reviews = new SkillReviewStore({ wmuxDir: dir, now: () => now });
-  const earlier = new EarlierSkillStore({ wmuxDir: dir });
+  const ended: string[] = [];
+  const origins = new Map<string, 'outside' | 'unknown'>();
+  const reviews = new SkillReviewStore({ wmuxDir: dir, now: () => now, ended: (x) => ended.push(x.id) });
+  const originOf = (id: string, name: string, hash: string) => { const o = reviews.originOf(id, name, hash); return o === null ? origins.get(id) : o === 'own' ? undefined : o; };
+  const earlier = new EarlierSkillStore({ wmuxDir: dir, originOf });
   const store = new BotSkillStore({ wmuxDir: dir, now: () => now, earlier, superseded: (id, name) => reviews.replaced(id, name), removed: (id) => { reviews.removeBot(id); earlier.removeBot(id); } });
   const notices: BotNoticeInput[] = [];
   const withdrawn: string[] = [];
@@ -45,7 +48,7 @@ function rig() {
     store, reviews, earlier, tokens: new SkillWindowTokens(() => now), now: () => now,
     bots: { get: (id) => bots.get(id) ?? null, listEnabled: () => [...bots.values()].filter((b) => b.enabled) },
     guest: (ws) => ws === 'ws-guest',
-    withdraw: (id) => withdrawn.push(id), changed: () => undefined, notice: (n) => notices.push(n),
+    originOf, withdraw: (id) => withdrawn.push(id), changed: () => undefined, notice: (n) => notices.push(n),
   };
   const have = (botId: string, name: string, version: string, body: string) => {
     const p = store.propose(botId, { name, content: md(name, version, body), reason: 'r' });
@@ -67,7 +70,7 @@ function rig() {
   };
   const press = (w: SkillWindowView, botIds: string[], more: object = {}, sender = WIN) => decideSkillWindow(deps, { token: w.token, hash: w.hash, botIds, ...more }, sender);
   const loads = (botId: string) => store.index(botId).map((s) => s.name);
-  return { bots, store, reviews, earlier, deps, notices, withdrawn, have, long, open, press, loads };
+  return { ended, origins, bots, store, reviews, earlier, deps, notices, withdrawn, have, long, open, press, loads };
 }
 
 describe('a proposal too long for a card', () => {
@@ -164,6 +167,20 @@ describe('a proposal too long for a card', () => {
     for (const f of fs.readdirSync(path.join(dir, 'factory', 'skill-reviews'))) expect(fs.readFileSync(path.join(dir, 'factory', 'skill-reviews', f), 'utf8')).not.toContain('abcdefgh');
   });
 
+  it('a start ends what lapsed and clears old files it cannot take, but none a newer wmux wrote', () => {
+    const r = rig();
+    const id = r.long().id;
+    const at = path.join(dir, 'factory', 'skill-reviews');
+    const put = (name: string, text: string, old: boolean) => { fs.writeFileSync(path.join(at, name), text); if (old) fs.utimesSync(path.join(at, name), 1, 1); };
+    put('skr-aaaaaaaaaaaa.json', '{', true);
+    put('skr-bbbbbbbbbbbb.json', '{', false);
+    put('skr-cccccccccccc.json', '{"version":2}', true);
+    now = Date.now();
+    const again = rig();
+    expect(again.ended).toEqual([id]);
+    expect(fs.readdirSync(at).sort()).toEqual(['skr-bbbbbbbbbbbb.json', 'skr-cccccccccccc.json', `${id}.json`].sort());
+  });
+
   it('ends when a card of that name is approved, or the owner archives the skill', () => {
     const r = rig();
     r.long(A, 'report', LONG, '1.1.0');
@@ -183,7 +200,7 @@ describe('a proposal too long for a card', () => {
     registerSkillHandlers({ register: (m: string, h: never) => { handlers.set(m, h); } } as never, {
       store: () => r.store, emit: () => undefined, reviews: () => r.reviews, conversationTainted: () => tainted, conversationSignedIn: () => false, guestWake: () => false, wakeTainted: () => false, ownerCard: () => null,
       approvals: () => ({ longSkillAsk: () => ({ ok: true, reason: 'Learned it.', threadId: dmThreadId(A), wakeId: 'w-1' }), withdraw: (id: string) => r.withdrawn.push(id) }) as never,
-      noteLong: async (_ws, _t, x) => { noted.push(x.name); return posts; },
+      noteLong: async (_ws, _t, x) => { noted.push(x.name); return posts ? `c-${noted.length}` : null; },
     });
     const propose = (body = LONG) => handlers.get(BOT_SKILL_RPC.propose)?.({ name: 'guide', content: md('guide', '1.0.0', body), reason: 'r' }, { bot: { workspaceId: WS, botId: A, role: 'lead' } });
     expect(await propose()).toMatchObject({ ok: true, pending: true });
@@ -228,6 +245,43 @@ describe('giving a skill to other bots', () => {
     expect(openSkillWindow(r.deps, { kind: 'give', botId: A, name: 'report' }, WIN)).toMatchObject({ ok: false });
   });
 
+  it('says when the text came from outside, or that nobody knows, and keeps that with the copy and the version before', () => {
+    const r = rig();
+    r.origins.set(A, 'outside');
+    r.have(A, 'report', '1.0.0', 'Run the gate.');
+    expect(r.open({ kind: 'give', botId: A, name: 'report' })).toMatchObject({ origin: 'outside' });
+    r.press(r.open({ kind: 'give', botId: A, name: 'report' }), [B]);
+    // B's copy knows it too, and so does the version kept when B's is replaced.
+    expect(r.open({ kind: 'give', botId: B, name: 'report' })).toMatchObject({ origin: 'outside' });
+    r.have(B, 'report', '2.0.0', 'Mine.');
+    expect(r.open({ kind: 'back', botId: B, name: 'report' })).toMatchObject({ origin: 'outside' });
+    r.origins.set(C, 'unknown');
+    r.have(C, 'other', '1.0.0', 'x');
+    expect(r.open({ kind: 'give', botId: C, name: 'other' })).toMatchObject({ origin: 'unknown' });
+    r.origins.clear();
+    r.have(C, 'own', '1.0.0', 'x');
+    expect(r.open({ kind: 'give', botId: C, name: 'own' })).not.toHaveProperty('origin');
+  });
+
+  it('checks each bot again at the press: on, no guest\'s, and no proposal the window did not name', () => {
+    const r = rig();
+    r.have(A, 'report', '1.0.0', 'Run the gate.');
+    const press = (change: () => void) => { const w = r.open({ kind: 'give', botId: A, name: 'report' }); change(); return r.press(w, [B]); };
+    expect(press(() => r.bots.set(B, bot(B, { enabled: false })))).toMatchObject({ results: [{ ok: false }] });
+    r.bots.set(B, bot(B));
+    expect(press(() => r.bots.set(B, bot(B, { workspaceId: 'ws-guest' })))).toMatchObject({ results: [{ ok: false }] });
+    r.bots.set(B, bot(B));
+    expect(press(() => r.bots.set(A, bot(A, { workspaceId: 'ws-guest' })))).toMatchObject({ results: [{ ok: false }] });
+    r.bots.set(A, bot(A));
+    expect(press(() => { r.store.propose(B, { name: 'report', content: md('report', '3.0.0', 'Mine.'), reason: 'r' }); })).toMatchObject({ results: [{ ok: false, error: expect.stringContaining('3.0.0') }] });
+    r.store.archive(B, 'report');
+    // Long, and none waited when the window opened.
+    expect(press(() => { r.long(B, 'report', LONG, '4.0.0'); })).toMatchObject({ results: [{ ok: false, error: expect.stringContaining('4.0.0') }] });
+    expect(r.reviews.list(B)).toHaveLength(1);
+    expect(r.loads(B)).toEqual([]);
+    expect(press(() => undefined)).toMatchObject({ results: [{ ok: true }] });
+  });
+
   it('a bot of a guest workspace gives its skills to nobody', () => {
     const r = rig();
     r.have(A, 'report', '1.0.0', 'Run the gate.');
@@ -259,7 +313,7 @@ describe('one step back', () => {
     expect(openSkillWindow(r.deps, { kind: 'back', botId: A, name: 'report' }, WIN)).toMatchObject({ ok: false });
     r.have(A, 'report', '1.0.0', 'The old way.');
     r.have(A, 'report', '1.1.0', 'The new way.');
-    expect(r.earlier.info(A)).toEqual([{ name: 'report', version: '1.0.0', at: 1_000 }]);
+    expect(r.earlier.info(A)).toEqual([{ name: 'report', version: '1.0.0', at: 1_000, replacedBy: r.store.held(A, 'report').hash }]);
     const w = r.open({ kind: 'back', botId: A, name: 'report' });
     expect(w).toMatchObject({ version: '1.0.0', bots: [{ botId: A, has: '1.1.0' }] });
     expect(w.diff).toContain('- The new way.');
@@ -267,7 +321,22 @@ describe('one step back', () => {
     expect(r.press(w, [A])).toMatchObject({ results: [{ ok: true }] });
     expect(r.store.approvedText(A, 'report')?.files.content).toContain('The old way.');
     expect(r.notices.at(-1)?.title).toBe('The owner took your skill report back to version 1.0.0.');
-    expect(new EarlierSkillStore({ wmuxDir: dir }).info(A)).toEqual([{ name: 'report', version: '1.1.0', at: 1_000 }]);
+    expect(new EarlierSkillStore({ wmuxDir: dir }).info(A)).toEqual([{ name: 'report', version: '1.1.0', at: 1_000, replacedBy: w.hash }]);
+  });
+
+  it('is from the version that took its place only, and names the bots that keep that one', () => {
+    const r = rig();
+    r.have(A, 'report', '1.0.0', 'One.');
+    r.have(A, 'report', '2.0.0', 'Two.');
+    r.press(r.open({ kind: 'give', botId: A, name: 'report' }), [B]);
+    expect(r.open({ kind: 'back', botId: A, name: 'report' })).toMatchObject({ stillHave: ['B'] });
+    // Another wmux approved a version this one did not see.
+    const file = path.join(dir, 'factory', 'skill-earlier', `${A}.json`);
+    const kept = fs.readFileSync(file, 'utf8');
+    r.have(A, 'report', '3.0.0', 'Three.');
+    fs.writeFileSync(file, kept);
+    const again = rig();
+    expect(openSkillWindow(again.deps, { kind: 'back', botId: A, name: 'report' }, WIN)).toMatchObject({ ok: false });
   });
 
   it('is the version the bot had last, or none: never an older one', () => {
@@ -306,7 +375,7 @@ describe('one step back', () => {
     const file = path.join(dir, 'factory', 'skill-earlier', `${A}.json`);
     expect(fs.readFileSync(file, 'utf8')).not.toContain('abcdefgh');
     const files = (n: number) => ({ content: md(`s-${n}`, '1.0.0', 'x'.repeat(15_000)), references: [] });
-    for (let n = 0; n < 80; n += 1) expect(r.earlier.keep(A, { name: `s-${n}`, version: '1.0.0', at: n, hash: skillHash(files(n)), files: files(n) })).toBe(true);
+    for (let n = 0; n < 80; n += 1) expect(r.earlier.keep(A, { name: `s-${n}`, version: '1.0.0', at: n, replacedBy: 'h', hash: skillHash(files(n)), files: files(n) })).toBe(true);
     expect(fs.statSync(file).size).toBeLessThan(SKILL_WINDOW_LIMITS.EARLIER_BYTES_PER_BOT * 1.2);
     expect(r.earlier.info(A).at(-1)?.name).toBe('s-79');
     r.long();

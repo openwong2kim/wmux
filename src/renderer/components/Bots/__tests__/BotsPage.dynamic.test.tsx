@@ -1906,7 +1906,7 @@ describe('Bots page', () => {
     (window as unknown as { electronAPI: unknown }).electronAPI = { ...had, factory: { ...(had as { factory?: object } | undefined)?.factory, skills: { windowOpen, windowDecide: vi.fn() } } };
     try {
       for (const [at, code] of [[500, 'skill.toRead'], [501, 'skill.archived']] as const) {
-        cards.push(card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', title: code, refs: {}, notice: { code, args: { skill: 'report', version: '1.0.0', review: 'skr-1' } }, at }));
+        cards.push(card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', title: code, refs: { botId: LEAD }, ...(code === 'skill.toRead' ? { state: 'open' as const } : {}), notice: { code, args: { skill: 'report', version: '1.0.0', review: 'skr-1' } }, at }));
       }
       seedRooms();
       await render(<BotsPage />);
