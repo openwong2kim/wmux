@@ -4,7 +4,9 @@
 //
 //   node scripts/ci/windows-installer/run.mjs --case <id> --installers <dir> --out <dir>
 //
-// <dir> holds one folder per build (4.13.0, 4.20.0, rehearsal) with its Setup.
+// <dir> holds one folder per build (4.13.0, 4.20.0, rehearsal, branch) with its
+// Setup. The rehearsal is a signed build that is not released: its Setup's
+// SHA-256 comes in REHEARSAL_SHA256, everything else about it is read from it.
 // Each case installs a build as a person does, opens panes (a stand-in agent
 // with hooks and an MCP server, a plain counter beside a Notepad, an idle
 // shell), reads everything, does the one thing the case is about, and reads
@@ -18,9 +20,10 @@
 //   d, d-released  the rehearsal (4.20.0) runs; its uninstall from the registry
 //   d-branch-few, d-branch-many, d-branch-no-helper  the same with an installer
 //      built from a branch: two panes; seven; seven and no native helper
-//   e-keep-off, e-keep-on, e-keep-on-released  the daemon process alone is
-//      killed, with "keep background processes" off, on, and on in 4.20.0; with
-//      it on, the programs in the panes are silent ones
+//   e-keep-off, e-keep-on  the rehearsal's daemon process alone is killed, with
+//      "keep background processes" off and on; then a pane is closed, to compare
+//   e-keep-on-released, e-keep-off-branch, e-keep-on-branch  the same with
+//      4.20.0, and with an installer built from a branch
 //   stops, stops-no-helper  what three ways of stopping the daemon leave of its
 //      panes, with the pane reaper and without
 import { spawn } from 'node:child_process';
@@ -31,23 +34,32 @@ import {
   listPanes, log, logTail, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
 } from './lib.mjs';
 
-const BUILDS = {
-  '4.13.0': { file: 'wmux-4.13.0.Setup.exe', sha256: '72ef556a5d02ac306e27e643329e87657e01c17f530da3a23cb89431ac5c039d' },
-  '4.20.0': { file: 'wmux-4.20.0.Setup.exe', sha256: '4e5a2de1f4af884b26f79f5ddc917e26430afa358a094c1653c3f999885719f4' },
-  rehearsal: { file: 'wmux-4.20.0.Setup.exe', sha256: '86a0703affa0905f24542700c8c41f407b91c59c8fe45bd140db02354f43c6af' },
+/** Each build's Setup by its SHA-256. */
+const DIGESTS = {
+  '4.13.0': '72ef556a5d02ac306e27e643329e87657e01c17f530da3a23cb89431ac5c039d',
+  '4.20.0': '4e5a2de1f4af884b26f79f5ddc917e26430afa358a094c1653c3f999885719f4',
+  rehearsal: process.env.REHEARSAL_SHA256?.toLowerCase(),
   // Built in the same workflow run (unsigned), so there is no digest to pin.
-  branch: { file: 'wmux-4.20.0.Setup.exe', sha256: null },
+  branch: null,
 };
-/** The signed helper only the rehearsal ships: what tells it from 4.20.0. */
-const HELPER_SHA = 'd54cad6f30d4c9afdf5985388f830ffb798333f837328c93cc72fa9d5fcbb780';
-/** The helper of the build under test, by content. */
-let helperSha = HELPER_SHA;
+/** The builds that ship the native helper: what tells one from a release with the same version number. */
+const SHIPS_HELPER = ['rehearsal', 'branch'];
+/** The helper of the build under test, by content, once it is installed. */
+let helperSha = null;
+let helperBuild = null;
 
 const flag = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : null; };
 const caseId = flag('case');
 const installers = path.resolve(flag('installers') ?? '.');
 const out = path.resolve(flag('out') ?? '.');
 const standIns = path.join(out, 'stand-in');
+/** A build's Setup, and the version in its file name. */
+const setupOf = (build) => {
+  const dir = path.join(installers, build);
+  const name = fs.readdirSync(dir).find((n) => /^wmux-.+\.Setup\.exe$/.test(n));
+  if (!name) throw new Error(`no Setup in ${dir}`);
+  return { file: path.join(dir, name), version: name.slice('wmux-'.length, -'.Setup.exe'.length) };
+};
 const PROGRAMS = ['claude', 'counter', 'quiet', 'hidden'];
 /** How the agent stand-in behaves (stand-in.mjs). */
 let agentMode = {};
@@ -73,7 +85,7 @@ async function read(label) {
   return s;
 }
 
-const buildOf = (copy) => (copy.helper === HELPER_SHA ? 'rehearsal' : copy.helper ? (copy.helper === helperSha ? 'branch' : 'unknown helper') : 'no helper');
+const buildOf = (copy) => (!copy.helper ? 'no helper' : copy.helper === helperSha ? helperBuild : 'unknown helper');
 /** The files the running daemon was started from: a staged copy or the install. */
 function daemonCopy(s) {
   const dir = s.daemon?.exe && path.dirname(s.daemon.exe).toLowerCase();
@@ -176,11 +188,16 @@ function exitAfter(dir, p, t0) {
 }
 
 async function runSetup(build) {
-  const file = path.join(installers, build, BUILDS[build].file);
+  const { file } = setupOf(build);
   log(`----- opening the ${build} Setup in Explorer`);
   await openInExplorer(file);
   await waitFor(`the ${build} Setup started`, async () => withRole(await processes(), 'setup').length, { timeoutMs: 30_000, everyMs: 300 });
   await waitFor(`the ${build} Setup ended`, async () => !withRole(await processes(), 'setup').length, { timeoutMs: 240_000 });
+  if (SHIPS_HELPER.includes(build)) {
+    helperBuild = build;
+    helperSha = sha256(path.join(appDir() ?? ROOT, 'resources', 'native-hooks', 'wmux-native.exe'));
+    expect(`the ${build} build ships the native helper`, !!helperSha, helperSha ?? 'none');
+  }
   const app = await waitFor('the app started by itself', async () => withRole(await processes(), 'app')[0], { timeoutMs: 60_000 });
   if (!app) await startApp();
   return !!app;
@@ -237,11 +254,11 @@ async function prepare() {
 }
 
 async function checkInstaller(build) {
-  const file = path.join(installers, build, BUILDS[build].file);
+  const { file } = setupOf(build);
   const sha = sha256(file);
   const sig = await signature(file);
   log(`installer ${build}: ${sha} ${sig?.status} ${sig?.thumbprint} ${sig?.subject}`);
-  if (BUILDS[build].sha256 && sha !== BUILDS[build].sha256) throw new Error(`${file} is not the ${build} installer`);
+  if (DIGESTS[build] !== null && sha !== DIGESTS[build]) throw new Error(`${file} is not the ${build} installer`);
 }
 
 /** Install `build` on the clean machine and open the panes. */
@@ -249,7 +266,6 @@ async function setUp(build, panes) {
   await prepare();
   await runSetup(build);
   if (!await wmuxReady('the app and its daemon answer')) throw new Error(`${build} did not come up`);
-  if (build === 'branch') helperSha = sha256(path.join(appDir(), 'resources', 'native-hooks', 'wmux-native.exe'));
   if (await waitFor('the first-run window is open', () => evaluate("!!document.querySelector('[data-testid=\"first-run-wizard-skip\"]')"), { timeoutMs: 40_000 })) {
     await evaluate("document.querySelector('[data-testid=\"first-run-wizard-skip\"]').click()");
   }
@@ -327,7 +343,7 @@ function checkRehearsalDaemon(s) {
 }
 function checkInstalled(s, build) {
   const [app] = s.install.apps;
-  expect(`the installed files are the ${build} build's`, !!app && s.install.apps.length === 1 && (app.helper === helperSha) === (build in { rehearsal: 1, branch: 1 }) && s.install.productVersion.startsWith(build === '4.13.0' ? '4.13.0' : '4.20.0'), `${app?.dir} helper ${app?.helper ? 'yes' : 'no'}`);
+  expect(`the installed files are the ${build} build's`, !!app && s.install.apps.length === 1 && app.helper === (SHIPS_HELPER.includes(build) ? helperSha : null) && s.install.productVersion.startsWith(setupOf(build).version.split('-')[0]), `${app?.dir} helper ${app?.helper ? 'yes' : 'no'}`);
   if (build === 'rehearsal') expect('the installed helper is validly signed', s.install.helperSignature?.status === 'Valid', `${s.install.helperSignature?.thumbprint}`);
 }
 
@@ -417,9 +433,11 @@ const CASES = {
     expect('the released 4.20.0 is not offered to the rehearsal', answer.event === 'not available', JSON.stringify(answer));
   },
   async b() {
-    const { before, after } = await overlay('4.20.0', 'rehearsal', { survive: true });
-    expect('the released daemon still runs (same version number)', after.daemon?.pid === before.daemon?.pid, `${before.daemon?.pid} → ${after.daemon?.pid}`);
-    checkRehearsalDaemon(await daemonStopped('rehearsal'));
+    // A daemon is replaced only by a build with another version number.
+    const same = setupOf('4.20.0').version === setupOf('rehearsal').version;
+    const { before, after } = await overlay('4.20.0', 'rehearsal', { survive: same });
+    expect(`the released daemon ${same ? 'still runs (same version number)' : 'is replaced'}`, (after.daemon?.pid === before.daemon?.pid) === same, `${before.daemon?.pid} → ${after.daemon?.pid}`);
+    checkRehearsalDaemon(same ? await daemonStopped('rehearsal') : after);
   },
   async c() {
     const { before, after } = await overlay('rehearsal', '4.20.0', { survive: true });
@@ -454,9 +472,11 @@ const CASES = {
   'd-branch-few': () => uninstalled('branch', ['notepad', WHO]),
   'd-branch-many': () => uninstalled('branch', waiting()),
   'd-branch-no-helper': () => uninstalled('branch', waiting(), { helper: false }),
-  'e-keep-off': () => daemonKilled(false),
-  'e-keep-on': () => keptAfterCrash('rehearsal'),
-  'e-keep-on-released': () => keptAfterCrash('4.20.0'),
+  'e-keep-off': () => daemonKilled('rehearsal', false),
+  'e-keep-on': () => daemonKilled('rehearsal', true),
+  'e-keep-on-released': () => daemonKilled('4.20.0', true),
+  'e-keep-off-branch': () => daemonKilled('branch', false),
+  'e-keep-on-branch': () => daemonKilled('branch', true),
   stops: () => stops({ helper: true }),
   'stops-no-helper': () => stops({ helper: false }),
 };
@@ -488,31 +508,37 @@ function lifetimes(t0) {
   const s = (t) => ((t - t0) / 1000).toFixed(1);
   for (const b of beats(standIns).sort((x, y) => x.startedAt - y.startedAt)) {
     const said = ends.filter((e) => e.pid === b.pid && e.t >= b.startedAt).map((e) => `${e.reason} at ${s(e.t)} s`).join(', ');
-    log(`  lifetime  ${b.name}#${b.pid} ${JSON.stringify(b.argv)} pane ${b.pty} started ${s(b.startedAt)} s, ${b.alive ? 'STILL RUNS' : `last beat ${s(b.at)} s`}${said ? `; ${said}` : ''}`);
+    log(`  lifetime  ${b.name}#${b.pid} ${JSON.stringify(b.argv)}${b.session ? ` session ${b.session}` : ''} pane ${b.pty} started ${s(b.startedAt)} s, ${b.alive ? 'STILL RUNS' : `last beat ${s(b.at)} s`}${said ? `; ${said}` : ''}`);
   }
 }
 const alive = (name) => beats(standIns).filter((b) => b.name === name && b.alive);
 
-async function setKeep(keep) {
+/**
+ * The daemon process dies alone. The agent waits at its prompt and a job is
+ * silent, so neither notices by itself that its terminal is gone: does an old
+ * one still run beside the one a person starts in the pane that came back? A
+ * Notepad and a job started with a hidden window are there on purpose. Then
+ * new panes with the same programs are closed: a crash should end what a close
+ * ends.
+ */
+async function daemonKilled(build, keep) {
+  agentMode = { silent: true, raw: true };
+  const hiddenJob = 'Start-Process hidden -WindowStyle Hidden';
+  await setUp(build, ['claude', 'quiet', 'notepad', hiddenJob]);
   // The Settings toggle "Keep background processes when a pane closes" calls this.
   log(`keep background processes: ${JSON.stringify(await evaluate(`window.electronAPI.settings.setPaneClose({ keepBackgroundProcesses: ${keep} })`))}`);
-}
-
-/**
- * The daemon dies while "keep background processes" is on. The agent waits at
- * its prompt and a job is silent, so neither notices the lost terminal: does
- * the old one still run beside the one a person starts in the pane that came
- * back? Then the same setting at an ordinary close, for comparison.
- */
-async function keptAfterCrash(build) {
-  agentMode = { silent: true, raw: true };
-  await setUp(build, ['claude', 'quiet', WHO]);
-  await setKeep(true);
   await settle(45);
   const before = await read('before-kill');
-  const daemon = before.processes.find((p) => p.role === 'daemon');
-  log(`           pane reapers: ${before.processes.filter((p) => p.role === 'reaper').length}`);
-  const old = Object.fromEntries(['claude', 'quiet'].map((n) => [n, alive(n)[0]?.pid]));
+  const [daemon] = before.processes.filter((p) => p.role === 'daemon');
+  const [reaper] = before.processes.filter((p) => p.role === 'reaper');
+  if (!daemon) throw new Error('no daemon to kill');
+  if (SHIPS_HELPER.includes(build)) checkRehearsalDaemon(before);
+  else log(`           pane reaper: ${reaper ? reaper.pid : 'none'}`);
+  const quietOnes = ['claude', 'quiet', 'hidden'];
+  const old = Object.fromEntries(quietOnes.map((n) => [n, alive(n)[0]]));
+  const outlived = (name) => alive(name).some((x) => x.pid === old[name]?.pid && x.startedAt === old[name]?.startedAt);
+  const inCrash = {};
+
   let t0 = 0;
   const { dir } = await observed('kill', async () => {
     log(`----- killing the daemon process ${daemon.pid} alone`);
@@ -521,27 +547,36 @@ async function keptAfterCrash(build) {
     await waitFor('a new daemon answers', async () => { const s = await daemonStatus(); return s && s.pid !== daemon.pid; }, { timeoutMs: 120_000 });
     await settle(15);
     lifetimes(t0);
-    log('----- the Resume button in the first pane, and the job typed again in the second');
+    for (const name of quietOnes) inCrash[name] = outlived(name);
+    log('----- "Resume Claude" and Enter in the first pane, and the job typed again in the second');
     const clicked = await evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => /Resume Claude/.test(x.textContent)); b?.click(); return b?.textContent ?? null; })()");
     log(`           ${clicked ? `clicked "${clicked}"` : 'no Resume button'} at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
     const [first, second] = typed.keys();
-    if (!clicked) await type(first, 'claude');
+    // The button types the command; the person presses Enter.
+    if (clicked) { await sleep(1500); await cli(['send-key', 'Enter', '--to', first]); } else await type(first, 'claude');
     await type(second, 'quiet');
+    await waitFor('a new agent runs in the first pane', () => alive('claude').some((b) => b.startedAt > t0), { timeoutMs: 40_000 });
     await settle(90);
   }, { filmEverySeconds: 6 });
   story(dir, t0);
-  await read('after-resume');
+  const after = await read('after-resume');
   lifetimes(t0);
-  for (const name of ['claude', 'quiet']) {
-    const now = alive(name);
-    expect(`${name}: the old one does not run beside the new one`, !(now.length > 1 && now.some((b) => b.pid === old[name])), now.map((b) => `#${b.pid}${b.pid === old[name] ? ' (old)' : ''}`).join(' ') || 'none runs');
+  if (reaper) {
+    const s = exitAfter(dir, reaper, t0);
+    expect('the old reaper is gone within 35 s', s !== null && s <= 35, s === null ? 'it still runs' : `${s.toFixed(1)} s`);
   }
+  expect('one app and one daemon run', after.processes.filter((p) => p.role === 'daemon').length === 1 && after.processes.filter((p) => p.role === 'app').length === 1);
+  if (SHIPS_HELPER.includes(build)) checkRehearsalDaemon(after);
+  for (const name of ['claude', 'quiet']) expect(`${name}: the old one ended with its pane`, !outlived(name), `#${old[name]?.pid}`);
+  compare(before, after, { survive: false });
 
-  log('----- the same setting at an ordinary close: two new panes, closed again');
+  log('----- an ordinary close with the same setting: three new panes, closed again');
   const mark = Date.now();
-  const extra = [await openPane('claude'), await openPane('quiet')];
-  await waitFor('both run in their new panes', () => ['claude', 'quiet'].every((n) => alive(n).some((b) => b.startedAt > mark)), { timeoutMs: 40_000 });
+  const extra = [await openPane('claude'), await openPane('quiet'), await openPane(hiddenJob)];
+  const fresh = (name) => alive(name).find((b) => b.startedAt > mark);
+  await waitFor('all three run in their new panes', () => quietOnes.every(fresh), { timeoutMs: 40_000 });
   await settle(15);
+  const closing = Object.fromEntries(quietOnes.map((n) => [n, fresh(n)]));
   const surfaces = await cliJson(['list-surfaces']);
   const t1 = Date.now();
   for (const pty of extra) {
@@ -553,6 +588,10 @@ async function keptAfterCrash(build) {
   log('           seconds after the close:');
   lifetimes(t1);
   await read('after-close');
+  for (const name of quietOnes) {
+    const inClose = alive(name).some((b) => b.pid === closing[name]?.pid);
+    expect(`${name}: a crash and a close do the same to it`, !!closing[name] && inCrash[name] === inClose, `it ${inCrash[name] ? 'went on' : 'ended'} in the crash and ${inClose ? 'went on' : 'ended'} at the close`);
+  }
 }
 
 /** End the app alone, as the uninstall hook does first: a daemon without it is not started again. */
@@ -616,44 +655,6 @@ async function stops({ helper }) {
     await wmuxReady('the app and its daemon answer again');
     await typeAgain();
   }
-}
-
-async function daemonKilled(keep) {
-  await setUp('rehearsal');
-  // The Settings toggle "Keep background processes when a pane closes" calls this.
-  const saved = await evaluate(`window.electronAPI.settings.setPaneClose({ keepBackgroundProcesses: ${keep} })`);
-  log(`keep background processes: ${JSON.stringify(saved)}`);
-  await settle();
-  const before = await read('before-kill');
-  checkRehearsalDaemon(before);
-  const daemon = before.processes.find((p) => p.role === 'daemon');
-  const reaper = before.processes.find((p) => p.role === 'reaper');
-  if (!daemon) throw new Error('no daemon to kill');
-  let t0 = 0;
-  const { dir } = await observed('kill', async () => {
-    log(`----- killing the daemon process ${daemon.pid} alone`);
-    t0 = Date.now();
-    await ps(`Stop-Process -Id ${daemon.pid} -Force`);
-    await waitFor('a new daemon answers', async () => { const s = await daemonStatus(); return s && s.pid !== daemon.pid; }, { timeoutMs: 120_000 });
-    await settle(50);
-  });
-  story(dir, t0);
-  const after = await read('after-kill');
-  if (reaper) {
-    const s = exitAfter(dir, reaper, t0);
-    expect('the old reaper is gone within 35 s', s !== null && s <= 35, s === null ? 'it still runs' : `${s.toFixed(1)} s`);
-  }
-  expect('one app and one daemon run', after.processes.filter((p) => p.role === 'daemon').length === 1 && after.processes.filter((p) => p.role === 'app').length === 1);
-  checkRehearsalDaemon(after);
-  compare(before, after, { survive: false });
-  for (const name of ['claude', 'counter']) {
-    const was = before.standIns.find((b) => b.name === name && b.alive);
-    const now = was && after.standIns.find((b) => b.pid === was.pid && b.startedAt === was.startedAt);
-    expect(keep ? `${name}: kept running, as the setting says` : `${name}: stopped, as a pane close stops it`, !!now?.alive === keep);
-  }
-  await settle(60);
-  const later = await read('later');
-  compare(after, later, { survive: true });
 }
 
 async function uninstalled(build, panes, { helper = true } = {}) {
@@ -747,7 +748,7 @@ function listLeftovers() {
 let failure = null;
 try {
   if (process.platform !== 'win32' || !CASES[caseId]) throw new Error(`usage: run.mjs --case <${Object.keys(CASES).join('|')}> --installers <dir> --out <dir> (Windows)`);
-  for (const build of Object.keys(BUILDS)) if (fs.existsSync(path.join(installers, build))) await checkInstaller(build);
+  for (const build of Object.keys(DIGESTS)) if (fs.existsSync(path.join(installers, build))) await checkInstaller(build);
   if (appDir()) throw new Error('wmux is already installed for this user; this check is for a disposable machine');
   await CASES[caseId]();
 } catch (err) {

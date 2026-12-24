@@ -194,6 +194,7 @@ export function appDir() {
 
 /** Every small .exe below `dirs`, by content: which of them is the build's helper. */
 async function helperCopies(helperSha) {
+  if (!helperSha) return [];
   const found = [];
   const walk = (dir, depth) => {
     for (const name of list(dir)) {
@@ -364,7 +365,7 @@ export function beats(dir) {
   return list(path.join(dir, 'beats')).filter((n) => /-\d+-\d+\.json$/.test(n)).flatMap((n) => {
     try {
       const b = JSON.parse(fs.readFileSync(path.join(dir, 'beats', n), 'utf8'));
-      return [{ name: b.name, pid: b.pid, startedAt: b.startedAt, at: b.at, beat: b.beat, argv: b.argv, pty: b.pty, silentMs: now - b.at, alive: now - b.at < 6000 }];
+      return [{ name: b.name, pid: b.pid, startedAt: b.startedAt, at: b.at, beat: b.beat, argv: b.argv, pty: b.pty, session: b.session?.id ?? null, silentMs: now - b.at, alive: now - b.at < 6000 }];
     } catch { return []; }
   });
 }

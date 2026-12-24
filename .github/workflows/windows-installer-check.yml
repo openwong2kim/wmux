@@ -16,8 +16,12 @@ permissions:
   actions: read
 
 env:
-  # The branch whose installer the d-branch cases uninstall.
-  BRANCH_UNDER_TEST: fix/windows-uninstall-whole-ms
+  # The signed rehearsal build: the release.yml run that made it, and the
+  # SHA-256 of its Setup. A new rehearsal changes these two lines only.
+  REHEARSAL_RUN: '51475797069'
+  REHEARSAL_SHA256: 86a0703affa0905f24542700c8c41f407b91c59c8fe45bd140db02354f43c6af
+  # The branch whose installer the "branch" cases use.
+  BRANCH_UNDER_TEST: fix/windows-crash-stop-like-close
 
 jobs:
   # Released builds, and a signed rehearsal build from an earlier run.
@@ -30,9 +34,6 @@ jobs:
       matrix:
         include:
           - { case: e-keep-on, rehearsal: true }
-          - { case: e-keep-on-released, released: 4.20.0 }
-          - { case: stops, rehearsal: true }
-          - { case: stops-no-helper, rehearsal: true }
     steps: &case
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,9 +61,9 @@ jobs:
             gh release download "v$env:RELEASED" -R openwong2kim/wmux -p "wmux-$env:RELEASED.Setup.exe" -D "$installers\$env:RELEASED"
           }
           if ($env:REHEARSAL) {
-            gh run download 51475797069 -n wmux-windows -R openwong2kim/wmux -D "$env:RUNNER_TEMP\artifact"
+            gh run download $env:REHEARSAL_RUN -n wmux-windows -R openwong2kim/wmux -D "$env:RUNNER_TEMP\artifact"
             New-Item -ItemType Directory -Force "$installers\rehearsal" | Out-Null
-            Get-ChildItem "$env:RUNNER_TEMP\artifact" -Recurse -Filter 'wmux-4.20.0.Setup.exe' | Select-Object -First 1 | Move-Item -Destination "$installers\rehearsal"
+            Get-ChildItem "$env:RUNNER_TEMP\artifact" -Recurse -Filter 'wmux-*.Setup.exe' | Select-Object -First 1 | Move-Item -Destination "$installers\rehearsal"
             Remove-Item -Recurse -Force "$env:RUNNER_TEMP\artifact"
           }
           Get-ChildItem $installers -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
@@ -148,7 +149,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: d-branch-few, branch: true }
-          - { case: d-branch-many, branch: true }
-          - { case: d-branch-no-helper, branch: true }
+          - { case: e-keep-on-branch, branch: true }
+          - { case: e-keep-off-branch, branch: true }
     steps: *case
