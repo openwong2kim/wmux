@@ -31,7 +31,7 @@
 import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
-import { linkedSources, noteCardAfterSearch } from '../../factory/botWeb';
+import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, signedInRefusal } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
@@ -379,6 +379,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
     const asked = cardMarksOf(bot.botId);
+    const turn = sourcesTurn(bot.botId);
     const clientPostId = p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
     // is about, when it lands in that message's thread. A post moved to the
@@ -403,7 +404,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (!c.ok) return c;
       copied = c;
     }
-    const sources = prior ? undefined : linkedSources(bot.botId, `${p.title}\n${p.body ?? ''}`);
+    const sources = prior || sourcesTurn(bot.botId) !== turn ? undefined : linkedSources(bot.botId, `${p.title}\n${p.body ?? ''}`);
     const r = writer.post({
       workspaceId: bot.workspaceId,
       threadId,
@@ -428,7 +429,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (orphans.length > 0) copied.store.remove(bot.workspaceId, orphans);
     }
     if (!r.ok) return r;
-    if (!r.duplicate) noteCardAfterSearch(bot.botId, { workspaceId: r.card.workspaceId, id: r.card.id }, sources !== undefined);
+    if (!r.duplicate && sourcesTurn(bot.botId) === turn) noteCardAfterSearch(bot.botId, { workspaceId: r.card.workspaceId, id: r.card.id }, sources !== undefined);
     // A repeat brings back the words of an earlier attempt.
     if (r.duplicate) markReader(bot.botId, [r.card]);
     const answer = { ...r, card: cardForBot(r.card) };

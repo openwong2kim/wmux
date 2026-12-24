@@ -222,9 +222,9 @@ export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): 
             // main), and keeps files in its work folder (botFiles.ts); where the
             // OS sandbox runs, it also runs commands there (botExec.ts). Both are
             // checked again on every turn.
-            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true, takeSearch: () => {
+            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true, takeSearch: (peek) => {
               let ok = false;
-              getBotStore()?.mutateUsage(input.profile.id, (u) => { ok = takeSearch(u, Date.now()); });
+              getBotStore()?.mutateUsage(input.profile.id, (u) => { ok = takeSearch(u, Date.now(), peek); });
               return ok;
             } },
             mcpBundlePath: bundle,

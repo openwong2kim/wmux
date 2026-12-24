@@ -51,7 +51,7 @@ export interface BotWebGateDeps {
   /** The turn was stopped or its adapter disposed. */
   ended: () => boolean;
   /** Take one of the day's searches; false when they are used up. */
-  take?: () => boolean;
+  take?: (peek: boolean) => boolean;
   /** Default: conversationMarks.ts, the tainted mark. */
   mark?: (botId: string) => Promise<void>;
 }
@@ -133,6 +133,8 @@ export class BotWebGate {
    *  and a call asked again is not a second search. */
   private readonly calls = new Map<string, Promise<BotWebDecision>>();
   private searches = 0;
+  /** What each call that may go out was told about its place in the limits. */
+  private readonly counted = new Map<Promise<BotWebDecision>, BotWebDecision>();
 
   constructor(private readonly botId: string, private readonly deps: BotWebGateDeps) {}
 
@@ -155,16 +157,36 @@ export class BotWebGate {
     const call = known ?? this.first(raw);
     if (callId !== undefined && !known) this.calls.set(callId, call);
     const d = await call;
-    const since = d.ok ? this.refusal() : null;
-    return since ? { ok: false, reason: since } : d;
+    if (!d.ok) return d;
+    const since = this.refusal();
+    if (since) return { ok: false, reason: since };
+    const counted = this.counted.get(call) ?? this.count(d);
+    this.counted.set(call, counted);
+    return counted;
+  }
+
+  /** Count a search against the turn and the day, once nothing else refuses
+   *  it: one that does not go out uses none up. */
+  private count(d: BotWebDecision): BotWebDecision {
+    const full = this.full(false);
+    if (full) return { ok: false, reason: full };
+    this.searches += 1;
+    return d;
+  }
+
+  /** Why the turn or the day has no search left, or null (`peek` false: one
+   *  of the day's is taken). */
+  private full(peek: boolean): string | null {
+    if (this.searches >= BOT_WEB_LIMITS.SEARCHES_PER_TURN) return `a turn has at most ${BOT_WEB_LIMITS.SEARCHES_PER_TURN} searches`;
+    return this.deps.take?.(peek) === false ? `this bot has used its ${BOT_WEB_LIMITS.SEARCHES_PER_DAY} searches of the last 24 hours; say so to the owner` : null;
   }
 
   private async first(raw: unknown): Promise<BotWebDecision> {
     const checked = checkWebSearchInput(raw);
     if (!checked.ok) return checked;
-    if (this.searches >= BOT_WEB_LIMITS.SEARCHES_PER_TURN) return { ok: false, reason: `a turn has at most ${BOT_WEB_LIMITS.SEARCHES_PER_TURN} searches` };
-    this.searches += 1;
-    if (this.deps.take?.() === false) return { ok: false, reason: `this bot has used its ${BOT_WEB_LIMITS.SEARCHES_PER_DAY} searches of the last 24 hours; say so to the owner` };
+    // Asked before the mark too: a search the limits refuse marks nothing.
+    const full = this.full(true);
+    if (full) return { ok: false, reason: full };
     const unsaved = await markBeforeWeb(this.botId, this.deps.mark);
     return unsaved ? { ok: false, reason: unsaved } : checked;
   }
@@ -225,7 +247,16 @@ export function placeSources(botId: string, writer: Pick<RoomWriter, 'setSources
   if (f?.card && !f.placed) writer?.setSources(f.card.workspaceId, f.card.id, f.pages);
 }
 
+const turns = new Map<string, number>();
+
+/** Which of the bot's turns the pages are of: a post that waited past its
+ *  turn's end has nothing to do with the next one's. */
+export function sourcesTurn(botId: string): number {
+  return turns.get(botId) ?? 0;
+}
+
 /** A new turn starts. */
 export function clearSources(botId: string): void {
   found.delete(botId);
+  turns.set(botId, sourcesTurn(botId) + 1);
 }

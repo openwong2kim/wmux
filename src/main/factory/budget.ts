@@ -64,23 +64,23 @@ export function pruneUsage(usage: BotUsage, now: number): BotUsage {
   return usage;
 }
 
-/** Take one of the day's web searches, or false when they are used up.
- *  Mutates `usage`. */
-export function takeSearch(usage: BotUsage, now: number): boolean {
+/** Take one of the day's web searches (`peek`: only ask whether one is left),
+ *  or false when they are used up. Mutates `usage`. */
+export function takeSearch(usage: BotUsage, now: number, peek = false): boolean {
   pruneUsage(usage, now);
   const day = usage.searches ?? [];
   if (day.length >= BOT_SEARCHES_PER_DAY) return false;
-  usage.searches = [...day, now];
+  if (!peek) usage.searches = [...day, now];
   return true;
 }
 
-/** Take one of the day's web pages, or false when they are used up. Mutates
- *  `usage`. */
-export function takePage(usage: BotUsage, now: number): boolean {
+/** Take one of the day's web pages (`peek`: only ask whether one is left), or
+ *  false when they are used up. Mutates `usage`. */
+export function takePage(usage: BotUsage, now: number, peek = false): boolean {
   pruneUsage(usage, now);
   const day = usage.pages ?? [];
   if (day.length >= BOT_PAGES_PER_DAY) return false;
-  usage.pages = [...day, now];
+  if (!peek) usage.pages = [...day, now];
   return true;
 }
 

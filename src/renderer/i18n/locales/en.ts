@@ -3588,7 +3588,7 @@ export const en = {
   'bots.web.switch': "Search the web",
   'bots.web.offer': "New bots have this on. Turn it on and this bot can look things up itself.",
   'bots.web.hint': "What it searches for leaves this computer, and the bot knows its notes and your profile. Up to 8 searches a turn and 100 a day, on your Claude plan or API key. It also reads pages, up to 10 a turn and 100 a day: those it finds, addresses you give it and sites you name, but none that need a sign-in.",
-  'bots.web.after': "After it searches or reads a page, until you start a new conversation, that one runs no commands, saves no routines and can't message workers it started before; the work of workers it starts then waits for you before it is merged. Its routines each run in a conversation of their own.",
+  'bots.web.after': "After it searches or reads a page, until you start a new conversation, that one runs no commands, saves no routines and can't message workers it started before; the work of workers it starts then waits for you before it is merged. While search is on, its routines each run in a conversation of their own.",
   'bots.web.newBots': "New bots on Claude can search the web. What they search for leaves this computer; you can turn it off in a bot's settings.",
   'bots.web.sources': "Sources",
   'bots.web.moreSources': "{n} more",

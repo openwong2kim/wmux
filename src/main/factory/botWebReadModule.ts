@@ -31,7 +31,7 @@ export interface WebReadDeps {
   turn: (botId: string) => { wakeId: string } | null;
   stopped?: (wakeId: string) => boolean;
   /** Take one of the day's pages; false when they are used up. */
-  take?: (botId: string) => boolean;
+  take?: (botId: string, peek: boolean) => boolean;
   mark?: (botId: string) => Promise<void>;
   fetch?: typeof fetchWebPage;
 }
@@ -67,17 +67,23 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (holdsSecret(url)) return refuse('not_authorized', 'the address holds a stored secret');
     const how = mayOpen(bot.botId, url);
     if (!how) return refuse('not_authorized', 'it opens an address a search found, a link on a page you read with it, an address the owner wrote, or a page of a site the owner named alone in a short message (without a query), and this is none of these. Search for it, or ask the owner for the address');
-    // Counted before the first wait, so calls made together count each.
-    const had = pages.get(bot.botId);
-    const n = had?.wakeId === wakeId ? had.n : 0;
-    if (n >= BOT_WEB_LIMITS.PAGES_PER_TURN) return refuse('too_many', `a turn reads at most ${BOT_WEB_LIMITS.PAGES_PER_TURN} pages; say so if some are left`);
-    if (deps.take?.(bot.botId) === false) return refuse('too_many', `this bot has read its ${BOT_WEB_LIMITS.PAGES_PER_DAY} pages of the last 24 hours; say so to the owner`);
-    pages.set(bot.botId, { wakeId, n: n + 1 });
+    const read = (): number => { const had = pages.get(bot.botId); return had?.wakeId === wakeId ? had.n : 0; };
+    const full = (peek: boolean): string | null => {
+      if (read() >= BOT_WEB_LIMITS.PAGES_PER_TURN) return `a turn reads at most ${BOT_WEB_LIMITS.PAGES_PER_TURN} pages; say so if some are left`;
+      return deps.take?.(bot.botId, peek) === false ? `this bot has read its ${BOT_WEB_LIMITS.PAGES_PER_DAY} pages of the last 24 hours; say so to the owner` : null;
+    };
+    // Asked before the mark too: a page the limits refuse marks nothing.
+    const none = full(true);
+    if (none) return refuse('too_many', none);
 
     const unsaved = await markBeforeWeb(bot.botId, deps.mark);
     if (unsaved) return refuse('not_now', unsaved);
     const since = why();
     if (since) return refuse('not_authorized', since);
+    // Counted once nothing else refuses it, with no wait before the request.
+    const late = full(false);
+    if (late) return refuse('too_many', late);
+    pages.set(bot.botId, { wakeId, n: read() + 1 });
     const r = await (deps.fetch ?? fetchWebPage)(url, { mayFollow: (next) => why() === null && !holdsSecret(next) && mayFollow(bot.botId, how, url, next) });
     if (over()) return refuse('not_authorized', 'this turn is over');
     if (!r.ok) return refuse('unavailable', `${r.reason}. Do not guess what it says`);
@@ -102,9 +108,9 @@ registerFactoryRpcModule('web-read', (router) => {
   registerWebReadRpc(router, {
     profile: (id) => getBotDirectory()?.get(id) ?? null,
     turn: (id) => getBotRuntime()?.currentTurn(id) ?? null,
-    take: (id) => {
+    take: (id, peek) => {
       let ok = false;
-      getBotStore()?.mutateUsage(id, (u) => { ok = takePage(u, Date.now()); });
+      getBotStore()?.mutateUsage(id, (u) => { ok = takePage(u, Date.now(), peek); });
       return ok;
     },
   });

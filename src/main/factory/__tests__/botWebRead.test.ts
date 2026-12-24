@@ -105,6 +105,17 @@ describe('web_read', () => {
     expect(takePage(usage, 2 * DAY + 50)).toBe(true);
   });
 
+  it('a page that is not asked for uses none of the day up', async () => {
+    const usage: BotUsage = { turns: [], workers: [] };
+    const take = (_id: string, peek: boolean) => takePage(usage, Date.now(), peek);
+    expect(await reader({ take, mark: async () => { throw new Error('disk full'); } }).read('https://example.com/')).toMatchObject({ ok: false });
+    expect(await reader({ take, mark: async () => { profile = { engine: { kind: 'claude-sdk' } }; } }).read('https://example.com/')).toMatchObject({ ok: false });
+    expect(usage.pages ?? []).toEqual([]);
+    profile = { web: true, engine: { kind: 'claude-sdk' } };
+    expect(await reader({ take }).read('https://example.com/')).toMatchObject({ ok: true });
+    expect(usage.pages).toHaveLength(1);
+  });
+
   it('counts pages read together, and gives nothing once the turn is over', async () => {
     const { read, fetch } = reader();
     const all = await Promise.all(Array.from({ length: BOT_WEB_LIMITS.PAGES_PER_TURN + 2 }, (_, i) => read(`https://example.com/${i}`)));
