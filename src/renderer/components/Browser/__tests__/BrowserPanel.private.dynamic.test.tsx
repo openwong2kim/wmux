@@ -28,13 +28,13 @@ function render(element: React.ReactElement): void {
   act(() => { root.render(element); });
 }
 
-function panel(partition: string): React.ReactElement {
+function panel(partition: string, isActive = true): React.ReactElement {
   return React.createElement(BrowserPanel, {
     surfaceId: 'surf-p',
     workspaceId: 'ws-test',
     initialUrl: 'https://example.com',
     partition,
-    isActive: true,
+    isActive,
     onClose: noop,
   });
 }
@@ -56,7 +56,7 @@ afterEach(() => {
 describe('a browser tab behind another one', () => {
   it('leaves the layout, a bot\'s own tab only the view: its worker goes on in it', () => {
     const styleOf = (partition: string, isActive: boolean) => {
-      render(React.cloneElement(panel(partition), { isActive }));
+      render(panel(partition, isActive));
       const { display, opacity } = (container.firstElementChild as HTMLElement).style;
       act(() => { root.unmount(); });
       return [display, opacity];
