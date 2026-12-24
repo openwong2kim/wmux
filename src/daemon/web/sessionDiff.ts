@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { NO_CWD_EXE_SEARCH_ENV, resolveExecutable } from '../../shared/exeSearch';
+import { GIT_READ_SETTINGS } from '../../shared/gitReads';
 
 /**
  * "What did this agent change?" — the working-tree diff of a pane's repository,
@@ -81,10 +82,8 @@ export const UNTRACKED_DIFF_LIMIT = 20;
  * Each one disables a mechanism by which the repository under inspection could
  * make a "read-only" git command execute something, or lie about what it read:
  *
- *   - `core.fsmonitor=false` — the value is a command git spawns on almost
- *     every operation, including `status`. Repo-local config sets it.
- *   - `diff.external=` — the value is a command that REPLACES git's own diff
- *     engine. Empty means "there is none".
+ *   - `GIT_READ_SETTINGS` — what the app's own branch badge and change counts
+ *     are read with too (shared/gitReads.ts).
  *   - `diff.noprefix=false` — a repo that sets `noprefix` produces a patch
  *     without the `a/`…`b/` prefixes, i.e. a differently-shaped document than
  *     the client was promised.
@@ -102,8 +101,7 @@ export const UNTRACKED_DIFF_LIMIT = 20;
  * converts working-tree content, which `git diff` and `git status` both do.
  */
 export const GIT_HARDENING_CONFIG: readonly string[] = [
-  '-c', 'core.fsmonitor=false',
-  '-c', 'diff.external=',
+  ...GIT_READ_SETTINGS,
   '-c', 'diff.noprefix=false',
   '-c', 'diff.relative=false',
   // No transport of any kind: phone Git work is local, and a partial clone

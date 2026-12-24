@@ -478,6 +478,10 @@ export interface PrStatus {
   state: 'open' | 'draft' | 'merged' | 'closed';
   checks: 'pending' | 'passing' | 'failing' | null;
   url: string;
+  /** Set only when `checks` is 'failing' because of cancelled checks alone:
+   *  'running' while another check still runs, 'settled' once none does. A job
+   *  that never got a machine ends cancelled, so this is no failure to fix. */
+  cancelled?: 'running' | 'settled';
   /** Set (true) only when GitHub reports the PR as conflicting with its base;
    *  absent otherwise (additive, read in the same `gh pr view` call). */
   conflicting?: true;

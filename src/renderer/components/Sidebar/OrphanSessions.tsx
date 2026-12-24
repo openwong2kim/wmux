@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { FOCUS_RING } from '../focusRing';
+import { ignoreHeldEnter } from '../ui/heldEnter';
 import { HIT_TARGET_24_ROW } from '../hitArea';
 import { IconX } from '../icons';
 import { timeAgo } from '../../utils/timeAgo';
@@ -118,6 +119,8 @@ export default function OrphanSessions() {
                 title={t('sidebar.orphanDispose')}
                 aria-label={t('sidebar.orphanDispose')}
                 onClick={() => { onKillClick(session.id); }}
+                // React keeps the button that armed this, and its focus.
+                onKeyDown={ignoreHeldEnter}
               >
                 {t('sidebar.orphanKillConfirm')}
               </button>

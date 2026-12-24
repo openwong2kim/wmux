@@ -927,15 +927,39 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   does and works best with, and a small neutral Offer button, which puts it on
   an approval card in the bot's 1:1. One that waits says so in muted text, and
   the footer then has Open the chat; one the bot has shows Try it (ghost),
-  which puts an example sentence in the composer. A My Hermes bot, which
-  proposes no skills, has neither button. There is no Approve on the settings page: a proposal is decided on its
+  which puts an example sentence in the composer. Then **My skills**, a
+  Dialog (640px) with the owner's own: name, muted version and source, two
+  lines of its description, a small neutral Give to bots, a muted Remove that
+  asks in place; the footer has Add a folder and Add a file (secondary) and
+  Done. What was read is shown before Keep (the one primary): where it came
+  from, a list of what changed or stays out and why, the description to
+  shorten when it is over 300 characters, and every file as plain text. Give
+  to bots opens the skill window below; no bot starts ticked. A My Hermes bot,
+  which proposes no skills, has none of the three buttons. A proposal is decided on its
   approval card in the chat, the same card as every other approval
   (Approve / Deny, no Always allow — a rule never covers a skill, and the
   owner's typed "ok" does not approve one), titled "Add the skill <name>
   <version>?" or "Update the skill …", its body the bot's one line, what
   Approve and Deny do, then the change as a `diff` code block (removed
-  lines `- `, added `+ `), always whole: a proposal whose change would not
-  fit the card is refused to the bot, never cut. In a conversation that has
+  lines `- `, added `+ `), always whole, never cut; the card's title and
+  wmux's own sentences are in the app's language, the text stays as written.
+  A proposal too long for a card has none: a system line in the chat and a row
+  above the skills list each have a small neutral **Open to read**, which opens
+  the skill window; the line counts under Needs you, and stands there, until the
+  owner decides. The window is a Dialog (640px): the bot's own words are led in
+  as such ("Ada asks:", "Its description says:"), one muted line says when the
+  text came from outside or that nobody knows, another that wmux cannot judge an
+  instruction, then it shows one file at a time as plain text in a mono block that
+  scrolls. Its files are neutral toggle chips with their size, "not opened"
+  until opened, and What changes comes first when the bot has a version. Under it,
+  a checkbox per bot with what it has now and any waiting proposal of its own
+  that the press drops; only the proposing bot starts
+  ticked. The footer says how many files are left to open; Approve (the one
+  primary) works once none is and a bot is ticked. Deny is beside it, Not now
+  leaves the proposal waiting. A bot that did not get it is a red line in
+  place of the text. The Dialog with a skill's text leads to the same window
+  twice: **Give to other bots** (secondary), and **Back to <version>** (ghost)
+  when the version before is kept. In a conversation that has
   read outside text, only a new skill the owner's own message asked for gets
   a card: it starts with why it is asked and the owner's message, then shows
   SKILL.md and each reference whole in fences of their own.
@@ -1290,7 +1314,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   44px header on one line — the worker's name in 13px/500, "· its state" in
   11px (the needs-you text while it waits), a `⋯` menu (Open in Workspaces,
   and Resume for an ended task that can resume) and Close as 28px icon
-  buttons — and the terminal right under it, live and typed into in place.
+  buttons — then one line saying what the worker does now (12px, plain
+  words) with "7 steps, 1:58" as a muted toggle at its end that lists the
+  newest steps under it (12px muted, the same kind in a row on one line),
+  and the terminal right under that, live and typed into in place. A running
+  worker's row in the list carries the same two as one 11px muted line. A
+  command shows its program ("npm test", "git commit" for a known few) and
+  never its arguments; a task with a signed-in connection shows
+  no names at all.
   The panel only views the worker: the pane's tab strip and its split,
   browser and zoom controls stay on Workspaces. A side panel and the chat
   share the area right of the list across the 6px drag handle on their seam
@@ -1999,6 +2030,10 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   cannot run is disabled with its reason in a muted line (a merge session,
   a detached HEAD, no upstream, behind the upstream, the default branch).
   Commit needs no upstream; Push and Create PR do. main re-checks each step.
+  Where the repository does not know its remote's default branch, a press of
+  Create PR asks the remote first (the button reads Loading…); on the default
+  branch the button then says so and is disabled, and a press from the menu
+  gets its reason in the same muted line.
 - **Tabs:** text tabs **Issues · Pull requests**, then **Worktrees** as a
   quieter, secondary tab at the end, set apart by a gap with no rule (the
   active one carries the 2px accent bar; a first visit opens on Issues,
@@ -2075,7 +2110,9 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   Nothing selected is one quiet line, drawn only while the list has a row
   to select; otherwise the pane stays empty.
 - **Worktrees tab:** the new-worktree line and, while one runs, the merge
-  session on top, then the worktrees in the flat list's who-acts-next
+  session on top (one found on the disk after a restart waits as Ready with
+  Run checks: opening the page starts nothing), then the worktrees in the
+  flat list's who-acts-next
   grammar, as fold sections in order: **In use** (a workspace on it),
   **Uncommitted changes** (no workspace, changes on disk: work nobody is
   on), **No open PR** (no workspace, a tree known to be clean, a branch,
@@ -2087,8 +2124,9 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   clean, and detached, or no commits in 14 days with a held, complete
   open PR list that has none from it),
   captioned as something to check before removing, never as safe to
-  delete, and **No workspace** (the rest). The main worktree, a locked one
-  and a merge session's are never candidates. The sections are judged from
+  delete, and **No workspace** (the rest). The main worktree, a locked one,
+  a merge session's and one with submodules checked out (changes inside them
+  are not counted) are never candidates. The sections are judged from
   what wmux already reads: the worktree list, every worktree's uncommitted
   state (the diff counts where a workspace sits, a status-only count
   elsewhere: local git, once per load, a few reads at a time; a failed

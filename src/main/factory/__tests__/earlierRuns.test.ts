@@ -3,12 +3,13 @@ import type { WakeItem } from '../../../shared/wake';
 
 const h = vi.hoisted(() => ({
   wakes: [] as unknown[], current: null as unknown, starts: [] as unknown[], held: [] as unknown[], requests: [] as Array<{ requestId: string; action: string; state: string }>,
-  asked: [] as unknown[], routinesOf: [] as unknown[], sent: [] as unknown[], broken: false,
+  asked: [] as unknown[], routinesOf: [] as unknown[], sent: [] as unknown[], reviews: [] as Array<{ id: string; wakeId: string; state: string }>, broken: false,
 }));
 vi.mock('../wakeQueue', () => ({ currentWakeItem: () => h.current, getWakeQueue: () => ({ list: () => h.wakes }) }));
 vi.mock('../botFanoutReceipts', () => ({ getBotFanoutReceipts: () => (h.broken ? null : { startsOf: (_b: string, ids: ReadonlySet<string>) => h.starts.filter((s) => ids.has((s as { wake: string }).wake)) }) }));
 vi.mock('../heldFanouts', () => ({ getHeldFanouts: () => ({ heldOf: () => h.held }) }));
 vi.mock('../approvals', () => ({ getApprovalService: () => ({ askedIn: (...a: unknown[]) => { h.asked = a; return h.requests; } }) }));
+vi.mock('../skillReviews', () => ({ getSkillReviews: () => ({ askedIn: (_b: string, ids: ReadonlySet<string>) => h.reviews.filter((r) => ids.has(r.wakeId)) }) }));
 vi.mock('../routines', () => ({ getRoutineStore: () => ({ madeIn: (...a: unknown[]) => { h.routinesOf = a; return [{ id: 'r-1', state: 'active', title: 'words' }]; } }) }));
 vi.mock('../handoffRouter', () => ({ getHandoffRouter: () => ({ sentInRun: (...a: unknown[]) => { h.sent = a; return [{ id: 'h-1', kind: 'ask_person', status: 'delivered' }]; } }) }));
 vi.mock('../../deck/taskLedgerHost', () => ({ getTaskLedger: () => ({ get: (id: string) => (id === 't-1' ? { status: 'working', title: 'words' } : null) }) }));
@@ -28,6 +29,7 @@ beforeEach(() => {
   h.held = [{ id: 'held-3', fingerprint: 'ee', askedBy: 'w-1' }, { id: 'held-4', fingerprint: 'ff', askedBy: 'w-other' }];
   h.requests = [{ requestId: 'a-1', action: 'routine', state: 'pending' }];
   h.broken = false;
+  h.reviews = [];
 });
 
 describe('what an owner message sent again started before', () => {
@@ -50,6 +52,14 @@ describe('what an owner message sent again started before', () => {
     expect(startedBefore(human('w-1'))).toBeUndefined();
     h.broken = true;
     expect(startedBefore(again)).toBeNull();
+  });
+
+  it('a skill too long for a card counts as a request too', () => {
+    h.reviews = [{ id: 'skr-1', wakeId: 'w-1', state: 'denied' }];
+    expect(startedBefore(again)).toContainEqual({ kind: 'approval request', id: 'skr-1', state: 'skill, denied' });
+    expect(sameRequestBefore(BOT, 'skill')).toContain('skr-1, denied');
+    h.reviews[0].state = 'expired';
+    expect(sameRequestBefore(BOT, 'skill')).toBeNull();
   });
 
   it('the same fan-out does not start twice, unless nothing came of the first', () => {

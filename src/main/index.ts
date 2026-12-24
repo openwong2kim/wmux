@@ -64,7 +64,7 @@ process.on('uncaughtException', (err) => {
 import { markBoot, emitBootSummary } from './util/bootTrace';
 import * as path from 'path';
 import * as os from 'os';
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, screen, shell } from 'electron';
 import { checkUserDataIsolation, claimPortableDataNotice, mayInstallDarwinCliShim, PORTABLE_DATA_SUFFIX, shouldUsePortableData } from './dataIsolation';
 import { createWindow, loadMainRenderer } from './window/createWindow';
 import { attachDesktopPresenceReporter, reportDesktopPresence } from './window/desktopPresence';
@@ -255,6 +255,8 @@ import { clearBotBrowserData, clearDeletedBotBrowsers, setBotBrowserClearer } fr
 import { BrowserBackendStore } from './browser-session/BrowserBackendStore';
 import { registerBrowserPrivateNetworkIpc } from './ipc/handlers/browserPrivateNetwork.handler';
 import { ChromeLauncherRegistry, closeRelayClients, setRelayAdmission } from './browser-session/ChromeLauncher';
+import { windowPlacerWhen } from './browser-session/windowBehind.win32';
+import { readComputerUseBringToFront } from '../shared/computer/config';
 import { wireRelayClientTriggers } from './browser-session/relayClientTriggers';
 import { onPaneClaimChange } from './workspace/workspaceClaimTrust';
 import { ChromeProfileStore, LIVE_CHROME_PROFILE, reconcilePaneBindingsFromMirror } from './browser-session/ChromeProfileStore';
@@ -1510,6 +1512,24 @@ const chromeRegistry = new ChromeLauncherRegistry({
   downloadsDir: () => app.getPath('downloads'),
   // The operator's file setting that lets WMUX_CHROME_TRANSPORT=port apply to a protected profile.
   protectedPortAllowed: () => browserBackendStore.protectedPortTransport(),
+  // "Only when I'm away" too: main cannot tell whether the person is there, and
+  // a window behind theirs costs an agent nothing.
+  liveWindowBehind: windowPlacerWhen(
+    () => process.platform === 'win32' && readComputerUseBringToFront() !== 'always',
+    () => {
+      const { workArea } = screen.getPrimaryDisplay();
+      const px = screen.dipToScreenRect(null, workArea);
+      return {
+        left: Math.min(...screen.getAllDisplays().map((d) => d.bounds.x)),
+        main: { left: workArea.x, top: workArea.y, width: workArea.width, height: workArea.height },
+        mainPixels: { left: px.x, top: px.y, right: px.x + px.width, bottom: px.y + px.height },
+        toUnits: (r) => {
+          const at = screen.screenToDipRect(null, { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top });
+          return { left: at.x, top: at.y, width: at.width, height: at.height };
+        },
+      };
+    },
+  ),
 });
 browserPolicyStore.onChange(() => {
   // #2063: every policy change (an Allow included) starts the recently-blocked
@@ -2515,6 +2535,11 @@ getWorkspaceMirror().onSnapshot(() => {
   reconcileBrowserPoliciesFromMirror(browserPolicyStore, getWorkspaceMirror()).catch((err) => {
     console.warn('[browser-policy] reconcile failed:', err);
   });
+  if (getWorkspaceMirror().isSessionLoadSettled()) {
+    chromeRegistry.closeLiveWindowsExcept(new Set((getWorkspaceMirror().getEntries() ?? []).map((e) => e.id))).catch((err) => {
+      console.warn('[live-chrome] closing the windows of a closed workspace failed:', err);
+    });
+  }
   // A pane that moved or closed takes its profile off the old workspace's phone view.
   phoneChromeDeps.revalidate?.();
 });
@@ -3187,7 +3212,7 @@ app.on('ready', async () => {
               return wc && !wc.isDestroyed() ? readFocus((method, params) => wc.debugger.sendCommand(method, params)) : undefined;
             },
             page: id => { const wc = phoneWebContents.fromId(id); return wc && !wc.isDestroyed() ? {title:wc.getTitle(),url:wc.getURL()} : null; },
-            invoke: (method,params) => rpcRouter.dispatch({id: `phone-browser-${phoneBrowserRequestId()}`,method:method as RpcMethod,params},{operator:true}),
+            invoke: (method,params) => rpcRouter.dispatch({id: `phone-browser-${phoneBrowserRequestId()}`,method:method as RpcMethod,params},{operator:true,person:true}),
           };
           disposePhoneBridge = installPhoneBridge(client,(command,payload) => command === AGENT_ENV_COMMAND
             // A paired PC comparing agent environments: names, versions and hashes.

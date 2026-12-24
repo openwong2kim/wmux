@@ -99,6 +99,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/connector.rpc.ts#saveConnector': { kind: 'not-bots', why: 'the connector store' },
   'src/main/pipe/handlers/connector.rpc.ts#start': { kind: 'not-bots', why: 'the connector store' },
   'src/main/pipe/handlers/factoryRead.rpc.ts#enabledBots': { kind: 'closed', why: 'plan leads and repositories; plan.propose refuses a crossing item' },
+  'src/main/factory/skillWindow.ts#openSkillWindow': { kind: 'owner', why: 'the bots the owner may give a skill to; listEnabled leaves out guest workspaces, and one of a guest workspace gives to none' },
   'src/main/pipe/handlers/folder.rpc.ts#botIds': { kind: 'owner', why: 'bot ids for the owner\'s bot folders' },
   'src/main/pipe/handlers/folder.rpc.ts#listFolders': { kind: 'not-bots', why: 'the bot folder store' },
   'src/main/pipe/handlers/folder.rpc.ts#start': { kind: 'not-bots', why: 'the bot folder store' },
@@ -113,6 +114,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 };
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
+  'src/main/pipe/handlers/skill.rpc.ts#closeSkillLine': { kind: 'owner', why: 'main closes its own line by id; no text leaves the room' },
   'src/main/factory/approvals.ts#ApprovalService.closeCard': { kind: 'one-workspace', why: 'the request\'s own card' },
   'src/main/factory/triggerEngine.ts#close': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },
   'src/main/factory/triggerEngine.ts#refresh': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },

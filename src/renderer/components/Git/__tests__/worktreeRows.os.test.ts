@@ -146,6 +146,11 @@ describe('classifyWorktree — who acts next on a worktree', () => {
     // An open or closed PR keeps a workspace's worktree in use.
     expect(classifyWorktree(row('feat', {}, { workspaces: [ws('w', 'open')] }), sig())).toBe('inUse');
     expect(classifyWorktree(row('feat', {}, { workspaces: [ws('w', 'closed')] }), sig())).toBe('inUse');
+    // Nor where submodules are checked out: changes inside them are not counted.
+    const withSubmodules = { stat: { ...clean, submodules: true as const } };
+    expect(classifyWorktree(merged(withSubmodules), sig())).toBe('inUse');
+    expect(classifyWorktree(row('gone', { branch: null, detached: true }, withSubmodules), sig())).toBe('idle');
+    expect(classifyWorktree(row('quiet', { lastCommitAt: now - 90 * day }, withSubmodules), sig())).toBe('noPr');
     // The main worktree and a locked one never are.
     expect(classifyWorktree(merged({ isMain: true }), sig())).toBe('inUse');
     expect(classifyWorktree(row('feat', { locked: '' }, { workspaces: [ws('w', 'merged')] }), sig())).toBe('inUse');

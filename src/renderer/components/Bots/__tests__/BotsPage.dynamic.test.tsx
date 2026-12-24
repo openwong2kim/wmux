@@ -1956,6 +1956,25 @@ describe('Bots page', () => {
     act(() => useStore.getState().setBotsWorkerPanel(null));
   });
 
+  it('a skill to read keeps its button beside other system lines, and opens there', async () => {
+    const windowOpen = vi.fn(async () => ({ ok: false, error: 'gone' }));
+    const had = (window as unknown as { electronAPI?: object }).electronAPI;
+    (window as unknown as { electronAPI: unknown }).electronAPI = { ...had, factory: { ...(had as { factory?: object } | undefined)?.factory, skills: { windowOpen, windowDecide: vi.fn() } } };
+    try {
+      for (const [at, code] of [[500, 'skill.toRead'], [501, 'skill.archived']] as const) {
+        cards.push(card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', title: code, refs: { botId: LEAD }, ...(code === 'skill.toRead' ? { state: 'open' as const } : {}), notice: { code, args: { skill: 'report', version: '1.0.0', review: 'skr-1' } }, at }));
+      }
+      seedRooms();
+      await render(<BotsPage />);
+      act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+      await act(async () => { (q('[data-bots-card-read-skill]') as HTMLButtonElement).click(); });
+      expect(windowOpen).toHaveBeenCalledWith({ kind: 'review', id: 'skr-1' });
+      expect(document.querySelector('[data-testid="skill-window"]')?.textContent).toContain('gone');
+    } finally {
+      (window as unknown as { electronAPI: unknown }).electronAPI = had;
+    }
+  });
+
   it('the "Worker paused (resumable)" card offers Resume while its task\'s worker is resumable', async () => {
     const taskId = 'wtask-paus-00000001';
     cards.push(card({
