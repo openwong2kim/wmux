@@ -88,6 +88,12 @@ describe('build-native-hooks', () => {
     // Every step runs unless `changes` said no, and one says why when it did.
     const { jobs } = parseYaml(workflow);
     expect(jobs['native-hooks'].needs).toBe('changes');
+    // A no-op does not wait for a macOS or Windows runner; no answer is not a no-op.
+    expect(jobs['native-hooks']['runs-on']).toBe("${{ needs.changes.outputs.relevant == 'false' && 'ubuntu-latest' || matrix.os }}");
+    const notDraft = "github.event_name != 'pull_request' || github.event.pull_request.draft == false";
+    expect(jobs.changes.if).toBe(notDraft);
+    expect(jobs['native-hooks'].if).toBe(`\${{ !cancelled() && (${notDraft}) }}`);
+    expect(parseYaml(workflow).on.pull_request.types).toContain('ready_for_review');
     const matrixNames = jobs['native-hooks'].strategy.matrix.include.map((leg) => leg.name);
     for (const step of jobs['native-hooks'].steps) {
       const gate = step.name === 'Nothing the native bridge depends on changed'
@@ -95,6 +101,8 @@ describe('build-native-hooks', () => {
         : "needs.changes.outputs.relevant != 'false'";
       expect(gatedIf(step.if, gate, matrixNames), `${step.name ?? step.uses ?? step.run}: ${step.if}`).toBe(true);
     }
+    // A file moved away from the bridge counts by its old name.
+    expect(workflow).toContain('.previous_filename');
     const pattern = new RegExp(workflow.match(/RELEVANT: '([^']+)'/)[1]);
     for (const file of [
       'core/wmux-native/src/rpc.rs', 'core/wmux-native/.cargo/config.toml', 'integrations/shared/bin/wmux-hooks-bridge.mjs',
