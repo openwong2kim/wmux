@@ -6,10 +6,13 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, evaluate, jsonLines, log, ps, psJson, psQuote, roleOf, run, sleep, waitFor } from './lib.mjs';
+import { HOME, appDir, evaluate, jsonLines, log, ps, psJson, psQuote, roleOf, run, sleep, waitFor } from './lib.mjs';
+import { CALLS } from './drive-call.mjs';
 
 const BASE = path.join(HOME, 'drive-check');
 const PORT = 4455;
+/** Where a build with trace-calls.ts in it writes down its looks at the drives. */
+const TRACES = path.join(BASE, 'calls');
 
 async function repository(dir) {
   // A person has this for a repository on a share: git refuses the owner of its files otherwise.
@@ -26,6 +29,7 @@ async function repository(dir) {
 export async function networkDrives() {
   const dirs = { local: ['local'], silent: ['silent', 'repo'], other: ['silent', 'other'], healthy: ['healthy', 'repo'] };
   for (const [name, parts] of Object.entries(dirs)) await repository(dirs[name] = path.join(BASE, ...parts));
+  fs.mkdirSync(TRACES);
   const link = path.join(BASE, 'link');
   fs.symlinkSync('Z:\\other', link, 'dir');
   // One connection per drive: a second channel would go round the proxy.
@@ -87,7 +91,7 @@ export const startRecorder = () => evaluate(`(() => {
 })()`);
 
 /** What the window recorded so far. The app may be stuck itself: keep asking. */
-const recorded = () => waitFor('the window answers', () => evaluate('({ ...window.__check, now: Date.now() })'), { timeoutMs: 180_000, everyMs: 1000, quiet: true });
+const recorded = (timeoutMs) => waitFor('the window answers', () => evaluate('({ ...window.__check, now: Date.now() })'), { timeoutMs, everyMs: 1000, quiet: true });
 
 const DEBUGGER = path.join(process.env['ProgramFiles(x86)'] ?? '', 'Windows Kits', '10', 'Debuggers', 'x64', 'cdb.exe');
 const FREEZE_MS = 5000;
@@ -95,22 +99,40 @@ const FREEZE_MS = 5000;
 /** The calls in what `k` prints, innermost first. */
 export const framesIn = (text) => [...text.matchAll(/^(?:[0-9a-f]+ )?[0-9a-f]{8}`[0-9a-f]{8} [0-9a-f]{8}`[0-9a-f]{8} +(?:: +)?(\S+)/gim)].map((m) => m[1]);
 
-/** Each time the app has not answered for 5 s: how long it takes, and what its main thread waits in (the debugger of the Windows SDK looks, and lets go again). */
+/**
+ * Each time the app has not answered for 5 s: how long it takes, and what its
+ * main thread waits in, then and every 40 s (the debugger of the Windows SDK
+ * looks, and lets go again). The window is asked through that thread, so no
+ * answer from it counts.
+ */
 export function watchForFreezes(pid, out) {
   if (!fs.existsSync(DEBUGGER)) log('           no debugger on this machine: a freeze is only timed');
   let over = false;
   let looks = 0;
   const watching = (async () => {
-    for (let seen = 0; !over; await sleep(3000)) {
+    let since = null;
+    let next = FREEZE_MS;
+    let before = '';
+    for (; !over; await sleep(2000)) {
+      const asked = Date.now();
       const last = await evaluate('window.__check.app.at(-1)').catch(() => null);
-      if (!last || last.ms !== null || last.t === seen || Date.now() - last.t < FREEZE_MS) continue;
-      seen = last.t;
-      log(`           the app has not answered for ${Math.round((Date.now() - last.t) / 1000)} s`);
-      if (!fs.existsSync(DEBUGGER) || looks >= 4) continue;
+      const frozenFrom = last === null ? since ?? asked : last.ms === null && Date.now() - last.t >= 1000 ? last.t : null;
+      if (frozenFrom === null) {
+        if (next > FREEZE_MS) log(`           the app answers again, after ${Math.round((Date.now() - since) / 1000)} s`);
+        [since, next, before] = [null, FREEZE_MS, ''];
+        continue;
+      }
+      since = frozenFrom;
+      if (Date.now() - since < next) continue;
+      next = Date.now() - since + 40_000;
+      log(`           the app has not answered for ${Math.round((Date.now() - since) / 1000)} s`);
+      if (!fs.existsSync(DEBUGGER) || looks >= 12) continue;
       const file = path.join(out, `freeze-${++looks}.txt`);
       const r = await run(DEBUGGER, ['-pv', '-p', String(pid), '-y', `srv*${path.join(BASE, 'symbols')}*https://msdl.microsoft.com/download/symbols`, '-c', '~0k 60; ~*k 25; qd'], { timeoutMs: 120_000 });
       fs.writeFileSync(file, r.out + r.err);
-      log(`           its main thread is in: ${framesIn(r.out).slice(0, 14).join(' < ') || `(nothing read, see ${path.basename(file)})`}`);
+      const now = framesIn(r.out).slice(0, 14).join(' < ');
+      log(`           its main thread is in: ${now && now === before ? 'the same' : now || `(nothing read, see ${path.basename(file)})`}`);
+      before = now;
     }
   })();
   return { end: () => { over = true; return watching; } };
@@ -122,9 +144,10 @@ let switches = 0;
 /**
  * Switch the branch of each of `repos` (name → folder) every 2 s for
  * `seconds`: how long until the window is told, per folder. A branch switched
- * again before it was told counts as told with the later one.
+ * again before it was told counts as told with the later one. A window that
+ * does not answer for `patienceMs` gets `rescue` before it is given up.
  */
-export async function measure(label, seconds, repos) {
+export async function measure(label, seconds, repos, { patienceMs = 180_000, rescue } = {}) {
   log(`----- ${label}: ${seconds} s`);
   const from = Date.now();
   const asked = [];
@@ -135,8 +158,12 @@ export async function measure(label, seconds, repos) {
   }
   const memory = await readerMemory();
   await sleep(12_000);
-  const seen = await recorded();
-  if (!seen) throw new Error('the window did not answer for 3 minutes');
+  let seen = await recorded(patienceMs);
+  if (!seen && rescue) {
+    await rescue();
+    seen = await recorded(180_000);
+  }
+  if (!seen) throw new Error('the window does not answer any more');
   const told = seen.branches.map((b) => ({ t: b.t, name: /^(\w+)-\d+$/.exec(b.branch)?.[1], n: Number(/-(\d+)$/.exec(b.branch)?.[1]) }));
   const result = { label, from, to: Date.now(), memory };
   for (const name of Object.keys(repos)) {
@@ -165,5 +192,69 @@ export function readerStarts(dir, phases) {
   for (const p of phases) {
     const during = (ev) => rows.filter((r) => r.ev === ev && r.t >= p.from && r.t < p.to).length;
     log(`  readers   ${p.label}: ${during('start')} started, ${during('exit')} ended in ${Math.round((p.to - p.from) / 1000)} s`);
+  }
+}
+
+/**
+ * What the build under test wrote down since `from` about its looks at the
+ * drives (trace-calls.ts): each way that leads to one, once, with how often it
+ * was taken and how long it held up its thread at most. `slow`: only what took
+ * long, and a call the app has not come back from.
+ */
+export function tracedCalls(from, { slow = false } = {}) {
+  const ways = new Map();
+  for (const name of fs.existsSync(TRACES) ? fs.readdirSync(TRACES) : []) {
+    const [who] = name.split('-');
+    const rows = jsonLines(path.join(TRACES, name));
+    const held = new Map(rows.filter((r) => r.held !== undefined).map((r) => [r.id, r.held]));
+    const last = rows.at(-1);
+    if (last?.call && last.kind !== 'pool' && Date.now() - last.t > 5000) held.set(last.id, Date.now() - last.t);
+    for (const r of rows.filter((x) => x.call && x.t >= from && (!slow || held.get(x.id) >= 1000))) {
+      const key = [who, r.kind, r.call, ...r.by].join('|');
+      const way = ways.get(key) ?? { who, kind: r.kind, call: r.call, at: r.at, by: r.by, times: 0, held: 0 };
+      way.times++;
+      way.held = Math.max(way.held, held.get(r.id) ?? 0);
+      ways.set(key, way);
+    }
+  }
+  const order = { direct: 0, start: 1, pool: 2 };
+  const all = [...ways.values()].sort((a, b) => a.who.localeCompare(b.who) || order[a.kind] - order[b.kind] || b.held - a.held);
+  for (const w of all) log(`  call      ${w.who} ${w.kind.padEnd(6)} ${w.call} ×${w.times}${w.held ? `, up to ${w.held} ms` : ''} ${w.at} | ${w.by.slice(0, slow ? 14 : 7).join(' < ')}`);
+  if (!all.length) log(`  call      none${slow ? ' that took a second' : ''}`);
+  return all;
+}
+/** The raw rows, for the evidence. */
+export const saveTraces = (out) => { if (fs.existsSync(TRACES)) fs.cpSync(TRACES, path.join(out, 'calls'), { recursive: true }); };
+
+/** Each of drive-call.mjs's calls in a process of its own, all at the moment the server has gone silent. */
+export async function callsOnSilentDrive(drives) {
+  const go = path.join(BASE, 'go');
+  const script = path.join(import.meta.dirname, 'drive-call.mjs');
+  const rows = Object.keys(CALLS).map((name) => {
+    const row = { name, said: {} };
+    row.child = spawn(path.join(appDir(), 'wmux.exe'), [script, name, 'Z:\\repo', 'Z:\\other', go], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let text = '';
+    row.child.stdout.on('data', (b) => { text += b; for (const l of text.split('\n').slice(0, -1)) Object.assign(row.said, JSON.parse(l)); text = text.slice(text.lastIndexOf('\n') + 1); });
+    row.child.stderr.on('data', (b) => { row.err = `${row.err ?? ''}${b}`.slice(0, 300); });
+    return row;
+  });
+  await waitFor('every call is ready', () => rows.every((r) => r.said.ready), { timeoutMs: 60_000, everyMs: 200 });
+  log(`           ${rows[0].said.runtime}`);
+  await drives.silence(true);
+  await sleep(3000);
+  fs.writeFileSync(go, '');
+  await waitFor('every call has come back', () => rows.every((r) => r.said.after !== undefined), { timeoutMs: 420_000, everyMs: 500 });
+  await drives.silence(false);
+  await sleep(20_000);
+  for (const { name, said, err } of rows) log(`  RESULT    ${name}: the call itself ${said.held === undefined ? 'NOT BACK' : `${said.held} ms`}, thread held up for ${said.longest ?? '?'} ms at most, over after ${said.after ?? '?'} ms: ${said.result ?? 'no result'}${err ? ` (${err.trim()})` : ''}`);
+  for (const { child } of rows) child.kill();
+}
+
+/** drive-watch.mjs on the drive that answers, in the app's runtime and in this Node. */
+export async function watchOnDrive({ dirs }) {
+  const args = [path.join(import.meta.dirname, 'drive-watch.mjs'), path.join(dirs.healthy, '.git'), 'Y:\\repo\\.git', '\\\\localhost\\check-healthy\\repo\\.git'];
+  for (const [exe, env] of [[path.join(appDir(), 'wmux.exe'), { ...process.env, ELECTRON_RUN_AS_NODE: '1' }], [process.execPath, process.env]]) {
+    const r = await run(exe, args, { env, timeoutMs: 60_000 });
+    for (const line of (r.out + r.err).trim().split(/\r?\n/)) log(`  watch     ${line}`);
   }
 }

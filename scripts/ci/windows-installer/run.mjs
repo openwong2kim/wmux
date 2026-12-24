@@ -35,6 +35,10 @@
 //   network-drive, network-drive-released, network-drive-branch  panes on C: and
 //      on two network drives, one of which goes silent: how late the branches of
 //      the others arrive, and whether the app still answers
+//   drive-looks-branch  a build with trace-calls.ts in it: each way the app and
+//      its daemon look at a network drive, by what a person does
+//   drive-calls-branch  without the app: how long single calls at a silent drive
+//      hold up their thread, and what fs.watch sees on a drive that answers
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,7 +47,7 @@ import {
   listPanes, log, logTail, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
 } from './lib.mjs';
 import { change, checkPlace, onDisk, onDrive } from './repositories.mjs';
-import { measure, networkDrives, readerStarts, startRecorder, watchForFreezes } from './network-drive.mjs';
+import { callsOnSilentDrive, measure, networkDrives, readerStarts, saveTraces, startRecorder, tracedCalls, watchForFreezes, watchOnDrive } from './network-drive.mjs';
 
 /** Each build's Setup by its SHA-256. */
 const DIGESTS = {
@@ -500,6 +504,8 @@ const CASES = {
   'network-drive': () => networkDrive('rehearsal'),
   'network-drive-released': () => networkDrive('4.20.0'),
   'network-drive-branch': () => networkDrive('branch'),
+  'drive-looks-branch': () => driveLooks('branch'),
+  'drive-calls-branch': () => driveCalls('branch'),
 };
 
 /** One pane in each of the places, and what the sidebar says about it. */
@@ -511,7 +517,7 @@ async function repositories(build, makePlaces) {
     if (i > 0) await change(place);
     const pty = i > 0 ? await openPane(place.go) : [...typed.keys()][0];
     if (i === 0) await change(place);
-    again.push(await checkPlace(place, pty, expect));
+    again.push(await checkPlace(place, pty, { expect, type }));
   }
   await read('repositories');
   for (const look of again) await look();
@@ -701,9 +707,9 @@ async function stops({ helper }) {
  */
 async function networkDrive(build) {
   const drives = await networkDrives();
-  const { local, healthy, silent } = drives.dirs;
+  const { local, healthy } = drives.dirs;
   await setUp(build, [`cd ${psQuote(local)}`, `${drives.mapSilent}; cd Z:\\repo`, `${drives.mapHealthy}; cd Y:\\repo`, WHO, WHO]);
-  const [, onSilent, , elsewhere, another] = typed.keys();
+  const [, , , elsewhere] = typed.keys();
   // As a shell reports its folder; it then stays busy, so its prompt does not take it back.
   const report = (pty, folder) => type(pty, `Write-Host -NoNewline "$([char]27)]7;file://$env:COMPUTERNAME/${folder.replaceAll('\\', '/')}$([char]7)"; Start-Sleep 3600`);
   await settle(45);
@@ -713,37 +719,110 @@ async function networkDrive(build) {
   }
   if (!await drives.throughProxy()) throw new Error('drive Z: does not go through the proxy');
   await startRecorder();
-  const freezes = watchForFreezes(withRole(await processes(), 'app')[0].pid, out);
+  let freezes = watchForFreezes(withRole(await processes(), 'app')[0].pid, out);
   const phases = [];
+  let isSilent = false;
+  const silence = async (on) => { if (isSilent !== on) await drives.silence(isSilent = on); };
+  const phase = async (label, seconds, repos, patienceMs) => {
+    const from = Date.now();
+    phases.push(await measure(label, seconds, repos, { patienceMs, rescue: () => silence(false) }));
+    tracedCalls(from, { slow: true });
+    fs.writeFileSync(path.join(out, 'phases.json'), JSON.stringify(phases, null, 2));
+  };
   const { dir } = await observed('drive', async () => {
-    phases.push(await measure('every drive answers', 30, { local, healthy, silent }));
-    await drives.silence(true);
+    await phase('every drive answers', 30, { local, healthy, silent: drives.dirs.silent });
+    await silence(true);
     // Past the 60 s after which the SMB client gives a silent server up.
-    phases.push(await measure('Z: is silent and nobody touches it', 150, { local, healthy }));
+    await phase('Z: is silent and nobody touches it', 80, { local, healthy });
     log('----- a pane reports a folder on Z: as its own');
     await report(elsewhere, 'Z:\\other');
-    phases.push(await measure('a pane has moved to Z:', 60, { local, healthy }));
-    log('----- a pane reports a folder on C: that is a link to Z:');
-    await report(another, drives.link);
-    phases.push(await measure('a pane has moved to a link to Z:', 60, { local, healthy }));
-    log('----- a new pane is split off the one on Z:');
-    const pane = (await listPanes()).find((p) => p.surfacePtyIds?.includes(onSilent));
-    if (pane) await cli(['focus-pane', pane.id]);
-    const split = cli(['split', '--direction', 'down'], { timeoutMs: 60_000 });
-    phases.push(await measure('a pane has been split off on Z:', 60, { local, healthy }));
-    log(`           split: ${JSON.stringify(await split)}`);
+    // Long, to see the end of it.
+    await phase('a pane has moved to Z:', 30, { local, healthy }, 360_000);
     await windowShot(path.join(out, 'silent-window.png'));
-    await drives.silence(false);
-    phases.push(await measure('every drive answers again', 60, { local, healthy, silent }));
+    await silence(false);
+    await sleep(10_000);
+    await silence(true);
+    await sleep(3000);
+    await freezes.end();
+    await endApp();
+    const t0 = Date.now();
+    await startApp();
+    const [app] = await waitFor('the app has a process', async () => { const rows = withRole(await processes(), 'app'); return rows.length && rows; }, { timeoutMs: 60_000, everyMs: 300 });
+    const up = await waitFor('the window answers after a start beside a silent drive', () => startRecorder(), { timeoutMs: 300_000 });
+    log(`           ${up ? `after ${Math.round((Date.now() - t0) / 1000)} s` : 'NOT AT ALL'}`);
+    if (!up) await silence(false);
+    freezes = watchForFreezes(app.pid, out);
+    await phase('the app was started beside a silent Z:', 30, { local, healthy }, 180_000);
+    await desktopShot(path.join(out, 'started-beside-silent.png'));
+    await silence(false);
   }, { filmEverySeconds: 15 });
   await freezes.end();
   readerStarts(dir, phases);
+  saveTraces(out);
   await read('after');
-  fs.writeFileSync(path.join(out, 'phases.json'), JSON.stringify(phases, null, 2));
   for (const p of phases) {
     for (const [name, where] of [['local', 'C:'], ['healthy', 'the other network drive']]) expect(`${p.label}: a branch on ${where} arrives within a second`, p[name].late === 0, `slowest ${p[name].max} ms, ${p[name].late} of ${p[name].count} late`);
     for (const who of ['app', 'daemon']) expect(`${p.label}: the ${who} answers within a second`, p[who] < 1000, `slowest ${p[who]} ms`);
   }
+  drives.close();
+}
+
+/** Every way the app and its daemon look at a network drive while a person works on it, by what the person does. */
+async function driveLooks(build) {
+  const drives = await networkDrives();
+  const looks = {};
+  const step = async (label, seconds, act) => {
+    log(`----- ${label}`);
+    const from = Date.now();
+    await act?.();
+    await sleep(seconds * 1000);
+    looks[label] = tracedCalls(from);
+    fs.writeFileSync(path.join(out, 'looks.json'), JSON.stringify(looks, null, 2));
+  };
+  const click = async (selector) => { if (await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e?.click(); return !!e; })()`).catch(() => false) !== true) log(`           nothing to click: ${selector}`); };
+  await setUp(build, [WHO]);
+  const [first] = typed.keys();
+  await settle(20);
+  await step('a pane goes to a repository on a network drive', 30, () => type(first, `${drives.mapHealthy}; cd Y:\\repo`));
+  await step('nobody touches it', 75);
+  await step('git switch in the pane', 20, () => type(first, 'git switch -q -c next'));
+  await step('the pane goes to a folder in it', 20, () => type(first, 'md sub; cd sub'));
+  await step('it goes to a folder on C: that is a link to one on a network drive', 20, () => type(first, `${drives.mapSilent}; cd ${psQuote(drives.link)}`));
+  await step('it goes back', 20, () => type(first, 'cd Y:\\repo'));
+  let agent = null;
+  await step('a pane is split off it, and an agent runs there', 40, async () => { agent = await openPane('claude'); });
+  for (const page of ['fleet', 'schedules', 'remote', 'git', 'plugins', 'home']) await step(`the page "${page}" is opened`, page === 'git' ? 25 : 10, () => click(`[data-sidebar-nav="${page}"]`));
+  await step('another workspace, and back', 20, async () => {
+    const mine = (await cliJson(['list-workspaces']))?.[0]?.id;
+    await cli(['new-workspace', '--name', 'second']);
+    await sleep(8000);
+    if (mine) await cli(['focus-workspace', mine]);
+  });
+  await step('the app is ended and started again', 45, async () => { await endApp(); await startApp(); await wmuxReady('the app and its daemon answer again'); });
+  await step('the pane of the agent is closed', 15, async () => {
+    const surfaces = await cliJson(['list-surfaces']);
+    const id = (Array.isArray(surfaces) ? surfaces : []).find((x) => x.ptyId === agent)?.id;
+    await cli(['close-surface', String(id)]);
+  });
+  await step('everything is shut down and started again', 60, async () => { await endApp(); await cliByInstalledExe(['daemon', 'stop']); await noDaemon(); await startApp(); await wmuxReady('the app and its daemon answer again'); });
+  saveTraces(out);
+  await read('after');
+  drives.close();
+}
+
+/** No pane at all: single calls at a silent drive, and what a watch sees on one that answers. */
+async function driveCalls(build) {
+  const drives = await networkDrives();
+  await prepare();
+  await runSetup(build);
+  await endApp();
+  for (const line of [drives.mapSilent, drives.mapHealthy]) {
+    const r = await run('net', line.split(' ').slice(1));
+    log(`           ${line}: ${(r.out + r.err).trim()}`);
+  }
+  if (!await drives.throughProxy()) throw new Error('drive Z: does not go through the proxy');
+  await watchOnDrive(drives);
+  await callsOnSilentDrive(drives);
   drives.close();
 }
 

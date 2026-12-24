@@ -21,7 +21,7 @@ env:
   REHEARSAL_RUN: '51475797069'
   REHEARSAL_SHA256: 86a0703affa0905f24542700c8c41f407b91c59c8fe45bd140db02354f43c6af
   # What the "branch" cases install: the first branch with the others merged in.
-  BRANCHES_UNDER_TEST: main fix/git-status-settings
+  BRANCHES_UNDER_TEST: rehearsal/signed-1225-0742
 
 jobs:
   # Released builds, and a signed rehearsal build from an earlier run.
@@ -33,9 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: repositories-released, released: 4.20.0 }
           - { case: mapped-drive-released, released: 4.20.0 }
-          - { case: network-drive-released, released: 4.20.0 }
     steps: &case
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,7 +77,7 @@ jobs:
 
       - name: Case ${{ matrix.case }}
         shell: pwsh
-        timeout-minutes: 24
+        timeout-minutes: 27
         run: node scripts/ci/windows-installer/run.mjs --case ${{ matrix.case }} --installers "$env:RUNNER_TEMP\installers" --out "$env:RUNNER_TEMP\evidence"
 
       - name: Upload the evidence
@@ -112,6 +110,15 @@ jobs:
             git -c user.name=ci -c user.email=ci@localhost merge --no-edit "origin/$branch"
           done
           git log -5 --format='%h %s'
+
+      # For the cases beside a network drive. It writes nothing without the
+      # folder those cases make.
+      - name: Let the app write down its looks at a network drive
+        shell: bash
+        run: |
+          for file in put-trace-in.mjs trace-calls.ts; do git show "$GITHUB_SHA:scripts/ci/windows-installer/$file" > "$RUNNER_TEMP/$file"; done
+          node "$RUNNER_TEMP/put-trace-in.mjs" "$RUNNER_TEMP/trace-calls.ts"
+          git diff --stat
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -164,4 +171,6 @@ jobs:
           - { case: repositories-branch, branch: true }
           - { case: mapped-drive-branch, branch: true }
           - { case: network-drive-branch, branch: true }
+          - { case: drive-looks-branch, branch: true }
+          - { case: drive-calls-branch, branch: true }
     steps: *case

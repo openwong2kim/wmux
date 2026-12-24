@@ -97,8 +97,8 @@ async function says(pty, branch, changes) {
   return { ok: false, detail: `it says ${JSON.stringify(line)}; the app knows ${JSON.stringify(told)}` };
 }
 
-/** `place` in pane `pty`: as it is, with one more file changed, and on another branch. */
-export async function checkPlace(place, pty, expect) {
+/** `place` in pane `pty`: as it is, with one more file changed, on another branch as a person switches it in the pane, and on another one from outside. */
+export async function checkPlace(place, pty, { expect, type }) {
   let changes = place.changed.length;
   let { branch } = place;
   const check = async (when) => {
@@ -111,7 +111,9 @@ export async function checkPlace(place, pty, expect) {
   fs.appendFileSync(path.join(place.folder, 'three'), 'changed\n');
   changes++;
   await check(', one more file changed,');
-  await git(place.folder, 'switch', '-q', '-c', branch = `${branch}-2`);
-  await check(', switched to another branch,');
+  await type(pty, `git switch -q -c ${branch = `${branch}-2`}`);
+  await check(', switched in the pane,');
+  await git(place.folder, 'switch', '-q', '-c', branch = `${branch}-3`);
+  await check(', switched from outside,');
   return async () => { await focus(pty); await check(', looked at again,'); };
 }
