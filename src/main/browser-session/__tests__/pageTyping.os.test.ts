@@ -3,10 +3,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { FrameWorlds, type CdpSend } from '../frameAccess';
-import { insertPageText, pressPageKey } from '../pageTyping';
+import { insertPageText, isPageKey, pressPageKey } from '../pageTyping';
 
 /** A page whose focus sits in `path`: frame ids from the top down. */
-function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = true, seen = true } = {}) {
+function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = true, seen = true, field = true } = {}) {
   const order: string[] = [];
   const at = new Map<number, string>();
   const send = vi.fn(async (method: string, params?: Record<string, unknown>) => {
@@ -20,6 +20,7 @@ function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = 
       return { executionContextId: at.size };
     }
     if (method === 'DOM.describeNode') return { node: { frameId: focus[focus.indexOf(params!.objectId as string) + 1] } };
+    if (method === 'Runtime.evaluate' && String(params!.expression).includes('isContentEditable')) return { result: { value: field } };
     if (method === 'Runtime.evaluate' && String(params!.expression).includes('activeElement')) {
       const id = at.get(params!.contextId as number)!;
       return { result: focus.indexOf(id) + 1 < focus.length ? { objectId: id } : { subtype: 'null' } };
@@ -34,7 +35,9 @@ function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = 
     insertText: vi.fn(async (text: string) => { order.push(`text ${text}`); }),
     sendInputEvent: vi.fn((e: { type: string; keyCode: string }) => { order.push(`${e.type} ${e.keyCode}`); }),
   };
-  return { order, contents, page: { contents: contents as never, send, worlds: new FrameWorlds(send) }, send };
+  const ignore: boolean[] = [];
+  Object.assign(contents, { setIgnoreMenuShortcuts: (on: boolean) => { ignore.push(on); } });
+  return { order, ignore, contents, page: { contents: contents as never, send, worlds: new FrameWorlds(send) }, send };
 }
 
 describe('typing into an in-app tab', () => {
@@ -62,6 +65,59 @@ describe('typing into an in-app tab', () => {
   it('a key the page gave no sign of is an error, not a success', async () => {
     const p = page(['top'], [], { seen: false });
     await expect(pressPageKey(p.page, { keyCode: 'Tab', modifiers: [] })).rejects.toThrow('BROWSER_KEY_NOT_SEEN');
+  });
+
+  it('text is refused, not sent, where no field has the focus', async () => {
+    const p = page(['top'], [], { field: false });
+    await expect(insertPageText(p.page, 'x')).rejects.toThrow('BROWSER_NOTHING_FOCUSED');
+    expect(p.order).toEqual([]);
+  });
+
+  it('a world Chrome no longer knows is made again', async () => {
+    const p = page();
+    const quick = p.send.getMockImplementation() as CdpSend;
+    let dead = true;
+    p.send.mockImplementation(async (m: string, a?: Record<string, unknown>) => {
+      if (dead && m === 'Runtime.evaluate') { dead = false; throw new Error('Cannot find context with specified id'); }
+      return quick(m, a);
+    });
+    await insertPageText(p.page, 'x');
+    expect(p.order).toEqual(['text x']);
+  });
+
+  it('marks its own keys while it gives them, and keeps them from the app\'s menu', async () => {
+    const p = page();
+    const marked: boolean[] = [];
+    p.contents.sendInputEvent.mockImplementation(() => { marked.push(isPageKey(p.contents)); });
+    await pressPageKey(p.page, { keyCode: '0', modifiers: ['control'] });
+    expect([marked, isPageKey(p.contents), p.ignore]).toEqual([[true, true], false, [true, false]]);
+  });
+
+  it('holds a key as long as asked', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = page();
+      const done = pressPageKey(p.page, { keyCode: 'a', modifiers: [], text: 'a' }, 80);
+      await vi.advanceTimersByTimeAsync(79);
+      expect(p.order.at(-1)).toBe('char a');
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      expect(p.order).toContain('keyUp a');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refuses Cmd+V on macOS, sending nothing', async () => {
+    const was = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    try {
+      const p = page();
+      await expect(pressPageKey(p.page, { keyCode: 'v', modifiers: ['meta'] })).rejects.toThrow('Nothing was pressed');
+      expect(p.order).toEqual([]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: was });
+    }
   });
 
   it('Cmd+A selects the page\'s text on macOS only, where the key alone does not', async () => {

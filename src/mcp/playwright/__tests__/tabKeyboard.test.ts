@@ -20,7 +20,7 @@ function handle(html: string) {
   const node = document.body.firstElementChild as HTMLElement;
   node.scrollIntoView = () => undefined;
   if (node.hasAttribute('contenteditable')) { Object.defineProperty(node, 'isContentEditable', { value: true }); node.tabIndex = 0; }
-  return { fill: vi.fn(async () => undefined), evaluate: async <R>(fn: (n: Element) => R) => fn(node) };
+  return { fill: vi.fn(async () => undefined), evaluate: async <R, A>(fn: (n: Element, a: A) => R, a?: A) => fn(node, a as A) };
 }
 
 beforeEach(() => {
@@ -66,15 +66,47 @@ describe('typing into an in-app tab', () => {
   });
 
   it('types nothing into a field that cannot take it, and leaves what is not typed to fill()', async () => {
-    for (const html of ['<input disabled>', '<input readonly>', '<textarea readonly></textarea>']) {
-      await expect(fillElement(inApp(), handle(html), 'x'), html).rejects.toThrow('Nothing was typed');
+    for (const html of ['<input type="number">', '<select></select>', '<p>text</p>']) {
+      const el = handle(html);
+      await expect(fillElement(inApp(), el, '1,200'), html).rejects.toThrow('Nothing was typed');
+      expect(el.fill, html).not.toHaveBeenCalled();
     }
-    for (const html of ['<input type="date">', '<input type="range">', '<select></select>', '<p>text</p>']) {
+    for (const html of ['<input type="date">', '<input type="range">']) {
       const el = handle(html);
       await fillElement(inApp(), el, '2026-12-24');
       expect(el.fill, html).toHaveBeenCalledWith('2026-12-24');
     }
     expect(sent).toEqual([]);
+  });
+
+  it('waits for a field that opens later, and says so when it never does', async () => {
+    vi.useFakeTimers();
+    try {
+      const el = handle('<input disabled>');
+      const later = fillElement(inApp(), el, 'x');
+      await vi.advanceTimersByTimeAsync(300);
+      (document.body.firstElementChild as HTMLInputElement).disabled = false;
+      await vi.advanceTimersByTimeAsync(100);
+      await later;
+      expect(sent.map(([, p]) => p.text)).toEqual(['x']);
+      const never = expect(fillElement(inApp(), handle('<input readonly>'), 'x')).rejects.toThrow('Nothing was typed');
+      await vi.advanceTimersByTimeAsync(11_000);
+      await never;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a label stands for its field: typed here, never through fill()', async () => {
+    const el = handle('<label>Mail <input></label>');
+    await fillElement(inApp(), el, 'x');
+    expect([sent.map(([, p]) => p.text), el.fill.mock.calls]).toEqual([['x'], []]);
+  });
+
+  it('humanlike: holds the keys, and puts in as text what no key types', async () => {
+    await typeHumanlike(inApp(), '', 'a\t😀한', { minDelay: 1, maxDelay: 1 });
+    expect(sent.map(([m, p]) => [m.split('.')[1], p.key ?? p.text])).toEqual([['press', 'a'], ['type', '\t'], ['type', '😀'], ['type', '한']]);
+    expect(sent[0][1].holdMs).toBeGreaterThan(0);
   });
 
   it('leaves a Chrome tab\'s page alone', async () => {

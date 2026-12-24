@@ -143,6 +143,9 @@ describe('parsePageKey', () => {
     expect(parsePageKey('A')).toEqual({ keyCode: 'A', modifiers: ['shift'], text: 'A' });
     expect(parsePageKey('Shift+Enter')).toEqual({ keyCode: 'Enter', modifiers: ['shift'], text: '\r' });
     expect(parsePageKey('Control+Alt+Meta+a')).toEqual({ keyCode: 'a', modifiers: ['alt', 'control', 'meta'] });
+    expect(['Shift+1', 'Shift+/', 'Shift+a'].map((k) => parsePageKey(k).text)).toEqual(['!', '?', 'A']);
+    expect(parsePageKey('Control+KeyA')).toEqual(parsePageKey('Control+a'));
+    expect(parsePageKey('Digit1')).toEqual(parsePageKey('1'));
     expect(() => parsePageKey('abc')).toThrow('browser.type.cdp');
   });
 });

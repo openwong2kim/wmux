@@ -910,7 +910,7 @@ const ADDRESS_MODE_HELP: Record<AddressMode, string> = {
 interface TypeTarget {
   click(): Promise<void>;
   fill(value: string): Promise<void>;
-  evaluate<R>(fn: (node: Element) => R): Promise<R>;
+  evaluate<R, A = undefined>(fn: (node: Element, arg: A) => R, arg?: A): Promise<R>;
 }
 
 /** Reject an address that names no element, or more than one. */

@@ -40,6 +40,7 @@ const NAMED_KEYS: Record<string, NamedKey> = {
   escape: { key: 'Escape', code: 'Escape', vk: 27 },
   esc: { key: 'Escape', code: 'Escape', vk: 27 },
   backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  insert: { key: 'Insert', code: 'Insert', vk: 45 },
   delete: { key: 'Delete', code: 'Delete', vk: 46 },
   del: { key: 'Delete', code: 'Delete', vk: 46 },
   space: { key: ' ', code: 'Space', vk: 32, text: ' ' },
@@ -163,10 +164,15 @@ export function parseKeyPress(key: string): KeyDispatch {
 /** Electron's names (sendInputEvent) for the keys it calls something else. */
 const ELECTRON_NAMES: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space' };
 
+/** What Shift makes of a key that is not a letter, on a US keyboard. */
+const SHIFTED: Record<string, string> = Object.fromEntries([..."1234567890-=[]\\;',./`"].map((c, i) => [c, '!@#$%^&*()_+{}|:"<>?~'[i]]));
+
 /** The same key for an in-app page (browser-session/pageTyping.ts). */
 export function parsePageKey(key: string): PageKey {
-  const { keyDown } = parseKeyPress(key);
-  const name = keyDown.key as string;
+  // Playwright's names for the keys that type: KeyA, Digit1.
+  const { keyDown } = parseKeyPress(key.replace(/(^|\+)(?:Key([A-Z])|Digit(\d))$/, (_m, plus: string, letter?: string, digit?: string) => plus + (letter?.toLowerCase() ?? digit)));
+  let name = keyDown.key as string;
+  let text = keyDown.text as string | undefined;
   const bits = (keyDown.modifiers as number | undefined) ?? 0;
   const modifiers: PageKey['modifiers'] = [];
   if (bits & 1) modifiers.push('alt');
@@ -174,5 +180,9 @@ export function parsePageKey(key: string): PageKey {
   if (bits & 4) modifiers.push('meta');
   // A capital is typed with Shift.
   if (bits & 8 || /^[A-Z]$/.test(name)) modifiers.push('shift');
-  return { keyCode: ELECTRON_NAMES[name] ?? name, modifiers, ...(typeof keyDown.text === 'string' ? { text: keyDown.text } : {}) };
+  if (bits & 8 && SHIFTED[name]) {
+    name = SHIFTED[name];
+    if (text !== undefined) text = name;
+  }
+  return { keyCode: ELECTRON_NAMES[name] ?? name, modifiers, ...(text !== undefined ? { text } : {}) };
 }

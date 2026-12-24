@@ -14,65 +14,80 @@ import { sendScopedBrowserRpc, type BrowserTargetScope } from './browserScope';
 /** The scope of the latest call each in-app page was handed out for. */
 const tabs = new WeakMap<object, BrowserTargetScope>();
 
-const HELD_KEYS = /^(?:Shift|Control|Alt|Meta|ControlOrMeta)(?:Left|Right)?$/;
+/** What a key types on its own; everything else is put in as text. */
+const TYPED_BY_A_KEY = /^[\x20-\x7e\r\n]$/;
+
+function sendKey(page: Page, key: string, holdMs?: number): Promise<unknown> {
+  const named = key === '\n' || key === '\r' ? 'Enter' : key.replace('ControlOrMeta', process.platform === 'darwin' ? 'Meta' : 'Control');
+  return sendScopedBrowserRpc('browser.press.cdp', tabs.get(page) as BrowserTargetScope, { key: named, ...(holdMs && { holdMs: Math.round(holdMs) }) });
+}
+
+/** Types one character in an in-app tab, its key held for `holdMs`. False for
+ *  any other page, where nothing was done. */
+export async function typeCharInTab(page: Page, char: string, holdMs?: number): Promise<boolean> {
+  if (!tabs.has(page)) return false;
+  if (TYPED_BY_A_KEY.test(char)) await sendKey(page, char, holdMs);
+  else await page.keyboard.insertText(char);
+  return true;
+}
 
 /** Sends what `page` types to the in-app tab itself. */
 export function typeThroughMain(page: Page, scope: BrowserTargetScope): void {
   const known = tabs.has(page);
   tabs.set(page, scope);
   if (known) return;
-  const now = () => tabs.get(page) as BrowserTargetScope;
-  const press = async (key: string): Promise<void> => {
-    const named = key === '\n' || key === '\r' ? 'Enter' : key.replace('ControlOrMeta', process.platform === 'darwin' ? 'Meta' : 'Control');
-    await sendScopedBrowserRpc('browser.press.cdp', now(), { key: named });
-  };
-  const insertText = async (text: string): Promise<void> => {
-    if (text !== '') await sendScopedBrowserRpc('browser.type.cdp', now(), { text });
+  // A key held across other calls would go through the app's window.
+  const held = async (key: string): Promise<void> => {
+    throw taggedFailure('not_supported', `${key} cannot be held down in an in-app tab. Nothing was done: do it without modifiers, or use the chrome backend.`, 'none');
   };
   Object.assign(page.keyboard, {
-    press,
-    insertText,
-    type: async (text: string) => { for (const char of text) await press(char); },
-    // A key held across other calls has no way to the tab. One that types is
-    // pressed and released here, so its release later has nothing left to do.
-    down: async (key: string) => {
-      if (HELD_KEYS.test(key)) {
-        throw taggedFailure('not_supported', `${key} cannot be held down in an in-app tab. Nothing was done: do it without modifiers, or use the chrome backend.`, 'none');
-      }
-      await press(key);
+    press: async (key: string) => { await sendKey(page, key); },
+    insertText: async (text: string) => {
+      if (text !== '') await sendScopedBrowserRpc('browser.type.cdp', tabs.get(page) as BrowserTargetScope, { text });
     },
-    up: async () => undefined,
+    type: async (text: string) => { for (const char of text) await typeCharInTab(page, char); },
+    down: held,
+    up: held,
   });
 }
 
 interface Fillable {
   fill(value: string): Promise<void>;
-  evaluate<R>(fn: (node: Element) => R): Promise<R>;
+  evaluate<R, A = undefined>(fn: (node: Element, arg: A) => R, arg?: A): Promise<R>;
 }
+
+/** How long a field may take to become one that can be typed in. */
+const EDITABLE_MS = 10_000;
 
 /** `el.fill(value)`, typed through the page's keyboard in an in-app tab. */
 export async function fillElement(page: Page, el: Fillable, value: string): Promise<void> {
   if (!tabs.has(page)) return el.fill(value);
-  const ready = await el.evaluate((node) => {
+  const select = () => el.evaluate((named, text) => {
+    // A label stands for its field, as in fill().
+    const isField = (n: Element) => /^(?:INPUT|TEXTAREA|SELECT)$/.test(n.nodeName) || (n as HTMLElement).isContentEditable;
+    const node = isField(named) ? named : (named.closest('label')?.control ?? named);
     const field = node as HTMLInputElement;
-    const isInput = node.nodeName === 'INPUT';
-    // Set as a value, not typed: fill() needs no keyboard for these.
-    if (isInput && /^(?:color|date|datetime-local|month|range|time|week)$/.test(field.type)) return 'value';
-    if (isInput && /^(?:button|checkbox|file|hidden|image|radio|reset|submit)$/.test(field.type)) return 'value';
-    if (!isInput && node.nodeName !== 'TEXTAREA' && !(node as HTMLElement).isContentEditable) return 'value';
+    const type = node.nodeName === 'INPUT' ? field.type : '';
+    if (!isField(node) || node.nodeName === 'SELECT') return 'no field';
+    // Set as a value, not typed (or refused by fill() itself): no keyboard.
+    if (/^(?:color|date|datetime-local|month|range|time|week|button|checkbox|file|hidden|image|radio|reset|submit)$/.test(type)) return 'value';
+    if (type === 'number' && Number.isNaN(Number(text))) return 'not a number';
     if (field.disabled || field.readOnly) return 'closed';
-    node.scrollIntoView({ block: 'nearest' });
     field.focus();
     const root = node.getRootNode() as Document | ShadowRoot;
     if (root.activeElement !== node && !node.contains(root.activeElement)) return 'closed';
     node.ownerDocument.execCommand('selectAll');
-    return 'typed';
-  });
-  // Nothing to type into: fill() sets the value, or says what is wrong.
-  if (ready === 'value') return el.fill(value);
-  if (ready !== 'typed') {
-    throw taggedFailure('element_not_interactable', 'The field is disabled, read-only or did not take the focus. Nothing was typed.', 'none');
+    if (text === '') node.ownerDocument.execCommand('delete');
+    return type === 'number' ? 'number' : 'ready';
+  }, value);
+  let ready = await select();
+  for (const until = Date.now() + EDITABLE_MS; ready === 'closed' && Date.now() < until; ready = await select()) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  if (value !== '') return page.keyboard.insertText(value);
-  await el.evaluate((node) => { node.ownerDocument.execCommand('delete'); });
+  if (ready === 'value') return el.fill(value);
+  // The words fill() has for it, which its callers know.
+  if (ready === 'no field') throw taggedFailure('element_not_interactable', 'Element is not an <input>, <textarea> or [contenteditable] element. Nothing was typed.', 'none');
+  if (ready === 'not a number') throw taggedFailure('invalid_params', 'Cannot type text into input[type=number]. Nothing was typed.', 'none');
+  if (ready === 'closed') throw taggedFailure('element_not_interactable', 'The field is disabled, read-only or did not take the focus. Nothing was typed.', 'none');
+  await page.keyboard.insertText(ready === 'number' ? value.trim() : value);
 }

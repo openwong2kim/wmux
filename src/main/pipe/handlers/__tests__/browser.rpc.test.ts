@@ -44,6 +44,7 @@ const mockWebContents = {
   off: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
     wcListeners.get(event)?.delete(fn);
   }),
+  setIgnoreMenuShortcuts: vi.fn(),
   insertText: vi.fn(async (_text: string) => undefined),
   sendInputEvent: vi.fn((_e: { type: string; keyCode: string; modifiers: string[] }) => undefined),
   debugger: {
@@ -1804,9 +1805,9 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
   const debuggerInput = () => (mockWebContents.debugger.sendCommand.mock.calls as unknown[][]).filter((c) => String(c[0]).startsWith('Input.'));
 
   /** One document with the focus in it. */
-  const oneFrame = () => mockWebContents.debugger.sendCommand.mockImplementation((async (method: string) => (
+  const oneFrame = () => mockWebContents.debugger.sendCommand.mockImplementation((async (method: string, params?: { expression?: string }) => (
     method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
-      : method === 'Page.createIsolatedWorld' ? { executionContextId: 1 } : { result: {} })) as never);
+      : method === 'Page.createIsolatedWorld' ? { executionContextId: 1 } : { result: params?.expression?.includes('isContentEditable') ? { value: true } : {} })) as never);
   afterEach(() => { mockWebContents.debugger.sendCommand.mockImplementation(async () => ({})); });
 
   it("browser.press.cdp {key:'z'} presses, types and releases it in the page", async () => {

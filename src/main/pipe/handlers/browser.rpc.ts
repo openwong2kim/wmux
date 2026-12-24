@@ -5489,7 +5489,7 @@ export function registerBrowserRpc(
   /**
    * browser.press.cdp
    * Press a keyboard key in the page (pageTyping.ts).
-   * params: { key: string, surfaceId?: string }
+   * params: { key: string, holdMs?: number, surfaceId?: string }
    */
   registerLeased('browser.press.cdp', async (params, scope) => {
     const key = typeof params['key'] === 'string' ? params['key'] : '';
@@ -5506,7 +5506,8 @@ export function registerBrowserRpc(
     // Unlike the old `char`-only path this synthesizes DOM keydown, and rejects
     // multi-char text with a pointer to browser.type.cdp (issue #353).
     // parsePageKey throwing surfaces as the RPC error.
-    await pressPageKey(typingPageOf(wc), parsePageKey(key));
+    const holdMs = typeof params['holdMs'] === 'number' ? Math.min(Math.max(params['holdMs'], 0), 1_000) : 0;
+    await pressPageKey(typingPageOf(wc), parsePageKey(key), holdMs);
 
     return { ok: true, key };
   });
