@@ -9,6 +9,7 @@ vi.mock('../../../browser-session/BotPages', () => ({ botPagesSupported: () => p
 
 import type { BrowserWindow } from 'electron';
 import { RpcRouter } from '../../RpcRouter';
+import { MASKED_WORLD, personLeaves, personOpens } from '../../../browser-session/maskedReads';
 import { registerBrowserRpc } from '../browser.rpc';
 import { leadsToThisComputer, validateResolvedNavigationUrl } from '../../../security/navigationPolicy';
 import { paneClaimOn } from './claimedCaller';
@@ -121,6 +122,29 @@ const result = (res: unknown) => (res as { result: Record<string, unknown> }).re
 const error = (res: unknown) => (res as { error?: string }).error ?? '';
 
 describe('a browser worker\'s tabs', () => {
+  it('reads a page a person had open in the masked world only, never the page\'s own', async () => {
+    const wc = contents.get(1)! as unknown as { on: unknown; mainFrame: { url: string }; debugger: { sendCommand: ReturnType<typeof vi.fn> } };
+    wc.on = () => undefined;
+    wc.mainFrame.url = 'https://own.example/';
+    const evaluations = () => wc.debugger.sendCommand.mock.calls.filter(([m, p]) => m === 'Runtime.evaluate' && (p as { expression: string }).expression === 'read()')
+      .map(([, p]) => (p as { contextId?: number }).contextId);
+    await send(WORKER, 'browser.evaluate', { expression: 'read()', surfaceId: 'own' });
+    expect(evaluations()).toEqual([undefined]);
+    personOpens(wc as never);
+    personLeaves(wc as never);
+    expect(error(await send(WORKER, 'browser.evaluate', { expression: 'read()', surfaceId: 'own' }))).toBe('');
+    expect(evaluations()).toEqual([undefined, 7]);
+    expect(wc.debugger.sendCommand).toHaveBeenCalledWith('Page.createIsolatedWorld', { frameId: 'top', worldName: MASKED_WORLD });
+    // A world that cannot be made is an error, not a look at the page itself.
+    wc.debugger.sendCommand.mockImplementation(async (m: string) => {
+      if (m === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l2', url: '' } } };
+      if (m === 'Page.createIsolatedWorld') throw new Error('gone');
+      return { result: { value: 'typed' } };
+    });
+    expect(error(await send(WORKER, 'browser.evaluate', { expression: 'read()', surfaceId: 'own' }))).toContain('BROWSER_PAGE_BUSY');
+    expect(evaluations()).toEqual([undefined, 7]);
+  });
+
   it('lists where a person is in the tab they have, not with what', async () => {
     sendToRendererMock.mockImplementation(async () => ({ ok: true, action: 'list', tabs: [{ surfaceId: 'own', url: 'https://a.test/pay?card=4242#x', botId: BOT }] }));
     const url = async () => (result(await send(WORKER, 'browser.tabs', { action: 'list' })).tabs as Array<{ url: string }>)[0].url;

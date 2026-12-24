@@ -12,6 +12,7 @@ import type { BotPageState, BotTab } from '../../shared/botPages';
 import { markAuxiliaryWindow } from '../window/auxiliaryWindows';
 import { FRAME_WORLD_NAME } from './frameAccess';
 import { applyGuestRules, guestPreferences, setOwnSize } from './guestPage';
+import { MASKED_WORLD, personLeaves, personOpens } from './maskedReads';
 import { frameSessionsOf } from './pageTyping';
 
 export interface BotPagesDeps {
@@ -180,6 +181,7 @@ export class BotPages {
         send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, runImmediately: true }),
         // The world an agent's script in a frame runs in has commands of its own.
         send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, worldName: FRAME_WORLD_NAME, runImmediately: true }),
+        send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, worldName: MASKED_WORLD, runImmediately: true }),
         send('Page.setInterceptFileChooserDialog', { enabled: !this.pages.get(surfaceId)?.shownIn }),
       ]);
     };
@@ -213,6 +215,7 @@ export class BotPages {
     const [width, height] = win.getContentSize();
     if (entry.shownIn !== win) {
       entry.shownIn = win;
+      personOpens(entry.page);
       win.contentView.addChildView(entry.view);
       // A person may choose a file: they see the page that asks.
       this.interceptFiles(entry.page, false);
@@ -230,6 +233,7 @@ export class BotPages {
     entry.shownIn = undefined;
     this.deps.seen(surfaceId, false);
     if (entry.page.isDestroyed()) return;
+    personLeaves(entry.page);
     entry.host.contentView.addChildView(entry.view);
     this.lay(entry.view, PAGE, 0);
     this.interceptFiles(entry.page, true);

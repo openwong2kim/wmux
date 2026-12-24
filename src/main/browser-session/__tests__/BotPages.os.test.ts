@@ -195,7 +195,7 @@ describe('BotPages', () => {
     page.handlers.get('debugger')!({}, 'Target.attachedToTarget', { sessionId: 'far', targetInfo: { targetId: 'f' } });
     await vi.waitFor(() => expect(page.debugger.sendCommand).toHaveBeenLastCalledWith('Runtime.runIfWaitingForDebugger', {}, 'far'), { timeout: 5_000 });
     expect(page.debugger.sendCommand.mock.calls.filter((c) => c[2] === 'far').map(([m]) => m)).toEqual([
-      'Page.enable', 'Page.addScriptToEvaluateOnNewDocument', 'Page.addScriptToEvaluateOnNewDocument', 'Page.setInterceptFileChooserDialog', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger',
+      'Page.enable', 'Page.addScriptToEvaluateOnNewDocument', 'Page.addScriptToEvaluateOnNewDocument', 'Page.addScriptToEvaluateOnNewDocument', 'Page.setInterceptFileChooserDialog', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger',
     ]);
     page.handlers.get('debugger')!({}, 'Page.fileChooserOpened', {});
     expect(deps.refused.mock.calls).toEqual([['s1', 'sign-in question', 'example.com'], ['s1', 'file chooser', '']]);
