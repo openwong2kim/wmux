@@ -94,6 +94,7 @@ function rig(opts: { signedIn?: boolean; wakeTainted?: boolean; guest?: boolean 
     wakeTainted: () => opts.wakeTainted ?? false,
     guestWake: () => opts.guest ?? false,
     ownerCard: () => state.proof,
+    ownerWords: () => 'learn this',
   });
   const teach = (raw: Record<string, unknown> = {}) => (handlers.get('skill.propose') as (r: unknown, c?: RpcContext) => Promise<Record<string, unknown>>)({ name: 'report', content: SKILL, reason: 'you asked', ...raw }, asBot);
   const setRoutine = (raw: Record<string, unknown>) => (handlers.get('routine.set') as (r: unknown, c?: RpcContext) => Promise<Record<string, unknown>>)(raw, asBot);

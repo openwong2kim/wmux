@@ -68,6 +68,8 @@ export function SkillFileReader({ files, diff, lines, moreLines, t, onLeft }: { 
     if (at) {
       jumped.current = true;
       textRef.current?.querySelector<HTMLElement>('[data-line-shown]')?.scrollIntoView({ block: 'center' });
+      // The keyboard goes on in the text, not through the rest of the list.
+      textRef.current?.focus({ preventScroll: true });
     }
     atEnd();
     // Also when the text starts to fit as the window grows.

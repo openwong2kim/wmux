@@ -85,6 +85,7 @@ describe('SkillWindow', () => {
       act(() => q('[data-skill-window-line="steps.md:2"]').click());
       expect(q('[data-line-shown]').textContent).toBe('B.\n');
       expect(into).toHaveBeenCalled();
+      expect(document.activeElement).toBe(id('skill-window-text'));
       expect(id('skill-window-left').textContent).toContain('leftToRead(2)');
       // At the end by a jump: not read, until it is read from its start.
       toEnd();

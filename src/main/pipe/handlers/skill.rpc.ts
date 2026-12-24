@@ -232,8 +232,9 @@ async function proposeLongSkill(
 async function tellOfLong(reviews: SkillReviewStore, r: SkillReview, deps: Pick<SkillHandlerDeps, 'noteLong'>): Promise<boolean> {
   if (r.cardId) return true;
   const line = await deps.noteLong?.(r.workspaceId, r.threadId, r).catch(() => null);
-  if (!line) return false;
   const now = reviews.open(r.id);
+  // The same proposal, made twice at once, may have been told by the other call.
+  if (!line) return !!now?.cardId;
   if (now && !now.cardId && reviews.noted(r.id, line)) return true;
   closeSkillLine({ ...r, cardId: line });
   return !!now?.cardId;
@@ -296,9 +297,9 @@ function proposeOwnerAskedSkill(
     if (had?.state === 'waiting' && had.name === name && had.hash === prep.hash && reviews) return tellOfLong(reviews, had, deps).then((told) => (told ? { ok: true, pending: true, duplicate: true, message: SKILL_PENDING_LONG } : refuse('write_failed', SKILL_NOT_TOLD)));
     if (had) return refuse(had.state === 'waiting' ? 'too_many' : 'not_pending', had.state === 'waiting' ? SKILL_ONE_PER_MESSAGE : SKILL_ANSWERED);
     if (deps.reviews?.()?.waits(bot.botId, name)) return refuse('not_authorized', SKILL_NAME_WAITS);
+    // A suggestion of the bot's that the owner only sent on asks for no skill.
+    if (!(deps.ownerWords ?? runningOwnerWords)(bot.botId).trim()) return heldBack(refused);
     if (long) {
-      // The owner's own words, not a suggestion of the bot's they sent on.
-      if (!(deps.ownerWords ?? runningOwnerWords)(bot.botId).trim()) return heldBack(refused);
       if (waiting?.state === 'pending') return refuse('not_authorized', SKILL_NAME_WAITS);
       const bytes = [files.content, ...files.references.map((x) => x.content)].reduce((n, x) => n + Buffer.byteLength(x, 'utf8'), 0);
       if (bytes > SKILL_WINDOW_LIMITS.OUTSIDE_BYTES_MAX) return refuse('too_large', SKILL_OUTSIDE_TOO_LONG);
