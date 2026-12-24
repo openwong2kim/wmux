@@ -1,0 +1,81 @@
+name: Windows installer check
+# What the Windows Setup does to a wmux that is running: over an older release,
+# over a build with the same version number, back again, at uninstall, and when
+# only the daemon dies. scripts/ci/windows-installer/run.mjs says what each
+# case does. It installs wmux for the runner's own user, with no data suffix,
+# so it belongs on a disposable machine only.
+#
+# Temporary: runs on pushes to its own branch and nowhere else.
+on:
+  push:
+    branches:
+      - ci/windows-installer-check
+
+concurrency:
+  group: windows-installer-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installer:
+    name: case ${{ matrix.case }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: a, released: 4.13.0 }
+          - { case: b, released: 4.20.0 }
+          - { case: c, released: 4.20.0 }
+          - { case: c-shutdown-first, released: 4.20.0 }
+          - { case: d }
+          - { case: e-keep-off }
+          - { case: e-keep-on }
+    steps:
+      # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '>=24.21.0 <25'
+
+      # Two installers carry the same file name, so each build gets a folder.
+      # run.mjs checks each one's SHA-256 before it starts it.
+      - name: Fetch the installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASED: ${{ matrix.released }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installers = "$env:RUNNER_TEMP\installers"
+          if ($env:RELEASED) {
+            gh release download "v$env:RELEASED" -R openwong2kim/wmux -p "wmux-$env:RELEASED.Setup.exe" -D "$installers\$env:RELEASED"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          gh run download 51475797069 -n wmux-windows -R openwong2kim/wmux -D "$env:RUNNER_TEMP\artifact"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force "$installers\rehearsal" | Out-Null
+          Get-ChildItem "$env:RUNNER_TEMP\artifact" -Recurse -Filter 'wmux-4.20.0.Setup.exe' | Select-Object -First 1 | Move-Item -Destination "$installers\rehearsal"
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\artifact"
+          Get-ChildItem $installers -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Case ${{ matrix.case }}
+        shell: pwsh
+        timeout-minutes: 24
+        run: node scripts/ci/windows-installer/run.mjs --case ${{ matrix.case }} --installers "$env:RUNNER_TEMP\installers" --out "$env:RUNNER_TEMP\evidence"
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-${{ matrix.case }}
+          path: ${{ runner.temp }}\evidence
+          if-no-files-found: warn
+          retention-days: 14
