@@ -8,7 +8,7 @@ terminal state (CWD, git branch) without polling.
 | OSC Code | Purpose | Format |
 |----------|---------|--------|
 | 7 | Current working directory | `\x1b]7;file://hostname/path\x07` |
-| 7727 | Git branch (wmux custom) | `\x1b]7727;branch-name\x07` |
+| 7727 | Git branch (wmux custom; PowerShell on Windows and Git Bash leave it to the host's own watcher) | `\x1b]7727;branch-name\x07` |
 
 ## Per-shell strategy
 
