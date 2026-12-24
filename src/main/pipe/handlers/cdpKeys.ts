@@ -11,6 +11,8 @@
 // Playwright's USKeyboardLayout is the reference behavior; only the keys the MCP
 // browser tools actually press are tabled here.
 
+import type { PageKey } from '../../browser-session/pageTyping';
+
 /** CDP Input.dispatchKeyEvent modifier bitmask. */
 const MODIFIER_BITS: Record<string, number> = {
   alt: 1,
@@ -156,4 +158,21 @@ export function parseKeyPress(key: string): KeyDispatch {
       `(Enter, Tab, Escape, Arrow*, Home, End, F1–F12, …), or a modifier combo ` +
       `(Control+a). To type multi-character text, use browser.type.cdp / browser_type instead.`,
   );
+}
+
+/** Electron's names (sendInputEvent) for the keys it calls something else. */
+const ELECTRON_NAMES: Record<string, string> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space' };
+
+/** The same key for an in-app page (browser-session/pageTyping.ts). */
+export function parsePageKey(key: string): PageKey {
+  const { keyDown } = parseKeyPress(key);
+  const name = keyDown.key as string;
+  const bits = (keyDown.modifiers as number | undefined) ?? 0;
+  const modifiers: PageKey['modifiers'] = [];
+  if (bits & 1) modifiers.push('alt');
+  if (bits & 2) modifiers.push('control');
+  if (bits & 4) modifiers.push('meta');
+  // A capital is typed with Shift.
+  if (bits & 8 || /^[A-Z]$/.test(name)) modifiers.push('shift');
+  return { keyCode: ELECTRON_NAMES[name] ?? name, modifiers, ...(typeof keyDown.text === 'string' ? { text: keyDown.text } : {}) };
 }

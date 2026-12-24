@@ -24,6 +24,7 @@ import {
   RESNAPSHOT as SMART_RESNAPSHOT,
 } from '../dom-intelligence';
 import { typeHumanlike } from '../human-typing';
+import { fillElement } from '../tabKeyboard';
 import type { RpcFrameRef } from '../rpcFrames';
 import { evaluateIsolated } from '../isolated-eval';
 import {
@@ -270,9 +271,9 @@ function notNativeSelect(ref: string): string {
 }
 
 /** Fill one field; a native `<select>`, which takes a choice and no text, is sent to the tool for it. */
-async function fillField(el: TypeTarget, value: string): Promise<void> {
+async function fillField(page: Page, el: TypeTarget, value: string): Promise<void> {
   try {
-    await el.fill(value);
+    await fillElement(page, el, value);
   } catch (error) {
     if (!/Element is not an <input>/.test(String(error))) throw error;
     if (!(await el.evaluate((node) => node.nodeName === 'SELECT').catch(() => false))) throw error;
@@ -1136,7 +1137,7 @@ async function typeIntoTarget(
         await el.click();
         await typeHumanlike(page, '', segment);
       } else {
-        await el.fill(segment);
+        await fillElement(page, el, segment);
       }
       continue;
     }
@@ -1863,7 +1864,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
               if (page) {
                 const el = await resolveTypeTarget(page, addr, refNotes);
                 isPassword[i] = await isPasswordElement(el);
-                await effect.dispatch(() => fillField(el, field.value));
+                await effect.dispatch(() => fillField(page, el, field.value));
               } else {
                 const rpcSelector = rpcSelectorFor(addr, scope);
                 isPassword[i] = await rpcIsPasswordElement(rpcSelector, scope);

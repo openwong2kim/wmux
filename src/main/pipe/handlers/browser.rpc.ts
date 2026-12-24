@@ -119,7 +119,8 @@ import { WebviewCdpManager } from '../../browser-session/WebviewCdpManager';
 import { BrowserCaptureManager } from '../../browser-session/BrowserCaptureManager';
 import { validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
-import { parseKeyPress } from './cdpKeys';
+import { parsePageKey } from './cdpKeys';
+import { insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
   BROWSER_TABS_SCOPES,
@@ -1295,6 +1296,10 @@ function frameWorldsOf(wc: WebContents): FrameWorlds {
     frameWorldsByGuest.set(wc, worlds);
   }
   return worlds;
+}
+
+function typingPageOf(wc: WebContents): TypingPage {
+  return { contents: wc, send: cdpSendOf(wc), worlds: frameWorldsOf(wc) };
 }
 
 /** The frame a call names, from its params, or undefined for the top document. */
@@ -5226,7 +5231,7 @@ export function registerBrowserRpc(
 
   /**
    * browser.type.cdp
-   * Type text into the currently focused element via CDP Input events.
+   * Type text into the page's own focused element (pageTyping.ts).
    * This simulates real keyboard input, which works with React/controlled inputs.
    * params: { text: string, surfaceId?: string }
    */
@@ -5241,8 +5246,8 @@ export function registerBrowserRpc(
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.type.cdp: WebContents unavailable');
 
-    // Use Input.insertText for reliable text input (handles CJK, React inputs, etc.)
-    await wc.debugger.sendCommand('Input.insertText', { text });
+    // As one insertion: handles CJK, React inputs, etc.
+    await insertPageText(typingPageOf(wc), text);
     return { ok: true, text };
   });
 
@@ -5483,7 +5488,7 @@ export function registerBrowserRpc(
 
   /**
    * browser.press.cdp
-   * Press a keyboard key via CDP Input events.
+   * Press a keyboard key in the page (pageTyping.ts).
    * params: { key: string, surfaceId?: string }
    */
   registerLeased('browser.press.cdp', async (params, scope) => {
@@ -5497,13 +5502,11 @@ export function registerBrowserRpc(
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.press.cdp: WebContents unavailable');
 
-    // Build real keyDown/keyUp descriptors (printable chars, named keys, and
-    // modifier combos). Unlike the old `char`-only path this synthesizes DOM
-    // keydown, and rejects multi-char text with a pointer to browser.type.cdp
-    // (issue #353). parseKeyPress throwing surfaces as the RPC error.
-    const { keyDown, keyUp } = parseKeyPress(key);
-    await wc.debugger.sendCommand('Input.dispatchKeyEvent', keyDown);
-    await wc.debugger.sendCommand('Input.dispatchKeyEvent', keyUp);
+    // Real keydown/keyup (printable chars, named keys, and modifier combos).
+    // Unlike the old `char`-only path this synthesizes DOM keydown, and rejects
+    // multi-char text with a pointer to browser.type.cdp (issue #353).
+    // parsePageKey throwing surfaces as the RPC error.
+    await pressPageKey(typingPageOf(wc), parsePageKey(key));
 
     return { ok: true, key };
   });

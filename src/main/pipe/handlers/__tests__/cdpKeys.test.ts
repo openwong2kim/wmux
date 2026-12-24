@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseKeyPress } from '../cdpKeys';
+import { parseKeyPress, parsePageKey } from '../cdpKeys';
 
 // Pure parsing coverage for the browser.press.cdp key table (#353). The bug was
 // that ordinary keys never produced a DOM keydown; these assert the descriptors
@@ -132,5 +132,17 @@ describe('parseKeyPress — rejects', () => {
 
   it('throws on empty input', () => {
     expect(() => parseKeyPress('')).toThrow(/empty key/i);
+  });
+});
+
+describe('parsePageKey', () => {
+  it('names each key as Electron does, with what it types and the keys held', () => {
+    expect(parsePageKey('Enter')).toEqual({ keyCode: 'Enter', modifiers: [], text: '\r' });
+    expect(parsePageKey('ArrowLeft')).toEqual({ keyCode: 'Left', modifiers: [] });
+    expect(parsePageKey('Space')).toEqual({ keyCode: 'Space', modifiers: [], text: ' ' });
+    expect(parsePageKey('A')).toEqual({ keyCode: 'A', modifiers: ['shift'], text: 'A' });
+    expect(parsePageKey('Shift+Enter')).toEqual({ keyCode: 'Enter', modifiers: ['shift'], text: '\r' });
+    expect(parsePageKey('Control+Alt+Meta+a')).toEqual({ keyCode: 'a', modifiers: ['alt', 'control', 'meta'] });
+    expect(() => parsePageKey('abc')).toThrow('browser.type.cdp');
   });
 });
