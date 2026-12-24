@@ -57,12 +57,12 @@ describe('a browser tab behind another one', () => {
   it('leaves the layout, a bot\'s own tab only the view: its worker goes on in it', () => {
     const styleOf = (partition: string, isActive: boolean) => {
       render(React.cloneElement(panel(partition), { isActive }));
-      const { display, visibility } = (container.firstElementChild as HTMLElement).style;
+      const { display, opacity } = (container.firstElementChild as HTMLElement).style;
       act(() => { root.unmount(); });
-      return [display, visibility];
+      return [display, opacity];
     };
     expect(styleOf('persist:wmux-default', false)).toEqual(['none', '']);
-    expect(styleOf('persist:wmux-bot-0000beef', false)).toEqual(['flex', 'hidden']);
+    expect(styleOf('persist:wmux-bot-0000beef', false)).toEqual(['flex', '0.001']);
     expect(styleOf('persist:wmux-bot-0000beef', true)).toEqual(['flex', '']);
     render(panel('persist:wmux-default'));
   });

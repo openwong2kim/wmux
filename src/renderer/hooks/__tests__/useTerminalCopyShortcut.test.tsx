@@ -185,13 +185,14 @@ describe('useTerminalCopyShortcut — DOM glue', () => {
     expect(ev.defaultPrevented).toBe(false);
   });
 
-  it('does not copy from a terminal hidden with visibility alone (a workspace that holds a bot\'s tab)', () => {
+  it('does not copy from a terminal kept drawn but unseen (a workspace that holds a bot\'s tab)', () => {
     const el = addTerminal('pty-term', 'old selection out of sight', true).element!;
-    // As Chromium answers for visibility:hidden: visible unless asked about it.
-    el.checkVisibility = ((o?: { visibilityProperty?: boolean }) => o?.visibilityProperty !== true) as Element['checkVisibility'];
+    el.parentElement!.setAttribute('inert', '');
     mocks.activePtyId = 'pty-term';
     focusComposer();
-    expect(pressCtrlC().defaultPrevented).toBe(false);
+    const prevented = pressCtrlC().defaultPrevented;
+    el.parentElement!.removeAttribute('inert');
+    expect(prevented).toBe(false);
   });
 
   it('does nothing while another rail page covers the terminals', () => {

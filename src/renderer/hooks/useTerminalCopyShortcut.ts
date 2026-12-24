@@ -125,7 +125,7 @@ export function useTerminalCopyShortcut(): void {
           const visible =
             !!el &&
             (typeof el.checkVisibility === 'function'
-              ? el.checkVisibility({ visibilityProperty: true })
+              ? el.checkVisibility({ visibilityProperty: true }) && !el.closest('[inert]')
               : el.offsetParent !== null);
           if (!visible) continue;
           selections.push({ ptyId, selection: terminal.getSelection() });

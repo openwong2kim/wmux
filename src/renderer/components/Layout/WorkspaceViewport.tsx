@@ -18,6 +18,7 @@ import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { botOfBrowserPartition } from '../../../shared/botBrowser';
 import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
+import { UNSEEN_LIVE_STYLE } from '../../utils/unseenLive';
 import PaneContainer from '../Pane/PaneContainer';
 import { ALL_PANE_CORNERS } from '../Pane/paneCorners';
 import { multiviewGridStyle, type MultiviewArrangement } from '../../utils/multiviewGrid';
@@ -54,16 +55,16 @@ export const WorkspaceSlot = memo(function WorkspaceSlot({
 }) {
   const shown = isActive && !railCovered;
   // A bot's worker clicks and types in its tab while nobody looks at this
-  // workspace. A page under `display: none` that was never shown has no size,
-  // so nothing in it can be clicked: hidden this way it keeps one.
+  // workspace (UNSEEN_LIVE_STYLE).
   const keepsLayout = !shown && holdsBotTab(workspace);
   return (
     <div
+      inert={keepsLayout || undefined}
       style={{
         position: 'absolute',
         inset: 0,
         display: shown || keepsLayout ? 'flex' : 'none',
-        ...(keepsLayout ? { visibility: 'hidden' as const } : {}),
+        ...(keepsLayout ? UNSEEN_LIVE_STYLE : {}),
         flexDirection: 'column',
       }}
     >
