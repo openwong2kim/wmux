@@ -478,10 +478,11 @@ describe('one step back', () => {
     expect(openSkillWindow(r.deps, { kind: 'back', botId: A, name: 'login' }, WIN)).toMatchObject({ ok: false });
     const file = path.join(dir, 'factory', 'skill-earlier', `${A}.json`);
     expect(fs.readFileSync(file, 'utf8')).not.toContain('abcdefgh');
-    const files = (n: number) => ({ content: md(`s-${n}`, '1.0.0', 'x'.repeat(15_000)), references: [] });
-    for (let n = 0; n < 80; n += 1) expect(r.earlier.keep(A, { name: `s-${n}`, version: '1.0.0', at: n, replacedBy: 'h', hash: skillHash(files(n)), files: files(n) })).toBe(true);
+    const files = (n: number) => ({ content: md(`s-${n}`, '1.0.0', 'x'.repeat(100_000)), references: [] });
+    for (let n = 0; n < 14; n += 1) expect(r.earlier.keep(A, { name: `s-${n}`, version: '1.0.0', at: n, replacedBy: 'h', hash: skillHash(files(n)), files: files(n) })).toBe(true);
     expect(fs.statSync(file).size).toBeLessThan(SKILL_WINDOW_LIMITS.EARLIER_BYTES_PER_BOT * 1.2);
-    expect(r.earlier.info(A).at(-1)?.name).toBe('s-79');
+    expect(r.earlier.info(A).at(-1)?.name).toBe('s-13');
+    expect(r.earlier.info(A).some((x) => x.name === 's-0')).toBe(false);
     r.long();
     r.store.removeBot(A);
     expect(fs.existsSync(file)).toBe(false);
