@@ -147,6 +147,8 @@ export interface FactoryBotPort {
   setAvatar?(botId: string, avatar: string | null): Promise<FactoryBotAvatarSetResult>;
   /** Absent: "Add bot" suggests no repository (the owner picks a folder). */
   suggestRepo?(workspaceId: string): Promise<FactoryBotRepoSuggestion>;
+  /** What a folder the owner picked is. Absent: main says it at the add. */
+  checkRepo?(folder: string): Promise<FactoryBotRepoSuggestion>;
   /** Absent: the Archive keeps every deleted bot's 1:1. Takes one out (its
    *  messages and its name on them stay). */
   clearRemoved?(botId: string): Promise<FactoryBotClearRemovedResult>;
@@ -229,6 +231,7 @@ interface FactoryBridge {
   pickBotAvatar?: () => Promise<FactoryBotAvatarPickResult>;
   setBotAvatar?: (botId: string, avatar: string | null) => Promise<FactoryBotAvatarSetResult>;
   suggestBotRepo?: (workspaceId: string) => Promise<FactoryBotRepoSuggestion>;
+  checkBotRepo?: (folder: string) => Promise<FactoryBotRepoSuggestion>;
   clearRemovedBot?: (botId: string) => Promise<FactoryBotClearRemovedResult>;
   getSettings?: () => Promise<FactorySettingsView>;
   setSettings?: (patch: Partial<FactorySettingsView>) => Promise<FactorySettingsView | null>;
@@ -280,6 +283,7 @@ export function bridgeBotPort(): FactoryBotPort {
     ...(b.pickBotAvatar ? { pickAvatar: b.pickBotAvatar } : {}),
     ...(b.setBotAvatar ? { setAvatar: b.setBotAvatar } : {}),
     ...(b.suggestBotRepo ? { suggestRepo: b.suggestBotRepo } : {}),
+    ...(b.checkBotRepo ? { checkRepo: b.checkBotRepo } : {}),
     ...(b.clearRemovedBot ? { clearRemoved: b.clearRemovedBot } : {}),
     ...(b.stopAll ? { stopAll: b.stopAll } : {}),
     ...(b.stopBot ? { stopBot: b.stopBot } : {}),

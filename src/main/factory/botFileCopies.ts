@@ -17,7 +17,11 @@ import { contentHash } from './botFileRecords';
 
 export const BOT_FILE_COPY_LIMITS = Object.freeze({ FILE_BYTES: 20 * 1024 * 1024, BOT_BYTES: 500 * 1024 * 1024, KEEP_MS: 30 * 24 * 3600_000, SWEEP_EVERY_MS: 24 * 3600_000 });
 
+
 const rootOf = (wmuxDir: string): string => path.join(wmuxDir, 'factory', 'bot-file-copies');
+
+/** Where a bot's copies are. */
+export const botFileCopiesDir = (wmuxDir: string, botId: string): string => path.join(rootOf(wmuxDir), botId);
 
 /** What a bot's copies take up. */
 function usedBytes(dir: string): number {
@@ -33,7 +37,7 @@ export function keepOwnersVersion(wmuxDir: string, botId: string, rel: string, a
   try {
     if (fs.statSync(abs).size > BOT_FILE_COPY_LIMITS.FILE_BYTES) return `it is over ${BOT_FILE_COPY_LIMITS.FILE_BYTES / 1024 / 1024} MB, too big to keep a copy of; save a new file instead`;
     const data = fs.readFileSync(abs);
-    const dir = path.join(rootOf(wmuxDir), botId);
+    const dir = botFileCopiesDir(wmuxDir, botId);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const hash = contentHash(data);
     const file = path.join(dir, `${contentHash(rel.split(path.sep).join('/')).slice(0, 32)}-${hash.slice(0, 32)}`);

@@ -22,7 +22,7 @@ import { wrapHandler } from '../wrapHandler';
 import { getBotStore } from '../../factory/botStore';
 import { getBotRuntime, type BotRuntime } from '../../factory/BotRuntime';
 import { getFactorySettings, getFactorySettingsStore, type FactorySettings } from '../../factory/factorySettings';
-import { createBotFromFolder, createTeamFromFolder, greetNewBot, suggestBotRepo, type BotRepoDeps, type BotRepoSuggestDeps } from '../../factory/botCreate';
+import { createBotFromFolder, createTeamFromFolder, greetNewBot, checkPickedRepo, suggestBotRepo, type BotRepoDeps, type BotRepoSuggestDeps } from '../../factory/botCreate';
 import { runFromCard, type FreshRunResult } from '../../factory/freshRun';
 import { getRoomWriter } from '../../factory/roomWriter';
 import { getWakeQueue } from '../../factory/wakeQueue';
@@ -536,6 +536,18 @@ export function factoryBotSuggestRepoHandler(
   };
 }
 
+/** FACTORY_BOT_CHECK_REPO's body: the sender check, then what the folder the
+ *  owner picked is (as the create that names it would find). */
+export function factoryBotCheckRepoHandler(
+  getWindow: () => BrowserWindow | null,
+  deps: BotRepoSuggestDeps = {},
+): (e: { sender?: unknown; senderFrame?: unknown }, req: unknown) => Promise<FactoryBotRepoSuggestion> {
+  return async (e, req) => {
+    if (!isMainWindowSender(e, getWindow())) return { ok: false, code: 'operator_only' };
+    return checkPickedRepo(req && typeof req === 'object' ? (req as { folder?: unknown }).folder : undefined, deps);
+  };
+}
+
 /** The picker over Electron: the open dialog on the main window, the file's
  *  size, `nativeImage` as the decoder. An isolated instance
  *  (WMUX_DATA_SUFFIX) started with WMUX_TEST_AVATAR_FILE takes that file
@@ -748,6 +760,7 @@ export function registerFactoryHandlers(
     IPC.FACTORY_BOT_PICK_AVATAR,
     IPC.FACTORY_BOT_SET_AVATAR,
     IPC.FACTORY_BOT_SUGGEST_REPO,
+    IPC.FACTORY_BOT_CHECK_REPO,
     IPC.FACTORY_BOT_CLEAR_REMOVED,
     IPC.FACTORY_STOP_ALL,
     IPC.FACTORY_STOP_BOT,
@@ -826,6 +839,7 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_BOT_SET_AVATAR, wrapHandler(IPC.FACTORY_BOT_SET_AVATAR, factoryBotSetAvatarHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_BOT_SUGGEST_REPO, wrapHandler(IPC.FACTORY_BOT_SUGGEST_REPO, factoryBotSuggestRepoHandler(getWindow, suggestDeps)));
+  ipcMain.handle(IPC.FACTORY_BOT_CHECK_REPO, wrapHandler(IPC.FACTORY_BOT_CHECK_REPO, factoryBotCheckRepoHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_BOT_CLEAR_REMOVED, wrapHandler(IPC.FACTORY_BOT_CLEAR_REMOVED, factoryBotClearRemovedHandler(getWindow)));
 
