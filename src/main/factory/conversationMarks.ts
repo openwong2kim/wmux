@@ -52,8 +52,8 @@ const heldForWake = new Set<string>();
  *  (thrown away with it). */
 const ids = new Map<string, string>();
 const ofWake = new Set<string>();
-/** Of those, a routine's own: it starts clean, and what it writes is words
- *  from another conversation like any other (no CardMarks.ofWake). */
+/** Of those, a routine's own: it starts clean, with a hand-read record of its
+ *  own. Its cards stay in the bot's prompts as a mail's do (cardMarkNews). */
 const routineOwn = new Set<string>();
 /** maybeSignedIn of a wake's own conversation, gone with it. */
 const maybeOfWake = new Set<string>();
@@ -114,7 +114,7 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const maybe = maybeSignedInNoted(botId);
   const tainted = signedIn || m?.tainted === true;
   if (!conversation || (!tainted && !maybe)) return undefined;
-  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) && !routineOwn.has(botId) ? { ofWake: true as const } : {}) };
+  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
 }
 
 /** The marks of what a bot asked wmux to write, once the wait before writing

@@ -405,16 +405,18 @@ describe('BotRuntime', () => {
       expect(conversationMaybeSignedIn(id)).toBe(true);
     });
     expect(getHandReads().mayDrive(id, 'pane-y', true).ok).toBe(true);
-    // Its words are another conversation's: left out of the next prompts.
-    expect(shown[0].marks).toEqual({ botId: id, conversation: expect.any(String), tainted: true });
-    await run(3, () => { expect(conversationMaybeSignedIn(id)).toBe(false); expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Words from a page'); });
+    // Its cards stay in the next prompts and mark nobody; one that may hold a
+    // signed-in task's data keeps its reader off the web.
+    expect(shown[0].marks).toEqual({ botId: id, conversation: expect.any(String), tainted: true, ofWake: true });
+    await run(3, () => { expect(conversationMaybeSignedIn(id)).toBe(false); expect(r.adapters.at(-1)!.prompts.at(-1)).toContain('Words from a page'); });
     expect(r.sessions.get(id)).toEqual(saved);
     // The owner's words still go to the bot's own.
     must(r.runtime.wake(id, { threadId: 'general' }));
     await settle(10);
     expect(r.adapters.at(-1)!.started?.resumeSessionId).toBe(saved?.sessionId);
-    expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Words from a page');
+    expect(r.adapters.at(-1)!.prompts.at(-1)).toContain('Words from a page');
     expect(conversationMaybeSignedIn(id)).toBe(false);
+    expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
     r.adapters.at(-1)!.end();
     await settle(10);
   });
