@@ -23,8 +23,10 @@ export type WakeReason =
    *  the room's oldest bot, which answers a greeting or a question to
    *  everyone when no other bot's job covers it. `suggestion`: the owner
    *  sent a look-around suggestion's words (Start): they came from what the
-   *  bot read, so the wake is outside-tainted (wakeTaint.ts). */
-  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string }
+   *  bot read, so the wake is outside-tainted (wakeTaint.ts). `fresh`: the
+   *  owner sent the message again to a new conversation, in place of the one
+   *  with this id (main/factory/freshRun.ts). */
+  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string; fresh?: string }
   | { kind: 'schedule'; scheduleId: string }
   | { kind: 'manual'; by: 'human' }
   /** One firing of the bot's own routine (shared/botRoutine.ts). `dueAt`
@@ -51,7 +53,7 @@ export type WakeReason =
    *  guest provenance (wakeTaint.ts); absent reads as unknown unless clean.
    *  `wakeKind`: a signed-in request's (fanout.rpc.ts), the reason kind of
    *  the wake that asked for it. */
-  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind }
+  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedBy?: string }
   /** An outside agent's message named this bot (shared/guestBots.ts):
    *  `cardId` is its `guest` card, `text` what it said (redacted). Always
    *  tainted (wakeTaint.ts): nothing this wake starts merges without the
@@ -91,7 +93,7 @@ export interface HeldFanoutArgs {
 export function wakeReasonDedupeKey(r: WakeReason): string | null {
   switch (r.kind) {
     case 'handoff': return `handoff:${r.handoffId}`;
-    case 'human': return r.clientMessageId ? `human:${r.clientMessageId}` : null;
+    case 'human': return r.clientMessageId ? `human:${r.clientMessageId}${r.fresh ? `:fresh:${r.fresh}` : ''}` : null;
     case 'routine': return `routine:${r.routineId}:${r.dueAt}`;
     case 'mention': return `mention:${r.cardId}`;
     case 'intro': return 'intro';

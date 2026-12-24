@@ -30,6 +30,7 @@ vi.mock('../../../factory/conversationMarks', () => ({
   signedInHeldForWake: () => h.heldForWake,
   conversationTainted: () => false,
   setHandReadHooks: () => undefined,
+  noteMarkRefusal: () => undefined,
 }));
 vi.mock('../../../factory/routines', () => ({ getRoutineStore: () => ({ get: () => ({ author: h.routineAuthor }) }) }));
 vi.mock('../routine.rpc', () => ({ turnOnOwnerWords: () => h.ownerWords }));

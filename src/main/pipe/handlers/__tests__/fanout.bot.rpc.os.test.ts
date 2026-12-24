@@ -48,6 +48,7 @@ import { SecretUseLog, setSecretUseLog } from '../../../factory/vaultLog';
 import type { GatewayOAuth } from '../../../connectors/workerGateway';
 import type { Connector } from '../../../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../../../shared/connectorCheck';
+import { takeMarkRefusals } from '../../../factory/conversationMarks';
 
 const REPO = nodePath.resolve('/repo');
 const WMUX_DIR = nodePath.resolve('/wmux-data');
@@ -399,7 +400,14 @@ describe('task.fanout.start — bot origin', () => {
       expect(errorOf(await ask('research', ['notion', 'shared'])).message).toMatch(/only signed-in connections; start shared/);
       // Outside text in the conversation, or a wake that started from it: none.
       conversationTainted = true;
+      const botId = botCtx('lead').bot!.botId;
+      takeMarkRefusals(botId);
       expect(errorOf(await ask('research')).message).toMatch(/conversation has taken in outside text/);
+      // Noted as the conversation's only when a clean one would have it.
+      expect([...takeMarkRefusals(botId)]).toEqual(['tainted']);
+      await ask('research', ['notion', 'shared']);
+      await ask('repro');
+      expect(takeMarkRefusals(botId).size).toBe(0);
       conversationTainted = false;
       r.setTainted(true);
       expect(errorOf(await ask('research')).message).toMatch(/outside text/);
@@ -607,6 +615,23 @@ describe('task.fanout.start — bot origin', () => {
     expect(await getWorkflowFanout()!({ idempotencyKey: 'wake:w-1:1', titles: ['step'], preset: 'default' }, botCtx('maintainer'), binding)).toMatchObject({ ok: true });
     r.port.refusal = 'the owner stopped this bot'; r.approve(); await r.flush();
     expect(r.start).not.toHaveBeenCalled(); expect(failed).toHaveBeenCalledWith('the owner stopped this bot');
+  });
+
+  it('records what a fan-out asked for and which tasks came of it, and starts none that was started before', async () => {
+    const r = rig('lead');
+    const asked: Array<string | undefined> = [];
+    const settled: Array<readonly string[]> = [];
+    const record = r.port.recordFanoutKey;
+    r.port.recordFanoutKey = (key, request) => { asked.push(request); record(key); };
+    r.port.fanoutSettled = (_key, ids) => { settled.push(ids); };
+    const call = (n: number) => r.call({ idempotencyKey: `wake:w-1:${n}`, titles: ['fix it'], prompt: 'fix', preset: 'repro' }, botCtx('lead'));
+    expect(await call(1)).toMatchObject({ ok: true });
+    await r.flush();
+    expect(asked[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(settled).toEqual([['task-0']]);
+    r.port.fanoutBefore = (_b, request) => (request === asked[0] ? 'you started exactly this' : null);
+    expect(errorOf(await call(2)).message).toContain('you started exactly this');
+    expect(r.start).toHaveBeenCalledTimes(1);
   });
 
   it('the usage reserve holds a bot\'s fan-out for after the reset and starts nothing', async () => {
