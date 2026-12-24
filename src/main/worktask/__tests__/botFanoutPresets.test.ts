@@ -2,6 +2,7 @@
 // worktree (research: a scratch folder), and only verify takes a checkout —
 // a detached one of one commit.
 import { describe, expect, it } from 'vitest';
+import { FILLED } from '../../browser-session/maskedReads';
 import { ROLE_SURFACES } from '../../../shared/botSurface';
 import { BOT_ROLES } from '../../../shared/bot';
 import {
@@ -45,6 +46,8 @@ describe('bot fan-out presets', () => {
   });
 
   it('the browser worker hands every press that buys to the owner, a saved card included; so does the bot\'s own text', () => {
+    // The words a masked field reads as (browser-session/maskedReads.ts).
+    expect(BOT_FANOUT_PRESETS.browser.workerPrompt({})).toContain(FILLED);
     expect(BOT_FANOUT_PRESETS.browser.workerPrompt({})).toMatch(/Every press that buys, orders, subscribes[^\n]*also where no card is asked for[^\n]*browser_request_help/);
   });
 
