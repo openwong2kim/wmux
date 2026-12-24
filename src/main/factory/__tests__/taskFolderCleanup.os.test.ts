@@ -123,6 +123,8 @@ describe('taskFolderKind: only a bot task\'s own folder', () => {
   it('a task worktree under the worktree root on a wtask/ branch, or a task folder under the bot\'s research root', () => {
     const r = roots();
     expect(taskFolderKind(path.join(r.worktrees, 'h', 'slug'), 'wtask/slug', BOT, r)).toBe('worktree');
+    expect(taskFolderKind(path.join(wmuxDir, 'factory', 'research', BOT, 'batch-1', 'task-1'), undefined, BOT, r)).toBe('research');
+    // Where research tasks worked before.
     expect(taskFolderKind(path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-1', 'task-1'), undefined, BOT, r)).toBe('research');
   });
 
@@ -133,6 +135,8 @@ describe('taskFolderKind: only a bot task\'s own folder', () => {
     expect(taskFolderKind(path.join(r.worktrees, 'h'), 'wtask/x', BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-1'), undefined, BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(wmuxDir, 'factory', 'bots', 'bot-0000000b', 'research', 'b', 't'), undefined, BOT, r)).toBeNull();
+    expect(taskFolderKind(path.join(wmuxDir, 'factory', 'research', BOT, 'batch-1'), undefined, BOT, r)).toBeNull();
+    expect(taskFolderKind(path.join(wmuxDir, 'factory', 'research', 'bot-0000000b', 'b', 't'), undefined, BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(home, 'phone-worktrees', 'x', 'y'), 'wtask/y', BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(repo, '..', 'my-worktree'), 'wtask/y', BOT, r)).toBeNull();
     expect(taskFolderKind(path.join(r.worktrees, '..', 'worktrees-other', 'h', 's'), 'wtask/s', BOT, r)).toBeNull();
@@ -325,8 +329,8 @@ describe('cleanTaskFolder', () => {
     expect(fs.existsSync(manual)).toBe(true);
   });
 
-  it('removes an ended research task\'s scratch folder, and a resume makes an empty one at the same path', async () => {
-    const scratch = path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-1', 'task-1');
+  it.each([['research', BOT], ['bots', BOT, 'research']])('removes an ended research task\'s scratch folder (%s/%s), and a resume makes an empty one at the same path', async (...root) => {
+    const scratch = path.join(wmuxDir, 'factory', ...root, 'batch-1', 'task-1');
     fs.mkdirSync(scratch, { recursive: true });
     fs.writeFileSync(path.join(scratch, 'notes.md'), 'found it');
     const p = ports();

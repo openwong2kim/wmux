@@ -121,7 +121,7 @@ function operandWords(args: readonly string[]): string[] {
   return out;
 }
 
-/** The bot folder the operands of a reviewable utility must stay in. */
+/** The bot's work folder the operands of a reviewable utility must stay in. */
 export interface ReviewFolder {
   botDir: string;
   fs?: BotFolderDeps;

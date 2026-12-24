@@ -292,6 +292,7 @@ jobs:
       - name: Build & Make
         env:
           WMUX_PACKAGE_TERMINAL_CORE: '1'
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run make
 
       # The e2e fake agents (scripts/fixtures/fake-agents) answer as Claude Code
@@ -754,9 +755,15 @@ jobs:
       # .app in postPackage and the .dmg in postMake. Each is usually 2-15
       # minutes but can sit in Apple's queue much longer, and a timeout here
       # skips the upload step below, discarding the .zip along with the .dmg.
+      #
+      # NODE_OPTIONS: Forge builds main, preload and renderer at once in one
+      # process, and Node 22 allows itself only about 2 GB of heap on this 7 GB
+      # runner. 4096 is what it takes by default on the 16 GB Windows and Linux
+      # runners; all three legs name it, so none depends on its runner's size.
       - name: Build & Make
         env:
           WMUX_PACKAGE_TERMINAL_CORE: '1'
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run make
         timeout-minutes: 60
 
@@ -1012,6 +1019,7 @@ jobs:
       - name: Build & Make
         env:
           WMUX_PACKAGE_TERMINAL_CORE: '1'
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run make
         timeout-minutes: 30
 

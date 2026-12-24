@@ -1115,7 +1115,7 @@ describe('task.fanout.start — bot origin', () => {
       expect(res.status).toBe('accepted');
       await r.flush();
       const req = r.start.mock.calls[0][0] as FanOutRequest;
-      const root = nodePath.join(WMUX_DIR, 'factory', 'bots', BOT_ID, 'research');
+      const root = nodePath.join(WMUX_DIR, 'factory', 'research', BOT_ID);
       expect(req).toMatchObject({ worktree: false, outputRoot: root, repoPath: root, preset: 'research' });
       expect(req.prompt.startsWith('# Research worker')).toBe(true);
       expect(req.prompt.endsWith('compare the competitors')).toBe(true);

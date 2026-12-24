@@ -9,8 +9,8 @@
 //     `dangerouslyDisableSandbox`), and being sandboxed allows nothing by
 //     itself (`autoAllowBashIfSandboxed: false`: main still decides each
 //     command, botExec.ts);
-//   - files: writes only in the bot's own folder; no reads anywhere in the
-//     home folder (deny by default) except the bot's own folder. That
+//   - files: writes only in the bot's work folder; no reads anywhere in the
+//     home folder (deny by default) except that one. That
 //     includes claude's shell snapshots: the folder holds one per session of
 //     every project, the file name is chosen at random when claude starts,
 //     and no setting moves or turns them off (only CLAUDE_CONFIG_DIR, which
@@ -31,10 +31,10 @@
 //     `env -u NAME …` on macOS and bubblewrap's `--unsetenv` on Linux), so
 //     an API key, an account token or a wmux token never reaches it.
 //
-// Where the sandbox cannot run, a bot gets no command or file-writing tools
-// at all (`probeBotExecSupport`; a claude that then does not start with the
-// sandbox runs that turn again without them, and is marked so,
-// `markBotExecFailed`): never on Windows; on macOS only with
+// Where the sandbox cannot run, a bot gets no command tool; its file tools
+// stay (botFiles.ts). `probeBotExecSupport` says where (a claude that then
+// does not start with the sandbox runs that turn again without it, and is
+// marked so, `markBotExecFailed`): never on Windows; on macOS only with
 // /usr/bin/sandbox-exec; on Linux only with bwrap and socat on PATH; and
 // only with a claude at or above BOT_EXEC_MIN_CLAUDE_VERSION: 2.1.246, whose
 // changelog entry "Fixed the command sandbox's filesystem configuration not
@@ -80,8 +80,11 @@ export function botExecUnsetEnv(env: Readonly<Record<string, string | undefined>
 }
 
 export interface BotSandboxInput {
-  /** The bot's own folder (the session's cwd). */
+  /** The folder commands read and write: a bot's work folder, a worker's
+   *  task folder. */
   botDir: string;
+  /** A folder they do neither in: the bot's hidden one, the session's cwd. */
+  hiddenDir?: string;
   /** wmux's data folder. */
   wmuxDir: string;
   /** The session's env (what claude runs with). */
@@ -125,6 +128,7 @@ export function botSandboxDenyRead(input: BotSandboxInput): string[] {
   const out = new Set<string>([
     home,
     input.wmuxDir,
+    ...(input.hiddenDir ? [input.hiddenDir] : []),
     path.join(home, '.wmux'),
     getAuthTokenPath(),
     path.join(home, '.wmux-auth-token'),
@@ -174,8 +178,10 @@ export function botSandboxSettings(input: BotSandboxInput): Record<string, unkno
     filesystem: {
       allowWrite: [input.botDir],
       denyRead: botSandboxDenyRead(input),
-      // Re-opened inside the denied home: the bot's folder only.
+      // Re-opened inside the denied home: the bot's work folder only.
       allowRead: [input.botDir],
+      // The session's cwd, which claude would open to writes.
+      ...(input.hiddenDir ? { denyWrite: [input.hiddenDir] } : {}),
     },
     network: { allowedDomains: [], deniedDomains: ['*'], allowUnixSockets: [], allowAllUnixSockets: false, allowLocalBinding: false },
     credentials: { envVars: botExecUnsetEnv(input.env).map((name) => ({ name, mode: 'deny' })) },
