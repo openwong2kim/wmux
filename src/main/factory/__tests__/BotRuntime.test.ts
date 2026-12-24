@@ -1461,15 +1461,19 @@ describe('BotRuntime', () => {
     r.adapters.at(-1)!.end();
     await settle(10);
     setPendingSuggestion(id, 'sg-1', 'Summarise the receipts', Date.now(), true);
-    const flush = vi.spyOn(r.sessions, 'flush').mockRejectedValueOnce(new Error('disk'));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const before = r.adapters.at(-1)!.prompts.length;
+    const heard = () => r.adapters.flatMap((a) => a.prompts).join('\n').includes('Summarise the receipts');
+    // The record's own write, then the one that is waited for: both fail.
+    const flush = r.sessions.flush.bind(r.sessions);
+    const heardAt: boolean[] = [];
+    vi.spyOn(r.sessions, 'flush').mockImplementation(() => { heardAt.push(heard()); return heardAt.length <= 2 ? Promise.reject(new Error('disk')) : flush(); });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     r.runtime.wake(id, { text: 'Summarise the receipts' });
-    await settle(10);
-    expect(flush).toHaveBeenCalled();
-    // Not saved: the words did not reach the engine in that attempt; saved, they do.
+    await vi.waitFor(() => expect(heard()).toBe(true), { timeout: 5_000 });
+    // Not saved: the words did not reach the engine; saved by the next attempt, they do.
+    expect(heardAt.length).toBeGreaterThan(3);
+    expect(heardAt.slice(0, 4)).toEqual([false, false, false, false]);
     const saved = new BotSessionStore(botSessionsPath(dir));
-    await vi.waitFor(() => expect(r.adapters.flatMap((a) => a.prompts).join('\n')).toContain('Summarise the receipts'), { timeout: 5_000 });
     saved.load();
     expect(saved.get(id)).toMatchObject({ notes: ['noSearch'] });
     expect(conversationNoted(id, 'noSearch')).toBe(true);

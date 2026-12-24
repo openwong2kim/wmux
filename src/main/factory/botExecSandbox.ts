@@ -10,7 +10,8 @@
 //     itself (`autoAllowBashIfSandboxed: false`: main still decides each
 //     command, botExec.ts);
 //   - files: writes only in the bot's work folder; no reads anywhere in the
-//     home folder and on no other drive (deny by default, DRIVE_ROOTS)
+//     home folder and under none of the places other drives are mounted in
+//     by themselves (deny by default, DRIVE_ROOTS)
 //     except that one; a repository is read with the file tools. That
 //     includes claude's shell snapshots: the folder holds one per session of
 //     every project, the file name is chosen at random when claude starts,
@@ -170,7 +171,9 @@ export function botSandboxDenyRead(input: BotSandboxInput): string[] {
   return [...out].filter(Boolean);
 }
 
-/** Where macOS, Linux and WSL mount other drives (on WSL, Windows' own). */
+/** Where macOS, Linux and WSL mount other drives by themselves (on WSL,
+ *  Windows' own). Only these places are covered: a drive the owner mounts
+ *  elsewhere (/srv/archive) is read like the rest of the system. */
 export const DRIVE_ROOTS: readonly string[] = ['/Volumes', '/mnt', '/media', '/run/media'];
 
 /** The SDK `sandbox` option of a bot session that runs commands. Pure apart

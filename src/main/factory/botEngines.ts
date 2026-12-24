@@ -36,7 +36,7 @@ import type { BrainAdapter } from '../deck/BrainAdapter';
 import { ClaudeSdkAdapter } from '../deck/ClaudeSdkAdapter';
 import { AcpBrainAdapter } from '../deck/AcpBrainAdapter';
 import { dataSuffix } from '../../shared/constants';
-import { getBotStore } from './botStore';
+import { everyConnectedFolder, getBotStore } from './botStore';
 import { isExecutableFile, resolveClaudeExecutable } from '../claude/resolveClaudeExecutable';
 import { botRepoReadRoot } from './botRepoRead';
 import { recordBotAuthSource, resolveBotClaudeAuth, type BotClaudeAuth } from './claudeApiKey';
@@ -172,11 +172,6 @@ function workFolderOf(botId: string): WorkFolder {
   const bot = store?.get(botId);
   if (!store || !bot) return { ok: false, reason: 'the bot is gone' };
   return ensureBotWorkFolder(bot, (folder) => store.setFolder(botId, folder).ok);
-}
-
-/** The folders connected to any bot: no bot's commands read them. */
-function everyConnectedFolder(): string[] {
-  return [...new Set((getBotStore()?.list() ?? []).flatMap((b) => (b.connected ?? []).map((f) => f.path)))];
 }
 
 export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): BotEngineFactory {

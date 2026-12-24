@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedFolder } from '../../../shared/botConnectedFolder';
 import type { BotProfile } from '../../../shared/bot';
 import { BotFileRecords, contentHash } from '../botFileRecords';
-import { checkConnectedGrep, closedNameOf, connectedDenyRules, decideConnectedRead, deepest, isDownloads, noteCoveredFolders, placeRefusal, type ConnectedContext, type PlaceContext } from '../connectedFolders';
+import { checkConnectedSearch, closedNameOf, connectedDenyRules, decideConnectedRead, deepest, isDownloads, noteCoveredFolders, placeRefusal, type ConnectedContext, type PlaceContext } from '../connectedFolders';
 import { connectedFolderHandlers } from '../connectedFolderOwner';
-import { __resetConversationMarksForTesting, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { LookAroundStore } from '../lookAround';
 import { setWakeQueue } from '../wakeQueue';
 import { handleLookSuggest } from '../../pipe/handlers/look.rpc';
@@ -118,6 +118,19 @@ describe('a read in a connected folder', () => {
     expect(await read(p, { ...ctx, mark: async () => { throw new Error('disk'); } })).toMatchObject({ ok: false });
   });
 
+  it('leaves on the conversation a rule the owner set while it was being saved, by either way in', async () => {
+    const p = put('docs/a.md');
+    const change = { note: vi.fn(async () => { list = [{ ...folder, noSearch: true, outside: true }]; }), mark };
+    for (const go of [() => read(p, { ...ctx, ...change }), () => noteCoveredFolders(folder.path, { ...ctx, ...change })]) {
+      list = [folder];
+      change.note.mockClear();
+      mark.mockClear();
+      await go();
+      expect(change.note.mock.calls).toEqual([[BOT, ['connectedRead']], [BOT, ['connectedRead', 'noSearch']]]);
+      expect(mark).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('marks where the owner said so, and where the content is known as outside text', async () => {
     marked('from the web');
     expect(await read(put('docs/moved.md', 'from the web'))).toMatchObject({ ok: true });
@@ -150,7 +163,7 @@ describe('a read in a connected folder', () => {
 });
 
 describe('a search result from a connected folder', () => {
-  const check = (response: unknown, one: string | null = null, c = ctx) => checkConnectedGrep(response, folder, { path: one ?? folder.path, file: one !== null }, c);
+  const check = (response: unknown, one: string | null = null, c = ctx) => checkConnectedSearch(response, folder, { path: one ?? folder.path, file: one !== null }, c);
   const content = (...lines: string[]) => ({ mode: 'content', filenames: [], content: lines.join('\n'), numLines: lines.length });
   const failed = { ok: false, why: expect.stringContaining('could not be checked') };
 
@@ -258,7 +271,8 @@ it('a suggestion carries what its look had read by then: the folders, by either 
   const p = put('docs/a.md');
   setWakeQueue({ running: () => ({ id: 'w-look' }) } as never);
   const store = new LookAroundStore({ file: path.join(dir, 'look.json') });
-  const suggest = (title: string) => handleLookSuggest({ title, why: 'w', ask: `do ${title}` }, { bot: { botId: BOT } } as never, { store: () => store, bot: () => ({}) as never, wakeId: () => 'w-look', isLook: () => true });
+  let connected = [folder, { ...folder, path: path.join(dir, 'other') }];
+  const suggest = (title: string) => handleLookSuggest({ title, why: 'w', ask: `do ${title}` }, { bot: { botId: BOT } } as never, { store: () => store, bot: () => ({ connected }) as never, wakeId: () => 'w-look', isLook: () => true });
   try {
     startConversation(BOT, { tainted: false, signedIn: false }, { ofWake: true });
     expect(suggest('before')).toMatchObject({ ok: true });
@@ -269,11 +283,37 @@ it('a suggestion carries what its look had read by then: the folders, by either 
     list = [{ ...folder, path: path.join(dir, 'other') }];
     expect(await noteCoveredFolders(dir, real)).toBeNull();
     expect(suggest('both')).toMatchObject({ ok: true });
+    // Disconnected while the look runs: it adds nothing any more.
+    connected = connected.slice(1);
+    expect(suggest('late')).toMatchObject({ ok: false, message: expect.stringContaining('disconnected') });
     store.ended(BOT, 'w-look', 'done', 0);
     expect(store.suggestions(BOT).map((s) => [s.title, s.noSearch, s.folders])).toEqual([['before', undefined, undefined], ['after', true, [folder.path]], ['both', true, [folder.path, path.join(dir, 'other')]]]);
     await store.flush();
   } finally {
     setWakeQueue(null);
+    __resetConversationMarksForTesting();
+  }
+});
+
+it('a note whose save failed is saved again, also when an earlier save ended well meanwhile', async () => {
+  const ends: Array<(ok: boolean) => void> = [];
+  setConversationMarkSaver(() => new Promise((done, fail) => { ends.push((ok) => (ok ? done() : fail(new Error('disk')))); }));
+  try {
+    startConversation(BOT, { tainted: false, signedIn: false }, { id: 'main' });
+    const first = noteConversationSaved(BOT, ['connectedRead']);
+    const second = noteConversationSaved(BOT, ['noSearch']);
+    ends[0](true);
+    await first;
+    ends[1](false);
+    await expect(second).rejects.toThrow('disk');
+    const again = noteConversationSaved(BOT, ['noSearch']);
+    expect(ends).toHaveLength(3);
+    ends[2](true);
+    await again;
+    await noteConversationSaved(BOT, ['noSearch']);
+    expect(ends).toHaveLength(3);
+  } finally {
+    setConversationMarkSaver(null);
     __resetConversationMarksForTesting();
   }
 });
@@ -300,6 +340,13 @@ describe('what may be connected', () => {
       if (process.platform === 'linux' && /projects|PROJECTS/.test(no)) continue;
       expect(placeRefusal(no, base), no).not.toBeNull();
     }
+  });
+
+  it.skipIf(process.platform === 'win32')('takes none of Linux\' own places, and what people keep beside them', () => {
+    const linux = (p: string) => placeRefusal(p, { ...base, platform: 'linux' });
+    for (const no of ['/etc', '/etc/ssh', '/usr/share', '/var', '/var/log', '/proc', '/sys', '/boot', '/root', '/run/user/1000', '/run/media', '/var/home', '/opt/app']) expect(linux(no), no).not.toBeNull();
+    for (const yes of ['/srv/Inbox', '/data', '/run/media/me/Stick', '/mnt/disk/docs', '/var/home/me/Docs', '/etcetera']) expect(linux(yes), yes).toBeNull();
+    expect(placeRefusal('/root/docs', { ...base, platform: 'linux', home: '/root' })).toBeNull();
   });
 
   it('knows Downloads, closed names, and the deepest place', () => {

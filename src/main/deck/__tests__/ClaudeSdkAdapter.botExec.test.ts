@@ -159,6 +159,33 @@ describe('connected folders', () => {
     expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'deny' });
   });
 
+  it('one connected in the middle of a turn: no command goes on in that turn', async () => {
+    const before = [...list];
+    const pre = preHook(await botOptions({ exec: true, connected: () => list }));
+    const ls = async (hook = pre) => decision(await hook({ tool_name: 'Bash', tool_input: { command: 'ls' } }));
+    expect(await ls()).toMatchObject({ permissionDecision: 'allow' });
+    list = [...before, { path: path.join(docs, 'late'), access: 'ask' }];
+    expect(await ls()).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('commands again in the next turn') });
+    expect(await ls(preHook(await botOptions({ exec: true, connected: () => list })))).toMatchObject({ permissionDecision: 'allow' });
+    // One let go closes nothing.
+    list = [];
+    expect(await ls()).toMatchObject({ permissionDecision: 'allow' });
+  });
+
+  it('that hold the repository list no closed name in a Glob', async () => {
+    const o = await botOptions({ repoRoot: path.join(docs, 'app'), connected: () => list });
+    const { hooks: [hook] } = post(o);
+    const input = { pattern: '*', path: docs };
+    expect(decision(await preHook(o)({ tool_name: 'Glob', tool_input: input, tool_use_id: 'g1' }))).toMatchObject({ permissionDecision: 'allow' });
+    fs.writeFileSync(path.join(docs, 'bank-password.txt'), 'dummy');
+    const result = (...names: string[]) => ({ filenames: names.map((n) => path.join(docs, n)), numFiles: names.length, durationMs: 1, truncated: false });
+    expect(await hook({ tool_name: 'Glob', tool_input: input, tool_use_id: 'g1', tool_response: result('a.md') })).toEqual({});
+    expect(await hook({ tool_name: 'Glob', tool_input: input, tool_use_id: 'g1', tool_response: result('a.md', 'bank-password.txt') })).toMatchObject({ hookSpecificOutput: { updatedToolOutput: result('a.md') } });
+    // The repository's own search is its own rules'.
+    const own = { filenames: [path.join(docs, 'app', '.eslintrc')], numFiles: 1, durationMs: 1, truncated: false };
+    expect(await hook({ tool_name: 'Glob', tool_input: { pattern: '*' }, tool_use_id: 'g2', tool_response: own })).toEqual({});
+  });
+
   it('have every search result checked before the model sees it, in time for claude to wait for it', async () => {
     const o = await botOptions({ connected: () => list });
     const { hooks: [hook], timeout } = post(o);

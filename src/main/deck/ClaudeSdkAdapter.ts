@@ -34,7 +34,7 @@ import { resolveBackgroundLaunch, type BackgroundLaunch } from '../account/backg
 import { mintBotToken, mintCommanderToken, revokeCommanderToken } from './commanderTrust';
 import { writeBotTokenHandoff, type BotTokenHandoff } from '../factory/botTokenHandoff';
 import type { ConnectedFolder } from '../../shared/botConnectedFolder';
-import { checkConnectedGrep, connectedDenyRules, connectedPrompt, decideConnectedRead, deepest, noteCoveredFolders, within, type ConnectedContext, type ConnectedDecision } from '../factory/connectedFolders';
+import { checkConnectedSearch, connectedDenyRules, connectedPrompt, decideConnectedRead, deepest, noteCoveredFolders, within, type ConnectedContext, type ConnectedDecision } from '../factory/connectedFolders';
 import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOutputNamesProtected } from '../factory/botRepoRead';
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
@@ -674,6 +674,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   /** Bot mode: this turn's connected folders (none without a work folder, but
    *  in a look around). */
   private _turnConnected: readonly ConnectedFolder[] = [];
+  /** Bot mode: the folders this turn's sandbox closes to its commands. */
+  private _turnClosed: ReadonlySet<string> = new Set();
   /** The claude version `exec` reported for this turn. */
   private _turnExecVersion = '';
 
@@ -1067,6 +1069,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           d = files ? await settleBotCommand(d, input.command, files) : { ok: false, layer: 'input', reason: 'there is no work folder to run it in' };
           // The owner may switch the bot off while the reviewer decides.
           if (d.ok && !execEnabled()) d = botExecSwitchedOff(d.command);
+          // The sandbox closes the folders it was started with.
+          if (d.ok && (bot.closedToCommands?.() ?? []).some((f) => !this._turnClosed.has(f))) d = { ok: false, layer: 'path', reason: 'a folder was connected; commands again in the next turn', command: d.command };
           if (d.ok && files) d = { ...d, input: { ...d.input, command: commandInFolder(files.folder, String(d.input.command)) } };
         } catch {
           d = { ok: false, layer: 'input', reason: 'the command check failed' };
@@ -1110,7 +1114,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         d.ended?.('failed');
         return { ok: false, reason: 'this turn is over' };
       }
-      if (d.ok && toolName === 'Grep' && callId !== undefined) {
+      if (d.ok && (toolName === 'Grep' || toolName === 'Glob') && callId !== undefined) {
         const folder = connectedOf(toolName, raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
         if (folder) searches.set(callId, { folder, path: String(d.input.path), file: (d as ConnectedDecision).searchedFile === true });
       }
@@ -1192,20 +1196,22 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           return replaced(withheldToolOutput(toolName, 'it could not be checked for stored secrets.'));
         }
       };
-      if (toolName !== 'Grep') return redacted();
+      if (toolName !== 'Grep' && toolName !== 'Glob') return redacted();
       // A search in a connected folder: by its call, or, should claude name
       // none, by what it searched.
       const callId = hookInput.tool_use_id ?? toolUseId;
       const searched = (callId === undefined ? undefined : searches.get(callId)) ?? ((): { folder: ConnectedFolder; path: string; file: boolean } | undefined => {
-        const folder = connectedOf('Grep', (hookInput.tool_input ?? {}) as Record<string, unknown>);
+        const folder = connectedOf(toolName, (hookInput.tool_input ?? {}) as Record<string, unknown>);
         return folder ? { folder, path: String((hookInput.tool_input as { path?: unknown }).path), file: false } : undefined;
       })();
       if (searched && connectedCtx) {
-        const r = await checkConnectedGrep(hookInput.tool_response, searched.folder, searched, connectedCtx).catch(() => ({ ok: false as const, why: 'it could not be checked' }));
+        const r = await checkConnectedSearch(hookInput.tool_response, searched.folder, { ...searched, names: toolName === 'Glob' }, connectedCtx).catch(() => ({ ok: false as const, why: 'it could not be checked' }));
         if (r.ok) return redacted(r.response);
-        logDenied('Grep', r.why);
-        return replaced(withheldToolOutput('Grep', `${r.why}.`));
+        logDenied(toolName, r.why);
+        return replaced(withheldToolOutput(toolName, `${r.why}.`));
       }
+      // The session's deny rules keep the other places' names out of a Glob.
+      if (toolName === 'Glob') return redacted();
       let withhold = true;
       try {
         withhold = readRoots.some((r) => grepOutputNamesProtected(hookInput.tool_response, r, fs.realpathSync.native(r)));
@@ -1245,7 +1251,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     } catch {
       accountConfigDirs = [];
     }
-    options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, closed: bot.closedToCommands?.() ?? [], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+    this._turnClosed = new Set(bot.closedToCommands?.() ?? []);
+    options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, closed: [...this._turnClosed], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
   /** Bot mode: the owner's web switch is on. */
