@@ -23,9 +23,10 @@
 //!
 //! End of input without `disarm`: if the daemon has ended, each held pane is
 //! stopped as a close stops it (`pane_stop_plan::run_stop`, in crash mode:
-//! the console host recorded at spawn counts as the pane's, and there is no
-//! grace), then this process exits. If the daemon still runs (it dropped
-//! this copy), it exits and stops nothing.
+//! the console host recorded at spawn counts as the pane's, there is no
+//! grace, and with `keep` on the programs on that console are ended here, as
+//! its close event would have), then this process exits. If the daemon still
+//! runs (it dropped this copy), it exits and stops nothing.
 
 use std::ffi::OsString;
 
