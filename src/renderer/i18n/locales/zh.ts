@@ -1245,6 +1245,8 @@ export const zh = {
   'paneTree.goToPane': "转到窗格",
   'held.label': "{count} 条待输入",
   'held.labelBoth': "{count} 条待输入 · {sent} 条已发",
+  'held.labelInBox': "按 Enter 发送",
+  'held.titleInBox': "wmux 的消息在输入框中。按 Enter 发送。",
   'held.titleHere': "{count} 条消息等待在此输入；代理可以接收时 wmux 会输入。",
   'held.titleHereOne': "1 条消息等待在此输入；代理可以接收时 wmux 会输入。",
   'held.titleSent': "等待 {name}",
