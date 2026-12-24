@@ -19,6 +19,8 @@ import { handleGuestCards, handlePhoneBotsCommand, handlePhoneRoomCommand, withP
 import { handlePhoneBotApprovalCommand } from './PhoneBotApprovals';
 import { handlePhoneWorkerResumeCommand } from './PhoneWorkerResume';
 import { handlePhoneBrowserHelpCommand } from './PhoneBrowserHelp';
+import { getTaskLedger } from '../deck/taskLedgerHost';
+import { taskSignedIn, type LedgerEntry } from '../../shared/ledger';
 
 /** How long the list waits for the optional sidebar projection. */
 const PHONE_SIDEBAR_RENDERER_TIMEOUT_MS = 1500;
@@ -134,7 +136,7 @@ export async function handlePhoneWorkspaces(command: string, payload: Record<str
     };
     // The agent factory's fields are main's own (bots, rooms, handoffs).
     const parsed = takeSidebar(sidebarRaw, drops.report);
-    const sidebar = parsed ? withPhoneHands(withPhoneFactory(parsed)) : null;
+    const sidebar = parsed ? withPhoneHands(withPhoneFactory(withWorkerSteps(parsed))) : null;
     if (!sidebar && sidebarRaw !== null) drops.report('renderer.notSnapshot');
     const fitted = sidebar ? fitSidebarToBudget(reply, sidebar, PHONE_WORKSPACES_REPLY_BUDGET_BYTES, drops.report) : null;
     if (fitted) reply.sidebar = fitted;
@@ -158,6 +160,20 @@ export async function handlePhoneWorkspaces(command: string, payload: Record<str
       ['workspace-request-closed','workspace-request-history-full'].includes(String(result.error))) return {error:result.error};
   if (!result || typeof result !== 'object' || !('id' in result) || typeof result.id !== 'string') throw new Error('Workspace creation unconfirmed');
   return result;
+}
+
+/** Which bot workers' steps may go to the phone: main's word from the task
+ *  ledger, whatever the window sent. A task that is not known, or that has a
+ *  signed-in connection, shows none. */
+export function withWorkerSteps(sidebar: PhoneSidebarSnapshot, rowOf: (workspaceId: string) => LedgerEntry | null | undefined = (id) => getTaskLedger().findByTaskWorkspace(id)): PhoneSidebarSnapshot {
+  if (!sidebar.botWorkers) return sidebar;
+  return {
+    ...sidebar,
+    botWorkers: sidebar.botWorkers.map(({ showSteps: _sent, ...worker }) => {
+      const row = rowOf(worker.workspaceId);
+      return row && !taskSignedIn(row) ? { ...worker, showSteps: true as const } : worker;
+    }),
+  };
 }
 
 /**

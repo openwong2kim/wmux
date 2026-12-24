@@ -173,6 +173,9 @@ export interface BotTreeRow {
   connectorCalls?: BotTaskView['connectorCalls'];
   /** Its task's reported PRs' checks (BotTaskView.prGrades). */
   prGrades?: BotTaskView['prGrades'];
+  /** What its worker acts on may be shown: its task is known and has no
+   *  signed-in connection. */
+  targets?: true;
 }
 
 /** A group chat the owner made (shared/botGroup.ts). */
@@ -540,6 +543,7 @@ export function botWorkerTree(
     ...(verificationOf(w.taskId) ? { verification: verificationOf(w.taskId) } : {}),
     ...(callsOf(w.taskId) ? { connectorCalls: callsOf(w.taskId) } : {}),
     ...(gradesOf(w.taskId) ? { prGrades: gradesOf(w.taskId) } : {}),
+    ...(w.taskId && tasks.some((task) => task.taskId === w.taskId && !task.signedIn) ? { targets: true as const } : {}),
   }));
   const seen = new Set(out.map((r) => r.workspaceId));
   const ended = tasks
@@ -562,6 +566,7 @@ export function botWorkerTree(
       ...(task.verification ? { verification: task.verification } : {}),
       ...(task.connectorCalls ? { connectorCalls: task.connectorCalls } : {}),
       ...(task.prGrades ? { prGrades: task.prGrades } : {}),
+      ...(task.signedIn ? {} : { targets: true as const }),
     });
   }
   const others: BotTreeRow[] = [];
