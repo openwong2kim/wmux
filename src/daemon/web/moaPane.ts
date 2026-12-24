@@ -4,8 +4,7 @@
 // routes, and no other brain pane. Whether a pane IS that pane depends on three
 // facts only main holds: the Moa master switch, which workspace is the HQ (and
 // that it is present), and which daemon session runs that HQ's brain TUI. So
-// main PUSHES the answer over `daemon.moa.set` on every change — the same
-// direction and shape as `daemon.workspaceFacts.set`. The desktop sidebar
+// main PUSHES the answer over `daemon.moa.set` on every change. The desktop sidebar
 // snapshot carries `moa` too, but it is stale-while-revalidate for up to ten
 // seconds: fine for a list hint, not for an access gate that must close the
 // moment Moa is switched off.
