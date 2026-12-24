@@ -4,6 +4,8 @@
 // the open one; a green run closes it. These drive the logic with a fake gh
 // and pin the argv it sends, since the argv is the whole contract with GitHub.
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import YAML from 'yaml';
 import {
   failedJobNames,
   issueTitle,
@@ -13,6 +15,8 @@ import {
   runOutcome,
   runUrl,
 } from '../lib/ci-failure-issue.mjs';
+
+const workflow = (name) => YAML.parse(fs.readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8'));
 
 const ENV = {
   GITHUB_SERVER_URL: 'https://github.com',
@@ -42,7 +46,7 @@ const GREEN = job('validate-runtime', 'completed', 'success');
 function fakeGh({
   issues = [], jobs = [], issue = { body: '', comments: [] }, annotations = {}, greenRuns = [],
   issuesAfterCreate = null, createdUrl = 'https://github.com/acme/app/issues/30\n', issueAfterClose = null,
-  failingRunListEvents = [],
+  failingRunListEvents = [], newerRuns = {},
 } = {}) {
   const calls = [];
   const gh = (args, options = {}) => {
@@ -54,6 +58,8 @@ function fakeGh({
       const event = args.includes('--event') ? args[args.indexOf('--event') + 1] : null;
       if (failingRunListEvents.includes(event)) throw new Error('HTTP 502: Bad Gateway');
       const limit = Number(args[args.indexOf('--limit') + 1]);
+      // Without a status filter: every run, newest first, this one included.
+      if (!args.includes('--status')) return JSON.stringify([...Object.keys(newerRuns).map(Number).sort((a, b) => b - a), 42].map((databaseId) => ({ databaseId })));
       return JSON.stringify(runs.filter((run) => !event || run.event === event).slice(0, limit).map(({ databaseId }) => ({ databaseId })));
     }
     if (args[0] === 'api') {
@@ -73,7 +79,7 @@ function fakeGh({
       const viewed = calls.filter((c) => c.args[0] === 'issue' && c.args[1] === 'view').length;
       return JSON.stringify(viewed > 1 && issueAfterClose ? issueAfterClose : issue);
     }
-    if (args[0] === 'run' && args[1] === 'view') return JSON.stringify({ jobs });
+    if (args[0] === 'run' && args[1] === 'view') return JSON.stringify({ jobs: newerRuns[args[2]] ?? jobs });
     return '';
   };
   return { gh, calls, writes: () => calls.filter((c) => c.args[0] !== 'api' && !['list', 'view'].includes(c.args[1])) };
@@ -373,6 +379,73 @@ describe('report --state auto (the report job)', () => {
     const fake = fakeGh({ issues: [{ number: 12, title: 'Nightly red: Runtime suite' }], jobs: [job('validate-runtime', 'completed', 'cancelled'), REPORT] });
     expect(report({ env: ENV, gh: fake.gh })).toBe('none');
     expect(fake.writes()).toEqual([]);
+  });
+});
+
+describe('a workflow that tests less on a push', () => {
+  const WINDOWS = { ...ENV, GITHUB_WORKFLOW: 'Windows full suite', REPORT_PUSH_APART: '1' };
+  const PUSH = { ...WINDOWS, GITHUB_EVENT_NAME: 'push' };
+  const nightly = { number: 7, title: 'Nightly red: Windows full suite' };
+  const pushed = { number: 8, title: 'Nightly red: Windows full suite (push)' };
+
+  it('a green push leaves the red night open and closes only its own issue', () => {
+    expect(report({ env: PUSH, gh: fakeGh({ issues: [nightly], jobs: [GREEN, REPORT] }).gh })).toBe('none');
+    const fake = fakeGh({ issues: [nightly, pushed], jobs: [GREEN, REPORT] });
+    expect(report({ env: PUSH, gh: fake.gh })).toBe('closed');
+    expect(fake.writes().map((c) => c.args.slice(0, 3))).toEqual([['issue', 'close', '8']]);
+  });
+
+  it('a newer green push does not make a red night stale, a newer green night does', () => {
+    const red = (event) => fakeGh({ jobs: [RED, REPORT], greenRuns: [{ databaseId: 50, event }] }).gh;
+    expect(report({ env: WINDOWS, gh: red('push') })).toBe('created');
+    expect(report({ env: WINDOWS, gh: red('schedule') })).toBe('none');
+    expect(report({ env: PUSH, gh: red('schedule') })).toBe('created');
+  });
+
+  it('windows.yml asks for it, and pushes there run the unit lane only', () => {
+    const { report: reportJob } = workflow('windows.yml').jobs;
+    expect(reportJob.steps.at(-1).env.REPORT_PUSH_APART).toBe('1');
+  });
+});
+
+describe('ci.yml reports its integration lane', () => {
+  const CI = { ...ENV, GITHUB_WORKFLOW: 'CI', GITHUB_EVENT_NAME: 'push' };
+  const { report: reportJob, integration } = workflow('ci.yml').jobs;
+  const env = { ...CI, REPORT_JOBS: reportJob.steps.at(-1).env.REPORT_JOBS };
+
+  it('counts the integration jobs and no other', () => {
+    expect(integration.name).toBe('integration (${{ matrix.shard }}/2)');
+    const lane = (conclusion) => [job('integration (1/2)', 'completed', 'success'), job('integration (2/2)', 'completed', conclusion)];
+    const fake = fakeGh({ jobs: [...lane('failure'), job('validate (1/2)', 'completed', 'failure'), REPORT] });
+    expect(report({ env, gh: fake.gh })).toBe('created');
+    const body = fake.writes().at(-1).args.at(-1);
+    expect(body).toContain('- `integration (2/2)`');
+    expect(body).not.toContain('validate');
+    const green = fakeGh({ issues: [{ number: 9, title: 'Nightly red: CI' }], jobs: [...lane('success'), job('validate (1/2)', 'completed', 'failure'), REPORT] });
+    expect(report({ env, gh: green.gh })).toBe('closed');
+  });
+
+  it('a lane that was skipped is not green', () => {
+    const skipped = job('integration (${{ matrix.shard }}/2)', 'completed', 'skipped');
+    const fake = fakeGh({ issues: [{ number: 9, title: 'Nightly red: CI' }], jobs: [job('native core (windows-latest)', 'completed', 'cancelled'), skipped, REPORT] });
+    expect(report({ env, gh: fake.gh })).toBe('none');
+    expect(fake.writes()).toEqual([]);
+  });
+
+  it('a newer commit whose lane is green makes this one stale, whatever its other jobs do', () => {
+    const lane = (first, second = first) => [job('integration (1/2)', 'completed', first), second === null ? job('integration (2/2)', 'in_progress', '') : job('integration (2/2)', 'completed', second)];
+    const other = [job('first-run e2e (macos-15)', 'in_progress', ''), job('validate (1/2)', 'completed', 'failure')];
+    const reported = (newer) => report({ env, gh: fakeGh({ jobs: [...lane('failure'), REPORT], newerRuns: { 50: newer } }).gh });
+    expect(reported([...lane('success'), ...other])).toBe('none');
+    expect(reported([...lane('success', null), ...other])).toBe('created');
+    expect(reported([...lane('failure'), ...other])).toBe('created');
+  });
+
+  it('runs on main only, after the lane whatever its result, and cannot turn the run red', () => {
+    expect(reportJob['continue-on-error']).toBe(true);
+    expect(reportJob.needs).toBe('integration');
+    expect(reportJob.if).toBe("always() && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    expect(reportJob.permissions).toEqual(workflow('windows.yml').jobs.report.permissions);
   });
 });
 
