@@ -190,10 +190,6 @@ export interface WorkspaceFactsPublisher {
   schedule: () => void;
   /** Publish now if the HQ lane policy differs from the one last sent. */
   publishIfLaneChanged: () => void;
-  /** The seq of the last acknowledged table (0 = none). */
-  ackedSeq: () => number;
-  /** The lane generation the daemon holds (last acknowledged). */
-  ackedLaneGeneration: () => number;
   /** Cancel a pending debounce (shutdown / tests). */
   dispose: () => void;
 }
@@ -215,11 +211,9 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
   // `seq` makes that survivable; not opening it is better.
   let inFlight: Promise<void> | null = null;
   let again = false;
-  let ackedSeqValue = 0;
   // Lane policy: what was last sent, and the generation counter.
   let laneKey: string | null = null;
   let laneGeneration = 0;
-  let ackedLaneGen = 0;
 
   const currentLane = (): { key: string; open: boolean } => {
     const p = ports.lanePolicy?.() ?? { open: false, hq: null };
@@ -237,8 +231,6 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
     const myGen = laneGeneration;
     try {
       await ports.push(buildWorkspaceFacts(ports), mySeq, { open: lane.open, generation: myGen });
-      ackedSeqValue = mySeq;
-      ackedLaneGen = myGen;
     } catch (err) {
       console.warn(`[approvals] could not publish the workspace fact table: ${String(err)}`);
     }
@@ -281,8 +273,6 @@ export function createWorkspaceFactsPublisher(ports: WorkspaceFactsFeedPorts): W
       if (currentLane().key === laneKey) return;
       void pump();
     },
-    ackedSeq: () => ackedSeqValue,
-    ackedLaneGeneration: () => ackedLaneGen,
     dispose: () => {
       if (timer) clearTimeout(timer);
       timer = null;

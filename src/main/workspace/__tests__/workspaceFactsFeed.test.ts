@@ -192,32 +192,20 @@ describe('buildWorkspaceFacts — the owner live mode (C2 v2)', () => {
   });
 });
 
-describe('createWorkspaceFactsPublisher — acknowledgement and the HQ lane (#1767 review)', () => {
+describe('createWorkspaceFactsPublisher — failed pushes and the HQ lane (#1767 review)', () => {
   const base = { ledger: fakeLedger([]), autonomy: () => ({}) };
 
-  it('records the acknowledged seq once the daemon acks a push (real delay)', async () => {
-    let release!: () => void;
-    const pub = createWorkspaceFactsPublisher({
-      ...base,
-      push: () => new Promise<void>((resolve) => { release = resolve; }),
-    });
-    const pushing = pub.publishNow();
-    release();
-    await pushing;
-    expect(pub.ackedSeq()).toBe(1);
-  });
-
-  it('acknowledges nothing for a failed push', async () => {
+  it('survives a failed push and sends the next one under a new seq', async () => {
     let fail = true;
+    const seqs: number[] = [];
     const pub = createWorkspaceFactsPublisher({
       ...base,
-      push: async () => { if (fail) throw new Error('daemon gone'); },
+      push: async (_rows, seq) => { seqs.push(seq); if (fail) throw new Error('daemon gone'); },
     });
     await pub.publishNow();
-    expect(pub.ackedSeq()).toBe(0);
     fail = false;
     await pub.publishNow();
-    expect(pub.ackedSeq()).toBe(2);
+    expect(seqs).toEqual([1, 2]);
   });
 
   it('sends the lane policy and moves its generation only when the policy changes', async () => {
@@ -240,6 +228,5 @@ describe('createWorkspaceFactsPublisher — acknowledgement and the HQ lane (#17
       { open: true, generation: 1 },
       { open: false, generation: 2 },
     ]);
-    expect(pub.ackedLaneGeneration()).toBe(2);
   });
 });
