@@ -667,7 +667,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         const bots = getBotDirectory();
         if (!store || !long || !bots) return null;
         return {
-          store, ...long, tokens, bots, guest: isGuestWorkspace,
+          store, ...long, tokens, bots, guest: (ws) => isGuestWorkspace(ws) !== false,
           withdraw: (approvalId) => void getApprovalService()?.withdraw(approvalId),
           changed: (botId) => emit({ type: 'skills-changed', botId }),
           notice: (n) => void noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n),

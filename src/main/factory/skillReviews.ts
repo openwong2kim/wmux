@@ -166,7 +166,8 @@ export class SkillReviewStore {
   settle(id: string, state: Exclude<SkillReview['state'], 'waiting'>, results: SkillWindowResult[] = []): boolean {
     const r = this.all.get(id);
     if (!r || r.state !== 'waiting') return false;
-    const { files: _files, ...rest } = r;
+    const rest = { ...r };
+    delete rest.files;
     const done = this.write({ ...rest, state, results, updatedAt: this.now() });
     // The write's backup would still hold the text.
     if (done) try { fs.rmSync(path.join(this.dir, `${id}.json.bak`), { force: true }); } catch { /* replaced by the next write */ }
