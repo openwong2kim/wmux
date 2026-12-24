@@ -12,7 +12,7 @@ import type { BotProfile } from '../../shared/bot';
 import type { LedgerEntry } from '../../shared/ledger';
 import type { RpcContext } from '../../shared/rpc';
 import { isTaskEnded } from '../connectors/workerGateway';
-import { BROWSER_PRESET, BROWSER_WORKER_RPC, botBrowserPartition, type BrowserWorkerGrant } from '../../shared/botBrowser';
+import { BROWSER_PRESET, BROWSER_WORKER_RPC, botBrowserPartition, OUTSIDE_TASK_ENDED, type BrowserWorkerGrant } from '../../shared/botBrowser';
 
 export interface BrowserWorkerCall {
   method: string;
@@ -60,7 +60,10 @@ export function browserWorkerAnswer(call: BrowserWorkerCall, deps: BrowserWorker
     if (!browser?.enabled) return refuse('this bot\'s browser is off');
     if (browser.source !== 'bot' || (row.dispatch.browser?.source ?? 'bot') !== 'bot') return refuse('a bot can use only its own browser profile');
     if (!BROWSER_WORKER_RPC.has(call.method)) return refuse('not available to a browser worker');
-    return { grant: { botId: origin.botId, taskId, workspaceId: row.taskWorkspaceId, source: 'bot', partition: botBrowserPartition(origin.botId) } };
+    const { fromOutside, personActed } = row.dispatch.browser ?? {};
+    // It may still learn that the person is done, nothing more.
+    if (fromOutside && personActed && call.method !== 'browser.help.status') return refuse(`${OUTSIDE_TASK_ENDED} Do not retry: report what you did until then, and end`);
+    return { grant: { botId: origin.botId, taskId, workspaceId: row.taskWorkspaceId, source: 'bot', partition: botBrowserPartition(origin.botId), ...(fromOutside && { fromOutside }) } };
   } catch {
     return unknown;
   }

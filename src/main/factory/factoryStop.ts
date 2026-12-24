@@ -48,6 +48,7 @@
 
 import { getHandGrants } from './handGrants';
 import type { LedgerEntry } from '../../shared/ledger';
+import { OUTSIDE_TASK_ENDED } from '../../shared/botBrowser';
 import type { LedgerListFilter, LedgerUpdateInput, LedgerUpdateResult } from '../../daemon/ledger/TaskLedger';
 import { markStoppedByOwner, unmarkStoppedByOwner } from '../deck/fanoutCallerNotify';
 import { getAgentSlots, refreshSlotLiveness } from './agentSlots';
@@ -145,7 +146,7 @@ type CancelOutcome = 'cancelled' | 'ended' | 'failed';
 /** Move one open task to `cancelled` as the system; one retry on a lost race.
  *  `ended`: the row left the open statuses by itself; `failed`: the write
  *  did not land and the row is still open. */
-async function cancelRow(ledger: FactoryStopPorts['ledger'], taskId: string, botId: string | undefined): Promise<CancelOutcome> {
+async function cancelRow(ledger: FactoryStopPorts['ledger'], taskId: string, botId: string | undefined, summary = STOPPED_BY_OWNER): Promise<CancelOutcome> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const row = ledger.get(taskId);
     if (!row || !isOpenBotTask(row, botId)) return 'ended';
@@ -154,7 +155,7 @@ async function cancelRow(ledger: FactoryStopPorts['ledger'], taskId: string, bot
       status: 'cancelled',
       actor: { kind: 'system', workspaceId: STOP_SYSTEM_WORKSPACE },
       expectedRev: row.rev,
-      summary: STOPPED_BY_OWNER,
+      summary,
     });
     if (r.ok) return r.noop === true ? 'ended' : 'cancelled';
     if (r.error !== 'stale_rev') return 'failed';
@@ -558,6 +559,20 @@ export async function stopFactoryWork(ports: FactoryStopPorts, scope: { botId?: 
   return failures > 0
     ? { ok: false, ...counts, code: 'partial', message: partialMessage(failures, loadingFailures, 'Some work could not be stopped; stop again to retry.', leftRunning) }
     : { ok: true, ...counts };
+}
+
+/** Ends a browser task that outside text began, once a person is done in its
+ *  page: cancelled with that as its result, which its bot is told, and its
+ *  worker stopped. Never throws; the worker gets no page meanwhile
+ *  (browser-session/botBrowserAccess.ts). */
+export async function endAfterPerson(ports: Pick<FactoryStopPorts, 'ledger' | 'stopWorker' | 'log'>, row: LedgerEntry): Promise<void> {
+  const log = ports.log ?? ((m: string) => console.warn(m));
+  try {
+    if (await cancelRow(ports.ledger, row.id, undefined, OUTSIDE_TASK_ENDED) === 'failed') log(`[factory] browser task ${row.id} not ended`);
+    await ports.stopWorker(row);
+  } catch (err) {
+    log(`[factory] browser task ${row.id}: its worker was not stopped: ${String(err)}`);
+  }
 }
 
 /**

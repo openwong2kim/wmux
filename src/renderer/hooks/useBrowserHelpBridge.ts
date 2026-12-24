@@ -29,7 +29,8 @@ export function useBrowserHelpBridge(): void {
 
     const offOpen = api.onOpen((info) => {
       // Main's own request, said in the owner's language.
-      useStore.getState().addBrowserHelpRequest(info.kind === 'payment' ? { ...info, prompt: t('browser.help.payment') } : info);
+      const prompt = info.kind === 'payment' ? t('browser.help.payment') : info.prompt;
+      useStore.getState().addBrowserHelpRequest({ ...info, prompt: info.outside ? `${prompt} ${t('browser.help.outside')}` : prompt });
     });
     const offClosed = api.onClosed(({ requestId }) => {
       useStore.getState().removeBrowserHelpRequest(requestId);

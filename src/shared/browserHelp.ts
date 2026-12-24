@@ -50,6 +50,9 @@ export interface BrowserHelpRequestInfo {
   /** Main's own request, not the agent's words: the page takes a payment
    *  (browser-session/paymentPage.ts). The renderer says it in its language. */
   kind?: 'payment';
+  /** The task began with outside text and ends once the person is done here;
+   *  the renderer says so beside the prompt. */
+  outside?: true;
   /** Epoch ms after which main settles the request as `timed_out`. */
   deadlineAt: number;
 }
@@ -57,6 +60,10 @@ export interface BrowserHelpRequestInfo {
 /** What a payment request says where it is not translated (a phone). */
 export const BROWSER_HELP_PAYMENT_PROMPT =
   'This page takes a payment, so the bot stopped. Pay here yourself if you want to, then press Done. A purchase with a card the site already keeps may not be noticed.';
+
+/** The same on a phone, for a request with `outside`. */
+export const BROWSER_HELP_OUTSIDE_NOTE =
+  'This task began with text from outside. After Done the bot stops here; to go on, ask it in a new conversation.';
 
 /** What the human pressed. `completed` and `timed_out` are never human. */
 export type BrowserHelpOutcome = 'continued' | 'cancelled';

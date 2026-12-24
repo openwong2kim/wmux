@@ -13,6 +13,7 @@ export function openBotPage(surfaceId: string, t: (key: string) => string): void
       asks: t('browser.botPage.asks'),
       ok: t('browser.botPage.ok'),
       payment: t('browser.help.payment'),
+      outside: t('browser.help.outside'),
     },
   });
 }

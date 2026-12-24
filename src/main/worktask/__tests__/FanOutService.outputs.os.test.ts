@@ -242,17 +242,18 @@ describe('FanOutService — worktree:false', () => {
     };
     const svc = service(daemonFake().port, renderer.port);
     const scratch = path.join(root, 'factory', 'bots', 'bot-0000000a', 'research');
-    const start = (key: string, preset: string) => svc.start({
+    const start = (key: string, preset: string, browserFromOutside?: boolean) => svc.start({
+      ...(browserFromOutside !== undefined && { browserFromOutside }),
       idempotencyKey: key, prompt: 'x', titles: ['q'], repoPath: scratch, agentCmd: 'claude', verifiedWorkspaceId: 'ws-owner', worktree: false, outputRoot: scratch,
       preset, caller: { kind: 'bot', botId: 'bot-0000000a', tainted: true, guest: false },
     });
     try {
-      expect((await start('k-b1', 'browser')).ok).toBe(true);
+      expect((await start('k-b1', 'browser', false)).ok).toBe(true);
       state.setSignedIn('bot-0000000a', true);
       expect((await start('k-b2', 'browser')).ok).toBe(true);
       expect((await start('k-r', 'research')).ok).toBe(true);
       const dispatches = register.mock.calls.map((c) => (c as unknown as [{ dispatch: { browser?: unknown; criteria?: string[] } }])[0].dispatch);
-      expect(dispatches.map((d) => d.browser)).toEqual([{ source: 'bot' }, { source: 'bot', signedIn: true }, undefined]);
+      expect(dispatches.map((d) => d.browser)).toEqual([{ source: 'bot' }, { source: 'bot', signedIn: true, fromOutside: true }, undefined]);
       expect(dispatches[0].criteria).toEqual([...DEFAULT_BROWSER_CRITERIA]);
 
       const again = { ownerWorkspaceId: 'ws-owner', botId: 'bot-0000000a', title: 'q', cwd: scratch, command: 'claude --resume x', workerPermissionMode: 'manual' as const, tainted: true };

@@ -1211,6 +1211,7 @@ export const en = {
   'inbox.kind.ci': 'CI failing',
   'inbox.kind.plan': 'Plan',
   'browser.help.payment': "This page takes a payment, so the bot stopped. Pay here yourself if you want to, then press Done. A purchase with a card the site already keeps may not be noticed.",
+  'browser.help.outside': "This task began with text from outside. After Done the bot stops here; to go on, ask it in a new conversation.",
   'inbox.kind.browserHelp': 'Browser help',
   'inbox.kind.prompt': 'Prompt',
   'inbox.prompt.body': 'Waiting on you in its terminal.',

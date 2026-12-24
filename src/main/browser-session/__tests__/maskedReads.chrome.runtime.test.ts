@@ -38,8 +38,9 @@ for (const mode of MODES) {
         return 'value' in answer ? answer.value : answer;
       };
       const go = (url: string) => { heard.get('did-start-navigation')!({ isMainFrame: true, isSameDocument: false }); heard.get('did-navigate')!(null, url, true); };
+      const asks = (reason: string, url: string) => told(null, 'Page.frameRequestedNavigation', { frameId: 'top', reason, url });
       const form = (frameId: string) => told(null, 'Page.frameRequestedNavigation', { frameId, reason: 'formSubmissionPost' });
-      return { context, page, wc, send, heard, go, form, top, read };
+      return { context, page, wc, send, heard, go, form, asks, top, read };
     };
     const fillAll = async (page: Page) => {
       for (const id of ['n', 'p', 't']) await page.locator(`#${id}`).fill(SECRET);
@@ -115,7 +116,8 @@ for (const mode of MODES) {
         expect(await read("document.getElementById('s').value")).toBe('');
         await page.locator('#s').selectOption('Ninth');
         expect(await read("document.getElementById('s').value")).toBe(FILLED);
-        for (const how of ["document.querySelector('#s option:checked')", "document.querySelectorAll('#s option:\\\\63 hecked')", "document.body.matches(':has(:checked)')", "document.querySelector('input[value^=h]')"]) {
+        for (const how of ["document.querySelector('#s option:checked')", "document.querySelectorAll('#s option:\\\\63 hecked')", "document.body.matches(':has(:checked)')", "document.querySelector('input[value^=h]')",
+          "document.querySelector('input[/**/value^=h]')", "document.querySelector('option:/**/checked')", "document.querySelector('input[*|value]')", "document.querySelector('[data-value=x]')", "document.querySelector('input:valid')"]) {
           await expect(read(how), how).rejects.toThrow('BROWSER_FIELD_MASKED');
         }
         expect(await page.evaluate("document.querySelector('#s option:checked').textContent")).toBe('Ninth');
@@ -154,6 +156,24 @@ for (const mode of MODES) {
           go(back);
           expect(readsMasked(wc), back).toBe(true);
           go('https://a.example/other');
+        }
+      } finally {
+        await context.close();
+      }
+    });
+
+    it('goes on where the page itself leads on its own site; a link or an address someone opens ends it', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const { context, wc, go, asks } = await open();
+      const at = new URL(wc.mainFrame.url).origin;
+      try {
+        for (const [reason, to, masked] of [['scriptInitiated', `${at}/review`, true], ['metaTagRefresh', `${at}/r2`, true], ['reload', `${at}/r3`, true],
+          ['scriptInitiated', 'https://elsewhere.example/', false], ['anchorClick', `${at}/news`, false], ['', `${at}/opened`, false]] as const) {
+          personOpens(wc);
+          personLeaves(wc);
+          if (reason) asks(reason, to);
+          go(to);
+          expect(readsMasked(wc), `${reason} ${to}`).toBe(masked);
         }
       } finally {
         await context.close();

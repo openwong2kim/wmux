@@ -9,7 +9,7 @@ import { osToastsAllowed } from '../../notification/osToastGate';
 import { IPC } from '../../../shared/constants';
 import { HelpAlreadyPendingError, HelpRequests } from '../../browser-session/HelpRequests';
 import { paymentPageOf } from '../../browser-session/paymentPage';
-import { noteOwnerActedInTab } from '../../browser-session/BotBrowserState';
+import { noteOwnerActedInTab, noteOwnerLeftTab, noteWorkerTypedPassword } from '../../browser-session/BotBrowserState';
 import { runsInPartition } from '../../browser-session/botBrowserSession';
 import type { BrowserWorkerGrant } from '../../../shared/botBrowser';
 import { grantCovers } from '../../browser-session/dangerousActionConsent';
@@ -125,7 +125,7 @@ import { leadsToThisComputer, validateResolvedNavigationUrl } from '../../securi
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
 import { isPasteKey, parsePageKey } from './cdpKeys';
 import { addressWithoutQuery, botPagesSupported } from '../../../shared/botPages';
-import { asksWhatIsTyped, maskedWorldsOf, NO_PICTURE, readsMasked, withoutTypedAddress } from '../../browser-session/maskedReads';
+import { asksWhatIsTyped, maskedWorldsOf, NO_PICTURE, personActs, readsMasked, sleepsMasked, withoutTypedAddress } from '../../browser-session/maskedReads';
 import { frameSessionsOf, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
@@ -1395,11 +1395,16 @@ function readWorldsOf(wc: WebContents): FrameWorlds {
  *  page may have acted on it and pressing again would do it twice. */
 const KEY_UNSEEN_NOTE = 'The page gave no sign of the key; look before pressing it again.';
 
+/** The tab each browser worker's call types into. */
+const passwordTabOf = new WeakMap<RpcContext, string>();
+
 function typingPageOf(wc: WebContents, method: string, ctx?: RpcContext): TypingPage {
   const send: TypingPage['send'] = (method, params, sessionId) => (
     sessionId === undefined ? wc.debugger.sendCommand(method, params) : wc.debugger.sendCommand(method, params, sessionId)
   ) as Promise<unknown>;
-  return { contents: wc, send, worlds: frameWorldsOf(wc), frames: frameSessionsOf(wc), stopIfHeld: () => { stopIfHeld(); inputInTime(method, ctx); } };
+  const surfaceId = ctx?.browserWorker ? passwordTabOf.get(ctx) : undefined;
+  const onPassword = surfaceId === undefined ? undefined : () => noteWorkerTypedPassword(surfaceId);
+  return { contents: wc, send, worlds: frameWorldsOf(wc), frames: frameSessionsOf(wc), stopIfHeld: () => { stopIfHeld(); inputInTime(method, ctx); }, ...(onPassword && { onPassword }) };
 }
 
 /** The frame a call names, from its params, or undefined for the top document. */
@@ -2364,6 +2369,8 @@ export function registerBrowserRpc(
    *  not look at the tab while they do, nor while a card field holds
    *  something, and takes no picture of such a page (a payment form of
    *  another site cannot be read, so whether it is filled is not known). */
+  /** Tabs that showed a payment (paymentPageOf `strict`). */
+  const paidTabs = new Set<string>();
   const paymentStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext, until = Date.now() + WORKER_STOP_MS, wait = true): Promise<void> => {
     // A yes prepared for the page's next question acts as a press does.
     const input = BOT_INPUT_METHODS.has(method) || (method === 'browser.evaluate' && params['input'] === true)
@@ -2385,6 +2392,7 @@ export function registerBrowserRpc(
       topFrameId: async () => ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id,
       send,
       worlds: frameWorldsOf(wc),
+      strict: paidTabs.has(surfaceId),
       others: frameSessionsOf(wc).all().map((id): CdpSend => (m, p) => wc.debugger.sendCommand(m, p, id) as Promise<unknown>),
     }), { found: 'unknown' as const, ageMs: 0 });
     let { found, ageMs } = await look();
@@ -2404,12 +2412,14 @@ export function registerBrowserRpc(
         : 'no picture is taken of a page that takes a payment. Read it with browser_snapshot.'}`);
     }
     const origin = browserHelpOrigin(wc.getURL());
+    paidTabs.add(surfaceId);
     try {
       helpRequests.create({
         workspaceId,
         surfaceId,
         kind: 'payment',
         prompt: BROWSER_HELP_PAYMENT_PROMPT,
+        ...(grant.fromOutside && { outside: true as const }),
         timeoutMs: BROWSER_HELP_MAX_TIMEOUT_MS,
         ...(callerPaneOf(ctx) !== undefined && { requesterPtyId: callerPaneOf(ctx) }),
         ...(origin !== undefined && { origin }),
@@ -2455,6 +2465,17 @@ export function registerBrowserRpc(
     .filter((t) => webviewCdpManager.botOfTab?.(t.surfaceId) === grant.botId)
     .flatMap((t) => webContents.fromId(t.webContentsId) ?? []);
 
+  /** The person types or taps in a bot's tab from their phone: what they put in
+   *  is theirs, as in the window (BotPages.show). Before the input. */
+  const personInTab = (method: RpcMethod, params: Record<string, unknown>, ctx: RpcContext | undefined): void => {
+    if (!ctx?.person || !BOT_INPUT_METHODS.has(method)) return;
+    const target = webviewCdpManager.getTarget(typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined, typeof params['workspaceId'] === 'string' ? params['workspaceId'] : undefined);
+    const page = target && webviewCdpManager.botOfTab?.(target.surfaceId) ? webContents.fromId(target.webContentsId) : undefined;
+    if (!target || !page || page.isDestroyed()) return;
+    personActs(page);
+    noteOwnerActedInTab(target.surfaceId);
+  };
+
   const router: Pick<RpcRouter, 'register'> = {
     register: (method, handler) =>
       rawRouter.register(method, (params, ctx) => {
@@ -2472,8 +2493,9 @@ export function registerBrowserRpc(
             })
             .then((own) => {
               if ('answer' in own) return own.answer;
-              const asked = [own.params['selector'], own.params['source'], own.params['target']].some((s) => typeof s === 'string' && asksWhatIsTyped(s));
+              const asked = Object.entries(own.params).some(([key, s]) => /selector$/i.test(key) && typeof s === 'string' && asksWhatIsTyped(s));
               if (asked && botPagesNow(ctx.browserWorker as BrowserWorkerGrant).some(readsMasked)) throw new Error(`${method}: BROWSER_FIELD_MASKED: the user had this page open, so a selector cannot ask what a field holds. Use a ref from browser_snapshot.`);
+              if (typeof own.params['surfaceId'] === 'string') passwordTabOf.set(ctx, own.params['surfaceId']);
               return handler(own.params, ctx);
             })
             .then((answer) => withoutTypedAddress(answer, botPagesNow(ctx.browserWorker as BrowserWorkerGrant)));
@@ -2483,6 +2505,7 @@ export function registerBrowserRpc(
           : Promise.reject(refused));
         const refused = botTabRefusal(method, params, ctx);
         if (refused) return answerRefused(refused);
+        personInTab(method, params, ctx);
         // Before anything this call resolves: what browser.cdp.info checks a relay grant against.
         if (ctx) grantMarks.set(ctx, { sweep: relaySweepMark(), epoch: browserPolicy?.store.epoch?.() });
         // Legacy (nothing ever protected): call straight through, not even a
@@ -3190,7 +3213,10 @@ export function registerBrowserRpc(
         matched: shaped.matched === true,
       };
     },
-    finished: noteOwnerActedInTab,
+    finished: (surfaceId) => {
+      noteOwnerActedInTab(surfaceId);
+      noteOwnerLeftTab(surfaceId);
+    },
     clearHighlight: async (record) => {
       if (record.ref === undefined) return;
       await evaluateForHelp(record, buildHelpUnhighlightExpression(record.ref));
@@ -3374,6 +3400,7 @@ export function registerBrowserRpc(
         workspaceId,
         ...(surfaceId !== undefined && { surfaceId }),
         prompt: typeof params['prompt'] === 'string' ? params['prompt'] : '',
+        ...(ctx?.browserWorker?.fromOutside && { outside: true as const }),
         ...(ref !== undefined && { ref }),
         ...(typeof params['timeoutMs'] === 'number' && { timeoutMs: params['timeoutMs'] }),
         ...(completion !== undefined && { completion }),
@@ -4131,7 +4158,7 @@ export function registerBrowserRpc(
     const listed = (rendered as { tabs?: Array<{ botId?: unknown; surfaceId?: unknown; url?: unknown }> } | null | undefined)?.tabs;
     if (action === 'list' && ctx?.operator !== true && Array.isArray(listed)) {
       return applyBuiltinOpeners({ ...(rendered as object), tabs: listed.filter((t) => t.botId === ctx?.browserWorker?.botId)
-        .map((t) => (typeof t.surfaceId === 'string' && typeof t.url === 'string' && personHas(t.surfaceId) ? { ...t, url: addressWithoutQuery(t.url) } : t)) }, openerKeyOf(params));
+        .map((t) => (typeof t.surfaceId === 'string' && typeof t.url === 'string' && (personHas(t.surfaceId) || sleepsMasked(t.surfaceId, t.url)) ? { ...t, url: addressWithoutQuery(t.url) } : t)) }, openerKeyOf(params));
     }
     // The renderer owns the pane tree; main owns who opened what. Stamping the
     // opener on the way back is what lets `browser_tabs list` mark a row as the
@@ -5229,7 +5256,7 @@ export function registerBrowserRpc(
    * Capture a screenshot of the webview, or of one element cropped to its box.
    * params: { surfaceId?: string, fullPage?: boolean, selector?: string }
    */
-  registerLeased('browser.screenshot', async (params, scope) => {
+  registerLeased('browser.screenshot', async (params, scope, ctx) => {
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
     const fullPage = params['fullPage'] === true;
     const selector = params['selector'];
@@ -5253,7 +5280,8 @@ export function registerBrowserRpc(
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.screenshot: WebContents unavailable');
     // Hiding what was typed would miss some of it (a page's own animations, parts it keeps closed).
-    if (readsMasked(wc)) throw new Error(NO_PICTURE);
+    // The person themself sees it on their phone.
+    if (!ctx?.person && readsMasked(wc)) throw new Error(NO_PICTURE);
 
     if (typeof selector === 'string') {
       return captureElement(wc, selector, { jpeg: wantsJpeg, quality, scale });

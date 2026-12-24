@@ -9,7 +9,8 @@ vi.mock('../../../../shared/botPages', async (original) => ({ ...await original<
 
 import type { BrowserWindow } from 'electron';
 import { RpcRouter } from '../../RpcRouter';
-import { MASKED_WORLD, personLeaves, personOpens } from '../../../browser-session/maskedReads';
+import { MASKED_WORLD, personLeaves, personOpens, readsMasked, sleepingMarks } from '../../../browser-session/maskedReads';
+import { setBotBrowserState } from '../../../browser-session/BotBrowserState';
 import { registerBrowserRpc } from '../browser.rpc';
 import { leadsToThisComputer, validateResolvedNavigationUrl } from '../../../security/navigationPolicy';
 import { paneClaimOn } from './claimedCaller';
@@ -122,6 +123,53 @@ const result = (res: unknown) => (res as { result: Record<string, unknown> }).re
 const error = (res: unknown) => (res as { error?: string }).error ?? '';
 
 describe('a browser worker\'s tabs', () => {
+  it('what the person types from their phone is masked and noted before it goes in; they still get their picture', async () => {
+    const wc = contents.get(1)! as unknown as { on: unknown; mainFrame: { url: string }; insertText: ReturnType<typeof vi.fn> };
+    wc.on = () => undefined;
+    wc.mainFrame.url = 'https://own.example/';
+    const order: string[] = [];
+    setBotBrowserState(null, { person: (id) => order.push(`person in ${id}, masked ${readsMasked(wc as never)}`), left: () => undefined, password: () => undefined });
+    wc.insertText.mockImplementation(async () => { order.push('typed'); });
+    const phone = (method: string, params: object) => router.dispatch({ id: method, method: method as never, params: { workspaceId: WS, surfaceId: 'own', ...params } } as never, { operator: true, person: true } as never);
+    try {
+      expect(error(await phone('browser.type.cdp', { text: 'hunter2' }))).toBe('');
+      expect(order).toEqual(['person in own, masked true', 'typed']);
+      expect(error(await send(WORKER, 'browser.screenshot', { surfaceId: 'own' }))).toContain('BROWSER_NO_PICTURE');
+      expect(error(await phone('browser.screenshot', { format: 'jpeg' }))).not.toContain('BROWSER_NO_PICTURE');
+      // Their own tabs are no bot's.
+      await phone('browser.type.cdp', { text: 'x', surfaceId: 'owners' });
+      expect(order.filter((o) => o.startsWith('person'))).toHaveLength(1);
+    } finally {
+      setBotBrowserState(null);
+    }
+  });
+
+  it('a worker that types a password itself signs the profile in', async () => {
+    const wc = contents.get(1)!;
+    const reply = wc.debugger.sendCommand.getMockImplementation() as (m: string, p?: { expression?: string }) => Promise<unknown>;
+    wc.debugger.sendCommand.mockImplementation((async (m: string, p?: { expression?: string }) => (p?.expression?.includes('isContentEditable') ? { result: { value: 'password' } } : reply(m, p))) as never);
+    const noted = vi.fn();
+    setBotBrowserState(null, { person: vi.fn(), left: vi.fn(), password: noted });
+    try {
+      expect(error(await send(WORKER, 'browser.type.cdp', { text: 'pw', surfaceId: 'own' }))).toBe('');
+      expect(noted).toHaveBeenCalledExactlyOnceWith('own');
+      await send(OWNER, 'browser.type.cdp', { text: 'pw', surfaceId: 'owners' });
+      expect(noted).toHaveBeenCalledTimes(1);
+    } finally {
+      setBotBrowserState(null);
+    }
+  });
+
+  it('lists a sleeping tab a person had open without its query', async () => {
+    sleepingMarks.set('own', { shown: false, now: true, carry: false, visited: new Set(['https://a.test/pay']) });
+    sendToRendererMock.mockImplementation(async () => ({ ok: true, action: 'list', tabs: [{ surfaceId: 'own', url: 'https://a.test/pay?name=Jane', botId: BOT }] }));
+    try {
+      expect((result(await send(WORKER, 'browser.tabs', { action: 'list' })).tabs as Array<{ url: string }>)[0].url).toBe('https://a.test/pay');
+    } finally {
+      sleepingMarks.clear();
+    }
+  });
+
   it('reads a page a person had open in the masked world only, never the page\'s own', async () => {
     const wc = contents.get(1)! as unknown as { on: unknown; getURL: () => string; mainFrame: { url: string }; debugger: { sendCommand: ReturnType<typeof vi.fn> } };
     wc.on = () => undefined;
@@ -142,6 +190,7 @@ describe('a browser worker\'s tabs', () => {
     wc.debugger.sendCommand.mockImplementation(async (m: string, p?: { expression?: string }) => (p?.expression === 'read()' ? { result: { value: { url: wc.getURL(), text: `URL: ${wc.getURL()} end` } } } : reply(m, p)));
     expect(result(await send(WORKER, 'browser.evaluate', { expression: 'read()', surfaceId: 'own' })).value).toEqual({ url: 'https://own.example/find', text: 'URL: https://own.example/find end' });
     expect(error(await send(WORKER, 'browser.click.cdp', { selector: '#band option:checked', surfaceId: 'own' }))).toContain('BROWSER_FIELD_MASKED');
+    expect(error(await send(WORKER, 'browser.drag.cdp', { sourceSelector: '#a', targetSelector: 'input[/**/value^=h]', surfaceId: 'own' }))).toContain('BROWSER_FIELD_MASKED');
     // A world that cannot be made is an error, not a look at the page itself.
     wc.debugger.sendCommand.mockImplementation(async (m: string) => {
       if (m === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l2', url: '' } } };

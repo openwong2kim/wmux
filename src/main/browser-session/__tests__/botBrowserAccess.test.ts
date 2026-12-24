@@ -40,6 +40,15 @@ describe('browserWorkerAnswer', () => {
     expect(refusal(browserWorkerAnswer(call(), deps({ row: () => row({ browser: { source: 'owner_chrome' } }) })))).toBeDefined();
   });
 
+  it('goes no further in a task that outside text began once a person acted in its page; the owner\'s own goes on', () => {
+    const acted = { source: 'bot', signedIn: true, personActed: true };
+    const d = deps({ row: () => row({ browser: { ...acted, fromOutside: true } }) });
+    for (const method of ['browser.navigate', 'browser.evaluate', 'browser.type.cdp', 'browser.help.request']) expect(refusal(browserWorkerAnswer(call({ method }), d)), method).toContain('began with text from outside');
+    expect(browserWorkerAnswer(call({ method: 'browser.help.status' }), d)).toHaveProperty('grant');
+    expect(browserWorkerAnswer(call(), deps({ row: () => row({ browser: acted }) }))).toHaveProperty('grant');
+    expect(browserWorkerAnswer(call(), deps({ row: () => row({ browser: { source: 'bot', fromOutside: true } }) }))).toMatchObject({ grant: { fromOutside: true } });
+  });
+
   it('ends with the task', () => {
     for (const status of ['completed', 'failed', 'cancelled']) expect(refusal(browserWorkerAnswer(call(), deps({ row: () => row({}, status) }))), status).toContain('has ended');
     for (const status of ['input_required', 'review_requested']) expect(browserWorkerAnswer(call(), deps({ row: () => row({}, status) })), status).toHaveProperty('grant');

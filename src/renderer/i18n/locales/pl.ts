@@ -1171,6 +1171,7 @@ export const pl = {
   'inbox.kind.ci': 'CI nie przechodzi',
   'inbox.kind.plan': 'Plan',
   'browser.help.payment': "Ta strona przyjmuje płatność, więc bot się zatrzymał. Jeśli chcesz, zapłać tu samodzielnie, a potem naciśnij Gotowe. Zakup kartą zapisaną już w serwisie może zostać niezauważony.",
+  'browser.help.outside': "To zadanie zaczęło się od tekstu z zewnątrz. Po naciśnięciu Gotowe bot zatrzyma się tutaj; aby kontynuować, poproś go w nowej rozmowie.",
   'inbox.kind.browserHelp': 'Pomoc w przeglądarce',
   'inbox.kind.prompt': 'Monit',
   'inbox.prompt.body': 'Czeka na ciebie w swoim terminalu.',

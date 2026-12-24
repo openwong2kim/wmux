@@ -20,7 +20,7 @@ function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = 
       return { executionContextId: at.size };
     }
     if (method === 'DOM.describeNode') return { node: { frameId: focus[focus.indexOf(params!.objectId as string) + 1] } };
-    if (method === 'Runtime.evaluate' && String(params!.expression).includes('isContentEditable')) return { result: { value: field ? 'yes' : 'no' } };
+    if (method === 'Runtime.evaluate' && String(params!.expression).includes('isContentEditable')) return { result: { value: typeof field === 'string' ? field : field ? 'yes' : 'no' } };
     if (method === 'Runtime.evaluate' && String(params!.expression).includes('activeElement')) {
       const id = at.get(params!.contextId as number)!;
       return { result: focus.indexOf(id) + 1 < focus.length ? { objectId: id } : { subtype: 'null' } };
@@ -48,6 +48,19 @@ describe('typing into an in-app tab', () => {
     expect(p.order).toEqual(['text 한글 a', 'listen in top', 'keyDown Enter', 'char \r', 'keyUp Enter', 'wait']);
     expect(p.contents.sendInputEvent.mock.calls[0][0]).toMatchObject({ modifiers: ['shift'] });
     expect(p.send.mock.calls.filter(([m]) => String(m).startsWith('Input.'))).toEqual([]);
+  });
+
+  it('tells before anything goes into a password field, by text or by key, and only then', async () => {
+    for (const [field, told] of [['password', ['password', 'typed', 'password', 'typed']], ['yes', ['typed', 'typed']]] as const) {
+      const p = page(['top'], [], { field });
+      const order: string[] = [];
+      p.page.onPassword = () => { order.push('password'); };
+      p.contents.insertText.mockImplementation(async () => { order.push('typed'); });
+      p.contents.sendInputEvent.mockImplementation((e: { type: string }) => { if (e.type === 'char') order.push('typed'); });
+      await insertPageText(p.page, 'secret');
+      await pressPageKey(p.page, { cdp: {}, keyCode: 's', modifiers: [], text: 's' });
+      expect(order).toEqual(told);
+    }
   });
 
   it('a key that types nothing sends no character', async () => {

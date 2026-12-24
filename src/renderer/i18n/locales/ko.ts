@@ -922,6 +922,7 @@ export const ko = {
   'inbox.kind.ci': 'CI 실패',
   'inbox.kind.plan': '계획',
   'browser.help.payment': "결제 페이지라서 봇이 멈췄습니다. 결제하려면 여기서 직접 한 뒤 완료를 누르세요. 사이트에 이미 저장된 카드로 하는 구매는 알아채지 못할 수 있습니다.",
+  'browser.help.outside': "이 작업은 외부에서 온 글로 시작됐습니다. 완료를 누르면 봇은 여기서 멈춥니다. 계속하려면 새 대화에서 요청하세요.",
   'inbox.kind.browserHelp': '브라우저 도움 요청',
   'inbox.kind.prompt': '프롬프트',
   'inbox.prompt.body': '터미널에서 답을 기다리고 있어요.',

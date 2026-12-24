@@ -433,6 +433,9 @@ export interface FanOutRequest {
   onDeferredLaunch?: (task: FanOutTaskResult, info: { remaining: number; outputBatchDir?: string }) => void;
   /** The fan-out preset the caller named, recorded on each task's ledger row. */
   preset?: string;
+  /** A browser task: whether outside text started the turn that asked for it.
+   *  Absent counts as yes. */
+  browserFromOutside?: boolean;
   /**
    * Check every task out DETACHED at this commit instead of branching from
    * origin's default branch (the verify preset: a worker gates a PR head
@@ -1349,6 +1352,7 @@ export class FanOutService {
         // A bot's research task runs here: its preset, thread, handoff,
         // launch check, agent slot and secrets as on a worktree.
         ...(req.preset ? { preset: req.preset } : {}),
+        ...(req.browserFromOutside !== undefined ? { browserFromOutside: req.browserFromOutside } : {}),
         ...(req.threadId ? { threadId: req.threadId } : {}),
         ...(req.handoffId ? { handoffId: req.handoffId } : {}),
       ...(req.workflow ? { workflow: req.workflow } : {}),
@@ -1525,6 +1529,8 @@ export class FanOutService {
     onLaunchFailed?: (task: FanOutTaskResult) => void;
     /** See FanOutRequest.preset. */
     preset?: string;
+    /** See FanOutRequest.browserFromOutside. */
+    browserFromOutside?: boolean;
     /** See FanOutRequest.checkout: the worktree is detached at this commit. */
     checkout?: { sha: string };
     /** See FanOutRequest.threadId. */
@@ -2207,7 +2213,7 @@ export class FanOutService {
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),
                 ...(ctx.preset === 'research' ? { criteria: [...DEFAULT_RESEARCH_CRITERIA] } : {}),
-                ...(ctx.preset === BROWSER_PRESET ? { browser: { source: 'bot' as const, ...(botBrowserSignedIn(ctx.requester?.botId ?? '') ? { signedIn: true as const } : {}) }, criteria: [...DEFAULT_BROWSER_CRITERIA] } : {}),
+                ...(ctx.preset === BROWSER_PRESET ? { browser: { source: 'bot' as const, ...(botBrowserSignedIn(ctx.requester?.botId ?? '') ? { signedIn: true as const } : {}), ...(ctx.browserFromOutside !== false ? { fromOutside: true as const } : {}) }, criteria: [...DEFAULT_BROWSER_CRITERIA] } : {}),
                 ...(nestedTree?.root ? { root: nestedTree.root } : {}),
                 ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
                 ...(rowDepth ? { depth: rowDepth } : {}),

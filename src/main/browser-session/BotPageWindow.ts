@@ -37,6 +37,8 @@ export interface BotPageWindowDeps {
   /** The request open on the tab, if any, and its answer. */
   help: (surfaceId: string) => { requestId: string; prompt: string; kind?: 'payment' } | undefined;
   answerHelp: (requestId: string, outcome: BrowserHelpOutcome) => Promise<unknown>;
+  /** Whether outside text began the task on the tab: it ends with the person's visit. */
+  outside: (surfaceId: string) => boolean;
 }
 
 interface Shown {
@@ -275,9 +277,10 @@ export class BotPageWindow {
     const entry = this.shown.get(surfaceId);
     if (!entry || entry.win.isDestroyed()) return;
     const help = this.deps.help(surfaceId);
-    const state: BotBarState = { url: this.deps.pages.urlOf(surfaceId), look: entry.look, ...(help && { request: { id: help.requestId, prompt: help.kind === 'payment' ? entry.look.words.payment : help.prompt } }) };
+    const outside = this.deps.outside(surfaceId);
+    const state: BotBarState = { url: this.deps.pages.urlOf(surfaceId), look: entry.look, ...(outside && { outside }), ...(help && { request: { id: help.requestId, prompt: help.kind === 'payment' ? entry.look.words.payment : help.prompt } }) };
     entry.win.webContents.send(BOT_BAR_IPC.state, state);
-    this.deps.pages.show(surfaceId, entry.win, help ? 2 * BOT_BAR_HEIGHT : BOT_BAR_HEIGHT);
+    this.deps.pages.show(surfaceId, entry.win, (1 + Number(outside) + Number(!!help)) * BOT_BAR_HEIGHT);
   }
 
   private takeBack(surfaceId: string): void {

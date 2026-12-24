@@ -23,6 +23,8 @@ export interface TypingPage {
   /** Throws once the user has stopped the action this input is part of. Called
    *  right before what types; a key that is down is always let go. */
   stopIfHeld: () => void;
+  /** Told before anything is typed into a password field. */
+  onPassword?: () => void;
 }
 
 /** The debugger sessions of a page's frames that have a process of their own.
@@ -110,7 +112,7 @@ const ACTIVE_JS = `(() => {
 const FOCUSED_FRAME_JS = `((a) => (a && (a.tagName === 'IFRAME' || a.tagName === 'FRAME') ? a : null))(${ACTIVE_JS})`;
 const TAKES_TEXT_JS = `((a) => {
   if (!a) return 'no';
-  if (a.isContentEditable || (/^(?:INPUT|TEXTAREA)$/.test(a.tagName) && !a.disabled && !a.readOnly)) return 'yes';
+  if (a.isContentEditable || (/^(?:INPUT|TEXTAREA)$/.test(a.tagName) && !a.disabled && !a.readOnly)) return a.type === 'password' ? 'password' : 'yes';
   return a.tagName.includes('-') && !a.shadowRoot ? 'closed' : 'no';
 })(${ACTIVE_JS})`;
 
@@ -155,7 +157,8 @@ async function inFocusedFrame<T>(page: TypingPage, use: (focused: Focused) => Pr
 export function insertPageText(page: TypingPage, text: string): Promise<void> {
   return inFocusedFrame(page, async ({ contextId, send, apart }) => {
     const takes = (await send('Runtime.evaluate', { expression: TAKES_TEXT_JS, contextId, returnByValue: true })) as { result?: { value?: unknown } };
-    if (takes.result?.value !== 'yes') throw new Error(takes.result?.value === 'closed' ? CLOSED_PART : NO_FIELD);
+    if (takes.result?.value === 'password') page.onPassword?.();
+    else if (takes.result?.value !== 'yes') throw new Error(takes.result?.value === 'closed' ? CLOSED_PART : NO_FIELD);
     // Not document.execCommand: an editor that works from `beforeinput` gets none from it.
     page.stopIfHeld();
     if (apart) await send('Input.insertText', { text });
@@ -256,6 +259,10 @@ export function pressPageKey(page: TypingPage, key: PageKey, holdMs = 0): Promis
     if (undrawn.result?.value === true) {
       void page.send('Page.captureScreenshot', { clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, DRAW_MS));
+    }
+    if (page.onPassword && text !== undefined) {
+      const takes = (await send('Runtime.evaluate', { expression: TAKES_TEXT_JS, contextId, returnByValue: true })) as { result?: { value?: unknown } };
+      if (takes.result?.value === 'password') page.onPassword();
     }
     // In place before the key goes, so that its arrival is not missed.
     await send('Runtime.evaluate', { expression: keySeenJs(KEY_SEEN_MS + holdMs, edit), contextId });

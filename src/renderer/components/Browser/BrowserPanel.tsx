@@ -721,7 +721,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
           role="status"
           aria-label={t('browser.help.barLabel')}
           // In a narrow tab the buttons go below the words on a payment.
-          className={`flex items-center gap-2 px-3 shrink-0 ${helpRequest.kind === 'payment' ? 'flex-wrap py-1.5' : ''}`}
+          className={`flex items-center gap-2 px-3 shrink-0 ${helpRequest.kind === 'payment' || helpRequest.outside ? 'flex-wrap py-1.5' : ''}`}
           style={{
             minHeight: 30,
             backgroundColor: 'var(--bg-surface)',
@@ -741,7 +741,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
           <span
             data-browser-help-prompt
             // wmux's own words on a payment are read in full, not cut.
-            className={helpRequest.kind === 'payment' ? 'min-w-0 grow basis-[220px] leading-snug' : 'flex-1 truncate'}
+            className={helpRequest.kind === 'payment' || helpRequest.outside ? 'min-w-0 grow basis-[220px] leading-snug' : 'flex-1 truncate'}
             style={{ fontSize: 13, color: 'var(--text-main)' }}
             title={helpRequest.prompt}
           >

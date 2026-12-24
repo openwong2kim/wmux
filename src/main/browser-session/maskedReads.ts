@@ -27,6 +27,27 @@ export interface PersonMarks {
 
 const marks = new WeakMap<WebContents, PersonMarks>();
 
+/** Whether a page's own next step may show the same fields again: a form does,
+ *  and so do a script, a refresh or a reload that stay on the site. A link
+ *  someone follows, or an address someone opens, ends it. */
+function leadsOn(reason: string, to: string, from: string): boolean {
+  if (reason.startsWith('formSubmission')) return true;
+  if (!/^(?:scriptInitiated|metaTagRefresh|httpHeaderRefresh|reload)$/.test(reason)) return false;
+  try {
+    return new URL(to).origin === new URL(from).origin;
+  } catch {
+    return true;
+  }
+}
+
+/** The tabs a person had open whose page is not there now, by surface. */
+export const sleepingMarks = new Map<string, PersonMarks>();
+
+/** Whether a tab without a page is at an address the person had open. */
+export function sleepsMasked(surfaceId: string, url: string): boolean {
+  return sleepingMarks.get(surfaceId)?.visited.has(addressWithoutQuery(url)) === true;
+}
+
 /** Goes on with what is remembered of the tab this page is for. */
 export function keepMarks(page: WebContents, m: PersonMarks): void {
   marks.set(page, m);
@@ -34,14 +55,18 @@ export function keepMarks(page: WebContents, m: PersonMarks): void {
   const topFrame = async (): Promise<void> => {
     top ??= ((await page.debugger.sendCommand('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
   };
-  page.debugger.on('message', (_event, method: string, params: { frameId?: string; reason?: string }) => {
-    if (method !== 'Page.frameRequestedNavigation' || !params.reason?.startsWith('formSubmission') || !m.now) return;
+  let followed = false;
+  page.debugger.on('message', (_event, method: string, params: { frameId?: string; reason?: string; url?: string }) => {
     // Not known which frame yet: taken for the page itself.
-    if (top === undefined || params.frameId === top) m.carry = true;
+    if (method !== 'Page.frameRequestedNavigation' || (top !== undefined && params.frameId !== top)) return;
+    followed = params.reason === 'anchorClick';
+    m.carry = m.now && leadsOn(params.reason ?? '', params.url ?? '', page.mainFrame.url);
   });
   page.on('did-start-navigation', (details) => {
     void topFrame().catch(() => undefined);
-    if (details.isMainFrame && !details.isSameDocument && m.shown) m.carry = true;
+    if (!details.isMainFrame || details.isSameDocument) return;
+    if (m.shown && !followed) m.carry = true;
+    followed = false;
   });
   page.on('did-navigate', (_event, url) => {
     m.now = m.shown || m.carry || m.visited.has(addressWithoutQuery(url));
@@ -62,6 +87,14 @@ export function personOpens(page: WebContents): void {
   if (!m) keepMarks(page, m = { shown: true, now: true, carry: false, visited: new Set() });
   m.shown = m.now = true;
   m.visited.add(addressWithoutQuery(page.mainFrame.url));
+}
+
+/** Call before a person types or taps in a bot's page without opening it (from
+ *  their phone). */
+export function personActs(page: WebContents): void {
+  const shown = marks.get(page)?.shown === true;
+  personOpens(page);
+  if (!shown) personLeaves(page);
 }
 
 /** Call when they give it back. What they typed stays masked. */
@@ -89,10 +122,33 @@ export function withoutTypedAddress<T>(answer: T, pages: readonly WebContents[])
   return json === undefined ? answer : JSON.parse(json) as T;
 }
 
-/** A selector that tells what a field holds by whether it matches. */
+/** Whether a selector may tell what a field holds by whether it matches: all but
+ *  the parts known not to. Self-contained (it is sent as source text). */
 export function asksWhatIsTyped(selector: string): boolean {
-  const plain = selector.replace(/\\([0-9a-f]{1,6})\s?/gi, (_m, hex: string) => String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff))).replace(/\\/g, '');
-  return /:(?:checked|(?:user-)?(?:in)?valid|in-range|out-of-range)|\[[\s*|]*value/i.test(plain);
+  // Comments go, escapes become what they stand for, strings become empty.
+  let plain = '';
+  for (let i = 0; i < selector.length; i++) {
+    const c = selector[i];
+    if (c === '/' && selector[i + 1] === '*') {
+      const end = selector.indexOf('*/', i + 2);
+      i = end < 0 ? selector.length : end + 1;
+    } else if (c === '"' || c === "'") {
+      for (i++; i < selector.length && selector[i] !== c; i++) if (selector[i] === '\\') i++;
+      plain += '""';
+    } else if (c === '\\') {
+      const hex = /^[0-9a-f]{1,6}/i.exec(selector.slice(i + 1))?.[0];
+      const code = hex ? parseInt(hex, 16) : 0;
+      const meant = hex ? (code <= 0x10ffff ? String.fromCodePoint(code) : '_') : selector[i + 1] ?? '';
+      i += hex ? hex.length + (/\s/.test(selector[i + 1 + hex.length] ?? '') ? 1 : 0) : 1;
+      // A name goes on with it, whatever it is: `#a\:checked` is an id.
+      plain += /[\w-]/.test(meant) ? meant : '_';
+    } else plain += c;
+  }
+  const PSEUDO = /^(?:not|is|where|has|root|host|scope|hover|focus(?:-within|-visible)?|enabled|disabled|empty|modal|popover-open|link|any-link|defined|(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type))$/i;
+  const ATTRIBUTE = /^(?:data-(?:wmux-[\w-]+|test[\w-]*|cy|qa[\w-]*)|aria-(?!value)[\w-]+|role|id|class|name|type|for|href|src|alt|title|lang|dir|rel|target|action|method|tabindex|onclick|inert|has-submenu|placeholder|hidden|disabled|required|readonly|contenteditable|autocomplete)$/i;
+  for (const [, name] of plain.matchAll(/:+\s*([\w-]*)/g)) if (!PSEUDO.test(name)) return true;
+  for (const [, name] of plain.matchAll(/\[\s*(?:[\w*-]*\|(?!=))?\s*([^\s\]=~|^$*]*)/g)) if (!ATTRIBUTE.test(name)) return true;
+  return false;
 }
 
 /** Runs once in the masked world of each document, before anything else does. */

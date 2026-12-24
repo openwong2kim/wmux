@@ -168,6 +168,9 @@ import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtm
 import { applyGuestRules } from './browser-session/guestPage';
 import { BotPages } from './browser-session/BotPages';
 import { BotPageWindow } from './browser-session/BotPageWindow';
+import { endAfterPerson, getFactoryStopPorts } from './factory/factoryStop';
+import { BROWSER_HELP_OUTSIDE_NOTE } from '../shared/browserHelp';
+import type { LedgerEntry } from '../shared/ledger';
 import { BOT_PAGES_IPC, readBotPageLook, readBotTabs } from '../shared/botPages';
 import { registerPluginHostHandlers } from './ipc/handlers/pluginHost.handler';
 import { registerProjectConfigHandlers } from './ipc/handlers/projectConfig.handler';
@@ -253,7 +256,7 @@ import { claimCdpPort, dropDebuggingSwitches, probeCdpEndpointWithRetry, release
 import { clearPrivateBrowserSession, trackPrivateBrowserContents } from './browser-session/privateSession';
 import { browserWorkerAnswer } from './browser-session/botBrowserAccess';
 import { browserTasksChanged, onBrowserTasksChanged, openBrowserTaskWorkspaces } from './browser-session/openBrowserTasks';
-import { BotBrowserState, noteOwnerActedInTab, setBotBrowserState } from './browser-session/BotBrowserState';
+import { BotBrowserState, noteOwnerActedInTab, noteOwnerLeftTab, setBotBrowserState } from './browser-session/BotBrowserState';
 import { BROWSER_PRESET } from '../shared/botBrowser';
 import { guardBotBrowserPartition, clearBotBrowserData, clearDeletedBotBrowsers, getBotBrowserClearer, setBotBrowserClearer } from './browser-session/botBrowserSession';
 import { BrowserBackendStore } from './browser-session/BrowserBackendStore';
@@ -1026,6 +1029,7 @@ const browserAgentControl = new BrowserAgentControl({
     botBrowserState.saveHolds(holds, (id) => webviewCdpManager.botOfTab(id) !== undefined);
     // Only a tab just taken over: another one's change says nothing about it.
     for (const [id, mode] of holds) if (mode === 'user' && before.get(id) !== 'user') noteOwnerActedInTab(id);
+    for (const [id, mode] of before) if (mode === 'user' && holds.get(id) !== 'user') noteOwnerLeftTab(id);
   },
   emit: (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1041,14 +1045,30 @@ const browserAgentControl = new BrowserAgentControl({
     relayClientTriggers.userHold(surfaceId);
   },
 });
-setBotBrowserState(botBrowserState, (surfaceId) => {
+/** Browser tasks begun by outside text whose page a person acted in: they go no
+ *  further from that moment, before the ledger has it on disk. */
+const outsideActed = new Set<string>();
+/** The open browser tasks of the bot whose tab it is. */
+const browserTasksOfTab = (surfaceId: string): LedgerEntry[] => {
+  const botId = webviewCdpManager.botOfTab(surfaceId);
+  return botId ? getTaskLedger().list({ openOnly: true }).filter((r) => r.dispatch?.preset === BROWSER_PRESET && r.dispatch.origin.botId === botId) : [];
+};
+const noteBotSignIn = (surfaceId: string, byPerson: boolean): void => {
   const botId = webviewCdpManager.botOfTab(surfaceId);
   if (!botId) return;
   botBrowserState.setSignedIn(botId, true);
-  const ledger = getTaskLedger();
-  for (const row of ledger.list({ openOnly: true })) {
-    if (row.dispatch?.preset === BROWSER_PRESET && row.dispatch.origin.botId === botId) void ledger.recordBrowserSignIn(row.id);
+  for (const row of browserTasksOfTab(surfaceId)) {
+    if (byPerson && row.dispatch?.browser?.fromOutside) outsideActed.add(row.id);
+    void getTaskLedger().recordBrowserSignIn(row.id, byPerson);
   }
+};
+setBotBrowserState(botBrowserState, {
+  person: (surfaceId) => noteBotSignIn(surfaceId, true),
+  password: (surfaceId) => noteBotSignIn(surfaceId, false),
+  left: (surfaceId) => {
+    const ports = getFactoryStopPorts();
+    if (ports) for (const row of browserTasksOfTab(surfaceId)) if (outsideActed.has(row.id) || (row.dispatch?.browser?.fromOutside && row.dispatch.browser.personActed)) void endAfterPerson(ports, row);
+  },
 });
 webviewCdpManager.setLeaseObserver((surfaceId, leases) => browserAgentControl.noteLeases(surfaceId, leases));
 
@@ -1650,7 +1670,8 @@ const phoneChromeDeps = createPhoneChromeDeps({
 // A policy applied to a pane's profile ends the phone's sessions on it at once.
 browserPolicyStore.onChange(() => phoneChromeDeps.revalidate?.());
 const browserHelpFeed = createBrowserHelpFeed({
-  pending: () => browserHelpRequests.listPending(),
+  // The phone shows the words as they come.
+  pending: () => browserHelpRequests.listPending().map((r) => (r.outside ? { ...r, prompt: `${BROWSER_HELP_OUTSIDE_NOTE} ${r.prompt}` } : r)),
   tabs: {
     backend: () => browserBackendStore.get(),
     builtinUrl: (surfaceId, workspaceId) => {
@@ -2252,7 +2273,10 @@ rpcRouter.setLegacyTrafficCounter(legacyTrafficCounter);
 rpcRouter.setFencedWorkerPty((ptyId) => isFencedBotWorkerSession(ptyId));
 rpcRouter.setBrowserWorkerCheck((call) => browserWorkerAnswer(call, {
   taskOf: (ptyId) => botWorkerTaskOf(ptyId),
-  row: (taskId) => getTaskLedger().get(taskId),
+  row: (taskId) => {
+    const row = getTaskLedger().get(taskId);
+    return row?.dispatch?.browser && outsideActed.has(taskId) ? { ...row, dispatch: { ...row.dispatch, browser: { ...row.dispatch.browser, personActed: true } } } : row;
+  },
   bot: (botId) => getBotStore()?.get(botId) ?? null,
 }));
 
@@ -2412,6 +2436,7 @@ const botPageWindow: BotPageWindow = new BotPageWindow({
   busy: (surfaceId) => webviewCdpManager.isBusy(surfaceId) && !botWaitsForPerson(surfaceId),
   help: (surfaceId) => browserHelpRequests.listPending().find((r) => r.surfaceId === surfaceId),
   answerHelp: (requestId, outcome) => browserHelpRequests.resolveFromRenderer(requestId, outcome),
+  outside: (surfaceId) => browserTasksOfTab(surfaceId).some((r) => r.dispatch?.browser?.fromOutside),
 });
 botPageWindow.registerIpc(ipcMain);
 browserHelpRequests.onChange(() => botPageWindow.update());

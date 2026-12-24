@@ -40,7 +40,7 @@ export function readBotTabs(raw: unknown): BotTab[] {
 }
 
 /** `asks` heads a question of the page's own; its {host} is filled in by main. */
-export interface BotPageWords { held: string; handBack: string; done: string; cancel: string; asks: string; ok: string; payment: string }
+export interface BotPageWords { held: string; handBack: string; done: string; cancel: string; asks: string; ok: string; payment: string; outside: string }
 
 /** Page text for a box of wmux's: one run of plain characters, so that it
  *  cannot look like the box's own words, end its quotation or turn direction. */
@@ -60,12 +60,13 @@ export function readBotPageLook(raw: unknown): BotPageLook | null {
   const look = raw as BotPageLook | null;
   const words = look?.words;
   if (typeof look?.theme !== 'string' || !words) return null;
-  const { held, handBack, done, cancel, asks, ok, payment } = words;
-  if (![held, handBack, done, cancel, asks, ok, payment].every((w) => typeof w === 'string')) return null;
-  return { theme: look.theme, words: { held, handBack, done, cancel, asks, ok, payment } };
+  const { held, handBack, done, cancel, asks, ok, payment, outside } = words;
+  if (![held, handBack, done, cancel, asks, ok, payment, outside].every((w) => typeof w === 'string')) return null;
+  return { theme: look.theme, words: { held, handBack, done, cancel, asks, ok, payment, outside } };
 }
 
-/** Of each of the bar's rows: the address, and an open request below it. */
+/** Of each of the bar's rows: the address, below it a note on a task that
+ *  outside text began, then an open request. */
 export const BOT_BAR_HEIGHT = 44;
 
 export interface BotBarState {
@@ -74,6 +75,8 @@ export interface BotBarState {
   look: BotPageLook;
   /** What the bot asks of the person, when it asks. */
   request?: { id: string; prompt: string };
+  /** The task ends once the person is done here; the bar says so. */
+  outside?: true;
 }
 
 export type BotBarAct = 'done' | 'cancel' | 'handBack';

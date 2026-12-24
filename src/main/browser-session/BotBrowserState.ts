@@ -82,13 +82,22 @@ export class BotBrowserState {
 }
 
 let state: BotBrowserState | null = null;
-let onSignIn: (surfaceId: string) => void = () => undefined;
+/** What main does when someone acts in a bot's tab. */
+export interface BotTabActs {
+  /** The owner acted there, where they may have signed in: they took it over,
+   *  used it from their phone, or finished a help request. */
+  person: (surfaceId: string) => void;
+  /** They are done there: they gave it back, or pressed Done. */
+  left: (surfaceId: string) => void;
+  /** The bot's worker typed into a password field. */
+  password: (surfaceId: string) => void;
+}
+let acts: BotTabActs | null = null;
 
-/** Installed once by main/index.ts. `signIn`: the owner acted in a tab, where
- *  they may have signed in (they took it over, or finished a help request). */
-export function setBotBrowserState(s: BotBrowserState | null, signIn: (surfaceId: string) => void = () => undefined): void {
+/** Installed once by main/index.ts. */
+export function setBotBrowserState(s: BotBrowserState | null, on: BotTabActs | null = null): void {
   state = s;
-  onSignIn = signIn;
+  acts = on;
 }
 
 /** Whether a sign-in was made in a bot's own profile, so that what its browser
@@ -99,5 +108,13 @@ export function botBrowserSignedIn(botId: string): boolean {
 }
 
 export function noteOwnerActedInTab(surfaceId: string): void {
-  onSignIn(surfaceId);
+  acts?.person(surfaceId);
+}
+
+export function noteOwnerLeftTab(surfaceId: string): void {
+  acts?.left(surfaceId);
+}
+
+export function noteWorkerTypedPassword(surfaceId: string): void {
+  acts?.password(surfaceId);
 }

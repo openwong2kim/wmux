@@ -27,6 +27,7 @@
 import type { WmuxEvent } from '../../shared/events';
 import type { Fact, FactDraft } from '../../shared/facts';
 import { taskSignedIn, type LedgerEntry, type LedgerStatus } from '../../shared/ledger';
+import { OUTSIDE_TASK_ENDED } from '../../shared/botBrowser';
 import type { LedgerTransition } from '../../daemon/ledger/TaskLedger';
 import type { PrVerdictRecord } from '../../shared/prVerdict';
 import type { MergeEffect } from '../../shared/moaDecision';
@@ -129,7 +130,8 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
       // A signed-in task's summary is what its worker read with the owner's
       // sign-in: it reaches its bot in that bot's own wake (the task's row),
       // never a fact every reader of the log, or a card, could carry on.
-      ...((t.summary ?? e.summary) && !taskSignedIn(e) ? { summary: cap(String(t.summary ?? e.summary), TEXT_CAP) } : {}),
+      // Main's own words about how a task ended are no such thing.
+      ...((t.summary ?? e.summary) && (!taskSignedIn(e) || (t.by.kind === 'system' && (t.summary ?? e.summary) === OUTSIDE_TASK_ENDED)) ? { summary: cap(String(t.summary ?? e.summary), TEXT_CAP) } : {}),
       ...(e.gate ? { gateExit: e.gate.exitCode, ...(e.gate.headSha ? { gateHeadSha: e.gate.headSha } : {}) } : {}),
       ...originThread(e),
     },

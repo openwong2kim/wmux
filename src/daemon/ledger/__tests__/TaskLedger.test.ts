@@ -410,6 +410,12 @@ describe('TaskLedger — transition matrix', () => {
     const web = open().get('wtask-web')!;
     expect([taskSignedIn(web), web.rev]).toEqual([true, rev]);
     expect(taskSignedIn(open().get('wtask-code')!)).toBe(false);
+    // By the worker first, then by a person: both stay on the row.
+    await a.register({ ...row, id: 'wtask-out', dispatch: { origin: { kind: 'bot', botId: 'b1' }, preset: 'browser', browser: { source: 'bot', fromOutside: true } } });
+    await a.recordBrowserSignIn('wtask-out');
+    expect(a.get('wtask-out')?.dispatch?.browser).toEqual({ source: 'bot', fromOutside: true, signedIn: true });
+    await a.recordBrowserSignIn('wtask-out', true);
+    expect(open().get('wtask-out')?.dispatch?.browser).toEqual({ source: 'bot', fromOutside: true, signedIn: true, personActed: true });
   });
 
   it('a row with no pin is pinned once: a recorded pin is never replaced, and survives a reload', async () => {

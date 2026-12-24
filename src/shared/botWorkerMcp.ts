@@ -192,7 +192,7 @@ export function buildWorkerSettings(
     // Denied by name too, so that a gate that did not run leaves no shell, no
     // scripts and no other way to the computer.
     deny.push(...new Set([...BROWSER_WORKER_REFUSED_TOOLS.map((n) => `mcp__wmux__${n}`), ...WORKER_FENCE_REFUSED_WMUX_TOOLS]));
-    deny.push('Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'Agent');
+    deny.push('Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'Monitor', 'Skill');
     hooks.unshift({ matcher: '.*', hooks: [{ type: 'command', command: browser.gateCommand, timeout: browser.gateTimeout }] });
   }
   const byEvent: Record<string, unknown[]> = {};

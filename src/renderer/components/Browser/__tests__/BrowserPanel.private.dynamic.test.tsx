@@ -65,7 +65,7 @@ describe('a bot\'s tab', () => {
     (window as unknown as { electronAPI: unknown }).electronAPI = { browser: { botPages: { open } } };
     act(() => document.querySelector<HTMLButtonElement>('[data-bot-page-open]')?.click());
     window.electronAPI = before;
-    expect(open).toHaveBeenCalledWith('surf-p', expect.objectContaining({ words: { held: 'You have this page. The bot waits.', handBack: 'Hand back', done: 'Done', cancel: 'Cancel', asks: '{host} asks:', ok: 'OK', payment: expect.any(String) } }));
+    expect(open).toHaveBeenCalledWith('surf-p', expect.objectContaining({ words: { held: 'You have this page. The bot waits.', handBack: 'Hand back', done: 'Done', cancel: 'Cancel', asks: '{host} asks:', ok: 'OK', payment: expect.any(String), outside: expect.any(String) } }));
   });
 });
 

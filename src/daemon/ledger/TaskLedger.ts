@@ -313,7 +313,7 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
       ? { gatewayConnectors: [...d.gatewayConnectors] }
       : {}),
     ...(d.browser?.source === 'bot' || d.browser?.source === 'owner_chrome'
-      ? { browser: { source: d.browser.source, ...(d.browser.signedIn === true ? { signedIn: true as const } : {}) } }
+      ? { browser: { source: d.browser.source, ...(d.browser.signedIn === true ? { signedIn: true as const } : {}), ...(d.browser.fromOutside === true ? { fromOutside: true as const } : {}), ...(d.browser.personActed === true ? { personActed: true as const } : {}) } }
       : {}),
     ...((() => { const c = sanitizeTaskCriteria(d.criteria); return c ? { criteria: c } : {}; })()),
     ...(d.reconciled === true ? { reconciled: true as const } : {}),
@@ -1028,14 +1028,16 @@ export class TaskLedger {
   }
 
   /** A sign-in was made in the browser of a bot's browser task: from now on it
-   *  is a signed-in task (shared/ledger.ts taskSignedIn). Set once, never
+   *  is a signed-in task (shared/ledger.ts taskSignedIn). `personActed`: by a
+   *  person in its page, not by the worker. Set once, never
    *  unset. No status change, no rev bump, no transition event. */
-  recordBrowserSignIn(id: string): Promise<boolean> {
+  recordBrowserSignIn(id: string, personActed = false): Promise<boolean> {
     return this.serialize(async () => {
       const entry = this.entries.get(id);
       if (!entry?.dispatch?.browser) return false;
-      if (entry.dispatch.browser.signedIn) return true;
-      const updated: LedgerEntry = this.redact({ ...entry, dispatch: copyDispatch({ ...entry.dispatch, browser: { ...entry.dispatch.browser, signedIn: true } }) });
+      const { browser } = entry.dispatch;
+      if (browser.signedIn && (browser.personActed || !personActed)) return true;
+      const updated: LedgerEntry = this.redact({ ...entry, dispatch: copyDispatch({ ...entry.dispatch, browser: { ...browser, signedIn: true, ...(personActed ? { personActed: true as const } : {}) } }) });
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);
       return true;

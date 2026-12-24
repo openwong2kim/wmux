@@ -1195,6 +1195,7 @@ describe('task.fanout.start — bot origin', () => {
         await r.flush();
         const req = r.start.mock.calls[0][0] as FanOutRequest;
         const root = nodePath.join(WMUX_DIR, 'factory', 'research', BOT_ID);
+        expect(req.browserFromOutside).toBe(false);
         expect(req).toMatchObject({ worktree: false, outputRoot: root, preset: 'browser', caller: { kind: 'bot', tainted: true } });
         expect(req.prompt.startsWith('# Browser worker')).toBe(true);
       });
@@ -1251,6 +1252,9 @@ describe('task.fanout.start — bot origin', () => {
           const r = on(); // signed in nowhere
           r.setTainted(true);
           expect((await ask(r)).status).toBe('accepted');
+          await r.flush();
+          // It says so for as long as it runs: a person may sign in in its page.
+          expect((r.start.mock.calls[0][0] as FanOutRequest).browserFromOutside).toBe(true);
         });
 
         it('the owner\'s own message starts one, also in a conversation that read outside text and by a researcher; the task keeps the mark', async () => {

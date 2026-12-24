@@ -12,7 +12,7 @@ import { botPagesSupported, type BotPageState, type BotTab } from '../../shared/
 import { markAuxiliaryWindow } from '../window/auxiliaryWindows';
 import { FRAME_WORLD_NAME } from './frameAccess';
 import { applyGuestRules, guestPreferences, setOwnSize } from './guestPage';
-import { keepMarks, MASKED_WORLD, marksOf, personLeaves, personOpens, type PersonMarks } from './maskedReads';
+import { keepMarks, MASKED_WORLD, marksOf, personLeaves, personOpens, sleepingMarks } from './maskedReads';
 import { frameSessionsOf } from './pageTyping';
 
 export interface BotPagesDeps {
@@ -69,9 +69,6 @@ export class BotPages {
   private closed = false;
   private readonly pages = new Map<string, { host: BrowserWindow; view: WebContentsView; page: WebContents; ready: boolean; shownIn?: BrowserWindow }>();
 
-  /** What a person had open in a tab whose page is not there now. */
-  private readonly had = new Map<string, PersonMarks>();
-
   constructor(private readonly deps: BotPagesDeps) {}
 
   /** Whether a tab is one of these: its page is main's to make. */
@@ -109,7 +106,7 @@ export class BotPages {
     // A page's own alert() would bring this window up on the person's screen.
     const view = new WebContentsView({ webPreferences: { ...rules, partition: tab.partition, disableDialogs: true } });
     this.pages.set(surfaceId, { host, view, page: view.webContents, ready: false });
-    const had = this.had.get(surfaceId);
+    const had = sleepingMarks.get(surfaceId);
     if (had) keepMarks(view.webContents, had);
     host.contentView.addChildView(view);
     this.lay(view, PAGE, 0);
@@ -259,7 +256,7 @@ export class BotPages {
     if (!page) return;
     this.pages.delete(surfaceId);
     const had = marksOf(page.page);
-    if (had) this.had.set(surfaceId, Object.assign(had, { shown: false }));
+    if (had) sleepingMarks.set(surfaceId, Object.assign(had, { shown: false }));
     if (page.shownIn) { this.deps.seen(surfaceId, false); this.deps.gone(surfaceId); }
     // A view's page outlives its window: it is closed by itself.
     if (!page.page.isDestroyed()) page.page.close({ waitForBeforeUnload: false });

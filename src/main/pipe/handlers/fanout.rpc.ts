@@ -2763,6 +2763,7 @@ export function registerFanOutRpc(
         try {
           const result = await service.start({
             ...req,
+            ...(botBrowser ? { browserFromOutside: botTurnFromOutside } : {}),
             // The bindings the approval showed: a role rebound while a
             // dependent task waits does not change what that task runs.
             // A verdict without them freezes every role as unbound (fails

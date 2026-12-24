@@ -20,6 +20,11 @@ export interface BotBrowserSettings {
 export interface LedgerDispatchBrowser {
   source: BotBrowserSource;
   signedIn?: true;
+  /** Outside text started the turn that asked for the task, or that could not
+   *  be told: once a person acts in its page it goes no further. */
+  fromOutside?: true;
+  /** A person acted in the bot's page while the task was open. */
+  personActed?: true;
 }
 
 /** What main found for one call of a browser worker. Main only: no caller
@@ -30,6 +35,8 @@ export interface BrowserWorkerGrant {
   workspaceId: string;
   source: BotBrowserSource;
   partition: string;
+  /** The task began with outside text (LedgerDispatchBrowser.fromOutside). */
+  fromOutside?: true;
 }
 
 /** The bot fan-out preset of a browser task. */
@@ -194,6 +201,10 @@ export const BROWSER_WORKER_ARGUMENT_RULES: readonly BrowserWorkerArgumentRule[]
   { tool: 'browser_open', argument: 'private', values: [false], why: 'this bot browses in its own profile only' },
   { tool: 'browser_tabs', argument: 'action', values: ['list', 'new', 'select', 'close'], why: 'tabs are not borrowed; open one of your own' },
 ];
+
+/** The result of a browser task that outside text began, once a person acted in
+ *  its page: whatever they opened there is theirs, not that text's. */
+export const OUTSIDE_TASK_ENDED = 'This task began with text from outside, and the owner has acted in its page since, so it ended there. What was done up to then stands; a sign-in stays in the bot\'s browser profile. To go on, the owner asks for it in a new conversation.';
 
 /** What a bot is told when a turn that outside text started asks to start,
  *  write to or resume a browser task while its profile is signed in to sites,

@@ -57,6 +57,7 @@ interface HelpRecord {
   prompt: string;
   ref: string | undefined;
   kind: 'payment' | undefined;
+  outside: true | undefined;
   completion: BrowserHelpCompletion | undefined;
   createdAt: number;
   deadlineAt: number;
@@ -123,6 +124,8 @@ export interface CreateHelpRequestArgs {
   ref?: string;
   /** Main's own request (BrowserHelpRequestInfo.kind). */
   kind?: 'payment';
+  /** BrowserHelpRequestInfo.outside. */
+  outside?: true;
   timeoutMs?: number;
   completion?: BrowserHelpCompletion;
   /**
@@ -151,6 +154,7 @@ export interface PendingHelpRequest {
   readonly origin?: string;
   /** Main's own request (BrowserHelpRequestInfo.kind). */
   readonly kind?: 'payment';
+  readonly outside?: true;
 }
 
 /** How a phone's answer went: settled by it, unknown here, or already over. */
@@ -269,6 +273,7 @@ export class HelpRequests {
       prompt,
       ref: args.ref,
       kind: args.kind,
+      outside: args.outside,
       completion: normalizeCompletion(args.completion),
       createdAt,
       deadlineAt: createdAt + clampHelpTimeoutMs(args.timeoutMs),
@@ -352,6 +357,7 @@ export class HelpRequests {
         deadlineAt: record.deadlineAt,
         ...(record.origin !== undefined && { origin: record.origin }),
         ...(record.kind !== undefined && { kind: record.kind }),
+        ...(record.outside && { outside: record.outside }),
       });
     }
     return rows;
@@ -377,6 +383,7 @@ export class HelpRequests {
       prompt: record.prompt,
       ...(record.ref !== undefined && { ref: record.ref }),
       ...(record.kind !== undefined && { kind: record.kind }),
+      ...(record.outside && { outside: record.outside }),
       deadlineAt: record.deadlineAt,
     };
   }

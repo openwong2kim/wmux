@@ -112,6 +112,10 @@ describe('a page', () => {
     expect(await foundOn({ ...beside(1300), others: other('empty') })).toBe('none');
     expect(await foundOn({ ...beside(1300), others: other('filled') })).toBe('filled');
     expect(await foundOn({ ...beside(20), others: other('empty') })).toBe('payment');
+    // In a tab that had a payment, one in sight that does not answer counts as one.
+    expect(await foundOn({ ...beside(20), others: other(new Error('late')) })).toBe('none');
+    expect(await foundOn({ ...beside(20), strict: true, others: other(new Error('late')) })).toBe('payment');
+    expect(await foundOn({ ...beside(1300), strict: true, others: other(new Error('late')) })).toBe('none');
   });
   it('that cannot be read is not said to be free of one; a frame that cannot be read is judged by its address', async () => {
     expect(await foundOn(page({ fields: { top: new Error('gone') } }))).toBe('unknown');
