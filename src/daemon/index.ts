@@ -3918,7 +3918,7 @@ function registerRpcHandlers(
       // #3049 — `startPending`: a held user shell main starts with its
       // credentials (main's reconnect promotes it, never holds it). On the
       // reply only; the record never carries it, so it is never persisted.
-      const base = { ...s, env: stripCredentialValues(s.env), ...(sessionManager.isStartPending(s.id) ? { startPending: true as const } : {}), ...(recoveredLostCwd.has(s.id) ? { lostCwd: recoveredLostCwd.get(s.id) } : {}) };
+      const base = { ...s, env: stripCredentialValues(s.env), ...(sessionManager.isStartPending(s.id) ? { startPending: true as const } : {}), ...(recoveredLostCwd.has(s.id) ? { lostCwd: recoveredLostCwd.get(s.id) } : {}), ...(unsentPasteHolds?.held(s.id) ? { unsentPasteHeld: true as const } : {}) };
       // Capture the durable meta binding before stripping it — reused below to
       // surface a guard-passed binding for LIVE agent panes too, so the per-pane
       // resume affordance (Inspect/pane-header UUID + 복구) works ANY time, not
@@ -5401,6 +5401,7 @@ function registerRpcHandlers(
       eraseLine: (id) => eraseLineIn(id),
       quiet: (id) => sessionManager.getSession(id)?.bridge.isKeyInputQuiet() !== false,
     },
+    onChange: (id, held) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { held } }),
     log: (line) => log('info', line),
   });
   /** Ctrl+U into the pane, counted like any write; false: no session, or its process tree is paused. */
@@ -5428,6 +5429,9 @@ function registerRpcHandlers(
   paneLocks.onHeldWrite = (id) => unsentPasteHolds?.wrote(id);
   sessionManager.on('session:died', (payload: { id: string }) => unsentPasteHolds?.sessionEnded(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => unsentPasteHolds?.sessionEnded(payload.id));
+  // A key may have cleared the hold: looked at once its writer has moved the record past keys of its own, so the pane's
+  // chip goes when the person presses Enter.
+  sessionManager.on('session:fenceInput', (payload: { sessionId: string }) => { setImmediate(() => unsentPasteHolds?.held(payload.sessionId)); });
   // Only a live session takes a delivery: a suspended or dead one has no
   // process to write to, and main reports that nothing was delivered. A
   // detached live session (no pane shows it) does, as the daemon's own

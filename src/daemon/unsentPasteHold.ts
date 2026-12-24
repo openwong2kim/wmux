@@ -66,6 +66,8 @@ export interface UnsentPasteHoldDeps {
   agentPid(sessionId: string): number | undefined;
   /** The pane's input box, to take a paste back from it. Absent: a held pane waits for one of the clears above. */
   box?: UnsentPasteBox;
+  /** A paste is now left in the pane's box, or no longer is. Not told of one that is taken back at once. */
+  onChange?: (sessionId: string, held: boolean) => void;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -142,6 +144,12 @@ export class UnsentPasteHolds {
    * session.
    */
   record(sessionId: string, writer: string, shown?: ShownPaste, onlyCopy = false, pasteId?: string): boolean {
+    if (!this.note(sessionId, writer, shown, onlyCopy, pasteId)) return false;
+    this.deps.onChange?.(sessionId, true);
+    return true;
+  }
+
+  private note(sessionId: string, writer: string, shown?: ShownPaste, onlyCopy = false, pasteId?: string): boolean {
     const now = this.deps.keyRevision(sessionId);
     const last = this.lastWrite.get(sessionId);
     this.lastWrite.delete(sessionId);
@@ -244,10 +252,13 @@ export class UnsentPasteHolds {
     if (!this.deps.box) return 'no-box';
     const frame = await this.deps.box.frame(sessionId).catch(() => null);
     if (onPlainLine(frame, pastedOf(shown))) return 'no-box';
-    this.record(sessionId, writer, shown, opts.onlyCopy, opts.pasteId);
+    this.note(sessionId, writer, shown, opts.onlyCopy, opts.pasteId);
     if (opts.token) this.takenUnder.set(sessionId, opts.token);
     const record = this.records.get(sessionId);
-    if (!record || record.shown === undefined || (await this.erase(sessionId, record, opts.locked ?? (() => true))) !== 'gone') return 'left';
+    if (!record || record.shown === undefined || (await this.erase(sessionId, record, opts.locked ?? (() => true))) !== 'gone') {
+      if (this.held(sessionId)) this.deps.onChange?.(sessionId, true);
+      return 'left';
+    }
     this.noteErased(sessionId, record);
     this.drop(sessionId, 'its text was taken back');
     return 'gone';
@@ -361,7 +372,9 @@ export class UnsentPasteHolds {
   }
 
   private drop(sessionId: string, why: string): void {
-    if (this.records.delete(sessionId)) this.log(`[unsent-paste] session=${sessionId} clear: ${why}`);
+    if (!this.records.delete(sessionId)) return;
+    this.log(`[unsent-paste] session=${sessionId} clear: ${why}`);
+    this.deps.onChange?.(sessionId, false);
   }
 }
 

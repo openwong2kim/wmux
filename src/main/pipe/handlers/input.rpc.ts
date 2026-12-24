@@ -1778,6 +1778,8 @@ export function registerInputRpc(
   restoreHeldDeliveries: () => Promise<void>;
   /** How many deliveries wait, per pane and task. */
   heldCounts: () => HeldDeliveryCount[];
+  /** The task of the pane's stored message that sits in its input box. */
+  heldInBox: (ptyId: string) => string | undefined;
 } {
   const ledgerOf = deps.getLedger ?? getTaskLedger;
   const reclaimedOf = deps.reclaimedWorkerWorkspaces ?? ((botId: string, owner: string): string[] => reclaimedWorkerWorkspaces(botId, owner));
@@ -3937,6 +3939,7 @@ export function registerInputRpc(
     },
     restoreHeldDeliveries: () => pending.restoreFromDaemon(),
     heldCounts: () => pending.counts(),
+    heldInBox: (ptyId) => pending.taskInBox(ptyId),
   };
 }
 

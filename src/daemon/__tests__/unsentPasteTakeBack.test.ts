@@ -486,3 +486,37 @@ describe('which of main\'s pastes were erased, by their ids', () => {
     expect(box.text).toBe('message A');
   });
 });
+
+describe('what the pane\'s chip is told', () => {
+  const pane = () => {
+    const box = new Box(60);
+    const told: boolean[] = [];
+    const holds = new UnsentPasteHolds({
+      keyRevision: () => box.keys, promptSubmittedAt: () => turnAt, agentPid: () => 1, now: () => clock, onChange: (_id, held) => told.push(held),
+      box: { frame: async () => box.frame(), presence: (_id, check) => box.presence(check), eraseLine: () => box.ctrlU(), sleep: async (ms) => { clock += ms; } },
+    });
+    box.paste(NUDGE);
+    holds.wrote('p');
+    return { box, holds, told };
+  };
+
+  it('text left in the box, then a key there: both, once', () => {
+    const { box, holds, told } = pane();
+    holds.record('p', 'chat send');
+    expect(holds.held('p')).toBe(true);
+    box.type('\r');
+    expect(holds.held('p')).toBe(false);
+    expect(holds.held('p')).toBe(false);
+    expect(told).toEqual([true, false]);
+  });
+
+  it('a paste taken back at once is never shown as left; one that could not be taken back is', async () => {
+    const gone = pane();
+    expect(await gone.holds.takeBack('p', 'main delivery', shownOf(NUDGE))).toBe('gone');
+    expect(gone.told).not.toContain(true);
+    const left = pane();
+    left.box.hidden = true;
+    expect(await left.holds.takeBack('p', 'main delivery', shownOf(NUDGE))).toBe('left');
+    expect(left.told).toEqual([true]);
+  });
+});
