@@ -33,10 +33,10 @@ name: Rerun abandoned macOS jobs
 # The run is read again then, and a run already on a new attempt is not an
 # error.
 #
-# A request GitHub answers with a 5xx, or not at all, is tried three times (on
-# 2026-12-23 one 502 while it listed the jobs left a run red). That includes the
-# rerun request: if the first one did get through, the next is refused, and the
-# check above finds the run on its new attempt.
+# A read GitHub answers with a 5xx, or not at all, is tried three times (on
+# 2026-12-23 one 502 while it listed the jobs left a run red). The rerun request
+# is sent once: by a second try a newer run may have started, and the rerun
+# would cancel it.
 #
 # It reads job metadata through the API and calls one rerun endpoint. It does
 # not check out or run any code from the run it looks at, so it is the same for
@@ -104,7 +104,7 @@ jobs:
           }
           // decide:end
           // api:start
-          /** The pauses between the three tries of one request. */
+          /** The pauses between the three tries of one read. */
           const PAUSES_MS = [5_000, 15_000];
           const api = async (path, init = {}) => {
             for (let tries = 0; ; tries += 1) {
@@ -125,7 +125,7 @@ jobs:
               } catch (err) {
                 failure = err;
               }
-              if (tries >= PAUSES_MS.length) throw failure;
+              if (init.method === 'POST' || tries >= PAUSES_MS.length) throw failure;
               console.log(`${failure.message}: trying again in ${PAUSES_MS[tries] / 1000} s`);
               await new Promise((resolve) => setTimeout(resolve, PAUSES_MS[tries]));
             }

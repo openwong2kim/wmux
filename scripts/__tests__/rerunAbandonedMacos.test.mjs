@@ -143,10 +143,15 @@ describe('api', () => {
   });
 
   it('does not ask again after a 4xx', async () => {
-    const { api, pauses, methods } = apiWith([refused(403), ok({})]);
-    await expect(api('/rerun-failed-jobs', { method: 'POST' })).rejects.toThrow('POST /rerun-failed-jobs: 403');
-    expect(methods).toEqual(['POST']);
+    const { api, pauses } = apiWith([refused(404), ok({})]);
+    await expect(api('/jobs')).rejects.toThrow('GET /jobs: 404');
     expect(pauses).toEqual([]);
+  });
+
+  it('sends the rerun request once: by a second try a newer run may have started', async () => {
+    const { api, methods } = apiWith([refused(502), { ok: true, status: 201 }]);
+    await expect(api('/rerun-failed-jobs', { method: 'POST' })).rejects.toThrow('POST /rerun-failed-jobs: 502');
+    expect(methods).toEqual(['POST']);
   });
 });
 
