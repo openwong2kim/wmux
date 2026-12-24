@@ -55,10 +55,14 @@ let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; to
   ids?: Record<string, { held?: string; erased: string[] }>;
   /** Its next take-back erases, but the answer is lost. */
   loseAnswer?: boolean } | null;
+/** The state of every task (null: it cannot be read). */
+let taskState: 'open' | 'ended' | null;
 /** How many of the daemon's next agent-state reads fail (a timeout). */
 let unreadable: number;
 /** How many times the daemon counts each held write (its chunks that landed). */
 let heldChunks: number;
+/** How long the pane has had no key. */
+let idleMs: number;
 /** Runs on every sleep (the paste-submit delay among them): a key typed in that window. */
 let onSleep: () => void;
 /** Runs on every presence read, with its phase: a key typed while the Enter's is read. */
@@ -85,7 +89,7 @@ function harness() {
       const count = writes.filter((w) => w.id === id).length * (daemonHold ? heldChunks : 1) + (keys[id] ?? 0) - lag;
       return {
         agentName: paneAgent, agentStatus: 'waiting', agentVerified: true, incarnationId: 'inc-1',
-        inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: 60_000,
+        inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: idleMs,
         ...(noCount ? {} : { keyInputRevision: count }),
         ...(daemonHold ? { unsentPasteHeld: daemonHold.held[id] ?? false } : {}),
         ...(daemonHold?.ids ? { unsentPasteIds: { erased: [], ...daemonHold.ids[id] } } : {}),
@@ -158,7 +162,7 @@ function harness() {
       },
       now: () => clock,
       log: (line: string) => { logs.push(line); },
-      readTaskState: async () => 'open',
+      readTaskState: async () => taskState,
       subscribeAgentStops: (onStop) => {
         stops = onStop;
         return () => undefined;
@@ -202,6 +206,8 @@ beforeEach(() => {
   paneAgent = 'Claude Code';
   noCount = false;
   daemonHold = null;
+  taskState = 'open';
+  idleMs = 60_000;
   unreadable = 0;
   heldChunks = 1;
   onSleep = () => undefined;
@@ -769,20 +775,71 @@ describe('a message left in the box and erased later is typed again', () => {
     expect(wiring.heldCounts()).toEqual([]);
   });
 
-  it('the person submitted A, then B of the same task: B alone, at once', async () => {
-    const wiring = harness();
-    await leave(wiring, 'A');
-    clearedByPerson();
-    await wiring.gatedSubmit('pty-a', 'B', 'Claude Code', T1);
-    await vi.waitFor(() => expect(written()).toEqual([paste('A'), paste('B'), '\r']), { timeout: 5_000 });
+  it('the person submitted A, then B of the same task, or the same text again: that alone, at once', async () => {
+    for (const next of ['B', 'A']) {
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+      writes = [];
+      keys = {};
+      idleMs = 60_000;
+      const wiring = harness();
+      await leave(wiring, 'A');
+      clearedByPerson();
+      // Their key was a moment ago: a stored message would wait for a quiet pane.
+      idleMs = 2_000;
+      expect(await wiring.gatedSubmit('pty-a', next, 'Claude Code', T1), next).toMatchObject({ ok: true });
+      expect(written(), next).toEqual([paste('A'), paste(next), '\r']);
+      expect(wiring.heldCounts(), next).toEqual([]);
+    }
   });
 
-  it('a message too long to store: A is typed first, then it', async () => {
+  it('the same text sent again while it is in the box: typed once more, also when the first try finds the pane busy', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    idleMs = 2_000;
+    expect(await wiring.gatedSubmit('pty-a', 'A', 'Claude Code', T1)).toMatchObject({ stored: true });
+    // The try it started waits out its quiet window (on the test's clock) and gives up, nothing taken out.
+    const from = clock;
+    await vi.waitFor(() => expect(clock - from).toBeGreaterThanOrEqual(1_000), { timeout: 5_000 });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(written()).toEqual([paste('A')]);
+    expect(daemonHold?.asked).toBeUndefined();
+    idleMs = 60_000;
+    await wiring.retryPendingDeliveries('pty-a');
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(written()).toEqual([paste('A'), paste('A'), '\r']);
+  });
+
+  it('the last word on a task that ended, or cannot be read, goes in directly: it is not dropped with A', async () => {
+    for (const state of ['ended', null] as const) {
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+      writes = [];
+      keys = {};
+      taskState = 'open';
+      const wiring = harness();
+      await leave(wiring, 'A');
+      taskState = state;
+      expect(await wiring.gatedSubmit('pty-a', 'done', 'Claude Code', T1), String(state)).toMatchObject({ ok: true });
+      expect(written(), String(state)).toEqual([paste('A'), paste('done'), '\r']);
+      expect(wiring.heldCounts(), String(state)).toEqual([]);
+    }
+  });
+
+  it('is no longer counted once its task ended, though the text is still in the box', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    taskState = 'ended';
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(wiring.heldCounts()).toEqual([]);
+    expect(written()).toEqual([paste('A')]);
+  });
+
+  it('a message too long to store goes in directly as before, and A after it', async () => {
     const wiring = harness();
     const long = 'x'.repeat(PENDING_TEXT_MAX + 1);
     await leave(wiring, 'A');
     expect(await wiring.gatedSubmit('pty-a', long, 'Claude Code', T1)).toMatchObject({ ok: true });
-    expect(written()).toEqual([paste('A'), paste('A'), '\r', paste(long), '\r']);
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(written()).toEqual([paste('A'), paste(long), '\r', paste('A'), '\r']);
   });
 
   it('a take-back whose answer is lost still resolves', async () => {

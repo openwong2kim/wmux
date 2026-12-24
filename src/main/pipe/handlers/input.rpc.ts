@@ -3669,6 +3669,7 @@ export function registerInputRpc(
         reason: 'agent_changed',
         detail: 'delivery: the agent the stored text was meant for is no longer the one in the pane',
       };
+      const unreadableBox: GatedSubmitRefusal = { ok: false, reason: 'gate_unavailable', detail: "delivery: the pane's input state could not be read, so nothing was typed" };
       if (agentRestarted(entry)) return agentChanged;
       const pinned = pinnedPane(entry);
       if (pinned === 'no') return agentChanged;
@@ -3725,7 +3726,8 @@ export function registerInputRpc(
           leftInBox: async (_refusal, pasteId) => { entry.inBox = pasteId; },
           boxOpened: (state) => {
             if (!entry.inBox) return null;
-            const fate = pasteFateOf(state?.unsentPasteIds, entry.inBox);
+            if (!state) return unreadableBox;
+            const fate = pasteFateOf(state.unsentPasteIds, entry.inBox);
             // Typed next, in this same try: its copy stays marked.
             if (fate === 'erased') pending.erased(entry);
             return fate === 'gone' ? { ok: false, reason: 'guard_refused', detail: 'delivery: the stored text left the input box another way; nothing was written' } : null;
@@ -3851,10 +3853,14 @@ export function registerInputRpc(
       // this one now would put it first, so it waits behind, or, too long to
       // keep, is refused.
       const orderTask = taskId ?? storableTaskOf('', opts);
-      // This one cannot wait behind a message left in the box: that one is taken out and typed first.
-      if (orderTask && !taskId && pending.heldFor(ptyId, orderTask)?.inBox) await pending.retry(ptyId, 'queued');
-      const earlier = orderTask ? pending.heldFor(ptyId, orderTask) : undefined;
-      if (earlier && !taskId) {
+      let earlier = orderTask ? pending.heldFor(ptyId, orderTask) : undefined;
+      if (orderTask && earlier?.inBox) {
+        await pending.beforeNext(earlier);
+        earlier = pending.heldFor(ptyId, orderTask);
+      }
+      // One too long to wait behind a message left in the box goes in now, taking that one out; it is typed after.
+      const outOfBox = !taskId && earlier?.inBox ? earlier : undefined;
+      if (earlier && !taskId && !outOfBox) {
         return {
           ok: false,
           reason: earlier.reason,
@@ -3879,7 +3885,10 @@ export function registerInputRpc(
       };
       const result = await deliverLive(ptyId, text, agent, opts, orderTask ? {
         canKeep: () => !!taskId && !!pastedFor?.agentName && pending.hasRoom(ptyId, taskId, text),
-        behind: () => pending.heldFor(ptyId, orderTask) !== undefined,
+        behind: () => {
+          const first = pending.heldFor(ptyId, orderTask);
+          return first !== undefined && first !== outOfBox;
+        },
         opened: (now) => {
           pastedFor = now && { agentName: now.agentName, incarnationId: now.incarnationId, ends: agentEnds.get(ptyId) ?? 0, start: deps.readSessionStart?.(ptyId) };
         },

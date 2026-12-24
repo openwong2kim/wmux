@@ -82,6 +82,8 @@ export interface PendingDelivery {
   takenBack?: number;
   /** Its paste sits in the agent's input box: that paste's id. */
   inBox?: string;
+  /** The same text was sent again while it sat there: that waits for the pane too. */
+  wanted?: boolean;
   /** When the pane first read as gone, while that lasts. */
   goneSince?: number;
   /** Its id in the daemon's copy; set when it is stored. */
@@ -123,7 +125,7 @@ export interface PendingDeliveryDaemon {
 /** What started a retry, named in the log line of a delivery it typed. */
 export type PendingRetryTrigger = 'naming' | '+5s' | 'stop' | 'sweep' | 'queued' | 'call';
 
-export type PendingDropReason = 'cap' | 'expired' | 'task ended' | 'pane gone' | 'agent changed' | 'refused' | 'withdrawn' | 'left the input box' | 'no longer kept by the daemon';
+export type PendingDropReason = 'cap' | 'expired' | 'task ended' | 'pane gone' | 'agent changed' | 'refused' | 'withdrawn' | 'left the input box' | 'task not read' | 'no longer kept by the daemon';
 
 /**
  * A stored delivery's task now: `ended` = listed in an ended state;
@@ -258,7 +260,10 @@ export class PendingDeliveries {
     const prior = this.entries.find((e) => e.taskId === entry.taskId && e.ptyId === entry.ptyId && e.text === entry.text);
     if (prior) {
       // Its paste is in the box of the agent it was typed for: only that agent gets it again.
-      if (prior.inBox) return true;
+      if (prior.inBox) {
+        prior.wanted = true;
+        return true;
+      }
       prior.agentName = entry.agentName;
       prior.incarnationId = entry.incarnationId;
       prior.sessionStartAt = entry.sessionStartAt;
@@ -676,28 +681,44 @@ export class PendingDeliveries {
   /** The paste of an entry in the box was erased: it waits to be typed like any other. Its paste mark is the caller's. */
   erased(entry: PendingDelivery): void {
     delete entry.inBox;
+    delete entry.wanted;
     this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)}: its text was taken back out of the input box of pane ${JSON.stringify(entry.ptyId)}; it is typed again`);
   }
 
   /**
-   * The pane's oldest entry that may be tried now. One in the box whose text left it another way is dropped, and the
-   * next one is looked at. One still there is tried, which erases it first, only while something else `waits`.
+   * A new message on the task of `entry`, which sits in the box, is about to be sent. It waits behind `entry` only
+   * while that one can still be typed first; otherwise `entry` is dropped and the new one goes in directly, taking the
+   * old text out of the box.
    */
-  private async due(ptyId: string, waits: boolean): Promise<PendingDelivery | undefined> {
+  async beforeNext(entry: PendingDelivery): Promise<void> {
+    const pasteId = entry.inBox;
+    const [fate, state] = await Promise.all([this.deps.boxFate?.(entry).catch(() => null), this.deps.taskState(entry).catch(() => null)]);
+    if (!this.entries.includes(entry) || entry.inBox !== pasteId) return;
+    if (fate === 'gone') this.drop(entry, 'left the input box');
+    else if (state === null) this.drop(entry, 'task not read');
+    else if (state === 'ended' || state === 'missing') this.drop(entry, 'task ended');
+  }
+
+  /**
+   * The pane's oldest entry, once one in the box whose text left it another way is dropped. `type`: it may be typed
+   * now; one still in the box is, which erases it first, only while something else waits for the pane.
+   */
+  private async due(ptyId: string): Promise<{ entry: PendingDelivery; type: boolean } | undefined> {
     for (;;) {
       const entry = this.entries.find((e) => e.ptyId === ptyId);
-      if (!entry?.inBox) return entry;
+      if (!entry) return undefined;
+      if (!entry.inBox) return { entry, type: true };
       // eslint-disable-next-line no-await-in-loop -- oldest first
       const fate = (await this.deps.boxFate?.(entry).catch(() => null)) ?? null;
       if (!this.entries.includes(entry)) continue;
-      if (fate === null) return undefined;
+      if (fate === null) return { entry, type: false };
       if (fate === 'erased') {
         this.erased(entry);
         delete entry.pasting;
         this.settleCopy(entry);
-        return entry;
+        return { entry, type: true };
       }
-      if (fate === 'in the box') return waits || this.entries.some((e) => e !== entry && e.ptyId === ptyId) ? entry : undefined;
+      if (fate === 'in the box') return { entry, type: entry.wanted === true || this.entries.some((e) => e !== entry && e.ptyId === ptyId) };
       this.drop(entry, 'left the input box');
     }
   }
@@ -716,8 +737,9 @@ export class PendingDeliveries {
     try {
       this.expire();
       const oldest = this.entries.find((e) => e.ptyId === ptyId);
-      const entry = oldest?.inBox ? await this.due(ptyId, trigger === 'queued') : oldest;
-      if (!entry) return;
+      const next = oldest?.inBox ? await this.due(ptyId) : oldest && { entry: oldest, type: true };
+      if (!next) return;
+      const { entry } = next;
       tried = entry;
       const state = await this.deps.taskState(entry).catch(() => null);
       if (state === 'pane gone') {
@@ -733,6 +755,7 @@ export class PendingDeliveries {
       if (state !== 'open') return;
       // The task row is there now: its sender pane, for the held chips.
       if (!entry.factsRead) void this.fillFacts(entry);
+      if (!next.type) return;
       if (this.deps.held) {
         const marked = await this.markAttempt(entry);
         if (marked === 'changed') {
