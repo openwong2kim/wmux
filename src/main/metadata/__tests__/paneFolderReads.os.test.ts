@@ -221,7 +221,9 @@ describe('the branch and change counts of a pane\'s folder', () => {
 
   it('count a binary file once it changed, not for a new date', async () => {
     const dir = repository();
-    for (const name of ['same.bin', '그림.bin', 'later.bin']) fs.writeFileSync(path.join(dir, name), 'a\0b');
+    // No file on Windows has a quote mark in its name.
+    const pictures = ['그림.bin', ...(process.platform === 'win32' ? [] : ['a "b".bin'])];
+    for (const name of ['same.bin', 'later.bin', ...pictures]) fs.writeFileSync(path.join(dir, name), 'a\0b');
     git(dir, 'add', '.');
     git(dir, 'commit', '-q', '-m', 'pictures');
     const task = path.join(personal.dir, `task-${n}`);
@@ -232,9 +234,9 @@ describe('the branch and change counts of a pane\'s folder', () => {
     expect(await fleetCounts(task)).toEqual({ dirty: 0, added: 0, removed: 0 });
     change('later.bin');
     git(task, 'commit', '-q', '-am', 'one more');
-    change('그림.bin');
+    pictures.forEach(change);
     touchPicture();
-    expect(await fleetCounts(task)).toEqual({ dirty: 2, added: 0, removed: 0 });
+    expect(await fleetCounts(task)).toEqual({ dirty: 1 + pictures.length, added: 0, removed: 0 });
   });
 
   it('see a submodule at another commit, and nothing inside it', async () => {

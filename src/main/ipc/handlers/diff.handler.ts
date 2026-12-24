@@ -418,7 +418,8 @@ export async function readDiffSummary(worktreePath: string, knownStateKey: strin
     // With the index left as it is, git also lists a binary file that only got a new date.
     const committed = await readFiles(['diff', DIFF_ALGORITHM, '--numstat', mergeBase, 'HEAD'], worktreePath);
     const changed = new Set([...entries, ...parseNumstat(committed.stdout)].map((e) => e.path));
-    if (committed.code === 0) rows = rows.filter((r) => r.additions !== null || changed.has(r.path) || r.path.includes(' => '));
+    // A rename is listed as `old => new`, and a name with a quote mark in quotes.
+    if (committed.code === 0) rows = rows.filter((r) => r.additions !== null || changed.has(r.path) || r.path.includes(' => ') || r.path.startsWith('"'));
   }
   let files = 0;
   let additions = 0;
