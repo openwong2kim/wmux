@@ -228,12 +228,15 @@ export function paneHeaderExtraChromeWidth(opts: {
   enforcedModelBadge: boolean;
   /** The active pane is held at a usage limit (UsageLimitChip is drawn). */
   usageLimitChip?: boolean;
+  /** The pane can offer to resume its agent. Counted while the agent runs too, so the header stays as it is when it ends. */
+  resumeChip?: boolean;
   /** The workspace was started by another PC (its chip is drawn). */
   remoteSpawnChip?: boolean;
 }): number {
   return (opts.chatToggle ? CHAT_TOGGLE_WIDTH : 0)
     + (opts.enforcedModelBadge ? ENFORCED_MODEL_BADGE_MIN_WIDTH : 0)
     + (opts.usageLimitChip ? USAGE_LIMIT_CHIP_COMPACT_WIDTH : 0)
+    + (opts.resumeChip ? RESUME_CHIP_COMPACT_WIDTH : 0)
     + (opts.remoteSpawnChip ? REMOTE_SPAWN_CHIP_MIN_WIDTH : 0);
 }
 
@@ -242,6 +245,8 @@ export const USAGE_LIMIT_CHIP_COMPACT_WIDTH = 64;
 /** Rough ceiling of the full chip (label, reset text, toggle and ×). Below
  *  `cluster + tab strip + other chrome + this`, the chip draws compact. */
 export const USAGE_LIMIT_CHIP_FULL_WIDTH = 300;
+/** The resume chip as its arrow alone, margins included. */
+export const RESUME_CHIP_COMPACT_WIDTH = 28;
 /** Rough ceiling of the resume chip with its label; below the same sum it is only its arrow. */
 export const RESUME_CHIP_FULL_WIDTH = 130;
 

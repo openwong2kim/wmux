@@ -892,6 +892,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   // So does the Paused chip (PaneTreePausedChip).
   const hasTreePaused = useStore((s) => !!stripPtyId && !!s.paneTreePaused[stripPtyId]);
   const customAgents = useStore((s) => s.customAgents);
+  const hasResumeOffer = useStore((s) => !!activeSurfacePtyId
+    && !!s.resumeBindingByPtyId[activeSurfacePtyId] && !s.resumeHintByPtyId[activeSurfacePtyId]);
   const headerExtraChrome = paneHeaderExtraChromeWidth({
     chatToggle: chatViewEnabled && isTerminalSurfaceType(activeSurfaceType),
     enforcedModelBadge: showsEnforcedModelBadge({
@@ -900,6 +902,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       customAgents,
     }),
     usageLimitChip: hasUsageLimit || hasProviderWait || hasTreePaused,
+    resumeChip: hasResumeOffer,
     remoteSpawnChip: !!readRemoteSpawnedBy(workspace),
   });
   // While the work area is expanded the terminal strip sizes to its content,
