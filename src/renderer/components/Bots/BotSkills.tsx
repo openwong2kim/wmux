@@ -19,6 +19,7 @@ import { FOCUS_RING } from '../focusRing';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import { useStore } from '../../stores';
+import { getLocale } from '../../i18n';
 import { isOwnHermesEngine } from '../../../shared/bot';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
@@ -182,7 +183,7 @@ function EverydaySkillsDialog({ row, skills, port: p, t, onClose }: { row: Facto
     inFlight.current = true;
     setError(null);
     setBusy(name);
-    p.offer({ botId, name }).then((r) => {
+    p.offer({ botId, name, locale: getLocale() }).then((r) => {
       if (!r.ok) setError(r.error);
     }, () => setError(t('bots.skills.offerFailed'))).finally(() => {
       inFlight.current = false;

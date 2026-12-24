@@ -229,7 +229,9 @@ export interface SkillWindowResult { botId: string; ok: boolean; error?: string;
 export type SkillWindowDecideResult = { ok: true; results: SkillWindowResult[] } | { ok: false; error: string };
 
 /** `name`: one of shared/botEverydaySkills.ts; main holds the text. */
-export interface SkillOfferRequest { botId: string; name: string; }
+/** `locale`: the window's language now; session.json has it only after its
+ *  next save. */
+export interface SkillOfferRequest { botId: string; name: string; locale?: string; }
 export type SkillOfferResult = { ok: true } | { ok: false; error: string };
 
 export interface SkillViewRequest { botId: string; name: string; }

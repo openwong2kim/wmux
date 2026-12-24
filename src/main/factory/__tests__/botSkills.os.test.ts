@@ -1271,7 +1271,7 @@ describe('a worker gets the approved skills, out of git', () => {
 });
 
 describe('an everyday skill the owner offers to a bot', () => {
-  const offer = (r: ReturnType<typeof approvalRig>, p: { botId?: unknown; name?: unknown }, locale = 'en', bot: Partial<BotProfile> = {}) => offerEverydaySkill({
+  const offer = (r: ReturnType<typeof approvalRig>, p: { botId?: unknown; name?: unknown; locale?: unknown }, locale = 'en', bot: Partial<BotProfile> = {}) => offerEverydaySkill({
     store: () => r.skills, approvals: () => r.svc, emit: (e) => r.events.push(e.type), locale: () => locale,
     bot: (id) => (id === A ? { ...profile(A), ...bot } : null),
   }, p);
@@ -1304,6 +1304,16 @@ describe('an everyday skill the owner offers to a bot', () => {
     // One the owner archived too.
     r.skills.archive(A, 'reply-draft');
     expect(offer(r, { botId: A, name: 'reply-draft' })).toEqual({ ok: true });
+  });
+
+  it('takes the language the window is in now over the saved one, when it is one of the app\'s own', () => {
+    for (const [now, saved, lang] of [['ko', 'en', 'ko'], ['en', 'ko', 'en'], ['pl', 'ko', 'en'], ['constructor', 'ko', 'ko'], [7, 'ko', 'ko']] as const) {
+      const r = approvalRig();
+      expect(offer(r, { botId: A, name: 'reply-draft', locale: now }, saved)).toEqual({ ok: true });
+      expect(r.svc.listForOperator(WS).find((x) => x.state === 'pending')?.skill?.hash, String(now)).toBe(skillHash({ content: BOT_EVERYDAY_SKILLS['reply-draft'][lang], references: [] }));
+      r.skills.removeBot(A);
+      for (const x of r.svc.listForOperator(WS)) r.svc.withdraw(x.requestId);
+    }
   });
 
   it('a bot that is off may be given one; a recipe\'s skill still needs it on', () => {
