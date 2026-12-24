@@ -20,6 +20,14 @@
 // in all. Past a cap the storing task gives up its own oldest entry; with
 // none of its own there, the new one is not stored (never another sender's).
 // Each entry is dropped PENDING_DELIVERY_TTL_MS after it was stored.
+//
+// An entry can also be "in the box" (`inBox`): its paste was not submitted and
+// sits in the agent's input box. It is never typed on top of itself. It is
+// typed again only once the daemon names that very paste as erased, and is
+// dropped when the text left the box any other way (a person's key, a turn,
+// the agent's exit). wmux erases it only for something else that waits for the
+// pane, never on a timer. An app restart drops it: its daemon copy keeps the
+// paste mark.
 
 import { randomUUID } from 'node:crypto';
 import type { GatedSubmitOptions, GatedSubmitRefusal, GatedSubmitResult } from '../../../shared/ptyMessageDelivery';
@@ -72,6 +80,8 @@ export interface PendingDelivery {
   reason: GatedSubmitRefusal['reason'];
   /** How many of its pastes were taken back (PENDING_TAKEN_BACK_MAX); counted in memory, so an app restart counts anew. */
   takenBack?: number;
+  /** Its paste sits in the agent's input box: that paste's id. */
+  inBox?: string;
   /** When the pane first read as gone, while that lasts. */
   goneSince?: number;
   /** Its id in the daemon's copy; set when it is stored. */
@@ -113,7 +123,7 @@ export interface PendingDeliveryDaemon {
 /** What started a retry, named in the log line of a delivery it typed. */
 export type PendingRetryTrigger = 'naming' | '+5s' | 'stop' | 'sweep' | 'queued' | 'call';
 
-export type PendingDropReason = 'cap' | 'expired' | 'task ended' | 'pane gone' | 'agent changed' | 'refused' | 'withdrawn' | 'no longer kept by the daemon';
+export type PendingDropReason = 'cap' | 'expired' | 'task ended' | 'pane gone' | 'agent changed' | 'refused' | 'withdrawn' | 'left the input box' | 'no longer kept by the daemon';
 
 /**
  * A stored delivery's task now: `ended` = listed in an ended state;
@@ -142,17 +152,30 @@ const RETRYABLE: ReadonlySet<GatedSubmitRefusal['reason']> = new Set<GatedSubmit
 export const PENDING_TAKEN_BACK_MAX = 5;
 
 /** Refusals that end a delivery although its paste was taken back whole: about a person, the agent or the delivery itself. */
-const TAKEN_BACK_FINAL: ReadonlySet<GatedSubmitRefusal['reason']> = new Set<GatedSubmitRefusal['reason']>(['user_typing', 'agent_changed', 'guard_refused']);
+export const TAKEN_BACK_FINAL: ReadonlySet<GatedSubmitRefusal['reason']> = new Set<GatedSubmitRefusal['reason']>(['user_typing', 'agent_changed', 'guard_refused']);
 
 /** The daemon proved this refused paste gone and never submitted: it may be typed again. */
 export function takenBackToRetry(result: GatedSubmitRefusal): boolean {
   return result.takenBack === true && !TAKEN_BACK_FINAL.has(result.reason);
 }
 
+/**
+ * A paste left in the input box: still there; proven erased by wmux, so typing it again cannot deliver it twice; or
+ * gone another way (it may have been submitted, or a person removed it).
+ */
+export type PasteFate = 'in the box' | 'erased' | 'gone';
+
+/** A paste's fate from the daemon's agent state; `gone` too from a daemon that knows no paste ids. */
+export function pasteFateOf(ids: { held?: string; erased: string[] } | undefined, pasteId: string): PasteFate {
+  return ids?.erased.includes(pasteId) ? 'erased' : ids?.held === pasteId ? 'in the box' : 'gone';
+}
+
 export interface PendingDeliveryDeps {
   /** The full delivery gate and write; it refuses as `agent_changed` when
    *  the pane's agent is not the one the entry was stored for. */
   submit: (entry: PendingDelivery) => Promise<GatedSubmitResult>;
+  /** What became of the paste of an entry in the box; null when that cannot be read. */
+  boxFate?: (entry: PendingDelivery) => Promise<PasteFate | null>;
   /** The task's state, read from the daemon's task rows. */
   taskState: (entry: PendingDelivery) => Promise<PendingTaskState>;
   log: (line: string) => void;
@@ -234,16 +257,13 @@ export class PendingDeliveries {
   store(entry: PendingDelivery): boolean {
     const prior = this.entries.find((e) => e.taskId === entry.taskId && e.ptyId === entry.ptyId && e.text === entry.text);
     if (prior) {
+      // Its paste is in the box of the agent it was typed for: only that agent gets it again.
+      if (prior.inBox) return true;
       prior.agentName = entry.agentName;
       prior.incarnationId = entry.incarnationId;
       prior.sessionStartAt = entry.sessionStartAt;
       // Stored again after its fresh-context step ran: the step is not run again.
-      if (!entry.opts.newTask && prior.opts.newTask) {
-        const rest = { ...prior.opts };
-        delete rest.newTask;
-        delete rest.keepContext;
-        prior.opts = rest;
-      }
+      if (!entry.opts.newTask && prior.opts.newTask) prior.opts = withoutFreshContext(prior.opts);
       this.persist(prior);
       return true;
     }
@@ -256,7 +276,9 @@ export class PendingDeliveries {
     entry.id ??= randomUUID();
     this.localIds.add(entry.id);
     this.entries.push(entry);
-    this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)}; it is typed when the pane can take it`);
+    this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} for pane ${JSON.stringify(entry.ptyId)}; ${entry.inBox
+      ? 'it is in the input box, and typed again only if wmux takes it back out'
+      : 'it is typed when the pane can take it'}`);
     this.arm(entry);
     this.persist(entry);
     void this.fillFacts(entry);
@@ -409,14 +431,15 @@ export class PendingDeliveries {
       entry.persisted = 'no';
       return 'ok';
     }
-    delete entry.pasting;
+    // The mark of a paste still in the box stays, whatever became of this one.
+    if (!entry.inBox) delete entry.pasting;
     if (res?.reason === 'agent-changed') {
       entry.persisted = 'no';
       return 'changed';
     }
     // No answer: the daemon may have marked it. Nothing was pasted (submit
     // never ran), so the mark is cleared again, queued before any next mark.
-    if (!res) {
+    if (!res && !entry.inBox) {
       entry.settleOwed = true;
       this.settleCopy(entry);
     }
@@ -650,6 +673,35 @@ export class PendingDeliveries {
     for (const e of this.entries.filter((x) => x.taskId === taskId)) this.drop(e, 'withdrawn');
   }
 
+  /** The paste of an entry in the box was erased: it waits to be typed like any other. Its paste mark is the caller's. */
+  erased(entry: PendingDelivery): void {
+    delete entry.inBox;
+    this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)}: its text was taken back out of the input box of pane ${JSON.stringify(entry.ptyId)}; it is typed again`);
+  }
+
+  /**
+   * The pane's oldest entry that may be tried now. One in the box whose text left it another way is dropped, and the
+   * next one is looked at. One still there is tried, which erases it first, only while something else `waits`.
+   */
+  private async due(ptyId: string, waits: boolean): Promise<PendingDelivery | undefined> {
+    for (;;) {
+      const entry = this.entries.find((e) => e.ptyId === ptyId);
+      if (!entry?.inBox) return entry;
+      // eslint-disable-next-line no-await-in-loop -- oldest first
+      const fate = (await this.deps.boxFate?.(entry).catch(() => null)) ?? null;
+      if (!this.entries.includes(entry)) continue;
+      if (fate === null) return undefined;
+      if (fate === 'erased') {
+        this.erased(entry);
+        delete entry.pasting;
+        this.settleCopy(entry);
+        return entry;
+      }
+      if (fate === 'in the box') return waits || this.entries.some((e) => e !== entry && e.ptyId === ptyId) ? entry : undefined;
+      this.drop(entry, 'left the input box');
+    }
+  }
+
   /**
    * Try the pane's oldest stored delivery once, through the full gate. One
    * paste per pass: the next one waits for the next stop or sweep.
@@ -663,7 +715,8 @@ export class PendingDeliveries {
     let tried: PendingDelivery | undefined;
     try {
       this.expire();
-      const entry = this.entries.find((e) => e.ptyId === ptyId);
+      const oldest = this.entries.find((e) => e.ptyId === ptyId);
+      const entry = oldest?.inBox ? await this.due(ptyId, trigger === 'queued') : oldest;
       if (!entry) return;
       tried = entry;
       const state = await this.deps.taskState(entry).catch(() => null);
@@ -714,12 +767,23 @@ export class PendingDeliveries {
         this.drop(entry, 'agent changed');
       } else if (result.pasted && !result.cleared) {
         // Its text sits in the pane's composer: typing it again would paste it twice.
+        entry.takenBack = (entry.takenBack ?? 0) + 1;
+        if (entry.inBox && entry.takenBack < PENDING_TAKEN_BACK_MAX) {
+          entry.reason = result.reason;
+          // Pasted, so its fresh-context step is over.
+          entry.opts = withoutFreshContext(entry.opts);
+          this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} was pasted into pane ${JSON.stringify(ptyId)} but not submitted (${result.reason}; ${entry.takenBack} of ${PENDING_TAKEN_BACK_MAX}); it stays in the input box and is typed again only if wmux takes it back out`);
+          return;
+        }
         this.remove(entry);
         this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} was pasted into pane ${JSON.stringify(ptyId)} but not submitted (${result.reason}); not typed again`);
       } else if (takenBackToRetry(result) && (entry.takenBack ?? 0) + 1 >= PENDING_TAKEN_BACK_MAX) {
         this.drop(entry, 'refused', `${result.reason}, pasted and taken back ${PENDING_TAKEN_BACK_MAX} times`);
       } else if (!takenBackToRetry(result) && (result.pasted || !(RETRYABLE.has(result.reason) || result.composerNotPlain === true))) {
         this.drop(entry, 'refused', result.reason);
+      } else if (entry.inBox) {
+        // Nothing was typed, and its text is still in the box: so is its mark.
+        entry.reason = result.reason;
       } else {
         entry.reason = result.reason;
         if (result.takenBack) {
@@ -727,12 +791,7 @@ export class PendingDeliveries {
           this.deps.log(`[delivery] stored task ${JSON.stringify(entry.taskId)} was pasted into pane ${JSON.stringify(ptyId)} and taken back (${result.reason}; ${entry.takenBack} of ${PENDING_TAKEN_BACK_MAX}); typed again later`);
         }
         // The pane's conversation was already cleared: the next try types the text alone.
-        if (result.freshContextApplied) {
-          const rest = { ...entry.opts };
-          delete rest.newTask;
-          delete rest.keepContext;
-          entry.opts = rest;
-        }
+        if (result.freshContextApplied) entry.opts = withoutFreshContext(entry.opts);
         // Nothing was pasted, or all of it is out again: the daemon's copy may be tried again.
         delete entry.pasting;
         if (pasteWasMarked) this.settleCopy(entry);
@@ -779,6 +838,14 @@ export class PendingDeliveries {
       this.timer = null;
     }
   }
+}
+
+/** The options once the fresh-context step ran: it is not run again. */
+function withoutFreshContext(opts: GatedSubmitOptions): GatedSubmitOptions {
+  const rest = { ...opts };
+  delete rest.newTask;
+  delete rest.keepContext;
+  return rest;
 }
 
 /** The gate options the daemon keeps, as it validates them. */

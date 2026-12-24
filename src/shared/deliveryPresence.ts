@@ -30,8 +30,14 @@ export const SHOWN_TEXT_MAX = 64 * 1024;
 /** What a pasted text looks like in an input box; bounded, unlike the text. */
 export type ShownPaste = ReturnType<typeof shownOf>;
 
-/** A paste left in the box, as main tells the daemon. `onlyCopy`: nobody keeps or repeats it, so no later delivery erases it. */
-export type UnsentPaste = ShownPaste & { onlyCopy?: boolean };
+/**
+ * A paste left in the box, as main tells the daemon. `onlyCopy`: nobody keeps or repeats it, so no later delivery
+ * erases it. `pasteId`: main keeps the message and types it again once the daemon names this paste as erased.
+ */
+export type UnsentPaste = ShownPaste & { onlyCopy?: boolean; pasteId?: string };
+
+/** The longest `pasteId` the daemon takes. */
+export const PASTE_ID_MAX = 64;
 
 /** What a delivery typed, as DeliveryCheck carries it at the Enter. */
 export function shownOf(typed: string): Required<Pick<DeliveryCheck, 'shownProbe' | 'shownLines' | 'shownChars'>> & Pick<DeliveryCheck, 'shownText'> {

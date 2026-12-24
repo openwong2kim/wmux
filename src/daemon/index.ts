@@ -225,7 +225,7 @@ import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
 import { isTaskState, TERMINAL_STATES, type AgentStatus, type Message, type Task } from '../shared/types';
 import { ProcessMonitor } from './ProcessMonitor';
 import { processHoldsForeground } from './agentForeground';
-import { SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
+import { PASTE_ID_MAX, SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
 import { deliveryPresence, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
@@ -564,6 +564,11 @@ function shownPasteOf(params: Record<string, unknown>): ShownPaste | undefined {
   const { shownProbe, shownLines, shownChars, shownText } = shownFieldsOf(params);
   if (!shownProbe || shownLines === undefined || shownChars === undefined) return undefined;
   return { shownProbe, shownLines, shownChars, ...(shownText !== undefined ? { shownText } : {}) };
+}
+/** Main's id for the paste (UnsentPaste.pasteId); an older main sends none. */
+function pasteIdOf(params: Record<string, unknown>): string | undefined {
+  const id = params['pasteId'];
+  return typeof id === 'string' && id && id.length <= PASTE_ID_MAX ? id : undefined;
 }
 /** Set where the leases are built: the lease names a pane holds, and the
  *  nudge that tells a resumed pane one of them lapsed while it was paused. */
@@ -5479,7 +5484,7 @@ function registerRpcHandlers(
     if (!token || !paneLocks.holds(id, token, ctx.clientId)) return { ok: false, error: 'not held' };
     // What it looks like stays in memory, to take it back later; it is never logged. An older main sends none.
     const shown = shownPasteOf(params);
-    return { ok: unsentPasteHolds?.report(id, 'main delivery', token, shown, params['onlyCopy'] === true) === true };
+    return { ok: unsentPasteHolds?.report(id, 'main delivery', token, shown, params['onlyCopy'] === true, pasteIdOf(params)) === true };
   });
   // Main's delivery, holding the pane, asks for a paste to be taken back: with `shown…`, the one it just left in the box
   // (its own check found it there); without, the one the pane is held for. `result` is unsentPasteHold.ts's answer.
@@ -5492,7 +5497,7 @@ function registerRpcHandlers(
     // Main may give up on a slow answer and release the pane: no key after that.
     const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);
     if (!shown) return { ok: true, result: (await unsentPasteHolds.free(id, locked)) ? 'gone' : 'left' };
-    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked, token }) };
+    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked, token, pasteId: pasteIdOf(params) }) };
   });
 
   // wmux_search_history (history/historySearch.ts): main resolves the
@@ -6942,6 +6947,8 @@ function registerRpcHandlers(
       // #3393 — additive: the input box holds a delivery's paste left
       // unsubmitted (unsentPasteHold.ts), with its clears applied now.
       unsentPasteHeld: unsentPasteHolds?.held(id) === true,
+      // Additive: which of main's pastes that is, and which ones were erased from the box since, by any delivery.
+      unsentPasteIds: unsentPasteHolds?.pasteIds(id) ?? { erased: [] },
     };
   }
   // Deliveries wait for a verified agent process (deliveryPresence.ts): what

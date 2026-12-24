@@ -83,7 +83,7 @@ import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { reclaimedWorkerOfPane, reclaimedWorkerWorkspaces } from '../../factory/workerReclaim';
 import { paneLaunchedSandboxed } from '../../factory/workerSlots';
 import { deliverySendSender } from './deliverySenders';
-import { PENDING_TASK_ROW_GRACE_MS, PENDING_TEXT_MAX, PendingDeliveries, takenBackToRetry, type PendingDelivery, type PendingDeliveryDaemon, type PendingTaskState } from './pendingDeliveries';
+import { PENDING_TASK_ROW_GRACE_MS, PENDING_TEXT_MAX, PendingDeliveries, TAKEN_BACK_FINAL, pasteFateOf, takenBackToRetry, type PendingDelivery, type PendingDeliveryDaemon, type PendingTaskState } from './pendingDeliveries';
 import { A2A_HELD_RPC, HELD_RPC_TIMEOUT_MS, type HeldDeliveryCount, type HeldDeliveryListResult, type HeldDeliveryMarkResult, type HeldDeliveryPutResult } from '../../../shared/heldDelivery';
 import { eventBus } from '../../events/EventBus';
 import { isRemoteTaskId } from '../../../shared/a2aRemote';
@@ -3179,6 +3179,10 @@ export function registerInputRpc(
     opened?: (agent: { agentName: string | null; incarnationId: string } | null) => void;
     /** A live message only: the daemon took its paste back whole, so store it before the next delivery gets the pane. */
     keep?: (refusal: GatedSubmitRefusal) => Promise<boolean>;
+    /** Its paste stays in the input box and the daemon holds the pane for it by this id: keep the message with it, before the next delivery gets the pane. */
+    leftInBox?: (refusal: GatedSubmitRefusal, pasteId: string) => Promise<unknown>;
+    /** A stored message whose own paste was in the box, asked once an earlier paste was taken back: why it is not typed, or null. */
+    boxOpened?: (state: Awaited<ReturnType<DaemonClient['getAgentState']>>) => GatedSubmitRefusal | null;
   }
 
   /** The gated delivery itself: every check, the paste and the Enter. */
@@ -3293,7 +3297,9 @@ export function registerInputRpc(
     // Erasable later only when known to be kept elsewhere: a task's text, a channel message's, or a one-line notice of
     // wmux's own. A hand-off, a bot's message or a broadcast may be nowhere but in this box.
     const onlyCopy = !(opts?.taskId || opts?.pointerTaskId || opts?.senderTaskIds?.length || opts?.senderMentions?.length || /^(?:\[wmux\]|wmux: #\S+ joined the company)[^\r\n]*$/.test(text));
-    const unsentPasteOf = (pasted: string): UnsentPaste => ({ ...shownOf(pasted), ...(onlyCopy ? { onlyCopy } : {}) });
+    /** Names this delivery's one paste, when its message is kept to type again. */
+    const pasteId = order?.leftInBox ? randomUUID() : undefined;
+    const unsentPasteOf = (pasted: string): UnsentPaste => ({ ...shownOf(pasted), ...(onlyCopy ? { onlyCopy } : {}), ...(pasteId ? { pasteId } : {}) });
     /** This delivery's paste as the pane got it, once written. */
     let ownPaste: UnsentPaste | undefined;
     /** The daemon's side of an unsent paste, while this delivery holds its lock. */
@@ -3347,6 +3353,8 @@ export function registerInputRpc(
         before = await readStateForHold(true);
       }
       if (unsentPort && !before) return unreadableHold;
+      const own = order?.boxOpened?.(before);
+      if (own) return own;
       const held = await heldByUnsentPaste(before);
       if (held) return held;
       if (order?.behind?.()) return { ok: false, reason: 'fresh_context_busy', detail: 'delivery: an earlier message on this task waits to be typed again; nothing was written' };
@@ -3380,6 +3388,13 @@ export function registerInputRpc(
     let ownWrites = 0;
     /** A paste left in the box, recorded while the pane's delivery locks are still held, so the next delivery sees it. */
     const rememberUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
+      const kept = await holdUnsent(result, keysBefore);
+      // The daemon's own word that it knows this paste by its id: an older one, or a hold a key already ended, does not.
+      if (!kept.ok && kept.pasted && !kept.cleared && !TAKEN_BACK_FINAL.has(kept.reason) && pasteId && ownPaste && order?.leftInBox
+        && pasteFateOf((await readAgentState(ptyId))?.unsentPasteIds, pasteId) !== 'gone') await order.leftInBox(kept, pasteId);
+      return kept;
+    };
+    const holdUnsent = async (result: GatedSubmitResult, keysBefore: number | undefined): Promise<GatedSubmitResult> => {
       if (!result.ok && result.pasted && !result.cleared && !takenByDaemon) {
         const markUnsent = unsentPort ? () => unsentPort?.report(ownPaste) : undefined;
         // The daemon took it: its count already has this delivery's writes (#3393). Asked twice, so one dropped
@@ -3705,13 +3720,28 @@ export function registerInputRpc(
           expectIncarnation: entry.incarnationId,
           deadlineAt,
           guardKey,
-        }, { canKeep: () => pending.mayTypeAgain(entry) });
+        }, {
+          canKeep: () => pending.mayTypeAgain(entry),
+          leftInBox: async (_refusal, pasteId) => { entry.inBox = pasteId; },
+          boxOpened: (state) => {
+            if (!entry.inBox) return null;
+            const fate = pasteFateOf(state?.unsentPasteIds, entry.inBox);
+            // Typed next, in this same try: its copy stays marked.
+            if (fate === 'erased') pending.erased(entry);
+            return fate === 'gone' ? { ok: false, reason: 'guard_refused', detail: 'delivery: the stored text left the input box another way; nothing was written' } : null;
+          },
+        });
         return !result.ok && result.reason === 'guard_refused' && unreadAtPaste
           ? { ...result, reason: 'gate_unavailable', detail: 'delivery: the task could not be read right before the paste; nothing was written' }
           : result;
       } finally {
         unregister();
       }
+    },
+    boxFate: async (entry) => {
+      const state = await readAgentState(entry.ptyId);
+      if (!state || !entry.inBox) return null;
+      return state.incarnationId === entry.incarnationId && !agentRestarted(entry) ? pasteFateOf(state.unsentPasteIds, entry.inBox) : 'gone';
     },
     taskState: taskStateOf,
     log: logLine,
@@ -3765,6 +3795,8 @@ export function registerInputRpc(
     freshApplied = false,
     /** Its paste was taken back; false once the agent it was pasted for is no longer the one in the pane. */
     takenBackFrom?: (agent: { agentName: string | null; incarnationId: string }) => boolean,
+    /** Its paste is still in the input box, by this id. */
+    inBox?: string,
   ): Promise<boolean> => {
     const dc = ptyManager.get(ptyId) ? null : getDaemonClient?.();
     const state = dc?.isConnected ? await dc.getAgentState(ptyId, { timeoutMs: 1_000 }).catch(() => null) : null;
@@ -3781,7 +3813,7 @@ export function registerInputRpc(
       // A conversation already cleared by this send's fresh-context step is
       // not cleared again: the retry types the text alone.
       opts: {
-        ...(opts?.newTask && !freshApplied ? { newTask: true, taskId } : {}),
+        ...(opts?.newTask ? { ...(freshApplied ? {} : { newTask: true }), taskId } : {}),
         ...(opts?.keepContext && !freshApplied ? { keepContext: opts.keepContext } : {}),
         ...(opts?.pane ? { pane: opts.pane } : {}),
         ...(hadSender ? { senderTaskIds: [taskId] } : {}),
@@ -3792,6 +3824,8 @@ export function registerInputRpc(
       storedAt: (deps.now ?? Date.now)(),
       reason,
       ...(takenBackFrom ? { takenBack: 1 } : {}),
+      // Marked as being typed, so an app restart does not take its copy back.
+      ...(inBox ? { inBox, pasting: (deps.now ?? Date.now)() } : {}),
     });
   };
 
@@ -3817,6 +3851,8 @@ export function registerInputRpc(
       // this one now would put it first, so it waits behind, or, too long to
       // keep, is refused.
       const orderTask = taskId ?? storableTaskOf('', opts);
+      // This one cannot wait behind a message left in the box: that one is taken out and typed first.
+      if (orderTask && !taskId && pending.heldFor(ptyId, orderTask)?.inBox) await pending.retry(ptyId, 'queued');
       const earlier = orderTask ? pending.heldFor(ptyId, orderTask) : undefined;
       if (earlier && !taskId) {
         return {
@@ -3847,7 +3883,11 @@ export function registerInputRpc(
         opened: (now) => {
           pastedFor = now && { agentName: now.agentName, incarnationId: now.incarnationId, ends: agentEnds.get(ptyId) ?? 0, start: deps.readSessionStart?.(ptyId) };
         },
-        ...(taskId ? { keep: (refusal) => storeForLater(ptyId, taskId, text, agent, opts, refusal.reason, refusal.freshContextApplied === true, sameAgent) } : {}),
+        ...(taskId ? {
+          keep: (refusal) => storeForLater(ptyId, taskId, text, agent, opts, refusal.reason, refusal.freshContextApplied === true, sameAgent),
+          // Pasted, so its fresh-context step is over.
+          leftInBox: (refusal, pasteId) => storeForLater(ptyId, taskId, text, agent, opts, refusal.reason, true, sameAgent, pasteId),
+        } : {}),
       } : undefined);
       if (result.ok || result.stored) return result;
       // Kept: a local task's text the gate could not check, that met a

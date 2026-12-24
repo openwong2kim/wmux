@@ -50,7 +50,11 @@ let daemonHold: { held: Record<string, boolean>; reports: Array<{ id: string; to
   /** Its answer to a take-back (absent: a daemon without one), and the text each was asked with (undefined: a held one). */
   takeBack?: 'gone' | 'left' | 'no-box' | 'unknown'; asked?: Array<UnsentPaste | undefined>;
   /** A take-back takes this long. */
-  erasing?: Promise<void> } | null;
+  erasing?: Promise<void>;
+  /** It names main's pastes by id (absent: an older daemon): what the box holds and what it erased. */
+  ids?: Record<string, { held?: string; erased: string[] }>;
+  /** Its next take-back erases, but the answer is lost. */
+  loseAnswer?: boolean } | null;
 /** How many of the daemon's next agent-state reads fail (a timeout). */
 let unreadable: number;
 /** How many times the daemon counts each held write (its chunks that landed). */
@@ -84,6 +88,7 @@ function harness() {
         inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: 60_000,
         ...(noCount ? {} : { keyInputRevision: count }),
         ...(daemonHold ? { unsentPasteHeld: daemonHold.held[id] ?? false } : {}),
+        ...(daemonHold?.ids ? { unsentPasteIds: { erased: [], ...daemonHold.ids[id] } } : {}),
       };
     },
     ...(daemonHold ? {
@@ -102,6 +107,15 @@ function harness() {
           if (answer === 'left') daemonHold!.held[id] = true;
           // Its Ctrl+Us, counted like any write.
           keys[id] = (keys[id] ?? 0) + 4;
+          if (daemonHold!.ids) {
+            const now = daemonHold!.ids[id] ?? { erased: [] };
+            const about = paste?.pasteId ?? now.held;
+            daemonHold!.ids[id] = answer === 'gone' ? { erased: [...now.erased, ...(about ? [about] : [])] } : { ...now, ...(about ? { held: about } : {}) };
+          }
+          if (daemonHold!.loseAnswer) {
+            daemonHold!.loseAnswer = false;
+            return 'unknown';
+          }
           return answer;
         },
       } : {}),
@@ -112,7 +126,10 @@ function harness() {
           daemonHold.dropped -= 1;
           return false;
         }
-        if (daemonHold?.accept) daemonHold.held[id] = true;
+        if (daemonHold?.accept && !(paste?.pasteId && daemonHold.ids?.[id]?.erased.includes(paste.pasteId))) {
+          daemonHold.held[id] = true;
+          if (daemonHold.ids) daemonHold.ids[id] = { erased: daemonHold.ids[id]?.erased ?? [], ...(paste?.pasteId ? { held: paste.pasteId } : {}) };
+        }
         return daemonHold?.accept === true;
       },
     } : {}),
@@ -662,5 +679,187 @@ describe('a key between the paste and the Enter on a plain delivery (#3396)', ()
     keyAfterPaste();
     expect(await wiring.gatedSubmit('pty-a', REMINDER, 'Claude Code')).toMatchObject({ ok: true });
     expect(written()).toEqual([PASTE, '\r']);
+  });
+});
+
+describe('a message left in the box and erased later is typed again', () => {
+  const T1 = { senderTaskIds: ['t-1'] };
+  const T2 = { senderTaskIds: ['t-2'] };
+  const paste = (text: string): string => `\x1b[200~${text}\x1b[201~`;
+  const count = (text: string): number => written().filter((w) => w === paste(text)).length;
+  const submitted = (): number => written().filter((w) => w === '\r').length;
+  /** The daemon's own delivery (a chat send, a wake nudge) erased what the box held; main hears nothing of it. */
+  const erasedByDaemon = (): void => {
+    const ids = daemonHold!.ids!['pty-a'];
+    daemonHold!.ids!['pty-a'] = { erased: [...ids.erased, ids.held as string] };
+    daemonHold!.held['pty-a'] = false;
+    keys['pty-a'] = (keys['pty-a'] ?? 0) + 4;
+  };
+  /** A person's key: the hold ends and the id is named nowhere. */
+  const clearedByPerson = (): void => {
+    daemonHold!.ids!['pty-a'] = { erased: daemonHold!.ids!['pty-a'].erased };
+    daemonHold!.held['pty-a'] = false;
+    keys['pty-a'] = (keys['pty-a'] ?? 0) + 1;
+  };
+  /** `text` pasted into pty-a and left there. */
+  const leave = async (wiring: ReturnType<typeof harness>, text: string, opts: Record<string, unknown> = T1) => {
+    answers = [PROCESS, PROCESS, NOT_SHOWN];
+    const res = await wiring.gatedSubmit('pty-a', text, 'Claude Code', opts as never);
+    answers = [PROCESS];
+    expect(res).toMatchObject({ ok: false, pasted: true, cleared: false });
+    return res;
+  };
+
+  beforeEach(() => {
+    daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+  });
+
+  it('is kept, counted as held, and the sender is still told it was not submitted', async () => {
+    const wiring = harness();
+    expect(await leave(wiring, 'A')).not.toHaveProperty('stored');
+    expect(wiring.heldCounts()).toMatchObject([{ taskId: 't-1', count: 1 }]);
+    // Nothing waits for the pane: neither erased nor typed, however often it is tried.
+    for (let i = 0; i < 3; i++) await wiring.retryPendingDeliveries('pty-a');
+    expect(daemonHold?.asked).toBeUndefined();
+    expect(written()).toEqual([paste('A')]);
+    expect(wiring.heldCounts()).toHaveLength(1);
+  });
+
+  it('erased by another task\'s delivery: that one goes in, then A once', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    expect(await wiring.gatedSubmit('pty-a', 'B', 'Claude Code', T2)).toMatchObject({ ok: true });
+    expect(written()).toEqual([paste('A'), paste('B'), '\r']);
+    stops('pty-a');
+    await vi.waitFor(() => expect(written()).toEqual([paste('A'), paste('B'), '\r', paste('A'), '\r']), { timeout: 5_000 });
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(count('A')).toBe(2);
+    expect(wiring.heldCounts()).toEqual([]);
+  });
+
+  it('erased by a daemon writer: typed again once', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    erasedByDaemon();
+    await wiring.retryPendingDeliveries('pty-a');
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(written()).toEqual([paste('A'), paste('A'), '\r']);
+  });
+
+  it('cleared by a person, then B of another task left and erased: A is not typed, B once', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    clearedByPerson();
+    await leave(wiring, 'B', T2);
+    erasedByDaemon();
+    await wiring.retryPendingDeliveries('pty-a');
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(written()).toEqual([paste('A'), paste('B'), paste('B'), '\r']);
+    expect(wiring.heldCounts()).toEqual([]);
+    expect(logs.some((l) => l.includes('left the input box'))).toBe(true);
+  });
+
+  it('a second message of the same task: A is taken out and typed, then B, each submitted once', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    expect(await wiring.gatedSubmit('pty-a', 'B', 'Claude Code', T1)).toMatchObject({ ok: false, stored: true });
+    await vi.waitFor(() => expect(submitted()).toBe(1), { timeout: 5_000 });
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(written()).toEqual([paste('A'), paste('A'), '\r', paste('B'), '\r']);
+    expect(wiring.heldCounts()).toEqual([]);
+  });
+
+  it('the person submitted A, then B of the same task: B alone, at once', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    clearedByPerson();
+    await wiring.gatedSubmit('pty-a', 'B', 'Claude Code', T1);
+    await vi.waitFor(() => expect(written()).toEqual([paste('A'), paste('B'), '\r']), { timeout: 5_000 });
+  });
+
+  it('a message too long to store: A is typed first, then it', async () => {
+    const wiring = harness();
+    const long = 'x'.repeat(PENDING_TEXT_MAX + 1);
+    await leave(wiring, 'A');
+    expect(await wiring.gatedSubmit('pty-a', long, 'Claude Code', T1)).toMatchObject({ ok: true });
+    expect(written()).toEqual([paste('A'), paste('A'), '\r', paste(long), '\r']);
+  });
+
+  it('a take-back whose answer is lost still resolves', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    daemonHold!.loseAnswer = true;
+    await wiring.gatedSubmit('pty-a', 'B', 'Claude Code', T2);
+    await wiring.retryPendingDeliveries('pty-a');
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(count('A')).toBe(2);
+    expect(count('B')).toBe(1);
+    expect(submitted()).toBe(2);
+  });
+
+  it('its own take-back answered late: kept by its id, and typed once', async () => {
+    const wiring = harness();
+    daemonHold!.loseAnswer = true;
+    answers = [PROCESS, PROCESS, { tier: 'none', reason: 'not-foreground', pasteShown: true }];
+    expect(await wiring.gatedSubmit('pty-a', 'A', 'Claude Code', T1)).toMatchObject({ ok: false, pasted: true, cleared: false });
+    answers = [PROCESS];
+    daemonHold!.held['pty-a'] = false;
+    await wiring.retryPendingDeliveries('pty-a');
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(written()).toEqual([paste('A'), paste('A'), '\r']);
+  });
+
+  it('a take-back that fails keeps both waiting, nothing written', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    daemonHold!.takeBack = 'left';
+    expect(await wiring.gatedSubmit('pty-a', 'B', 'Claude Code', T1)).toMatchObject({ stored: true });
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(written()).toEqual([paste('A')]);
+    expect(wiring.heldCounts()).toMatchObject([{ taskId: 't-1', count: 2 }]);
+  });
+
+  it('the agent ended in between: not typed', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    wiring.agentEnded('pty-a');
+    erasedByDaemon();
+    await wiring.retryPendingDeliveries('pty-a');
+    expect(written()).toEqual([paste('A')]);
+  });
+
+  it('not kept: an older daemon, a person\'s key, or no task\'s message', async () => {
+    for (const [name, opts, before] of [
+      ['an older daemon', T1, () => { delete daemonHold!.ids; }],
+      ['a report not taken', T1, () => { daemonHold!.accept = false; }],
+      ['no task', {}, () => undefined],
+    ] as const) {
+      daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+      before();
+      writes = [];
+      keys = {};
+      const wiring = harness();
+      await leave(wiring, 'A', opts as never);
+      expect(wiring.heldCounts(), name).toEqual([]);
+    }
+    daemonHold = { held: {}, reports: [], accept: true, takeBack: 'gone', ids: {} };
+    writes = [];
+    keys = {};
+    const wiring = harness();
+    onSleep = () => { if (written().length === 1) keys['pty-a'] = 1; };
+    expect(await wiring.gatedSubmit('pty-a', 'A', 'Claude Code', T1)).toMatchObject({ reason: 'user_typing', pasted: true });
+    expect(wiring.heldCounts()).toEqual([]);
+  });
+
+  it('five pastes at most, those left in the box among them', async () => {
+    const wiring = harness();
+    await leave(wiring, 'A');
+    for (let i = 0; i < 8; i++) {
+      if (daemonHold!.ids!['pty-a'].held) erasedByDaemon();
+      answers = [PROCESS, PROCESS, NOT_SHOWN];
+      await wiring.retryPendingDeliveries('pty-a');
+    }
+    expect(count('A')).toBe(5);
+    expect(wiring.heldCounts()).toEqual([]);
   });
 });
