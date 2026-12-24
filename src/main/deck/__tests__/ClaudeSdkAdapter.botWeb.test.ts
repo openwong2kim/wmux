@@ -42,6 +42,8 @@ type Hook = (input: Record<string, unknown>) => Promise<Record<string, unknown>>
 
 let dir = '';
 let botDir = '';
+/** The bot's work folder. */
+let work = '';
 let running: WakeItem | null = null;
 const wake = (reason: WakeReason): WakeItem => ({ id: 'w-1', botId: BINDING.botId, workspaceId: BINDING.workspaceId, reason, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' });
 
@@ -49,6 +51,8 @@ beforeEach(() => {
   dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botweb-adapter-')));
   botDir = path.join(dir, 'factory', 'bots', BINDING.botId);
   fs.mkdirSync(botDir, { recursive: true });
+  work = path.join(dir, 'work', 'Desk');
+  fs.mkdirSync(work, { recursive: true });
   const runningWake = () => (running ? { item: running, startedAt: 1 } : null);
   setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
   // The bot's own conversation, clean (conversationMarks.ts).
@@ -77,7 +81,7 @@ async function turn(opts: { web?: () => boolean; exec?: boolean } = {}) {
   let end = (): void => undefined;
   const ended = new Promise<void>((resolve) => { end = resolve; });
   const adapter = new ClaudeSdkAdapter({
-    bot: { binding: BINDING, cwd: botDir, wmuxDir: dir, ...(opts.web ? { web: opts.web } : {}), ...(opts.exec ? { exec: async () => ({ ok: true as const, version: '2.1.305' }) } : {}) },
+    bot: { binding: BINDING, cwd: botDir, wmuxDir: dir, ...(opts.web ? { web: opts.web } : {}), ...(opts.exec ? { folder: () => ({ ok: true as const, path: work }), exec: async () => ({ ok: true as const, version: '2.1.305' }) } : {}) },
     workspaceId: BINDING.workspaceId,
     mcpBundlePath: '/b.js',
     queryFn: ({ options: o = {} }) => {

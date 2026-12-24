@@ -70,7 +70,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { taskSignedIn, type LedgerEntry } from '../../shared/ledger';
+import type { LedgerEntry } from '../../shared/ledger';
 import { BOT_ID_RE } from '../../shared/bot';
 import { getExecEnv } from '../../shared/execEnv';
 import { sameFileId } from '../../shared/sameFileId';
@@ -1483,35 +1483,4 @@ export function setTaskFolderPorts(next: TaskFolderPorts & { allRows: () => Ledg
 
 export function getTaskFolderPorts(): TaskFolderPorts & { allRows: () => LedgerEntry[] } | null {
   return current;
-}
-
-/** Whether everything research tasks left in a bot's own folder, where they
- *  worked before (oldBotResearchRoot), is known to be of tasks that used no
- *  signed-in connection. False when a folder's task cannot be told, or the
- *  daemon or the ledger cannot be read. Nothing left: true. */
-export async function oldResearchKnownUnsigned(botId: string, wmuxDir: string, ports: (Pick<TaskFolderPorts, 'missions'> & { allRows: () => LedgerEntry[] }) | null = getTaskFolderPorts()): Promise<boolean> {
-  const root = oldBotResearchRoot(wmuxDir, botId);
-  const left: string[] = [];
-  try {
-    if (!fs.existsSync(root)) return true;
-    if (fs.lstatSync(root).isSymbolicLink()) return false;
-    for (const batch of fs.readdirSync(root, { withFileTypes: true })) {
-      if (!batch.isDirectory()) return false;
-      for (const task of fs.readdirSync(path.join(root, batch.name))) if (task !== '.meta') left.push(fs.realpathSync.native(path.join(root, batch.name, task)));
-    }
-    if (left.length === 0) return true;
-    if (!ports) return false;
-    const rows = ports.allRows().filter((r) => r.dispatch?.origin.kind === 'bot' && r.dispatch.origin.botId === botId && !taskSignedIn(r));
-    const known = new Set<string>();
-    for (const owner of new Set(rows.map((r) => r.ownerWorkspaceId))) {
-      const missions = await ports.missions(owner);
-      for (const r of rows) {
-        const folder = r.ownerWorkspaceId === owner ? missions?.get(r.id)?.folder : undefined;
-        if (folder && fs.existsSync(folder)) known.add(fs.realpathSync.native(folder));
-      }
-    }
-    return left.every((p) => known.has(p));
-  } catch {
-    return false;
-  }
 }
