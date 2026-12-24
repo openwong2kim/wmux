@@ -258,15 +258,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -306,15 +297,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -354,15 +336,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -410,15 +383,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -463,15 +427,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -519,15 +474,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -564,15 +510,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "unreadable",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -609,15 +546,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -654,15 +582,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -699,15 +618,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -741,15 +651,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -786,15 +687,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "unreadable",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -831,15 +723,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -876,15 +759,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -921,15 +795,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -966,15 +831,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "unreadable",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1011,15 +867,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1056,15 +903,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1101,15 +939,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1146,15 +975,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1191,15 +1011,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1236,15 +1047,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1281,15 +1083,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1377,15 +1170,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1473,15 +1257,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1569,15 +1344,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1649,15 +1415,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1726,15 +1483,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1768,15 +1516,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1860,15 +1599,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -1952,15 +1682,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2044,15 +1765,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2113,15 +1825,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2155,15 +1858,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2286,15 +1980,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2423,15 +2108,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2554,15 +2230,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2596,15 +2263,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2727,15 +2385,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -2876,15 +2525,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -3010,15 +2650,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -3146,15 +2777,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "DoyouwanttoallowClaudetofetchthiscontent?",
@@ -3275,15 +2897,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "DoyouwanttoallowClaudetofetchthiscontent?",
@@ -3408,15 +3021,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "DoyouwanttoallowClaudetofetchthiscontent?",
@@ -3541,15 +3145,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -3682,15 +3277,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -3816,15 +3402,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -3950,15 +3527,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -4082,15 +3650,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -4207,15 +3766,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttocreatefx-w.txt?",
@@ -4267,15 +3817,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -4309,15 +3850,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -4440,15 +3972,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -4571,15 +4094,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -4702,15 +4216,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -4774,15 +4279,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -4846,15 +4342,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -4888,15 +4375,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -4930,15 +4408,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -5132,15 +4601,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -5263,15 +4723,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -5394,15 +4845,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -5526,15 +4968,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -5657,15 +5090,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -5780,15 +5204,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -5910,15 +5325,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -6040,15 +5446,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -6162,15 +5559,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -6296,15 +5684,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -6434,15 +5813,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -6568,15 +5938,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -6703,15 +6064,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -6843,15 +6195,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -6988,15 +6331,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -7128,15 +6462,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -7264,15 +6589,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "DoyouwanttoallowClaudetofetchthiscontent?",
@@ -7381,15 +6697,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -7505,15 +6812,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -7624,15 +6922,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -7753,15 +7042,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -7877,15 +7157,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -8017,15 +7288,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -8077,15 +7339,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8212,15 +7465,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8283,15 +7527,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8354,15 +7589,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8396,15 +7622,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8480,15 +7697,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8558,15 +7766,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8633,15 +7832,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8708,15 +7898,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8788,15 +7969,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8865,15 +8037,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8907,15 +8070,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -8982,15 +8136,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9065,15 +8210,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9148,15 +8284,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9279,15 +8406,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9391,15 +8509,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -9504,15 +8613,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9546,15 +8646,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -9594,15 +8685,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9682,15 +8764,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9778,15 +8851,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9874,15 +8938,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -9970,15 +9025,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10047,15 +9093,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10143,15 +9180,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10239,15 +9267,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10335,15 +9354,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10412,15 +9422,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10454,15 +9455,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10606,15 +9598,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10690,15 +9673,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10842,15 +9816,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -10994,15 +9959,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -11117,15 +10073,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -11252,15 +10199,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -11398,15 +10336,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -11544,15 +10473,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -11664,15 +10584,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -11721,15 +10632,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -11828,15 +10730,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttomakethisedittonotes.txt?",
@@ -11941,15 +10834,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12036,15 +10920,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12131,15 +11006,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12226,15 +11092,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12333,15 +11190,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttocreatehello.txt?",
@@ -12446,15 +11294,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12488,15 +11327,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12595,15 +11425,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttocreatehello.txt?",
@@ -12696,15 +11517,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttocreatehello.txt?",
@@ -12756,15 +11568,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12798,15 +11601,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12851,15 +11645,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12904,15 +11689,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12946,15 +11722,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -12991,15 +11758,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -13070,15 +11828,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Whichdatabaseshouldweuse?",
@@ -13152,15 +11901,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Whichdatabaseshouldweuse?",
@@ -13197,15 +11937,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -13276,15 +12007,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Whichdatabaseshouldweuse?",
@@ -13358,15 +12080,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Whichtoppingsdoyouwant?",
@@ -13497,15 +12210,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -13644,15 +12348,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -13697,15 +12392,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -13833,15 +12519,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -13976,15 +12653,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttomakethisedittonotes.txt?",
@@ -14119,15 +12787,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttomakethisedittonotes.txt?",
@@ -14208,15 +12867,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -14292,15 +12942,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -14340,15 +12981,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -14418,15 +13050,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -14554,15 +13177,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttocreatenew.txt?",
@@ -14695,15 +13309,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttocreatenew.txt?",
@@ -14748,15 +13353,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -14790,15 +13386,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -14838,15 +13425,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -14894,15 +13472,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -14936,15 +13505,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -14978,15 +13538,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15020,15 +13571,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15062,15 +13604,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15107,15 +13640,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15152,15 +13676,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15194,15 +13709,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15236,15 +13742,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15278,15 +13775,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15323,15 +13811,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15365,15 +13844,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15410,15 +13880,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15455,15 +13916,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15497,15 +13949,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15539,15 +13982,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15581,15 +14015,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15626,15 +14051,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15668,15 +14084,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15713,15 +14120,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15755,15 +14153,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": "trust",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": {
@@ -15876,15 +14265,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Doyouwanttoproceed?",
@@ -15936,15 +14316,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -15993,15 +14364,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16050,15 +14412,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16100,15 +14453,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16157,15 +14501,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16210,15 +14545,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16263,15 +14589,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16308,15 +14625,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16353,15 +14661,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16408,15 +14707,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": "unreadable",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -16464,15 +14754,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16506,15 +14787,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16548,15 +14820,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16590,15 +14853,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16640,15 +14894,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16682,15 +14927,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16769,15 +15005,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16819,15 +15046,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16934,15 +15152,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": true,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -16991,15 +15200,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17033,15 +15233,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17075,15 +15266,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17117,15 +15299,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17159,15 +15332,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17201,15 +15365,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17243,15 +15398,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17285,15 +15431,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17327,15 +15464,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17369,15 +15497,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17411,15 +15530,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17453,15 +15563,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17495,15 +15596,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17537,15 +15629,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17587,15 +15670,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17629,15 +15703,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17671,15 +15736,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17713,15 +15769,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17755,15 +15802,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17797,15 +15835,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17839,15 +15868,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17881,15 +15901,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17931,15 +15942,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -17973,15 +15975,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18015,15 +16008,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18057,15 +16041,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18099,15 +16074,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18141,15 +16107,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18183,15 +16140,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18225,15 +16173,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18267,15 +16206,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18316,15 +16246,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": "unreadable",
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": {
      "text": "Quick safety check:",
@@ -18364,15 +16285,6 @@
    "approvalOnScreen": true,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18406,15 +16318,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18448,15 +16351,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18490,15 +16384,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18532,15 +16417,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,
@@ -18574,15 +16450,6 @@
    "approvalOnScreen": false,
    "looksLikeApproval": false,
    "folderTrust": null,
-   "press": {
-    "automated": {
-     "press": false,
-     "reason": "attribution-inexact"
-    },
-    "automatedDeny": {
-     "press": true
-    }
-   },
    "screenApproval": {
     "claude": null,
     "agy": null,

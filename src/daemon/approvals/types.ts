@@ -9,7 +9,6 @@
 
 // Type-only, and the one import this module has: `approvalKeystrokes` is
 // itself dependency-free, so the narrow-interface property above survives.
-import type { ApprovalPressRefusal } from './approvalKeystrokes';
 import type { QuestionShape } from './askUserQuestion';
 import type { AgentSlug } from '../../shared/agentIdentity';
 import type { NewPackageNote } from './installPackageLookup';
@@ -132,11 +131,6 @@ export interface ApprovalRequest {
    *
    * Absent means "no match", never "safe". Only 'critical' exists today; the
    * softer `review` tier is deliberately not carried — see hasCriticalRisk.
-   *
-   * The one place it does gate: an AUTOMATED approve (a brain or the HQ lane)
-   * is refused as `critical-risk` (decideApprovalPress). That withholds
-   * nothing from a human — the record stays pending in front of them — it
-   * only stops a machine from saying yes on their behalf.
    */
   risk?: 'critical';
   /**
@@ -526,10 +520,8 @@ export type ApprovalResolveFailure =
   | 'unsupported-agent'
   | 'prompt-gone'
   | 'invalid-choice-key'
-  // The pane is outside the press scope (`decideApprovalPress`): not a
-  // delegated task workspace, autonomy off, or a fact the daemon could not
-  // establish — unknown is a refusal. NOT an expiry: the request stays live and
-  // a human at the desktop can still answer it themselves.
+  // An automated resolver tried to approve; only a person may. NOT an expiry:
+  // the request stays live and a human can still answer it.
   | 'out-of-scope'
   // The caller's `authorize` check no longer holds: the credential is gone
   // ('unauthorized') or no longer carries the input grant this record needs
@@ -629,19 +621,6 @@ export type ApprovalResolveResult =
       ok: false;
       reason: Exclude<ApprovalResolveFailure, 'answer-in-terminal'>;
       /**
-       * Present ONLY with `reason: 'out-of-scope'` — the concrete condition
-       * `decideApprovalPress` refused on (`press-capability-off`,
-       * `autonomy-off`, `not-a-task-workspace`, …).
-       *
-       * `reason` is the closed wire vocabulary the web layer maps to status
-       * codes, and 'out-of-scope' is deliberately one bucket there. But a
-       * caller that has to DO something about the refusal — the orchestrator's
-       * `approval.press` relay, which turns it into a hint and decides whether
-       * to re-open the typed path — cannot act on a bucket. Additive: a caller
-       * that ignores this field behaves exactly as before.
-       */
-      pressRefusal?: ApprovalPressRefusal;
-      /**
        * `partial`: a stepwise answer stopped after typing some of its keys
        * (`request.step` says how far), whatever `reason` stopped it.
        * `uncertain`: with `answer-uncertain` — every key was typed and the
@@ -664,8 +643,7 @@ export type ApprovalResolveResult =
        */
       answerRefusal: AnswerRefusalReason;
       request?: ApprovalRequest;
-      /** Never set on this variant; declared so callers can read it off any refusal. */
-      pressRefusal?: undefined;
+      /** Never set on this variant; declared so callers can read them off any refusal. */
       effect?: undefined;
       textRefusal?: undefined;
       resolvedBy?: undefined;
@@ -852,20 +830,10 @@ export interface ApprovalResolveParams {
   /**
    * Who is answering. Defaults to `'human'`, because every caller that exists
    * today is a person tapping Approve on the phone or the web UI, and they are
-   * looking at the prompt they are answering. An AUTOMATED resolver must
-   * declare itself — that is what subjects it to the press scope
-   * (`decideApprovalPress`), which a human is deliberately not subject to.
+   * looking at the prompt they are answering. An `'automated'` one may deny and
+   * never approve.
    */
   resolver?: 'human' | 'automated';
-  /**
-   * The HQ approval lane's declaration (main, deck/hqApprovalLane.ts). Like
-   * `resolver: 'automated'` it can only ADD a check: an automated approve that
-   * declares the lane is refused as `hq-lane-closed` unless main's published
-   * lane policy is open AND still the `laneGeneration` the caller checked —
-   * re-read right before the record is released, inside the mutation chain.
-   */
-  lane?: 'hq';
-  laneGeneration?: number;
   /**
    * Re-check the caller's authority from INSIDE the mutation link. A resolve
    * can queue behind other resolves and re-reads the screen before it writes,
