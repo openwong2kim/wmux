@@ -289,6 +289,9 @@ jobs:
     name: Report to issue
     needs: integration
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A release waits for this workflow to be green on main: a GitHub error
+    # while an issue is filed must not turn it red.
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # As in windows.yml. The workflow default stays read-only.

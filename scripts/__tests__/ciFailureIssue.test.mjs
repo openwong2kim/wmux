@@ -46,7 +46,7 @@ const GREEN = job('validate-runtime', 'completed', 'success');
 function fakeGh({
   issues = [], jobs = [], issue = { body: '', comments: [] }, annotations = {}, greenRuns = [],
   issuesAfterCreate = null, createdUrl = 'https://github.com/acme/app/issues/30\n', issueAfterClose = null,
-  failingRunListEvents = [],
+  failingRunListEvents = [], newerRuns = {},
 } = {}) {
   const calls = [];
   const gh = (args, options = {}) => {
@@ -58,6 +58,8 @@ function fakeGh({
       const event = args.includes('--event') ? args[args.indexOf('--event') + 1] : null;
       if (failingRunListEvents.includes(event)) throw new Error('HTTP 502: Bad Gateway');
       const limit = Number(args[args.indexOf('--limit') + 1]);
+      // Without a status filter: every run, newest first, this one included.
+      if (!args.includes('--status')) return JSON.stringify([...Object.keys(newerRuns).map(Number).sort((a, b) => b - a), 42].map((databaseId) => ({ databaseId })));
       return JSON.stringify(runs.filter((run) => !event || run.event === event).slice(0, limit).map(({ databaseId }) => ({ databaseId })));
     }
     if (args[0] === 'api') {
@@ -77,7 +79,7 @@ function fakeGh({
       const viewed = calls.filter((c) => c.args[0] === 'issue' && c.args[1] === 'view').length;
       return JSON.stringify(viewed > 1 && issueAfterClose ? issueAfterClose : issue);
     }
-    if (args[0] === 'run' && args[1] === 'view') return JSON.stringify({ jobs });
+    if (args[0] === 'run' && args[1] === 'view') return JSON.stringify({ jobs: newerRuns[args[2]] ?? jobs });
     return '';
   };
   return { gh, calls, writes: () => calls.filter((c) => c.args[0] !== 'api' && !['list', 'view'].includes(c.args[1])) };
@@ -423,7 +425,24 @@ describe('ci.yml reports its integration lane', () => {
     expect(report({ env, gh: green.gh })).toBe('closed');
   });
 
-  it('runs on main only, after the lane whatever its result', () => {
+  it('a lane that was skipped is not green', () => {
+    const skipped = job('integration (${{ matrix.shard }}/2)', 'completed', 'skipped');
+    const fake = fakeGh({ issues: [{ number: 9, title: 'Nightly red: CI' }], jobs: [job('native core (windows-latest)', 'completed', 'cancelled'), skipped, REPORT] });
+    expect(report({ env, gh: fake.gh })).toBe('none');
+    expect(fake.writes()).toEqual([]);
+  });
+
+  it('a newer commit whose lane is green makes this one stale, whatever its other jobs do', () => {
+    const lane = (first, second = first) => [job('integration (1/2)', 'completed', first), second === null ? job('integration (2/2)', 'in_progress', '') : job('integration (2/2)', 'completed', second)];
+    const other = [job('first-run e2e (macos-15)', 'in_progress', ''), job('validate (1/2)', 'completed', 'failure')];
+    const reported = (newer) => report({ env, gh: fakeGh({ jobs: [...lane('failure'), REPORT], newerRuns: { 50: newer } }).gh });
+    expect(reported([...lane('success'), ...other])).toBe('none');
+    expect(reported([...lane('success', null), ...other])).toBe('created');
+    expect(reported([...lane('failure'), ...other])).toBe('created');
+  });
+
+  it('runs on main only, after the lane whatever its result, and cannot turn the run red', () => {
+    expect(reportJob['continue-on-error']).toBe(true);
     expect(reportJob.needs).toBe('integration');
     expect(reportJob.if).toBe("always() && github.event_name == 'push' && github.ref == 'refs/heads/main'");
     expect(reportJob.permissions).toEqual(workflow('windows.yml').jobs.report.permissions);

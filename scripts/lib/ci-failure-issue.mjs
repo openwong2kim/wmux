@@ -79,14 +79,14 @@ export function failedJobNames(jobsJson) {
 
 /**
  * What the run's finished jobs add up to: 'failure' when one failed or timed
- * out, 'cancelled' when one was cancelled (a newer push superseded the run;
- * nothing to report), else 'success'. The report job itself is the one still
+ * out, 'cancelled' when one was cancelled or none succeeded, only skipped (a
+ * newer push superseded the run; nothing to report), else 'success'. The report job itself is the one still
  * in progress and is left out.
  */
 export function runOutcome(jobsJson) {
   const done = (jobsJson?.jobs ?? []).filter((job) => job.status === 'completed');
   if (done.some((job) => FAILED.has(job.conclusion))) return 'failure';
-  if (done.length === 0 || done.some((job) => job.conclusion === 'cancelled')) return 'cancelled';
+  if (!done.some((job) => job.conclusion === 'success') || done.some((job) => job.conclusion === 'cancelled')) return 'cancelled';
   return 'success';
 }
 
@@ -197,6 +197,26 @@ export function newestGreenRun(gh, { repo, workflow, branch, events = OWN_RUN_EV
   return newest;
 }
 
+/**
+ * The same for a workflow that reports only some of its jobs (REPORT_JOBS): the
+ * newest push run after this one whose jobs of that name are all green. Its
+ * other jobs may still run, or be red.
+ */
+function newestGreenLane(gh, { repo, workflow, branch, runId, wanted }, log) {
+  try {
+    const out = gh(['run', 'list', '-R', repo, '--workflow', workflow, '--branch', branch, '--event', 'push',
+      '--limit', '20', '--json', 'databaseId']);
+    for (const { databaseId } of parseJson(out || '[]', 'gh run list')) {
+      if (databaseId <= runId) break;
+      const jobs = (readJobs(gh, { repo, runId: databaseId }).jobs ?? []).filter((job) => wanted.test(job.name));
+      if (jobs.every((job) => job.status === 'completed') && runOutcome({ jobs }) === 'success') return databaseId;
+    }
+  } catch (err) {
+    log(`could not read the newer runs (${err instanceof Error ? err.message : String(err)}); counting none`);
+  }
+  return 0;
+}
+
 const TIMED_OUT = /exceeded the maximum execution time/i;
 
 /**
@@ -264,7 +284,10 @@ export function report({ state = 'auto', env, gh, log = () => undefined }) {
     return 'closed';
   }
 
-  const newestGreen = newestGreenRun(gh, { repo, workflow: env.GITHUB_WORKFLOW, branch: env.GITHUB_REF_NAME, events: scope.events }, log);
+  const asked = { repo, workflow: env.GITHUB_WORKFLOW, branch: env.GITHUB_REF_NAME, events: scope.events };
+  const newestGreen = env.REPORT_JOBS
+    ? newestGreenLane(gh, { ...asked, runId: Number(env.GITHUB_RUN_ID), wanted }, log)
+    : newestGreenRun(gh, asked, log);
   if (newestGreen > Number(env.GITHUB_RUN_ID)) {
     log(`run ${env.GITHUB_RUN_ID} is older than green run ${newestGreen}; not reporting a stale red`);
     return 'none';
