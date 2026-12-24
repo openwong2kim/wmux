@@ -5,6 +5,7 @@
 // FAKE_CLI_MODE=late: the result comes first; then a turn of its own starts
 // for it, which calls a tool, also once stdin is closed.
 // FAKE_CLI_MODE=old: no msg_lifecycle_v1.
+// FAKE_CLI_WORDS=1: the turn calls no tool.
 // FAKE_CLI_NO_MESSAGE=1: the message to resume at was never saved.
 // A tool call asks the PreToolUse hooks while stdin is open.
 import fs from 'node:fs';
@@ -25,7 +26,7 @@ let n = 0;
 let open = true;
 const asked = new Map();
 const init = () => write({ type: 'system', subtype: 'init', session_id: sessionId, tools, mcp_servers: [{ name: 'wmux', status: 'connected' }], model: 'fake', cwd: process.cwd(), permissionMode: 'default', apiKeySource: 'none', capabilities: mode === 'old' ? [] : ['msg_lifecycle_v1'] });
-const say = (text, uuid) => write({ type: 'assistant', session_id: sessionId, uuid, parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text }] } });
+const say = (text, uuid, more = []) => write({ type: 'assistant', session_id: sessionId, uuid, parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text }, ...more] } });
 const result = (subtype = 'success') => write({ type: 'result', subtype, session_id: sessionId, is_error: subtype !== 'success', result: 'x', errors: [], duration_ms: 1, duration_api_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {} });
 const life = (uuid, state) => write({ type: 'command_lifecycle', command_uuid: uuid, state, session_id: sessionId });
 const tool = (name) => {
@@ -65,7 +66,7 @@ rl.on('line', (line) => {
   if (msg.type !== 'user') return;
   note({ user: msg.message.content.map((c) => c.text ?? c.type).join('|'), uuid: msg.uuid ?? null, priority: msg.priority ?? null });
   if (resumeAt && process.env.FAKE_CLI_NO_MESSAGE === '1') { write({ type: 'result', subtype: 'error_during_execution', session_id: sessionId, is_error: true, errors: [`No message found with message.uuid of: ${resumeAt}`], duration_ms: 1, duration_api_ms: 1, num_turns: 0, total_cost_usd: 0, usage: {} }); return; }
-  if (n++ === 0) { init(); say('Working.', 'msg-1'); if (process.env.FAKE_CLI_ONE === '1') { say('Done.', 'msg-2'); result(); } return; }
+  if (n++ === 0) { init(); if (process.env.FAKE_CLI_WORDS === '1') say('Only words.', 'msg-0'); else say('Working.', 'msg-1', [{ type: 'tool_use', id: 'toolu_1', name: 'mcp__wmux__room_read', input: {} }]); if (process.env.FAKE_CLI_ONE === '1') { say('Done.', 'msg-2'); result(); } return; }
   life(msg.uuid, 'queued');
   if (mode === 'take') { life(msg.uuid, 'started'); say('With yours.', 'msg-3'); result(); return; }
   if (mode === 'late') { say('Done.', 'msg-2'); result(); leftover(msg.uuid); return; }

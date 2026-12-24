@@ -37,6 +37,7 @@ let log = '';
 let mode = 'take';
 let one = false;
 let lost = false;
+let words = false;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-sdk-add-'));
@@ -44,6 +45,7 @@ beforeEach(() => {
   mode = 'take';
   one = false;
   lost = false;
+  words = false;
 });
 afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -57,7 +59,7 @@ async function realQuery(): Promise<SdkQueryFn> {
       ...params.options,
       pathToClaudeCodeExecutable: FAKE_CLI,
       executable: 'node',
-      env: { ...process.env, ...(params.options?.env as Record<string, string> | undefined), FAKE_CLI_LOG: log, FAKE_CLI_MODE: mode, FAKE_CLI_ONE: one ? '1' : '0', FAKE_CLI_NO_MESSAGE: lost ? '1' : '0' },
+      env: { ...process.env, ...(params.options?.env as Record<string, string> | undefined), FAKE_CLI_LOG: log, FAKE_CLI_MODE: mode, FAKE_CLI_ONE: one ? '1' : '0', FAKE_CLI_NO_MESSAGE: lost ? '1' : '0', FAKE_CLI_WORDS: words ? '1' : '0' },
     },
   });
 }
@@ -151,9 +153,10 @@ describe('ClaudeSdkAdapter: a message added to a running turn', () => {
     expect(input.begun).toBe(true);
   });
 
-  it('a claude that does not tell what it does with a message takes none', async () => {
+  it.each(['a claude that does not tell what it does with a message', 'a turn that calls no tool'])('%s takes none', async (what) => {
     const a = await start();
-    mode = 'old';
+    if (what.startsWith('a claude')) mode = 'old';
+    else words = true;
     one = true;
     const events = await turn(a);
     expect(events.some((e) => e.type === 'input-open')).toBe(false);

@@ -1442,6 +1442,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       }
       this._active = handle;
       let opened = false;
+      let calledTool = false;
       let retryAtEnd = false;
       let yielded = false;
       let retryFresh = false;
@@ -1535,8 +1536,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           if (stopForTools || (input && result)) break;
           // Once the conversation is surely the one the turn keeps: a retry
           // on a new one would lose a message written into this. And once it
-          // has a message of its own, to resume at when one comes too late.
-          if (input?.ready && input.begun && !opened && (yielded || (!resumingUnvalidated && !resumedAt))) {
+          // has a message of its own, to resume at when one comes too late, and
+          // has called a tool: a turn of words alone ends with them.
+          if (events.some((e) => e.type === 'tool-start')) calledTool = true;
+          if (input?.ready && input.begun && calledTool && !opened && (yielded || (!resumingUnvalidated && !resumedAt))) {
             opened = true;
             this._input = input;
             yield { type: 'input-open' };
