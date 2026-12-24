@@ -686,7 +686,9 @@ async function uninstalled(build, panes, { helper = true } = {}) {
   expect('no wmux process is left', left.length === 0, left.map((p) => `${p.role}#${p.pid} ${p.exe}`).join('; '));
   expect('daemon-runtime is gone', !fs.existsSync(STAGES), after.install.stages.map((c) => c.dir).join('; '));
   expect('no wmux.exe is left on disk', ![...after.install.apps, ...after.install.stages].some((c) => c.wmuxExe) && !fs.existsSync(path.join(ROOT, 'wmux.exe')), [...after.install.apps, ...after.install.stages].filter((c) => c.wmuxExe).map((c) => c.dir).join('; '));
-  expect('no wmux-native.exe is left on disk', after.install.helperCopies.length === 0, after.install.helperCopies.map((h) => h.file).join('; '));
+  // The agents' hook scripts stay with the user's data, and the two copies of the helper beside them.
+  const inHooks = (h) => path.dirname(h.file).toLowerCase() === path.join(WMUX_HOME, 'hooks').toLowerCase();
+  expect('no wmux-native.exe is left on disk outside .wmux\\hooks', after.install.helperCopies.every(inHooks), after.install.helperCopies.map((h) => h.file).join('; '));
   expect('no wmux entry is left in an agent config', !after.agentCommands.some((c) => c.wmux), after.agentCommands.filter((c) => c.wmux).map((c) => `${c.file} ${c.where}`).join('; '));
   expect('the uninstall entry, autostart, PATH and shortcuts are gone', !after.install.registry && !after.install.autostart.length && !after.install.userPath.length && !after.install.shortcuts.length, JSON.stringify([after.install.autostart, after.install.userPath, after.install.shortcuts]));
   lifetimes(t0);

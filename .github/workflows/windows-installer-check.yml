@@ -33,6 +33,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { case: a, released: 4.13.0, rehearsal: true }
+          - { case: b, released: 4.20.0, rehearsal: true }
+          - { case: c, released: 4.20.0, rehearsal: true }
+          - { case: c-shutdown-first, released: 4.20.0, rehearsal: true }
+          - { case: d, rehearsal: true }
+          - { case: d-waiting, rehearsal: true }
+          - { case: e-keep-off, rehearsal: true }
           - { case: e-keep-on, rehearsal: true }
     steps: &case
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
@@ -92,6 +99,7 @@ jobs:
   # An installer of the branches under test, made as release.yml makes it but
   # unsigned and with no secrets. The native helper is in it, as in a release.
   build:
+    if: ${{ false }} # Switched on to try branches before a rehearsal has them.
     name: build the branches under test
     runs-on: windows-latest
     timeout-minutes: 30
