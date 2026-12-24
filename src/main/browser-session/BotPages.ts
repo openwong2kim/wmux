@@ -149,9 +149,10 @@ export class BotPages {
     // With no answer Electron gives up the sign-in, and shows nothing.
     page.on('login', (_e, _details, auth) => this.deps.refused(surfaceId, 'sign-in question', auth.host));
     // A certificate names the person: the page gets none, and Electron must not pick one.
-    page.on('select-client-certificate', (event, _url, _list, reply: (certificate?: Electron.Certificate) => void) => {
+    page.on('select-client-certificate', (event, _url, _list, reply: (certificate: Electron.Certificate) => void) => {
       event.preventDefault();
-      reply();
+      // None at all: Electron takes that too, its type does not say so.
+      (reply as () => void)();
       this.deps.refused(surfaceId, 'certificate question', '');
     });
     const dbg = page.debugger;
