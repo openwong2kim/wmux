@@ -661,11 +661,26 @@ describe.skipIf(process.platform === 'win32')('the native statusline runtime', (
     forcedOverForeign(t);
     const before = fs.readFileSync(t.settingsPath, 'utf8');
     const paths = nativePaths([t]);
+    const backup = path.join(backupDir(paths), fs.readdirSync(backupDir(paths))[0]);
+    const oldCommand = commandOf(t);
     installStatusline(paths);
-    // What a crash there leaves: the backup already names the native command, the settings do not.
+    const settled = JSON.parse(fs.readFileSync(backup, 'utf8'));
+    expect(settled).not.toHaveProperty('previousCommand');
+    // What a crash between the two writes leaves.
     fs.writeFileSync(t.settingsPath, before);
+    fs.writeFileSync(backup, JSON.stringify({ ...settled, previousCommand: oldCommand }));
     expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
     expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
+  it('once the entry has changed form, its old command is no longer one to restore over', () => {
+    const t = target('acc');
+    forcedOverForeign(t);
+    const before = fs.readFileSync(t.settingsPath, 'utf8');
+    const paths = nativePaths([t]);
+    installStatusline(paths);
+    fs.writeFileSync(t.settingsPath, before);
+    expect(removeStatusline(paths).targets[0].outcome).toBe('removed');
   });
 
   it('at boot, an entry whose native copy is gone goes back to node', () => {

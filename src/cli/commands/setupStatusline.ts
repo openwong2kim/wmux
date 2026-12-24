@@ -268,17 +268,21 @@ export function statuslineNativeRuntime(paths: SetupStatuslinePaths): string | n
  * Null when that backup could not be rewritten: the caller then leaves the
  * entry as it is. Otherwise `undo` puts the backup back as it was, for a
  * settings write that then fails. Between the two writes, and after a crash
- * there, the entry is still `live`: the rewritten backup names both commands.
+ * there, the entry is still `live`: the rewritten backup names both commands,
+ * until `settled` says the settings are written.
  */
-function carryBackup(paths: SetupStatuslinePaths, settingsPath: string, live: unknown, command: string): { undo: () => void } | null {
-  const none = { undo: () => undefined };
+function carryBackup(paths: SetupStatuslinePaths, settingsPath: string, live: unknown, command: string): { undo: () => void; settled: () => void } | null {
+  const none = { undo: () => undefined, settled: () => undefined };
   if (live === command) return none;
   const backup = readBackup(paths, settingsPath);
   if (backup.kind === 'unreadable') return null;
   if (backup.kind !== 'entry' || !isBackupFor(backup.entry, live)) return none;
   const { statusLine } = backup.entry;
   if (!writeBackup(paths, settingsPath, statusLine, command, live as string)) return null;
-  return { undo: () => { writeBackup(paths, settingsPath, statusLine, live as string); } };
+  return {
+    undo: () => { writeBackup(paths, settingsPath, statusLine, live as string); },
+    settled: () => { writeBackup(paths, settingsPath, statusLine, command); },
+  };
 }
 
 /** Whether `live` is the command this backup was saved for. */
@@ -490,7 +494,7 @@ export function installStatusline(
       const command = kind === 'wmux' && dataSuffix() !== '' && typeof live === 'string'
         ? live
         : statuslineCommand(paths.scriptDest, native);
-      const carried = kind === 'wmux' ? carryBackup(paths, t.settingsPath, live, command) : { undo: () => undefined };
+      const carried = kind === 'wmux' ? carryBackup(paths, t.settingsPath, live, command) : { undo: () => undefined, settled: () => undefined };
       if (!carried) {
         targets.push({ ...t, outcome: 'skipped-no-backup' });
         continue;
@@ -517,6 +521,7 @@ export function installStatusline(
         carried.undo();
         throw err;
       }
+      carried.settled();
       targets.push({ ...t, outcome: kind === 'foreign' ? 'replaced' : 'installed' });
     } catch (err) {
       targets.push({ ...t, outcome: 'failed', error: errorText(err) });
@@ -624,7 +629,9 @@ export function refreshStatuslineNative(paths: SetupStatuslinePaths): void {
         writeJsonAtomic(t.settingsPath, load.settings, { keepBom: true });
       } catch {
         carried.undo();
+        continue;
       }
+      carried.settled();
     } catch {
       // One unreadable profile costs its own entry only.
     }
