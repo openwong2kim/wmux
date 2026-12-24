@@ -32,6 +32,9 @@
 //      says about a pane in a repository on C: and one in a worktree of it
 //   mapped-drive, mapped-drive-released, mapped-drive-branch  the same for a
 //      repository on a mapped network drive and two worktrees of it
+//   network-drive, network-drive-released, network-drive-branch  panes on C: and
+//      on two network drives, one of which goes silent: how late the branches of
+//      the others arrive, and whether the app still answers
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,6 +43,7 @@ import {
   listPanes, log, logTail, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
 } from './lib.mjs';
 import { change, checkPlace, onDisk, onDrive } from './repositories.mjs';
+import { measure, networkDrives, readerStarts, startRecorder, watchForFreezes } from './network-drive.mjs';
 
 /** Each build's Setup by its SHA-256. */
 const DIGESTS = {
@@ -493,6 +497,9 @@ const CASES = {
   'mapped-drive': () => repositories('rehearsal', onDrive),
   'mapped-drive-released': () => repositories('4.20.0', onDrive),
   'mapped-drive-branch': () => repositories('branch', onDrive),
+  'network-drive': () => networkDrive('rehearsal'),
+  'network-drive-released': () => networkDrive('4.20.0'),
+  'network-drive-branch': () => networkDrive('branch'),
 };
 
 /** One pane in each of the places, and what the sidebar says about it. */
@@ -685,6 +692,59 @@ async function stops({ helper }) {
     await wmuxReady('the app and its daemon answer again');
     await typeAgain();
   }
+}
+
+/**
+ * One pane on C:, one on a network drive that is well, one on a drive whose
+ * server goes silent. A hanging server should hold up the panes on its own
+ * drive and nobody else.
+ */
+async function networkDrive(build) {
+  const drives = await networkDrives();
+  const { local, healthy, silent } = drives.dirs;
+  await setUp(build, [`cd ${psQuote(local)}`, `${drives.mapSilent}; cd Z:\\repo`, `${drives.mapHealthy}; cd Y:\\repo`, WHO, WHO]);
+  const [, onSilent, , elsewhere, another] = typed.keys();
+  // As a shell reports its folder; it then stays busy, so its prompt does not take it back.
+  const report = (pty, folder) => type(pty, `Write-Host -NoNewline "$([char]27)]7;file://$env:COMPUTERNAME/${folder.replaceAll('\\', '/')}$([char]7)"; Start-Sleep 3600`);
+  await settle(45);
+  const before = await read('before');
+  for (const [drive, share] of [['Z:', 'check-silent'], ['Y:', 'check-healthy']]) {
+    if (!Object.values(before.screens).flat().some((l) => l.includes(`PS ${drive}\\repo>`))) throw new Error(`no pane got to ${share} on ${drive}`);
+  }
+  if (!await drives.throughProxy()) throw new Error('drive Z: does not go through the proxy');
+  await startRecorder();
+  const freezes = watchForFreezes(withRole(await processes(), 'app')[0].pid, out);
+  const phases = [];
+  const { dir } = await observed('drive', async () => {
+    phases.push(await measure('every drive answers', 30, { local, healthy, silent }));
+    await drives.silence(true);
+    // Past the 60 s after which the SMB client gives a silent server up.
+    phases.push(await measure('Z: is silent and nobody touches it', 150, { local, healthy }));
+    log('----- a pane reports a folder on Z: as its own');
+    await report(elsewhere, 'Z:\\other');
+    phases.push(await measure('a pane has moved to Z:', 60, { local, healthy }));
+    log('----- a pane reports a folder on C: that is a link to Z:');
+    await report(another, drives.link);
+    phases.push(await measure('a pane has moved to a link to Z:', 60, { local, healthy }));
+    log('----- a new pane is split off the one on Z:');
+    const pane = (await listPanes()).find((p) => p.surfacePtyIds?.includes(onSilent));
+    if (pane) await cli(['focus-pane', pane.id]);
+    const split = cli(['split', '--direction', 'down'], { timeoutMs: 60_000 });
+    phases.push(await measure('a pane has been split off on Z:', 60, { local, healthy }));
+    log(`           split: ${JSON.stringify(await split)}`);
+    await windowShot(path.join(out, 'silent-window.png'));
+    await drives.silence(false);
+    phases.push(await measure('every drive answers again', 60, { local, healthy, silent }));
+  }, { filmEverySeconds: 15 });
+  await freezes.end();
+  readerStarts(dir, phases);
+  await read('after');
+  fs.writeFileSync(path.join(out, 'phases.json'), JSON.stringify(phases, null, 2));
+  for (const p of phases) {
+    for (const [name, where] of [['local', 'C:'], ['healthy', 'the other network drive']]) expect(`${p.label}: a branch on ${where} arrives within a second`, p[name].late === 0, `slowest ${p[name].max} ms, ${p[name].late} of ${p[name].count} late`);
+    for (const who of ['app', 'daemon']) expect(`${p.label}: the ${who} answers within a second`, p[who] < 1000, `slowest ${p[who]} ms`);
+  }
+  drives.close();
 }
 
 async function uninstalled(build, panes, { helper = true } = {}) {

@@ -62,25 +62,37 @@ export async function change(place) {
   for (const name of place.changed) fs.appendFileSync(path.join(place.folder, name), 'changed\n');
 }
 
-/** The line below the workspace's name, which is about the pane in focus. */
-const gitLine = () => evaluate(`(() => {
+/** In the window: the line below the workspace's name, which is about the pane in focus. */
+const LINE = `() => {
   const line = document.querySelector('[data-git-signal-line]');
   const [, branch] = /: (.*?)(?: \\(.*\\))?$/.exec(line?.firstElementChild?.title ?? '') ?? [];
   const [, changes] = /(\\d+) uncommitted/.exec(line?.querySelector('[data-git-signal]')?.title ?? '') ?? [];
-  return { branch: branch ?? null, changes: changes === undefined ? null : Number(changes), text: line?.textContent ?? null };
-})()`);
+  return { branch: branch ?? null, changes: changes === undefined ? null : Number(changes), text: line?.textContent ?? null, at: Date.now() };
+}`;
+/** That line, once it says `branch` and `changes`, or as it is after 10 s. The window itself waits, so the time is exact. */
+const gitLine = (branch, changes) => evaluate(`new Promise((resolve) => {
+  const read = ${LINE};
+  const end = Date.now() + 10000;
+  const look = () => {
+    const line = read();
+    if ((line.branch === ${JSON.stringify(branch)} && line.changes === ${changes}) || line.at > end) resolve(line); else setTimeout(look, 50);
+  };
+  look();
+})`);
 
 export async function focus(pty) {
   const pane = (await listPanes()).find((p) => p.surfacePtyIds?.includes(pty));
   await cli(['focus-pane', pane.id]);
 }
 
-/** Whether the line comes to say `branch` and `changes`; how long that took, or what it says instead. */
-async function says(what, pty, branch, changes) {
+/** Whether the line comes to say `branch` and `changes` within a minute; how long that took, or what it says instead. */
+async function says(pty, branch, changes) {
   const t0 = Date.now();
   let line = null;
-  const ok = await waitFor(what, async () => { line = await gitLine(); return line.branch === branch && line.changes === changes; }, { timeoutMs: 60_000, everyMs: 250, quiet: true });
-  if (ok) return { ok: true, detail: `after ${((Date.now() - t0) / 1000).toFixed(1)} s, "${line.text}"` };
+  do {
+    line = await gitLine(branch, changes).catch((err) => ({ error: err.message }));
+    if (line.branch === branch && line.changes === changes) return { ok: true, detail: `after ${(Math.max(0, line.at - t0) / 1000).toFixed(1)} s, "${line.text}"` };
+  } while (Date.now() - t0 < 60_000);
   const told = await evaluate(`window.electronAPI.metadata.request(${JSON.stringify(pty)})`).catch((err) => err.message);
   return { ok: false, detail: `it says ${JSON.stringify(line)}; the app knows ${JSON.stringify(told)}` };
 }
@@ -91,7 +103,7 @@ export async function checkPlace(place, pty, expect) {
   let { branch } = place;
   const check = async (when) => {
     const what = `${place.name}${when} says ${branch} and ${changes} changed`;
-    const { ok, detail } = await says(what, pty, branch, changes);
+    const { ok, detail } = await says(pty, branch, changes);
     expect(what, ok, detail);
   };
   await focus(pty);
