@@ -282,7 +282,17 @@ section); that result says `delivery: "foreground"`. A posted one says
   the target thread's input (`AttachThreadInput`), holds the modifiers in
   that thread's key state (`SetKeyboardState`), posts the keys, waits until
   the target has asked for that many messages, and puts the state back and
-  detaches whatever happens. It does not do this when the target shares its
+  detaches whatever happens. Windows brings that key state up to date only
+  when the target handles a key, so a Ctrl the user pressed before in their
+  own window undid the hold and the letter was typed (one shortcut in five
+  while they used Ctrl now and then). The helper therefore sends the
+  modifiers alone first (an empty message changes nothing) and the key only
+  once the hold has lasted and no other modifier (Shift, Alt, the Windows
+  key) is down. If the user holds one for more than
+  300 ms, nothing is sent and the answer is `user_input_active`; if they come
+  to the app meanwhile, the step needs the front. A modifier they press in the
+  few milliseconds until the app has taken the key ends as an error that says
+  the letter may have been typed or another shortcut run. It does not do this when the target shares its
   input with the front window (the person's own keys would be held too), or
   does not answer within 300 ms; those go the real way. A target that does not
   answer for 2 s, or that the person brings to the front meanwhile, ends as an
