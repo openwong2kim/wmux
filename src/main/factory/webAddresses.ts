@@ -26,7 +26,7 @@ export interface OwnerAddresses { hosts: string[]; urls: string[] }
 /** What a routine is to keep, or why it cannot. */
 export type RoutineWeb = OwnerAddresses | { tooMany: string } | undefined;
 
-export const WEB_ADDRESS_LIMITS = { SEEN: 2_000, OWNER: 200, ROUTINE: 20, CUT: 5, CONVERSATIONS: 200 } as const;
+export const WEB_ADDRESS_LIMITS = { SEEN: 2_000, OWNER: 200, ROUTINE: 20, CUT: 30, CONVERSATIONS: 200 } as const;
 
 /** `near`: same-site links on a page whose path the bot composed. */
 interface Book { hosts: Set<string>; urls: Set<string>; seen: Set<string>; near: Set<string>; cut: Set<string> }
@@ -179,10 +179,13 @@ export function notePageAddresses(botId: string, how: 'listed' | 'site', page: {
 }
 
 /** The pages this conversation read only the start of (web_read `cut`),
- *  newest last: a skill made here says so (skill.rpc.ts). */
-export function noteCutPage(botId: string, url: string): void {
+ *  newest last: a skill made here says so (skill.rpc.ts). One read whole
+ *  later is none. Saved with the conversation (BotSessionRecord.cutPages),
+ *  which still holds that part after a restart. */
+export function noteCutPage(botId: string, url: string, cut = true): void {
   const b = book(botId);
-  if (b) add(b.cut, [url], WEB_ADDRESS_LIMITS.CUT);
+  if (cut && b) add(b.cut, [url], WEB_ADDRESS_LIMITS.CUT);
+  else b?.cut.delete(url);
 }
 export function cutPages(botId: string): string[] {
   const id = conversationId(botId);

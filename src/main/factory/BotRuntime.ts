@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { noteOwnerAddresses, noteOwnerCards } from './webAddresses';
+import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
 import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
 
@@ -124,6 +124,8 @@ export interface BotSessionRecord {
   /** It may hold a signed-in task's data, so it searches nothing
    *  (conversationMarks.ts conversationMaybeSignedIn). */
   maybeSignedIn?: true;
+  /** Pages it read only the start of (webAddresses.ts cutPages). */
+  cutPages?: string[];
   updatedAt: number;
 }
 
@@ -173,6 +175,7 @@ export class BotSessionStore {
         ...(typeof r.tainted === 'boolean' ? { tainted: r.tainted } : {}),
         ...(typeof r.signedIn === 'boolean' ? { signedIn: r.signedIn } : {}),
         ...(typeof r.conversation === 'string' && r.conversation ? { conversation: r.conversation } : {}),
+        ...(Array.isArray(r.cutPages) ? { cutPages: r.cutPages.filter((u): u is string => typeof u === 'string').slice(-WEB_ADDRESS_LIMITS.CUT) } : {}),
         ...(r.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}),
         updatedAt: r.updatedAt as number,
       });
@@ -459,9 +462,10 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
-function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn'> {
+function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'cutPages'> {
   const id = conversationId(botId);
-  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}) };
+  const cut = cutPages(botId).map(redactStoredSecrets);
+  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(cut.length > 0 ? { cutPages: cut } : {}) };
 }
 
 /** The marks `rec` holds with `m` added (none taken away). */
@@ -1458,6 +1462,7 @@ export class BotRuntime {
       ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
+    for (const url of saved?.cutPages ?? []) noteCutPage(profile.id, url);
     // The old one is let go only now that the new one runs.
     if (opts.renew) this.deps.sessions.renew(profile.id, this.now());
     return { ok: true, live };

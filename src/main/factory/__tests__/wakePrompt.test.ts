@@ -46,6 +46,8 @@ describe('buildWakePrompt — a message that asks for a skill', () => {
     const said = 'The owner asks you to learn this as a skill (skill_propose).';
     expect(buildWakePrompt({ item: item(true), profile })).toContain(said);
     expect(buildWakePrompt({ item: item(false), profile })).not.toContain(said);
+    const again = item(true);
+    expect(buildWakePrompt({ item: { ...again, reason: { ...again.reason, fresh: 'c-1' } } as WakeItem, profile, newConversation: true })).toContain('ask the owner for the steps and propose nothing yet');
     expect(buildWakePrompt({ item: item(true), profile: { ...profile, engine: myHermesEngine() } })).not.toContain(said);
   });
 });

@@ -142,6 +142,9 @@ describe('web_read', () => {
     expect(cutPages(BOT)).toEqual([]);
     await reader({ fetch: page(true) }).read('https://example.com/long');
     expect(cutPages(BOT)).toEqual(['https://example.com/long']);
+    await reader({ fetch: page(false) }).read('https://example.com/long');
+    expect(cutPages(BOT)).toEqual([]);
+    await reader({ fetch: page(true) }).read('https://example.com/long');
     startConversation(BOT, { tainted: false, signedIn: false }, { id: 'next' });
     expect(cutPages(BOT)).toEqual([]);
   });

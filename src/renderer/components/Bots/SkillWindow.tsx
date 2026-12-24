@@ -179,7 +179,14 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
           <div className="flex flex-col gap-3">
             {win.origin && <p data-testid="skill-window-origin" className={note}>{win.source ? t('bots.skillWindow.source', { source: win.source }) : t(`bots.skillWindow.origin.${win.origin}`)}</p>}
             {win.asked !== undefined && <p data-testid="skill-window-asked" className={note}><span className="text-[var(--text-main)]">{t('bots.skillWindow.asked')}</span>{` ${t('bots.skillWindow.askedText', { text: win.asked })}`}</p>}
-            {win.partly && <p data-testid="skill-window-partly" className={note}>{t('bots.skillWindow.partly', { pages: win.partly.join(', ') })}</p>}
+            {win.partly && (
+              <div data-testid="skill-window-partly" className={note}>
+                <p className="m-0">{t('bots.skillWindow.partly')}</p>
+                <ul className="m-0 mt-1 max-h-[12vh] list-none overflow-y-auto p-0">
+                  {win.partly.map((url) => <li key={url} title={url} className="break-all">{url.length > 120 ? `${url.slice(0, 120)}…` : url}</li>)}
+                </ul>
+              </div>
+            )}
             <p className={note}>{t('bots.skillWindow.readFirst')}</p>
             {win.stillHave && <p data-testid="skill-window-still" className={note}>{t('bots.skillWindow.stillHave', { names: win.stillHave.join(', ') })}</p>}
             <SkillFileReader files={win.files} {...(win.diff !== undefined ? { diff: win.diff } : {})} {...(win.lines ? { lines: win.lines } : {})} {...(win.moreLines ? { moreLines: win.moreLines } : {})} t={t} onLeft={setLeft} />

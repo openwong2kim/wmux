@@ -517,7 +517,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
   switch (r.kind) {
     case 'human':
       lines.push('', `Message from the owner (${r.source}):`, r.text);
-      if (r.learn && !isOwnHermesEngine(profile.engine)) lines.push('', LEARN_SKILL_LINES);
+      if (r.learn && !isOwnHermesEngine(profile.engine)) lines.push('', LEARN_SKILL_LINES, ...(r.fresh ? ['This conversation has nothing of what you did in the earlier one: when the message means that work, ask the owner for the steps and propose nothing yet.'] : []));
       if (input.answersCard) {
         const a = input.answersCard;
         lines.push('', `It answers this card of yours, of which you see only the title (a routine of yours wrote it after it went to the web): read it before you answer, with room_read thread_id "${a.threadId}", since_seq ${a.seq - 1}, limit 1. This conversation then counts as having read outside text.`, fenceData(a.title, 'title'));

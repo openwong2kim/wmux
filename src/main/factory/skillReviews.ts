@@ -157,7 +157,7 @@ export class SkillReviewStore {
     if (same) return { ok: true, review: same, duplicate: true };
     if (!waiting.some((w) => w.name === r.name) && waiting.length >= SKILL_WINDOW_LIMITS.WAITING_PER_BOT) return { ok: false, code: 'too_many', message: `${waiting.length} long skills already wait for the owner to read` };
     const at = this.now();
-    const next: Stored = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason), ...(r.asked !== undefined ? { asked: redactStoredSecrets(r.asked) } : {}), id: `skr-${randomBytes(9).toString('base64url')}`, kind: 'proposal', state: 'waiting', results: [], createdAt: at, updatedAt: at };
+    const next: Stored = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason), ...(r.asked !== undefined ? { asked: redactStoredSecrets(r.asked) } : {}), ...(r.partly ? { partly: r.partly.map(redactStoredSecrets) } : {}), id: `skr-${randomBytes(9).toString('base64url')}`, kind: 'proposal', state: 'waiting', results: [], createdAt: at, updatedAt: at };
     if (!this.write(next)) return { ok: false, code: 'write_failed', message: 'the proposal could not be stored; propose the skill again' };
     return { ok: true, review: next };
   }
@@ -244,7 +244,7 @@ export class SkillReviewStore {
   settle(id: string, state: Exclude<SkillReview['state'], 'waiting'>, results: SkillWindowResult[] = []): boolean {
     const r = this.all.get(id);
     if (!r || r.state !== 'waiting') return false;
-    const rest = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason), ...(r.asked !== undefined ? { asked: redactStoredSecrets(r.asked) } : {}) };
+    const rest = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason), ...(r.asked !== undefined ? { asked: redactStoredSecrets(r.asked) } : {}), ...(r.partly ? { partly: r.partly.map(redactStoredSecrets) } : {}) };
     delete rest.files;
     const done = this.write({ ...rest, state, results, updatedAt: this.now() });
     // The write's backup would still hold the text.

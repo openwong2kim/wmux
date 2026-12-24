@@ -187,7 +187,7 @@ export const SKILL_CARD_LINES = {
   template: 'This skill comes with the recipe you picked. Nothing loads until you approve it.',
   everyday: 'You picked this skill for the bot. Nothing loads until you approve it.',
   ownerAsked: 'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
-  partly: 'The bot read only the first part of a page in this conversation: wmux gives it the start of a long page. The skill may miss the rest.',
+  partly: 'The bot read only the first part of a page in this conversation: wmux gives it the start of a long page. If the skill is from that page, it may miss the rest.',
 } as const;
 
 /** The window a long skill is approved in (main/factory/skillReviews.ts). */

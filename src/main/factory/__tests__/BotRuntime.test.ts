@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetWebAddressesForTesting, mayOpen } from '../webAddresses';
+import { __resetWebAddressesForTesting, cutPages, mayOpen, noteCutPage } from '../webAddresses';
 import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
@@ -1390,6 +1390,24 @@ describe('BotRuntime', () => {
     const later = await turn();
     expect(later.prompt).toContain('words next');
     expect(later.maybe).toBe(true);
+  });
+
+  it('a conversation that read only the start of a page still says so after a restart', async () => {
+    const r = rig();
+    const id = createBot(r);
+    must(r.runtime.wake(id, { threadId: 'general' }));
+    await vi.waitFor(() => expect(r.adapters.at(-1)?.prompts).toHaveLength(1), { timeout: 10_000 });
+    noteCutPage(id, 'https://example.com/long');
+    r.adapters.at(-1)!.end();
+    await vi.waitFor(() => expect(r.sessions.get(id)?.cutPages).toEqual(['https://example.com/long']), { timeout: 10_000 });
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    __resetWebAddressesForTesting();
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await vi.waitFor(() => expect(again.adapters.at(-1)?.prompts).toHaveLength(1), { timeout: 10_000 });
+    expect(cutPages(id)).toEqual(['https://example.com/long']);
   });
 
   it('a conversation shown a mail\'s card with a signed-in task\'s data searches nothing, also after a restart, and is marked with nothing else', async () => {

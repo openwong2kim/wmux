@@ -89,7 +89,9 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (!r.ok) return refuse('unavailable', `${r.reason}. Do not guess what it says`);
     const { page } = r;
     notePageAddresses(bot.botId, how, page);
-    if (page.cut) noteCutPage(bot.botId, page.url);
+    noteCutPage(bot.botId, page.url, page.cut);
+    // On disk with the conversation; the turn's end writes it again.
+    if (page.cut) void markBeforeWeb(bot.botId, deps.mark);
     noteWebPage(bot.botId, { url: page.url, title: page.title || page.url });
     const links = shownLinks(page.links);
     return {
