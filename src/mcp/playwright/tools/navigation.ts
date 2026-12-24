@@ -238,10 +238,10 @@ function tabsToolSuccess(result: BrowserTabsSuccessResult) {
       // inventing a descriptor.
       payload = 'backend' in result
         ? { action: result.action, backend: result.backend, opened: result.opened, url: redactPasswordParams(result.url) }
-        : { action: result.action, tab: publicTab(result.tab) };
+        : { action: result.action, tab: publicTab(result.tab), ...(result.note !== undefined && { note: result.note }) };
       break;
     case 'select':
-      payload = { action: result.action, tab: publicTab(result.tab) };
+      payload = { action: result.action, tab: publicTab(result.tab), ...(result.note !== undefined && { note: result.note }) };
       break;
     case 'close':
       payload = { action: result.action, closed: publicTab(result.closed) };
