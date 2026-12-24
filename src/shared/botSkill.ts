@@ -58,6 +58,11 @@ export const BOT_SKILL_IPC = {
   /** Offer one of wmux's everyday skills to a bot (SkillOfferRequest →
    *  SkillOfferResult): an approval card in its 1:1. */
   offer: 'factory:skill:offer',
+  /** Open the window that shows a skill whole for the owner's approval
+   *  (SkillWindowOpenRequest → SkillWindowOpenResult), and their one press
+   *  (SkillWindowDecideRequest → SkillWindowDecideResult). */
+  windowOpen: 'factory:skill:window-open',
+  windowDecide: 'factory:skill:window-decide',
 } as const;
 
 export const SKILL_LIMITS = {
@@ -148,6 +153,8 @@ export interface BotSkillView {
   /** The approved version holds an inline command: the bot reads it, its
    *  workers get no copy. */
   notForWorkers?: true;
+  /** The approved version before this one is kept: the owner can go back. */
+  earlier?: { version: string; at: number };
   updatedAt: number;
 }
 
@@ -160,9 +167,55 @@ export interface SkillIndexEntry {
 }
 
 export interface SkillListRequest { botId: string; }
-export type SkillListResult = { ok: true; skills: BotSkillView[] } | { ok: false; error: string };
+export type SkillListResult = { ok: true; skills: BotSkillView[]; reviews?: SkillReviewView[] } | { ok: false; error: string };
 export interface SkillArchiveRequest { botId: string; name: string; }
 export type SkillArchiveResult = { ok: true; skill: BotSkillView } | { ok: false; error: string };
+
+/** The window a long skill is approved in (main/factory/skillReviews.ts). */
+export const SKILL_WINDOW_LIMITS = {
+  /** Long proposals one bot may have waiting. */
+  WAITING_PER_BOT: 5,
+  WAITING_TTL_MS: 24 * 3600_000,
+  /** A decided one's record (no text). */
+  RETAIN_MS: 30 * 24 * 3600_000,
+  /** How long an open window may be decided. */
+  TOKEN_TTL_MS: 30 * 60_000,
+  /** The versions before the current ones, of one bot together. */
+  EARLIER_BYTES_PER_BOT: 1024 * 1024,
+  BOTS_MAX: 50,
+} as const;
+
+/** A long proposal that waits for the owner to read it. */
+export interface SkillReviewView { id: string; name: string; version: string; description: string; at: number; }
+
+/** `review`: a waiting proposal. `give`: a skill the bot has, for other bots.
+ *  `back`: the version it had before. */
+export type SkillWindowOpenRequest = { kind: 'review'; id: string } | { kind: 'give' | 'back'; botId: string; name: string };
+/** A bot the skill can go to, and what it has of that name now. */
+export interface SkillWindowBot { botId: string; name: string; has?: string; same?: true; changed?: true; }
+export interface SkillWindowView {
+  token: string;
+  kind: 'proposal' | 'give' | 'back';
+  /** The bot it is about: its proposal, or the one that has it. */
+  botId: string;
+  name: string;
+  version: string;
+  description: string;
+  hash: string;
+  /** The bot's own line about a proposal. */
+  reason?: string;
+  /** Every file whole: SKILL.md first, then its references. */
+  files: Array<{ name: string; content: string; bytes: number }>;
+  /** What changes against the version `botId` has; absent when it has none. */
+  diff?: string;
+  bots: SkillWindowBot[];
+}
+export type SkillWindowOpenResult = { ok: true; window: SkillWindowView } | { ok: false; error: string };
+/** `botIds`: every bot the owner ticked; none with `deny`, which turns a
+ *  proposal down. */
+export interface SkillWindowDecideRequest { token: string; hash: string; botIds: string[]; deny?: boolean; }
+export interface SkillWindowResult { botId: string; ok: boolean; error?: string; }
+export type SkillWindowDecideResult = { ok: true; results: SkillWindowResult[] } | { ok: false; error: string };
 
 /** `name`: one of shared/botEverydaySkills.ts; main holds the text. */
 export interface SkillOfferRequest { botId: string; name: string; }
