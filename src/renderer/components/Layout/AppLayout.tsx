@@ -513,6 +513,7 @@ function buildSessionData(dumped: Map<string, boolean>): SessionData {
     notificationRingEnabled: state.notificationRingEnabled,
     paneRingEnabled: state.paneRingEnabled,
     paneFlashEnabled: state.paneFlashEnabled,
+    finishedPaneMode: state.finishedPaneMode,
     taskbarFlashEnabled: state.taskbarFlashEnabled,
     taskbarBadgeEnabled: state.taskbarBadgeEnabled,
     paneGlowOpacity: state.paneGlowOpacity,

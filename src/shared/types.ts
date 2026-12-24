@@ -1186,6 +1186,8 @@ export interface SessionData {
    *  Absent in older sessions; each then keeps its default (on, on, on, 0.6). */
   paneRingEnabled?: boolean;
   paneFlashEnabled?: boolean;
+  /** What blinks on a finished pane (shared/finishedPane.ts); whitelisted on load. */
+  finishedPaneMode?: string;
   taskbarFlashEnabled?: boolean;
   /** Windows taskbar overlay count + running progress. Absent keeps it on. */
   taskbarBadgeEnabled?: boolean;
