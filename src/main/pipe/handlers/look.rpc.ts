@@ -73,7 +73,10 @@ export function handleLookSuggest(raw: unknown, ctx: RpcContext | undefined, dep
   const s = deps.store();
   const bot = deps.bot(botId);
   if (!wakeId || !s || !bot) return { ok: false, code: 'not_a_look', message: 'look_suggest works only while you look around' };
-  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey, { ...(conversationNoted(botId, 'noSearch') ? { noSearch: true as const } : {}), folders: foldersRead(botId, wakeId) });
+  const folders = foldersRead(botId, wakeId);
+  // forgetFolder cleared what this look had suggested; nothing is added to it.
+  if (folders.some((f) => !bot.connected?.some((c) => c.path === f))) return { ok: false, code: 'invalid', message: 'the owner disconnected a folder this look has read, so it suggests nothing more; finish' };
+  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey, { ...(conversationNoted(botId, 'noSearch') ? { noSearch: true as const } : {}), folders });
 }
 
 export function registerLookHandlers(router: Pick<FactoryRouter, 'register'>, deps: LookDeps): void {

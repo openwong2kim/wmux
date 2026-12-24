@@ -566,7 +566,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
   useEffect(() => { if (blocked) setConfirmOn((c) => (c === 'bot' ? null : c)); }, [blocked]);
 
   const add = async (turnOnFirst: boolean) => {
-    if (!port.create || !typedName || blocked) return;
+    if (!port.create || !typedName || blocked || folders.busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -746,7 +746,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
           text={confirmOn === 'team' ? t('settings.factory.addTeamTurnsOn') : t('settings.factory.addBotTurnsOn', { name: typedName ?? '' })}
           confirmLabel={t('settings.factory.addBotTurnOnAndAdd')}
           cancelLabel={t('settings.factory.cancel')}
-          busy={busy}
+          busy={busy || (confirmOn === 'bot' && folders.busy)}
           tone="primary"
           onConfirm={() => void (confirmOn === 'team' ? addTeam(true) : add(true))}
           onCancel={() => setConfirmOn(null)}
@@ -789,7 +789,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
             variant="primary"
             data-testid="factory-add-bot-submit"
             onClick={() => (props.botsOff ? setConfirmOn('bot') : void add(false))}
-            disabled={busy || blocked !== null}
+            disabled={busy || folders.busy || blocked !== null}
           >
             {t('settings.factory.addBotSubmit')}
           </Button>

@@ -1098,6 +1098,12 @@ export function getBotStore(): BotStore | null {
   return current;
 }
 
+/** The folders connected to any bot: no command of a bot, or of a worker
+ *  with a signed-in connection, reads them. */
+export function everyConnectedFolder(): string[] {
+  return [...new Set((getBotStore()?.list() ?? []).flatMap((b) => (b.connected ?? []).map((f) => f.path)))];
+}
+
 /** The bot directory for the trigger engine, or null before the factory started. */
 export function getBotDirectory(): BotDirectoryApi | null {
   return current;
