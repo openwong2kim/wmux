@@ -10,6 +10,7 @@ import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  CODEX_HOOKS_MANAGED_MARKER,
   checkCodexNativePins,
   codexNativeBasename,
   codexNativeCopyInUse,
@@ -23,6 +24,7 @@ import { findCodexHooksBlock, getNotify, parseConfig, renderCodexHooksBlockToml 
 import { cachedCodexSelfTest, registerCodexNotify } from '../mcpRegistration';
 import { getMcpTarget } from '../mcpTargets';
 import { getWmuxHomeDir } from '../constants';
+import { writeClaudeRuntime } from '../hooks/claudeNativeHook';
 
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const BIN = path.join(REPO, 'integrations', 'codex', 'bin');
@@ -240,6 +242,46 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
     expect(out.codexNative).toMatchObject({ hooks: null, notify: null, reason: 'ported from other bridges than the ones installed' });
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+    expect(hookBlock().native).toBeNull();
+  });
+
+  it('moves both entries to node when the operator chose node, and back when they choose native', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const hooksDir = path.join(home, '.wmux', 'hooks');
+    const copy = path.join(hooksDir, codexNativeBasename());
+    installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    writeClaudeRuntime(hooksDir, 'node');
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    expect(out.codexNative).toMatchObject({ hooks: null, notify: null, runtimeNode: true });
+    expect(getNotify(parseConfig(readConfig(), 'toml'))).toEqual(['node', paths.codex.destinationPath]);
+    expect(hookBlock().native).toBeNull();
+    writeClaudeRuntime(hooksDir, 'native');
+    expect(installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK }).codexNative).toMatchObject({ hooks: copy, notify: copy });
+  });
+
+  // Codex runs a changed hook only once the operator approved it again.
+  it('keeps a hooks block that already fired on the copy when node is chosen, and says so', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const hooksDir = path.join(home, '.wmux', 'hooks');
+    installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    logFiring();
+    writeClaudeRuntime(hooksDir, 'node');
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+    expect(out.codexNative).toMatchObject({ notify: null, hooks: path.join(hooksDir, codexNativeBasename()) });
+    expect(out.codexNative.reason).toContain('approve');
+    // Still in use, so a newer build still replaces it.
+    const newer = fakeExecutable(home, { owned: true, line: 'a newer build' });
+    installLifecycleIntegrations(pathsWith(newer), { codexVersionOutput: VERSION_OK });
+    expect(fs.readFileSync(path.join(hooksDir, codexNativeBasename())).equals(fs.readFileSync(newer))).toBe(true);
+    // The way out it prints: without the block, the next run writes the node form.
+    const lines = readConfig().split('\n');
+    const [from, to] = lines.flatMap((line, i) => (line.includes(CODEX_HOOKS_MANAGED_MARKER) ? [i] : []));
+    expect(out.codexNative.reason).toContain(CODEX_HOOKS_MANAGED_MARKER);
+    writeCodexConfig([...lines.slice(0, from), ...lines.slice(to + 1)].join('\n'));
+    expect(installLifecycleIntegrations(pathsWith(newer), { codexVersionOutput: VERSION_OK }).codexNative.hooks).toBeNull();
     expect(hookBlock().native).toBeNull();
   });
 
