@@ -98,6 +98,7 @@ beforeEach(() => {
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
       refusal: (id: string) => (held.includes(id) ? new Error(`${id} is held`) : null),
       watch: () => () => null,
+      get: (id: string) => ({ surfaceId: id, active: false, mode: held.includes(id) ? 'user' : 'agent' }),
       forget: vi.fn(),
       list: () => held.map((surfaceId) => ({ surfaceId, mode: 'user' })),
     } as never);
@@ -109,6 +110,14 @@ const result = (res: unknown) => (res as { result: Record<string, unknown> }).re
 const error = (res: unknown) => (res as { error?: string }).error ?? '';
 
 describe('a browser worker\'s tabs', () => {
+  it('lists where a person is in the tab they have, not with what', async () => {
+    sendToRendererMock.mockImplementation(async () => ({ ok: true, action: 'list', tabs: [{ surfaceId: 'own', url: 'https://a.test/pay?card=4242#x', botId: BOT }] }));
+    const url = async () => (result(await send(WORKER, 'browser.tabs', { action: 'list' })).tabs as Array<{ url: string }>)[0].url;
+    expect(await url()).toBe('https://a.test/pay?card=4242#x');
+    held = ['own'];
+    expect(await url()).toBe('https://a.test/pay');
+  });
+
   it('opens, reads and wakes nothing on a system bots do not browse on yet', async () => {
     pages.supported = false;
     for (const [method, params] of [['browser.open', { url: 'https://example.com/' }], ['browser.evaluate', { expression: '1' }], ['browser.tabs', { action: 'list' }]] as const) {

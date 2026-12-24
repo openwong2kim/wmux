@@ -7,7 +7,8 @@ import { BOT_BAR_IPC, type BotBarAct, type BotBarState } from '../shared/botPage
 
 const botPageAPI = {
   ready: (): void => ipcRenderer.send(BOT_BAR_IPC.ready),
-  act: (what: BotBarAct): void => ipcRenderer.send(BOT_BAR_IPC.act, what),
+  /** Done and Cancel name the request they answer: the one the bar showed. */
+  act: (what: BotBarAct, requestId?: string): void => ipcRenderer.send(BOT_BAR_IPC.act, what, requestId),
   onState: (callback: (state: BotBarState) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, state: BotBarState) => callback(state);
     ipcRenderer.on(BOT_BAR_IPC.state, listener);

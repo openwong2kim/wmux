@@ -50,6 +50,10 @@ export const REFUSED_COMMANDS_JS = `(() => {
   const refused = { __proto__: null, print: 1, copy: 1, cut: 1 };
   const set = (on, name, value) => Object.defineProperty(on, name, { value, writable: false, configurable: false });
   set(window, 'print', () => undefined);
+  // A small window over everything else, which no hidden page may have.
+  set(window, 'documentPictureInPicture', undefined);
+  const video = window.HTMLVideoElement?.prototype;
+  if (video) set(video, 'requestPictureInPicture', () => Promise.reject(new DOMException('Not allowed', 'NotAllowedError')));
   set(Document.prototype, 'execCommand', function (name, ...rest) {
     const command = text(name);
     return refused[apply(lower, command, [])] ? false : apply(real, this, [command, ...rest]);
@@ -187,14 +191,18 @@ export class BotPages {
   navigate(surfaceId: string, url: string): void {
     const tab = this.tabs.get(surfaceId);
     if (!tab || webAddress(url) !== url) return;
-    tab.url = url;
     const page = this.pages.get(surfaceId);
+    // A page a person has open stays: they type in it. The window is told where it is.
+    if (page?.shownIn) { this.deps.changed({ surfaceId, url: this.urlOf(surfaceId) }); return; }
+    tab.url = url;
     // One still being made opens the tab's address when it is ready.
     if (page?.ready && !page.page.isDestroyed()) void page.page.loadURL(url).catch(() => undefined); // did-fail-load is the page's own to show
   }
 
-  /** Where the tab is. */
+  /** Where the tab's page is: the document it shows, never one it was sent to. */
   urlOf(surfaceId: string): string {
+    const page = this.pages.get(surfaceId)?.page;
+    if (page && !page.isDestroyed()) return page.mainFrame.url;
     return this.tabs.get(surfaceId)?.url ?? '';
   }
 

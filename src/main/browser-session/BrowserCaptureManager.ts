@@ -1,4 +1,5 @@
 import { webContents } from 'electron';
+import { addressWithoutQuery } from '../../shared/botPages';
 import type { GuestDialogNote } from './guestDialogs';
 
 // ---------------------------------------------------------------------------
@@ -96,6 +97,7 @@ export interface CaptureWindow {
 }
 
 interface CaptureState {
+  webContentsId: number;
   dbg: Electron.Debugger;
   onMessage: (event: Electron.Event, method: string, params: unknown, sessionId?: string) => void;
   onDetach: () => void;
@@ -241,6 +243,7 @@ export class BrowserCaptureManager {
       onMessage: () => { /* set below */ },
       onDetach: () => { /* set below */ },
       console: [],
+      webContentsId,
       network: [],
       byRequestId: new Map(),
       lifecycle: [],
@@ -368,7 +371,7 @@ export class BrowserCaptureManager {
         state.networkWindow.missedBefore = false;
         // Bounded like every other captured string: a data: URL navigation is
         // one entry, but it can be megabytes on its own.
-        const url = truncate(frame.url ?? '', MAX_URL_CHARS);
+        const url = this.visited(state, frame.url ?? '');
         // Collapse consecutive same-URL navigations (SPA replaceState churn,
         // redirect hops that settle on the same URL).
         const last = state.lifecycle[state.lifecycle.length - 1];
@@ -381,7 +384,7 @@ export class BrowserCaptureManager {
         // completely without a frameNavigated, so record it as a navigation.
         // Deliberately NOT clearing missedBefore here: a same-document route
         // change leaves the document whose early life went unrecorded in place.
-        const url = truncate(typeof params.url === 'string' ? params.url : '', MAX_URL_CHARS);
+        const url = this.visited(state, typeof params.url === 'string' ? params.url : '');
         const last = state.lifecycle[state.lifecycle.length - 1];
         if (last?.type === 'navigated' && last.url === url) break;
         this.pushLifecycle(state, { type: 'navigated', url, ts: Date.now() });
@@ -455,6 +458,14 @@ export class BrowserCaptureManager {
   noteDialog(webContentsId: number, dialog: GuestDialogNote): void {
     const state = this.states.get(webContentsId);
     if (state) this.pushLifecycle(state, { type: 'dialog', ts: dialog.at, dialog });
+  }
+
+  /** Whether a person has the page (set by browser.rpc.ts). What they do in it
+   *  is told to the agent later as where it went, not with what. */
+  personHolds: (webContentsId: number) => boolean = () => false;
+
+  private visited(state: CaptureState, url: string): string {
+    return truncate(this.personHolds(state.webContentsId) ? addressWithoutQuery(url) : url, MAX_URL_CHARS);
   }
 
   private pushLifecycle(state: CaptureState, entry: LifecycleEntry): void {

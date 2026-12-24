@@ -411,6 +411,15 @@ describe('BrowserCaptureManager lifecycle', () => {
     expect(drained[0].url?.length).toBeLessThan(3000);
   });
 
+  it('tells where a person went in a page they had, not with what', async () => {
+    await mgr.ensure(1);
+    mgr.personHolds = (id) => id === 1;
+    emit(fakeWc!, 'Page.frameNavigated', { frame: { url: 'https://a.test/done?card=4242#x' } });
+    mgr.personHolds = () => false;
+    emit(fakeWc!, 'Page.frameNavigated', { frame: { url: 'https://a.test/next?p=2' } });
+    expect(mgr.drainLifecycle(1).map((e) => e.url)).toEqual(['https://a.test/done', 'https://a.test/next?p=2']);
+  });
+
   it('reports no window for a guest nothing is capturing', () => {
     expect(mgr.getConsoleWindow(99)).toBeUndefined();
     expect(mgr.getNetworkWindow(99)).toBeUndefined();

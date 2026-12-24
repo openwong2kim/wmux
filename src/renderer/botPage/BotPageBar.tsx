@@ -4,13 +4,14 @@ import Button from '../components/ui/Button';
 
 /** The address with its host standing out: the one line that says whose page this is. */
 function Address({ url }: { url: string }) {
+  // Without a host (about:blank) it is all the last part, the one that is cut.
   let parts: [string, string, string];
   try {
     const { protocol, host, pathname, search, hash } = new URL(url);
     if (!host) throw new Error('no host');
     parts = [`${protocol}//`, host, `${pathname}${search}${hash}`];
   } catch {
-    parts = [url, '', ''];
+    parts = ['', '', url];
   }
   return (
     <span className="bot-page-address" data-bot-page-address title={url}>
@@ -38,7 +39,8 @@ export default function BotPageBar() {
   }, []);
   if (!state) return null;
   const { words } = state.look;
-  const act = (what: BotBarAct) => () => window.botPageAPI.act(what);
+  const { request } = state;
+  const act = (what: BotBarAct) => () => window.botPageAPI.act(what, request?.id);
   return (
     <>
       <div className="bot-page-row">
@@ -46,11 +48,11 @@ export default function BotPageBar() {
         <span className="bot-page-held">{words.held}</span>
         <Button size="sm" data-bot-page-hand-back onClick={act('handBack')}>{words.handBack}</Button>
       </div>
-      {state.prompt !== undefined && (
+      {request && (
         <div className="bot-page-row bot-page-help" role="status">
           <span className="bot-page-dot" aria-hidden="true" />
           {/* The agent's words: text, never markup. */}
-          <span className="bot-page-prompt" title={state.prompt}>{state.prompt}</span>
+          <span className="bot-page-prompt" title={request.prompt}>{request.prompt}</span>
           <Button size="sm" data-bot-page-cancel onClick={act('cancel')}>{words.cancel}</Button>
           <Button size="sm" variant="primary" data-bot-page-done onClick={act('done')}>{words.done}</Button>
         </div>

@@ -20,7 +20,7 @@ vi.mock('electron', () => {
       let gone = false;
       this.webContents = {
         id: ids++, handlers, loadURL: vi.fn(async () => undefined), close: vi.fn(() => { gone = true; }), isDestroyed: () => gone,
-        getURL: () => 'https://example.com/a', on: (name: string, fn: (...args: unknown[]) => void) => { handlers.set(name, fn); }, once: vi.fn(), setWindowOpenHandler: vi.fn(), setAudioMuted: vi.fn(),
+        getURL: () => 'https://example.com/a', mainFrame: { url: 'https://example.com/a' }, on: (name: string, fn: (...args: unknown[]) => void) => { handlers.set(name, fn); }, once: vi.fn(), setWindowOpenHandler: vi.fn(), setAudioMuted: vi.fn(),
         listenerCount: (name: string) => (name === '-run-dialog' && made.asks ? 1 : 0), removeAllListeners: (name: string) => { handlers.delete(name); },
         debugger: { isAttached: () => true, on: (name: string, fn: (...args: unknown[]) => void) => { if (name !== 'message') return; const before = handlers.get('debugger'); handlers.set('debugger', (...args) => { before?.(...args); fn(...args); }); }, sendCommand: vi.fn(async () => ({})) },
       } as never;
@@ -214,10 +214,20 @@ describe('BotPages', () => {
     page.debugger.sendCommand.mockClear();
     expect(pages.show('s1', seen as never, 44)).toBe(page);
     pages.show('s1', seen as never, 88);
+    // An address someone sends it to is not where it is, and does not take the page from the person.
+    pages.navigate('s1', 'https://bank.example/');
+    expect(page.loadURL).toHaveBeenCalledTimes(loads);
+    expect(pages.urlOf('s1')).toBe('https://example.com/a');
+    expect(deps.changed).toHaveBeenLastCalledWith({ surfaceId: 's1', url: 'https://example.com/a' });
     const view = made.views[0] as unknown as { setBounds: ReturnType<typeof vi.fn> };
     expect(seen.contentView.addChildView).toHaveBeenCalledOnce();
     expect(view.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 88, width: 1100, height: 712 });
     pages.hide('s1');
+    // Hidden again it goes there, and still says where it is until it has arrived.
+    pages.navigate('s1', 'https://example.org/');
+    expect(page.loadURL).toHaveBeenLastCalledWith('https://example.org/');
+    expect(pages.urlOf('s1')).toBe('https://example.com/a');
+    page.loadURL.mock.calls.pop();
     expect(view.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 1280, height: 800 });
     expect(page.debugger.sendCommand.mock.calls.map(([m, p]) => [m, p.enabled])).toEqual([['Page.setInterceptFileChooserDialog', false], ['Page.setInterceptFileChooserDialog', true]]);
     expect(page.loadURL).toHaveBeenCalledTimes(loads);
@@ -232,8 +242,11 @@ describe('BotPages', () => {
   it('takes printing and copying away from a page, however it spells them, and no other command', () => {
     const native = vi.fn((_command: string) => true);
     class Document { execCommand(command: unknown): boolean { return native(String(command)); } }
-    const window: Record<string, unknown> = { print: native };
-    new Function('window', 'Document', REFUSED_COMMANDS_JS)(window, Document);
+    class HTMLVideoElement { requestPictureInPicture(): unknown { return native('pip'); } }
+    const window: Record<string, unknown> = { print: native, documentPictureInPicture: {}, HTMLVideoElement };
+    new Function('window', 'Document', 'DOMException', REFUSED_COMMANDS_JS)(window, Document, Error);
+    expect(window['documentPictureInPicture']).toBeUndefined();
+    (new HTMLVideoElement().requestPictureInPicture() as Promise<unknown>).catch(() => undefined);
     const page = new Document();
     let reads = 0;
     const changing = { toString: () => (reads++ ? 'copy' : 'bold') };

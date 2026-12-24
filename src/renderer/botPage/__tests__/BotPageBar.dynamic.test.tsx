@@ -30,8 +30,10 @@ it('makes the host stand out, whatever else the address says', () => {
 it('shows a request as text with Done and Cancel, and none without one', () => {
   act(() => tell({ url: 'https://a.example/', look }));
   expect(box.querySelector('[data-bot-page-done]')).toBeNull();
-  act(() => tell({ url: 'https://a.example/', look, prompt: '<b>Pay</b> here' }));
+  act(() => tell({ url: 'https://a.example/', look, request: { id: 'help-1', prompt: '<b>Pay</b> here' } }));
   expect(box.querySelector('.bot-page-prompt')?.textContent).toBe('<b>Pay</b> here');
   for (const what of ['done', 'cancel', 'hand-back']) act(() => box.querySelector<HTMLButtonElement>(`[data-bot-page-${what}]`)?.click());
-  expect(api.act.mock.calls.map(([what]) => what)).toEqual(['done', 'cancel', 'handBack']);
+  expect(api.act.mock.calls).toEqual([['done', 'help-1'], ['cancel', 'help-1'], ['handBack', 'help-1']]);
+  act(() => tell({ url: 'about:blank', look }));
+  expect(box.querySelector('.bot-page-path')?.textContent).toBe('about:blank');
 });
