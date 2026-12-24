@@ -21,6 +21,8 @@ export const BOT_PAGES_IPC = {
   sync: 'browser:bot-pages:sync',
   /** renderer → main: open an address in a bot's tab. */
   navigate: 'browser:bot-pages:navigate',
+  /** renderer → main: a person's click opens a tab's page in a window. */
+  open: 'browser:bot-pages:open',
   /** main → renderer: a page went somewhere. */
   changed: 'browser:bot-pages:changed',
 } as const;
@@ -30,4 +32,55 @@ export function readBotTabs(raw: unknown): BotTab[] {
   return raw.filter((t): t is BotTab => !!t && typeof t === 'object'
     && ['surfaceId', 'workspaceId', 'partition', 'url'].every((k) => typeof (t as Record<string, unknown>)[k] === 'string')
     && !!(t as BotTab).surfaceId && !!botOfBrowserPartition((t as BotTab).partition));
+}
+
+/** `asks` heads a question of the page's own; its {host} is filled in by main. */
+export interface BotPageWords { held: string; handBack: string; done: string; cancel: string; asks: string; ok: string }
+
+/** Page text for a box of wmux's: one run of plain characters, so that it
+ *  cannot look like the box's own words, end its quotation or turn direction. */
+export function plainPageText(raw: string, max = 300): string {
+  const plain = raw.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, ' ').replace(/["“”„‟«»＂]/g, "'").trim();
+  const chars = Array.from(plain);
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : plain;
+}
+
+/** What the window that opens a page gives its bar: it has no words or theme of its own. */
+export interface BotPageLook {
+  theme: string;
+  words: BotPageWords;
+}
+
+export function readBotPageLook(raw: unknown): BotPageLook | null {
+  const look = raw as BotPageLook | null;
+  const words = look?.words;
+  if (typeof look?.theme !== 'string' || !words) return null;
+  const { held, handBack, done, cancel, asks, ok } = words;
+  if (![held, handBack, done, cancel, asks, ok].every((w) => typeof w === 'string')) return null;
+  return { theme: look.theme, words: { held, handBack, done, cancel, asks, ok } };
+}
+
+/** Of each of the bar's rows: the address, and an open request below it. */
+export const BOT_BAR_HEIGHT = 44;
+
+export interface BotBarState {
+  /** Where the page is, never where it says it is. */
+  url: string;
+  look: BotPageLook;
+  /** What the bot asks of the person, when it asks. */
+  request?: { id: string; prompt: string };
+}
+
+export type BotBarAct = 'done' | 'cancel' | 'handBack';
+
+export const BOT_BAR_IPC = {
+  ready: 'browser:bot-bar:ready',
+  act: 'browser:bot-bar:act',
+  /** main → the bar. */
+  state: 'browser:bot-bar:state',
+} as const;
+
+/** An address without what may carry a person's data: its query and fragment. */
+export function addressWithoutQuery(url: string): string {
+  return url.replace(/[?#].*$/s, '');
 }

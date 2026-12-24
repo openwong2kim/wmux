@@ -143,11 +143,13 @@ export default defineConfig({
     // hangs on the parse barrier. Targeting es2022 keeps `||=` intact.
     target: 'es2022',
     rollupOptions: {
-      // Two pages: the app, and the global quick-launch composer window
-      // (main/quickLaunch), which loads none of the app.
+      // Three pages: the app, and two that load none of it: the global
+      // quick-launch composer window (main/quickLaunch) and the bar above a
+      // bot's page (main/browser-session/BotPageWindow.ts).
       input: {
         main_window: path.resolve(__dirname, 'index.html'),
         launcher: path.resolve(__dirname, 'launcher.html'),
+        botPage: path.resolve(__dirname, 'botPage.html'),
       },
       output: {
         // TASK-2: split heavy, stable vendor bundles out of the main chunk so

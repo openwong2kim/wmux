@@ -20,8 +20,15 @@ export interface BotPagesDeps {
   register: (surfaceId: string, webContentsId: number, workspaceId: string) => Promise<void>;
   forget: (surfaceId: string) => void;
   changed: (state: BotPageState) => void;
+  /** A person looks at the page now, or no longer: one they use is not
+   *  slowed down or let go to save memory. */
+  seen: (surfaceId: string, visible: boolean) => void;
+  /** A page that a person had open is gone. */
+  gone: (surfaceId: string) => void;
   /** The answer to a page's alert, confirm or prompt. */
   answer: (surfaceId: string, type: string, message: string) => { accept: boolean; text?: string; flood?: boolean };
+  /** The same, put to the person who has the page open; null when nobody has. */
+  ask: (surfaceId: string, type: string, message: string, url: string) => Promise<boolean> | null;
   /** Something a page asked for that it does not get, for the agent to know. */
   refused: (surfaceId: string, type: string, message: string) => void;
 }
@@ -43,6 +50,10 @@ export const REFUSED_COMMANDS_JS = `(() => {
   const refused = { __proto__: null, print: 1, copy: 1, cut: 1 };
   const set = (on, name, value) => Object.defineProperty(on, name, { value, writable: false, configurable: false });
   set(window, 'print', () => undefined);
+  // A small window over everything else, which no hidden page may have.
+  set(window, 'documentPictureInPicture', undefined);
+  const video = window.HTMLVideoElement?.prototype;
+  if (video) set(video, 'requestPictureInPicture', () => Promise.reject(new DOMException('Not allowed', 'NotAllowedError')));
   set(Document.prototype, 'execCommand', function (name, ...rest) {
     const command = text(name);
     return refused[apply(lower, command, [])] ? false : apply(real, this, [command, ...rest]);
@@ -59,7 +70,7 @@ export class BotPages {
   private readonly tabs = new Map<string, BotTab>();
   /** The app is quitting: no page is made any more. */
   private closed = false;
-  private readonly pages = new Map<string, { host: BrowserWindow; view: WebContentsView; page: WebContents; ready: boolean }>();
+  private readonly pages = new Map<string, { host: BrowserWindow; view: WebContentsView; page: WebContents; ready: boolean; shownIn?: BrowserWindow }>();
 
   constructor(private readonly deps: BotPagesDeps) {}
 
@@ -99,8 +110,7 @@ export class BotPages {
     const view = new WebContentsView({ webPreferences: { ...rules, partition: tab.partition, disableDialogs: true } });
     this.pages.set(surfaceId, { host, view, page: view.webContents, ready: false });
     host.contentView.addChildView(view);
-    view.setBounds({ x: 0, y: 0, ...PAGE });
-    setOwnSize(view.webContents, PAGE);
+    this.lay(view, PAGE, 0);
     applyGuestRules(view.webContents);
     view.webContents.setAudioMuted(true);
     void this.start(tab, view.webContents).catch((err) => {
@@ -137,7 +147,12 @@ export class BotPages {
     const events = page as unknown as NodeJS.EventEmitter;
     if (events.listenerCount(ASKS) > 0) {
       events.removeAllListeners(ASKS);
-      events.on(ASKS, (info: { dialogType: string; messageText: string }, reply: (accept: boolean, text: string) => void) => {
+      events.on(ASKS, (info: { dialogType: string; messageText: string; frame?: { url?: string } | null }, reply: (accept: boolean, text: string) => void) => {
+        const person = this.deps.ask(surfaceId, info.dialogType, info.messageText, info.frame?.url || page.getURL());
+        if (person) {
+          void person.then((yes) => { if (!page.isDestroyed()) reply(yes, ''); });
+          return;
+        }
         const { accept, text, flood } = this.deps.answer(surfaceId, info.dialogType, info.messageText);
         // A page that asks without end waits for each answer, and main does not.
         if (flood) setTimeout(() => { if (!page.isDestroyed()) reply(accept, text ?? ''); }, FLOOD_MS);
@@ -165,7 +180,7 @@ export class BotPages {
         send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, runImmediately: true }),
         // The world an agent's script in a frame runs in has commands of its own.
         send('Page.addScriptToEvaluateOnNewDocument', { source: REFUSED_COMMANDS_JS, worldName: FRAME_WORLD_NAME, runImmediately: true }),
-        send('Page.setInterceptFileChooserDialog', { enabled: true }),
+        send('Page.setInterceptFileChooserDialog', { enabled: !this.pages.get(surfaceId)?.shownIn }),
       ]);
     };
     await each();
@@ -176,10 +191,61 @@ export class BotPages {
   navigate(surfaceId: string, url: string): void {
     const tab = this.tabs.get(surfaceId);
     if (!tab || webAddress(url) !== url) return;
-    tab.url = url;
     const page = this.pages.get(surfaceId);
+    // A page a person has open stays: they type in it. The window is told where it is.
+    if (page?.shownIn) { this.deps.changed({ surfaceId, url: this.urlOf(surfaceId) }); return; }
+    tab.url = url;
     // One still being made opens the tab's address when it is ready.
     if (page?.ready && !page.page.isDestroyed()) void page.page.loadURL(url).catch(() => undefined); // did-fail-load is the page's own to show
+  }
+
+  /** Where the tab's page is: the document it shows, never one it was sent to. */
+  urlOf(surfaceId: string): string {
+    const page = this.pages.get(surfaceId)?.page;
+    if (page && !page.isDestroyed()) return page.mainFrame.url;
+    return this.tabs.get(surfaceId)?.url ?? '';
+  }
+
+  /** Puts the page into a window a person sees, `top` below its upper edge. */
+  show(surfaceId: string, win: BrowserWindow, top = 0): WebContents | null {
+    const entry = this.pages.get(surfaceId);
+    if (!entry?.ready || entry.page.isDestroyed()) return null;
+    const [width, height] = win.getContentSize();
+    if (entry.shownIn !== win) {
+      entry.shownIn = win;
+      win.contentView.addChildView(entry.view);
+      // A person may choose a file: they see the page that asks.
+      this.interceptFiles(entry.page, false);
+      entry.page.setAudioMuted(false);
+      this.deps.seen(surfaceId, true);
+    }
+    this.lay(entry.view, { width, height: Math.max(1, height - top) }, top);
+    return entry.page;
+  }
+
+  /** Puts it back where nobody sees it. */
+  hide(surfaceId: string): void {
+    const entry = this.pages.get(surfaceId);
+    if (!entry?.shownIn) return;
+    entry.shownIn = undefined;
+    this.deps.seen(surfaceId, false);
+    if (entry.page.isDestroyed()) return;
+    entry.host.contentView.addChildView(entry.view);
+    this.lay(entry.view, PAGE, 0);
+    this.interceptFiles(entry.page, true);
+    entry.page.setAudioMuted(true);
+  }
+
+  private lay(view: WebContentsView, size: { width: number; height: number }, top: number): void {
+    view.setBounds({ x: 0, y: top, ...size });
+    setOwnSize(view.webContents, size);
+  }
+
+  private interceptFiles(page: WebContents, enabled: boolean): void {
+    const params = { enabled };
+    for (const session of [undefined, ...frameSessionsOf(page).all()]) {
+      void page.debugger.sendCommand('Page.setInterceptFileChooserDialog', params, session).catch(() => undefined);
+    }
   }
 
   /** Lets a page go; the tab stays, asleep. */
@@ -187,6 +253,7 @@ export class BotPages {
     const page = this.pages.get(surfaceId);
     if (!page) return;
     this.pages.delete(surfaceId);
+    if (page.shownIn) { this.deps.seen(surfaceId, false); this.deps.gone(surfaceId); }
     // A view's page outlives its window: it is closed by itself.
     if (!page.page.isDestroyed()) page.page.close({ waitForBeforeUnload: false });
     if (!page.host.isDestroyed()) page.host.destroy();

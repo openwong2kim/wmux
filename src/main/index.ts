@@ -167,7 +167,8 @@ import { registerPreviewProtocol } from './preview/previewProtocol';
 import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtml';
 import { applyGuestRules } from './browser-session/guestPage';
 import { BotPages } from './browser-session/BotPages';
-import { BOT_PAGES_IPC, readBotTabs } from '../shared/botPages';
+import { BotPageWindow } from './browser-session/BotPageWindow';
+import { BOT_PAGES_IPC, readBotPageLook, readBotTabs } from '../shared/botPages';
 import { registerPluginHostHandlers } from './ipc/handlers/pluginHost.handler';
 import { registerProjectConfigHandlers } from './ipc/handlers/projectConfig.handler';
 import { getWorkspacePrepCards } from './worktask/workspacePrepCards';
@@ -1009,6 +1010,8 @@ webviewCdpManager.setCdpDisabled(!cdpEnabled);
 // "Agent is driving" marker + Stop / Take over for in-app browser tabs. Activity
 // is the surface's automation lease count; Stop and Take over end the leases in
 // flight (their holders learn why on the next renew) and stop a navigation.
+const botWaitsForPerson = (surfaceId: string): boolean => botPages.has(surfaceId)
+  && browserHelpRequests.listPending().some((r) => r.surfaceId === surfaceId);
 const browserAgentControl = new BrowserAgentControl({
   emit: (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1016,7 +1019,9 @@ const browserAgentControl = new BrowserAgentControl({
     }
   },
   cancelInFlight: (surfaceId, error) => {
-    webviewCdpManager.revokeRpcLeases(surfaceId, error);
+    // A bot that asked the person for a step waits, it does not act: ending its
+    // call would lose the answer. Whatever else it tries is refused by the hold.
+    if (!botWaitsForPerson(surfaceId)) webviewCdpManager.revokeRpcLeases(surfaceId, error);
     webviewCdpManager.stopLoading(surfaceId);
     webviewCdpManager.disarmDialog(surfaceId);
     relayClientTriggers.userHold(surfaceId);
@@ -1566,12 +1571,33 @@ const browserHelpRequests = registerBrowserRpc(
   browserAgentControl,
 );
 // browser_request_help — the renderer's Done / Cancel (see browserHelp.handler).
-registerBrowserHelpIpc(ipcMain, { getWindow: () => mainWindow, requests: browserHelpRequests });
+/** A bot told to go on must find its page free: one a person has open is handed back first. */
+const handBackPageOf = (requestId: string): void => {
+  const surfaceId = browserHelpRequests.listPending().find((r) => r.requestId === requestId)?.surfaceId;
+  if (surfaceId) botPageWindow.handBack(surfaceId);
+};
+registerBrowserHelpIpc(ipcMain, {
+  getWindow: () => mainWindow,
+  requests: {
+    resolveFromRenderer: (requestId, outcome) => {
+      handBackPageOf(requestId);
+      return browserHelpRequests.resolveFromRenderer(requestId, outcome);
+    },
+  },
+});
 // The same requests on the phone (phone/PhoneBrowserHelp.ts): the open table
 // goes to the daemon on every change and, once the phone bridge is
 // registered, on every daemon connect; a phone's Done / Cancel comes back as
 // `workspaces.browserHelpDecide`.
-setPhoneBrowserHelpStore(browserHelpRequests);
+setPhoneBrowserHelpStore({
+  resolveFromPhone: async (workspaceId, requestId, outcome) => {
+    const surfaceId = browserHelpRequests.listPending().find((r) => r.requestId === requestId)?.surfaceId;
+    const result = await browserHelpRequests.resolveFromPhone(workspaceId, requestId, outcome);
+    // Only once it is settled: the phone may be refused.
+    if (surfaceId && !browserHelpRequests.listPending().some((r) => r.requestId === requestId)) botPageWindow.handBack(surfaceId);
+    return result;
+  },
+});
 // The phone preview's dedicated Chrome tabs (phone/PhoneBrowserChrome.ts):
 // the workspace's own profile, strict workspace equality, never Live Chrome,
 // never a launch; and a profile bound to one of its panes alone, with no
@@ -2286,7 +2312,15 @@ registerBrowserConsentRpc(rpcRouter, {
 });
 registerBrowserAgentControlIpc(ipcMain, {
   getWindow: () => mainWindow,
-  control: browserAgentControl,
+  control: {
+    list: () => browserAgentControl.list(),
+    apply: (surfaceId, intent) => {
+      // A bot's page a person has open is hidden before the bot goes on.
+      if (intent !== 'handBack' || !botPageWindow.isOpen(surfaceId)) return browserAgentControl.apply(surfaceId, intent);
+      botPageWindow.handBack(surfaceId);
+      return { changed: true, state: browserAgentControl.get(surfaceId) };
+    },
+  },
   live: {
     list: (workspaceId) => chromeRegistry.listLiveBorrows(workspaceId),
     returnTab: (workspaceId, surfaceId) => chromeRegistry.returnLiveBorrow(workspaceId, surfaceId),
@@ -2327,16 +2361,36 @@ console.log(
 
 // The pages of bots' browser tabs, which main makes itself. Only the app's own
 // window says which tabs there are.
-const botPages = new BotPages({
+const botPages: BotPages = new BotPages({
   asleep: (surfaceId, botId, workspaceId) => webviewCdpManager.noteAsleep(surfaceId, botId, workspaceId),
   register: (surfaceId, webContentsId, workspaceId) => webviewCdpManager.register(surfaceId, webContentsId, workspaceId),
   forget: (surfaceId) => webviewCdpManager.forget(surfaceId),
   changed: (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(BOT_PAGES_IPC.changed, state);
+    if (state.url !== undefined) botPageWindow.update(state.surfaceId);
   },
+  seen: (surfaceId, visible) => webviewCdpManager.setVisibility(surfaceId, visible),
+  gone: (surfaceId) => botPageWindow.gone(surfaceId),
   // A tab the person took over accepts nothing an agent armed before.
   answer: (surfaceId, type, message) => webviewCdpManager.answerDialog(surfaceId, type, message, !!browserAgentControl.refusal(surfaceId, 'browser_dialog')),
+  ask: (surfaceId, type, message, url) => botPageWindow.ask(surfaceId, type, message, url),
   refused: (surfaceId, type, message) => webviewCdpManager.noteRefused(surfaceId, type, message),
+});
+const botPageWindow: BotPageWindow = new BotPageWindow({
+  pages: botPages,
+  control: browserAgentControl,
+  awake: async (surfaceId) => !!(await webviewCdpManager.ensureAwake(surfaceId)),
+  busy: (surfaceId) => webviewCdpManager.isBusy(surfaceId) && !botWaitsForPerson(surfaceId),
+  help: (surfaceId) => browserHelpRequests.listPending().find((r) => r.surfaceId === surfaceId),
+  answerHelp: (requestId, outcome) => browserHelpRequests.resolveFromRenderer(requestId, outcome),
+});
+botPageWindow.registerIpc(ipcMain);
+browserHelpRequests.onChange(() => botPageWindow.update());
+ipcMain.handle(BOT_PAGES_IPC.open, async (event, surfaceId: unknown, look: unknown) => {
+  if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
+  const read = readBotPageLook(look);
+  if (typeof surfaceId !== 'string' || !botPages.has(surfaceId) || !read) return { ok: false, error: 'not a bot tab' };
+  return { ok: await botPageWindow.open(surfaceId, read) };
 });
 ipcMain.handle(BOT_PAGES_IPC.sync, (event, tabs: unknown) => {
   if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };

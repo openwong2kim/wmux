@@ -60,6 +60,12 @@ describe('a bot\'s tab', () => {
     // Nothing in the row that would act on a page.
     expect(document.querySelector<HTMLInputElement>('form input')?.readOnly).toBe(true);
     expect(document.querySelector('[title="Reload"], [aria-label*="nspect"]')).toBeNull();
+    const open = vi.fn(async () => ({ ok: true }));
+    const before = window.electronAPI;
+    (window as unknown as { electronAPI: unknown }).electronAPI = { browser: { botPages: { open } } };
+    act(() => document.querySelector<HTMLButtonElement>('[data-bot-page-open]')?.click());
+    window.electronAPI = before;
+    expect(open).toHaveBeenCalledWith('surf-p', expect.objectContaining({ words: { held: 'You have this page. The bot waits.', handBack: 'Hand back', done: 'Done', cancel: 'Cancel', asks: '{host} asks:', ok: 'OK' } }));
   });
 });
 
