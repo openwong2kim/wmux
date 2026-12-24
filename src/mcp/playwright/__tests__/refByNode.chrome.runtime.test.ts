@@ -1,0 +1,112 @@
+// A ref keeps working when Chrome and Playwright name its element differently.
+// The snapshot takes Chrome's name, which has CSS applied (text-transform, a
+// counter or a quote mark before the text); getByRole works its own out from
+// the DOM, so a search for Chrome's name finds nothing.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Page } from 'playwright-core';
+import { describe, expect, it, vi } from 'vitest';
+import { MODES, harnessFor } from '../../../test-utils/realBrowserHarness';
+
+const current = vi.hoisted(() => ({ page: null as unknown }));
+vi.mock('../../wmux-client', () => ({ sendRpc: async () => ({ token: null }) }));
+vi.mock('../PlaywrightEngine', () => ({
+  PlaywrightEngine: { getInstance: () => ({ getPageForScope: async () => current.page, resolveWorkspaceBackend: async () => 'chrome' }) },
+}));
+
+import { generateSnapshot, resolveRef } from '../snapshot';
+import { registerInteractionTools } from '../tools/interaction';
+import { refFor } from './egoCorpus/_support';
+
+type Handler = (args: Record<string, unknown>) => Promise<{ content: { text?: string }[] }>;
+const tools = new Map<string, Handler>();
+registerInteractionTools(
+  { tool: (name: string, _d: string, _s: unknown, handler: Handler) => tools.set(name, handler) } as never,
+  { resolveWorkspaceId: async () => 'ws-test' } as never,
+);
+
+const field = (id: string, label: string) => `<div><label class="${id}" for="${id}">${label}</label><input id="${id}"></div>`;
+const FIELDS =
+  '<style>.upper,#login{text-transform:uppercase}.req::after{content:" Required *";text-transform:uppercase}' +
+  '.quoted::before{content:open-quote}.quoted::after{content:close-quote}</style>' +
+  field('upper', 'Token') + field('req', 'Name') + field('quoted', 'Title') + '<button id="login">Log in</button>' +
+  '<select aria-label="Policy"><option value="t">Test</option><option value="r">Release</option></select>';
+/** What Chrome calls each of them, by id. */
+const NAMES = { upper: 'TOKEN', req: 'Name REQUIRED *', quoted: '“Title”', login: 'LOG IN' };
+
+function serve(req: IncomingMessage, res: ServerResponse): void {
+  const port = (req.headers.host ?? '').split(':').pop();
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  const body = {
+    '/same': `<iframe src="http://127.0.0.1:${port}/"></iframe>`,
+    '/cross': `<iframe src="http://localhost:${port}/"></iframe>`,
+  }[req.url ?? '/'] ?? FIELDS;
+  res.end(`<!doctype html>${body}`);
+}
+
+for (const mode of MODES) {
+  const h = harnessFor(mode, { suiteName: 'refByNode', serve });
+
+  describe(`refs by node (${mode.name})`, { timeout: 30_000 }, () => {
+    it('finds the element whose name CSS changed, also in a same-site and a cross-site iframe', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = (await h.browser().newPage()) as Page;
+      const found: Record<string, string | null | undefined> = {};
+      for (const where of ['', 'same', 'cross']) {
+        await page.goto(`${h.origin()}${where}`);
+        const snapshot = await generateSnapshot(page);
+        for (const name of Object.values(NAMES)) {
+          const el = await resolveRef(page, refFor(snapshot, name));
+          found[`${where} ${name}`] = await el?.getAttribute('id');
+        }
+      }
+      expect(found).toEqual(
+        Object.fromEntries(['', 'same', 'cross'].flatMap((where) => Object.entries(NAMES).map(([id, name]) => [`${where} ${name}`, id]))),
+      );
+      await page.close();
+    });
+
+    it('browser_fill types by such a ref, and names browser_select for a <select>', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = (await h.browser().newPage()) as Page;
+      current.page = page;
+      await page.goto(h.origin());
+      const snapshot = await generateSnapshot(page);
+      const fill = tools.get('browser_fill') as Handler;
+      const typed = await fill({ fields: [{ ref: refFor(snapshot, 'TOKEN'), value: 'abc' }] });
+      expect(typed.content[0].text).toContain('Filled 1/1');
+      expect(await page.inputValue('#upper')).toBe('abc');
+      const chosen = await fill({ fields: [{ ref: refFor(snapshot, 'Policy'), value: 'r' }] });
+      expect(chosen.content[0].text).toContain('choose its option with browser_select');
+      expect(chosen.content[0].text).toMatch(/effect_state: none\nerror_code: element_not_interactable$/);
+      await page.close();
+    });
+
+    it('leaves nothing in the page', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = (await h.browser().newPage()) as Page;
+      await page.goto(h.origin());
+      const snapshot = await generateSnapshot(page);
+      const state = () => page.evaluate(() => [document.documentElement.outerHTML, Object.keys(globalThis).length]);
+      const before = await state();
+      expect(await resolveRef(page, refFor(snapshot, 'LOG IN'))).not.toBeNull();
+      expect(await state()).toEqual(before);
+      await page.close();
+    });
+
+    it('does not find an element that was removed, or that is called something else by now', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const page = (await h.browser().newPage()) as Page;
+      await page.goto(h.origin());
+      const snapshot = await generateSnapshot(page);
+      const login = refFor(snapshot, 'LOG IN');
+      const token = refFor(snapshot, 'TOKEN');
+      await page.evaluate(() => {
+        (document.querySelector('#login') as HTMLElement).textContent = 'Log out';
+        document.querySelector('#upper')?.remove();
+      });
+      expect(await resolveRef(page, login)).toBeNull();
+      expect(await resolveRef(page, token)).toBeNull();
+      await page.close();
+    });
+  });
+}

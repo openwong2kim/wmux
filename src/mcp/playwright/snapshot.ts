@@ -3093,6 +3093,11 @@ async function resolveRefViaAxMap(
   }
 
   if (count === 0) {
+    const same = await resolveByNode(page, frameRoot, target);
+    if (same) {
+      if (recovered) notes?.push(recovered);
+      return same;
+    }
     // Never on the replay lane: strictCount exists to refuse a stand-in there.
     if (!allowTextEntrySwap || strictCount) return null;
     const swapped = await resolveSwappedTextEntry(root, target, refs, timeout);
@@ -3142,6 +3147,59 @@ async function resolveRefViaAxMap(
     return handle;
   } catch {
     return null;
+  }
+}
+
+let nodeKeys = 0;
+
+/**
+ * The very node a ref was minted for, if it is still in the page under the name
+ * the snapshot gave it; null otherwise.
+ *
+ * For when getByRole finds nothing. The snapshot has Chrome's name, with the
+ * CSS applied: a button "Log in" under `text-transform: uppercase` is called
+ * "LOG IN", and a label's counter or quote marks count too. Playwright works
+ * its name out from the DOM and never finds that one. The name is asked again,
+ * so a button that has turned from "Follow" into "Unfollow" is not pressed.
+ *
+ * CDP can name the node, but only the page can hand it to Playwright: it is
+ * left under a key on the page's global and picked up (and deleted) at once.
+ */
+async function resolveByNode(page: Page, frame: Page | Frame, target: RefEntry): Promise<ElementHandle | null> {
+  const backendNodeId = target.backendDOMNodeId;
+  if (backendNodeId === undefined) return null;
+  const context = page.context();
+  // A cross-site frame is a CDP target with node ids of its own; for any other
+  // frame there is no session to open, and the page's has its nodes.
+  const own = frame === page ? null : await context.newCDPSession(frame).catch(() => null);
+  const client = (own ?? (await context.newCDPSession(page).catch(() => null))) as CdpClient | null;
+  if (!client) return null;
+  try {
+    const { nodes } = (await client.send('Accessibility.getPartialAXTree', { backendNodeId, fetchRelatives: false })) as {
+      nodes: CdpAXNode[];
+    };
+    if (!nodes.some((node) => node.backendDOMNodeId === backendNodeId && (node.name?.value ?? '') === target.name)) return null;
+    const { object } = (await client.send('DOM.resolveNode', { backendNodeId })) as { object: { objectId?: string } };
+    const key = `__wmuxNode${++nodeKeys}`;
+    await client.send('Runtime.callFunctionOn', {
+      objectId: object.objectId,
+      functionDeclaration: 'function (key) { if (this.isConnected) this.ownerDocument.defaultView[key] = this; }',
+      arguments: [{ value: key }],
+    });
+    const handle = await frame.evaluateHandle((name) => {
+      const holder = globalThis as unknown as Record<string, Element | undefined>;
+      const node = holder[name];
+      delete holder[name];
+      return node;
+    }, key);
+    const element = handle.asElement();
+    if (!element) await handle.dispose();
+    return element as ElementHandle | null;
+  } catch {
+    // The node is gone, or the page is.
+    return null;
+  } finally {
+    await client.detach().catch(() => { /* best-effort */ });
   }
 }
 
