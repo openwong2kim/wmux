@@ -78,13 +78,14 @@ function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow
     sizeText(step.size),
   ];
   const line = 'text-[11px] text-[var(--text-muted)] break-words';
+  const flag = 'text-[11px] text-[var(--text-main)] break-words';
   return (
     <li data-folder-step={step.op} className="flex items-start gap-3 py-1">
       <div className="min-w-0 flex-1">
         <div data-folder-step-name className="break-all font-mono text-[12px] text-[var(--text-main)]">{plainName(name)}</div>
         <div className={line}>{facts.join(' · ')}</div>
-        {step.runs && <div data-folder-step-runs className={line}>{t('room.folderChange.runs')}</div>}
-        {step.alike && <div data-folder-step-alike className={line}>{t('room.folderChange.alike', { name: plainName(step.alike) })}</div>}
+        {step.runs && <div data-folder-step-runs className={flag}>{t('room.folderChange.runs')}</div>}
+        {step.alike && <div data-folder-step-alike className={flag}>{t('room.folderChange.alike', { name: plainName(step.alike) })}</div>}
         {step.outside && <div data-folder-step-outside className={line}>{t('room.folderChange.stepOutside')}</div>}
         {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]">{plainName(step.why)}</div>}
       </div>
@@ -130,7 +131,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
   return (
     <div data-folder-change={v.id} data-folder-change-state={v.state} className="mt-1.5 flex min-w-0 flex-col gap-1.5">
       {v.outside && <p data-folder-change-outside className="text-[12px] text-[var(--text-main)]">{t('room.folderChange.outside')}</p>}
-      <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto ${FOCUS_RING}`}>
+      <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
         {stepGroups(v.steps).map((g) => (
           <section key={g.folder} data-folder-change-group className="mb-1.5">
             <div className="break-all font-mono text-[11px] text-[var(--text-sub)]">
