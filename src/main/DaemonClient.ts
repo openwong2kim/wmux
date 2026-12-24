@@ -1895,6 +1895,10 @@ export class DaemonClient extends EventEmitter {
           this.emit('treePaused:changed', { sessionId: event.sessionId, data: event.data as PaneTreePausedEvent });
           break;
         }
+        case 'session.unsentPaste':
+          // The pane's input box shows wmux's unsent text, or no longer does (daemon/unsentBoxWatch.ts).
+          this.emit('unsentPaste:changed', { sessionId: event.sessionId, inBox: (event.data as { inBox?: unknown } | null)?.inBox === true });
+          break;
         case 'lease.changed': {
           // A named resource lease changed (shared/leases); row null = the name is free.
           this.emit('lease:changed', event.data);

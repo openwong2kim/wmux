@@ -21,6 +21,7 @@
  */
 
 import { shownOf, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
+import type { UnsentBoxWatch } from './unsentBoxWatch';
 import { boxInput, frameShowsPaste, isRestOfPaste, onPlainLine, showsWholePaste, type BoxInput, type DeliveryFrame, type PastedText } from './deliveryComposer';
 
 /** What a writer asks of the holds: whether the pane is held, and to record a paste it left there. */
@@ -28,7 +29,8 @@ export interface UnsentPasteGate {
   held(sessionId: string): boolean;
   /** Right after each write the writer makes (the daemon counts it in the same tick). */
   wrote(sessionId: string): void;
-  record(sessionId: string, writer: string): void;
+  /** `text`: what it left, for the pane's chip only. */
+  record(sessionId: string, writer: string, text?: string): void;
 }
 
 /** A chat send refused while the pane is held: how the person clears it. */
@@ -66,6 +68,8 @@ export interface UnsentPasteHoldDeps {
   agentPid(sessionId: string): number | undefined;
   /** The pane's input box, to take a paste back from it. Absent: a held pane waits for one of the clears above. */
   box?: UnsentPasteBox;
+  /** Follows the texts left in the boxes, for the panes' chips. */
+  watch?: Pick<UnsentBoxWatch, 'start' | 'end'>;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -142,6 +146,12 @@ export class UnsentPasteHolds {
    * session.
    */
   record(sessionId: string, writer: string, shown?: ShownPaste, onlyCopy = false, pasteId?: string): boolean {
+    if (!this.note(sessionId, writer, shown, onlyCopy, pasteId)) return false;
+    if (shown) this.deps.watch?.start(sessionId, shown);
+    return true;
+  }
+
+  private note(sessionId: string, writer: string, shown?: ShownPaste, onlyCopy = false, pasteId?: string): boolean {
     const now = this.deps.keyRevision(sessionId);
     const last = this.lastWrite.get(sessionId);
     this.lastWrite.delete(sessionId);
@@ -244,10 +254,13 @@ export class UnsentPasteHolds {
     if (!this.deps.box) return 'no-box';
     const frame = await this.deps.box.frame(sessionId).catch(() => null);
     if (onPlainLine(frame, pastedOf(shown))) return 'no-box';
-    this.record(sessionId, writer, shown, opts.onlyCopy, opts.pasteId);
+    this.note(sessionId, writer, shown, opts.onlyCopy, opts.pasteId);
     if (opts.token) this.takenUnder.set(sessionId, opts.token);
     const record = this.records.get(sessionId);
-    if (!record || record.shown === undefined || (await this.erase(sessionId, record, opts.locked ?? (() => true))) !== 'gone') return 'left';
+    if (!record || record.shown === undefined || (await this.erase(sessionId, record, opts.locked ?? (() => true))) !== 'gone') {
+      this.deps.watch?.start(sessionId, shown);
+      return 'left';
+    }
     this.noteErased(sessionId, record);
     this.drop(sessionId, 'its text was taken back');
     return 'gone';
@@ -331,6 +344,7 @@ export class UnsentPasteHolds {
     const erased = alive ? this.erased.get(sessionId)?.filter((e) => e.pid === undefined || pid === undefined || e.pid === pid) : undefined;
     if (erased?.length) this.erased.set(sessionId, erased);
     else this.erased.delete(sessionId);
+    if (!alive) this.deps.watch?.end(sessionId);
     const record = this.records.get(sessionId);
     if (!record) return;
     if (!alive) {
@@ -345,10 +359,12 @@ export class UnsentPasteHolds {
     this.lastWrite.delete(sessionId);
     this.takenUnder.delete(sessionId);
     this.erased.delete(sessionId);
+    this.deps.watch?.end(sessionId);
     this.drop(sessionId, 'the session ended');
   }
 
   private noteErased(sessionId: string, record: UnsentPasteRecord): void {
+    this.deps.watch?.end(sessionId);
     if (!record.pasteId) return;
     this.erased.set(sessionId, [...(this.erased.get(sessionId) ?? []), { pasteId: record.pasteId, pid: record.pid }].slice(-TAKEN_BACK_IDS_MAX));
   }
