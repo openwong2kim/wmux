@@ -5901,6 +5901,8 @@ export const en = {
   'git.mergePhaseReady': 'Ready',
   'git.mergeOpenConflict': 'Conflict — open with Claude',
   'git.mergeOpenConflictDesc': 'Open the integration worktree as a workspace to resolve conflicts with Claude',
+  'git.runChecks': 'Run checks',
+  'git.runChecksDesc': 'Run npm test and npm run lint in the merged copy',
   'git.land': 'Land',
   'git.landDesc': 'Commit the verified merge and fast-forward the base branch',
   'git.landed': 'Merged into base.',
