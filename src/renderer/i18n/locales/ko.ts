@@ -3000,6 +3000,8 @@ export const ko = {
   'bots.folder.label': "작업 폴더",
   'bots.folder.hint': "봇이 내 파일을 두는 곳이에요. 직접 파일을 넣어도 되고, 채팅에 끌어다 놓아도 들어가요.",
   'bots.folder.none': "처음 필요할 때 만들어요",
+  'bots.folder.unread': "봇의 폴더를 읽지 못했습니다.",
+  'bots.folder.retry': "다시 시도",
   'bots.folder.worksIn': "작업 폴더",
   'bots.folder.worksInOwn': "봇마다 자기 폴더",
   'bots.folder.open': "폴더 열기",

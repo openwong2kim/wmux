@@ -3732,6 +3732,8 @@ export const zh = {
   'bots.folder.label': "工作文件夹",
   'bots.folder.hint': "机器人把你的文件放在这里，你也可以放入文件，或直接拖到它的聊天中。",
   'bots.folder.none': "首次需要时创建",
+  'bots.folder.unread': "无法读取机器人的文件夹。",
+  'bots.folder.retry': "重试",
   'bots.folder.worksIn': "工作位置",
   'bots.folder.worksInOwn': "各自的文件夹，位于",
   'bots.folder.open': "打开文件夹",

@@ -56,6 +56,17 @@ export function setBotWorkFolderPort(next: BotWorkFolderPort | null): void {
   bridged = null;
 }
 
+/** The forms that say where a bot will work ask again once the owner chose
+ *  another place (Settings/BotRootSetting.tsx). */
+const rootListeners = new Set<() => void>();
+export function onBotRootChanged(fn: () => void): () => void {
+  rootListeners.add(fn);
+  return () => { rootListeners.delete(fn); };
+}
+export function botRootChanged(): void {
+  for (const fn of [...rootListeners]) fn();
+}
+
 /** How many kept versions show before Show more, and how many more it adds. */
 export const KEPT_PAGE = 5;
 
@@ -68,10 +79,11 @@ export interface PutSaid {
 export function putSaid(r: BotWorkFolderPutResult | null, name: string, t: T): PutSaid | null {
   if (!r) return { message: t('bots.folder.putFailed'), level: 'error' };
   if (!r.ok) return { message: r.error, level: 'error' };
+  const more = Math.max(0, r.refused.length - 3) + (r.more ?? 0);
   const said = [
     ...(r.put.length > 0 ? [t('bots.folder.put', { name, files: r.put.join(', ') })] : []),
     ...r.refused.slice(0, 3).map((f) => t(`bots.folder.refused.${f.reason}`, { name: f.name })),
-    ...(r.refused.length > 3 ? [t('bots.folder.refused.more', { count: r.refused.length - 3 })] : []),
+    ...(more > 0 ? [t('bots.folder.refused.more', { count: more })] : []),
   ];
   return said.length > 0 ? { message: said.join(' '), level: r.refused.length > 0 ? 'error' : 'info' } : null;
 }
@@ -89,22 +101,34 @@ export function BotWorkFolder({ botId, name, t, Row, port: p = getBotWorkFolderP
   const [view, setView] = useState<Extract<BotWorkFolderView, { ok: true }> | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [shown, setShown] = useState(KEPT_PAGE);
+  const [unread, setUnread] = useState(false);
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const reload = useCallback(() => {
     if (!p.available) return;
     p.read(botId).then((r) => {
+      setUnread(!r?.ok);
       if (!r?.ok) return;
       setView(r);
       // None yet: where it will be.
       if (!r.path && r.available) p.preview?.(name).then((n) => { if (n.ok) setNext(n.path); }, () => undefined);
-    }, () => undefined);
+    }, () => setUnread(true));
   }, [p, botId, name]);
   useEffect(() => {
     reload();
     return getFactoryBotPort().subscribe(reload);
   }, [reload]);
+  if (p.available && !view && unread) {
+    return (
+      <Row label={t('bots.folder.label')} testId="work-folder">
+        <div className="flex items-center gap-2" data-bot-work-folder-unread>
+          <p role="alert" className="min-w-0 flex-1 text-[12px] text-[var(--accent-red)]">{t('bots.folder.unread')}</p>
+          <Button size="sm" variant="secondary" data-testid="bot-work-folder-retry" onClick={reload}>{t('bots.folder.retry')}</Button>
+        </div>
+      </Row>
+    );
+  }
   if (!p.available || !view?.available) return null;
   const act = (run: () => Promise<BotWorkFolderSimpleResult>, failed: string, done?: string): void => {
     if (inFlight.current) return;

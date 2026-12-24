@@ -220,7 +220,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
   const id = bot.id;
   const startingJob = templateJob(botTemplate(bot), t);
   const commandsView = useBotCommands(id);
-  const commands = commandsView?.available ? commandsView.enabled : null;
+  const commands = commandsView && (commandsView.available || commandsView.files) ? commandsView.enabled : null;
   const base = useMemo(() => settingsForm(bot, startingJob, commands), [bot, startingJob, commands]);
   const [edits, setEdits] = useState<Partial<BotSettingsForm>>({});
   const form: BotSettingsForm = { ...base, ...edits };

@@ -3558,6 +3558,8 @@ export const pl = {
   'bots.folder.label': "Folder roboczy",
   'bots.folder.hint': "Tu bot trzyma twoje pliki. Możesz też sam wkładać tu pliki lub upuścić je na jego czacie.",
   'bots.folder.none': "Powstanie, gdy będzie potrzebny",
+  'bots.folder.unread': "Nie udało się odczytać folderu bota.",
+  'bots.folder.retry': "Spróbuj ponownie",
   'bots.folder.worksIn': "Pracuje w",
   'bots.folder.worksInOwn': "Własny folder w",
   'bots.folder.open': "Otwórz folder",

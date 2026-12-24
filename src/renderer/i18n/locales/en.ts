@@ -3613,6 +3613,8 @@ export const en = {
   'bots.folder.label': "Work folder",
   'bots.folder.hint': "The bot keeps your files here, and you can put files in. Drop files on its chat to do that from here.",
   'bots.folder.none': "Made when it is first needed",
+  'bots.folder.unread': "The bot's folder could not be read.",
+  'bots.folder.retry': "Try again",
   'bots.folder.worksIn': "Works in",
   'bots.folder.worksInOwn': "A folder of its own in",
   'bots.folder.open': "Open folder",
