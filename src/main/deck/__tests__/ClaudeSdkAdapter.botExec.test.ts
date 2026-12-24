@@ -345,7 +345,9 @@ describe('bot options with commands', () => {
     expect(await pre({ tool_name: 'Grep', tool_input: { pattern: 'x' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('work folders') } });
     expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(dir, 'work', 'Other.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
     expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(work, 'a.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
-    expect(JSON.stringify(o.settings)).toContain(`${work}/**/.env`);
+    // As a rule writes a path: `//c/Users/…` on Windows.
+    const asRule = work.replace(/^([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}`).replace(/\\/g, '/');
+    expect(JSON.stringify(o.settings)).toContain(`${asRule}/**/.env`);
     expect(o.allowedTools).toContain('mcp__wmux__folder_move');
     folderMade = { ok: false, reason: 'no' };
     const none = await botOptions({ exec: true });
