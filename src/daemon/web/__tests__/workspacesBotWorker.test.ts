@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { WebTerminalServer, type WebDeviceResolver } from '../WebTerminalServer';
 import type { DaemonSessionManager } from '../../DaemonSessionManager';
@@ -30,6 +32,7 @@ function live(id: string, workspaceId: string, name: string): Meta {
 describe('botWorker on the phone list routes', () => {
   let sidebar: unknown;
   let desktopAvailable: boolean;
+  let transcript = '';
   let server: WebTerminalServer;
   const sessions: Meta[] = [
     live('s-owner', 'ws-owner', 'App'),
@@ -65,15 +68,16 @@ describe('botWorker on the phone list routes', () => {
       listManagedSessions: () => [],
       listLiveSessions: () => sessions.map((s) => ({ ...s })),
     }) as unknown as DaemonSessionManager;
-    server = new WebTerminalServer({ sessionManager, devices, desktop: () => desktop, log: () => { /* silent */ }, assetsDir: os.tmpdir() });
+    server = new WebTerminalServer({ sessionManager, devices, desktop: () => desktop, log: () => { /* silent */ }, assetsDir: os.tmpdir(),
+      projector: () => ({ sentFileBinding: (id: string) => (id === 's-bot' && transcript ? { transcriptPath: transcript, agentSessionId: 'a', agent: 'claude', generation: 0 } : null), transcriptPath: () => null }) as never });
   });
 
   afterEach(async () => {
     if (server.isRunning) await server.stop();
   });
 
-  const get = async <T,>(route: string): Promise<T> => {
-    const info = await server.start({ port: 0, host: '127.0.0.1', allowInput: false, allowUpload: false });
+  const get = async <T,>(route: string, allowTranscript = false): Promise<T> => {
+    const info = await server.start({ port: 0, host: '127.0.0.1', allowInput: false, allowUpload: false, allowTranscript });
     const res = await fetch(`http://127.0.0.1:${server.status().port}${route}`, { headers: { Authorization: `Bearer ${info.token as string}` } });
     expect(res.status).toBe(200);
     return (await res.json()) as T;
@@ -100,6 +104,30 @@ describe('botWorker on the phone list routes', () => {
     sidebar = { ...(sidebar as object), panes: [...(sidebar as { panes: unknown[] }).panes, { ptyId: 's-bot', workspaceId: 'ws-bot', paneId: 'p-bot' }] };
     await server.stop();
     expect(byId(await sessionRows(), 'id', 's-bot')).toMatchObject({ paneId: 'p-bot', botWorker: { botId: 'bot-1a2b3c4d' } });
+  });
+
+  it('says what the worker did, only with the transcript grant and main\'s word', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-worker-steps-'));
+    transcript = path.join(dir, 't.jsonl');
+    const line = (second: number, name: string, input: object) => `${JSON.stringify({ type: 'assistant', uuid: `u${second}`, timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(), message: { role: 'assistant', content: [{ type: 'tool_use', id: `t${second}`, name, input }] } })}\n`;
+    fs.writeFileSync(transcript, line(1, 'Read', { file_path: '/a/x.ts' }) + line(31, 'Bash', { command: 'npm test --token abc' }));
+    const bare = sidebar as { botWorkers: object[] };
+    const worker = async (showSteps: boolean, grant: boolean) => {
+      sidebar = { ...bare, botWorkers: bare.botWorkers.map((w) => ({ ...w, ...(showSteps ? { showSteps: true } : {}) })) };
+      const row = byId((await get<{ sessions: Array<Record<string, unknown>> }>('/api/sessions', grant)).sessions, 'id', 's-bot');
+      await server.stop();
+      return row?.botWorker as Record<string, unknown>;
+    };
+    try {
+      const shown = await worker(true, true);
+      expect(shown.steps).toEqual({ count: 2, seconds: 30, last: { verb: 'ran', target: 'npm' } });
+      expect(shown).not.toHaveProperty('showSteps');
+      expect(await worker(true, false)).not.toHaveProperty('steps');
+      expect(await worker(false, true)).not.toHaveProperty('steps');
+    } finally {
+      transcript = '';
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('leaves the owner\'s own task its ownerWorkspaceId and nested, with no botWorker', async () => {

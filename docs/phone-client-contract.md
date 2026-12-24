@@ -4716,6 +4716,17 @@ live panes, so its rows still come back. One additive key marks them:
 - `taskId` — optional: the desktop's task record for the workspace
   (`wtask-…`). It is **not** an A2A task id, so it never matches a Fleet
   ticket's or a delegation's `taskId`. Absent until the desktop has the record.
+- `steps` — optional, on `GET /api/sessions` rows only: what the worker did so
+  far, `{ "count": 7, "seconds": 118, "last": { "verb": "ran", "target": "npm" } }`.
+  `count` is its tool calls since its conversation began and `seconds` the time
+  from its first to its newest entry. `last` is the newest call: `verb` is one
+  of `edited`, `ran`, `read`, `searched`, `delegated`, `skill`, `browsed`,
+  `called`, `used` (word an unknown one as `used`), and `target` one line of
+  plain text of at most 48 characters, or `""` when it is not shown (a command
+  gives its program only). While the pane's agent works, `last` is what it does
+  now. Sent only with the transcript grant (`--allow-transcript`), never for a
+  task with a signed-in connection, and left out of a poll that ran out of time:
+  keep the last value shown until the pane stops or a new one comes.
 - Absent means one of: the row is not a bot's worker, the desktop's snapshot
   does not have it yet (no desktop attached, or the first poll after start),
   the desktop's reply was over its size budget (this list is the first thing

@@ -6076,7 +6076,7 @@ function registerRpcHandlers(
     return bridge.snapshot(id, before);
   });
 
-  // A worker's steps, for the owner's window only (shared/workerNow.ts).
+  // A worker's steps, for the owner's window (shared/workerNow.ts).
   const workerSteps = new WorkerStepReader();
   pipeServer.onRpc('daemon.transcript.steps', async (params, ctx) => {
     if (!firstPartyOnly(ctx.clientId, 'steps')) return null;

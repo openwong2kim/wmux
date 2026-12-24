@@ -65,6 +65,6 @@ describe('what a worker does now', () => {
   it('is not used where a bot\'s conversation, its cards or the ledger are written', () => {
     const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f) && !f.includes('__tests__'));
     const using = files.filter((f) => /workerNow'|workerSteps'/.test(readFileSync(join('src', f), 'utf8'))).map((f) => f.replaceAll('\\', '/')).sort();
-    expect(using).toEqual(['daemon/index.ts', 'daemon/transcript/workerSteps.ts', 'renderer/components/Bots/WorkerNow.tsx', 'shared/transcript/turnEvents.ts']);
+    expect(using).toEqual(['daemon/index.ts', 'daemon/transcript/workerSteps.ts', 'daemon/web/WebTerminalServer.ts', 'renderer/components/Bots/WorkerNow.tsx', 'shared/transcript/turnEvents.ts']);
   });
 });
