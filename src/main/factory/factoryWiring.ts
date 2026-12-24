@@ -890,9 +890,12 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     // A bot on My Hermes (myHermesTurn.ts): its 1:1 chat must hold no other
     // bot's or guest's card, and a wake it is not sent says why there.
     postApartResults: (profile, item, factIds, files) => postApartResults({
-      writer: getRoomWriter, task: (id) => getTaskLedger().get(id), fileStore: getRoomFileStore, taskRoot: (id) => botResearchRoot(deps.wmuxDir(), id),
+      writer: getRoomWriter, task: (id) => getTaskLedger().get(id), factTask: (id) => resolveFactsFrom(getFactLog(), [id])[0]?.ref?.taskId ?? null, fileStore: getRoomFileStore, taskRoot: (id) => botResearchRoot(deps.wmuxDir(), id),
     }, profile, item, factIds, files),
-    noteWebApart: (profile, item, conversation) => noteWebApart(getRoomWriter(), profile, item, conversation),
+    noteWebApart: (profile, item, conversation, facts) => {
+      noteWebApart(getRoomWriter(), profile, item, conversation, facts);
+      if (item.reason.kind === 'handoff' || item.reason.kind === 'mention') getHandoffRouter()?.sendBackApart({ workspaceId: profile.workspaceId, botId: profile.id, role: profile.role }, item.reason.handoffId);
+    },
     ownHermesRoomClean: (profile) => ownHermesRoomClean(getRoomWriter(), profile.workspaceId, profile.id),
     noteOwnHermesRefusal: (profile, item, why, code) => {
       noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, {

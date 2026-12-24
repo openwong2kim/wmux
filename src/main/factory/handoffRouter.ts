@@ -695,7 +695,7 @@ export class HandoffRouter {
     if (!h) return null;
     if (h.to.kind === 'bot') noteWordsShown(h.to.botId, h.marks);
     // A signed-in task's data goes to no conversation without its mark.
-    const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? (h.kind === 'answer' ? withoutSignedIn(h) : KEPT_BACK) : h.payload;
+    const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? (h.kind === 'answer' ? withoutSignedIn(h) : keptBack(h)) : h.payload;
     return {
       handoffId: h.id, kind: h.kind, from: this.partyLabel(h.from), title: words.title, body: words.body,
       ...(h.kind === 'answer' ? { ownerWords: true } : {}),
@@ -845,6 +845,21 @@ export class HandoffRouter {
         marks: card.marks ?? null,
       }),
     }));
+  }
+
+  /** A bot kept from signed-in data was not sent what another bot asked of it
+   *  (webApart.ts): the sender is told no, in main's words. */
+  sendBackApart(bot: BotBinding, handoffId: string): void {
+    const h = this.records.get(handoffId);
+    if (!h || h.from.kind !== 'bot' || (h.kind !== 'dispatch' && h.kind !== 'message') || this.answered(h.id)) return;
+    this.route(bot, {
+      kind: 'refusal',
+      title: 'Not taken: this bot needs a new conversation first',
+      body: 'wmux did not send it your words: its conversation may hold signed-in data, and it goes to the web by itself. The owner was told. Do not send it again before the owner says so.',
+      replyTo: h.id,
+      clientHandoffId: `apart:${h.id}`,
+      marks: null,
+    });
   }
 
   private route(sender: BotBinding, spec: RouteSpec): HandoffResult {
@@ -1465,7 +1480,7 @@ export class HandoffRouter {
     // Any bot may read the fact later; the card has the words (writeFactCards).
     // Nor does a bot kept from signed-in data get what may hold some.
     const held = !!h.marks?.maybeSignedIn && !!directed && signedInStaysOut(directed);
-    const words = h.marks?.signedIn || held ? (h.kind === 'answer' || !held ? withoutSignedIn(h) : KEPT_BACK) : h.payload;
+    const words = h.marks?.signedIn || held ? (h.kind === 'answer' || !held ? withoutSignedIn(h) : keptBack(h)) : h.payload;
     const draft: FactDraft = {
       kind,
       at: this.now(),
@@ -2036,10 +2051,14 @@ export class HandoffRouter {
 
 /** What a bot kept from signed-in data (webApart.ts) gets for another bot's
  *  words that may hold some. */
-const KEPT_BACK = {
-  title: 'words wmux kept from you',
-  body: 'The bot that sent this may hold data from a signed-in connection, and you search the web by yourself, so you are not given its words. Tell it so with a refusal: the owner can give you the work directly.',
-};
+function keptBack(h: Handoff): { title: string; body: string } {
+  return {
+    title: 'words wmux kept from you',
+    // Only what asks for an answer is answered: two such bots would go on
+    // telling each other no.
+    body: `The bot that sent this may hold data from a signed-in connection, and you search the web by yourself, so you are not given its words. ${h.kind === 'dispatch' ? 'Tell it so with a refusal: the owner can give you the work directly.' : 'Tell the owner: the card in the room shows them. Send nothing back.'}`,
+  };
+}
 
 /** A handoff's words without what its signed-in conversation wrote: the
  *  owner's own answer stays. */

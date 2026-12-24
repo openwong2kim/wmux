@@ -406,8 +406,9 @@ export interface BotRuntimePorts {
    *  bot is kept from them (webApart.ts postApartResults). */
   postApartResults?: (profile: BotProfile, item: WakeItem, factIds: readonly string[], files: ReadonlyMap<string, WakeTaskFiles>) => void;
   /** Such a bot was not sent a wake: say why in its thread, once for each
-   *  wake, and for facts once for each conversation. */
-  noteWebApart?: (profile: BotProfile, item: WakeItem, conversation: string) => void;
+   *  wake, and for a routine once for each conversation; a bot that asked is
+   *  sent a refusal. */
+  noteWebApart?: (profile: BotProfile, item: WakeItem, conversation: string, facts: readonly Fact[]) => void;
   /** Whether a routine wake of `botId` and its conversation are clean; null
    *  when that cannot be told now (wakeTaint.ts ownerRoutineWakeClean, the
    *  default). */
@@ -569,6 +570,8 @@ export class BotRuntime {
    *  (undefined: it was never saved). */
   private readonly lastOwn = new Map<string, string | undefined>();
   private readonly running = new Map<string, RunningTurn>();
+  /** leaveSignedIn, for a bot whose turn ran then. */
+  private readonly renewAfterTurn = new Set<string>();
   private readonly lastError = new Map<string, { message: string; at: number; code?: EngineErrorCode; account?: string }>();
   private readonly now: () => number;
   private readonly defer: (fn: () => void) => void;
@@ -959,9 +962,28 @@ export class BotRuntime {
       this.lifecycle(botId, 'enabled');
       const live = this.live.get(botId);
       if (live && live.engineKey !== sessionKey(profile) && !this.running.has(botId)) this.endSession(botId);
+      this.leaveSignedIn(profile);
     }
     this.kick();
     this.pushStatus(botId);
+  }
+
+  /** A bot kept from signed-in data (webApart.ts) goes on in a new
+   *  conversation when its own holds some, or may: once it became one (the
+   *  owner's button, a move to Hermes). While a turn runs, at its end. */
+  private leaveSignedIn(profile: BotProfile): void {
+    if (!botWebApart(profile)) return;
+    const botId = profile.id;
+    const live = this.live.get(botId);
+    const rec = this.deps.sessions.get(botId);
+    const holds = live && !live.ephemeral ? conversationMaybeSignedIn(botId) : !!rec && (savedMarks(rec).signedIn || rec.maybeSignedIn === true);
+    if (!holds) return;
+    if (this.running.has(botId)) {
+      this.renewAfterTurn.add(botId);
+      return;
+    }
+    this.endSession(botId);
+    this.deps.sessions.renew(botId, this.now());
   }
 
   /** bot.remove: end the session (its token is revoked), drop its wakes and
@@ -1583,7 +1605,7 @@ export class BotRuntime {
     // And a routine of a bot that may search the web: what it finds stays out
     // of the bot's own conversation. It starts clean, and is judged as the
     // bot's own would be.
-    const cleanOwn = item.reason.kind === 'routine' && profile.web === true && profile.engine.kind === 'claude-sdk' && !guestWake;
+    const cleanOwn = item.reason.kind === 'routine' && ((profile.web === true && profile.engine.kind === 'claude-sdk') || botWebApart(profile)) && !guestWake;
     const ownConversation = guestWake || this.googleWake(item) || look || cleanOwn;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
@@ -1597,7 +1619,7 @@ export class BotRuntime {
       // guest post and the handoff router refuse it before it is queued).
       // A mention is not for the owner's own Hermes either (no handle there).
       const mentionOnOwn = item.reason.kind === 'facts' && item.reason.trigger.kind === 'mention.received' && isOwnHermesEngine(profile.engine);
-      if ((guestWake || ownConversation) && (!botEngineGatesTools(profile.engine) || mentionOnOwn)) {
+      if (ownConversation && !cleanOwn && (!botEngineGatesTools(profile.engine) || mentionOnOwn)) {
         console.warn(`[factory] ${item.id} not run: ${BOT_TAKES_NO_GUEST_WAKES}`);
         // Nothing ran (the engine changed while it waited): its turn is given back.
         if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
@@ -1659,7 +1681,10 @@ export class BotRuntime {
         // A conversation that may hold such data from before gets nothing more.
         if (signedIn !== false || conversationMaybeSignedIn(botId)) {
           for (const by of heldBack(botId)) if (by === 'signedIn' || by === 'maybeSignedIn') noteMarkRefusal(botId, by);
-          ports.noteWebApart?.(profile, item, conversationId(botId) ?? item.id);
+          // Nothing is lost unsaid: the owner sees what it was, and a bot that
+          // asked is told no.
+          const facts = item.reason.kind === 'facts' ? ((this.deps.resolveFacts ?? ports.resolveFacts)?.(item.reason.factIds) ?? []).filter((f) => !inAnotherBotsDm(f.payload?.threadId, botId)) : [];
+          ports.noteWebApart?.(profile, item, conversationId(botId) ?? item.id, facts);
           giveBack();
           unread = true;
           outcome = 'done';
@@ -1826,6 +1851,10 @@ export class BotRuntime {
         }
       }
       this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true, unread);
+      if (this.renewAfterTurn.delete(botId)) {
+        const now = this.deps.store.get(botId);
+        if (now) this.leaveSignedIn(now);
+      }
       if (this.deps.queue.get(item.id)?.state !== 'queued') {
         this.heldAtStart.delete(item.id);
         this.renewedFor.delete(item.id);

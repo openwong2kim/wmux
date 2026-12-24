@@ -168,6 +168,21 @@ describe('handoff.send — addressee, attribution, delivery', () => {
       expect(JSON.stringify(fact)).not.toContain('4411');
       const room = new RoomWriter({ dir: path.join(dir, 'owner-room'), now: () => now, log: () => undefined });
       expect(writeFactCards(room, fact, undefined, (id) => h.router.get(id)).some((c) => c.title.includes('4411'))).toBe(true);
+      // Only what asks for something is to be answered.
+      const m = h.router.send(binding(b), { kind: 'message', toBotId: a.id, title: 'About 4411', body: 'x' });
+      if (!m.ok) throw new Error(m.message);
+      expect(h.router.summarize(m.handoffId)?.body).toContain('Send nothing back');
+      // Not sent to it at all: the sender is told no once, in clean words, and a no is not answered.
+      const woke = h.wakes.length;
+      h.router.sendBackApart(binding(a), r.handoffId);
+      h.router.sendBackApart(binding(a), r.handoffId);
+      await settle();
+      const back = h.router.list({}).filter((x) => x.kind === 'refusal');
+      expect(back).toEqual([expect.objectContaining({ replyTo: r.handoffId, to: expect.objectContaining({ botId: b.id }) })]);
+      expect(back[0].marks).toBeUndefined();
+      expect(h.wakes.slice(woke).map((w) => w.botId)).toEqual([b.id]);
+      h.router.sendBackApart(binding(b), back[0].id);
+      expect(h.router.list({}).filter((x) => x.kind === 'refusal')).toHaveLength(1);
       // Any other bot gets them as before.
       setSignedInStaysOut(null);
       expect(h.router.summarize(r.handoffId)?.title).toBe('Chase Acme about invoice 4411');

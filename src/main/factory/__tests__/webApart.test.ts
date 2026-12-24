@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
+import type { Fact } from '../../../shared/facts';
 import type { LedgerEntry } from '../../../shared/ledger';
 import { phoneRoomCard } from '../../../shared/phoneRooms';
 import type { WakeItem } from '../../../shared/wake';
@@ -50,10 +51,12 @@ describe('postApartResults', () => {
     });
     const rows: Record<string, Partial<LedgerEntry>> = {
       mail: { id: 'mail', title: 'Read the mail', status: 'completed', summary: 'Two invoices are due.' },
+      busy: { id: 'busy', title: 'Look it up', status: 'working' },
       none: { id: 'none', title: 'Nothing', status: 'failed' },
     };
     const ports = {
       writer: () => ({ post }),
+      factTask: (id: string) => (id === 'pane.idle:p:1' ? 'busy' : null),
       task: (id: string) => (rows[id] as LedgerEntry | undefined) ?? null,
       fileStore: () => ({
         copyIn: (_ws: string, source: string) => (source.endsWith('bad') ? { ok: false, reason: 'outside', message: 'no' } : { ok: true, file: { id: `f-${source}`, name: 'x', size: 1, mediaType: 'text/plain' } }) as never,
@@ -117,17 +120,22 @@ describe('postApartResults', () => {
 
   it('says so when there is no report or no task to name, and fails when a card is not written', () => {
     const { cards, ports } = rig();
-    postApartResults(ports, profile, item, ['task.failed:none@1', 'gone'], new Map());
-    expect(cards.map((c) => c.notice?.code)).toEqual(['task.apartEmpty', 'task.apartUnknown']);
+    postApartResults(ports, profile, item, ['task.failed:none@1', 'gone', 'pane.idle:p:1'], new Map());
+    expect(cards.map((c) => c.notice?.code)).toEqual(['task.apartEmpty', 'task.apartUnknown', 'task.apartWaiting']);
     expect(() => postApartResults({ ...ports, writer: () => null }, profile, item, ['gone'], new Map())).toThrow();
   });
 
-  it('the note of a refused wake is one for each, but for facts one for each conversation', () => {
+  it('the note of a refused wake is one for each, but for a routine one for each conversation, with what its facts told', () => {
     const { cards, post } = rig();
     const human = (id: string) => ({ id, threadId: 'general', reason: { kind: 'human', text: 'x', source: 'desktop' } }) as unknown as WakeItem;
     const answer = { ...human('h'), reason: { kind: 'handoff', handoffId: 'h-1' } } as unknown as WakeItem;
-    for (const w of [human('a'), human('b'), answer, item, { ...item, id: 'w-9' }]) noteWebApart({ post }, profile, w, 'c-1');
+    const routine = (id: string) => ({ ...human(id), reason: { kind: 'routine', routineId: 'r', dueAt: 1 } }) as unknown as WakeItem;
+    for (const w of [human('a'), human('b'), answer, routine('r1'), routine('r2')]) noteWebApart({ post }, profile, w, 'c-1');
     expect(cards).toHaveLength(4);
+    const facts = [{ kind: 'pr.opened', ref: { pr: 12 }, payload: { title: 'Fix it' } }, { kind: 'task.done', ref: { taskId: 't' }, payload: { title: 'Build', summary: 'All  green.' } }] as unknown as Fact[];
+    noteWebApart({ post }, profile, item, 'c-1', facts);
+    noteWebApart({ post }, profile, { ...item, id: 'w-9' }, 'c-1', facts.slice(1));
+    expect(cards.slice(4).map((c) => c.body)).toEqual(['- pr.opened #12: Fix it\n- task.done: Build\n  All green.', '- task.done: Build\n  All green.']);
     expect(cards[0].notice).toEqual({ code: 'wake.apart', args: { bot: 'Hermes' } });
   });
 });

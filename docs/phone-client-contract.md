@@ -5373,7 +5373,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `task.apartEmpty` | `title` string | `"{title}": its worker wrote no report. This bot goes to the web by itself, so it was not told.` | As `task.apart`, with no report to show. |
 | `task.apartWaiting` | `title` string | `"{title}": its worker is waiting for an answer. This bot goes to the web by itself, so it was not told. Answer in the worker's pane.` | As `task.apart`; the body is the worker's question. |
 | `task.apartUnknown` | — | `This bot was not told of some of its work: wmux could not check whether it used a signed-in connection. Look at its workers.` | — |
-| `wake.apart` | `bot` string | `{bot} was not sent this: its conversation may hold signed-in data, and it goes to the web by itself. Start a new conversation with it.` | — |
+| `wake.apart` | `bot` string | `{bot} was not sent this: its conversation may hold signed-in data, and it goes to the web by itself. Start a new conversation with it.` | The body, when there is one, is what it was not told. |
 | `task.failed` | `title` string | `Task failed: {title}` | — |
 | `task.cancelled` | `title` string | `Task cancelled: {title}` | — |
 | `task.stoppedByOwner` | `title` string | `Task cancelled · stopped by owner: {title}` | — |

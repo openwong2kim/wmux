@@ -2359,6 +2359,7 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
   function apartRig(web = true) {
     const taken: Array<{ ids: readonly string[]; files: number }> = [];
     const notes: string[] = [];
+    const told: number[] = [];
     const offers: string[] = [];
     const ended: string[] = [];
     const prompted: string[][] = [];
@@ -2372,12 +2373,12 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
       wakeTainted: () => false,
       wakeSignedIn: (item) => item.reason.kind === 'facts' && (item.reason.factIds.some((f) => f.includes('mail')) ? true : item.reason.factIds.some((f) => f === 'gone') ? 'unknown' : false),
       postApartResults: (_p, _i, ids, files) => { taken.push({ ids, files: files.size }); },
-      noteWebApart: (_p, _i, conversation) => { notes.push(conversation); },
+      noteWebApart: (_p, _i, conversation, facts) => { notes.push(conversation); told.push(facts.length); },
       offerFreshRun: (_p, item) => { offers.push(item.id); },
       onTurnDone: (_p, item) => { ended.push(item.id); },
     });
     const facts = (...factIds: string[]) => must(r.queue.enqueue({ botId: res.bot.id, workspaceId: 'ws-1', reason: { kind: 'facts', factIds, trigger: { kind: 'task.done' } }, priority: 1, threadId: `dm:${res.bot.id}` }));
-    return { ...r, id: res.bot.id, taken, notes, offers, ended, facts, prompted };
+    return { ...r, id: res.bot.id, taken, notes, told, offers, ended, facts, prompted };
   }
 
   it('is not told what a signed-in task reported: the owner is, and the bot gets the rest of the wake', async () => {
@@ -2421,6 +2422,62 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
     expect(r.ended).toHaveLength(1);
     expect(r.queue.get(again.id)?.state).toBe('done');
     expect(r.store.get(r.id)?.parked).toBeUndefined();
+  });
+
+  it('a routine runs in a conversation of its own, and what it reads online leaves the bot\'s own unmarked', async () => {
+    const r = apartRig();
+    r.runtime.wake(r.id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    const main = r.sessions.get(r.id);
+    const item = must(r.queue.enqueue({ botId: r.id, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-1', dueAt: clock }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect(r.adapters.at(-1)!.started?.resumeSessionId).toBeUndefined();
+    markConversation(r.id, 'tainted');
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.queue.get(item.id)?.state).toBe('done');
+    expect(r.sessions.get(r.id)).toEqual(main);
+    expect(r.notes).toEqual([]);
+  });
+
+  it('starts a new conversation once it is marked, by the button or by a move, when the present one may hold signed-in data', async () => {
+    const r = apartRig(false);
+    const rec = (over: Record<string, unknown>) => r.sessions.set(r.id, { sessionId: 's-old', tainted: false, signedIn: false, updatedAt: clock, ...over });
+    const press = () => { r.store.update(r.id, { web: true }); r.runtime.profileChanged(r.id); };
+    // Not marked: left as it is.
+    rec({ signedIn: true });
+    r.runtime.profileChanged(r.id);
+    expect(r.sessions.get(r.id)?.sessionId).toBe('s-old');
+    press();
+    expect(r.sessions.get(r.id)).toBeNull();
+    rec({ maybeSignedIn: true });
+    r.runtime.profileChanged(r.id);
+    expect(r.sessions.get(r.id)).toBeNull();
+    // One that read outside text only goes on.
+    rec({ tainted: true });
+    r.runtime.profileChanged(r.id);
+    expect(r.sessions.get(r.id)?.sessionId).toBe('s-old');
+    // A bot that moves to Hermes, in a turn: at its end.
+    r.store.update(r.id, { engine: { kind: 'claude-sdk' } });
+    r.sessions.delete(r.id);
+    r.runtime.wake(r.id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    markConversation(r.id, 'signedIn');
+    const old = conversationId(r.id);
+    r.store.update(r.id, { engine: HERMES });
+    r.runtime.profileChanged(r.id);
+    expect(conversationId(r.id)).toBe(old);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.sessions.get(r.id)).toBeNull();
+    r.runtime.wake(r.id, { text: 'and now', threadId: 'general' });
+    await settle(10);
+    expect(conversationMarks(r.id)).toEqual({ tainted: false, signedIn: false });
+    expect(r.notes).toEqual([]);
+    r.adapters.at(-1)!.end();
+    await settle(10);
   });
 
   it('is not shown even the title of its own routine\'s card that may hold signed-in data', async () => {
