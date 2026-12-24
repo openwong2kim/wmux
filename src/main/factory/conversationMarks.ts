@@ -311,7 +311,9 @@ export function heldBack(botId: string): ReadonlySet<HeldBack> {
 /** What bot `botId` is told when its conversation, holding data from a
  *  signed-in task, asks to move it somewhere: `what` names the refused act. */
 export function signedInRefusal(what: string, botId: string, note = true): string {
-  if (note) noteMarkRefusal(botId, 'signedIn');
+  // Of the two notes, the one this conversation has (heldBack): it is
+  // compared with what the turn started with.
+  if (note) noteMarkRefusal(botId, conversationSignedIn(botId) ? 'signedIn' : 'maybeSignedIn');
   return `this conversation holds data from a signed-in task, so it can't ${what}; reply to the owner in your 1:1 instead (room_post with thread_id "dm:${botId}")`;
 }
 
