@@ -117,6 +117,16 @@ describe('the fix-cycle cap in the failing sink', () => {
     expect(prCiEmits()).toBe(0);
   });
 
+  it('Resume does not say "CI failed" when the last reading was only a cancelled check', async () => {
+    routers[0].failing(red('a'));
+    routers[0].failing(red('b'));
+    routers[0].cancelled(red('c'));
+    const resume = handler(IPC.PR_CI_TODO_RESUME);
+    vi.clearAllMocks();
+    expect(await resume({}, URL)).toBe(true);
+    expect(ownerEvent).not.toHaveBeenCalled();
+  });
+
   it('Resume tells nobody about a PR that merged meanwhile', async () => {
     routers[0].failing(red('a'));
     routers[0].failing(red('b'));

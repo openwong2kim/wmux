@@ -82,7 +82,7 @@ async function readRequiredFailing(cwd: string | undefined, url: string, number:
 // A cwd or branch change drops the proof at once and bumps the pane's
 // generation, so a poll lookup that started before the change cannot put the
 // old PR back when it lands.
-const prByPty = new Map<string, { number: number; url: string }>();
+const prByPty = new Map<string, PrStatus>();
 const prGeneration = new Map<string, number>();
 
 function invalidatePrProof(ptyId: string): void {
@@ -92,7 +92,8 @@ function invalidatePrProof(ptyId: string): void {
 
 /** The PR the pane's checkout showed on the last poll tick, or null. */
 export function currentPrOfPty(ptyId: string): { number: number; url: string } | null {
-  return prByPty.get(ptyId) ?? null;
+  const pr = prByPty.get(ptyId);
+  return pr ? { number: pr.number, url: pr.url } : null;
 }
 
 /**
@@ -300,6 +301,9 @@ async function buildMetadataPayload(ptyId: string): Promise<MetadataUpdatePayloa
   if (ports !== undefined) payload.listeningPorts = ports;
   if (gitBranch) {
     payload.pr = await prStatusCache.get(cwd, gitBranch);
+    // A failed lookup (network, auth, gh missing) says nothing: the pane keeps
+    // the PR it last showed on this branch, and a notice queued for it stays.
+    if (!payload.pr && prStatusEnabled() && prStatusCache.lookupFailed(cwd, gitBranch)) payload.pr = prByPty.get(ptyId) ?? null;
     // Rides the same 5 s tick behind a 15 s TTL — one git subprocess per
     // repo per TTL window (same cost discipline as the gh cache above).
     payload.gitSync = await gitSyncStatusCache.get(cwd);
@@ -383,7 +387,7 @@ export async function runMetadataPollTick(
     if (!payload) continue;
     if ((prGeneration.get(ptyId) ?? 0) === generation) {
       if (payload.pr && typeof payload.pr.number === 'number' && payload.pr.url) {
-        prByPty.set(ptyId, { number: payload.pr.number, url: payload.pr.url });
+        prByPty.set(ptyId, payload.pr);
       } else {
         prByPty.delete(ptyId);
       }
@@ -393,7 +397,7 @@ export async function runMetadataPollTick(
     // metadata broadcast below.
     // With "Show pull request status" off no PR was looked up: a null here is
     // not "the PR is gone", so the routers keep what they last knew.
-    // Nor is a null from a failed lookup (network, auth, gh missing).
+    // Nor is a null from a failed lookup, where no PR was known before.
     const lookupFailed = !payload.pr && !!payload.cwd && !!payload.gitBranch && prStatusCache.lookupFailed(payload.cwd, payload.gitBranch);
     if (prStatusEnabled() && !lookupFailed) {
       notePrCiObservation(ptyId, payload.pr ?? null);
@@ -541,7 +545,10 @@ export function registerMetadataHandlers(
     (e) => toOwner('pr.checks_passed', e),
     // Not a failed push: no fix cycle is counted. A PR whose nudges are paused stays quiet.
     (e) => {
-      if (prFixCycles !== fixCycles || fixCycles.state(e.url)?.paused) return false;
+      if (prFixCycles !== fixCycles) return false;
+      // The last reading is no failure any more: "Resume nudges" must not say so.
+      lastCiFailed.delete(e.url);
+      if (fixCycles.state(e.url)?.paused) return false;
       nudgeCi(e, true);
       return true;
     },

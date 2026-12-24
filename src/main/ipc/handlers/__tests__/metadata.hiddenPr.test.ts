@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import type { PTYManager } from '../../../pty/PTYManager';
-import { registerMetadataHandlers, removeBranch, removeCwd, runHiddenPrTick, updateBranch, updateCwd } from '../metadata.handler';
+import { currentPrOfPty, registerMetadataHandlers, removeBranch, removeCwd, runHiddenPrTick, updateBranch, updateCwd } from '../metadata.handler';
 
 vi.mock('electron', () => ({
   ipcMain: { removeHandler: vi.fn(), handle: vi.fn(), on: vi.fn(), removeAllListeners: vi.fn() },
@@ -116,6 +116,21 @@ describe('hidden-window PR routers', () => {
     lookupFailed.mockReturnValue(false);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(ciNote).toHaveBeenCalledWith('pty-h1', null);
+  });
+
+  it('visible: a failed lookup keeps the PR the pane last showed, until its branch changes', async () => {
+    updateCwd('pty-h1', '/repo');
+    updateBranch('pty-h1', 'feat/e');
+    await vi.advanceTimersByTimeAsync(5_000);
+    prGet.mockResolvedValue(null);
+    lookupFailed.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(currentPrOfPty('pty-h1')).toEqual({ number: 7, url: PR.url });
+    expect(send.mock.calls.every(([, p]) => (p as { pr: unknown }).pr !== null)).toBe(true);
+    updateBranch('pty-h1', 'feat/f');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(currentPrOfPty('pty-h1')).toBeNull();
+    lookupFailed.mockReturnValue(false);
   });
 
   it('hidden: a PR that changed since the last visible poll is left alone', async () => {

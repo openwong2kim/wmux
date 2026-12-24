@@ -161,7 +161,7 @@ describe('PrCiRouter — checks passed (the PR owner nudge pointer)', () => {
 
 describe('PrCiRouter — merged, closed and cancelled', () => {
   const HEAD = 'aaa1111';
-  function rig(resolve: () => string | null = () => 'ws-1') {
+  function rig(resolve: () => string | null | Promise<string> = () => 'ws-1') {
     const said: string[] = [];
     const paused = { on: false };
     const log = (what: string) => (e: PrCiEmit) => { said.push(`${what} ${e.headSha}`); };
@@ -214,6 +214,16 @@ describe('PrCiRouter — merged, closed and cancelled', () => {
     await see('failing', cancelled('settled'));
     await see('failing', cancelled('settled'));
     expect(said).toEqual([`cancelled ${HEAD}`]);
+  });
+
+  it('says nothing about it when a newer reading came in while the workspace was looked up', async () => {
+    let answer: (ws: string) => void = () => undefined;
+    const { said, see } = rig(() => new Promise<string>((r) => { answer = r; }));
+    const first = see('failing', cancelled('settled'));
+    await see('failing', { state: 'merged' });
+    answer('ws-1');
+    await first;
+    expect(said).toEqual([]);
   });
 
   it('tries again when the workspace did not resolve', async () => {

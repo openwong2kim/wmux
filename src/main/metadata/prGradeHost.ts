@@ -106,12 +106,13 @@ export function startPrGrading(deps: PrGradeHostDeps): () => void {
     record: async (taskId, url, grade) => {
       const kept = await deps.recordPrGrade(taskId, url, grade);
       if (!kept) return false;
+      if (over.has(url)) deps.notRed(url);
       // A repeat (a task joining, or a completion after its report) changes
       // nothing: a dismissed to-do is not brought back.
       if (!kept.changed) return true;
       const row = kept.entry;
-      if (grade.grade !== 'red' || over.has(url)) deps.notRed(url);
-      else deps.red({ url, prNumber: grade.prNumber, headSha: grade.headSha, failing: grade.failing ?? [], taskTitle: row.title });
+      if (grade.grade !== 'red') deps.notRed(url);
+      else if (!over.has(url)) deps.red({ url, prNumber: grade.prNumber, headSha: grade.headSha, failing: grade.failing ?? [], taskTitle: row.title });
       if (row.dispatch?.origin.kind === 'bot') deps.botTaskChanged();
       return true;
     },

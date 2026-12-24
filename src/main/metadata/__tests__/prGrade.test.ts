@@ -219,11 +219,11 @@ describe('startPrGrading', () => {
     expect(listener).toBeNull();
   });
 
-  it('a merged PR keeps its red grade and gets no to-do', async () => {
+  it.each([true, false])('a merged PR keeps its red grade and has no to-do (grade changed: %s)', async (changed) => {
     let listener: ((t: { entry: LedgerEntry; to: LedgerEntry['status']; report?: { summary?: string } }) => void) | null = null;
     const red = vi.fn();
     const notRed = vi.fn();
-    const recordPrGrade = vi.fn(async () => ({ entry: row(), changed: true }));
+    const recordPrGrade = vi.fn(async () => ({ entry: row(), changed }));
     const laneFacts = vi.fn(async () => ({ ok: true as const, value: { ...facts([check('lint', 'fail')], { state: 'MERGED' }), number: 42 } as never }));
     const stop = startPrGrading({
       onTransition: (fn) => { listener = fn; return () => undefined; },

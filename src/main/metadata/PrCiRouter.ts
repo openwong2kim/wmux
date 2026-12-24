@@ -137,7 +137,7 @@ export class PrCiRouter {
   }
 
   /** Tell a pane once per head commit that a check was cancelled. A workspace
-   *  that did not resolve leaves the head untold, so the next tick tries again. */
+   *  that did not resolve, or a newer reading, leaves the head untold. */
   private async noteCancelled(ptyId: string, pr: PrStatus | null): Promise<void> {
     if (!this.emitCancelled || !pr || typeof pr.number !== 'number' || !pr.url) return;
     const head = `${pr.url}@${pr.headSha ?? ''}`;
@@ -147,6 +147,9 @@ export class PrCiRouter {
     try {
       const workspaceId = await this.resolveWorkspaceId(ptyId);
       if (!workspaceId) throw new Error('unresolved');
+      // A newer reading came in meanwhile: this one is not true any more.
+      const now = this.last.get(ptyId);
+      if (now?.checks !== 'cancelled' || now.prNumber !== pr.number || now.headSha !== pr.headSha) throw new Error('outdated');
       const sent = this.emitCancelled({ workspaceId, ptyId, prNumber: pr.number, url: pr.url, ...(pr.headSha ? { headSha: pr.headSha } : {}) });
       if (!sent) told.delete(head);
     } catch {
