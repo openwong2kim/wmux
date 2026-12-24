@@ -6,7 +6,8 @@
 // approval card, approved with an update waiting, changed on disk since
 // approval (so not loaded), archived — and every one
 // not archived has Archive. Approving and denying happen on the card, where
-// the change is shown; the profile lists, shows a skill's text (its name
+// the change is shown (one too long for a card, in SkillWindow.tsx, which also
+// gives a skill to other bots and goes one version back); the profile lists, shows a skill's text (its name
 // opens it) and archives. Teach a skill opens the bot's chat with a starting
 // sentence in the composer, for the owner to finish and send. Ready-made
 // skills lists the ones that come with wmux (shared/botEverydaySkills.ts):
@@ -21,9 +22,10 @@ import { useStore } from '../../stores';
 import { isOwnHermesEngine } from '../../../shared/bot';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
+import { SkillWindow, skillWindowPort, type SkillWindowPort } from './SkillWindow';
 import { timeAgo } from '../../utils/timeAgo';
 import { BOT_EVERYDAY_SKILL_NAMES, type BotEverydaySkillName } from '../../../shared/botEverydaySkills';
-import type { BotSkillView, SkillArchiveRequest, SkillArchiveResult, SkillListResult, SkillOfferRequest, SkillOfferResult, SkillText, SkillViewRequest, SkillViewResult } from '../../../shared/botSkill';
+import type { BotSkillView, SkillArchiveRequest, SkillArchiveResult, SkillListResult, SkillOfferRequest, SkillOfferResult, SkillReviewView, SkillText, SkillWindowOpenRequest, SkillViewRequest, SkillViewResult } from '../../../shared/botSkill';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -33,6 +35,7 @@ export interface BotSkillPort {
   view(req: SkillViewRequest): Promise<SkillViewResult>;
   archive(req: SkillArchiveRequest): Promise<SkillArchiveResult>;
   offer?(req: SkillOfferRequest): Promise<SkillOfferResult>;
+  window?: SkillWindowPort;
 }
 
 const UNAVAILABLE = { ok: false as const, error: 'Skills are not available in this build.' };
@@ -40,12 +43,14 @@ const UNAVAILABLE = { ok: false as const, error: 'Skills are not available in th
 function bridgePort(): BotSkillPort {
   const api = (globalThis as { electronAPI?: { factory?: { skills?: Partial<BotSkillPort> } } }).electronAPI;
   const b = api?.factory?.skills;
+  const win = skillWindowPort();
   return {
     available: !!b?.list && !!b.archive,
     list: (botId) => b?.list?.(botId) ?? Promise.resolve(UNAVAILABLE),
     view: (req) => b?.view?.(req) ?? Promise.resolve(UNAVAILABLE),
     archive: (req) => b?.archive?.(req) ?? Promise.resolve(UNAVAILABLE),
     ...(b?.offer ? { offer: (req: SkillOfferRequest) => b.offer?.(req) ?? Promise.resolve(UNAVAILABLE) } : {}),
+    ...(win ? { window: win } : {}),
   };
 }
 
@@ -61,21 +66,21 @@ export function setBotSkillPort(next: BotSkillPort | null): void {
   port = next;
 }
 
-/** One bot's skills, re-read on every bot event (main pushes
+/** One bot's skills and its proposals to read, re-read on every bot event (main pushes
  *  `skills-changed` there). */
-export function useBotSkills(botId: string, p: BotSkillPort = getBotSkillPort()): BotSkillView[] {
-  const [skills, setSkills] = useState<BotSkillView[]>([]);
+export function useBotSkills(botId: string, p: BotSkillPort = getBotSkillPort()): { skills: BotSkillView[]; reviews: SkillReviewView[] } {
+  const [got, setGot] = useState<{ skills: BotSkillView[]; reviews: SkillReviewView[] }>({ skills: [], reviews: [] });
   const reload = useCallback(() => {
     if (!p.available) return;
     p.list(botId).then((r) => {
-      if (r?.ok) setSkills(r.skills);
+      if (r?.ok) setGot({ skills: r.skills, reviews: r.reviews ?? [] });
     }, () => undefined);
   }, [p, botId]);
   useEffect(() => {
     reload();
     return getFactoryBotPort().subscribe(reload);
   }, [reload]);
-  return skills;
+  return got;
 }
 
 /** Where a skill stands, in the owner's words. Pure. */
@@ -119,7 +124,7 @@ function SkillFilesText({ title, text, testId }: { title: string; text: SkillTex
 
 /** What one skill says: the approved text and, when an update waits, the
  *  proposed one. Read when it opens and again on every bot event. */
-function BotSkillDialog({ botId, name, port: p, t, onClose }: { botId: string; name: string; port: BotSkillPort; t: T; onClose: () => void }): React.ReactElement {
+function BotSkillDialog({ botId, name, back, port: p, t, onClose, onWindow }: { botId: string; name: string; back?: { version: string }; port: BotSkillPort; t: T; onClose: () => void; onWindow?: (kind: 'give' | 'back') => void }): React.ReactElement {
   const doneRef = useRef<HTMLButtonElement>(null);
   const [res, setRes] = useState<SkillViewResult | null>(null);
   useEffect(() => {
@@ -155,6 +160,8 @@ function BotSkillDialog({ botId, name, port: p, t, onClose }: { botId: string; n
         )}
       </DialogBody>
       <DialogFooter>
+        {onWindow && back && <Button size="md" variant="ghost" data-testid="bot-skill-back" onClick={() => onWindow('back')}>{t('bots.skillWindow.back', { version: back.version })}</Button>}
+        {onWindow && s?.state === 'approved' && res?.ok && res.approved && <Button size="md" variant="secondary" data-testid="bot-skill-give" onClick={() => onWindow('give')}>{t('bots.skillWindow.give')}</Button>}
         <Button ref={doneRef} size="md" variant="primary" data-testid="bot-skill-done" onClick={onClose}>{t('bots.memoryHistory.done')}</Button>
       </DialogFooter>
     </Dialog>
@@ -221,7 +228,7 @@ function EverydaySkillsDialog({ row, skills, port: p, t, onClose }: { row: Facto
 
 export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: FactoryBotRow; t: T; port?: BotSkillPort }): React.ReactElement | null {
   const botId = row.bot.id;
-  const skills = useBotSkills(botId, p);
+  const { skills, reviews } = useBotSkills(botId, p);
   const [error, setError] = useState<string | null>(null);
   // The skill whose Archive is in flight: the buttons wait for its answer
   // (the ref holds it between a click and the next render).
@@ -229,6 +236,7 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
   const inFlight = useRef(false);
   const [open, setOpen] = useState<string | null>(null);
   const [readyMade, setReadyMade] = useState(false);
+  const [win, setWin] = useState<SkillWindowOpenRequest | null>(null);
   if (!p.available) return null;
   const archive = (name: string) => {
     if (inFlight.current) return;
@@ -246,7 +254,17 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
     <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-skills>
       <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('botsPage.profile.skills')}</span>
       <div className="min-w-0 flex-1">
-        {skills.length === 0 && <p className="text-[var(--text-muted)]">{t('botsPage.profile.skillsEmpty')}</p>}
+        {p.window && reviews.length > 0 && (
+          <ul className="space-y-0.5">
+            {reviews.map((r) => (
+              <li key={r.id} data-skill-to-read={r.name} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate py-0.5 text-[var(--text-muted)]" title={r.description}>{`${r.name} · ${t('bots.skillWindow.waits', { version: r.version })}`}</span>
+                <Button size="sm" variant="secondary" data-testid={`bot-skill-read-${r.name}`} aria-haspopup="dialog" onClick={() => setWin({ kind: 'review', id: r.id })}>{t('bots.skillWindow.openToRead')}</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {skills.length === 0 && reviews.length === 0 && <p className="text-[var(--text-muted)]">{t('botsPage.profile.skillsEmpty')}</p>}
         <ul className="space-y-0.5">
           {sortSkillsForProfile(skills).map((s) => {
             const usage = skillUsageText(s, t);
@@ -304,7 +322,8 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
           </div>
         )}
         {readyMade && <EverydaySkillsDialog row={row} skills={skills} port={p} t={t} onClose={() => setReadyMade(false)} />}
-        {open && <BotSkillDialog key={open} botId={botId} name={open} port={p} t={t} onClose={() => setOpen(null)} />}
+        {open && <BotSkillDialog key={open} botId={botId} name={open} back={skills.find((s) => s.name === open)?.earlier} port={p} t={t} onClose={() => setOpen(null)} {...(p.window ? { onWindow: (kind: 'give' | 'back') => { setOpen(null); setWin({ kind, botId, name: open }); } } : {})} />}
+        {win && p.window && <SkillWindow req={win} port={p.window} t={t} onClose={() => setWin(null)} />}
       </div>
     </div>
   );

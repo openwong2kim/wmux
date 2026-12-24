@@ -158,4 +158,26 @@ describe('BotSkills', () => {
     expect(keptDraft('general')).toBe('');
     __resetDraftsForTesting();
   });
+
+  it('a long proposal opens to read; a skill\'s text leads to giving it and to the version before', async () => {
+    const windowOpen = vi.fn(async () => ({ ok: false as const, error: 'gone' }));
+    const skill: BotSkillView = { name: 'report', state: 'approved', version: '1.1.0', updatedAt: 1, earlier: { version: '1.0.0', at: 1 } };
+    const port: BotSkillPort = {
+      available: true, archive: async () => ({ ok: false, error: '' }), view: async () => ({ ok: true, skill, approved: { content: 'x', references: [] } }),
+      list: async () => ({ ok: true, skills: [skill], reviews: [{ id: 'skr-1', name: 'guide', version: '1.0.0', description: 'd', at: 1 }] }),
+      window: { windowOpen, windowDecide: async () => ({ ok: false, error: '' }) },
+    };
+    const click = (id: string) => act(async () => (document.querySelector(`[data-testid="${id}"]`) as HTMLButtonElement).click());
+    await act(async () => root.render(<BotSkills row={row} t={t} port={port} />));
+    await click('bot-skill-read-guide');
+    expect(windowOpen).toHaveBeenLastCalledWith({ kind: 'review', id: 'skr-1' });
+    expect(document.querySelector('[data-testid="skill-window"]')?.textContent).toContain('gone');
+    await click('skill-window-close');
+    for (const kind of ['give', 'back']) {
+      await click('bot-skill-open-report');
+      await click(`bot-skill-${kind}`);
+      expect(windowOpen).toHaveBeenLastCalledWith({ kind, botId: 'bot-0000000a', name: 'report' });
+      await click('skill-window-close');
+    }
+  });
 });

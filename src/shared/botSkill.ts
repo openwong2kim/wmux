@@ -171,6 +171,16 @@ export type SkillListResult = { ok: true; skills: BotSkillView[]; reviews?: Skil
 export interface SkillArchiveRequest { botId: string; name: string; }
 export type SkillArchiveResult = { ok: true; skill: BotSkillView } | { ok: false; error: string };
 
+/** wmux's own sentences on a skill's approval card, as the card stores them.
+ *  The app shows them in its language (roomFormat.ts skillCardText). */
+export const SKILL_CARD_LINES = {
+  add: 'Approve to load this skill in the bot\'s wakes and its workers; Deny archives it.',
+  update: 'Approve to load this version in place of the approved one; Deny keeps the approved one and archives this proposal.',
+  template: 'This skill comes with the recipe you picked. Nothing loads until you approve it.',
+  everyday: 'You picked this skill for the bot. Nothing loads until you approve it.',
+  ownerAsked: 'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
+} as const;
+
 /** The window a long skill is approved in (main/factory/skillReviews.ts). */
 export const SKILL_WINDOW_LIMITS = {
   /** Long proposals one bot may have waiting. */

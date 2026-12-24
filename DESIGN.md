@@ -927,14 +927,27 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   an approval card in the bot's 1:1. One that waits says so in muted text, and
   the footer then has Open the chat; one the bot has shows Try it (ghost),
   which puts an example sentence in the composer. A My Hermes bot, which
-  proposes no skills, has neither button. There is no Approve on the settings page: a proposal is decided on its
+  proposes no skills, has neither button. A proposal is decided on its
   approval card in the chat, the same card as every other approval
   (Approve / Deny, no Always allow — a rule never covers a skill, and the
   owner's typed "ok" does not approve one), titled "Add the skill <name>
   <version>?" or "Update the skill …", its body the bot's one line, what
   Approve and Deny do, then the change as a `diff` code block (removed
-  lines `- `, added `+ `), always whole: a proposal whose change would not
-  fit the card is refused to the bot, never cut. In a conversation that has
+  lines `- `, added `+ `), always whole, never cut; the card's title and
+  wmux's own sentences are in the app's language, the text stays as written.
+  A proposal too long for a card has none: a system line in the chat and a row
+  above the skills list each have a small neutral **Open to read**, which opens
+  the skill window, a Dialog (640px) that says wmux cannot judge an
+  instruction, then shows one file at a time as plain text in a mono block that
+  scrolls. Its files are neutral toggle chips with their size, "not opened"
+  until opened, and What changes comes first when the bot has a version. Under it,
+  a checkbox per bot with what it has now; only the proposing bot starts
+  ticked. The footer says how many files are left to open; Approve (the one
+  primary) works once none is and a bot is ticked. Deny is beside it, Not now
+  leaves the proposal waiting. A bot that did not get it is a red line in
+  place of the text. The Dialog with a skill's text leads to the same window
+  twice: **Give to other bots** (secondary), and **Back to <version>** (ghost)
+  when the version before is kept. In a conversation that has
   read outside text, only a new skill the owner's own message asked for gets
   a card: it starts with why it is asked and the owner's message, then shows
   SKILL.md and each reference whole in fences of their own.

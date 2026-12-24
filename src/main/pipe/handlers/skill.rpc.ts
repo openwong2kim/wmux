@@ -219,7 +219,7 @@ export function postSkillToReadCard(writer: Pick<RoomWriter, 'append'> | null, w
     kind: 'fact',
     actor: { kind: 'system' },
     title: `A skill waits for you to read it: ${r.name} ${r.version}`,
-    body: 'It is too long for an approval card. Nothing of it loads until you approve it on the bot\'s settings page, in wmux on this computer.',
+    body: 'It is too long for an approval card. Nothing of it loads until you open it, read it and approve it in wmux on this computer.',
     notice: { code: 'skill.toRead', args: { skill: r.name, version: r.version, review: r.id } },
   });
 }

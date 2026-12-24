@@ -55,6 +55,7 @@
 // in a group suggests its bots.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
+import { SkillWindow, skillWindowPort } from './SkillWindow';
 import { dmThreadBot, dmThreadId, groupThreadGroup, isRerunCard, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
@@ -415,7 +416,7 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
   // one superseded it, the bots were turned off): the body comes back.
   useEffect(() => { if (!answers) setEditing(false); }, [answers]);
   const isPlan = card.kind === 'plan';
-  const shown = ownerCardText(card, ctx.botNames, ctx.idLabels);
+  const shown = ownerCardText(card, ctx.botNames, ctx.idLabels, t);
   const rawTitle = isPlan ? planTextWithNames(shown.title, ctx.nameOf, t) : shown.title;
   const rawBody = (isPlan ? planTextWithNames(shown.body, ctx.nameOf, t) : shown.body).trim();
   // A body that repeats the title is printed once (a card with answers keeps
@@ -1319,6 +1320,9 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' ? dmThreadBot(card.threadId) : null;
   // A bot whose sign-in ran out: Sign in opens it for that bot's account.
   const signInBot = card.actor.kind === 'system' && card.notice?.code === 'bot.signedOut' && !readOnly && typeof card.refs?.botId === 'string' ? card.refs.botId : null;
+  // A skill too long for a card opens in a window of its own.
+  const skillPort = card.actor.kind === 'system' && card.notice?.code === 'skill.toRead' && !readOnly ? skillWindowPort() : null;
+  const skillReview = skillPort && typeof card.notice?.args?.review === 'string' ? card.notice.args.review : null;
   const [reviewing, setReviewing] = useState(false);
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   // What the button of a held-back bot's card does shows whole.
@@ -1341,11 +1345,16 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply || tidyBot || signInBot) && (
+        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
             {signInBot && (
               <Button size="sm" variant="secondary" data-bots-card-signin onClick={() => { void signIn(signInBot, t); }}>
                 {t('room.signIn')}
+              </Button>
+            )}
+            {skillReview && (
+              <Button size="sm" variant="secondary" data-bots-card-read-skill aria-haspopup="dialog" onClick={() => setReviewing(true)}>
+                {t('bots.skillWindow.openToRead')}
               </Button>
             )}
             {tidyBot && (
@@ -1379,6 +1388,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
         {applied && <ApplyResultLine result={applied} t={t} />}
         <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
         <RunInNewConversation card={card} t={t} readOnly={readOnly} />
+        {reviewing && skillReview && skillPort && <SkillWindow req={{ kind: 'review', id: skillReview }} port={skillPort} t={t} onClose={() => setReviewing(false)} />}
         {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
       </div>
     </div>

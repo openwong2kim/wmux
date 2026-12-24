@@ -105,6 +105,7 @@ import {
   type ApprovalState,
 } from '../../shared/botApproval';
 import type { FactoryRefusal } from '../../shared/botSurface';
+import { SKILL_CARD_LINES } from '../../shared/botSkill';
 import type { Fact, FactDraft } from '../../shared/facts';
 import type { MergeEffect } from '../../shared/moaDecision';
 import type { PrLaneFacts } from '../../shared/prReview';
@@ -592,8 +593,8 @@ export function skillCardLines(update: boolean, diff: string, room: number): str
   const lines = [
     '',
     update
-      ? 'Approve to load this version in place of the approved one; Deny keeps the approved one and archives this proposal.'
-      : 'Approve to load this skill in the bot\'s wakes and its workers; Deny archives it.',
+      ? SKILL_CARD_LINES.update
+      : SKILL_CARD_LINES.add,
     '',
     `${fence}diff`,
     diff,
@@ -639,7 +640,7 @@ export function ownerProfileCardLines(change: MemoryChange, shared = 'Every bot 
 export function ownerAskedLines(excerpt: string): string[] {
   return [
     '',
-    'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
+    SKILL_CARD_LINES.ownerAsked,
     ...textBlock(excerpt),
   ];
 }
@@ -650,7 +651,7 @@ export function ownerAskedLines(excerpt: string): string[] {
 export function ownerAskedSkillLines(files: { content: string; references: ReadonlyArray<{ name: string; content: string }> }): string[] {
   return [
     '',
-    'Approve to load this skill in the bot\'s wakes and its workers; Deny archives it.',
+    SKILL_CARD_LINES.add,
     ...[{ name: 'SKILL.md', content: files.content }, ...files.references.map((r) => ({ name: `references/${r.name}`, content: r.content }))]
       .flatMap((f) => ['', `${f.name}:`, ...textBlock(f.content)]),
   ];
@@ -825,10 +826,10 @@ export function releaseCardLines(act: ApprovalReleaseAct, fields: readonly strin
 
 /** The first line of a template skill's card (proposeTemplateSkill): the
  *  owner's own Add bot asked, not the bot. */
-const TEMPLATE_SKILL_REASON = 'This skill comes with the recipe you picked. Nothing loads until you approve it.';
+const TEMPLATE_SKILL_REASON = SKILL_CARD_LINES.template;
 
 /** The first line of an everyday skill's card: the owner picked it. */
-const EVERYDAY_SKILL_REASON = 'You picked this skill for the bot. Nothing loads until you approve it.';
+const EVERYDAY_SKILL_REASON = SKILL_CARD_LINES.everyday;
 
 /** A skill text wmux ships, by its name and hash; null when it ships none. */
 function bundledSkill(name: string, hash: string): { content: string; reason: string; picked?: true } | null {
