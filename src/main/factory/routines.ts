@@ -65,6 +65,7 @@ import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
+import { parseOwnerAddresses, type OwnerAddresses } from './webAddresses';
 import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
 
 export const ROUTINES_VERSION = 1 as const;
@@ -238,6 +239,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
   const done = r.state === 'done' && d && DONE_REASONS.includes(d.reason as RoutineDoneReason) && Number.isSafeInteger(d.at)
     ? { reason: d.reason as RoutineDoneReason, at: d.at as number }
     : r.state === 'done' ? { reason: 'missed' as const, at: r.updatedAt as number } : undefined;
+  const web = parseOwnerAddresses(r.web);
   return {
     id: r.id,
     botId: r.botId,
@@ -256,6 +258,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     ...(r.state === 'active' && Number.isSafeInteger(r.nextDueAt) ? { nextDueAt: r.nextDueAt as number } : {}),
     ...(isClientId(r.clientRoutineId) ? { clientRoutineId: r.clientRoutineId } : {}),
     ...(r.author === 'owner' ? { author: 'owner' as const } : {}),
+    ...(web ? { web } : {}),
   };
 }
 
@@ -266,6 +269,7 @@ function publicCopy(r: StoredRoutine): BotRoutine {
     ...(r.quietHours ? { quietHours: { ...r.quietHours } } : {}),
     ...(r.paused ? { paused: { ...r.paused } } : {}),
     ...(r.done ? { done: { ...r.done } } : {}),
+    ...(r.web ? { web: { hosts: [...r.web.hosts], urls: [...r.web.urls] } } : {}),
   };
   delete out.clientRoutineId;
   return out;
@@ -429,8 +433,9 @@ export class RoutineStore {
 
   /** A bot creates a routine, or changes one of its own (`routineId`). The
    *  caller has checked that the bot runs a turn on the owner's words.
-   *  `clientRoutineId` makes a create idempotent. */
-  set(bot: { botId: string; workspaceId: string }, params: RoutineSetParams): RoutineResult {
+   *  `clientRoutineId` makes a create idempotent. `web`: the owner's addresses
+   *  to keep with it, given those it has; the caller's, never the bot's. */
+  set(bot: { botId: string; workspaceId: string }, params: RoutineSetParams, web: (fields: RoutineFields, had?: OwnerAddresses) => OwnerAddresses | undefined = (_f, had) => had): RoutineResult {
     const p = (params ?? {}) as Partial<RoutineSetParams>;
     const f = this.fields(params);
     if (!f.ok) return f;
@@ -445,6 +450,8 @@ export class RoutineStore {
       // routine saved through set is never the owner's: its text is the bot's.
       if (!r || r.botId !== bot.botId || r.author === 'owner') return { ok: false, code: 'not_found', message: `you have no routine ${String(p.routineId)}` };
       if (r.state === 'done' && this.atCap(bot.botId)) return tooMany();
+      const kept = web(f.fields, r.web);
+      if (kept) r.web = kept;
       this.change(r, f.fields, { kind: 'bot', workspaceId: r.workspaceId, botId: r.botId });
       return { ok: true, routine: publicCopy(r) };
     }
@@ -453,6 +460,7 @@ export class RoutineStore {
       if (prior) return { ok: true, routine: publicCopy(prior) };
     }
     if (this.atCap(bot.botId)) return tooMany();
+    const kept = web(f.fields);
     const r: StoredRoutine = {
       id: this.newId(),
       botId: bot.botId,
@@ -467,6 +475,7 @@ export class RoutineStore {
       updatedAt: now,
       nextDueAt: nextSlot(schedule, now),
       ...(p.clientRoutineId ? { clientRoutineId: p.clientRoutineId } : {}),
+      ...(kept ? { web: kept } : {}),
     };
     this.routines.push(r);
     this.card(r, { kind: 'bot', workspaceId: r.workspaceId, botId: r.botId }, 'Routine created');

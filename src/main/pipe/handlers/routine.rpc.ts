@@ -62,12 +62,13 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } fr
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
-import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
+import { runningOwnerCardProof, runningOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
 import { getBotDirectory } from '../../factory/botStore';
 import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
-import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo } from '../../factory/roomWriter';
+import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
+import { cardWords, ownerAddresses, parseOwnerAddresses, routineAddresses } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
 import { summarizeHandoff } from '../../factory/handoffRouter';
@@ -127,6 +128,8 @@ export interface RoutineHandlerDeps {
   wakeTainted?: (botId: string) => boolean;
   /** The owner's card the running wake is on, or null. Default: ownerAsked.ts. */
   ownerCard?: (botId: string) => OwnerCardProof | null;
+  /** What the owner wrote in the running wake. Default: ownerAsked.ts. */
+  ownerSaid?: (botId: string) => string;
   /** The approval store. Default: getApprovalService. */
   approvals?: () => Pick<ApprovalService, 'proposeOwnerAsked'> | null;
   /** Why a request of a message sent again is not made twice. Default: earlierRuns.ts. */
@@ -175,7 +178,8 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     const before = (deps.askedBefore ?? sameRequestBefore)(bot.botId, 'routine');
     if (before) return refuse('not_authorized', `routine_set: ${before}`);
     const key = p.clientRoutineId ?? deps.defaultKey?.(bot.botId);
-    return store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) });
+    return store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) },
+      (f, had) => routineAddresses(bot.botId, `${f.title}\n${f.prompt}`, (deps.ownerSaid ?? runningOwnerWords)(bot.botId), had));
   });
 
   router.register(ROUTINE_RPC.list, async (raw, ctx?: RpcContext) => {
@@ -296,13 +300,19 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
 /** What a `routine` request's Approve does: the routine on the card, saved
  *  through routine.set's checks as of now, keyed by the request so it is
  *  saved once. */
-export function routineApprovalHost(store: () => RoutineStore | null): ApprovalRoutineHost {
+export function routineApprovalHost(store: () => RoutineStore | null, cards: () => Pick<RoomWriter, 'get'> | null = getRoomWriter): ApprovalRoutineHost {
   return {
     approve(r) {
       const s = store();
       if (!s) return 'routines are not running';
       if (!r.routine) return 'the request names no routine';
-      const res = s.set({ botId: r.botId, workspaceId: r.workspaceId }, { ...r.routine, clientRoutineId: `approval:${r.requestId}` });
+      const res = s.set({ botId: r.botId, workspaceId: r.workspaceId }, { ...r.routine, clientRoutineId: `approval:${r.requestId}` }, (f) => {
+        // The sites the owner named in the message it was asked in, and each
+        // address the approved card shows, that address only.
+        const card = r.ownerCardId ? cards()?.get(r.workspaceId, r.ownerCardId) : null;
+        const said = ownerAddresses(card ? cardWords(card) : '');
+        return parseOwnerAddresses({ hosts: said.hosts, urls: [...new Set([...said.urls, ...ownerAddresses(`${f.title}\n${f.prompt}`).urls])] });
+      });
       return res.ok ? null : res.message;
     },
   };
@@ -383,6 +393,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
                 workspaceId: r.workspaceId,
                 ...(r.author ? { author: r.author } : {}),
                 ...(r.threadId ? { threadId: r.threadId } : {}),
+                ...(r.web ? { web: r.web } : {}),
               }
             : null;
         },

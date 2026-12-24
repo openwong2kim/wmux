@@ -10,7 +10,7 @@
 // ROOM_POST_SURFACE_TOOLS): it answers in its own 1:1 with its Hermes's own
 // tools, so it has its own short list, checked against that surface.
 
-import { isCoordinatorBot, isOwnHermesEngine, type BotEngine, type BotProfile, type BotRole, type BotTemplate, type BotWorkerAgent } from '../../../shared/bot';
+import { isCoordinatorBot, isHermesEngine, isOwnHermesEngine, type BotEngine, type BotProfile, type BotRole, type BotTemplate, type BotWorkerAgent } from '../../../shared/bot';
 import { ROOM_POST_SURFACE_TOOLS, SHARED_SURFACE, type BotToolName } from '../../../shared/botSurface';
 import { CLAUDE_EFFORT_LEVELS, claudeModelLabel } from '../../../shared/claudeModels';
 import { validateBotBrainModel, validateFanoutModel } from '../../../shared/fanoutPreset';
@@ -31,18 +31,23 @@ export const CAN_DO_PHRASES: ReadonlyArray<{ key: string; tools: readonly BotToo
   { key: 'botsPage.canDo.routines', tools: ['routine_set', 'routine_list', 'routine_pause'] },
   { key: 'botsPage.canDo.skills', tools: ['skill_propose', 'skill_read'] },
   { key: 'bots.memory.canDo', tools: ['memory_update'] },
+  { key: 'botsPage.canDo.files', tools: ['folder_move'] },
   { key: 'botsPage.canDo.stop', tools: ['stop_my_work'] },
   { key: 'botsPage.canDo.approval', tools: ['approval_request', 'approval_list'] },
   { key: 'botsPage.canDo.secrets', tools: ['secret_request', 'secret_list', 'login_request'] },
 ];
 
+/** What folder_move alone lets a bot do. */
+export const CAN_DO_FILES_HERMES = 'botsPage.canDo.filesSort';
+
 /** The Coordinator template's one extra power (reads in every workspace). */
 export const CAN_DO_COORDINATOR = 'botsPage.canDo.coordinator';
 
 /** Surface tools with no owner phrase: event feeds the bot reads to follow
- *  the factory, not powers the owner grants, and look_suggest, which works
- *  only in a look around the owner turns on per bot. */
-export const CAN_DO_UNLISTED: ReadonlySet<BotToolName> = new Set<BotToolName>(['fact_poll', 'look_suggest']);
+ *  the factory, not powers the owner grants, look_suggest, which works only in
+ *  a look around the owner turns on per bot, and web_read, which has a switch
+ *  of its own in the bot's settings. */
+export const CAN_DO_UNLISTED: ReadonlySet<BotToolName> = new Set<BotToolName>(['fact_poll', 'look_suggest', 'web_read']);
 
 /** A My Hermes bot's phrases: the wmux tools it holds (room_post), then its
  *  Hermes's own tools (no wmux tool stands for them). */
@@ -59,7 +64,9 @@ export function botCanDo(bot: { role: BotRole; template?: BotTemplate; engine?: 
   if (isOwnHermesEngine(bot.engine)) {
     return CAN_DO_MY_HERMES.filter((p) => p.tools.every((tool) => ROOM_POST_SURFACE_TOOLS.has(tool))).map((p) => p.key);
   }
-  const keys = CAN_DO_PHRASES.filter((p) => p.tools.some((tool) => SHARED_SURFACE.tools.has(tool))).map((p) => p.key);
+  // A Hermes bot has folder_move, but no tool that reads or writes a file.
+  const hermes = isHermesEngine(bot.engine);
+  const keys = CAN_DO_PHRASES.filter((p) => p.tools.some((tool) => SHARED_SURFACE.tools.has(tool))).map((p) => (hermes && p.key === 'botsPage.canDo.files' ? CAN_DO_FILES_HERMES : p.key));
   return isCoordinatorBot(bot) ? [...keys, CAN_DO_COORDINATOR] : keys;
 }
 

@@ -46,6 +46,7 @@ import { WORKFLOW_RPC } from './botWorkflow';
 import { WORK_ITEM_RPC } from './botWorkItem';
 import { BOT_SKILL_RPC } from './botSkill';
 import { BOT_MEMORY_RPC } from './botMemory';
+import { FOLDER_RPC } from './botWorkFolder';
 
 /** Read-side factory RPCs behind the role tools (handlers: main/factory/roles). */
 export const FACTORY_READ_RPC = {
@@ -79,6 +80,8 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   BOT_RPC.setJob, BOT_RPC.stopMyWork, BOT_RPC.resumeWorker,
   // A bot steers its own live worker and closes its own questions.
   BOT_RPC.workerMessage, BOT_RPC.questionClose,
+  // A bot reads one web page (the owner's switch on its profile).
+  BOT_RPC.webRead,
   // A bot's message to a pane its owner handed it (shared/botHand.ts).
   PANE_SEND_RPC,
   ROUTINE_RPC.set, ROUTINE_RPC.list, ROUTINE_RPC.pause,
@@ -93,6 +96,8 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   BOT_SKILL_RPC.propose, BOT_SKILL_RPC.read,
   // A bot's own notes and the owner's profile (shared/botMemory.ts).
   BOT_MEMORY_RPC.update,
+  // Moves in a bot's work folder (shared/botWorkFolder.ts).
+  FOLDER_RPC.move,
 ];
 
 /** Every tool a bot surface may list, with the RPC methods it invokes (the
@@ -132,6 +137,7 @@ export const BOT_TOOL_RPC = {
   worker_message: [BOT_RPC.workerMessage],
   pane_send: [PANE_SEND_RPC],
   question_close: [BOT_RPC.questionClose],
+  web_read: [BOT_RPC.webRead],
   routine_set: [ROUTINE_RPC.set],
   routine_list: [ROUTINE_RPC.list],
   routine_pause: [ROUTINE_RPC.pause],
@@ -147,6 +153,7 @@ export const BOT_TOOL_RPC = {
   skill_propose: [BOT_SKILL_RPC.propose],
   skill_read: [BOT_SKILL_RPC.read],
   memory_update: [BOT_MEMORY_RPC.update],
+  folder_move: [FOLDER_RPC.move],
   look_suggest: [LOOK_RPC.suggest],
 } as const satisfies Readonly<Record<string, readonly [RpcMethod, ...RpcMethod[]]>>;
 
@@ -244,6 +251,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'skill_propose', 'skill_read',
   // own memory and the owner's profile (loaded when a session starts)
   'memory_update',
+  // files in its own work folder (main checks every path; nothing overwritten)
+  'folder_move',
   // workers (terminal_read reaches the panes of the bot's own tasks and the
   // panes its owner handed it, main-scoped; what it reads is labeled untrusted)
   'fanout_start', 'ledger_update', 'terminal_read', 'workspace_list', 'worker_resume', 'worker_message',
@@ -251,6 +260,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'pane_send',
   // repository reads
   'pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read',
+  // one web page as text (the owner's switch, a Claude bot's)
+  'web_read',
   // outputs main records
   'pr_verdict', 'plan_propose',
   // owner-held acts

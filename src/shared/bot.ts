@@ -556,6 +556,9 @@ export const BOT_RPC = {
    *  delivery the report nudge uses (it waits while someone types there).
    *  Refused when the worker's agent is not running; rate-limited per task. */
   workerMessage: 'bot.workerMessage',
+  /** `web_read`: one public web page as text, fetched by main
+   *  (main/factory/botWebReadModule.ts). A Claude bot with `web` on only. */
+  webRead: 'bot.webRead',
   /** `question_close`: close one of the calling bot's own open question
    *  cards (BotQuestionCloseParams) once it no longer needs an answer. */
   questionClose: 'bot.questionClose',

@@ -225,8 +225,8 @@ import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
 import { isTaskState, TERMINAL_STATES, type AgentStatus, type Message, type Task } from '../shared/types';
 import { ProcessMonitor } from './ProcessMonitor';
 import { processHoldsForeground } from './agentForeground';
-import { PASTE_ID_MAX, SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
-import { deliveryPresence, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
+import { PASTE_ID_MAX, SHOWN_TEXT_MAX, shownOf, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
+import { deliveryPresence, holdsInputMidTurn, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
 import { startLoopSaturationMonitor } from './loopSaturation';
@@ -335,7 +335,7 @@ import { ApiErrorTurnEnds, stopFailureSignal } from './transcript/apiErrorTurnEn
 import { TeammateWakes, turnEndAt } from './transcript/teammateWake';
 import { TranscriptDiscovery, DISCOVERABLE_AGENT } from './transcript/TranscriptDiscovery';
 import { admitCodexCapture, gateCodexStop } from './transcript/codexCapture';
-import { TURN_TEXT_READERS } from './transcript/codexTurnText';
+import { TURN_TEXT_READERS, turnIdOf } from './transcript/codexTurnText';
 import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, type CodexPaneFacts } from './transcript/codexRolloutByCwd';
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
 import { PushSender } from './push/PushSender';
@@ -414,6 +414,7 @@ import type { ChatInteractionAnswer } from '../shared/transcript/chatSession';
 import { selfCheckPeerPid } from '../shared/peerPid';
 import { PANE_INPUT_HIGH_WATER, PANE_LOCK_DAEMON_WAIT_MS, PANE_LOCK_MAX_WAIT_MS, PaneDeliveryLocks, admitPaneInput, writeUnderLock } from './paneDeliveryLock';
 import { UnsentPasteHolds, deliverUnderHold } from './unsentPasteHold';
+import { UnsentBoxWatch } from './unsentBoxWatch';
 import { paneFenceOnInRecord } from './web/paneFenceRecord';
 import { socketSendBufferDiagnostics } from './socketSendBuffer';
 import { bindViewerHold } from './viewerHold';
@@ -703,6 +704,13 @@ let deliveryPresenceRef: ((id: string, check: DeliveryCheck) => Promise<Delivery
 const paneLocks = new PaneDeliveryLocks({ log: (line) => log('info', line) });
 /** #3393 — panes holding a delivery's paste left unsubmitted (unsentPasteHold.ts); built in registerRpcHandlers. */
 let unsentPasteHolds: UnsentPasteHolds | null = null;
+/** The panes whose input box shows such a paste now, for their chips (unsentBoxWatch.ts). */
+let unsentBoxWatch: UnsentBoxWatch | null = null;
+/** A writer that types its own text (a chat send, the channel wake nudge) left it in the box: no later delivery erases it, as its hold does not say what it was; the pane's chip does. */
+const recordUnsent = (id: string, writer: string, text?: string): void => {
+  unsentPasteHolds?.record(id, writer);
+  if (text) unsentBoxWatch?.start(id, shownOf(text));
+};
 /** Whether a pane holds a draft, the screen consulted (draftScreen.ts). */
 let draftOnScreen: DraftCheck | undefined;
 let headlessDeliveryRef: HeadlessDelivery | null = null;
@@ -3905,7 +3913,7 @@ function registerRpcHandlers(
       // #3049 — `startPending`: a held user shell main starts with its
       // credentials (main's reconnect promotes it, never holds it). On the
       // reply only; the record never carries it, so it is never persisted.
-      const base = { ...s, env: stripCredentialValues(s.env), ...(sessionManager.isStartPending(s.id) ? { startPending: true as const } : {}), ...(recoveredLostCwd.has(s.id) ? { lostCwd: recoveredLostCwd.get(s.id) } : {}) };
+      const base = { ...s, env: stripCredentialValues(s.env), ...(sessionManager.isStartPending(s.id) ? { startPending: true as const } : {}), ...(recoveredLostCwd.has(s.id) ? { lostCwd: recoveredLostCwd.get(s.id) } : {}), ...(unsentBoxWatch?.inBox(s.id) ? { unsentInBox: true as const } : {}) };
       // Capture the durable meta binding before stripping it — reused below to
       // surface a guard-passed binding for LIVE agent panes too, so the per-pane
       // resume affordance (Inspect/pane-header UUID + 복구) works ANY time, not
@@ -5378,6 +5386,18 @@ function registerRpcHandlers(
   sessionManager.on('session:died', (payload: { id: string }) => paneLocks.dropSession(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => paneLocks.dropSession(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => { heldAgentStamps.delete(payload.id); heldSessionStarts.delete(payload.id); });
+  unsentBoxWatch = new UnsentBoxWatch({
+    frame: (id) => presenceDeps.frame(id),
+    takesEnter: async (id, shown) => {
+      const presence = await deliveryPresence(presenceDeps, id, undefined, { phase: 'enter', ...shown });
+      return presence.tier !== 'none' && !(holdsInputMidTurn(presence.slug) && presenceDeps.session(id)?.programWorking === true);
+    },
+    mark: (id) => {
+      const managed = sessionManager.getSession(id);
+      return managed && `${managed.ringBuffer.totalBytesWritten} ${treePaused(id)} ${presenceDeps.session(id)?.programWorking === true}`;
+    },
+    onChange: (id, inBox) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { inBox } }),
+  });
   unsentPasteHolds = new UnsentPasteHolds({
     keyRevision: (id) => sessionManager.getSession(id)?.bridge.getKeyInputRevision(),
     promptSubmittedAt: (id) => hookIngest?.promptSubmittedAt(id),
@@ -5388,6 +5408,7 @@ function registerRpcHandlers(
       eraseLine: (id) => eraseLineIn(id),
       quiet: (id) => sessionManager.getSession(id)?.bridge.isKeyInputQuiet() !== false,
     },
+    watch: unsentBoxWatch,
     log: (line) => log('info', line),
   });
   /** Ctrl+U into the pane, counted like any write; false: no session, or its process tree is paused. */
@@ -5862,7 +5883,7 @@ function registerRpcHandlers(
         return true;
       },
       paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),
-      unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+      unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
       emit: (id, data, clients) => {
         nativeChatBridge?.nudgeQueue(id);
         for (const client of clients) {
@@ -5961,7 +5982,7 @@ function registerRpcHandlers(
       return true;
     },
     paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),
-    unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+    unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
     receipts: chatSendReceipts,
     cancelReceipts: chatCancelReceipts,
     queue: chatQueue,
@@ -6213,7 +6234,7 @@ function registerRpcHandlers(
           // end (matching the hook's turn id when it names one); otherwise the
           // next running edge resumes the same episode.
           hookBridge.noteAgentStatus(data.status, true, questionAt, true, undefined, { source: 'hook', kind: data.signal.kind });
-          const endedAt = confirmedStopAt(projector.snapshot(sessionId)?.events, data.signal.payload?.['turn-id']);
+          const endedAt = confirmedStopAt(projector.snapshot(sessionId)?.events, turnIdOf(data.signal));
           if (endedAt !== undefined) hookBridge.noteTranscriptTurnEnd(endedAt);
           codexStopUnconfirmed = endedAt === undefined;
         } else {
@@ -6872,8 +6893,9 @@ function registerRpcHandlers(
       // #3393 — additive: the input box holds a delivery's paste left
       // unsubmitted (unsentPasteHold.ts), with its clears applied now.
       unsentPasteHeld: unsentPasteHolds?.held(id) === true,
-      // Additive: which of main's pastes that is, and which ones were erased from the box since, by any delivery.
-      unsentPasteIds: unsentPasteHolds?.pasteIds(id) ?? { erased: [] },
+      // Additive: which of main's pastes that is, which ones were erased from the box since, by any delivery, and which
+      // the person submitted or cleared.
+      unsentPasteIds: { ...(unsentPasteHolds?.pasteIds(id) ?? { erased: [] }), ...unsentBoxWatch?.pasteIds(id) },
     };
   }
   // Deliveries wait for a verified agent process (deliveryPresence.ts): what
@@ -11534,7 +11556,7 @@ async function main(): Promise<void> {
       return () => paneLocks.release(id, token);
     },
     // #3393 — a pane holding an earlier paste left unsubmitted gets no nudge; a nudge left in the box records one.
-    unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+    unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
     unreadFor: (ws) => channelService.unreadFor(ws),
     // A nudge that never landed must not leave the message it announced sitting
     // at 'pending' forever — the push half used to drop that outcome on the

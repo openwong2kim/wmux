@@ -1176,7 +1176,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   again" line, so the card reads as done and takes no second use; a refusal
   shows main's reason in red under the button. A Bots conversation shown
   read-only (the bots are off) does not draw the button.
-- **Web sources:** a card a bot wrote after searching the web carries up to 8
+- **Web sources:** a card a bot wrote after searching the web or reading a page carries up to 8
   of the pages its searches returned, those it links first: one 11px muted
   line under the bubble, "Sources" and the first three site names as links in
   `--text-sub` (the page's title and address on hover), then "5 more", which

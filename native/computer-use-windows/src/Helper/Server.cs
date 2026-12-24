@@ -244,6 +244,7 @@ internal static class Server
                 // What main sends on the stop key: the overlay goes at once too,
                 // and so does a pending re-check of the foreground.
                 GiveBack.CancelRecheck();
+                FrontKeeper.Stop();
                 Overlay.Hide();
                 return new JsonObject { ["released"] = Input.ReleaseInput(p) };
             default:
