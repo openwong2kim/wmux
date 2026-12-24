@@ -67,13 +67,20 @@ export function ownerCardProof(
   }
 }
 
+/** The message the running wake `item` works on now (BotRuntime.ts currentMessage). */
+function messageOf(botId: string, item: WakeItem): WakeItem {
+  return getBotRuntime()?.currentMessage(botId) ?? item;
+}
+
 /** ownerCardProof for the wake `botId` runs now, when the queue and the
- *  runtime agree on which wake that is. Never throws. */
+ *  runtime agree on which wake that is: of the message it took in last
+ *  (Add now), else its own. `wakeId` is the running wake's. Never throws. */
 export function runningOwnerCardProof(botId: string): OwnerCardProof | null {
   try {
     const item = currentWakeItem(botId);
     if (!item || getBotRuntime()?.currentTurn(botId)?.wakeId !== item.id) return null;
-    return ownerCardProof(item, getRoomWriter());
+    const proof = ownerCardProof(messageOf(botId, item), getRoomWriter());
+    return proof && { ...proof, wakeId: item.id };
   } catch {
     return null;
   }
@@ -131,7 +138,8 @@ export function addNowOf(
   return { message: r.fresh || r.takenBy || writer?.get(item.workspaceId, proof.cardId)?.attachments?.length ? null : r.text };
 }
 
-/** ownerWordsOf the wake `botId` runs now. */
+/** ownerWordsOf the message `botId` works on now. */
 export function runningOwnerWords(botId: string): string {
-  return ownerWordsOf(currentWakeItem(botId), getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []);
+  const item = currentWakeItem(botId);
+  return ownerWordsOf(item && messageOf(botId, item), getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []);
 }

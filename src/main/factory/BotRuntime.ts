@@ -902,8 +902,6 @@ export class BotRuntime {
         const item = this.deps.queue.finishAdded(m.wakeId, outcome);
         if (item && outcome === 'done') this.turnDone(profile, item);
       } else {
-        // Its own turn is told what this one started already.
-        if (m.taken) this.deps.queue.noteTakenBy(m.wakeId, run.item.id);
         late.add(m.wakeId);
       }
     }
@@ -934,6 +932,13 @@ export class BotRuntime {
   /** A wake's state, or null when the queue no longer holds it. */
   wakeState(wakeId: string): WakeItem['state'] | null {
     return this.deps.queue.get(wakeId)?.state ?? null;
+  }
+
+  /** The owner's message the running turn works on: the last one it took in
+   *  (Add now), else its own wake; never one still waiting. */
+  currentMessage(botId: string): WakeItem | null {
+    const run = this.running.get(botId);
+    return run ? run.current.items.at(-1) ?? run.item : null;
   }
 
   /** The bot's running turn, or null. */
@@ -1826,11 +1831,9 @@ export class BotRuntime {
       }
       lookRan = look;
       const addable = !own && !look && !s.live.ephemeral && profile.engine.kind === 'claude-sdk' && this.addNowOf(profile, item) !== null;
-      const result = await this.drive(s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images, addable ? run : undefined);
+      const result = await this.drive(botId, s.live, prompt, timeoutMs, () => run?.interrupted === true, run?.stopped, photos.images, addable ? run : undefined);
       // A stopped or failed turn moves where its conversation resumes as well.
-      const record = this.deps.sessions.get(botId);
-      const resumeAt = s.live.adapter.resumeAt ?? undefined;
-      if (record && !s.live.ephemeral && record.sessionId === s.live.adapter.sessionId && record.resumeAt !== resumeAt) this.deps.sessions.set(botId, { ...record, resumeAt });
+      this.saveResumeAt(botId, s.live);
       // A failed turn that reached the model cost as much as a finished one.
       if (result.costUsd !== undefined) {
         const usd = result.costUsd;
@@ -1955,8 +1958,16 @@ export class BotRuntime {
     return { images: found.images, note: `\n\n${lines.join('\n')}` };
   }
 
+  /** Keep the saved record's resume point the adapter's (BrainAdapter.resumeAt). */
+  private saveResumeAt(botId: string, live: LiveSession): void {
+    const record = this.deps.sessions.get(botId);
+    const resumeAt = live.adapter.resumeAt ?? undefined;
+    if (record && !live.ephemeral && record.sessionId === live.adapter.sessionId && record.resumeAt !== resumeAt) this.deps.sessions.set(botId, { ...record, resumeAt });
+  }
+
   /** Send one prompt and consume the turn, bounded by `timeoutMs`. */
   private async drive(
+    botId: string,
     live: LiveSession,
     prompt: string,
     timeoutMs: number,
@@ -1979,6 +1990,7 @@ export class BotRuntime {
     let text = '';
     // The event before this one was a message taken in.
     let took = false;
+    let resumed = false;
     try {
       for (;;) {
         const next = await Promise.race([iterator.next(), timeout, stopped]);
@@ -2006,6 +2018,12 @@ export class BotRuntime {
           const costUsd = ev.usage?.costUsd;
           return { ok: true, sessionId: ev.sessionId, text, ...(costUsd !== undefined ? { costUsd } : {}) };
         }
+        // Used up once the turn has content: a quit from here on must not
+        // resume before this turn.
+        if (!resumed && ev.type !== 'limit' && ev.type !== 'error') {
+          resumed = true;
+          this.saveResumeAt(botId, live);
+        }
         const justTook = took;
         took = ev.type === 'input-taken';
         if (ev.type === 'input-open' && open) {
@@ -2014,7 +2032,11 @@ export class BotRuntime {
         } else if (ev.type === 'input-taken') {
           const m = open?.added.get(ev.id);
           const item = m ? this.deps.queue.get(m.wakeId) : null;
-          if (open && m && item) {
+          // Its own turn, should this one not finish (a quit included), is
+          // told what this one started.
+          if (open && m) this.deps.queue.noteTakenBy(m.wakeId, open.item.id);
+          // Stopped meanwhile: the message waits, as one not taken in does.
+          if (open && m && item && !open.interrupted) {
             m.taken = true;
             // What the bot writes, and is refused, from here on is for it.
             const by = takeMarkRefusals(open.item.botId);

@@ -1646,6 +1646,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   dispose(): void {
     this._disposed = true;
     this.interrupt();
+    this._input?.kill();
     this._active = null;
     this.disposeHandoff();
     // A dead brain's token must not be replayable by a later process.

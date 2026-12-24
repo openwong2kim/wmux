@@ -127,6 +127,19 @@ describe('ClaudeSdkAdapter: a message added to a running turn', () => {
     a.dispose();
   }, 30_000);
 
+  it('ending the session with a message waiting ends its process at once: nothing of it runs', async () => {
+    const a = await start();
+    mode = 'wait';
+    const running = turn(a, () => {
+      a.add(ID, 'waits');
+      setTimeout(() => a.dispose(), 200);
+    });
+    await later(2_500);
+    expect(rows().filter((r) => r.user)).toHaveLength(2);
+    expect(rows().filter((r) => r.ran)).toEqual([]);
+    await running;
+  }, 30_000);
+
   it('a resume point that was never saved is dropped: the same conversation resumes at its end', async () => {
     const a = await start();
     mode = 'late';

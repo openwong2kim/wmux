@@ -8,12 +8,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } from '../../deck/BrainAdapter';
-import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
+import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntime, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
 import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from '../engineError';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { BotStore, botsFilePath } from '../botStore';
 import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
-import { WakeQueue, wakeQueuePath } from '../wakeQueue';
+import { WakeQueue, setWakeQueue, wakeQueuePath } from '../wakeQueue';
 import { RoutineStore, routinesPath } from '../routines';
 import { persisterWritesSettled } from '../versionedFile';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettings';
@@ -22,6 +22,8 @@ import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
 import { __resetWebAddressesForTesting, mayOpen } from '../webAddresses';
 import { earlierWakes } from '../earlierRuns';
+import { runningOwnerCardProof, runningOwnerWords } from '../ownerAsked';
+import { setRoomWriter } from '../roomWriter';
 import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
@@ -636,6 +638,73 @@ describe('BotRuntime', () => {
       await r.queue.flush();
       expect(rig({ load: true }).queue.get(two.id)?.reason).toMatchObject({ takenBy: first.id });
       expect(earlierWakes([{ id: first.id, botId: id, reason: first.reason }], { ...two, reason: { ...two.reason, runId: 'run-two', takenBy: first.id } as never })).toEqual(new Set([first.id]));
+    });
+
+    it('a message taken in is known as such at once, so a quit in that turn does not start its work twice', async () => {
+      const { r, id, say, first, a } = await running();
+      const [two, three] = [say('two'), say('three')];
+      r.runtime.addNow(id, first.id);
+      a.tell({ type: 'input-taken', id: a.added[0].id });
+      await settle(10);
+      // The turn has not ended.
+      await r.queue.flush();
+      const again = rig({ load: true });
+      expect(again.queue.get(two.id)).toMatchObject({ state: 'queued', reason: { takenBy: first.id } });
+      expect(again.queue.get(three.id)?.reason).not.toHaveProperty('takenBy');
+    });
+
+    it('one the engine reports taken in only after the owner\'s Stop waits, and runs', async () => {
+      const { r, id, say, first, a } = await running();
+      const two = say('two');
+      r.runtime.addNow(id, first.id);
+      // The interrupted engine still reports it before it ends.
+      a.interrupt = () => { a.tell({ type: 'input-taken', id: a.added[0].id }); a.end([]); };
+      r.runtime.interrupt(id, first.id);
+      await settle(10);
+      expect(r.queue.get(first.id)?.state).toBe('interrupted');
+      expect(r.queue.running(id)).toMatchObject({ id: two.id, reason: { takenBy: first.id } });
+    });
+
+    it('the saved resume point goes with the first content of the turn that used it, not with its end', async () => {
+      const { r, id, say, a } = await running();
+      a.resumeAt = 'msg-7';
+      a.end();
+      await settle(10);
+      expect(r.sessions.get(id)?.resumeAt).toBe('msg-7');
+      say('two');
+      await settle(10);
+      expect(r.sessions.get(id)?.resumeAt).toBe('msg-7');
+      a.resumeAt = null;
+      a.tell({ type: 'text-delta', text: 'On it.' });
+      await settle(10);
+      expect(r.queue.running(id)).not.toBeNull();
+      expect(r.sessions.get(id)?.resumeAt).toBeUndefined();
+      a.end();
+      await settle(10);
+    });
+
+    it('the owner\'s words and card are those of the last message taken in, never of one still waiting', async () => {
+      const { r, id, say, first, a } = await running();
+      const cards = new Map(['one', 'two', 'three'].map((w) => [`card-${w}`, { id: `card-${w}`, kind: 'human', actor: { kind: 'human' }, threadId: dm(id), title: `${w} https://${w}.example.com` }]));
+      setBotRuntime(r.runtime);
+      setWakeQueue(r.queue);
+      setRoomWriter({ get: (_ws: string, c: string) => cards.get(c) ?? null } as never);
+      try {
+        say('two');
+        say('three');
+        r.runtime.addNow(id, first.id);
+        expect(runningOwnerCardProof(id)).toMatchObject({ wakeId: first.id, cardId: 'card-one' });
+        a.tell({ type: 'input-taken', id: a.added[0].id });
+        await settle(10);
+        // The running wake's id: the turn is still the one it began as.
+        expect(runningOwnerCardProof(id)).toMatchObject({ wakeId: first.id, cardId: 'card-two', excerpt: 'two https://two.example.com' });
+        expect(runningOwnerWords(id)).toContain('two.example.com');
+        expect(runningOwnerWords(id)).not.toContain('three');
+      } finally {
+        setBotRuntime(null);
+        setWakeQueue(null);
+        setRoomWriter(null);
+      }
     });
 
     it('is not offered before the engine takes messages, past one that cannot be added, or in a turn the owner did not start', async () => {

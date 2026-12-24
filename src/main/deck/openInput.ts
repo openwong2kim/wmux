@@ -94,6 +94,14 @@ export class OpenInput {
     return this.ending;
   }
 
+  /** The bot's session is ended: with a message waiting its process goes at
+   *  once, before it can start a turn of its own for it. */
+  kill(): void {
+    this.over = true;
+    if (this.waiting.size > 0) this.child?.kill('SIGKILL');
+    this.wake?.();
+  }
+
   /** Where the next turn resumes: before a message that came too late, which
    *  the CLI may have saved already. Null: at the end, as always. */
   resumeAt(): string | null {
