@@ -313,7 +313,9 @@ describe('skill store: writing and path containment', () => {
       expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', body), reason: 'r' }), JSON.stringify(body)).toMatchObject({ ok: false, code: 'invalid' });
       expect(s.propose(A, { name: 'report', content: skillMd('report'), references: [{ name: 'a.md', content: body }], reason: 'r' }), JSON.stringify(body)).toMatchObject({ ok: false, code: 'invalid' });
     }
-    expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', 'Done \u2705\ufe0f!\n\n```sh\ngit status\n```\n'), reason: 'r' })).toMatchObject({ ok: true });
+    expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', 'Done \u2705\ufe0f! Use `!` to negate, `Hi!` to greet.\n\n```sh\ngit status\n```\n'), reason: 'r' })).toMatchObject({ ok: true });
+    // Written another way in the description, it reads the same.
+    for (const d of ['"Report !\\x60git status\\x60"', '"a\\u200bb"']) expect(s.propose(A, { name: 'other', content: skillMd('other', '1.0.0', undefined, d), reason: 'r' }), d).toMatchObject({ ok: false, code: 'invalid' });
     for (const [name, body] of [['command', 'State: !`git status`\n'], ['hidden', 'a\u200bb\n']]) {
       const waiting = takenBefore(name, body, 'proposed');
       expect(waiting.s.approve(A, name, waiting.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringContaining('ask the bot to propose the skill again') });
@@ -1121,6 +1123,9 @@ describe('the wake lists approved skills only', () => {
     expect(text).not.toContain('pending-one');
     expect(text).not.toContain('Waiting update');
     expect(buildWakePrompt({ item, profile: profile(A), skills: [] })).not.toContain('Your skills');
+    const told = (notForWorkers?: true) => buildWakePrompt({ item, profile: profile(A), skills: [{ name: 'report', description: 'd', ...(notForWorkers ? { notForWorkers } : {}) }] });
+    expect(told(true)).toContain('Not copied to any worker (write the steps into its task instead): report.');
+    expect(told()).not.toContain('Not copied to any worker');
     expect(text).toContain('research workers do not');
   });
 
@@ -1200,6 +1205,7 @@ describe('a worker gets the approved skills, out of git', () => {
     const { s } = takenBefore('in-ref', 'See a.md\n', 'approved', [{ name: 'a.md', content: '```!\ngit status\n```\n' }]);
     expect(s.list(A).map((v) => [v.name, v.notForWorkers, v.changed])).toEqual([['command', true, undefined], ['in-ref', true, undefined], ['report', undefined, undefined]]);
     expect(s.read(A, 'command')).toMatchObject({ ok: true });
+    expect(s.index(A).filter((e) => e.notForWorkers).map((e) => e.name)).toEqual(['command', 'in-ref']);
     expect(await installWorkerSkills(s.approved(A), repo, { git: realGit, exclude: excludeLineOnce })).toEqual(['report']);
     expect(fs.readdirSync(path.join(repo, '.claude', 'skills'))).toEqual(['bot-report']);
   });

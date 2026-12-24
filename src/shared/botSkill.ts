@@ -152,6 +152,8 @@ export interface BotSkillView {
 export interface SkillIndexEntry {
   name: string;
   description: string;
+  /** Its workers get no copy (BotSkillView.notForWorkers). */
+  notForWorkers?: true;
 }
 
 export interface SkillListRequest { botId: string; }

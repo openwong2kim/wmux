@@ -38,14 +38,22 @@ const UPLOAD_OPTION = /^(?:-T|--upload-file)$/;
 // tags). Escaped, since they are invisible.
 const HIDDEN = '[\\u034f\\u180b-\\u180f\\ufe00-\\ufe0f\\u{e0100}-\\u{e01ef}\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u115f\\u1160\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\u{e0000}-\\u{e007f}]';
 // Where writing needs one of them: an emoji's style, keycap and joiner, the
-// three subdivision flags, and a joiner between letters of joined scripts.
-const JOINED = '[\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Nko}\\p{Script=Devanagari}\\p{Script=Bengali}\\p{Script=Gurmukhi}\\p{Script=Gujarati}\\p{Script=Oriya}\\p{Script=Tamil}\\p{Script=Telugu}\\p{Script=Kannada}\\p{Script=Malayalam}\\p{Script=Sinhala}\\p{Script=Khmer}\\p{Script=Myanmar}]';
+// three subdivision flags, a joiner between letters of joined scripts or after
+// a virama, a break between words of scripts without spaces, and the variants
+// of Mongolian letters and Han characters.
+const scx = (names: string): string => `[${names.split(' ').map((n) => `\\p{Script_Extensions=${n}}`).join('')}]`;
+const JOINED = scx('Arabic Syriac Nko Devanagari Bengali Gurmukhi Gujarati Oriya Tamil Telugu Kannada Malayalam Sinhala Khmer Myanmar');
+const UNSPACED = scx('Khmer Thai Lao Myanmar');
 const NEEDED = [
   '(?<=\\p{Extended_Pictographic})[\\ufe0e\\ufe0f]',
   '(?<=[0-9#*])\\ufe0f(?=\\u20e3)',
   '(?<=\\p{Extended_Pictographic}(?:\\ufe0f|\\p{Emoji_Modifier})?)\\u200d(?=\\p{Extended_Pictographic})',
   '(?<=\\u{1f3f4})\\u{e0067}\\u{e0062}(?:\\u{e0065}\\u{e006e}\\u{e0067}|\\u{e0073}\\u{e0063}\\u{e0074}|\\u{e0077}\\u{e006c}\\u{e0073})\\u{e007f}',
   `(?<=${JOINED})[\\u200c\\u200d](?=${JOINED})`,
+  '(?<=\\u094d|\\u09cd|\\u0a4d|\\u0acd|\\u0b4d|\\u0bcd|\\u0c4d|\\u0ccd|\\u0d4d|\\u0dca)[\\u200c\\u200d]',
+  `(?<=${UNSPACED})\\u200b(?=${UNSPACED})`,
+  '(?<=\\p{Script=Mongolian})[\\u180b-\\u180f]',
+  '(?<=\\p{Script=Han})(?:[\\ufe00-\\ufe02]|[\\u{e0100}-\\u{e01ef}])',
 ].join('|');
 const NEEDED_OR_HIDDEN = new RegExp(`(${NEEDED})|${HIDDEN}`, 'gu');
 

@@ -148,6 +148,12 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+/** memoryTextThreat of text already cleaned (withoutHiddenText): the joiners
+ *  and tags it still holds belong to an emoji or a script, not a threat. */
+function instructionIn(cleaned: string): string | null {
+  return memoryTextThreat(cleaned.replace(/[\u180e\u200b-\u200d]|[\u{e0000}-\u{e007f}]/gu, ''));
+}
+
 /** A parsed file checked field by field: the document as it will be added
  *  and the preview, or why the whole file is refused. `cardFits` says
  *  whether a skill fits its approval card. */
@@ -185,7 +191,7 @@ export function readBotPackage(
     else {
       const key = scan(job, 'job');
       if (key) return { ok: false, code: 'refused', message: key };
-      if (memoryTextThreat(job)) warnings.push({ where: 'job', kind: 'instruction', line: 1 });
+      if (instructionIn(job)) warnings.push({ where: 'job', kind: 'instruction', line: 1 });
       job = withoutHiddenText(job);
     }
   }
@@ -248,14 +254,14 @@ export function readBotPackage(
     const content = withoutHiddenText(s.skill);
     const checked = validateSkillProposal(sName, content, refs);
     if (!checked.ok) {
-      droppedSkills.push({ name: sName, why: skillHoldsCommand({ content, references: refs as Array<{ name: string; content: string }> }) ? 'it holds an inline command' : 'not a valid skill' });
+      droppedSkills.push({ name: sName, why: checked.command ? 'it holds an inline command' : 'not a valid skill' });
       continue;
     }
     let key: string | null = scan(s.skill, `skill ${sName}`);
     for (const r of rawRefs as Array<{ name: string; raw: string }>) key ??= scan(r.raw, `skill ${sName} · ${r.name}`);
     if (key) return { ok: false, code: 'refused', message: key };
-    if (memoryTextThreat(content)) warnings.push({ where: `skill ${sName}`, kind: 'instruction', line: 1 });
-    for (const r of refs as Array<{ name: string; content: string }>) if (memoryTextThreat(r.content)) warnings.push({ where: `skill ${sName} · ${r.name}`, kind: 'instruction', line: 1 });
+    if (instructionIn(content)) warnings.push({ where: `skill ${sName}`, kind: 'instruction', line: 1 });
+    for (const r of refs as Array<{ name: string; content: string }>) if (instructionIn(r.content)) warnings.push({ where: `skill ${sName} · ${r.name}`, kind: 'instruction', line: 1 });
     if (!cardFits(checked.files)) { droppedSkills.push({ name: sName, why: 'too big for its approval card' }); continue; }
     seen.add(sName);
     skills.push({ name: sName, skill: checked.files.content, references: checked.files.references.map((r) => ({ name: r.name, text: r.content })) });

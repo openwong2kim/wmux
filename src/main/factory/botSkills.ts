@@ -151,18 +151,22 @@ export function skillHash(files: SkillFiles): string {
 }
 
 /** Claude Code's inline command syntax: a command it runs as it loads a
- *  skill, before any tool call. */
-const SKILL_COMMAND_RE = /!`|(?:`{3,}|~{3,})[^\S\n]*!/;
+ *  skill, before any tool call. It counts at the start of a line or after a
+ *  space, so code that ends in an exclamation mark is none. */
+const SKILL_COMMAND_RE = /(?<!\S)!`|(?:```|~~~)[^\S\n]*!/;
 
-/** Whether a skill's files hold an inline command. Pure. */
+/** Whether a skill's files hold an inline command: as written, and as a
+ *  worker's copy has them (workerSkillFile). Pure. */
 export function skillHoldsCommand(files: SkillFiles): boolean {
-  return [files.content, ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t));
+  return [files.content, workerSkillFile(files.content) ?? '', ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t));
 }
 
 /** Why a skill's text is not taken, whichever way it came in and again when
  *  the owner approves it; null when it is. Pure. */
 export function skillTextProblem(files: SkillFiles): string | null {
-  for (const f of [{ name: SKILL_FILE, content: files.content }, ...files.references]) {
+  // The description as it reads too: its text may write a character another way.
+  const fm = parseSkillFrontmatter(files.content);
+  for (const f of [{ name: SKILL_FILE, content: files.content }, { name: SKILL_FILE, content: fm.ok ? fm.frontmatter.description : '' }, ...files.references]) {
     // A carriage return is no line end here.
     if (f.content.includes('\r') || hasHiddenText(f.content)) return `${f.name} is plain text: no control or invisible characters other than tab and newline (use \\n line ends)`;
   }
@@ -303,8 +307,9 @@ function storedKeyIn(files: SkillFiles): string | null {
 
 /** A proposal's files, checked: the front matter (its name is the skill's),
  *  the size limits, the reference names, their text (skillTextProblem), and
- *  no stored secret's value in them (the secrets held now). */
-export function validateSkillProposal(name: unknown, content: unknown, references: unknown): { ok: true; files: SkillFiles; version: string; description: string } | SkillRefusal {
+ *  no stored secret's value in them (the secrets held now). `command`: it is
+ *  refused, within its limits, and holds an inline command. */
+export function validateSkillProposal(name: unknown, content: unknown, references: unknown): { ok: true; files: SkillFiles; version: string; description: string } | (SkillRefusal & { command?: true }) {
   if (typeof name !== 'string' || !SKILL_NAME_RE.test(name)) return refuse('invalid', 'name is a lowercase slug (a-z, 0-9, -), at most 64 characters');
   if (typeof content !== 'string' || content.length === 0) return refuse('invalid', 'content is the whole SKILL.md');
   if (Buffer.byteLength(content, 'utf8') > SKILL_LIMITS.BODY_MAX) return refuse('invalid', `SKILL.md is at most ${SKILL_LIMITS.BODY_MAX} bytes`);
@@ -337,7 +342,7 @@ export function validateSkillProposal(name: unknown, content: unknown, reference
   }
   const files: SkillFiles = { content, references: refs };
   const problem = skillTextProblem(files);
-  if (problem) return refuse('invalid', problem);
+  if (problem) return { ...refuse('invalid', problem), ...(skillHoldsCommand(files) ? { command: true as const } : {}) };
   return { ok: true, files, version: fm.frontmatter.version, description: fm.frontmatter.description };
 }
 
@@ -618,7 +623,7 @@ export class BotSkillStore {
   /** What a wake lists: each approved skill whose files are the approved
    *  version, with the description from those files. */
   index(botId: string): SkillIndexEntry[] {
-    return this.verifiedAll(botId).map((s) => ({ name: s.name, description: s.description }));
+    return this.verifiedAll(botId).map((s) => ({ name: s.name, description: s.description, ...(skillHoldsCommand(s.files) ? { notForWorkers: true as const } : {}) }));
   }
 
   private verifiedAll(botId: string): Array<VerifiedSkill & { name: string }> {
@@ -1134,7 +1139,7 @@ export async function installWorkerSkills(
       // Never the bytes as written: the front matter Claude Code reads is
       // written again from the parsed fields.
       const text = workerSkillFile(s.files.content);
-      if (text === null || skillHoldsCommand({ content: text, references: s.files.references }) || lstatOrNull(target)) continue;
+      if (text === null || skillHoldsCommand(s.files) || lstatOrNull(target)) continue;
       mkdir(target);
       write(path.join(target, SKILL_FILE), text);
       if (s.files.references.length > 0) {
