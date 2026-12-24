@@ -2,6 +2,7 @@
 // or the pane stays held. The box here is drawn as Claude Code draws it: text
 // wrapped between two rules, and Ctrl+U deletes one visual row (#1699).
 import { beforeEach, describe, expect, it } from 'vitest';
+import { UnsentBoxWatch } from '../unsentBoxWatch';
 import { UnsentPasteHolds, deliverUnderHold } from '../unsentPasteHold';
 import { frameShowsPaste, type DeliveryFrame } from '../deliveryComposer';
 import { shownOf, type DeliveryCheck, type DeliveryPresence } from '../../shared/deliveryPresence';
@@ -27,6 +28,14 @@ class Box {
     return shown.split('\n').flatMap((line) => Array.from({ length: Math.max(1, Math.ceil(line.length / width)) }, (_, i) => line.slice(i * width, (i + 1) * width)));
   }
   rows(): number { return this.lines().length; }
+  /** Stands for the bytes it printed: they move whenever what it draws changes. */
+  private drawn = '';
+  private printed = 0;
+  output(): number {
+    const now = JSON.stringify(this.frame());
+    if (now !== this.drawn) { this.drawn = now; this.printed++; }
+    return this.printed;
+  }
   frame(): DeliveryFrame | null {
     if (this.hidden) return null;
     if (this.overlay) return { rows: this.overlay, cursorRow: this.overlay.length - 1 };
@@ -488,35 +497,117 @@ describe('which of main\'s pastes were erased, by their ids', () => {
 });
 
 describe('what the pane\'s chip is told', () => {
-  const pane = () => {
+  const pane = (text = NUDGE) => {
     const box = new Box(60);
     const told: boolean[] = [];
+    let ended = false;
+    let ticking = false;
+    let reads = 0;
+    const frame = async () => { reads++; return box.frame(); };
+    const watch = new UnsentBoxWatch({
+      frame, presence: (_id, shown) => box.presence({ phase: 'enter', ...shown }), printed: () => (ended ? undefined : box.output()),
+      onChange: (_id, inBox) => told.push(inBox), now: () => clock, every: () => { ticking = true; return () => { ticking = false; }; },
+    });
     const holds = new UnsentPasteHolds({
-      keyRevision: () => box.keys, promptSubmittedAt: () => turnAt, agentPid: () => 1, now: () => clock, onChange: (_id, held) => told.push(held),
+      keyRevision: () => box.keys, promptSubmittedAt: () => turnAt, agentPid: () => 1, now: () => clock, watch,
       box: { frame: async () => box.frame(), presence: (_id, check) => box.presence(check), eraseLine: () => box.ctrlU(), sleep: async (ms) => { clock += ms; } },
     });
-    box.paste(NUDGE);
-    holds.wrote('p');
-    return { box, holds, told };
+    const ticks = async (n = 3) => { for (let i = 0; i < n; i++) { clock += 1_000; await watch.tick(); } };
+    const leave = () => { box.paste(text); holds.wrote('p'); holds.record('p', 'main delivery', shownOf(text)); };
+    return { box, holds, watch, told, ticks, leave, ticking: () => ticking, reads: () => reads, end: () => { ended = true; } };
   };
+  const DIALOG = ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel'];
 
-  it('text left in the box, then a key there: both, once', () => {
-    const { box, holds, told } = pane();
-    holds.record('p', 'chat send');
-    expect(holds.held('p')).toBe(true);
-    box.type('\r');
-    expect(holds.held('p')).toBe(false);
-    expect(holds.held('p')).toBe(false);
-    expect(told).toEqual([true, false]);
+  it('the text in the box, then sent: both, once; a quiet pane is not read again, and the timer ends', async () => {
+    const p = pane();
+    p.leave();
+    await p.ticks();
+    expect(p.told).toEqual([true]);
+    const { length } = p.told;
+    const before = p.reads();
+    await p.ticks(10);
+    expect(p.reads()).toBe(before);
+    expect(p.told).toHaveLength(length);
+    p.box.text = '';
+    await p.ticks();
+    expect(p.told).toEqual([true, false]);
+    expect(p.ticking()).toBe(false);
   });
 
-  it('a paste taken back at once is never shown as left; one that could not be taken back is', async () => {
-    const gone = pane();
-    expect(await gone.holds.takeBack('p', 'main delivery', shownOf(NUDGE))).toBe('gone');
-    expect(gone.told).not.toContain(true);
-    const left = pane();
-    left.box.hidden = true;
-    expect(await left.holds.takeBack('p', 'main delivery', shownOf(NUDGE))).toBe('left');
-    expect(left.told).toEqual([true]);
+  it('a click ends the hold, not the chip: the text is still there', async () => {
+    const p = pane();
+    p.leave();
+    p.box.keys++;
+    expect(p.holds.held('p')).toBe(false);
+    await p.ticks();
+    expect(p.watch.inBox('p')).toBe(true);
+  });
+
+  it('under a dialog an Enter would answer that: not said, and said again once it is gone', async () => {
+    const p = pane();
+    p.box.overlay = DIALOG;
+    p.leave();
+    await p.ticks();
+    expect(p.told).toEqual([]);
+    p.box.overlay = null;
+    await p.ticks();
+    p.box.overlay = DIALOG;
+    await p.ticks();
+    p.box.overlay = null;
+    await p.ticks();
+    expect(p.told).toEqual([true, false, true]);
+  });
+
+  it('half of the text, the person\'s own words after it, or a shell line: not said', async () => {
+    for (const [name, change] of [
+      ['half', (b: Box) => { b.ctrlU(); }],
+      ['own words', (b: Box) => { b.type(' and mine'); }],
+      ['a shell', (b: Box) => { b.overlay = [`$ ${NUDGE}`]; }],
+    ] as const) {
+      const p = pane();
+      p.leave();
+      change(p.box);
+      await p.ticks();
+      expect(p.told, name).toEqual([]);
+    }
+  });
+
+  it('an agent slow to draw it: said once it shows; one that never does is given up', async () => {
+    const slow = pane();
+    slow.leave();
+    slow.box.text = '';
+    await slow.ticks(6);
+    slow.box.text = NUDGE;
+    await slow.ticks();
+    expect(slow.told).toEqual([true]);
+    const never = pane();
+    never.leave();
+    never.box.text = '';
+    await never.ticks(62);
+    expect(never.ticking()).toBe(false);
+  });
+
+  it('taken back by wmux, the agent\'s exit or the session\'s end: gone at once', async () => {
+    for (const [name, act] of [
+      ['taken back', async (p: ReturnType<typeof pane>) => { expect(await p.holds.free('p')).toBe(true); }],
+      ['exit', async (p: ReturnType<typeof pane>) => { p.holds.agentState('p', false); }],
+      ['session end', async (p: ReturnType<typeof pane>) => { p.holds.sessionEnded('p'); }],
+    ] as const) {
+      const p = pane();
+      p.leave();
+      await p.ticks();
+      await act(p);
+      expect(p.told, name).toEqual([true, false]);
+      expect(p.ticking(), name).toBe(false);
+    }
+  });
+
+  it('a paste taken back at once is never shown as left', async () => {
+    const p = pane();
+    p.box.paste(NUDGE);
+    p.holds.wrote('p');
+    expect(await p.holds.takeBack('p', 'main delivery', shownOf(NUDGE))).toBe('gone');
+    await p.ticks();
+    expect(p.told).toEqual([]);
   });
 });

@@ -64,10 +64,12 @@ describe('unsent-paste hold daemon wiring', () => {
     expect(isAppOnlyDaemonMethod('daemon.session.takeBackPasteV1')).toBe(true);
   });
 
-  it('a change is told to main, a key in the pane has the hold looked at again, and the session list names it', () => {
-    expect(src).toContain("onChange: (id, held) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { held } }),");
-    expect(src).toContain("sessionManager.on('session:fenceInput', (payload: { sessionId: string }) => { setImmediate(() => unsentPasteHolds?.held(payload.sessionId)); });");
-    expect(src).toContain('...(unsentPasteHolds?.held(s.id) ? { unsentPasteHeld: true as const } : {})');
+  it('the box watch reads the pane itself, is told by the holds, and reaches main by event and session list', () => {
+    const watch = block('unsentBoxWatch = new UnsentBoxWatch({', 700);
+    expect(watch).toContain('frame: (id) => presenceDeps.frame(id),');
+    expect(watch).toContain("onChange: (id, inBox) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { inBox } }),");
+    expect(src).toContain('    watch: unsentBoxWatch,\n');
+    expect(src).toContain('...(unsentBoxWatch?.inBox(s.id) ? { unsentInBox: true as const } : {})');
   });
 
   it('the agent state read carries the hold, its clears applied', () => {

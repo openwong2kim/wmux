@@ -1337,7 +1337,11 @@ localCompletionAlarm = new CompletionAlarm({
 registerWorkspaceRpc(rpcRouter, () => mainWindow, { agentControl: browserAgentControl });
 registerSurfaceRpc(rpcRouter, () => mainWindow, browserAgentControl);
 registerPaneRpc(rpcRouter, () => mainWindow, { agentControl: browserAgentControl }, () => daemonClient);
-const unsentBoxes = new UnsentBoxes(() => { sendHeld(); });
+const unsentBoxes = new UnsentBoxes(
+  () => { sendHeld(); },
+  // Submitted or erased: a stored message that sat there is dropped, or waits to be typed again, now.
+  (ptyId) => { void inputRpc.retryPendingDeliveries(ptyId); },
+);
 /** What the held chips show: the stored messages, and the panes whose input box holds wmux's unsent text. */
 const heldList = (): HeldDeliveryCount[] => unsentBoxes.merge(inputRpc.heldCounts(), inputRpc.heldInBox);
 function sendHeld(): void {

@@ -415,6 +415,7 @@ import type { ChatInteractionAnswer } from '../shared/transcript/chatSession';
 import { selfCheckPeerPid } from '../shared/peerPid';
 import { PANE_INPUT_HIGH_WATER, PANE_LOCK_DAEMON_WAIT_MS, PANE_LOCK_MAX_WAIT_MS, PaneDeliveryLocks, admitPaneInput, writeUnderLock } from './paneDeliveryLock';
 import { UnsentPasteHolds, deliverUnderHold } from './unsentPasteHold';
+import { UnsentBoxWatch } from './unsentBoxWatch';
 import { paneFenceOnInRecord } from './web/paneFenceRecord';
 import { socketSendBufferDiagnostics } from './socketSendBuffer';
 import { bindViewerHold } from './viewerHold';
@@ -704,6 +705,8 @@ let deliveryPresenceRef: ((id: string, check: DeliveryCheck) => Promise<Delivery
 const paneLocks = new PaneDeliveryLocks({ log: (line) => log('info', line) });
 /** #3393 — panes holding a delivery's paste left unsubmitted (unsentPasteHold.ts); built in registerRpcHandlers. */
 let unsentPasteHolds: UnsentPasteHolds | null = null;
+/** The panes whose input box shows such a paste now, for their chips (unsentBoxWatch.ts). */
+let unsentBoxWatch: UnsentBoxWatch | null = null;
 /** Whether a pane holds a draft, the screen consulted (draftScreen.ts). */
 let draftOnScreen: DraftCheck | undefined;
 let headlessDeliveryRef: HeadlessDelivery | null = null;
@@ -3918,7 +3921,7 @@ function registerRpcHandlers(
       // #3049 — `startPending`: a held user shell main starts with its
       // credentials (main's reconnect promotes it, never holds it). On the
       // reply only; the record never carries it, so it is never persisted.
-      const base = { ...s, env: stripCredentialValues(s.env), ...(sessionManager.isStartPending(s.id) ? { startPending: true as const } : {}), ...(recoveredLostCwd.has(s.id) ? { lostCwd: recoveredLostCwd.get(s.id) } : {}), ...(unsentPasteHolds?.held(s.id) ? { unsentPasteHeld: true as const } : {}) };
+      const base = { ...s, env: stripCredentialValues(s.env), ...(sessionManager.isStartPending(s.id) ? { startPending: true as const } : {}), ...(recoveredLostCwd.has(s.id) ? { lostCwd: recoveredLostCwd.get(s.id) } : {}), ...(unsentBoxWatch?.inBox(s.id) ? { unsentInBox: true as const } : {}) };
       // Capture the durable meta binding before stripping it — reused below to
       // surface a guard-passed binding for LIVE agent panes too, so the per-pane
       // resume affordance (Inspect/pane-header UUID + 복구) works ANY time, not
@@ -5391,6 +5394,12 @@ function registerRpcHandlers(
   sessionManager.on('session:died', (payload: { id: string }) => paneLocks.dropSession(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => paneLocks.dropSession(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => { heldAgentStamps.delete(payload.id); heldSessionStarts.delete(payload.id); });
+  unsentBoxWatch = new UnsentBoxWatch({
+    frame: (id) => presenceDeps.frame(id),
+    presence: (id, shown) => deliveryPresence(presenceDeps, id, undefined, { phase: 'enter', ...shown }),
+    printed: (id) => sessionManager.getSession(id)?.ringBuffer.totalBytesWritten,
+    onChange: (id, inBox) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { inBox } }),
+  });
   unsentPasteHolds = new UnsentPasteHolds({
     keyRevision: (id) => sessionManager.getSession(id)?.bridge.getKeyInputRevision(),
     promptSubmittedAt: (id) => hookIngest?.promptSubmittedAt(id),
@@ -5401,7 +5410,7 @@ function registerRpcHandlers(
       eraseLine: (id) => eraseLineIn(id),
       quiet: (id) => sessionManager.getSession(id)?.bridge.isKeyInputQuiet() !== false,
     },
-    onChange: (id, held) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { held } }),
+    watch: unsentBoxWatch,
     log: (line) => log('info', line),
   });
   /** Ctrl+U into the pane, counted like any write; false: no session, or its process tree is paused. */
@@ -5429,9 +5438,6 @@ function registerRpcHandlers(
   paneLocks.onHeldWrite = (id) => unsentPasteHolds?.wrote(id);
   sessionManager.on('session:died', (payload: { id: string }) => unsentPasteHolds?.sessionEnded(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => unsentPasteHolds?.sessionEnded(payload.id));
-  // A key may have cleared the hold: looked at once its writer has moved the record past keys of its own, so the pane's
-  // chip goes when the person presses Enter.
-  sessionManager.on('session:fenceInput', (payload: { sessionId: string }) => { setImmediate(() => unsentPasteHolds?.held(payload.sessionId)); });
   // Only a live session takes a delivery: a suspended or dead one has no
   // process to write to, and main reports that nothing was delivered. A
   // detached live session (no pane shows it) does, as the daemon's own
