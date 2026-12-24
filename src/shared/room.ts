@@ -320,6 +320,9 @@ export interface CardMarks {
   /** One wake's own conversation (a mail, a mention, a look around), thrown
    *  away with it. */
   ofWake?: true;
+  /** That conversation was a web bot's routine's (conversationMarks.ts
+   *  routineWords). */
+  routine?: true;
   /** An answer that repeats an option of the question: which one (from 1). */
   option?: number;
 }

@@ -53,8 +53,8 @@ const heldForWake = new Set<string>();
 const ids = new Map<string, string>();
 const ofWake = new Set<string>();
 /** Of those, a routine's own: it starts clean, with a hand-read record of its
- *  own. Its cards stay in the prompts of the bot's own conversation as a
- *  mail's do (cardMarkNews). */
+ *  own. The bot's own conversation is shown the titles of its cards and marked
+ *  when it reads them (routineWords). */
 const routineOwn = new Set<string>();
 /** maybeSignedIn of a wake's own conversation, gone with it. */
 const maybeOfWake = new Set<string>();
@@ -115,7 +115,7 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const maybe = maybeSignedInNoted(botId);
   const tainted = signedIn || m?.tainted === true;
   if (!conversation || (!tainted && !maybe)) return undefined;
-  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
+  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}), ...(routineOwn.has(botId) ? { routine: true as const } : {}) };
 }
 
 /** The marks of what a bot asked wmux to write, once the wait before writing
@@ -142,7 +142,8 @@ export function answerWithoutQuestion(body: string, marks: CardMarks | undefined
  *  the bot wrote in a wake's own conversation counts for nothing here: its
  *  owner answers those cards ("answer that mail"). Not so in a routine's own
  *  conversation, which nobody answers in: yesterday's run would come back
- *  into today's as if it were clean. */
+ *  into today's as if it were clean. Nor for what a routine wrote after it
+ *  went to the web (routineWords). */
 export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
   // Such words never reach this bot, whichever conversation it is in.
@@ -150,9 +151,21 @@ export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof Con
   const m = marks.get(botId);
   if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
   if (s.conversation === ids.get(botId)) return null;
-  if (s.ofWake) return routineOwn.has(botId) && s.tainted && !m?.tainted ? 'tainted' : null;
+  if (s.ofWake) return (s.routine || routineOwn.has(botId)) && s.tainted && !m?.tainted ? 'tainted' : null;
   if (s.signedIn) return 'signedIn';
   return s.tainted && !(ofWake.has(botId) && m?.tainted) ? 'tainted' : null;
+}
+
+/** Whether these are the bot's own words from a routine's conversation that
+ *  had read the web, and this is not that one: a prompt shows only their
+ *  title, and reading them (room_read, room_search) marks. */
+export function routineWords(botId: string, s: CardMarks | undefined): boolean {
+  return s?.routine === true && s.tainted === true && s.botId === botId && s.conversation !== ids.get(botId);
+}
+
+/** Whether the bot's live conversation is a routine's own. */
+export function inRoutineOwn(botId: string): boolean {
+  return routineOwn.has(botId);
 }
 
 /** The bot's conversation ended. */
