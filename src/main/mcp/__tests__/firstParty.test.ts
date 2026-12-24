@@ -185,6 +185,7 @@ describe('FIRST_PARTY_METHODS source invariant', () => {
       'bot.stopMyWork',
       'bot.resumeWorker',
       'bot.workerMessage',
+      'bot.webRead',
       'bot.paneSend',
       'bot.questionClose',
       'routine.set',
