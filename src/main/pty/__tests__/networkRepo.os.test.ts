@@ -56,7 +56,9 @@ describe('networkRepoRefusal goes up as far as git', () => {
       const { stdout } = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: folder(i), env, encoding: 'utf8' });
       if (path.basename(stdout.trim()) === 'outer') above.add(name);
     });
-    // From here on the folder above names one that is not opened.
+    // From here on the folder above names one that is not opened. On Windows
+    // git hides its file, and a hidden one cannot be written over.
+    fs.rmSync(path.join(root, 'work', '.git'));
     fs.writeFileSync(path.join(root, 'work', '.git'), 'gitdir: /?\n');
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
   });
