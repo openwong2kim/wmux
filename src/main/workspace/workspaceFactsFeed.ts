@@ -31,8 +31,7 @@
 // survivable: bursts (a fan-out registering N tasks) collapse into one push.
 //
 // Publishing is best-effort and idempotent. A failed push leaves the daemon on
-// its previous table, which errs toward refusing presses; the next change
-// republishes.
+// its previous table until the next change republishes.
 
 import type { TaskLedger } from '../../daemon/ledger/TaskLedger';
 import { getTaskLedger } from '../deck/taskLedgerHost';
@@ -59,7 +58,7 @@ export const WORKSPACE_FACTS_DEBOUNCE_MS = 250;
 type AutonomyMap = Record<string, Partial<WorkspaceAutonomy>>;
 
 export interface WorkspaceFactsFeedPorts {
-  /** Send the table. A rejection is not counted as acknowledged. */
+  /** Send the table. A rejection is logged. */
   push: (rows: WorkspaceFactRow[], seq: number, lane: HqLanePolicyWire) => Promise<unknown>;
   /** The HQ lane's live policy inputs; absent = closed. */
   lanePolicy?: () => { open: boolean; hq: string | null };

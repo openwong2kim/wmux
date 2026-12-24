@@ -1815,7 +1815,7 @@ const workspaceFactsPublisher = createWorkspaceFactsPublisher({
       | { ok?: boolean; error?: string }
       | undefined;
     // Refused outright (not merely raced by a newer table): the daemon does
-    // not hold this, so the publisher must not count it as acknowledged.
+    // not hold this, so the push failed.
     if (result?.ok === false) throw new Error(result.error ?? 'workspace fact table refused');
     return result;
   },
@@ -1876,7 +1876,7 @@ onAutonomyWritten(() => {
   // before the debounce fires — invalidate first, then schedule.
   invalidateAutonomyCache();
   // Not debounced: a lowered mode must reach the daemon before the next
-  // automated approve is judged (and the publisher reads unsettled until it has).
+  // automated approve is judged.
   void workspaceFactsPublisher.publishNow();
   // An owner lowered after a fan-out lowers its open tasks too (taskAutonomy.ts).
   void reconcileOwnerDowngrades(() => getTaskLedger().list({ openOnly: true }));
