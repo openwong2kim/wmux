@@ -105,7 +105,7 @@ function rig(browserPolicy?: BrowserPolicyWiring): Rig {
     undefined,
     undefined,
     browserPolicy,
-    { refusal: () => null, watch: () => () => null, forget: vi.fn(), list: () => held },
+    { refusal: () => null, watch: () => () => null, get: (surfaceId) => ({ surfaceId, active: false, mode: 'agent' }), forget: vi.fn(), list: () => held },
   );
   const mirror = new WorkspaceMirror();
   mirror.setSnapshot({ ts: 0, entries: [{ id: 'ws-1', name: 'one', ptyIds: ['pty-1', 'pty-2'] }, { id: 'ws-2', name: 'two', ptyIds: ['pty-3'] }], fleets: [] });

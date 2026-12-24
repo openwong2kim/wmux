@@ -1937,7 +1937,7 @@ export function registerBrowserRpc(
   // Agent control of in-app browser tabs (Stop / Take over in the pane). Asked
   // before an agent action takes its lease on a resolved surface; absent means
   // every tab is under agent control, as before.
-  agentControl?: Pick<BrowserAgentControl, 'refusal' | 'watch' | 'forget' | 'list'>,
+  agentControl?: Pick<BrowserAgentControl, 'refusal' | 'watch' | 'get' | 'forget' | 'list'>,
 ): HelpRequests {
   const getActivePartition = (): string => profileManager.getActiveProfile().partition;
   /** The partition a new tab of this caller gets: a browser worker's is its
@@ -2912,7 +2912,7 @@ export function registerBrowserRpc(
   // dom-ready re-registration is a no-op. Fire-and-forget: registration must
   // not wait on (or fail with) the CDP domain enable.
   // A bot's page a person has: ordinary tabs are as before.
-  const personHas = (surfaceId: string): boolean => !!webviewCdpManager.botOfTab?.(surfaceId) && agentControl?.get?.(surfaceId).mode === 'user';
+  const personHas = (surfaceId: string): boolean => !!webviewCdpManager.botOfTab?.(surfaceId) && agentControl?.get(surfaceId).mode === 'user';
   captureManager.personHolds = (webContentsId) => webviewCdpManager.listTargets().some((t) => t.webContentsId === webContentsId && personHas(t.surfaceId));
   webviewCdpManager.setDialogNoteSink?.((webContentsId, note) => captureManager.noteDialog(webContentsId, note));
   webviewCdpManager.setCaptureAttach((webContentsId) => {
