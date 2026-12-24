@@ -52,6 +52,12 @@ const heldForWake = new Set<string>();
  *  (thrown away with it). */
 const ids = new Map<string, string>();
 const ofWake = new Set<string>();
+/** Of those, a routine's own: it starts clean, with a hand-read record of its
+ *  own. The bot's own conversation is shown the titles of its cards and marked
+ *  when it reads them (routineWords). */
+const routineOwn = new Set<string>();
+/** maybeSignedIn of a wake's own conversation, gone with it. */
+const maybeOfWake = new Set<string>();
 /** Bots whose own conversation ran such a wake, or was shown a card of one
  *  (noteMaybeSignedIn): read by the web gate only (conversationMaybeSignedIn). */
 const maybeSignedIn = new Set<string>();
@@ -59,7 +65,7 @@ let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
  *  conversation starts, and of every taint that is not a handed read's own. */
-let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => void; other?: (botId: string) => void; blocked?: (botId: string) => boolean } | null = null;
+let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => void; other?: (botId: string) => void; aside?: (botId: string) => void; back?: (botId: string) => void; blocked?: (botId: string) => boolean } | null = null;
 
 /** A conversation starts (or is resumed) for `botId`. `fresh`: a new
  *  conversation of the bot's own (not a resumed one, not a guest's), the
@@ -67,19 +73,31 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  conversation still has in it what it read before. `other`: a resumed one
  *  that is not the one the bot had last, so what that record holds is not
  *  what this conversation read. `id`: a resumed one's (conversationId).
- *  `ofWake`: one wake's own, thrown away with it. `maybeSignedIn`: as saved
- *  with a resumed one. */
-export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; maybeSignedIn?: boolean } = {}): void {
+ *  `ofWake`: one wake's own, thrown away with it; `routine`: a routine's, with
+ *  a hand-read record of its own meanwhile. `maybeSignedIn`: as saved with a
+ *  resumed one. */
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; routine?: boolean; maybeSignedIn?: boolean } = {}): void {
+  endOwn(botId);
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
   ids.set(botId, opts.id ?? randomUUID());
   if (opts.ofWake) ofWake.add(botId);
-  else ofWake.delete(botId);
+  if (opts.ofWake && opts.routine) {
+    routineOwn.add(botId);
+    handHooks?.aside?.(botId);
+  }
   if (!opts.ofWake) {
     maybeSignedIn.delete(botId);
     if (opts.maybeSignedIn) maybeSignedIn.add(botId);
   }
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
+}
+
+/** A wake's own conversation is over: nothing of it stays with the bot. */
+function endOwn(botId: string): void {
+  ofWake.delete(botId);
+  maybeOfWake.delete(botId);
+  if (routineOwn.delete(botId)) handHooks?.back?.(botId);
 }
 
 /** The id of the bot's live conversation, or null: saved with it, so a
@@ -97,7 +115,7 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const maybe = maybeSignedInNoted(botId);
   const tainted = signedIn || m?.tainted === true;
   if (!conversation || (!tainted && !maybe)) return undefined;
-  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
+  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}), ...(routineOwn.has(botId) ? { routine: true as const } : {}) };
 }
 
 /** The marks of what a bot asked wmux to write, once the wait before writing
@@ -122,21 +140,37 @@ export function answerWithoutQuestion(body: string, marks: CardMarks | undefined
  *  conversation count even when this one is marked by now, but for outside
  *  text in a wake's own conversation, which is marked from its start. What
  *  the bot wrote in a wake's own conversation counts for nothing here: its
- *  owner answers those cards ("answer that mail"). */
+ *  owner answers those cards ("answer that mail"). Not so in a routine's own
+ *  conversation, which nobody answers in: yesterday's run would come back
+ *  into today's as if it were clean. Nor for what a routine wrote after it
+ *  went to the web (routineWords). */
 export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
   const m = marks.get(botId);
   if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
-  if (s.ofWake || s.conversation === ids.get(botId)) return null;
+  if (s.conversation === ids.get(botId)) return null;
+  if (s.ofWake) return (s.routine || routineOwn.has(botId)) && s.tainted && !m?.tainted ? 'tainted' : null;
   if (s.signedIn) return 'signedIn';
   return s.tainted && !(ofWake.has(botId) && m?.tainted) ? 'tainted' : null;
+}
+
+/** Whether these are the bot's own words from a routine's conversation that
+ *  had read the web, and this is not that one: a prompt shows only their
+ *  title, and reading them (room_read, room_search) marks. */
+export function routineWords(botId: string, s: CardMarks | undefined): boolean {
+  return s?.routine === true && s.tainted === true && s.botId === botId && s.conversation !== ids.get(botId);
+}
+
+/** Whether the bot's live conversation is a routine's own. */
+export function inRoutineOwn(botId: string): boolean {
+  return routineOwn.has(botId);
 }
 
 /** The bot's conversation ended. */
 export function endConversation(botId: string): void {
   marks.delete(botId);
   ids.delete(botId);
-  ofWake.delete(botId);
+  endOwn(botId);
   heldForWake.delete(botId);
 }
 
@@ -151,11 +185,12 @@ export function holdSignedInForWake(botId: string): void {
   noteMaybeSignedIn(botId);
 }
 
-/** The bot's own conversation may hold a signed-in task's data: it searches
+/** The bot's live conversation may hold a signed-in task's data: it searches
  *  nothing from now on (botWeb.ts), and everything else goes on. Saved with
- *  it. */
+ *  the bot's own. */
 function noteMaybeSignedIn(botId: string): void {
   const m = marks.get(botId);
+  if (m && ofWake.has(botId)) maybeOfWake.add(botId);
   if (!m || ofWake.has(botId) || maybeSignedIn.has(botId)) return;
   maybeSignedIn.add(botId);
   tellListener(botId, m);
@@ -183,7 +218,7 @@ export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
 /** Whether noteMaybeSignedIn holds for the live conversation, for its saved
  *  record. */
 export function maybeSignedInNoted(botId: string): boolean {
-  return !ofWake.has(botId) && maybeSignedIn.has(botId);
+  return (ofWake.has(botId) ? maybeOfWake : maybeSignedIn).has(botId);
 }
 
 function tellListener(botId: string, m: ConversationMarks): void {
@@ -239,7 +274,7 @@ export function conversationSignedIn(botId: string): boolean {
 /** conversationSignedIn, or an earlier wake of this conversation could not be
  *  told clean of a signed-in task's data: for what leaves this computer. */
 export function conversationMaybeSignedIn(botId: string): boolean {
-  return maybeSignedIn.has(botId) || conversationSignedIn(botId);
+  return maybeSignedInNoted(botId) || conversationSignedIn(botId);
 }
 
 /** Whether the bot's running wake holds its conversation as signed-in
@@ -324,5 +359,7 @@ export function __resetConversationMarksForTesting(): void {
   ofWake.clear();
   maybeSignedIn.clear();
   refusedBy.clear();
+  routineOwn.clear();
+  maybeOfWake.clear();
   listener = null;
 }

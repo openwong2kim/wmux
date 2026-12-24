@@ -504,18 +504,18 @@ describe('what the pane\'s chip is told', () => {
     let ticking = false;
     let reads = 0;
     /** Whether the agent takes an Enter, and whether the pane's mark tells. */
-    const ready = { on: true, marked: '' };
+    const ready = { on: true, marked: '', pid: 1 };
     const frame = async () => { reads++; return box.frame(); };
     const watch = new UnsentBoxWatch({
       frame, takesEnter: async () => ready.on, mark: () => (ended ? undefined : `${box.output()} ${ready.marked}`),
       onChange: (_id, inBox) => told.push(inBox), now: () => clock, every: () => { ticking = true; return () => { ticking = false; }; },
     });
     const holds = new UnsentPasteHolds({
-      keyRevision: () => box.keys, promptSubmittedAt: () => turnAt, agentPid: () => 1, now: () => clock, watch,
+      keyRevision: () => box.keys, promptSubmittedAt: () => turnAt, agentPid: () => ready.pid, now: () => clock, watch,
       box: { frame: async () => box.frame(), presence: (_id, check) => box.presence(check), eraseLine: () => box.ctrlU(), sleep: async (ms) => { clock += ms; } },
     });
     const ticks = async (n = 3) => { for (let i = 0; i < n; i++) { clock += 1_000; await watch.tick(); } };
-    const leave = () => { box.paste(text); holds.wrote('p'); holds.record('p', 'main delivery', shownOf(text)); };
+    const leave = () => { box.paste(text); holds.wrote('p'); holds.record('p', 'main delivery', shownOf(text), false, 'id-a'); };
     return { box, holds, watch, told, ready, ticks, leave, ticking: () => ticking, reads: () => reads, end: () => { ended = true; } };
   };
   const DIALOG = ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel'];
@@ -638,6 +638,45 @@ describe('what the pane\'s chip is told', () => {
       await act(p);
       expect(p.told, name).toEqual([true, false]);
       expect(p.ticking(), name).toBe(false);
+    }
+  });
+
+  it('seen whole and then the box empty: handled by the person; until both reads agree it is only watched', async () => {
+    const p = pane();
+    p.leave();
+    expect(p.watch.pasteIds('p')).toEqual({ handled: [] });
+    await p.ticks();
+    expect(p.watch.pasteIds('p')).toEqual({ watched: 'id-a', handled: [] });
+    p.box.text = '';
+    await p.ticks(1);
+    expect(p.watch.pasteIds('p')).toEqual({ watched: 'id-a', handled: [] });
+    await p.ticks(1);
+    expect(p.watch.pasteIds('p')).toEqual({ handled: ['id-a'] });
+  });
+
+  it('not handled: never seen, erased by wmux whole or in part, a dialog over it, or its agent gone', async () => {
+    for (const [name, act] of [
+      ['never seen', async (p: ReturnType<typeof pane>) => { p.box.text = ''; await p.ticks(62); }],
+      ['erased', async (p: ReturnType<typeof pane>) => { await p.ticks(); await p.holds.free('p'); await p.ticks(); }],
+      ['erased, the box not readable after it', async (p: ReturnType<typeof pane>) => {
+        await p.ticks();
+        const erase = p.box.ctrlU.bind(p.box);
+        p.box.ctrlU = () => { erase(); p.box.hidden = true; return true; };
+        expect(await p.holds.free('p')).toBe(false);
+        p.box.hidden = false;
+        p.box.text = '';
+        await p.ticks();
+      }],
+      ['dialog', async (p: ReturnType<typeof pane>) => { await p.ticks(); p.box.overlay = DIALOG; await p.ticks(30); }],
+      ['exit', async (p: ReturnType<typeof pane>) => { await p.ticks(); p.holds.agentState('p', false); p.box.text = ''; await p.ticks(); }],
+      ['another process', async (p: ReturnType<typeof pane>) => { await p.ticks(); p.ready.pid = 2; p.holds.agentState('p', true); p.box.text = ''; await p.ticks(); }],
+      ['handled, then another process', async (p: ReturnType<typeof pane>) => { await p.ticks(); p.box.text = ''; await p.ticks(); p.ready.pid = 2; p.holds.agentState('p', true); }],
+      ['handled, then the session ended', async (p: ReturnType<typeof pane>) => { await p.ticks(); p.box.text = ''; await p.ticks(); p.holds.sessionEnded('p'); }],
+    ] as const) {
+      const p = pane();
+      p.leave();
+      await act(p);
+      expect(p.watch.pasteIds('p').handled, name).toEqual([]);
     }
   });
 

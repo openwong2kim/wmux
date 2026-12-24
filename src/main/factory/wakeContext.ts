@@ -20,7 +20,7 @@
 //
 // Every read is best effort: what cannot be read is left out.
 
-import { cardMarkNews, noteWordsShown, wordsHeldBack } from './conversationMarks';
+import { cardMarkNews, noteWordsShown, routineWords, wordsHeldBack } from './conversationMarks';
 import { getHandGrants, type HandGrants } from './handGrants';
 import type { BotImportApp } from '../../shared/botImportApps';
 import { getConnectorStore, type ConnectorStore } from './connectorStore';
@@ -33,6 +33,7 @@ import type { WakeItem } from '../../shared/wake';
 import { isOpenWorkItemStatus } from '../../shared/botWorkItem';
 import { getBotWorkItemStore, type BotWorkItemStore } from './botWorkItems';
 import type { BotGroup } from '../../shared/botGroup';
+import { plainTitle } from './wakePrompt';
 import type { WakeApprovalSummary, WakeClock, WakeConnectorSummary, WakeGroup, WakeLanguage, WakePromptInput, WakeRunReply } from './wakePrompt';
 
 export const WAKE_CONTEXT_LIMITS = {
@@ -260,6 +261,20 @@ function approvedSkillStatus(ports: WakeContextPorts, botId: string, skill: { na
   }
 }
 
+/** The card the owner's message answers, when it is one the bot's prompts show
+ *  by its title alone (conversationMarks.ts routineWords). */
+function answersCard(ports: WakeContextPorts, profile: BotProfile, item: WakeItem): Pick<WakePromptInput, 'answersCard'> {
+  const id = item.reason.kind === 'human' ? item.reason.clientMessageId : undefined;
+  if (!id) return {};
+  try {
+    const replyTo = ports.findCard(item.workspaceId, (c) => isOwnerCard(c) && (c.clientPostId === id || c.id === id))?.replyTo;
+    const card = replyTo ? ports.findCard(item.workspaceId, (c) => c.id === replyTo) : null;
+    return card && routineWords(profile.id, card.marks) ? { answersCard: { seq: card.seq, threadId: card.threadId, title: plainTitle(card.title) } } : {};
+  } catch {
+    return {};
+  }
+}
+
 /** On an owner message to the whole room: the other bots' cards posted
  *  after it in its thread, oldest first (bounded). `renewedAt`: when the bot
  *  last started a new conversation; words from before it that would only keep
@@ -297,6 +312,7 @@ export function wakeContext(ports: WakeContextPorts, profile: BotProfile, item: 
   return {
     approvals: wakeApprovals(ports, profile, now),
     runReplies: wakeRunReplies(ports, profile, item, renewedAt),
+    ...answersCard(ports, profile, item),
     language: wakeLanguage(ports, profile, item),
     clock: wakeClock(now, ports.timeZone?.()),
     connectors: wakeConnectors(ports, profile),

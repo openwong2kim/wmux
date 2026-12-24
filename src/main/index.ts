@@ -168,6 +168,7 @@ import { setReviewNudgeHoldMinutes } from './deck/reviewNudgeHold';
 import { registerPreviewProtocol } from './preview/previewProtocol';
 import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtml';
 import { pageZoomKey, stepPageZoom } from '../shared/browserZoom';
+import { isPageKey } from './browser-session/pageTyping';
 import { registerPluginHostHandlers } from './ipc/handlers/pluginHost.handler';
 import { registerProjectConfigHandlers } from './ipc/handlers/projectConfig.handler';
 import { getWorkspacePrepCards } from './worktask/workspacePrepCards';
@@ -3860,6 +3861,7 @@ app.on('web-contents-created', (_event, contents) => {
   });
   // Cmd/Ctrl + = / - / 0 inside the page zoom the page (browserZoom.ts).
   contents.on('before-input-event', (event, input) => {
+    if (isPageKey(contents)) return;
     const step = pageZoomKey(input, process.platform);
     if (!step) return;
     event.preventDefault();

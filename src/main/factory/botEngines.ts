@@ -26,6 +26,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { takeSearch } from './budget';
 import { ensureBotWorkFolder, type WorkFolder } from './botWorkFolder';
 import { app } from 'electron';
 import { isHermesEngine, isOwnHermesEngine, ownHermesProfile, type BotBinding, type BotEngine, type BotProfile } from '../../shared/bot';
@@ -221,7 +222,11 @@ export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): 
             // main), and keeps files in its work folder (botFiles.ts); where the
             // OS sandbox runs, it also runs commands there (botExec.ts). Both are
             // checked again on every turn.
-            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true },
+            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true, takeSearch: (peek) => {
+              let ok = false;
+              getBotStore()?.mutateUsage(input.profile.id, (u) => { ok = takeSearch(u, Date.now(), peek); });
+              return ok;
+            } },
             mcpBundlePath: bundle,
             // No model set (or 'default', or a stored id that fails the brain
             // model rule): pass none, so claude picks its own default and an
