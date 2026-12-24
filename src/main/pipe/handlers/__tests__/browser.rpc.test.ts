@@ -1805,9 +1805,9 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
   const debuggerInput = () => (mockWebContents.debugger.sendCommand.mock.calls as unknown[][]).filter((c) => String(c[0]).startsWith('Input.'));
 
   /** One document with the focus in it. */
-  const oneFrame = () => mockWebContents.debugger.sendCommand.mockImplementation((async (method: string, params?: { expression?: string }) => (
+  const oneFrame = (seen = true) => mockWebContents.debugger.sendCommand.mockImplementation((async (method: string, params?: { expression?: string }) => (
     method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
-      : method === 'Page.createIsolatedWorld' ? { executionContextId: 1 } : { result: params?.expression?.includes('isContentEditable') ? { value: true } : {} })) as never);
+      : method === 'Page.createIsolatedWorld' ? { executionContextId: 1 } : { result: params?.expression?.includes('isContentEditable') ? { value: 'yes' } : params?.expression === 'globalThis.wmuxKeySeen' ? { value: seen } : {} })) as never);
   afterEach(() => { mockWebContents.debugger.sendCommand.mockImplementation(async () => ({})); });
 
   it("browser.press.cdp {key:'z'} presses, types and releases it in the page", async () => {
@@ -1825,6 +1825,12 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
     const response = await register().dispatch({ id: '13', method: 'browser.press.cdp', params: { key: 'Control+a' } });
     expect(response.ok).toBe(true);
     expect(mockWebContents.sendInputEvent.mock.calls.map(([e]) => [e.type, e.modifiers])).toEqual([['keyDown', ['control']], ['keyUp', ['control']]]);
+  });
+
+  it('browser.press.cdp: a key the page gave no sign of is a success that says so', async () => {
+    oneFrame(false);
+    const response = await register().dispatch({ id: '16', method: 'browser.press.cdp', params: { key: 'Enter' } });
+    expect(response).toMatchObject({ ok: true, result: { ok: true, note: expect.stringContaining('look before pressing it again') } });
   });
 
   it('browser.type.cdp puts the text into the page', async () => {

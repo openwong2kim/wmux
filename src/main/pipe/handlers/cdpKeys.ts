@@ -184,5 +184,16 @@ export function parsePageKey(key: string): PageKey {
     name = SHIFTED[name];
     if (text !== undefined) text = name;
   }
-  return { keyCode: ELECTRON_NAMES[name] ?? name, modifiers, ...(text !== undefined ? { text } : {}) };
+  const { type: _type, text: _text, unmodifiedText: _plain, ...cdp } = keyDown;
+  return { keyCode: ELECTRON_NAMES[name] ?? name, modifiers, ...(text !== undefined ? { text } : {}), cdp: { ...cdp, key: name } };
+}
+
+/** Whether a key pastes, however it is spelled (Control+v, Control+KeyV). One
+ *  that cannot be parsed is not pressed at all. */
+export function isPasteKey(key: string): boolean {
+  let parsed: PageKey;
+  try { parsed = parsePageKey(key.replace(/ControlOrMeta/i, 'Control')); } catch { return false; }
+  const held = (m: PageKey['modifiers'][number]) => parsed.modifiers.includes(m);
+  const name = parsed.keyCode.toLowerCase();
+  return (name === 'v' && (held('control') || held('meta'))) || (name === 'insert' && held('shift'));
 }

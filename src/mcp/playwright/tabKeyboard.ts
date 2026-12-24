@@ -17,9 +17,10 @@ const tabs = new WeakMap<object, BrowserTargetScope>();
 /** What a key types on its own; everything else is put in as text. */
 const TYPED_BY_A_KEY = /^[\x20-\x7e\r\n]$/;
 
-function sendKey(page: Page, key: string, holdMs?: number): Promise<unknown> {
+async function sendKey(page: Page, key: string, holdMs?: number): Promise<string | undefined> {
   const named = key === '\n' || key === '\r' ? 'Enter' : key.replace('ControlOrMeta', process.platform === 'darwin' ? 'Meta' : 'Control');
-  return sendScopedBrowserRpc('browser.press.cdp', tabs.get(page) as BrowserTargetScope, { key: named, ...(holdMs && { holdMs: Math.round(holdMs) }) });
+  const said = await sendScopedBrowserRpc<{ note?: string } | null>('browser.press.cdp', tabs.get(page) as BrowserTargetScope, { key: named, ...(holdMs && { holdMs: Math.round(holdMs) }) });
+  return said?.note;
 }
 
 /** Types one character in an in-app tab, its key held for `holdMs`. False for
@@ -41,7 +42,8 @@ export function typeThroughMain(page: Page, scope: BrowserTargetScope): void {
     throw taggedFailure('not_supported', `${key} cannot be held down in an in-app tab. Nothing was done: do it without modifiers, or use the chrome backend.`, 'none');
   };
   Object.assign(page.keyboard, {
-    press: async (key: string) => { await sendKey(page, key); },
+    // Answers main's note about the press, if it has one.
+    press: (key: string) => sendKey(page, key),
     insertText: async (text: string) => {
       if (text !== '') await sendScopedBrowserRpc('browser.type.cdp', tabs.get(page) as BrowserTargetScope, { text });
     },

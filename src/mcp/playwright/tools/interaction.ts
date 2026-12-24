@@ -151,7 +151,7 @@ const BROWSER_PRESS_KEY_SHAPE = {
   key: z
     .string()
     .describe(
-      'Examples: Enter, Tab, Escape, ArrowDown, Control+a, Meta+c.',
+      'Examples: Enter, Tab, Escape, ArrowDown, Control+a, Shift+Tab.',
     ),
   surfaceId: optionalSurfaceId,
 };
@@ -1290,10 +1290,9 @@ async function rpcIsPasswordElement(target: RpcTarget, scope: BrowserTargetScope
   }
 }
 
-async function rpcPressKey(key: string, scope: BrowserTargetScope): Promise<void> {
-  await sendScopedBrowserRpc('browser.press.cdp', scope, {
-    key,
-  });
+/** Answers main's note about the press, if it has one (tabKeyboard.ts `press`). */
+async function rpcPressKey(key: string, scope: BrowserTargetScope): Promise<string | undefined> {
+  return (await sendScopedBrowserRpc<{ note?: string } | null>('browser.press.cdp', scope, { key }))?.note;
 }
 
 /**
@@ -1742,6 +1741,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
         // navigate the page out from under a later lookup.
         let isPassword: boolean;
         let segments: string[];
+        let submitNote: string | undefined;
         const refNotes: string[] = [];
 
         if (page) {
@@ -1751,7 +1751,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           // up once, after the Enter, and Enter is sent whenever submit is set.
           segments = await settledDispatch(effect, page, async () => {
             const typed = await typeIntoTarget(page, el, text, { humanlike, newlineKey });
-            if (submit) await page.keyboard.press('Enter');
+            if (submit) submitNote = (await (page.keyboard.press('Enter') as Promise<unknown>)) as string | undefined;
             return typed;
           });
         } else {
@@ -1767,7 +1767,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
           segments = await effect.dispatch(() =>
             rpcTypeInto(rpcSelector, text, scope, newlineKey),
           );
-          if (submit) await rpcPressKey('Enter', scope);
+          if (submit) submitNote = await rpcPressKey('Enter', scope);
         }
 
         // The typed text is echoed so the agent can see what landed in the
@@ -1803,7 +1803,7 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             content: [
               {
                 type: 'text' as const,
-                text: `Typed "${echoed}" into element ${describeAddress(addr)}${lineNote}${submit ? ' and submitted' : ''}${refNotes.map((n) => `\n${n}`).join('')}`,
+                text: `Typed "${echoed}" into element ${describeAddress(addr)}${lineNote}${submit ? ' and submitted' : ''}${submitNote ? `\n${submitNote}` : ''}${refNotes.map((n) => `\n${n}`).join('')}`,
               },
             ],
           },
@@ -1942,18 +1942,19 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
     BROWSER_PRESS_KEY_SHAPE,
     async ({ key, surfaceId }) => leasedMutation(deps, surfaceId, async (scope, effect) => {
       try {
+        let note: string | undefined;
         const page = await engine.getPageForScope(scope, { intent: 'write' }).catch(allowScopedRpcFallback);
 
         if (page) {
-          await settledDispatch(effect, page, () => page.keyboard.press(key));
+          note = (await settledDispatch<unknown>(effect, page, () => page.keyboard.press(key))) as string | undefined;
         } else {
-          await effect.dispatch(() => rpcPressKey(key, scope));
+          note = await effect.dispatch(() => rpcPressKey(key, scope));
         }
 
         recordAction(deps, { scope, tool: 'browser_press_key', page, args: { key } });
 
         return withEffectTrailer(
-          { content: [{ type: 'text' as const, text: `Pressed key: ${key}` }] },
+          { content: [{ type: 'text' as const, text: `Pressed key: ${key}${note ? `\n${note}` : ''}` }] },
           effect.success(),
         );
       } catch (error) {

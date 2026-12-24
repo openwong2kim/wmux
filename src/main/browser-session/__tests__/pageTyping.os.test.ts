@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { FrameWorlds, type CdpSend } from '../frameAccess';
-import { insertPageText, isPageKey, pressPageKey } from '../pageTyping';
+import { FrameSessions, insertPageText, isPageKey, pressPageKey } from '../pageTyping';
 
 /** A page whose focus sits in `path`: frame ids from the top down. */
 function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = true, seen = true, field = true } = {}) {
@@ -20,7 +20,7 @@ function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = 
       return { executionContextId: at.size };
     }
     if (method === 'DOM.describeNode') return { node: { frameId: focus[focus.indexOf(params!.objectId as string) + 1] } };
-    if (method === 'Runtime.evaluate' && String(params!.expression).includes('isContentEditable')) return { result: { value: field } };
+    if (method === 'Runtime.evaluate' && String(params!.expression).includes('isContentEditable')) return { result: { value: field ? 'yes' : 'no' } };
     if (method === 'Runtime.evaluate' && String(params!.expression).includes('activeElement')) {
       const id = at.get(params!.contextId as number)!;
       return { result: focus.indexOf(id) + 1 < focus.length ? { objectId: id } : { subtype: 'null' } };
@@ -37,14 +37,14 @@ function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = 
   };
   const ignore: boolean[] = [];
   Object.assign(contents, { setIgnoreMenuShortcuts: (on: boolean) => { ignore.push(on); } });
-  return { order, ignore, contents, page: { contents: contents as never, send, worlds: new FrameWorlds(send) }, send };
+  return { order, ignore, contents, page: { contents: contents as never, send, worlds: new FrameWorlds(send), frames: new FrameSessions({ on: vi.fn(), sendCommand: vi.fn(async () => ({})) } as never) }, send };
 }
 
 describe('typing into an in-app tab', () => {
   it('names the page for text and for keys, and never sends the debugger\'s own input commands', async () => {
     const p = page();
     await insertPageText(p.page, '한글 a');
-    await pressPageKey(p.page, { keyCode: 'Enter', modifiers: ['shift'], text: '\r' });
+    await pressPageKey(p.page, { cdp: {}, keyCode: 'Enter', modifiers: ['shift'], text: '\r' });
     expect(p.order).toEqual(['text 한글 a', 'listen in top', 'keyDown Enter', 'char \r', 'keyUp Enter', 'wait']);
     expect(p.contents.sendInputEvent.mock.calls[0][0]).toMatchObject({ modifiers: ['shift'] });
     expect(p.send.mock.calls.filter(([m]) => String(m).startsWith('Input.'))).toEqual([]);
@@ -52,19 +52,34 @@ describe('typing into an in-app tab', () => {
 
   it('a key that types nothing sends no character', async () => {
     const p = page();
-    await pressPageKey(p.page, { keyCode: 'Tab', modifiers: [] });
+    await pressPageKey(p.page, { cdp: {}, keyCode: 'Tab', modifiers: [] });
     expect(p.order).toEqual(['listen in top', 'keyDown Tab', 'keyUp Tab', 'wait']);
   });
 
   it('a page that was never drawn is asked for a picture before the key, and is not waited for', async () => {
     const p = page(['top'], [], { drawn: false });
-    await pressPageKey(p.page, { keyCode: 'Tab', modifiers: [] });
+    await pressPageKey(p.page, { cdp: {}, keyCode: 'Tab', modifiers: [] });
     expect(p.order).toEqual(['picture', 'listen in top', 'keyDown Tab', 'keyUp Tab', 'wait']);
   });
 
-  it('a key the page gave no sign of is an error, not a success', async () => {
-    const p = page(['top'], [], { seen: false });
-    await expect(pressPageKey(p.page, { keyCode: 'Tab', modifiers: [] })).rejects.toThrow('BROWSER_KEY_NOT_SEEN');
+  it('says when the page gave no sign of a key, and keeps the menu off for a while', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = page(['top'], [], { seen: false });
+      expect(await pressPageKey(p.page, { cdp: {}, keyCode: 'Enter', modifiers: [], text: '\r' })).toBe(false);
+      expect(p.ignore.at(-1)).toBe(true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(p.ignore.at(-1)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the menu comes back only after the last of several presses', async () => {
+    const p = page();
+    const tab = { cdp: {}, keyCode: 'Tab', modifiers: [] };
+    await Promise.all([pressPageKey(p.page, tab, 5), pressPageKey(p.page, tab, 60)]);
+    expect(p.ignore).toEqual([true, true, true, false]);
   });
 
   it('text is refused, not sent, where no field has the focus', async () => {
@@ -89,7 +104,7 @@ describe('typing into an in-app tab', () => {
     const p = page();
     const marked: boolean[] = [];
     p.contents.sendInputEvent.mockImplementation(() => { marked.push(isPageKey(p.contents)); });
-    await pressPageKey(p.page, { keyCode: '0', modifiers: ['control'] });
+    await pressPageKey(p.page, { cdp: {}, keyCode: '0', modifiers: ['control'] });
     expect([marked, isPageKey(p.contents), p.ignore]).toEqual([[true, true], false, [true, false]]);
   });
 
@@ -97,7 +112,7 @@ describe('typing into an in-app tab', () => {
     vi.useFakeTimers();
     try {
       const p = page();
-      const done = pressPageKey(p.page, { keyCode: 'a', modifiers: [], text: 'a' }, 80);
+      const done = pressPageKey(p.page, { cdp: {}, keyCode: 'a', modifiers: [], text: 'a' }, 80);
       await vi.advanceTimersByTimeAsync(79);
       expect(p.order.at(-1)).toBe('char a');
       await vi.advanceTimersByTimeAsync(1);
@@ -108,13 +123,15 @@ describe('typing into an in-app tab', () => {
     }
   });
 
-  it('refuses Cmd+V on macOS, sending nothing', async () => {
+  it('leaves the clipboard alone: Cmd+C, X and V on macOS are refused, sending nothing', async () => {
     const was = process.platform;
     Object.defineProperty(process, 'platform', { value: 'darwin' });
     try {
-      const p = page();
-      await expect(pressPageKey(p.page, { keyCode: 'v', modifiers: ['meta'] })).rejects.toThrow('Nothing was pressed');
-      expect(p.order).toEqual([]);
+      for (const [keyCode, instead] of [['c', 'Read the text'], ['x', 'Read the text'], ['v', 'Type the text']]) {
+        const p = page();
+        await expect((async () => pressPageKey(p.page, { cdp: {}, keyCode, modifiers: ['meta'] }))()).rejects.toThrow(instead);
+        expect(p.order).toEqual([]);
+      }
     } finally {
       Object.defineProperty(process, 'platform', { value: was });
     }
@@ -126,7 +143,7 @@ describe('typing into an in-app tab', () => {
       for (const [platform, modifiers, selects] of [['darwin', ['meta'], true], ['darwin', ['control'], false], ['win32', ['meta'], false]] as const) {
         Object.defineProperty(process, 'platform', { value: platform });
         const p = page();
-        await pressPageKey(p.page, { keyCode: 'a', modifiers: [...modifiers] });
+        await pressPageKey(p.page, { cdp: {}, keyCode: 'a', modifiers: [...modifiers] });
         expect(p.send.mock.calls.some(([, a]) => String(a?.expression).includes('selectAll')), platform + modifiers.join()).toBe(selects);
       }
     } finally {
@@ -134,16 +151,50 @@ describe('typing into an in-app tab', () => {
     }
   });
 
-  it('follows the focus into frames, and refuses, sending nothing, where one has another process', async () => {
+  it('follows the focus into frames of the same process', async () => {
     const near = page(['top', 'kid', 'grandkid']);
-    await pressPageKey(near.page, { keyCode: 'a', modifiers: [], text: 'a' });
+    await pressPageKey(near.page, { cdp: {}, keyCode: 'a', modifiers: [], text: 'a' });
     expect(near.order[0]).toBe('listen in grandkid');
-    for (const path of [['top', 'away'], ['top', 'kid', 'away']]) {
-      const far = page(path, ['away']);
-      await expect(insertPageText(far.page, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
-      await expect(pressPageKey(far.page, { keyCode: 'a', modifiers: [], text: 'a' })).rejects.toThrow('Nothing was typed');
-      expect(far.order).toEqual([]);
-    }
+  });
+
+  it('a frame of another process is typed into on its own session, never through the page', async () => {
+    const calls: string[] = [];
+    // The page: its focused element is a frame it cannot look into. The frame: a field in it has the focus.
+    const send = vi.fn(async (method: string, params: Record<string, unknown> = {}, sessionId?: string) => {
+      const js = String(params.expression);
+      if (method.startsWith('Input.')) calls.push(`${sessionId ?? 'page'} ${method} ${String(params.text ?? params.key)}`);
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: sessionId ? 'away' : 'top', loaderId: 'l', url: '' } } };
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+      if (method === 'DOM.describeNode') return { node: { frameId: 'away' } };
+      if (js.includes("'IFRAME'")) return { result: sessionId ? {} : { objectId: 'o' } };
+      if (js.includes('isContentEditable')) return { result: { value: 'yes' } };
+      return { result: { value: params.awaitPromise ? true : undefined } };
+    });
+    const contents = { insertText: vi.fn(), sendInputEvent: vi.fn(), setIgnoreMenuShortcuts: vi.fn() };
+    const heard: Record<string, (...args: unknown[]) => void> = {};
+    const attach = vi.fn(async () => { heard.message({}, 'Target.attachedToTarget', { sessionId: 'S', targetInfo: { targetId: 'away' } }); return {}; });
+    const frames = new FrameSessions({ on: (name: string, fn: (...args: unknown[]) => void) => { heard[name] = fn; }, sendCommand: attach } as never);
+    const p = { contents: contents as never, send, worlds: new FrameWorlds(send as CdpSend), frames };
+    await insertPageText(p, '4242');
+    expect(calls).toEqual(['S Input.insertText 4242']);
+    calls.length = 0;
+    expect(await pressPageKey(p, { cdp: { key: 'Tab', code: 'Tab' }, keyCode: 'Tab', modifiers: [] })).toBe(true);
+    expect(calls).toEqual(['S Input.dispatchKeyEvent Tab', 'S Input.dispatchKeyEvent Tab']);
+    expect(attach).toHaveBeenCalledOnce();
+    // Asked again once the debugger was detached; a frame that went has no session.
+    heard.detach();
+    await insertPageText(p, 'x');
+    expect(attach).toHaveBeenCalledTimes(2);
+    heard.message({}, 'Target.detachedFromTarget', { sessionId: 'S' });
+    await expect(insertPageText(p, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
+    expect([contents.insertText.mock.calls, contents.sendInputEvent.mock.calls]).toEqual([[], []]);
+  });
+
+  it('refuses, sending nothing, where that frame cannot be attached to', async () => {
+    const far = page(['top', 'away'], ['away']);
+    await expect(insertPageText(far.page, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
+    await expect(pressPageKey(far.page, { cdp: {}, keyCode: 'a', modifiers: [], text: 'a' })).rejects.toThrow('Nothing was typed');
+    expect(far.order).toEqual([]);
   });
 
   it('a page that does not answer (its own dialog is open) holds the caller only so long', async () => {
@@ -153,7 +204,7 @@ describe('typing into an in-app tab', () => {
       const quick = p.send.getMockImplementation() as CdpSend;
       p.send.mockImplementation((m: string, a?: Record<string, unknown>) => (a?.awaitPromise ? new Promise(() => undefined) : quick(m, a)));
       let done = false;
-      void pressPageKey(p.page, { keyCode: 'Enter', modifiers: [], text: '\r' }).then(() => { done = true; });
+      void pressPageKey(p.page, { cdp: {}, keyCode: 'Enter', modifiers: [], text: '\r' }).then(() => { done = true; });
       await vi.advanceTimersByTimeAsync(1_600);
       expect(done).toBe(true);
     } finally {
@@ -167,6 +218,6 @@ describe('typing into an in-app tab', () => {
       .filter((f) => f.endsWith('.ts') && !f.includes('__tests__'))
       .filter((f) => /['"`]Input\.(?:insertText|dispatchKeyEvent|imeSetComposition)['"`]/.test(fs.readFileSync(path.join(root, f), 'utf8')))
       .map((f) => path.basename(f));
-    expect(senders).toEqual(['PhoneBrowserChrome.ts']);
+    expect(senders.sort()).toEqual(['PhoneBrowserChrome.ts', 'pageTyping.ts']);
   });
 });

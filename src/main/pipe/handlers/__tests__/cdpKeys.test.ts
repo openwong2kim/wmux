@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseKeyPress, parsePageKey } from '../cdpKeys';
+import { isPasteKey, parseKeyPress, parsePageKey } from '../cdpKeys';
 
 // Pure parsing coverage for the browser.press.cdp key table (#353). The bug was
 // that ordinary keys never produced a DOM keydown; these assert the descriptors
@@ -137,15 +137,24 @@ describe('parseKeyPress — rejects', () => {
 
 describe('parsePageKey', () => {
   it('names each key as Electron does, with what it types and the keys held', () => {
-    expect(parsePageKey('Enter')).toEqual({ keyCode: 'Enter', modifiers: [], text: '\r' });
-    expect(parsePageKey('ArrowLeft')).toEqual({ keyCode: 'Left', modifiers: [] });
-    expect(parsePageKey('Space')).toEqual({ keyCode: 'Space', modifiers: [], text: ' ' });
-    expect(parsePageKey('A')).toEqual({ keyCode: 'A', modifiers: ['shift'], text: 'A' });
-    expect(parsePageKey('Shift+Enter')).toEqual({ keyCode: 'Enter', modifiers: ['shift'], text: '\r' });
-    expect(parsePageKey('Control+Alt+Meta+a')).toEqual({ keyCode: 'a', modifiers: ['alt', 'control', 'meta'] });
+    expect(parsePageKey('Enter')).toMatchObject({ keyCode: 'Enter', modifiers: [], text: '\r' });
+    expect(parsePageKey('ArrowLeft')).toMatchObject({ keyCode: 'Left', modifiers: [] });
+    expect(parsePageKey('Space')).toMatchObject({ keyCode: 'Space', modifiers: [], text: ' ' });
+    expect(parsePageKey('A')).toMatchObject({ keyCode: 'A', modifiers: ['shift'], text: 'A' });
+    expect(parsePageKey('Shift+1').cdp).toEqual({ key: '!', code: 'Digit1', windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49, modifiers: 8 });
+    expect(parsePageKey('Shift+Enter')).toMatchObject({ keyCode: 'Enter', modifiers: ['shift'], text: '\r' });
+    expect(parsePageKey('Control+Alt+Meta+a')).toMatchObject({ keyCode: 'a', modifiers: ['alt', 'control', 'meta'] });
     expect(['Shift+1', 'Shift+/', 'Shift+a'].map((k) => parsePageKey(k).text)).toEqual(['!', '?', 'A']);
     expect(parsePageKey('Control+KeyA')).toEqual(parsePageKey('Control+a'));
     expect(parsePageKey('Digit1')).toEqual(parsePageKey('1'));
     expect(() => parsePageKey('abc')).toThrow('browser.type.cdp');
+  });
+});
+
+describe('isPasteKey', () => {
+  it('knows a paste however it is spelled, and nothing else', () => {
+    const pastes = ['Control+v', 'Ctrl+V', 'Meta+v', 'Control+KeyV', 'Meta+Shift+KeyV', 'Control+Shift+v', 'ControlOrMeta+Shift+V', 'Shift+Insert', 'Control+Shift+Insert'];
+    expect(pastes.filter((k) => !isPasteKey(k))).toEqual([]);
+    expect(['v', 'KeyV', 'Shift+v', 'Alt+v', 'Control+a', 'Insert', 'Control+Insert', 'nonsense'].filter(isPasteKey)).toEqual([]);
   });
 });

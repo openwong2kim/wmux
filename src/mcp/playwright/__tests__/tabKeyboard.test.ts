@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const sent: Array<[string, Record<string, unknown>]> = [];
 vi.mock('../browserScope', () => ({
-  sendScopedBrowserRpc: async (method: string, scope: { surfaceId?: string }, params: Record<string, unknown>) => { sent.push([method, { ...params, on: scope.surfaceId }]); },
+  sendScopedBrowserRpc: async (method: string, scope: { surfaceId?: string }, params: Record<string, unknown>) => { sent.push([method, { ...params, on: scope.surfaceId }]); return params.key === 'Enter' ? { note: 'no sign' } : {}; },
 }));
 
 import { typeHumanlike } from '../human-typing';
@@ -33,6 +33,8 @@ beforeEach(() => {
 describe('typing into an in-app tab', () => {
   it('sends every way of typing to the tab, and nothing over the page\'s own keyboard', async () => {
     const page = inApp();
+    expect(await (page.keyboard.press('Enter') as Promise<unknown>)).toBe('no sign'); // main's note, for the tool to pass on
+    sent.length = 0;
     await page.keyboard.press('Shift+Enter');
     await page.keyboard.insertText('한글');
     await page.keyboard.type('a\n');
