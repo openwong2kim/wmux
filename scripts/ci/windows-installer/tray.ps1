@@ -86,7 +86,7 @@ function Find-TrayIcon {
     if (-not $window) { continue }
     $all = $window.FindAll($descendants, $icons)
     $notes.Add("$bar icons: $(($all | ForEach-Object { $_.Current.Name }) -join ', ')")
-    foreach ($icon in $all) { if ($icon.Current.Name -match '^(\[\d+\+?\] )?wmux') { return $icon } }
+    foreach ($icon in $all) { if ($icon.Current.Name -match '^\s*(\[\d+\+?\] )?wmux') { return $icon } }
   }
   return $null
 }

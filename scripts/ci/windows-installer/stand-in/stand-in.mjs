@@ -7,6 +7,11 @@
 // forms: a shell line, and command + args without a shell), and starts the
 // wmux MCP server named in ~/.claude.json. Both are logged with their results,
 // so a hook entry that stops working during an install shows up as a failure.
+//
+// `silent: true` prints nothing after its start, and `raw: true` reads keys in
+// raw mode, as an agent does that waits at its prompt: such a program has no
+// reason to notice that its terminal is gone. How each process ended, as far
+// as it can tell itself, goes to beats/ends.jsonl.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -79,14 +84,19 @@ function openSession(argv) {
   return { id, transcript, resumed: at >= 0 };
 }
 
-export function run({ name, agent = false }) {
+export function run({ name, agent = false, silent = false }) {
   const argv = process.argv.slice(2);
   if (agent && argv.includes('--version')) { console.log('2.1.340 (Claude Code)'); return; }
   // Any other one-shot question (`auth status`, `mcp list`) ends at once.
   if (argv.length > 0 && !argv.some((a) => /^(--resume|-r|--continue|-c)$/.test(a))) return;
 
   fs.mkdirSync(BEATS, { recursive: true });
+  // What a case wants of the agent (run.mjs writes it): { silent, raw }.
+  const mode = agent ? readJson(path.join(import.meta.dirname, 'mode.json')) ?? {} : { silent };
   const session = agent ? openSession(argv) : null;
+  // Listeners that only watch: none of them changes how the process ends.
+  process.on('uncaughtExceptionMonitor', (err) => append('ends.jsonl', { name, reason: `uncaught ${err.code ?? err.message} ${err.syscall ?? ''}`.trim() }));
+  process.on('exit', (code) => append('ends.jsonl', { name, reason: `exit ${code}` }));
   const file = path.join(BEATS, `${name}-${process.pid}-${startedAt}.json`);
   let beat = 0;
   const tick = () => {
@@ -96,7 +106,7 @@ export function run({ name, agent = false }) {
       fs.writeFileSync(`${file}.tmp`, JSON.stringify(row));
       fs.renameSync(`${file}.tmp`, file);
     } catch { /* next beat */ }
-    if (beat % 5 === 1) console.log(`[${name} ${process.pid}] beat ${beat}`);
+    if (beat % 5 === 1 && !mode.silent) console.log(`[${name} ${process.pid}] beat ${beat}`);
   };
   tick();
   setInterval(tick, 1000);
@@ -106,6 +116,18 @@ export function run({ name, agent = false }) {
   console.log(' ▐▛███▜▌   Claude Code v2.1.340\n▝▜█████▛▘  stand-in\n');
   startMcp();
   fireHooks('SessionStart', session, { source: session.resumed ? 'resume' : 'startup' });
+  if (mode.raw) {
+    process.stdin.setRawMode(true);
+    process.stdin.on('data', (keys) => append('keys.jsonl', { name, keys: keys.toString('hex') }));
+    process.stdin.on('end', () => append('ends.jsonl', { name, reason: 'its input ended' }));
+    process.stdin.on('close', () => append('ends.jsonl', { name, reason: 'its input closed' }));
+  }
+  if (mode.silent) {
+    // One finished turn, then it waits at its prompt.
+    setTimeout(() => fireHooks('UserPromptSubmit', session, { prompt: 'wait here' }), 3000);
+    setTimeout(() => fireHooks('Stop', session, { stop_hook_active: false }), 6000);
+    return;
+  }
   setInterval(() => {
     fireHooks('UserPromptSubmit', session, { prompt: 'keep counting' });
     setTimeout(() => fireHooks('Stop', session, { stop_hook_active: false }), 4000);

@@ -16,28 +16,41 @@
 //   c  the rehearsal runs; the 4.20.0 Setup on top, then a full shutdown and start
 //   c-shutdown-first  the rehearsal is shut down first, then the 4.20.0 Setup
 //   d, d-released  the rehearsal (4.20.0) runs; its uninstall from the registry
-//   e-keep-off, e-keep-on  the rehearsal's daemon process alone is killed
+//   d-branch-few, d-branch-many, d-branch-no-helper  the same with an installer
+//      built from a branch: two panes; seven; seven and no native helper
+//   e-keep-off, e-keep-on, e-keep-on-released  the daemon process alone is
+//      killed, with "keep background processes" off, on, and on in 4.20.0; with
+//      it on, the programs in the panes are silent ones
+//   stops, stops-no-helper  what three ways of stopping the daemon leave of its
+//      panes, with the pane reaper and without
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  HOME, ROOT, STAGES, USER_DATA, WMUX_HOME, appDir, beats, cli, collectLogs, daemonStatus, desktopShot, evaluate, jsonLines, keyOf,
-  listPanes, log, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
+  HOME, ROOT, STAGES, USER_DATA, WMUX_HOME, appDir, beats, cli, cliByInstalledExe, cliJson, collectLogs, daemonStatus, desktopShot, evaluate, jsonLines, keyOf,
+  listPanes, log, logTail, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
 } from './lib.mjs';
 
 const BUILDS = {
   '4.13.0': { file: 'wmux-4.13.0.Setup.exe', sha256: '72ef556a5d02ac306e27e643329e87657e01c17f530da3a23cb89431ac5c039d' },
   '4.20.0': { file: 'wmux-4.20.0.Setup.exe', sha256: '4e5a2de1f4af884b26f79f5ddc917e26430afa358a094c1653c3f999885719f4' },
   rehearsal: { file: 'wmux-4.20.0.Setup.exe', sha256: '86a0703affa0905f24542700c8c41f407b91c59c8fe45bd140db02354f43c6af' },
+  // Built in the same workflow run (unsigned), so there is no digest to pin.
+  branch: { file: 'wmux-4.20.0.Setup.exe', sha256: null },
 };
 /** The signed helper only the rehearsal ships: what tells it from 4.20.0. */
 const HELPER_SHA = 'd54cad6f30d4c9afdf5985388f830ffb798333f837328c93cc72fa9d5fcbb780';
+/** The helper of the build under test, by content. */
+let helperSha = HELPER_SHA;
 
 const flag = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : null; };
 const caseId = flag('case');
 const installers = path.resolve(flag('installers') ?? '.');
 const out = path.resolve(flag('out') ?? '.');
 const standIns = path.join(out, 'stand-in');
+const PROGRAMS = ['claude', 'counter', 'quiet', 'hidden'];
+/** How the agent stand-in behaves (stand-in.mjs). */
+let agentMode = {};
 fs.mkdirSync(out, { recursive: true });
 
 // ----- findings --------------------------------------------------------------------
@@ -50,7 +63,7 @@ function expect(what, ok, detail = '') {
 
 let shots = 0;
 async function read(label) {
-  const s = await readAll({ helperSha: HELPER_SHA, standIns });
+  const s = await readAll({ helperSha, standIns });
   const stem = path.join(out, `${String(++shots).padStart(2, '0')}-${label}`);
   fs.writeFileSync(`${stem}.json`, JSON.stringify(s, null, 2));
   await windowShot(`${stem}-window.png`);
@@ -60,7 +73,7 @@ async function read(label) {
   return s;
 }
 
-const buildOf = (copy) => (copy.helper === HELPER_SHA ? 'rehearsal' : copy.helper ? 'unknown helper' : 'no helper');
+const buildOf = (copy) => (copy.helper === HELPER_SHA ? 'rehearsal' : copy.helper ? (copy.helper === helperSha ? 'branch' : 'unknown helper') : 'no helper');
 /** The files the running daemon was started from: a staged copy or the install. */
 function daemonCopy(s) {
   const dir = s.daemon?.exe && path.dirname(s.daemon.exe).toLowerCase();
@@ -95,12 +108,13 @@ function compare(before, after, { survive, notepadStays = true }) {
   const kept = shells.filter((p) => live.has(keyOf(p))).length;
   expect('every pane is there once', after.panes.length === before.panes.length && new Set(after.panes.flatMap((p) => p.ptys)).size === before.panes.length, `${before.panes.length} before, ${after.panes.length} after; same terminals ${after.panes.filter((p) => before.panes.some((b) => b.ptys?.[0] === p.ptys?.[0])).length}`);
   expect(survive ? 'the shells went on' : 'the shells are new ones', survive ? kept === shells.length : kept === 0, `${kept} of ${shells.length} shell processes are the same; ${shellsOf(after).length} shells now`);
-  for (const name of ['claude', 'counter']) {
+  for (const name of PROGRAMS.filter((n) => [...before.standIns, ...after.standIns].some((b) => b.name === n))) {
     const was = before.standIns.filter((b) => b.name === name && b.alive);
     const is = after.standIns.filter((b) => b.name === name && b.alive);
     const same = is.filter((b) => was.some((w) => w.pid === b.pid && w.startedAt === b.startedAt));
     expect(`${name}: never two copies`, is.length <= 1, `${was.length} before, ${is.length} after`);
-    if (survive) expect(`${name}: the same process went on`, same.length === 1, is.map((b) => `#${b.pid}`).join(' ') || 'gone');
+    if (!was.length) log(`           ${name}: did not run before, ${is.length ? 'runs now' : 'does not run now'}`);
+    else if (survive) expect(`${name}: the same process went on`, same.length === 1, is.map((b) => `#${b.pid}`).join(' ') || 'gone');
     else log(`           ${name}: ${same.length ? 'the same process went on' : is.length ? 'a new process runs' : 'it ended and nothing started it again'}`);
   }
   notepad(before, after, notepadStays);
@@ -211,7 +225,8 @@ async function prepare() {
   fs.cpSync(path.join(import.meta.dirname, 'stand-in'), standIns, { recursive: true });
   const bin = path.join(out, 'bin');
   fs.mkdirSync(bin, { recursive: true });
-  for (const name of ['claude', 'counter']) fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${process.execPath}" "${path.join(standIns, `${name}.mjs`)}" %*\r\n`);
+  fs.writeFileSync(path.join(standIns, 'mode.json'), JSON.stringify(agentMode));
+  for (const name of PROGRAMS) fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${process.execPath}" "${path.join(standIns, `${name}.mjs`)}" %*\r\n`);
   await ps(`[Environment]::SetEnvironmentVariable('Path', ("$([Environment]::GetEnvironmentVariable('Path','User'))".TrimEnd(';') + ';' + ${psQuote(bin)}), 'User')`);
 
   const write = (parts, text) => { const file = path.join(HOME, ...parts); fs.mkdirSync(path.dirname(file), { recursive: true }); if (!fs.existsSync(file)) fs.writeFileSync(file, text); };
@@ -226,19 +241,20 @@ async function checkInstaller(build) {
   const sha = sha256(file);
   const sig = await signature(file);
   log(`installer ${build}: ${sha} ${sig?.status} ${sig?.thumbprint} ${sig?.subject}`);
-  if (sha !== BUILDS[build].sha256) throw new Error(`${file} is not the ${build} installer`);
+  if (BUILDS[build].sha256 && sha !== BUILDS[build].sha256) throw new Error(`${file} is not the ${build} installer`);
 }
 
 /** Install `build` on the clean machine and open the panes. */
-async function setUp(build) {
+async function setUp(build, panes) {
   await prepare();
   await runSetup(build);
   if (!await wmuxReady('the app and its daemon answer')) throw new Error(`${build} did not come up`);
+  if (build === 'branch') helperSha = sha256(path.join(appDir(), 'resources', 'native-hooks', 'wmux-native.exe'));
   if (await waitFor('the first-run window is open', () => evaluate("!!document.querySelector('[data-testid=\"first-run-wizard-skip\"]')"), { timeoutMs: 40_000 })) {
     await evaluate("document.querySelector('[data-testid=\"first-run-wizard-skip\"]').click()");
   }
   await installHooks();
-  await openPanes();
+  await openPanes(panes);
 }
 
 async function installHooks(...options) {
@@ -253,18 +269,48 @@ async function type(pty, text) {
   if (!r.ok) log(`could not type into ${pty}: ${r.err.trim().slice(0, 300)}`);
 }
 
-async function openPanes() {
-  const terminals = async () => (await listPanes()).flatMap((p) => p.surfacePtyIds ?? []);
+const WHO = '"idle shell $PID, administrator: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(\'Administrators\'))"';
+/** The agent, a counter beside a Notepad, an idle shell. */
+const PANES = ['claude', 'notepad; counter', WHO];
+
+const terminals = async () => (await listPanes()).flatMap((p) => p.surfacePtyIds ?? []);
+/** What was typed into each terminal; the ids survive a restart. */
+const typed = new Map();
+
+/** One pane per line, each typed into its own shell. */
+async function openPanes(lines = PANES) {
   const first = await waitFor('the first pane has a shell', async () => (await terminals())[0], { timeoutMs: 90_000 });
   if (!first) throw new Error('no pane with a shell');
-  await type(first, 'claude');
-  for (const line of ['notepad; counter', '"idle shell $PID, administrator: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(\'Administrators\'))"']) {
-    const known = new Set(await terminals());
-    await cli(['split', '--direction', 'right']);
-    const pty = await waitFor('the new pane has a shell', async () => (await terminals()).find((id) => !known.has(id)), { timeoutMs: 60_000 });
-    if (pty) await type(pty, line);
-  }
-  for (const name of ['claude', 'counter']) await waitFor(`${name} runs`, () => beats(standIns).find((b) => b.name === name && b.alive), { timeoutMs: 40_000 });
+  typed.set(first, lines[0]);
+  await type(first, lines[0]);
+  for (const line of lines.slice(1)) await openPane(line);
+  await programsRun(lines);
+}
+
+/** Which pane (in the order they were opened) each further pane is split off, so that none gets too narrow for a prompt. */
+const SPLITS = [[0, 'right'], [0, 'right'], [1, 'right'], [0, 'down'], [1, 'down'], [2, 'down'], [3, 'down']];
+
+async function openPane(line) {
+  const known = new Set(await terminals());
+  const [from, direction] = SPLITS[known.size - 1] ?? [0, 'down'];
+  const pane = (await listPanes()).find((p) => p.surfacePtyIds?.includes([...typed.keys()][from]));
+  if (pane) await cli(['focus-pane', pane.id]);
+  await cli(['split', '--direction', direction]);
+  const pty = await waitFor('the new pane has a shell', async () => (await terminals()).find((id) => !known.has(id)), { timeoutMs: 60_000 });
+  if (!pty) return null;
+  typed.set(pty, line);
+  await type(pty, line);
+  return pty;
+}
+
+/** Type every pane's line again, into the new shells of a restarted wmux. */
+async function typeAgain() {
+  for (const [pty, line] of typed) await type(pty, line);
+  await programsRun([...typed.values()]);
+}
+
+async function programsRun(lines) {
+  for (const name of PROGRAMS.filter((n) => lines.some((l) => l.includes(n)))) await waitFor(`${name} runs`, () => beats(standIns).find((b) => b.name === name && b.alive), { timeoutMs: 40_000 });
 }
 
 /** Long enough for the daemon's 30 s state save and two rounds of the agent's hooks. */
@@ -272,16 +318,16 @@ const settle = async (seconds = 60) => { log(`letting it run for ${seconds} s`);
 
 // ----- the cases -------------------------------------------------------------------
 
-/** The build that ships the helper: its daemon runs the reaper from it. */
+/** A build that ships the helper: its daemon runs the reaper from it. */
 function checkRehearsalDaemon(s) {
   const copy = daemonCopy(s);
   expect('the daemon is the installed build\'s', !!copy && copy.daemonBundle === s.install.apps[0]?.daemonBundle, `${copy?.dir} ${copy?.daemonBundle} against ${s.install.apps[0]?.daemonBundle}`);
-  expect('the daemon\'s copy has the signed helper', copy?.helper === HELPER_SHA);
+  expect('the daemon\'s copy has the build\'s helper', copy?.helper === helperSha);
   expect('one pane reaper runs', s.processes.filter((p) => p.role === 'reaper').length === 1);
 }
 function checkInstalled(s, build) {
   const [app] = s.install.apps;
-  expect(`the installed files are the ${build} build's`, !!app && s.install.apps.length === 1 && (app.helper === HELPER_SHA) === (build === 'rehearsal') && s.install.productVersion.startsWith(build === '4.13.0' ? '4.13.0' : '4.20.0'), `${app?.dir} helper ${app?.helper ? 'yes' : 'no'}`);
+  expect(`the installed files are the ${build} build's`, !!app && s.install.apps.length === 1 && (app.helper === helperSha) === (build in { rehearsal: 1, branch: 1 }) && s.install.productVersion.startsWith(build === '4.13.0' ? '4.13.0' : '4.20.0'), `${app?.dir} helper ${app?.helper ? 'yes' : 'no'}`);
   if (build === 'rehearsal') expect('the installed helper is validly signed', s.install.helperSignature?.status === 'Valid', `${s.install.helperSignature?.thumbprint}`);
 }
 
@@ -405,9 +451,21 @@ const CASES = {
   },
   d: () => uninstalled('rehearsal'),
   'd-released': () => uninstalled('4.20.0'),
+  'd-branch-few': () => uninstalled('branch', ['notepad', WHO]),
+  'd-branch-many': () => uninstalled('branch', waiting()),
+  'd-branch-no-helper': () => uninstalled('branch', waiting(), { helper: false }),
   'e-keep-off': () => daemonKilled(false),
-  'e-keep-on': () => daemonKilled(true),
+  'e-keep-on': () => keptAfterCrash('rehearsal'),
+  'e-keep-on-released': () => keptAfterCrash('4.20.0'),
+  stops: () => stops({ helper: true }),
+  'stops-no-helper': () => stops({ helper: false }),
 };
+
+/** Seven panes: an agent that waits at its prompt, a silent job, a window, a job with a hidden window, a printing program. */
+function waiting() {
+  agentMode = { silent: true, raw: true };
+  return ['claude', 'quiet', 'notepad; counter', 'Start-Process hidden -WindowStyle Hidden', WHO, 'counter', WHO];
+}
 
 /** Whether an agent config still runs one of the rehearsal's helper copies. */
 const helperEntries = (s) => s.agentCommands.filter((c) => s.install.helperCopies.some((h) => h.file.toLowerCase() === c.command.toLowerCase()));
@@ -422,6 +480,142 @@ async function offTheHelper(way, act) {
   expect('no agent entry runs the rehearsal\'s helper any more', on.length === 0, on.map((c) => `${path.basename(c.file)} ${c.where}`).join(', '));
   const broken = last.agentCommands.filter((c) => c.wmux && c.missing.length);
   expect('no wmux entry names a missing file', broken.length === 0, broken.map((c) => `${c.where}: ${c.missing.join(', ')}`).join('; '));
+}
+
+/** Each stand-in process: when it started and ended, in seconds after `t0`, and what it said about its end. */
+function lifetimes(t0) {
+  const ends = jsonLines(path.join(standIns, 'beats', 'ends.jsonl'));
+  const s = (t) => ((t - t0) / 1000).toFixed(1);
+  for (const b of beats(standIns).sort((x, y) => x.startedAt - y.startedAt)) {
+    const said = ends.filter((e) => e.pid === b.pid && e.t >= b.startedAt).map((e) => `${e.reason} at ${s(e.t)} s`).join(', ');
+    log(`  lifetime  ${b.name}#${b.pid} ${JSON.stringify(b.argv)} pane ${b.pty} started ${s(b.startedAt)} s, ${b.alive ? 'STILL RUNS' : `last beat ${s(b.at)} s`}${said ? `; ${said}` : ''}`);
+  }
+}
+const alive = (name) => beats(standIns).filter((b) => b.name === name && b.alive);
+
+async function setKeep(keep) {
+  // The Settings toggle "Keep background processes when a pane closes" calls this.
+  log(`keep background processes: ${JSON.stringify(await evaluate(`window.electronAPI.settings.setPaneClose({ keepBackgroundProcesses: ${keep} })`))}`);
+}
+
+/**
+ * The daemon dies while "keep background processes" is on. The agent waits at
+ * its prompt and a job is silent, so neither notices the lost terminal: does
+ * the old one still run beside the one a person starts in the pane that came
+ * back? Then the same setting at an ordinary close, for comparison.
+ */
+async function keptAfterCrash(build) {
+  agentMode = { silent: true, raw: true };
+  await setUp(build, ['claude', 'quiet', WHO]);
+  await setKeep(true);
+  await settle(45);
+  const before = await read('before-kill');
+  const daemon = before.processes.find((p) => p.role === 'daemon');
+  log(`           pane reapers: ${before.processes.filter((p) => p.role === 'reaper').length}`);
+  const old = Object.fromEntries(['claude', 'quiet'].map((n) => [n, alive(n)[0]?.pid]));
+  let t0 = 0;
+  const { dir } = await observed('kill', async () => {
+    log(`----- killing the daemon process ${daemon.pid} alone`);
+    t0 = Date.now();
+    await ps(`Stop-Process -Id ${daemon.pid} -Force`);
+    await waitFor('a new daemon answers', async () => { const s = await daemonStatus(); return s && s.pid !== daemon.pid; }, { timeoutMs: 120_000 });
+    await settle(15);
+    lifetimes(t0);
+    log('----- the Resume button in the first pane, and the job typed again in the second');
+    const clicked = await evaluate("(() => { const b = [...document.querySelectorAll('button')].find((x) => /Resume Claude/.test(x.textContent)); b?.click(); return b?.textContent ?? null; })()");
+    log(`           ${clicked ? `clicked "${clicked}"` : 'no Resume button'} at ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    const [first, second] = typed.keys();
+    if (!clicked) await type(first, 'claude');
+    await type(second, 'quiet');
+    await settle(90);
+  }, { filmEverySeconds: 6 });
+  story(dir, t0);
+  await read('after-resume');
+  lifetimes(t0);
+  for (const name of ['claude', 'quiet']) {
+    const now = alive(name);
+    expect(`${name}: the old one does not run beside the new one`, !(now.length > 1 && now.some((b) => b.pid === old[name])), now.map((b) => `#${b.pid}${b.pid === old[name] ? ' (old)' : ''}`).join(' ') || 'none runs');
+  }
+
+  log('----- the same setting at an ordinary close: two new panes, closed again');
+  const mark = Date.now();
+  const extra = [await openPane('claude'), await openPane('quiet')];
+  await waitFor('both run in their new panes', () => ['claude', 'quiet'].every((n) => alive(n).some((b) => b.startedAt > mark)), { timeoutMs: 40_000 });
+  await settle(15);
+  const surfaces = await cliJson(['list-surfaces']);
+  const t1 = Date.now();
+  for (const pty of extra) {
+    const id = (Array.isArray(surfaces) ? surfaces : []).find((x) => x.ptyId === pty)?.id;
+    const r = await cli(['close-surface', String(id)]);
+    log(`           close-surface ${id} (${pty}): ${(r.out + r.err).trim()}`);
+  }
+  await settle(60);
+  log('           seconds after the close:');
+  lifetimes(t1);
+  await read('after-close');
+}
+
+/** End the app alone, as the uninstall hook does first: a daemon without it is not started again. */
+async function endApp() {
+  const [app] = withRole(await processes(), 'app');
+  if (app) await run('taskkill.exe', ['/PID', String(app.pid), '/F']);
+}
+/** The stand-ins and Notepads that are still there, so that the next start is counted on its own. */
+async function endPrograms() {
+  for (const p of [...PROGRAMS.flatMap(alive), ...withRole(await processes(), 'notepad')]) await run('taskkill.exe', ['/PID', String(p.pid), '/F', '/T']);
+}
+const noDaemon = () => waitFor('no daemon and no reaper is left', async () => { const now = await processes(); return !withRole(now, 'daemon').length && !withRole(now, 'reaper').length; }, { timeoutMs: 40_000, everyMs: 300 });
+
+/** Make this the build a release without the native helper would be, and start over. */
+async function takeHelperOut() {
+  log('----- taking the native helper out of the install and the daemon\'s copy');
+  await endApp();
+  await cliByInstalledExe(['daemon', 'stop']);
+  await noDaemon();
+  await endPrograms();
+  const stages = fs.existsSync(STAGES) ? fs.readdirSync(STAGES).map((n) => path.join(STAGES, n)) : [];
+  for (const dir of [appDir(), ...stages]) fs.rmSync(path.join(dir, 'resources', 'native-hooks', 'wmux-native.exe'), { force: true });
+  helperSha = null;
+  await startApp();
+  await wmuxReady('the app and its daemon answer again');
+  expect('no pane reaper runs', withRole(await processes(), 'reaper').length === 0);
+  await typeAgain();
+}
+
+/** What is left of the panes when the app is gone and the daemon is asked to stop, ended alone, or ended with its tree. */
+async function stops({ helper }) {
+  await setUp('rehearsal', waiting());
+  if (!helper) await takeHelperOut();
+  const ways = {
+    'wmux daemon stop': () => cliByInstalledExe(['daemon', 'stop']),
+    'taskkill /F': (pid) => run('taskkill.exe', ['/PID', String(pid), '/F']),
+    'taskkill /F /T': (pid) => run('taskkill.exe', ['/PID', String(pid), '/F', '/T']),
+  };
+  for (const [way, act] of Object.entries(ways)) {
+    await settle(35);
+    const label = way.replace(/\W+/g, '-');
+    const before = await read(`before-${label}`);
+    log(`           pane reapers: ${before.processes.filter((p) => p.role === 'reaper').length}`);
+    let t0 = 0;
+    const { dir } = await observed(label, async () => {
+      await endApp();
+      log(`----- ${way}`);
+      t0 = Date.now();
+      const r = await act(before.daemon.pid);
+      log(`           after ${Date.now() - t0} ms: ${(r.out + r.err).trim().replace(/\s*\n\s*/g, ' | ').slice(0, 200)}`);
+      await noDaemon();
+      await settle(40);
+    });
+    story(dir, t0);
+    const after = await read(`after-${label}`);
+    lifetimes(t0);
+    log(`  RESULT    ${helper ? 'with' : 'without'} the reaper, ${way}: ${['claude', 'quiet', 'counter', 'hidden'].map((n) => `${n} ${after.standIns.some((b) => b.name === n && b.alive) ? 'SURVIVES' : 'ended'}`).join(', ')}, Notepad ${after.processes.some((p) => p.role === 'notepad' && before.processes.some((b) => keyOf(b) === keyOf(p))) ? 'stays' : 'ENDED'}, wmux processes left ${after.processes.filter((p) => p.role && p.role !== 'notepad').length}`);
+    await endPrograms();
+    if (way === Object.keys(ways).at(-1)) break;
+    await startApp();
+    await wmuxReady('the app and its daemon answer again');
+    await typeAgain();
+  }
 }
 
 async function daemonKilled(keep) {
@@ -462,12 +656,13 @@ async function daemonKilled(keep) {
   compare(after, later, { survive: true });
 }
 
-async function uninstalled(build) {
-  await setUp(build);
+async function uninstalled(build, panes, { helper = true } = {}) {
+  await setUp(build, panes);
+  if (!helper) await takeHelperOut();
   await settle();
   const before = await read('before-uninstall');
   checkInstalled(before, build);
-  if (build === 'rehearsal') checkRehearsalDaemon(before);
+  if (build !== '4.20.0' && helperSha) checkRehearsalDaemon(before);
   const [, exe, args] = /^"([^"]+)"\s*(.*)$/.exec(before.install.registry?.UninstallString ?? '') ?? [];
   const uninstaller = async () => (await processes()).some((p) => roleOf(p) === 'squirrel' && /--uninstall/.test(p.cmd));
   if (!exe) throw new Error('no UninstallString in the registry');
@@ -482,6 +677,7 @@ async function uninstalled(build) {
   });
   story(dir, t0);
   const after = await read('after-uninstall');
+  hookReport(dir);
   const left = after.processes.filter((p) => p.role && p.role !== 'notepad');
   expect('no wmux process is left', left.length === 0, left.map((p) => `${p.role}#${p.pid} ${p.exe}`).join('; '));
   expect('daemon-runtime is gone', !fs.existsSync(STAGES), after.install.stages.map((c) => c.dir).join('; '));
@@ -489,11 +685,23 @@ async function uninstalled(build) {
   expect('no wmux-native.exe is left on disk', after.install.helperCopies.length === 0, after.install.helperCopies.map((h) => h.file).join('; '));
   expect('no wmux entry is left in an agent config', !after.agentCommands.some((c) => c.wmux), after.agentCommands.filter((c) => c.wmux).map((c) => `${c.file} ${c.where}`).join('; '));
   expect('the uninstall entry, autostart, PATH and shortcuts are gone', !after.install.registry && !after.install.autostart.length && !after.install.userPath.length && !after.install.shortcuts.length, JSON.stringify([after.install.autostart, after.install.userPath, after.install.shortcuts]));
-  for (const name of ['claude', 'counter']) expect(`${name}: ended with its pane`, !after.standIns.some((b) => b.name === name && b.alive));
+  lifetimes(t0);
+  for (const name of PROGRAMS.filter((n) => n !== 'hidden' && before.standIns.some((b) => b.name === n))) expect(`${name}: ended with its pane`, !after.standIns.some((b) => b.name === name && b.alive));
   notepad(before, after);
   hooks(before, after);
   listLeftovers();
   await stopByHand(after);
+}
+
+/** What the uninstall hook says it did, and how long it ran. */
+function hookReport(dir) {
+  const lines = logTail('main', 400);
+  const from = lines.findLastIndex((l) => /\[logSink\] started/.test(l));
+  for (const l of lines.slice(from)) if (/\[Squirrel\]|cliShim|shortcutHygiene|RangeError/.test(l)) log(`  hook log  ${l}`);
+  const done = lines.slice(from).map((l) => /uninstall hook done at (\d+) ms/.exec(l)?.[1]).find(Boolean);
+  const rows = jsonLines(path.join(dir, 'timeline.jsonl')).filter((r) => roleOf({ name: r.name, cmd: r.cmd ?? '', exe: r.exe ?? '' }) === 'installer-hook');
+  const end = rows.find((r) => r.ev === 'exit');
+  expect('the hook finished within Squirrel\'s 10 s', !!done && Number(done) < 10_000, `${done ?? 'no last line'} ms by its own log; gone ${end ? ((end.t - end.created) / 1000).toFixed(1) : '?'} s after its start`);
 }
 
 /** A daemon the uninstall left: what the hook's own steps for it do (taskkill on its tree, then the copies). */
@@ -515,7 +723,7 @@ async function stopByHand(after) {
   story(dir, t0);
   const last = await read('after-taskkill');
   notepad(after, last);
-  for (const name of ['claude', 'counter']) log(`           ${name}: ${last.standIns.some((b) => b.name === name && b.alive) ? 'still runs' : 'ended'}`);
+  lifetimes(t0);
 }
 
 function listLeftovers() {

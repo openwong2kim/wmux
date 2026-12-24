@@ -281,6 +281,11 @@ export async function cli(args, { timeoutMs = 30_000 } = {}) {
   if (!dir) return { ok: false, out: '', err: 'no installed app' };
   return run(process.execPath, [path.join(dir, 'resources', 'cli-bundle', 'index.js'), ...args], { timeoutMs, env: await userEnv() });
 }
+/** The same as the uninstall hook could run it: the installed exe as Node. */
+export async function cliByInstalledExe(args, { timeoutMs = 30_000 } = {}) {
+  const dir = appDir();
+  return run(path.join(dir, 'wmux.exe'), [path.join(dir, 'resources', 'cli-bundle', 'index.js'), ...args], { timeoutMs, env: { ...await userEnv(), ELECTRON_RUN_AS_NODE: '1' } });
+}
 export async function cliJson(args, opts) {
   const r = await cli([...args, '--json'], opts);
   try { return JSON.parse(r.out); } catch { return null; }
@@ -359,7 +364,7 @@ export function beats(dir) {
   return list(path.join(dir, 'beats')).filter((n) => /-\d+-\d+\.json$/.test(n)).flatMap((n) => {
     try {
       const b = JSON.parse(fs.readFileSync(path.join(dir, 'beats', n), 'utf8'));
-      return [{ name: b.name, pid: b.pid, startedAt: b.startedAt, beat: b.beat, argv: b.argv, pty: b.pty, silentMs: now - b.at, alive: now - b.at < 6000 }];
+      return [{ name: b.name, pid: b.pid, startedAt: b.startedAt, at: b.at, beat: b.beat, argv: b.argv, pty: b.pty, silentMs: now - b.at, alive: now - b.at < 6000 }];
     } catch { return []; }
   });
 }

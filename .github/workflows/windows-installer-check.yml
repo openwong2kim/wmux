@@ -15,8 +15,13 @@ permissions:
   contents: read
   actions: read
 
+env:
+  # The branch whose installer the d-branch cases uninstall.
+  BRANCH_UNDER_TEST: fix/windows-uninstall-whole-ms
+
 jobs:
-  installer:
+  # Released builds, and a signed rehearsal build from an earlier run.
+  published:
     name: case ${{ matrix.case }}
     runs-on: windows-latest
     timeout-minutes: 30
@@ -24,11 +29,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: c, released: 4.20.0 }
-          - { case: c-shutdown-first, released: 4.20.0 }
-          - { case: d }
-          - { case: d-released, released: 4.20.0 }
-    steps:
+          - { case: e-keep-on, rehearsal: true }
+          - { case: e-keep-on-released, released: 4.20.0 }
+          - { case: stops, rehearsal: true }
+          - { case: stops-no-helper, rehearsal: true }
+    steps: &case
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,26 +43,36 @@ jobs:
         with:
           node-version: '>=24.21.0 <25'
 
-      # Two installers carry the same file name, so each build gets a folder.
-      # run.mjs checks each one's SHA-256 before it starts it.
-      - name: Fetch the installers
+      # The installers carry the same file name, so each build gets a folder.
+      # run.mjs checks a published one's SHA-256 before it starts it.
+      - name: Fetch the published installers
+        if: ${{ !matrix.branch }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASED: ${{ matrix.released }}
+          REHEARSAL: ${{ matrix.rehearsal }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $installers = "$env:RUNNER_TEMP\installers"
           if ($env:RELEASED) {
             gh release download "v$env:RELEASED" -R openwong2kim/wmux -p "wmux-$env:RELEASED.Setup.exe" -D "$installers\$env:RELEASED"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          gh run download 51475797069 -n wmux-windows -R openwong2kim/wmux -D "$env:RUNNER_TEMP\artifact"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Force "$installers\rehearsal" | Out-Null
-          Get-ChildItem "$env:RUNNER_TEMP\artifact" -Recurse -Filter 'wmux-4.20.0.Setup.exe' | Select-Object -First 1 | Move-Item -Destination "$installers\rehearsal"
-          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\artifact"
+          if ($env:REHEARSAL) {
+            gh run download 51475797069 -n wmux-windows -R openwong2kim/wmux -D "$env:RUNNER_TEMP\artifact"
+            New-Item -ItemType Directory -Force "$installers\rehearsal" | Out-Null
+            Get-ChildItem "$env:RUNNER_TEMP\artifact" -Recurse -Filter 'wmux-4.20.0.Setup.exe' | Select-Object -First 1 | Move-Item -Destination "$installers\rehearsal"
+            Remove-Item -Recurse -Force "$env:RUNNER_TEMP\artifact"
+          }
           Get-ChildItem $installers -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Fetch the installer under test
+        if: ${{ matrix.branch }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-under-test
+          path: ${{ runner.temp }}\installers\branch
 
       - name: Case ${{ matrix.case }}
         shell: pwsh
@@ -72,3 +87,68 @@ jobs:
           path: ${{ runner.temp }}\evidence
           if-no-files-found: warn
           retention-days: 14
+
+  # An installer of the branch under test, made as release.yml makes it but
+  # unsigned and with no secrets. The native helper is in it, as in a release.
+  build:
+    name: build the branch under test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BRANCH_UNDER_TEST }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Use npm 11
+        run: npm install -g npm@11
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Build native terminal module
+        run: npm run build:terminal-core
+
+      - name: Build the native hook bridge
+        run: node scripts/build-native-hooks.mjs
+
+      - name: Build & Make
+        env:
+          WMUX_PACKAGE_TERMINAL_CORE: '1'
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run make
+
+      - name: Say what was built
+        shell: pwsh
+        run: |
+          git log -1 --format='%H %s'
+          Get-ChildItem out/make -Recurse -Filter '*.Setup.exe' | Get-FileHash -Algorithm SHA256 | Format-List
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-under-test
+          path: out/make/squirrel.windows/x64/*.Setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  branch:
+    name: case ${{ matrix.case }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: d-branch-few, branch: true }
+          - { case: d-branch-many, branch: true }
+          - { case: d-branch-no-helper, branch: true }
+    steps: *case
