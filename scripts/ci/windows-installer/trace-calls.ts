@@ -44,7 +44,8 @@ function traced(kind, call, original, where) {
     write({ t, id, kind, call, at: String(at).slice(0, 300), by: by() });
     try { return original.apply(this, args); } finally {
       const held = Date.now() - t;
-      if (held >= 50) write({ t: Date.now(), id, held });
+      // Without its end a call counts as one its thread has not come back from.
+      if (kind !== 'pool' || held >= 50) write({ t: Date.now(), id, held });
     }
   };
   for (const key of Reflect.ownKeys(original)) if (!['length', 'name', 'prototype', promisify.custom].includes(key)) traceCall[key] = original[key];

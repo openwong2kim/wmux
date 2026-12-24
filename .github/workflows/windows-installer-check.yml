@@ -33,7 +33,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: mapped-drive-released, released: 4.20.0 }
+          - { case: drive-agent-released, released: 4.20.0 }
+          - { case: drive-restart-released, released: 4.20.0 }
+          - { case: drive-watch, released: 4.20.0 }
     steps: &case
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,9 +170,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: repositories-branch, branch: true }
-          - { case: mapped-drive-branch, branch: true }
-          - { case: network-drive-branch, branch: true }
-          - { case: drive-looks-branch, branch: true }
-          - { case: drive-calls-branch, branch: true }
+          - { case: drive-agent-branch, branch: true }
+          - { case: drive-restart-branch, branch: true }
     steps: *case

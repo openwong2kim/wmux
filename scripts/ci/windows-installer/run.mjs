@@ -35,8 +35,14 @@
 //   network-drive, network-drive-released, network-drive-branch  panes on C: and
 //      on two network drives, one of which goes silent: how late the branches of
 //      the others arrive, and whether the app still answers
+//   drive-agent-released, drive-agent-branch  an agent works on the drive that
+//      goes silent: does anything but its own pane notice?
+//   drive-restart-released, drive-restart-branch  the same panes, but everything
+//      is started again beside the silent drive
 //   drive-looks-branch  a build with trace-calls.ts in it: each way the app and
 //      its daemon look at a network drive, by what a person does
+//   drive-watch  without the app: one watch at a time on a drive that answers,
+//      by Node and by Windows itself, and the error it ends with
 //   drive-calls-branch  without the app: how long single calls at a silent drive
 //      hold up their thread, and what fs.watch sees on a drive that answers
 import { spawn } from 'node:child_process';
@@ -47,7 +53,7 @@ import {
   listPanes, log, logTail, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
 } from './lib.mjs';
 import { change, checkPlace, onDisk, onDrive } from './repositories.mjs';
-import { callsOnSilentDrive, measure, networkDrives, readerStarts, saveTraces, startRecorder, tracedCalls, watchForFreezes, watchOnDrive } from './network-drive.mjs';
+import { callsOnSilentDrive, measure, networkDrives, oneWatch, readerStarts, saveTraces, startRecorder, tracedCalls, watchForFreezes, watchOnDrive } from './network-drive.mjs';
 
 /** Each build's Setup by its SHA-256. */
 const DIGESTS = {
@@ -504,7 +510,18 @@ const CASES = {
   'network-drive': () => networkDrive('rehearsal'),
   'network-drive-released': () => networkDrive('4.20.0'),
   'network-drive-branch': () => networkDrive('branch'),
+  'drive-agent-released': () => agentOnDrive('4.20.0'),
+  'drive-agent-branch': () => agentOnDrive('branch'),
+  'drive-restart-released': () => agentOnDrive('4.20.0', { restart: true }),
+  'drive-restart-branch': () => agentOnDrive('branch', { restart: true }),
   'drive-looks-branch': () => driveLooks('branch'),
+  'drive-watch': async () => {
+    const drives = await networkDrives();
+    const r = await run('net', drives.mapHealthy.split(' ').slice(1));
+    log(`           ${drives.mapHealthy}: ${(r.out + r.err).trim()}`);
+    await oneWatch(drives);
+    drives.close();
+  },
   'drive-calls-branch': () => driveCalls('branch'),
 };
 
@@ -764,6 +781,81 @@ async function networkDrive(build) {
     for (const [name, where] of [['local', 'C:'], ['healthy', 'the other network drive']]) expect(`${p.label}: a branch on ${where} arrives within a second`, p[name].late === 0, `slowest ${p[name].max} ms, ${p[name].late} of ${p[name].count} late`);
     for (const who of ['app', 'daemon']) expect(`${p.label}: the ${who} answers within a second`, p[who] < 1000, `slowest ${p[who]} ms`);
   }
+  drives.close();
+}
+
+/**
+ * A job and an idle shell on C:, a shell and an agent that waits at its prompt
+ * in a repository on drive Z:, whose server goes silent. Nobody touches
+ * anything. `restart`: everything is shut down first and started again beside
+ * the silent drive, as after a reboot without the company's network.
+ */
+async function agentOnDrive(build, { restart = false } = {}) {
+  agentMode = { silent: true, raw: true };
+  const drives = await networkDrives();
+  await setUp(build, ['counter', WHO, `${drives.mapSilent}; cd Z:\\repo`, 'cd Z:\\repo; claude']);
+  await settle(45);
+  const before = await read('before');
+  if (!await drives.throughProxy()) throw new Error('drive Z: does not go through the proxy');
+  const rows = await evaluate("window.electronAPI.pty.list().then((l) => l.map((p) => ({ id: p.id, cwd: p.cwd, conversationIn: p.resumeBinding?.cwd ?? null })))");
+  log(`           the app's list: ${JSON.stringify(rows)}`);
+  if (!rows.some((r) => /^z:/i.test(r.conversationIn ?? ''))) throw new Error('no conversation on Z:');
+  const since = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
+  let t0 = 0;
+  const { dir } = await observed('silent', async () => {
+    if (restart) {
+      await endApp();
+      await cliByInstalledExe(['daemon', 'stop']);
+      await noDaemon();
+      await endPrograms();
+    }
+    await drives.silence(true);
+    t0 = Date.now();
+    // Asked by its own pipe, not through the app.
+    let over = false;
+    const watching = (async () => {
+      let was = null;
+      for (; !over; await sleep(1000)) {
+        const asked = Date.now();
+        const s = await daemonStatus();
+        const now = s && Date.now() - asked < 10_000 ? `daemon ${s.pid} answers, ${s.liveSessions} of ${s.sessions} panes live` : 'no answer from a daemon';
+        if (now !== was) log(`  ${((asked - t0) / 1000).toFixed(1).padStart(6)} s ${was = now}`);
+      }
+    })();
+    if (restart) {
+      await startApp();
+      log(`           the window answers: ${await waitFor('the window answers', () => startRecorder(), { timeoutMs: 420_000, everyMs: 500, quiet: true }) ? since() : 'NOT AT ALL'}`);
+      await desktopShot(path.join(out, 'window-answers.png'));
+      const left = new Map([...typed].map(([pty, line]) => [pty, line]));
+      await waitFor('every pane has a prompt', async () => {
+        for (const [pty, line] of left) {
+          const screen = (await cli(['read-screen', '--to', pty, '--tail', '6'])).out.replace(/\s*\n/g, '').trim();
+          if (/PS [A-Z]:.*>$/.test(screen)) { left.delete(pty); log(`           usable after ${since()}: ${line.slice(0, 40)} | ${screen.slice(-60)}`); }
+        }
+        return left.size === 0;
+      }, { timeoutMs: 420_000, everyMs: 2000 });
+    } else {
+      await startRecorder();
+      await waitFor('another daemon runs', async () => withRole(await processes(), 'daemon').some((p) => p.pid !== before.daemon.pid), { timeoutMs: 300_000, everyMs: 2000 });
+      await settle(30);
+    }
+    lifetimes(t0);
+    await windowShot(path.join(out, 'beside-silent-window.png'));
+    await desktopShot(path.join(out, 'beside-silent-desktop.png'));
+    await drives.silence(false);
+    await settle(45);
+    over = true;
+    await watching;
+  }, { filmEverySeconds: 10 });
+  story(dir, t0);
+  tracedCalls(t0, { slow: true });
+  saveTraces(out);
+  const after = await read('after');
+  for (const which of ['main', 'daemon']) for (const line of logTail(which, 600).filter((l) => /health ping|hang|respawn|reconnect|recover|does not answer|could not start/i.test(l)).slice(-40)) log(`  ${which} log  ${line.slice(0, 260)}`);
+  const longest = await evaluate('Math.max(0, ...window.__check.app.map((r) => r.ms ?? Date.now() - r.t))').catch(() => null);
+  expect('the app answered all the time', longest !== null && longest < 1000, `slowest ${longest} ms`);
+  if (!restart) expect('the daemon is the same one', after.daemon?.pid === before.daemon.pid, `${before.daemon.pid} before, ${after.daemon?.pid} after`);
+  compare(before, after, { survive: !restart });
   drives.close();
 }
 

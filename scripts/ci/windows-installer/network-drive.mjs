@@ -71,7 +71,7 @@ function switchBranch(dir, name) {
   return t;
 }
 
-/** In the app's window: every branch it is told, and how long the app and its daemon take to answer a question. */
+/** In the app's window: every branch it is told, and how long the app takes to answer a question, and the daemon one that goes through the app. */
 export const startRecorder = () => evaluate(`(() => {
   const api = window.electronAPI;
   const seen = window.__check = { branches: [], app: [], daemon: [] };
@@ -207,8 +207,9 @@ export function tracedCalls(from, { slow = false } = {}) {
     const [who] = name.split('-');
     const rows = jsonLines(path.join(TRACES, name));
     const held = new Map(rows.filter((r) => r.held !== undefined).map((r) => [r.id, r.held]));
+    // A direct call, or a start, without its end: its thread has not come back, or its process was ended in it.
     const last = rows.at(-1);
-    if (last?.call && last.kind !== 'pool' && Date.now() - last.t > 5000) held.set(last.id, Date.now() - last.t);
+    if (last?.call && last.kind !== 'pool') held.set(last.id, Date.now() - last.t);
     for (const r of rows.filter((x) => x.call && x.t >= from && (!slow || held.get(x.id) >= 1000))) {
       const key = [who, r.kind, r.call, ...r.by].join('|');
       const way = ways.get(key) ?? { who, kind: r.kind, call: r.call, at: r.at, by: r.by, times: 0, held: 0 };
@@ -256,5 +257,21 @@ export async function watchOnDrive({ dirs }) {
   for (const [exe, env] of [[path.join(appDir(), 'wmux.exe'), { ...process.env, ELECTRON_RUN_AS_NODE: '1' }], [process.execPath, process.env]]) {
     const r = await run(exe, args, { env, timeoutMs: 60_000 });
     for (const line of (r.out + r.err).trim().split(/\r?\n/)) log(`  watch     ${line}`);
+  }
+}
+
+/** One watch at a time on the drive that answers, by Node and by Windows itself: what comes, and which error. */
+export async function oneWatch({ dirs }) {
+  const disk = path.join(dirs.healthy, '.git');
+  const ways = { 'its disk': disk, 'the drive': 'Y:\\repo\\.git', 'the address': '\\\\localhost\\check-healthy\\repo\\.git' };
+  for (const [name, dir] of Object.entries(ways)) {
+    for (const [through, change] of Object.entries(ways)) {
+      const r = await run(process.execPath, [path.join(import.meta.dirname, 'drive-watch-one.mjs'), dir, change], { timeoutMs: 40_000 });
+      log(`  watch     Node, watched by ${name}, changed through ${through}: ${(r.out + r.err).trim().slice(0, 900)}`);
+    }
+    for (const [size, filter] of [[4096, 0x17F], [65_536, 0x17F], [4096, 0x1]]) {
+      const r = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(import.meta.dirname, 'drive-watch.ps1'), '-Watched', dir, '-Changed', ways['the drive'], '-Size', String(size), '-Filter', String(filter)], { timeoutMs: 40_000 });
+      log(`  watch     Windows, watched by ${name}, buffer ${size}, filter 0x${filter.toString(16)}: ${(r.out + r.err).trim().slice(0, 300) || 'NOTHING within 40 s'}`);
+    }
   }
 }
