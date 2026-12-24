@@ -67,6 +67,6 @@ describe('settingsSave: who can ask', () => {
     expect(off.web).toBe(false);
     expect(settingsSave(bot(), off, { ...off, web: true }, '', (k) => k)).toMatchObject({ ok: true, patch: { web: true } });
     expect(settingsSave(bot(), off, off, '', (k) => k)).toEqual({ ok: true, patch: {} });
-    expect(settingsForm(bot({ engine: { kind: 'acp', agent: 'hermes' } as never }), '', null).web).toBeNull();
+    expect(settingsForm(bot({ engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } as never }), '', null).web).toBeNull();
   });
 });

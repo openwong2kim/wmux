@@ -80,7 +80,7 @@ describe('BotStore', () => {
     const r = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'A' });
     if (!r.ok) throw new Error(r.message);
     expect(r.bot.web).toBe(true);
-    const hermes = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'H', engine: { kind: 'acp', agent: 'hermes' } });
+    const hermes = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'H', engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } });
     expect(hermes.ok && hermes.bot.web).toBeUndefined();
     s.update(r.bot.id, { web: false });
     expect(s.update(r.bot.id, { web: 'yes' })).toMatchObject({ ok: false, code: 'invalid_argument' });
