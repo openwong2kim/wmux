@@ -2513,9 +2513,10 @@ A pane is a terminal column plus, when it needs one, a work area.
   over, nothing that acts on a page. Open the page brings the page up in a
   window of its own, under a 44px bar on `--bg-mantle`: the address with its
   host in the main text colour and never the page's title, "You have this
-  page. The bot waits." and Hand back (secondary). An open request of the
-  bot's adds a second 44px row: the red dot, its words, Cancel and Done
-  (primary). While it is open, the page's own alert or confirm is a native box
+  page. The bot waits." and Hand back (secondary). A task that text from
+  outside began has a 44px row below it that says the bot stops there after
+  Done. An open request of the bot's adds one more: the red dot, its words,
+  Cancel and Done (primary). While it is open, the page's own alert or confirm is a native box
   on that window: "<host> asks:", the page's words quoted as plain text, OK and
   Cancel, Cancel the default. The bot is held as long as the window is open; closing it hides
   the page, then the bot goes on.
