@@ -429,7 +429,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                   <Row label={t('bots.web.label')} hint={<BotWebHint offer={bot.web !== true} t={t} />} testId="web">
                     <div className="flex items-center gap-2 text-[12px]">
                       <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.web.switch')}</span>
-                      <Switch checked={form.web} aria-label={t('bots.web.switch')} data-testid="bot-web-switch" onChange={(v) => edit({ web: v })} />
+                      <Switch checked={form.web} aria-label={t('bots.web.switch')} data-testid="bot-web-switch" onCheckedChange={(v) => edit({ web: v })} />
                     </div>
                   </Row>
                 )}
