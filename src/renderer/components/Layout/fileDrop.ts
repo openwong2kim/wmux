@@ -1,13 +1,16 @@
 // Which pane takes a file dragged in from Finder or Explorer, and handing it
 // over. The pane under the pointer takes it, by what it shows there; a drop
 // beside every pane goes to the focused one.
-import type { PaneLeaf, Surface, Workspace } from '../../../shared/types';
+import { flushSync } from 'react-dom';
+import type { PaneLeaf, Surface } from '../../../shared/types';
 import { findLeaf } from '../../../shared/paneUtils';
 import { t as translate } from '../../i18n';
 import { terminalRegistry } from '../../hooks/useTerminal';
-import { useStore } from '../../stores';
+import { useStore, type StoreState } from '../../stores';
+import { selectHostPickName } from '../../stores/shadowWorkspace';
+import { isRemoteMirrorVisible } from '../../stores/slices/remoteWorkspacesSlice';
 import { pastePtyChunked } from '../../utils/clipboardChunk';
-import { deliverChatDrop, focusChatComposer } from '../Chat/chatAttachments';
+import { dropOnChat, focusChatComposer } from '../Chat/chatAttachments';
 import { isChatV2Covering } from '../ChatV2/coverage';
 import { deliverMirrorDrop, showRemoteSendNotice, type RegisterDrop } from '../Remote/mirrorFileSend';
 import { isTerminalKindSurfaceType, isTerminalSurfaceType, isWorkSurfaceType, splitShownTerminal } from '../Pane/surfaceKinds';
@@ -48,14 +51,8 @@ export function fileDropHit(target: EventTarget | null): FileDropHit {
   };
 }
 
-export interface FileDropState {
-  workspaces: Workspace[];
-  activeWorkspaceId: string;
-  chatViewEnabled: boolean;
-  floatingPanePtyId: string | null;
-  appRoute: string;
-  inspectModeActive: boolean;
-}
+export type FileDropState = Pick<StoreState, 'workspaces' | 'activeWorkspaceId' | 'chatViewEnabled' | 'floatingPanePtyId'
+  | 'appRoute' | 'inspectModeActive' | 'remoteWorkspaces' | 'activeRemoteKey' | 'pcRail' | 'pcRailHosts'>;
 
 /** The tab a hit pane shows under the pointer. Beside a work area its terminal
  *  stays on screen without being the active tab. */
@@ -76,6 +73,9 @@ export function resolveFileDrop(state: FileDropState, hit: FileDropHit): FileDro
   // Another page covers the panes (WorkspaceViewport's selectRailCovered): a
   // path would be typed where nobody sees it.
   if (state.appRoute !== 'workspaces' && !state.inspectModeActive) return null;
+  // So does an attached workspace of another PC, or the question which of its
+  // workspaces to open (WorkspaceCenter).
+  if (isRemoteMirrorVisible(state) || selectHostPickName(state) !== null) return null;
   const onPane = hit.at === 'pane';
   const ws = state.workspaces.find((w) => w.id === (onPane ? hit.workspaceId : state.activeWorkspaceId));
   const leaf = ws && findLeaf(ws.rootPane, onPane ? hit.paneId : ws.activePaneId);
@@ -101,12 +101,25 @@ function focusTarget(target: FileDropTarget): void {
     .find((el) => el.offsetParent !== null)?.focus();
 }
 
+/** Still the tab the user is on, for a chat that takes the file a moment later. */
+function isActiveTab(target: FileDropTarget): boolean {
+  const state = useStore.getState();
+  const ws = state.workspaces.find((w) => w.id === target.workspaceId);
+  return state.activeWorkspaceId === target.workspaceId && ws?.activePaneId === target.paneId
+    && findLeaf(ws.rootPane, target.paneId)?.activeSurfaceId === target.surfaceId;
+}
+
 export function deliverFileDrop(target: FileDropTarget, paths: string[], registerDrop: RegisterDrop): void {
   if (target.onPane && target.workspaceId) {
-    const store = useStore.getState();
-    // Another workspace on the screen (multiview) becomes the active one too.
-    if (store.activeWorkspaceId !== target.workspaceId) store.setActiveWorkspace(target.workspaceId);
-    store.focusPaneSurface(target.workspaceId, target.paneId, target.surfaceId);
+    const { workspaceId, paneId, surfaceId } = target;
+    // Drawn before the focus and the file go there: an expanded work area had
+    // the terminal, or the chat over it, off the screen.
+    flushSync(() => {
+      const store = useStore.getState();
+      // Another workspace on the screen (multiview) becomes the active one too.
+      if (store.activeWorkspaceId !== workspaceId) store.setActiveWorkspace(workspaceId);
+      store.focusPaneSurface(workspaceId, paneId, surfaceId);
+    });
   }
   if (target.onPane || target.paneId === FLOATING_DROP_ID) focusTarget(target);
 
@@ -119,10 +132,10 @@ export function deliverFileDrop(target: FileDropTarget, paths: string[], registe
     return;
   }
   // Chat view shows the drop as a composer chip; typing the path into the
-  // hidden terminal would attach it where the user cannot see it. With no
-  // composer to take it, the drop is dropped — never typed into the PTY.
+  // hidden terminal would attach it where the user cannot see it. A chat still
+  // opening takes it once its composer is there — never typed into the PTY.
   if (target.kind === 'chat') {
-    deliverChatDrop(target.ptyId, paths);
+    dropOnChat(target.ptyId, paths, () => isActiveTab(target));
     return;
   }
   const text = paths.map((p) => (p.includes(' ') ? `"${p}"` : p)).join(' ');
