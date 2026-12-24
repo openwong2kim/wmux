@@ -76,7 +76,7 @@ describe('typing into an in-app tab', () => {
     const enter = (modifiers: Array<'alt' | 'meta'>) => ({ cdp: { key: 'Enter' }, keyCode: 'Enter', modifiers });
     const on = (link: boolean) => {
       const p = page();
-      const answer = p.send.getMockImplementation()!;
+      const answer = p.send.getMockImplementation() as CdpSend;
       p.send.mockImplementation(async (method: string, params?: Record<string, unknown>) => (String(params?.expression).includes("hasAttribute('href')") ? { result: { value: link } } : answer(method, params)));
       return p;
     };
