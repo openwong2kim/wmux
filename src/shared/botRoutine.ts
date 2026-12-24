@@ -72,17 +72,26 @@ export const ROUTINE_ID_RE = /^r-[A-Za-z0-9_-]{8,32}$/;
 export type RoutineSchedule =
   | { kind: 'interval'; everyMs: number }
   | { kind: 'daily'; hour: number; minute: number; weekdays?: number[] }
-  | { kind: 'once'; at: number };
+  | { kind: 'once'; at: number }
+  /** When new files come into `folder`, a connected folder of the bot
+   *  (main/factory/fileWatch.ts); `endings`: only of these, as 'pdf'. */
+  | { kind: 'files'; folder: string; endings?: string[] };
 
 /** A local-time window ('HH:MM', start inclusive, end exclusive; start after
- *  end wraps past midnight) in which an interval routine's slots are skipped.
+ *  end wraps past midnight) in which an interval routine's slots are skipped,
+ *  and new files wait.
  *  A daily or one-time routine runs at the time chosen for it regardless. */
 export interface RoutineQuietHours { start: string; end: string; }
 
 /** `refused`: a bot on My Hermes was not sent its wake for a reason that
  *  stays until the owner acts (main/factory/myHermesTurn.ts), so it is
- *  paused rather than refused at every slot. */
-export type RoutinePauseReason = 'bot' | 'owner' | 'stop' | 'park' | 'off' | 'refused';
+ *  paused rather than refused at every slot. `files`: its folder cannot be
+ *  watched (RoutineFilesStop); the owner resumes it. */
+export type RoutinePauseReason = 'bot' | 'owner' | 'stop' | 'park' | 'off' | 'refused' | 'files';
+
+/** Why a folder is not watched any more: it is not connected to the bot, the
+ *  bot's file tools are off, or it holds more names than are looked at. */
+export type RoutineFilesStop = 'disconnected' | 'switched_off' | 'many';
 
 /** How a one-time routine ended: it fired, or its time passed unfired (the
  *  app was off for longer than the grace window, or the bot could not run). */
@@ -103,12 +112,16 @@ export interface BotRoutine {
   state: 'active' | 'paused' | 'done';
   /** `stays` (with `stop`): paused by the bot's own stop_my_work or by turning
    *  the bots off, so a bot resumed from the owner's Stop leaves it paused. */
-  paused?: { reason: RoutinePauseReason; at: number; stays?: true };
+  paused?: { reason: RoutinePauseReason; at: number; stays?: true; files?: RoutineFilesStop };
   /** A one-time routine that has ended (state `done`). */
   done?: { reason: RoutineDoneReason; at: number };
   createdAt: number;
   updatedAt: number;
   lastFiredAt?: number;
+  /** Of a `files` one: how many files wait to be handed to the bot, and how
+   *  many came while it was not watched (wmux closed, the routine paused, the
+   *  folder away), which start nothing by themselves. */
+  files?: { waiting: number; missed: number };
   /** Main's next due time while active. */
   nextDueAt?: number;
   /** `owner`: the owner wrote it (routine.ownerSet, main's operator-only

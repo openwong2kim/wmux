@@ -68,6 +68,7 @@ export function routineScheduleText(s: RoutineSchedule, now = Date.now()): strin
     const min = Math.round(s.everyMs / 60_000);
     return min >= 60 && min % 60 === 0 ? t('schedules.routines.everyHours', { count: min / 60 }) : t('schedules.routines.everyMinutes', { count: min });
   }
+  if (s.kind === 'files') return t('schedules.routines.files', { folder: s.folder.split(/[\\/]/).filter(Boolean).pop() ?? s.folder });
   const time = `${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`;
   return `${describeDays(s.weekdays ?? DAILY)} ${time}`;
 }
@@ -75,7 +76,7 @@ export function routineScheduleText(s: RoutineSchedule, now = Date.now()): strin
 /** The state in words: when it runs next, why it is paused, or how a
  *  one-time routine ended (its time is in the schedule text already). */
 export function routineStateText(r: BotRoutine, now = Date.now()): string {
-  if (r.state === 'paused') return t(`schedules.routines.paused.${r.paused?.reason ?? 'owner'}`);
+  if (r.state === 'paused') return t(r.paused?.files ? `schedules.routines.paused.files.${r.paused.files}` : `schedules.routines.paused.${r.paused?.reason ?? 'owner'}`);
   if (r.state === 'done') return t(`schedules.routines.done.${r.done?.reason ?? 'missed'}`);
   return r.nextDueAt !== undefined && r.schedule.kind !== 'once' ? formatWhen(r.nextDueAt, now) : t('schedules.routines.active');
 }

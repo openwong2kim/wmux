@@ -1,0 +1,484 @@
+// ─── New files in a connected folder start a routine ───────────────────────
+//
+// A routine with the schedule `files` (shared/botRoutine.ts) runs when new
+// files come into one connected folder. wmux looks at the folder's top level
+// every LOOK_MS, in a process of its own (folderProbe.ts); it does not listen:
+// what a system tells of a folder does not say what is new, and nothing when a
+// drive goes. Rules:
+//   - new is a name that was not there, and that is not a file renamed there.
+//     It counts once it is the same at two looks, not empty, downloaded and not
+//     a browser's partial one; until then it is pending, never known;
+//   - a name that two looks do not find is forgotten: next month's
+//     `statement.pdf` is new again;
+//   - what came while nobody looked (wmux closed, the routine paused, the folder
+//     away) starts nothing by itself: it is counted;
+//   - what a bot put or moved there itself, also by an Undo, is not new
+//     (folderChanges.ts);
+//   - files are handed over in batches. A batch is on disk before its wake is
+//     queued and goes when that wake's turn is done, so a crash repeats one and
+//     never loses one. While one is on its way, a change waits for the owner in
+//     that folder, or it is quiet, the next files collect;
+//   - names are somebody else's words: they stand in the wake's prompt, fenced,
+//     and in the routine's file here, nowhere else.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
+import { ROUTINE_ID_RE, type BotRoutine, type RoutineFilesStop } from '../../shared/botRoutine';
+import { withoutHiddenText } from '../../shared/botTextScan';
+import { closedNameOf } from './connectedFolders';
+import type { FolderChanges } from './folderChanges';
+import { probeFolder, type ListedFile } from './folderProbe';
+import { inQuietHours, type RoutineStore } from './routines';
+import type { WakeQueue } from './wakeQueue';
+
+export const FILE_WATCH = Object.freeze({
+  LOOK_MS: 30_000,
+  /** Two looks at a folder are never closer: a file that still grows would be
+   *  the same at both. A change of the routines asks for a round at once. */
+  APART_MS: 25_000,
+  /** A folder that does not answer is asked less and less often. */
+  REST_MAX_MS: 10 * 60_000,
+  /** Files of one batch: what one proposal takes. */
+  BATCH: 50,
+  /** Of their names as the prompt shows them. */
+  BATCH_CHARS: 3_500,
+  /** Wakes of one bot from new files. */
+  PER_HOUR: 6,
+  /** A wake that could not be queued is tried again after this. */
+  AGAIN_MS: 5 * 60_000,
+  /** Looks at a folder that is another one, before that one is taken. */
+  OTHER_LOOKS: 20,
+});
+
+const PARTIAL = /\.(crdownload|part|partial|download|opdownload|tmp)$/i;
+const SYSTEM = /^(desktop\.ini|thumbs\.db|icon\r|~\$.*)$/i;
+
+type Known = { ino: string; size: number; mtime: string; gone: number };
+/** `old`: there before anybody looked. */
+type Pending = { ino: string; size: number; mtime: string; old?: 'known' | 'missed' };
+
+export interface WatchState {
+  folder: string;
+  /** The folder's own inode when it was last looked at. */
+  ino?: string;
+  known: Map<string, Known>;
+  pending: Map<string, Pending>;
+  waiting: string[];
+  missed: string[];
+  /** On its way to the bot. `dueAt` is the wake's. */
+  batch?: { dueAt: number; names: string[] };
+  /** When its last wakes were queued. */
+  fires: number[];
+  /** What the next good look finds and nobody knew: as if known, or counted. */
+  base?: 'known' | 'missed';
+  away?: true;
+  /** Looks that found another folder there. */
+  other?: number;
+}
+
+export function newWatchState(folder: string): WatchState {
+  return { folder, known: new Map(), pending: new Map(), waiting: [], missed: [], fires: [], base: 'known' };
+}
+
+const same = (a: { ino: string; size: number; mtime: string }, b: { ino: string; size: number; mtime: string }): boolean => a.ino === b.ino && a.size === b.size && a.mtime === b.mtime;
+
+/** A new file. `missed`: it was there when nobody looked. */
+export interface Fresh { name: string; size: number; mtime: string; missed: boolean }
+
+/** One look at the folder. Returns the names that are new now, and whether
+ *  something changed that must not be lost. Changes `s`. */
+export function lookAt(s: WatchState, seen: { ino: string; files: readonly ListedFile[] }): { fresh: Fresh[]; changed: boolean } {
+  const files = new Map(seen.files.filter(([name]) => !PARTIAL.test(name) && !SYSTEM.test(name) && closedNameOf(name) === null).map(([name, ino, size, mtime, absent]) => [name, { ino, size, mtime, absent }]));
+  let changed = false;
+  if (s.ino !== undefined && s.ino !== seen.ino && s.known.size > 0 && ![...s.known.keys()].some((n) => files.has(n))) {
+    // An empty place where a drive was, say. Nothing of it counts, for a while.
+    s.other = (s.other ?? 0) + 1;
+    s.away = true;
+    if (s.other < FILE_WATCH.OTHER_LOOKS) return { fresh: [], changed: false };
+  }
+  if (s.away) s.base ??= 'missed';
+  delete s.away;
+  delete s.other;
+  if (s.ino !== seen.ino) {
+    s.ino = seen.ino;
+    changed = true;
+  }
+  const byIno = new Map([...s.known].filter(([name]) => !files.has(name)).map(([name, k]) => [k.ino, name]));
+  const pending = new Map<string, Pending>();
+  const fresh: Fresh[] = [];
+  for (const [name, f] of files) {
+    const at = { ino: f.ino, size: f.size, mtime: f.mtime };
+    if (s.known.has(name)) {
+      s.known.set(name, { ...at, gone: 0 });
+      continue;
+    }
+    const was = byIno.get(f.ino);
+    if (was !== undefined && same(s.known.get(was) as Known, f)) {
+      s.known.delete(was);
+      s.known.set(name, { ...at, gone: 0 });
+      for (const list of [s.waiting, s.missed]) if (list.includes(was)) list[list.indexOf(was)] = name;
+      changed = true;
+      continue;
+    }
+    const p = s.pending.get(name);
+    const still = p !== undefined && same(p, f);
+    if (!still || f.size === 0 || f.absent) {
+      const old = p ? (still ? p.old : undefined) : s.base;
+      pending.set(name, { ...at, ...(old ? { old } : {}) });
+      continue;
+    }
+    s.known.set(name, { ...at, gone: 0 });
+    changed = true;
+    if (p.old !== 'known') fresh.push({ name, size: f.size, mtime: f.mtime, missed: p.old === 'missed' });
+  }
+  s.pending = pending;
+  delete s.base;
+  for (const [name, k] of s.known) {
+    if (files.has(name)) continue;
+    k.gone += 1;
+    if (k.gone < 2) continue;
+    s.known.delete(name);
+    changed = true;
+  }
+  for (const key of ['waiting', 'missed'] as const) {
+    const left = s[key].filter((n) => s.known.has(n));
+    if (left.length === s[key].length) continue;
+    s[key] = left;
+    changed = true;
+  }
+  return { fresh, changed };
+}
+
+/** Nobody looks for a while: what waits is counted with what comes. */
+export function setAside(s: WatchState): boolean {
+  const names = [...(s.batch?.names ?? []), ...s.waiting];
+  s.base ??= 'missed';
+  if (names.length === 0) return false;
+  s.missed = [...new Set([...s.missed, ...names])];
+  s.waiting = [];
+  delete s.batch;
+  return true;
+}
+
+/** A name as the prompt shows it: on one line, with nothing hidden in it. */
+export function shownName(name: string): string {
+  const plain = withoutHiddenText(name);
+  return `${JSON.stringify(plain)}${plain === name ? '' : ' (its real name has characters that do not show)'}`;
+}
+
+/** Take the next batch out of what waits. */
+export function takeBatch(s: WatchState, dueAt: number): void {
+  let chars = 0;
+  let n = 0;
+  for (const name of s.waiting.slice(0, FILE_WATCH.BATCH)) {
+    chars += shownName(name).length + 1;
+    if (n > 0 && chars > FILE_WATCH.BATCH_CHARS) break;
+    n += 1;
+  }
+  s.batch = { dueAt, names: s.waiting.slice(0, n) };
+  s.waiting = s.waiting.slice(n);
+}
+
+const matches = (name: string, endings: readonly string[] | undefined): boolean => !endings || endings.includes(path.extname(name).slice(1).toLowerCase());
+
+// ── On disk ────────────────────────────────────────────────────────────────
+
+const VERSION = 1;
+const isNames = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) => typeof n === 'string' && n !== '' && !/[/\0]/.test(n));
+
+function parseState(raw: unknown): WatchState | null {
+  const r = raw as { version?: unknown; folder?: unknown; ino?: unknown; known?: unknown; waiting?: unknown; missed?: unknown; batch?: { dueAt?: unknown; names?: unknown }; fires?: unknown } | null;
+  if (!r || r.version !== VERSION || typeof r.folder !== 'string' || !Array.isArray(r.known) || !isNames(r.waiting) || !isNames(r.missed) || !Array.isArray(r.fires)) return null;
+  const known = new Map<string, Known>();
+  for (const k of r.known as unknown[]) {
+    if (!Array.isArray(k) || typeof k[0] !== 'string' || typeof k[1] !== 'string' || typeof k[2] !== 'number' || typeof k[3] !== 'string') return null;
+    known.set(k[0], { ino: k[1], size: k[2], mtime: k[3], gone: 0 });
+  }
+  const batch = r.batch && Number.isSafeInteger(r.batch.dueAt) && isNames(r.batch.names) ? { dueAt: r.batch.dueAt as number, names: r.batch.names } : undefined;
+  if (r.batch !== undefined && !batch) return null;
+  return {
+    folder: r.folder, ...(typeof r.ino === 'string' ? { ino: r.ino } : {}), known, pending: new Map(), waiting: r.waiting, missed: r.missed,
+    ...(batch ? { batch } : {}), fires: r.fires.filter((t): t is number => Number.isSafeInteger(t)), base: 'missed',
+  };
+}
+
+const stored = (s: WatchState): unknown => ({ version: VERSION, folder: s.folder, ...(s.ino ? { ino: s.ino } : {}), known: [...s.known].map(([name, k]) => [name, k.ino, k.size, k.mtime]), waiting: s.waiting, missed: s.missed, ...(s.batch ? { batch: s.batch } : {}), fires: s.fires });
+
+// ── At work ────────────────────────────────────────────────────────────────
+
+/** The bot's folder as it is now. Null: it cannot be told yet. */
+export type WatchedFolder = { ok: true; noSearch: boolean; readOnly: boolean } | { ok: false; why: RoutineFilesStop } | null;
+
+export interface FileWatchDeps {
+  /** `<wmuxDir>/factory/file-watch`. */
+  dir: string;
+  routines: Pick<RoutineStore, 'list' | 'fireFiles' | 'pauseFiles'>;
+  wakes: () => Pick<WakeQueue, 'list'> | null;
+  folder: (botId: string, folder: string) => WatchedFolder;
+  /** What bots proposed and did, once it is read. */
+  changes: () => Pick<FolderChanges, 'waitsIn' | 'placed'> | null;
+  probe?: typeof probeFolder;
+  now?: () => number;
+  /** The computer goes to sleep, or is. */
+  asleep?: () => boolean;
+}
+
+/** What a wake of a `files` routine tells the bot. */
+export type FilesForWake = { ok: true; folder: string; names: string[]; noSearch: boolean; readOnly: boolean } | { ok: false };
+
+type FilesRoutine = BotRoutine & { schedule: Extract<BotRoutine['schedule'], { kind: 'files' }> };
+const isFiles = (r: BotRoutine): r is FilesRoutine => r.schedule.kind === 'files';
+/** A park lifts by itself: its files wait. Any other pause sets them aside. */
+const watched = (r: BotRoutine): boolean => r.state === 'active' || (r.state === 'paused' && r.paused?.reason === 'park');
+
+export class FileWatch {
+  private readonly states = new Map<string, WatchState>();
+  /** Not on disk as they are. */
+  private readonly unsaved = new Set<string>();
+  /** Loaded in this run, and its batch not judged yet. */
+  private readonly restarted = new Set<string>();
+  private readonly rest = new Map<string, { until: number; ms: number }>();
+  private readonly againAt = new Map<string, number>();
+  private readonly lookedAt = new Map<string, number>();
+  private readonly now: () => number;
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+  private working: Promise<void> | null = null;
+  private more = false;
+
+  constructor(private readonly deps: FileWatchDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  start(): void {
+    this.running = true;
+    this.changed();
+  }
+
+  dispose(): void {
+    this.running = false;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /** The routines changed: look now, and from then on while there is one. */
+  changed(): void {
+    if (!this.running) return;
+    if (this.working) this.more = true;
+    else if (this.states.size > 0 || this.deps.routines.list().some(isFiles)) void this.look();
+  }
+
+  counts(routineId: string): { waiting: number; missed: number } | undefined {
+    const s = this.states.get(routineId);
+    return s ? { waiting: s.waiting.length + (s.batch?.names.length ?? 0), missed: s.missed.length } : undefined;
+  }
+
+  /** The batch of the wake `dueAt` of a routine; null: no `files` routine. */
+  forWake(routineId: string, dueAt: number): FilesForWake | null {
+    const r = this.deps.routines.list().find((x) => x.id === routineId);
+    if (!r || !isFiles(r)) return null;
+    const s = this.states.get(routineId);
+    const at = this.deps.folder(r.botId, r.schedule.folder);
+    if (!at?.ok || !s || s.folder !== r.schedule.folder || s.batch?.dueAt !== dueAt || s.batch.names.length === 0) return { ok: false };
+    return { ok: true, folder: s.folder, names: s.batch.names.map(shownName), noSearch: at.noSearch, readOnly: at.readOnly };
+  }
+
+  /** One round over every routine; resolves when it is done. */
+  look(): Promise<void> {
+    this.working ??= this.round().catch((err) => console.warn(`[factory] new files: ${String(err)}`)).finally(() => {
+      this.working = null;
+      if (!this.running) return;
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      if (this.more) {
+        this.more = false;
+        void this.look();
+      } else if (this.deps.routines.list().some((r) => isFiles(r) && watched(r))) {
+        this.timer = setTimeout(() => { void this.look(); }, FILE_WATCH.LOOK_MS);
+        this.timer.unref?.();
+      }
+    });
+    return this.working;
+  }
+
+  private async round(): Promise<void> {
+    if (this.deps.asleep?.()) return;
+    const all = this.deps.routines.list().filter(isFiles);
+    await this.forget(new Set(all.map((r) => r.id)));
+    const folders = new Map<string, FilesRoutine[]>();
+    for (const r of all) {
+      const s = await this.stateOf(r);
+      if (!watched(r)) {
+        if (setAside(s)) this.unsaved.add(r.id);
+        await this.save(r.id);
+        continue;
+      }
+      const at = this.deps.folder(r.botId, r.schedule.folder);
+      if (at && !at.ok) this.deps.routines.pauseFiles(r.id, at.why);
+      else if (at) folders.set(s.folder, [...(folders.get(s.folder) ?? []), r]);
+    }
+    for (const [folder, routines] of folders) {
+      await this.lookIn(folder, routines);
+      for (const r of routines) await this.hand(r.id);
+    }
+  }
+
+  private async lookIn(folder: string, routines: readonly FilesRoutine[]): Promise<void> {
+    const rest = this.rest.get(folder);
+    if (rest && rest.until > this.now()) return;
+    // What a bot put there could not be told from the rest.
+    if (!this.deps.changes()) return;
+    if (this.now() - (this.lookedAt.get(folder) ?? -Infinity) < FILE_WATCH.APART_MS) return;
+    this.lookedAt.set(folder, this.now());
+    const at = await (this.deps.probe ?? probeFolder)({ op: 'list', root: folder });
+    if (!at.ok && at.code !== 'ENOENT' && at.code !== 'ENOTDIR') {
+      // An error is not an empty folder.
+      const ms = Math.min(FILE_WATCH.REST_MAX_MS, (rest?.ms ?? FILE_WATCH.LOOK_MS / 2) * 2);
+      this.rest.set(folder, { until: this.now() + ms, ms });
+      return;
+    }
+    this.rest.delete(folder);
+    for (const r of routines) {
+      const s = this.states.get(r.id);
+      if (!s) continue;
+      if (!at.ok || at.root !== folder) {
+        s.away = true;
+        continue;
+      }
+      if (at.many) {
+        this.deps.routines.pauseFiles(r.id, 'many');
+        continue;
+      }
+      const seen = lookAt(s, at);
+      const mine = seen.fresh.length > 0 ? await this.placedByBots(folder, seen.fresh) : new Set<string>();
+      for (const f of seen.fresh) if (!mine.has(f.name) && matches(f.name, r.schedule.endings)) (f.missed ? s.missed : s.waiting).push(f.name);
+      if (seen.changed) this.unsaved.add(r.id);
+    }
+  }
+
+  /** Which of these a bot's change put there, or an Undo or the owner put
+   *  back: the same content at a place one of its steps names. */
+  private async placedByBots(folder: string, files: readonly Fresh[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    const changes = this.deps.changes();
+    const ask = new Map<string, Set<string>>();
+    const sizes = new Set<number>();
+    for (const f of files) {
+      const abs = path.join(folder, f.name);
+      const ids = (changes?.placed(abs) ?? []).filter((p) => p.size === f.size).map((p) => p.id);
+      if (ids.includes(`stat:${f.size}:${BigInt(f.mtime) / 1_000_000n}`)) out.add(f.name);
+      else if (ids.length > 0) {
+        ask.set(abs, new Set(ids));
+        sizes.add(f.size);
+      }
+    }
+    if (ask.size === 0) return out;
+    const at = await (this.deps.probe ?? probeFolder)({ op: 'files', root: folder, paths: [...ask.keys()], sizes: [...sizes] }, 20_000);
+    // What cannot be compared counts as the bot's: two bots never wake each
+    // other for ever.
+    for (const [abs, ids] of ask) {
+      const hash = at.ok ? at.files.find((f) => f.asked === abs)?.hash : undefined;
+      if (hash === undefined || hash.length !== 64 || ids.has(hash)) out.add(path.basename(abs));
+    }
+    return out;
+  }
+
+  /** Settle the batch on its way, then hand over the next one. */
+  private async hand(id: string): Promise<void> {
+    const s = this.states.get(id);
+    const wakes = this.deps.wakes();
+    const get = (): FilesRoutine | undefined => this.deps.routines.list().filter(isFiles).find((x) => x.id === id && x.state === 'active');
+    const r = get();
+    if (s && wakes && r) {
+      const wake = s.batch && wakes.list({ botId: r.botId }).filter((w) => w.reason.kind === 'routine' && w.reason.routineId === id && w.reason.dueAt === s.batch?.dueAt).pop();
+      const onItsWay = !!wake && (wake.state === 'queued' || wake.state === 'running' || wake.state === 'parked');
+      if (s.batch && wake?.state === 'interrupted' && this.restarted.has(id)) {
+        // Cut by the end of wmux: handed over again, by a wake of its own.
+        s.batch = { ...s.batch, dueAt: 0 };
+      } else if (s.batch && (wake?.state === 'done' || wake?.state === 'interrupted')) {
+        // Through, or cut by the owner.
+        if (wake.state === 'interrupted') s.missed = [...new Set([...s.missed, ...s.batch.names.filter((n) => s.known.has(n))])];
+        delete s.batch;
+        this.unsaved.add(id);
+      }
+      this.restarted.delete(id);
+      if (!onItsWay && (s.batch || s.waiting.length > 0) && this.mayHand(r)) {
+        const dueAt = Math.max(this.now(), (s.fires[s.fires.length - 1] ?? 0) + 1);
+        if (s.batch) s.batch = { ...s.batch, dueAt };
+        else takeBatch(s, dueAt);
+        s.fires = [...s.fires.filter((t) => t > this.now() - 3_600_000), dueAt];
+        this.unsaved.add(id);
+        // On disk first. Nothing waits between the last look and the wake.
+        const still = await this.save(id) ? get() : undefined;
+        if (still && this.mayHand(still, true) && !this.deps.routines.fireFiles(id, dueAt)) this.againAt.set(id, this.now() + FILE_WATCH.AGAIN_MS);
+        return;
+      }
+    }
+    await this.save(id);
+  }
+
+  private mayHand(r: FilesRoutine, counted = false): boolean {
+    const now = this.now();
+    if (now < (this.againAt.get(r.id) ?? 0)) return false;
+    if (r.quietHours && inQuietHours(r.quietHours, now)) return false;
+    const changes = this.deps.changes();
+    if (!changes || changes.waitsIn(r.botId, r.schedule.folder)) return false;
+    if (!this.deps.folder(r.botId, r.schedule.folder)?.ok) return false;
+    const fires = this.deps.routines.list(r.botId).flatMap((x) => this.states.get(x.id)?.fires ?? []).filter((t) => t > now - 3_600_000).length;
+    return fires < FILE_WATCH.PER_HOUR + (counted ? 1 : 0);
+  }
+
+  // ── The routines' files ──
+
+  private file(id: string): string {
+    return path.join(this.deps.dir, `${id}.json`);
+  }
+
+  private async stateOf(r: FilesRoutine): Promise<WatchState> {
+    let s = this.states.get(r.id) ?? null;
+    if (!s) {
+      try {
+        s = parseState(JSON.parse(await fs.promises.readFile(this.file(r.id), 'utf8')));
+        if (s) this.restarted.add(r.id);
+      } catch {
+        s = null;
+      }
+    }
+    if (!s || s.folder !== r.schedule.folder) {
+      s = newWatchState(r.schedule.folder);
+      this.restarted.delete(r.id);
+      this.unsaved.add(r.id);
+    }
+    this.states.set(r.id, s);
+    return s;
+  }
+
+  /** False: it is not on disk; tried again at the next round. */
+  private async save(id: string): Promise<boolean> {
+    const s = this.states.get(id);
+    if (!s || !this.unsaved.has(id)) return true;
+    try {
+      await fs.promises.mkdir(this.deps.dir, { recursive: true, mode: 0o700 });
+      await atomicWriteJSON(this.file(id), stored(s), { durable: true });
+      this.unsaved.delete(id);
+      return true;
+    } catch (err) {
+      console.warn(`[factory] new files of ${id} not saved: ${String(err)}`);
+      return false;
+    }
+  }
+
+  /** Routines that are gone take their names with them. */
+  private async forget(ids: ReadonlySet<string>): Promise<void> {
+    for (const id of [...this.states.keys()]) {
+      if (ids.has(id)) continue;
+      for (const m of [this.states, this.unsaved, this.restarted, this.againAt]) m.delete(id);
+    }
+    const names = await fs.promises.readdir(this.deps.dir).catch(() => [] as string[]);
+    for (const name of names) {
+      const id = name.split('.')[0];
+      if (ROUTINE_ID_RE.test(id) && !ids.has(id)) await fs.promises.rm(path.join(this.deps.dir, name), { force: true }).catch(() => undefined);
+    }
+  }
+}

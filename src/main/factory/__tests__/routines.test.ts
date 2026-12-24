@@ -98,6 +98,52 @@ describe('routine cards answer the owner message', () => {
   });
 });
 
+describe('a routine started by new files', () => {
+  const files: RoutineSchedule = { kind: 'files', folder: path.resolve('/d/in'), endings: ['pdf'] };
+  const store_ = (r: ReturnType<typeof rig>) => {
+    fs.mkdirSync(path.dirname(routinesPath(dir)), { recursive: true });
+    fs.writeFileSync(routinesPath(dir), JSON.stringify({ version: 1, routines: [{ id: 'r-files0001', botId: A, workspaceId: 'ws-1', title: 'Sort', prompt: 'Sort them.', schedule: files, state: 'active', createdAt: 1, updatedAt: 1, nextDueAt: 5 }] }));
+    r.store.load();
+    return () => r.store.get('r-files0001');
+  };
+
+  it('is read from the file and set through no way in yet: the bot\'s, the owner\'s, or a card\'s', () => {
+    const r = rig();
+    expect(parseSchedule({ ...files, endings: ['PDF', 'pdf'] })).toEqual(files);
+    expect(parseSchedule({ kind: 'files', folder: 'in' })).toMatch(/whole path/);
+    expect(parseSchedule({ ...files, endings: ['../x'] })).toMatch(/endings/);
+    for (const res of [set(r, A, { schedule: files }), r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { botId: A, title: 't', prompt: 'p', schedule: files }), r.store.check({ botId: A }, { title: 't', prompt: 'p', schedule: files })]) {
+      expect(res).toMatchObject({ ok: false, message: 'schedule.kind must be interval, daily or once' });
+    }
+    expect(store_(r)()).toMatchObject({ schedule: files, state: 'active' });
+  });
+
+  it('has no slot, is fired by its files alone, and is paused with why until the owner resumes it', async () => {
+    const r = rig();
+    const get = store_(r);
+    expect(get()).not.toHaveProperty('nextDueAt');
+    clock += 40 * 24 * HOUR;
+    expect(r.store.tick()).toEqual([]);
+    expect(r.store.runNow(A, 'r-files0001')).toMatchObject({ ok: false });
+    expect(r.store.fireFiles('r-files0001', clock)).toBe(true);
+    expect(r.wakes).toMatchObject([{ reason: { kind: 'routine', routineId: 'r-files0001', dueAt: clock }, priority: 2 }]);
+    expect(r.facts[0].payload).toEqual({ routineId: 'r-files0001', title: 'Sort', dueAt: clock });
+    // A wake the queue let go of is tried again, with no card at every try.
+    r.store.couldNotStart({ id: 'w', botId: A, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-files0001', dueAt: clock }, priority: 2, enqueuedAt: 1, attempts: 0, state: 'dropped', dropped: { code: 'queue_full' } });
+    expect(r.cards).toEqual([]);
+    r.store.pauseFiles('r-files0001', 'many');
+    expect(get()).toMatchObject({ state: 'paused', paused: { reason: 'files', files: 'many' } });
+    expect(r.cards[0]).toMatchObject({ actor: { kind: 'system' }, title: 'Routine paused: Sort', body: expect.stringContaining('more names than wmux watches') });
+    expect(r.store.fireFiles('r-files0001', clock)).toBe(false);
+    expect(r.store.pause({ kind: 'bot', botId: A, workspaceId: 'ws-1' }, 'r-files0001', false)).toMatchObject({ ok: false, code: 'not_authorized' });
+    await r.store.flush();
+    r.store.load();
+    expect(get()).toMatchObject({ paused: { reason: 'files', files: 'many' } });
+    expect(r.store.pause({ kind: 'owner' }, 'r-files0001', false)).toMatchObject({ ok: true, routine: { state: 'active' } });
+    expect(get()).not.toHaveProperty('nextDueAt');
+  });
+});
+
 describe('schedules', () => {
   it('parseSchedule: an interval between the floor and 30 days; a daily time with optional weekdays', () => {
     expect(parseSchedule({ kind: 'interval', everyMs: 15 * MIN })).toEqual({ kind: 'interval', everyMs: 15 * MIN });

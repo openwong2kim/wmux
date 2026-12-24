@@ -88,6 +88,7 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
+import type { FilesForWake } from './fileWatch';
 import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
@@ -360,6 +361,9 @@ export interface BotRuntimePorts {
   factAuthorRefused?: (profile: BotProfile, trigger: BotTrigger, fact: Fact) => boolean;
   /** A routine as its wake shows it (the routines module). */
   resolveRoutine?: (routineId: string) => WakeRoutineSummary | null;
+  /** The new files of a `files` routine's wake `dueAt` (fileWatch.ts); null:
+   *  a routine of another kind. */
+  routineFiles?: (routineId: string, dueAt: number) => FilesForWake | null;
   /** The handoff a task wake answers (the one its tasks were started
    *  for), or null. */
   taskHandoff?: (item: WakeItem) => string | null;
@@ -1481,7 +1485,7 @@ export class BotRuntime {
     }
   }
 
-  private prompt(profile: BotProfile, item: WakeItem, taskFiles: ReadonlyMap<string, WakeTaskFiles> = new Map()): string {
+  private prompt(profile: BotProfile, item: WakeItem, taskFiles: ReadonlyMap<string, WakeTaskFiles> = new Map(), files: Extract<FilesForWake, { ok: true }> | null = null): string {
     const r = item.reason;
     let facts: Fact[] = [];
     let tasks: WakeTaskSummary[] = [];
@@ -1570,7 +1574,7 @@ export class BotRuntime {
         look = null;
       }
     }
-    return buildWakePrompt({ ...extras, item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    return buildWakePrompt({ ...extras, item, profile, facts, tasks, handoff, taskParent, thread, routine, ...(files ? { routineFiles: files } : {}), roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
   }
 
   private async runTurn(profile: BotProfile, item: WakeItem): Promise<void> {
@@ -1590,7 +1594,10 @@ export class BotRuntime {
     // And a routine of a bot that may search the web: what it finds stays out
     // of the bot's own conversation. It starts clean, and is judged as the
     // bot's own would be.
-    const cleanOwn = item.reason.kind === 'routine' && profile.web === true && profile.engine.kind === 'claude-sdk' && !guestWake;
+    // Also one started by new files, whatever the bot may do: their names are
+    // somebody else's words.
+    const files = item.reason.kind === 'routine' ? ports.routineFiles?.(item.reason.routineId, item.reason.dueAt) ?? null : null;
+    const cleanOwn = item.reason.kind === 'routine' && (profile.web === true || files !== null) && profile.engine.kind === 'claude-sdk' && !guestWake;
     const ownConversation = guestWake || this.googleWake(item) || look || cleanOwn;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
@@ -1618,6 +1625,13 @@ export class BotRuntime {
       }
       if (this.googleWakeStale(profile, item) || this.authorsRefused(profile, item)) {
         // Nothing ran: the turn pump() counted is given back.
+        if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
+        outcome = 'done';
+        return;
+      }
+      // Its folder was let go of, or its files were set aside, while it waited.
+      if (files && (!files.ok || !cleanOwn)) {
+        console.warn(`[factory] ${item.id} not run: its new files are not there any more`);
         if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); });
         outcome = 'done';
         return;
@@ -1695,6 +1709,13 @@ export class BotRuntime {
       if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
       // On disk before the bot reads the words; a failed save fails the turn.
       if (item.reason.kind === 'human' && item.reason.noSearch) await noteConversationSaved(botId, ['noSearch']);
+      // The wake stays clean, so it reads and proposes; what the names bring in
+      // is on its conversation, before they are.
+      if (files?.ok) {
+        if (!s.live.ephemeral) throw new Error('new files run in a conversation of their own');
+        markConversation(botId, 'tainted');
+        await noteConversationSaved(botId, ['connectedRead', ...(files.noSearch ? ['noSearch' as const] : [])]);
+      }
       // What a signed-in task's worker read reaches this conversation now,
       // a guest's conversation of its own included (a wake of unknown
       // provenance runs there; its marks are never saved). A wake that
@@ -1704,7 +1725,7 @@ export class BotRuntime {
       // My Hermes is not shown photos: the adapter says one was sent.
       const photos = this.wakePhotos(profile, item);
       const noted = maybeBefore && !this.unsavedMaybe.has(botId);
-      const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
+      const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item), files?.ok ? files : null) + photos.note;
       // On disk before the words reach the engine.
       if (!noted && maybeSignedInNoted(botId)) await this.saveMaybe(botId);
       const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;

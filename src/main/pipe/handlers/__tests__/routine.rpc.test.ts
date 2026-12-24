@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), removeHandler: vi.fn(), on: vi.fn() }, BrowserWindow: class {} }));
+vi.mock('electron', () => ({ powerMonitor: { on: vi.fn(), off: vi.fn() }, app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), removeHandler: vi.fn(), on: vi.fn() }, BrowserWindow: class {} }));
 
 import type { BotBinding, BotProfile } from '../../../../shared/bot';
 import type { RpcContext } from '../../../../shared/rpc';
@@ -14,7 +14,7 @@ import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath } from '../../
 import { setRoomWriter } from '../../../factory/roomWriter';
 import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
-import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
+import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, watchedFolder, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
 import { endConversation, startConversation } from '../../../factory/conversationMarks';
 import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
@@ -471,6 +471,15 @@ describe('the owner\'s controls for any bot\'s routines', () => {
     await reloaded.call('routine.pause', { routineId: id, paused: true }, asBot(A));
     expect(await reloaded.call('routine.pause', { routineId: id, paused: false }, asBot(A))).toMatchObject({ ok: true, routine: { state: 'active' } });
   });
+});
+
+it('a files routine reads the folder as the bot has it now', () => {
+  const bot = (over: object) => () => ({ engine: { kind: 'claude-sdk' }, connected: [{ path: '/d', access: 'ask', noSearch: true }], ...over }) as never;
+  expect(watchedFolder(A, '/d', bot({}), () => true)).toEqual({ ok: true, noSearch: true, readOnly: false });
+  expect(watchedFolder(A, '/d', bot({ connected: [{ path: '/d', access: 'read' }] }), () => true)).toEqual({ ok: true, noSearch: false, readOnly: true });
+  expect(watchedFolder(A, '/d', bot({}), () => false)).toEqual({ ok: false, why: 'switched_off' });
+  for (const other of [{ connected: undefined }, { connected: [{ path: '/e', access: 'ask' }] }, { engine: { kind: 'my-hermes' } }]) expect(watchedFolder(A, '/d', bot(other), () => true)).toEqual({ ok: false, why: 'disconnected' });
+  expect(watchedFolder(A, '/d', () => null, () => true)).toBeNull();
 });
 
 describe('createRoutineModule across an app restart', () => {

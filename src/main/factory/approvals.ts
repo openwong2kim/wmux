@@ -668,7 +668,7 @@ function hhmm(at: number): string {
  *  title and the whole prompt, each fenced. Pure. */
 export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName: string; now: number; timeZone: string }): string[] {
   const s = r.schedule;
-  const next = s.kind === 'interval' ? `first run ${scheduleLabel(s).replace(/^every /, '')} after you approve` : `next run ${hhmm(nextSlot(s, o.now))}`;
+  const next = s.kind === 'interval' ? `first run ${scheduleLabel(s).replace(/^every /, '')} after you approve` : s.kind === 'files' ? 'from now on' : `next run ${hhmm(nextSlot(s, o.now))}`;
   const thread = !r.threadId || r.threadId === GENERAL_THREAD ? 'General' : r.threadId === dmThreadId(o.botId) ? `your 1:1 with ${o.botName}` : r.threadId;
   return [
     '',

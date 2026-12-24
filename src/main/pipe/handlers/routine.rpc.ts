@@ -48,12 +48,16 @@
 // Anyone else is refused. Before the module started every method answers
 // `not_started`.
 //
+// A `files` routine (new files in a connected folder, factory/fileWatch.ts) is
+// not set through any of these yet: the store refuses the kind.
+//
 // start() loads routines.json, starts the timer that fires them, lets the
 // bot runtime show a routine in its wake and tell this module about parks,
 // off switches and removals, and pauses / resumes routines with the "Run
 // bots" switch.
 
 import path from 'node:path';
+import { powerMonitor } from 'electron';
 import { BOT_EVENT, BOT_RPC, BOT_ID_RE, isOwnHermesEngine, type BotBinding, type BotEventPayload, type BotProfile } from '../../../shared/bot';
 import { ROUTINE_RPC, ROUTINE_LIMITS, type RoutineOwnerSetParams, type RoutineSetParams } from '../../../shared/botRoutine';
 import { dmThreadId, parseThreadId } from '../../../shared/room';
@@ -64,7 +68,10 @@ import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
 import { runningOwnerCardProof, runningOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
-import { getBotDirectory } from '../../factory/botStore';
+import { getBotDirectory, getBotStore } from '../../factory/botStore';
+import { botCommandsEnabled } from '../../factory/botCommandRules';
+import { FileWatch, type FileWatchDeps, type WatchedFolder } from '../../factory/fileWatch';
+import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
 import { getRoomWriter, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
@@ -351,13 +358,40 @@ export function onBotLifecycle(
   }
 }
 
+/** The folder of a bot's `files` routine as its profile has it now; null while
+ *  the bots are not loaded. */
+export function watchedFolder(botId: string, folder: string, bot: (id: string) => BotProfile | null = (id) => getBotStore()?.get(id) ?? null, enabled: (botId: string) => boolean = botCommandsEnabled): WatchedFolder {
+  const b = bot(botId);
+  if (!b) return null;
+  const f = b.engine.kind === 'claude-sdk' ? b.connected?.find((c) => c.path === folder) : undefined;
+  if (!f) return { ok: false, why: 'disconnected' };
+  if (!enabled(botId)) return { ok: false, why: 'switched_off' };
+  return { ok: true, noSearch: f.noSearch === true, readOnly: f.access === 'read' };
+}
+
+const watchedRoutines = (of: () => RoutineStore): FileWatchDeps['routines'] => ({
+  list: (botId) => of().list(botId),
+  fireFiles: (id, dueAt) => of().fireFiles(id, dueAt),
+  pauseFiles: (id, why) => of().pauseFiles(id, why),
+});
+
 export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>): { start(): void; dispose(): void } {
   let off: (() => void) | null = null;
   return {
     start() {
       if (getRoutineStore()) return;
-      const store = new RoutineStore({
+      let asleep = false;
+      const files: FileWatch = new FileWatch({
+        dir: path.join(path.dirname(routinesPath(deps.wmuxDir())), 'file-watch'),
+        routines: watchedRoutines(() => store),
+        wakes: getWakeQueue,
+        folder: watchedFolder,
+        changes: getFolderChanges,
+        asleep: () => asleep,
+      });
+      const store: RoutineStore = new RoutineStore({
         file: routinesPath(deps.wmuxDir()),
+        watch: { changed: () => files.changed(), counts: (id) => files.counts(id) },
         minIntervalMs: routineMinIntervalMs(),
         bots: getBotDirectory,
         wakes: getWakeQueue,
@@ -397,6 +431,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
               }
             : null;
         },
+        routineFiles: (routineId, dueAt) => files.forWake(routineId, dueAt),
         onBotLifecycle: (botId, event) => onBotLifecycle(getRoutineStore(), botId, event),
         pauseRefusedRoutine: (botId, routineId) => getRoutineStore()?.pauseRefused(botId, routineId) ?? false,
       });
@@ -410,13 +445,19 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         if (firstResume) clearTimeout(firstResume);
         firstResume = null;
         if (!getFactorySettingsStore()) {
-          if (started) store.dispose();
+          if (started) {
+            store.dispose();
+            files.dispose();
+          }
           started = false;
           return;
         }
         const starting = !started;
         started = true;
-        if (starting) store.start();
+        if (starting) {
+          store.start();
+          files.start();
+        }
         if (!getFactorySettings().enabled) store.pauseFor(undefined, 'off');
         // At the start the rooms are not up yet, and a one-time routine whose
         // time passed says so in its bot's room: resume at the first tick.
@@ -427,7 +468,20 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
       const offSwitch = onFactorySettingsChanged(syncSwitch);
       // A routine wake the queue dropped by its own rule gets its card.
       const offDropped = onWakeDropped((item) => getRoutineStore()?.couldNotStart(item));
-      off = () => { offSwitch(); offDropped(); if (firstResume) clearTimeout(firstResume); };
+      const offClosed = onFolderClosed(() => files.changed());
+      const sleep = (): void => { asleep = true; };
+      const wake = (): void => { asleep = false; files.changed(); };
+      powerMonitor.on('suspend', sleep);
+      powerMonitor.on('resume', wake);
+      off = () => {
+        offSwitch();
+        offDropped();
+        offClosed();
+        powerMonitor.off('suspend', sleep);
+        powerMonitor.off('resume', wake);
+        files.dispose();
+        if (firstResume) clearTimeout(firstResume);
+      };
     },
     dispose() {
       off?.();
