@@ -1,5 +1,5 @@
 import { spellcheckEnabled } from '../spellcheckSetting';
-import { guardBotBrowserPartition } from '../browser-session/botBrowserSession';
+import { guestPreferences } from '../browser-session/guestPage';
 import { app, BrowserWindow, nativeTheme, powerMonitor, screen, shell } from 'electron';
 import os from 'node:os';
 import path from 'node:path';
@@ -380,22 +380,12 @@ export function createWindow(
   mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
     delete webPreferences.preload;
     delete (webPreferences as Record<string, unknown>)['preloadURL'];
-    webPreferences.nodeIntegration = false;
-    webPreferences.contextIsolation = true;
-    webPreferences.sandbox = true;
-    // Ensure web security (same-origin policy) is not accidentally disabled
-    (webPreferences as Record<string, unknown>)['webSecurity'] = true;
-    // Settings › Spell check, for the built-in browser's pages too.
-    webPreferences.spellcheck = spellcheckEnabled();
-    if (!guardBotBrowserPartition(params.partition)) {
+    const rules = guestPreferences(params.partition);
+    if (!rules) {
       event.preventDefault();
       return;
     }
-    // A previewed HTML page (main/preview/previewHtml.ts) is untrusted: it may
-    // not spam alert()/confirm() modals over the app.
-    if (typeof params.partition === 'string' && params.partition.startsWith('preview-html')) {
-      (webPreferences as Record<string, unknown>)['disableDialogs'] = true;
-    }
+    Object.assign(webPreferences, rules);
   });
 
   // Block all navigations except dev server — prevents file drag opening in

@@ -76,7 +76,7 @@ describe('unsent-paste hold daemon wiring', () => {
 
   it('the agent state read carries the hold, its clears applied', () => {
     expect(block('function agentStateFor(id: string, withTranscriptOffset = false)', 3_000)).toContain('unsentPasteHeld: unsentPasteHolds?.held(id) === true,');
-    expect(block('function agentStateFor(id: string, withTranscriptOffset = false)', 3_300)).toContain('unsentPasteIds: unsentPasteHolds?.pasteIds(id) ?? { erased: [] },');
+    expect(block('function agentStateFor(id: string, withTranscriptOffset = false)', 3_300)).toContain('unsentPasteIds: { ...(unsentPasteHolds?.pasteIds(id) ?? { erased: [] }), ...unsentBoxWatch?.pasteIds(id) },');
     expect(block("pipeServer.onRpc('daemon.session.unsentPasteV1'", 950)).toContain('pasteIdOf(params)');
   });
 

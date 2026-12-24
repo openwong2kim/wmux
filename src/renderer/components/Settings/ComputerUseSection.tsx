@@ -146,6 +146,7 @@ export function TabComputerUse() {
               value={state.bringToFront ?? 'always'}
               options={[
                 { value: 'always', label: t('settings.computerUseFrontAlways') },
+                { value: 'away', label: t('settings.computerUseFrontAway') },
                 { value: 'never', label: t('settings.computerUseFrontNever') },
               ]}
               onValueChange={(next) => save({ bringToFront: next })}
