@@ -3158,12 +3158,13 @@ const NODE_LOOKUP_MS = 2_000;
  * The very node a ref was minted for, if it is still in the page under the role
  * and name the snapshot gave it; null otherwise.
  *
- * For when getByRole finds nothing. The snapshot has Chrome's name, with the
+ * For when getByRole finds nothing: the element a scoped snapshot was scoped to
+ * is not below itself, and CSS can change a name. The snapshot has Chrome's name, with the
  * CSS applied: a button "Log in" under `text-transform: uppercase` is called
  * "LOG IN", and a label's counter or quote marks count too. Playwright works
  * its name out from the DOM and never finds that one. Chrome is asked again, so
  * a button that has turned from "Follow" into "Unfollow" is not pressed. A ref
- * without a name is left out: there is nothing CSS could have changed.
+ * without a name is left out: nothing would tell it from what took its place.
  *
  * CDP can name the node, but only the page can hand it to Playwright: it is
  * left on the page's global under a key the page cannot guess, and picked up
