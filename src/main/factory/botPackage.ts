@@ -83,7 +83,8 @@ export function buildBotPackage(
       continue;
     }
     // What an import would drop is left out here, so the file holds what arrives.
-    if (skillHoldsCommand({ content: skill, references: [...s.files.references] })) {
+    const files = { content: withoutHiddenText(skill), references: s.files.references.map((r) => ({ name: r.name, content: withoutHiddenText(r.content) })) };
+    if (skillHoldsCommand(files)) {
       notIncluded.push(`The skill ${s.name} (it holds an inline command)`);
       continue;
     }
@@ -91,11 +92,11 @@ export function buildBotPackage(
       notIncluded.push(`The skill ${s.name} (a bot added from a file takes at most ${BOT_PACKAGE_LIMITS.SKILLS})`);
       continue;
     }
-    if (checks.cardFits && !checks.cardFits({ content: skill, references: s.files.references.map((r) => ({ name: r.name, content: r.content })) })) {
+    if (checks.cardFits && !checks.cardFits(files)) {
       notIncluded.push(`The skill ${s.name} (too big for an approval card)`);
       continue;
     }
-    outSkills.push({ name: s.name, skill: withoutHiddenText(skill), references: s.files.references.map((r) => ({ name: r.name, text: withoutHiddenText(r.content) })) });
+    outSkills.push({ name: s.name, skill: files.content, references: files.references.map((r) => ({ name: r.name, text: r.content })) });
   }
   const connections = [...new Set(connectorsForBot(library, bot.id).map((c) => c.name).filter((n) => CONNECTOR_NAME_RE.test(n)))].slice(0, BOT_PACKAGE_LIMITS.CONNECTIONS);
   const job = bot.job ? withoutHiddenText(bot.job) : undefined;
@@ -174,7 +175,10 @@ export function readBotPackage(
   notIncluded.push(...Object.keys(b).filter((k) => !BOT_KEYS.has(k)).map((k) => `The bot's "${k}" (not known to this wmux)`));
   const warnings: BotPackageWarning[] = [];
   const scan = (value: string, where: string): string | null => {
-    for (const f of scanBotText(value)) {
+    // As written, and as it reads once cleaned (a soft hyphen is taken out).
+    const flags = scanBotText(value);
+    for (const f of scanBotText(value.replaceAll('\u00ad', ''))) if (!flags.some((x) => x.kind === f.kind && x.line === f.line)) flags.push(f);
+    for (const f of flags) {
       if (f.kind === 'secret') return `${where} holds a key, so this file is not added.`;
       warnings.push({ where, kind: f.kind, line: f.line });
     }

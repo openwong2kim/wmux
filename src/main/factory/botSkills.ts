@@ -150,15 +150,35 @@ export function skillHash(files: SkillFiles): string {
   return createHash('sha256').update(JSON.stringify({ v: 1, content: files.content, references })).digest('hex');
 }
 
+/** What Claude Code fills in as it loads a skill: its arguments and its own
+ *  values. Each may turn out empty, or a space. */
+const SKILL_PLACEHOLDER_RE = /\$(?:ARGUMENTS(?:\[[^\]\n]{0,64}\])?|\d+|\{[^}\n]{0,64}\})/g;
+/** Stands for one filled-in value below. */
+const FILLED = '\uE000';
+
 /** Claude Code's inline command syntax: a command it runs as it loads a
  *  skill, before any tool call. It counts at the start of a line or after a
  *  space, so code that ends in an exclamation mark is none. */
-const SKILL_COMMAND_RE = /(?<!\S)!`|(?:```|~~~)[^\S\n]*!/;
+const SKILL_COMMAND_RE = /(?<![^\s\uE000])!\uE000*`|(?:`\uE000*`\uE000*`|~\uE000*~\uE000*~)(?:[^\S\n]|\uE000)*!/;
+
+/** Whether text holds an inline command, whatever its placeholders are filled
+ *  with. One written around another is read again once that one is gone; text
+ *  that nests them deeper than any real one counts as holding one. Pure. */
+function holdsCommand(text: string): boolean {
+  let cur = text.replaceAll(FILLED, '');
+  for (let i = 0; i < 8; i += 1) {
+    if (SKILL_COMMAND_RE.test(cur.replace(SKILL_PLACEHOLDER_RE, FILLED))) return true;
+    const next = cur.replace(SKILL_PLACEHOLDER_RE, '');
+    if (next === cur) return false;
+    cur = next;
+  }
+  return true;
+}
 
 /** Whether a skill's files hold an inline command: as written, and as a
  *  worker's copy has them (workerSkillFile). Pure. */
 export function skillHoldsCommand(files: SkillFiles): boolean {
-  return [files.content, workerSkillFile(files.content) ?? '', ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t));
+  return [files.content, workerSkillFile(files.content) ?? '', ...files.references.map((r) => r.content)].some(holdsCommand);
 }
 
 /** Why a skill's text is not taken, whichever way it came in and again when
@@ -1089,8 +1109,7 @@ export type SkillGitRun = (args: string[], cwd: string) => Promise<{ code: numbe
  *  one for a linked worktree) so they are never committed. Nothing is copied
  *  when the exclude cannot be written, and a folder already there (one the
  *  repository holds) is left alone, as is a skill that holds an inline
- *  command (one approved before those were refused). Once copied, every file
- *  is checked with
+ *  command. Once copied, every file is checked with
  *  `git check-ignore`: when the repository's own ignore rules would let any
  *  of them into git, the files and folders this call wrote are removed again
  *  and it throws. Returns the names copied. */
