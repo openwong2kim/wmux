@@ -1184,6 +1184,7 @@ export async function resetDevicePreset(wc: WebContents): Promise<string[]> {
   // The page's media queries and `ontouchstart` checks already ran under the
   // preset, so their results cannot be trusted without a fresh evaluation.
   let reloaded = true;
+  stopIfHeld();
   try {
     wc.reload();
   } catch {
@@ -1270,6 +1271,19 @@ function stopIfHeld(): void {
 async function sendInput(wc: WebContents, method: string, params: Record<string, unknown>): Promise<unknown> {
   if (params.type !== 'mouseReleased') stopIfHeld();
   return wc.debugger.sendCommand(method, viewInput(wc, method, params));
+}
+
+/**
+ * Ends a drag that must not go on: back to where it was picked up, so that a
+ * page that follows the pointer drops nothing elsewhere, and let go there
+ * without the click a press and a release on one element would make.
+ */
+async function undoDrag(wc: WebContents, from: Point): Promise<void> {
+  const raw = (method: string, params: Record<string, unknown>) => wc.debugger.sendCommand(method, viewInput(wc, method, params)).catch(() => undefined);
+  await raw('Runtime.evaluate', { expression: `void addEventListener('click', window.__wmuxNoClick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true)` });
+  await raw('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y, button: 'left', buttons: 1 });
+  await raw('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x, y: from.y, button: 'left', buttons: 0, clickCount: 1 });
+  await raw('Runtime.evaluate', { expression: `removeEventListener('click', window.__wmuxNoClick, true); delete window.__wmuxNoClick` });
 }
 
 /** The same for touch: a finger that is down when the user stops the action is
@@ -2584,6 +2598,7 @@ export function registerBrowserRpc(
     surfaceId: string | undefined,
     workspaceId: string | undefined,
     method: string,
+    control: typeof agentControl | null = agentControl,
   ): Promise<string | undefined> => {
     // Non-builtin backends never own builtin surfaces: without an explicit
     // surfaceId the default-target lookup must not grab another workspace's
@@ -2591,7 +2606,7 @@ export function registerBrowserRpc(
     if (backend() !== 'builtin' && !surfaceId) return undefined;
     // A named tab the user paused or took over is refused before the wake
     // below, so a discarded tab is not reloaded just to be refused.
-    const namedHold = surfaceId ? agentControl?.refusal(surfaceId, method) : null;
+    const namedHold = surfaceId ? control?.refusal(surfaceId, method) : null;
     if (namedHold) throw namedHold;
     let resolved = webviewCdpManager.getTarget(surfaceId, workspaceId)?.surfaceId;
     if (!resolved) {
@@ -2812,12 +2827,18 @@ export function registerBrowserRpc(
       // (codex P1 — otherwise the default MCP path fails once the only pane is
       // discarded). In EXTERNAL mode the default lookup is blocked entirely —
       // see resolveTargetSurface.
-      const resolved = await resolveTargetSurface(surfaceId, scope, method);
+      // The person on their phone is not an agent: a tab they paused or took
+      // over is theirs to use.
+      const control = ctx?.person ? undefined : agentControl;
+      const resolved = await resolveTargetSurface(surfaceId, scope, method, control ?? null);
       // The user paused or took over this tab: refuse before the lease, so the
       // refused call never lights the "agent is driving" marker either.
-      const userHold = resolved ? agentControl?.refusal(resolved, method) : null;
+      const userHold = resolved ? control?.refusal(resolved, method) : null;
       if (userHold) throw userHold;
-      const stopped = resolved ? agentControl?.watch(resolved) : undefined;
+      // A named tab that has not registered yet can be taken over all the same.
+      const watched = resolved ?? surfaceId;
+      const stopped = watched ? control?.watch(watched) : undefined;
+      const run = () => (stopped ? stoppedInCall.run(stopped, () => handler(params, scope, ctx)) : handler(params, scope, ctx));
       if (!resolved) {
         if (backend() === 'external') {
           if (externalFallback) return externalFallback(params);
@@ -2827,7 +2848,7 @@ export function registerBrowserRpc(
           if (chromeFallback) return chromeFallback(params, scope, chrome, ctx);
           throw new Error(CHROME_BACKEND_RPC_UNSUPPORTED_MESSAGE);
         }
-        return handler(params, scope, ctx);
+        return run();
       }
       return webviewCdpManager.withAutomationLease(resolved, async () => {
         // A dialog this input raises may use the answer the agent armed for it.
@@ -2835,8 +2856,7 @@ export function registerBrowserRpc(
           ? webviewCdpManager.beginDialogDispatch?.(resolved)
           : undefined;
         try {
-          const run = () => handler(params, scope, ctx);
-          return await (stopped ? stoppedInCall.run(stopped, run) : run());
+          return await run();
         } finally {
           endDispatch?.();
         }
@@ -4362,6 +4382,10 @@ export function registerBrowserRpc(
 
     // Try CDP direct navigation first
     const target = webviewCdpManager.getTarget(surfaceId, scope);
+    // It may be another tab than the one the call came in for, or one that has
+    // only just registered.
+    const held = target && !ctx?.person && agentControl?.refusal(target.surfaceId, 'browser.navigate');
+    if (held) throw held;
     if (target) {
       try {
         const wc = webContents.fromId(target.webContentsId);
@@ -4370,6 +4394,8 @@ export function registerBrowserRpc(
           return { ok: true, url: navUrl };
         }
       } catch (err) {
+        // A load the user stopped fails here too: not to be started again.
+        stopIfHeld();
         // A page that would not load is the answer, not a reason to try the
         // other transport to the same guest — see NavigationFailedError.
         if (err instanceof NavigationFailedError) throw err;
@@ -5121,6 +5147,7 @@ export function registerBrowserRpc(
     } catch (err) {
       if (timeout !== undefined) throw new Error(`evaluate failed: ${err instanceof Error ? err.message : String(err)}`);
       // Fallback to executeJavaScript
+      stopIfHeld();
       try {
         const result = await wc.executeJavaScript(expression);
         return { value: result };
@@ -5511,10 +5538,8 @@ export function registerBrowserRpc(
       }
       stopIfHeld();
     } catch (error) {
-      // Let go where it was picked up: nothing is dropped where the drag stopped.
-      await sendInput(wc, 'Input.dispatchMouseEvent', {
-        type: 'mouseReleased', x: from.x, y: from.y, button: 'left', buttons: 0, clickCount: 1,
-      });
+      await undoDrag(wc, from);
+      setPointerPosition(wc, target.webContentsId, from);
       throw error;
     }
     await sendInput(wc, 'Input.dispatchMouseEvent', {
