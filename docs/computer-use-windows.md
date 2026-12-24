@@ -545,6 +545,11 @@ section); that result says `delivery: "foreground"`. A posted one says
     DoDefaultAction, no scroll from ScrollIntoView); with the target in
     front they always did. A WinForms ListBox item has no ScrollItem and a
     WinForms ComboBox no ExpandCollapse.
+  - `IUIAutomation2::AutoSetFocus` off does not change this (Windows Server
+    2025 runner, December 2026, six calls each): only WinForms Invoke stayed
+    in the background, which DoDefaultAction already does. Toggle,
+    SelectionItem and SetValue took the front in WinForms, WPF, Electron and
+    Chrome as before, and so did Invoke in the last three.
   - Not run: Notepad (a RichEdit in a WinForms window stands in for it in
     the ScrollPattern row), Explorer, and Toggle on Calculator and
     Settings (a system setting or always-on-top).
@@ -881,6 +886,23 @@ A right click the page does not handle opens the browser's own context menu,
 which shows above the covering window whichever way the click went. The
 measurement closes it after each trial; an agent that only wanted the page's
 `contextmenu` event leaves it open.
+
+### C++ and C# apps
+
+The `background-apps` job of `computer-use-measure.yml` lets the built helper
+work, as main asks it to under Never, in test apps that another window covers
+(MFC, an MFC program that is one dialog, WinForms, plain Win32), and in a
+WinForms app beside it. All the time a second program types into its own
+window. The apps log what they understood. The job fails when an app's log is
+not exactly what it was sent, in that order and once, when the input went
+another way than expected (posted, or an accessibility press), when the typing
+program lost a character, and when the front or the pointer moved (looked at
+every millisecond). It is not a required check.
+`native/computer-use-windows/tools/BackgroundProbe`; the expectations are in its
+`Program.cs`. Not in it: Qt (a download on every run) and Office. A posted
+click by element index in place of an accessibility call
+(`Background.PostInsteadOfPattern`) was measured only by hand, with a tab and
+a list row of Qt.
 
 ## Agent overlay
 
