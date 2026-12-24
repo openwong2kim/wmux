@@ -112,6 +112,14 @@ describe('the record of the bots\' files', () => {
     expect(marks(next, 'moved.md')).toBe(true);
   });
 
+  it('an empty file with a mark says nothing of the other empty ones', () => {
+    const r = new BotFileRecords(dir);
+    r.writing(BOT, 'a.md', { outside: true, content: '' });
+    r.written(BOT, 'a.md', put('a.md', ''));
+    put('b.md', '');
+    expect([marks(r, 'a.md'), marks(r, 'b.md')]).toEqual([true, false]);
+  });
+
   it('records that cannot be read, or saved, mark every read and let nothing be written', () => {
     const file = path.join(dir, 'factory', 'bot-files.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });

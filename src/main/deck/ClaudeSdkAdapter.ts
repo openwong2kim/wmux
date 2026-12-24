@@ -917,8 +917,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  factory/botFiles.ts; a read the repository refuses is tried there. With
    *  commands too (`exec`, the OS sandbox available): Bash, started there,
    *  decided by factory/botExec.ts. One call is decided once: the decision
-   *  may mark the conversation or record a file. A command off the bot's list may go to the command reviewer (one per
-   *  attempt, so its answers last one turn: factory/botCommandReviewer.ts).
+   *  may mark the conversation or record a file. A command off the bot's
+   *  list may go to the command reviewer (one per attempt, so its answers
+   *  last one turn: factory/botCommandReviewer.ts).
    *
    *  None of these tools is in allowedTools (an allowed tool skips the
    *  permission path): the PreToolUse hook fires for every call, and

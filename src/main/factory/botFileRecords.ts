@@ -136,7 +136,8 @@ export class BotFileRecords {
     }
     if (files.size > BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) return null;
     let marked = d.marked;
-    if (r.outside && content && !marked.has(content.hash)) {
+    // An empty file holds no text, and every empty file is the same.
+    if (r.outside && content && content.size > 0 && !marked.has(content.hash)) {
       if (marked.size >= BOT_FILE_RECORDS_LIMITS.MARKED) return null;
       marked = new Map(marked).set(content.hash, content.size);
     }

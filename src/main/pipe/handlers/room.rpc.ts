@@ -247,6 +247,8 @@ function fileLabel(index: number, value: string): string {
  *  post, and to whoever reads the file there: the conversation takes the mark
  *  first, and the card with it. False: it could not be saved. */
 async function markFromFile(botId: string, work: string, source: string, deps: RoomHandlerDeps): Promise<boolean> {
+  // The owner removed it: no file is from there.
+  if (!fs.existsSync(work)) return true;
   try {
     const root = fs.realpathSync.native(work);
     const real = fs.realpathSync.native(source);

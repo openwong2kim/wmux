@@ -313,6 +313,10 @@ describe('room_post files', () => {
       const r = await handleRoomPost({ kind: 'status', title: 'News', clientPostId: 'w-2', files: ['news.md'] }, AS_BOT, s.deps) as { ok: true; card: RoomCard };
       expect(r.ok && s.writer.get(WS, r.card.id)?.marks).toMatchObject({ tainted: true });
       expect(saved).toHaveBeenCalledWith(BOT_ID);
+      // Without the folder, files from elsewhere go on.
+      const gone = postSetup({ roots: [repo()], base: repo(), work: path.join(dir, 'work', 'Gone') });
+      write(path.join(repo(), 'a.md'));
+      expect(await handleRoomPost({ kind: 'status', title: 'A', clientPostId: 'w-4', files: ['a.md'] }, AS_BOT, gone.deps)).toMatchObject({ ok: true });
       setConversationMarkSaver(async () => { throw new Error('disk'); });
       const kept = stored().length;
       expect(await handleRoomPost({ kind: 'status', title: 'News', clientPostId: 'w-3', files: ['news.md'] }, AS_BOT, s.deps)).toMatchObject({ ok: false, code: 'file' });
