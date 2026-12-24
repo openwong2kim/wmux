@@ -2262,6 +2262,8 @@ export const en = {
   'paneTree.goToPane': "Go to pane",
   'held.label': "{count} held",
   'held.labelBoth': "{count} held · {sent} sent",
+  'held.labelInBox': "Press Enter to send",
+  'held.titleInBox': "A message from wmux is in the input box. Press Enter to send it.",
   'held.titleHere': "{count} messages wait to be typed here; wmux types them when the agent can take them.",
   'held.titleHereOne': "1 message waits to be typed here; wmux types it when the agent can take it.",
   'held.titleSent': "Waiting for {name}",

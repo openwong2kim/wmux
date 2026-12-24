@@ -1412,6 +1412,11 @@ export interface DaemonEvent {
     // PaneTreePausedEvent). While paused, every write to the pane is held.
     //   session.treePaused → PaneTreePausedEvent
     | 'session.treePaused'
+    // The pane's input box now shows a text wmux pasted and did not submit, so
+    // an Enter there sends it, or no longer does (daemon/unsentBoxWatch.ts). Additive: a main that
+    // predates it ignores the type.
+    //   session.unsentPaste → { inBox: boolean }
+    | 'session.unsentPaste'
     // LanLink PR-2 inbound durable inbox. FIRE-AND-FORGET NUDGE ONLY — the
     // broadcast says "a remote message landed, re-pull"; it is NOT a delivery
     // guarantee. Durability + exactly-once come from the disk inbox +
