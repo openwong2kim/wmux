@@ -577,7 +577,30 @@ action that needs more answers `front_not_allowed`):
 | All of them | | shortcuts with Alt or the Windows key (elsewhere than above, any modifier), clicks with a modifier, the middle button, sideways scroll, text with a Tab, a window that is minimized, hidden or on another virtual desktop |
 
 A target that is itself the front window also takes `setValue` and the whole
-click ladder. Office was not measured.
+click ladder.
+
+### Office
+
+Office windows were not measured. For these programs there is a better way than
+clicks, and `getAppState` names it in `hint` (`src/mcp/computer/officeHint.ts`).
+It is a hint, never a block, and comes only after the user let the agent see
+the app. It is left out while another agent works in the window.
+
+| Program | Way without its window |
+| --- | --- |
+| Classic Outlook (`OUTLOOK.EXE`) | object model, `New-Object -ComObject Outlook.Application` |
+| Excel, Word, PowerPoint | object model of the open program, `Marshal.GetActiveObject` |
+| New Outlook (`olk.exe`) | none; its website in the wmux browser |
+
+- `New-Object` starts a second, hidden Excel or Word without the user's files.
+  `GetActiveObject` attaches to the open one (the one started first, if there
+  are several, so the agent checks for the document it saw,
+  by its full path, and asks the user when the title does not tell which). It is part of .NET Framework only, so it needs
+  `powershell.exe`; PowerShell 7 (`pwsh`) does not have it.
+- Outlook's programmatic access setting, or a company policy, can ask the user
+  or refuse. The hint says to stop then: the same work through the window
+  would go around that answer. A program that runs as administrator cannot be reached from a
+  wmux that does not.
 
 ## Input
 
@@ -846,6 +869,33 @@ the user had in front gets it back once the action is done (Core
   a watch that was cancelled sends nothing and starts no re-check. An action
   that sent real input is not watched; it has the round trip and the
   re-check. An activation later than the watch keeps the front.
+- **When the user never lends the front** (`neverFront`) none of the above
+  applies. They never agreed to it moving, so `FrontKeeper` (rules in Core
+  `FrontGuard`) keeps them in the window they are in. It looks every 20 ms,
+  from the first action until 3 s after the last (`FrontGuard.WatchMs`), one
+  watch for all actions.
+  - Any window of a program an agent works in is sent back: the target, a
+    dialog, a window it does not own, an open menu (which may close). At most
+    five times per action.
+  - Unless the person went there. Their typing does not say so, since they
+    type all the time while the agent works; only a press that can switch
+    windows does, up to 300 ms before (`FrontGuard.SwitchMs`): the left Alt,
+    the Windows key, or a mouse button outside their own program. So does the
+    taskbar, Start or a window switcher in front. The right Alt does not
+    count, as it types characters on many layouts.
+  - Where the person goes is their window from then on, also when it is the
+    agent's. So is a third program that stays in front for half a second with
+    no press (`FrontGuard.StaysMs`): one they started can take a while to open.
+  - When both are in one program (two windows of a browser), a window that
+    opens meanwhile counts as the agent's, unless the person pressed Ctrl or
+    clicked within the second before (Ctrl+N, a menu).
+  - Limits: a program that takes the front later than 3 s keeps it, and so
+    does another program that the agent's program started. A click in the
+    person's own program that opens something in the agent's (a link while the
+    agent works in the browser) does not count as going there: the link opens,
+    but the browser goes behind. The taskbar or Alt+Tab gets it, and the guard
+    leaves it in front then. What the person types in the moment before the
+    front is back goes to the other program.
 
 ## Measuring background clicks
 
@@ -897,7 +947,9 @@ window. The apps log what they understood. The job fails when an app's log is
 not exactly what it was sent, in that order and once, when the input went
 another way than expected (posted, or an accessibility press), when the typing
 program lost a character, and when the front or the pointer moved (looked at
-every millisecond). It is not a required check.
+every millisecond). In a last round a program takes the front by itself, at once
+or late, with a dialog or a menu, and the front has to go back to the window the
+user is in, but not when they switched themselves. It is not a required check.
 `native/computer-use-windows/tools/BackgroundProbe`; the expectations are in its
 `Program.cs`. Not in it: Qt (a download on every run) and Office. A posted
 click by element index in place of an accessibility call

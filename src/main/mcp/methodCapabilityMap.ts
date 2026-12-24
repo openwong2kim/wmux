@@ -464,9 +464,6 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   // handler) after env-first ptyId resolution. External clients must never set a
   // pane's resume binding — same internal-only posture as supervision control.
   'daemon.setResumeBinding': { capability: 'wmux.internal' },
-  // Main → daemon only. A plugin that could write this table would choose
-  // which panes an automated approval may be pressed into.
-  'daemon.workspaceFacts.set': { capability: 'wmux.internal' },
   // Main → daemon only. A client that could write this would put approval
   // banners of its choosing on the owner's phone.
   'daemon.botApprovals.set': { capability: 'wmux.internal' },
@@ -748,6 +745,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'skill.propose':       { capability: 'wmux.internal' },
   'skill.read':          { capability: 'wmux.internal' },
   'memory.update':       { capability: 'wmux.internal' },
+  'folder.move':         { capability: 'wmux.internal' },
   'look.suggest':        { capability: 'wmux.internal' },
 
   // --- Task lifecycle (pipe/handlers/worktask.rpc.ts) ---

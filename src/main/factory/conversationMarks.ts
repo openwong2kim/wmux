@@ -59,7 +59,7 @@ let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
  *  conversation starts, and of every taint that is not a handed read's own. */
-let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => void; other?: (botId: string) => void } | null = null;
+let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => void; other?: (botId: string) => void; blocked?: (botId: string) => boolean } | null = null;
 
 /** A conversation starts (or is resumed) for `botId`. `fresh`: a new
  *  conversation of the bot's own (not a resumed one, not a guest's), the
@@ -94,8 +94,10 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const m = marks.get(botId);
   const conversation = ids.get(botId);
   const signedIn = m?.signedIn === true || heldForWake.has(botId);
-  if (!conversation || (!signedIn && !m?.tainted)) return undefined;
-  return { botId, conversation, tainted: true, ...(signedIn ? { signedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
+  const maybe = maybeSignedInNoted(botId);
+  const tainted = signedIn || m?.tainted === true;
+  if (!conversation || (!tainted && !maybe)) return undefined;
+  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}) };
 }
 
 /** The marks of what a bot asked wmux to write, once the wait before writing
@@ -105,7 +107,7 @@ export function cardMarksAfter(botId: string, asked: CardMarks | undefined): Car
   const now = cardMarksOf(botId);
   if (asked && asked.conversation !== now?.conversation) return asked;
   // Held as signed-in for the wake that asked, and that wake is over.
-  return now && asked?.signedIn ? { ...now, signedIn: true } : now;
+  return now && asked?.signedIn ? { ...now, tainted: true, signedIn: true } : now;
 }
 
 /** The owner's answer as a conversation without the question's marks gets it:
@@ -159,10 +161,23 @@ function noteMaybeSignedIn(botId: string): void {
   tellListener(botId, m);
 }
 
-/** The bot was shown words with these marks. What it wrote of a signed-in
- *  task's data in a wake's own conversation marks nothing (cardMarkNews). */
+/** Whether words with these marks may hold a signed-in task's data with no
+ *  mark that says so (cardMarkNews): what the bot wrote of it in a wake's own
+ *  conversation, or anyone's words from another that may have held some. */
+export function maybeSignedInWords(botId: string, s: CardMarks | undefined): boolean {
+  if (!s || s.conversation === ids.get(botId)) return false;
+  return s.maybeSignedIn === true || (s.ofWake === true && s.signedIn === true && s.botId === botId);
+}
+
+/** Whether a listing keeps the words with these marks from the bot: they
+ *  would mark its conversation, or keep it off the web. room_read shows them. */
+export function wordsHeldBack(botId: string, s: CardMarks | undefined): boolean {
+  return cardMarkNews(botId, s) !== null || (maybeSignedInWords(botId, s) && !maybeSignedInNoted(botId));
+}
+
+/** The bot was shown words with these marks. */
 export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
-  if (s?.ofWake && s.signedIn && s.botId === botId) noteMaybeSignedIn(botId);
+  if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
 }
 
 /** Whether noteMaybeSignedIn holds for the live conversation, for its saved
@@ -239,9 +254,44 @@ export function conversationTainted(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.tainted !== false;
 }
 
+/** What a conversation may hold that refuses something: its marks, the web
+ *  gate's note (conversationMaybeSignedIn), or panes it read (handGrants.ts). */
+export type HeldBack = keyof ConversationMarks | 'maybeSignedIn' | 'reads';
+
+/** What refused each bot something in its running turn, when it was what its
+ *  conversation holds and nothing else: a new conversation offered for a
+ *  refusal that would come again helps nobody (freshRun.ts). */
+const refusedBy = new Map<string, Set<HeldBack>>();
+
+export function noteMarkRefusal(botId: string, by: HeldBack): void {
+  refusedBy.set(botId, (refusedBy.get(botId) ?? new Set()).add(by));
+}
+
+/** What noteMarkRefusal was told since this was last asked. */
+export function takeMarkRefusals(botId: string): ReadonlySet<HeldBack> {
+  const out = refusedBy.get(botId) ?? new Set<HeldBack>();
+  refusedBy.delete(botId);
+  return out;
+}
+
+/** What the bot's own live conversation holds now; nothing for a wake's own. */
+export function heldBack(botId: string): ReadonlySet<HeldBack> {
+  const out = new Set<HeldBack>();
+  const m = marks.get(botId);
+  if (!m || ofWake.has(botId)) return out;
+  if (m.tainted) out.add('tainted');
+  if (m.signedIn) out.add('signedIn');
+  if (maybeSignedIn.has(botId)) out.add('maybeSignedIn');
+  if (handHooks?.blocked?.(botId) !== false) out.add('reads');
+  return out;
+}
+
 /** What bot `botId` is told when its conversation, holding data from a
  *  signed-in task, asks to move it somewhere: `what` names the refused act. */
-export function signedInRefusal(what: string, botId: string): string {
+export function signedInRefusal(what: string, botId: string, note = true): string {
+  // Of the two notes, the one this conversation has (heldBack): it is
+  // compared with what the turn started with.
+  if (note) noteMarkRefusal(botId, conversationSignedIn(botId) ? 'signedIn' : 'maybeSignedIn');
   return `this conversation holds data from a signed-in task, so it can't ${what}; reply to the owner in your 1:1 instead (room_post with thread_id "dm:${botId}")`;
 }
 
@@ -273,5 +323,6 @@ export function __resetConversationMarksForTesting(): void {
   ids.clear();
   ofWake.clear();
   maybeSignedIn.clear();
+  refusedBy.clear();
   listener = null;
 }

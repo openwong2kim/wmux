@@ -6,6 +6,7 @@ import { ENV_KEYS, isBrainPty } from '../../shared/constants';
 import type { HookAgentEventData } from '../hooks/HookIngest';
 import type { StoredHandoffFrom } from '../../shared/phonePaneAccount';
 import { storedHandoffOf } from '../phone/paneAccount';
+import { turnIdOf } from '../transcript/codexTurnText';
 import { storedTurnFailureOf, type TurnFailure } from '../../shared/phoneTurnFailure';
 import {
   isRunHistoryEntry, RUN_HISTORY_CAP, RUN_HISTORY_FILE, RUN_HISTORY_MAX_BYTES, RUN_HISTORY_SUMMARY_MAX,
@@ -92,8 +93,8 @@ export class RunHistoryStore {
     if (!outcome || ['internal','veto','pending'].includes(data.decision ?? '')) return;
     // A Codex Stop for a turn its relay already reported failed is that same
     // turn ending, not a completion.
-    const codexTurn = data.signal.agent === 'codex' ? data.signal.payload['turn-id'] : undefined;
-    if (typeof codexTurn === 'string' && this.failedCodexTurns.has(`${sessionId}\0${codexTurn}`)) return;
+    const codexTurn = data.signal.agent === 'codex' ? turnIdOf(data.signal) : undefined;
+    if (codexTurn && this.failedCodexTurns.has(`${sessionId}\0${codexTurn}`)) return;
     const id = createHash('sha256').update(JSON.stringify([sessionId,data.signal.agentSessionId,kind,at])).digest('hex');
     if (this.entries.some(e => e.id === id)) {
       if (this.dirty) this.save();

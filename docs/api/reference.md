@@ -340,7 +340,6 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `daemon.phone.keepAwake` | `wmux.internal` |  |
 | `daemon.paneClose.set` | `wmux.internal` |  |
 | `daemon.phone.browserStream` | `wmux.internal` |  |
-| `daemon.workspaceFacts.set` | `wmux.internal` |  |
 | `daemon.botApprovals.set` | `wmux.internal` |  |
 | `daemon.botPrompts.set` | `wmux.internal` |  |
 | `daemon.moa.set` | `wmux.internal` |  |
@@ -451,6 +450,7 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `skill.propose` | `wmux.internal` |  |
 | `skill.read` | `wmux.internal` |  |
 | `memory.update` | `wmux.internal` |  |
+| `folder.move` | `wmux.internal` |  |
 | `look.suggest` | `wmux.internal` |  |
 | `task.gate.run` | `task.write` | `a2a` |
 | `task.gate.cancel` | `task.write` | `a2a` |

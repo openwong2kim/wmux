@@ -43,6 +43,56 @@ internal static class Apps
         Application.Run(form);
     }
 
+    /// <summary>
+    /// A form whose buttons take the front a moment after the press. T: it had
+    /// the front, N: Windows refused. M: the menu closed.
+    /// </summary>
+    public static void WinFormsFront(string log)
+    {
+        var say = Logger(log);
+        var form = new Form { Text = "PROBE winforms-front", StartPosition = FormStartPosition.Manual, Bounds = new(140, 140, 500, 300) };
+        void Add(string text, int left, int afterMs, Action act, int top = 20)
+        {
+            var button = new Button { Text = text, Bounds = new(left, top, 100, 30) };
+            button.Click += (_, _) =>
+            {
+                var timer = new System.Windows.Forms.Timer { Interval = afterMs };
+                timer.Tick += (_, _) => { timer.Dispose(); act(); };
+                timer.Start();
+            };
+            form.Controls.Add(button);
+        }
+        void Take(Form window) => say(Wait.Until(() => Native.TakeFront(window.Handle), 1_000) ? "T" : "N");
+        Add("Raise", 20, 100, () => Take(form));
+        void Dialog(bool owned)
+        {
+            var dialog = new Form { Text = "PROBE dialog", StartPosition = FormStartPosition.Manual, Bounds = new(200, 260, 300, 150) };
+            if (owned) dialog.Show(form);
+            else dialog.Show();
+            Take(dialog);
+        }
+        Add("Dialog", 130, 1000, () => Dialog(true));
+        Add("Late", 350, 2500, () => Dialog(true));
+        Add("Loose", 20, 100, () => Dialog(false), 60);
+        // At once, and again with a dialog.
+        Add("Twice", 130, 100, () =>
+        {
+            Take(form);
+            var timer = new System.Windows.Forms.Timer { Interval = 1200 };
+            timer.Tick += (_, _) => { timer.Dispose(); Dialog(true); };
+            timer.Start();
+        }, 60);
+        Add("Menu", 240, 100, () =>
+        {
+            Take(form);
+            Native.Menu(form.Handle, 250, 250);
+            say("M");
+        });
+        // A second window of this program, for the person.
+        form.Shown += (_, _) => new Form { Text = "PROBE second", StartPosition = FormStartPosition.Manual, Bounds = new(660, 460, 300, 200) }.Show();
+        Application.Run(form);
+    }
+
     /// <summary>Types into its own window with real input until `stop` exists.</summary>
     public static void Person(string report, string stop, bool beside)
     {

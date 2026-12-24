@@ -15,7 +15,7 @@ import { getFactorySettings, onFactorySettingsChanged } from '../../factory/fact
 import { getBotRuntime } from '../../factory/BotRuntime';
 import { getBotStore } from '../../factory/botStore';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
-import { conversationMarks, conversationSignedIn, conversationTainted, signedInHeldForWake } from '../../factory/conversationMarks';
+import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInHeldForWake } from '../../factory/conversationMarks';
 import { currentWakeItem } from '../../factory/wakeQueue';
 import { runningWakeTainted } from '../../factory/wakeTaint';
 import { getRoutineStore } from '../../factory/routines';
@@ -24,7 +24,7 @@ import { getRoomWriter } from '../../factory/roomWriter';
 import { BOT_EVENT, type BotEventPayload } from '../../../shared/bot';
 import { dmThreadId } from '../../../shared/room';
 import { deliverHandSend, type HandSendPorts } from '../../factory/handSend';
-import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceFactsFeed';
+import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceAutonomy';
 import { turnOnOwnerWords } from './routine.rpc';
 import { sessionRunsBypassClaude } from '../../worktask/fanoutInheritedMode';
 import type { DaemonClient } from '../../DaemonClient';
@@ -48,6 +48,7 @@ export function handWakeVerdict(botId: string): ReturnType<HandSendPorts['wake']
   if (!item) return { ok: false, code: 'not_owner_words', message: 'only a turn your owner started may send to a pane' };
   const signedInByHandedRead = !signedInHeldForWake(botId) && conversationMarks(botId)?.signedIn === true && getHandReads().onlyHandedMarks(botId);
   if (runningWakeTainted(botId) || (conversationSignedIn(botId) && !signedInByHandedRead)) {
+    if (!runningWakeTainted(botId)) noteMarkRefusal(botId, 'signedIn');
     return { ok: false, code: 'tainted', message: 'this turn carries outside text, so it sends nothing to a pane' };
   }
   // The owner's own message, an answered handoff, or the owner's Run.

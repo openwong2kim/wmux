@@ -204,7 +204,7 @@ import { TaskAdoptService } from './worktask/TaskAdoptService';
 import { TaskGateRunner, setSharedTaskGateRunner } from './worktask/TaskGateRunner';
 import { createHostedLedgerPort } from './worktask/ledgerPort';
 import { getProjectConfigStore } from './project/ProjectConfigStore';
-import { createWorkspaceFactsPublisher, invalidateAutonomyCache } from './workspace/workspaceFactsFeed';
+import { invalidateAutonomyCache } from './workspace/workspaceAutonomy';
 import { reconcileOwnerDowngrades } from './worktask/taskAutonomy';
 import { paneOwnCwdOf } from './workspace/paneCwd';
 import { getTaskLedger } from './deck/taskLedgerHost';
@@ -313,7 +313,7 @@ import { FirstRunOrchestrator } from './firstRun/FirstRunOrchestrator';
 import { registerFirstRunHandlers } from './firstRun';
 import { isSquirrelInstallerEvent } from './squirrel';
 import { FIRSTRUN_RELAUNCH_ENV, hookShouldRelaunch, relaunchWaitMs, relaunchWithoutInheritance } from './squirrelRelaunch';
-import { terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
+import { hookTimeLeftMs, terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
 import { STOPPED_DAEMON_EXIT_WAIT_MS, daemonStageRootIn, removeDaemonRuntimeStagesAfterExit } from './daemon/daemonRuntimeStage';
 // Static imports (NOT require('./...')) so rollup inlines these into the
 // single .vite/build/index.js bundle. A dynamic require left literal in the
@@ -391,7 +391,7 @@ let isSquirrelEvent = false;
 /** The uninstall hook's time, counted from process start: Squirrel cancels it
  *  at 10 s, and this leaves room for Electron's boot and a slow machine. */
 const UNINSTALL_HOOK_BUDGET_MS = 8_000;
-/** Kept back from the staged daemon's exit wait for the PATH edit after it. */
+/** Kept back from the staged daemon's stop for the shortcut and PATH steps after it. */
 const UNINSTALL_PATH_EDIT_RESERVE_MS = 2_000;
 /**
  * #3280: the install and updated hooks' last step. Relaunch the app through
@@ -541,7 +541,7 @@ if (process.platform === 'win32') {
       // Menu link and a running daemon behind. So every step fits inside
       // UNINSTALL_HOOK_BUDGET_MS of process start, and one that doesn't is
       // logged as skipped instead of running into the cancel.
-      const hookTimeLeft = (): number => UNINSTALL_HOOK_BUDGET_MS - process.uptime() * 1000;
+      const hookTimeLeft = (): number => hookTimeLeftMs(UNINSTALL_HOOK_BUDGET_MS, process.uptime());
 
       // Remove startup registry entry
       try { autostart.disableAutostart(); } catch { /* best-effort */ }
@@ -569,23 +569,14 @@ if (process.platform === 'win32') {
       } catch { /* best-effort */ }
 
       // The daemon runs from a copy outside the install (daemonRuntimeStage.ts),
-      // which Squirrel's uninstall neither stops nor deletes: stop its daemon,
-      // then remove the copies. Its exit wait leaves time for the PATH edit.
+      // which Squirrel's uninstall neither stops nor deletes: stop its daemon
+      // here, and remove the copies last. Each step of the stop is bounded, so
+      // a slow one cannot eat the time the shortcut and PATH steps need.
+      let stagedDaemons: number[] | null = null;
       try {
         const stageRoot = daemonStageRootIn(getWmuxDir());
-        // Listing and kills are bounded too, so a slow query cannot eat the
-        // time the shortcut and PATH steps need.
-        const found = terminateStagedDaemons(stageRoot, Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-        if (found === null) {
-          // Not knowing whether a daemon runs from a copy is not "none": keep them.
-          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
-        } else {
-          if (found.length > 0) console.log(`[Squirrel] stopping the staged daemon(s) before uninstall: ${found.join(', ')}`);
-          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, found, { liveness: checkProcessLiveness, waitMs });
-          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
-          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
-        }
+        stagedDaemons = terminateStagedDaemons(stageRoot, { liveness: checkProcessLiveness }, () => Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
+        if (stagedDaemons && stagedDaemons.length > 0) console.log(`[Squirrel] stopped the staged daemon(s) before uninstall: ${stagedDaemons.join(', ')}`);
       } catch { /* best-effort */ }
 
       // Update.exe removes its own shortcuts. The hook waits for it here and
@@ -602,8 +593,8 @@ if (process.platform === 'win32') {
 
       // #2971: the Start Menu entry and the toast activator classes Electron's
       // toast setup wrote are not Update.exe's, so --removeShortcut leaves
-      // them. Done while Update.exe works, so it never delays --removeShortcut.
-      try { shortcutHygiene.removeToastEntries(process.execPath); } catch { /* best-effort */ }
+      // them.
+      try { shortcutHygiene.removeToastEntries(process.execPath, undefined, Math.max(1_000, hookTimeLeft())); } catch { /* best-effort */ }
 
       // X4: remove the CLI shim + strip <root>\bin from the user PATH. The
       // WM_SETTINGCHANGE broadcast runs detached: it alone can outlast the hook.
@@ -612,6 +603,23 @@ if (process.platform === 'win32') {
       } else {
         console.warn('[Squirrel] out of time before the PATH edit; <root>\\bin stays on the user PATH');
       }
+
+      // Last: how long some 450 MB take to delete is the disk's to say, so
+      // every other step is done by then.
+      try {
+        const stageRoot = daemonStageRootIn(getWmuxDir());
+        if (stagedDaemons === null) {
+          // Not knowing whether a daemon runs from a copy is not "none": keep them.
+          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
+        } else if (hookTimeLeft() <= 0) {
+          console.warn(`[Squirrel] out of time before deleting ${stageRoot}; it stays`);
+        } else {
+          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft()));
+          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, stagedDaemons, { liveness: checkProcessLiveness, waitMs });
+          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
+          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
+        }
+      } catch { /* best-effort */ }
       console.log(`[Squirrel] uninstall hook done at ${Math.round(process.uptime() * 1000)} ms`);
       // Ends the process at once. In this hook process neither process.exit()
       // nor app.exit() returns or emits 'exit': runner probes of both stayed
@@ -1812,28 +1820,6 @@ registerWorktaskHandlers(() => daemonClient, (services: WorktaskServices) => {
     })(),
   });
 });
-// ── Press-scope fact feed (main → daemon) ───────────────────────────────────
-// The daemon decides whether an AUTOMATED approval press may land in a pane,
-// and the two facts that decision needs — is this a WorkTask task workspace,
-// what is its deck autonomy mode — are main's. Push the whole table whenever
-// either can have changed: a ledger transition (a task opened, finished or was
-// cancelled) and an autonomy write. Until the first push lands the daemon
-// answers `scope-unavailable` and refuses, which is the safe direction.
-// See workspace/workspaceFactsFeed.ts.
-// No rule presses a worker's approval: the publisher's default tells the
-// daemon the HQ approval lane is shut beside every table.
-const workspaceFactsPublisher = createWorkspaceFactsPublisher({
-  push: async (facts, seq, lane) => {
-    if (!daemonClient) throw new Error('Daemon not connected');
-    const result = (await daemonClient.rpc('daemon.workspaceFacts.set', { facts, seq, lane })) as
-      | { ok?: boolean; error?: string }
-      | undefined;
-    // Refused outright (not merely raced by a newer table): the daemon does
-    // not hold this, so the publisher must not count it as acknowledged.
-    if (result?.ok === false) throw new Error(result.error ?? 'workspace fact table refused');
-    return result;
-  },
-});
 // A bot's approval requests waiting on the owner, pushed to the phone by the
 // daemon (phone/BotApprovalPushFeed.ts). The whole table on every change, and
 // again on each daemon connect.
@@ -1881,17 +1867,8 @@ const trackRecordFeed = createTrackRecordFeed({
 });
 setTrackRecordFeed(trackRecordFeed);
 onFactorySettingsChanged(() => trackRecordFeed.sync());
-getWorkspaceMirror().onSnapshot(() => workspaceFactsPublisher.publishIfLaneChanged());
-getTaskLedger().onTransition(() => {
-  workspaceFactsPublisher.schedule();
-});
 onAutonomyWritten(() => {
-  // The store this feed reads was just rewritten, so the cached copy is stale
-  // before the debounce fires — invalidate first, then schedule.
   invalidateAutonomyCache();
-  // Not debounced: a lowered mode must reach the daemon before the next
-  // automated approve is judged (and the publisher reads unsettled until it has).
-  void workspaceFactsPublisher.publishNow();
   // An owner lowered after a fan-out lowers its open tasks too (taskAutonomy.ts).
   void reconcileOwnerDowngrades(() => getTaskLedger().list({ openOnly: true }));
 });
@@ -3234,16 +3211,9 @@ app.on('ready', async () => {
           void getTaskSupervisorGrant()?.resend();
           // Old daemon: no identify, therefore no presence, therefore pushes.
         });
-      // A fresh daemon has an EMPTY press-scope table (it is per-connection —
-      // the daemon drops it when its publisher disconnects), so seed it here.
-      // Without this, every automated approval press refuses as
-      // `scope-unavailable` until the next task transition happens to occur.
-      // Goes through the same publisher so the connect-time seed shares the
-      // sequence counter with every later push and cannot be overtaken by one.
       // The autonomy file may have been edited by a previous run of this
       // process, so read it fresh.
       invalidateAutonomyCache();
-      void workspaceFactsPublisher.publishNow();
       // A restarted daemon reads pane-close.json itself; sent again so it holds
       // the latest choice whatever its file read saw.
       void pushPaneCloseSetting(client);

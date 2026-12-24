@@ -19,7 +19,7 @@ import {
   probeBotExecSupport,
 } from '../botExecSandbox';
 import { WakeTaint, runningWakeAttended, setWakeTaint } from '../wakeTaint';
-import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, releaseWakeHold, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, releaseWakeHold, startConversation, takeMarkRefusals } from '../conversationMarks';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 import { ALL_RPC_METHODS } from '../../../shared/rpc';
 
@@ -408,7 +408,12 @@ describe('the attended rule and the decision on each tool', () => {
     expect(runningWakeAttended('bot-1')).toBe(false);
     expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: false, layer: 'attended', reason: expect.stringContaining('holds data from a signed-in task') });
     startConversation('bot-1', { tainted: true, signedIn: false });
+    takeMarkRefusals('bot-1');
     expect(evaluateBotExecTool('Bash', { command: 'ls' }, ctx())).toMatchObject({ ok: false, layer: 'attended', reason: expect.stringContaining('outside text') });
+    expect([...takeMarkRefusals('bot-1')]).toEqual(['tainted']);
+    // Not noted for a call that is refused in any conversation.
+    evaluateBotExecTool('Bash', { command: 'sudo rm -rf /' }, ctx());
+    expect(takeMarkRefusals('bot-1').size).toBe(0);
     // A wake that cannot be told clean holds the signed-in mark: the refusal says so.
     startConversation('bot-1', { tainted: false, signedIn: false });
     holdSignedInForWake('bot-1');
