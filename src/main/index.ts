@@ -97,6 +97,8 @@ import { registerWorkspaceRpc } from './pipe/handlers/workspace.rpc';
 import { registerSurfaceRpc } from './pipe/handlers/surface.rpc';
 import { registerPaneRpc } from './pipe/handlers/pane.rpc';
 import { registerInputRpc, makeRoleBindingResolver } from './pipe/handlers/input.rpc';
+import { UnsentBoxes } from './pipe/handlers/unsentBoxes';
+import type { HeldDeliveryCount } from '../shared/heldDelivery';
 import { gatedSubmitSenders, gatedSubmitTaskContext } from './pipe/handlers/a2aOpenTasks';
 import { registerGitHandoffHandlers } from './ipc/handlers/gitHandoff.handler';
 import { registerHandOutHandlers } from './ipc/handlers/handOut.handler';
@@ -311,7 +313,7 @@ import { FirstRunOrchestrator } from './firstRun/FirstRunOrchestrator';
 import { registerFirstRunHandlers } from './firstRun';
 import { isSquirrelInstallerEvent } from './squirrel';
 import { FIRSTRUN_RELAUNCH_ENV, hookShouldRelaunch, relaunchWaitMs, relaunchWithoutInheritance } from './squirrelRelaunch';
-import { terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
+import { hookTimeLeftMs, terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
 import { STOPPED_DAEMON_EXIT_WAIT_MS, daemonStageRootIn, removeDaemonRuntimeStagesAfterExit } from './daemon/daemonRuntimeStage';
 // Static imports (NOT require('./...')) so rollup inlines these into the
 // single .vite/build/index.js bundle. A dynamic require left literal in the
@@ -389,7 +391,7 @@ let isSquirrelEvent = false;
 /** The uninstall hook's time, counted from process start: Squirrel cancels it
  *  at 10 s, and this leaves room for Electron's boot and a slow machine. */
 const UNINSTALL_HOOK_BUDGET_MS = 8_000;
-/** Kept back from the staged daemon's exit wait for the PATH edit after it. */
+/** Kept back from the staged daemon's stop for the shortcut and PATH steps after it. */
 const UNINSTALL_PATH_EDIT_RESERVE_MS = 2_000;
 /**
  * #3280: the install and updated hooks' last step. Relaunch the app through
@@ -539,7 +541,7 @@ if (process.platform === 'win32') {
       // Menu link and a running daemon behind. So every step fits inside
       // UNINSTALL_HOOK_BUDGET_MS of process start, and one that doesn't is
       // logged as skipped instead of running into the cancel.
-      const hookTimeLeft = (): number => UNINSTALL_HOOK_BUDGET_MS - process.uptime() * 1000;
+      const hookTimeLeft = (): number => hookTimeLeftMs(UNINSTALL_HOOK_BUDGET_MS, process.uptime());
 
       // Remove startup registry entry
       try { autostart.disableAutostart(); } catch { /* best-effort */ }
@@ -567,23 +569,14 @@ if (process.platform === 'win32') {
       } catch { /* best-effort */ }
 
       // The daemon runs from a copy outside the install (daemonRuntimeStage.ts),
-      // which Squirrel's uninstall neither stops nor deletes: stop its daemon,
-      // then remove the copies. Its exit wait leaves time for the PATH edit.
+      // which Squirrel's uninstall neither stops nor deletes: stop its daemon
+      // here, and remove the copies last. Each step of the stop is bounded, so
+      // a slow one cannot eat the time the shortcut and PATH steps need.
+      let stagedDaemons: number[] | null = null;
       try {
         const stageRoot = daemonStageRootIn(getWmuxDir());
-        // Listing and kills are bounded too, so a slow query cannot eat the
-        // time the shortcut and PATH steps need.
-        const found = terminateStagedDaemons(stageRoot, Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-        if (found === null) {
-          // Not knowing whether a daemon runs from a copy is not "none": keep them.
-          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
-        } else {
-          if (found.length > 0) console.log(`[Squirrel] stopping the staged daemon(s) before uninstall: ${found.join(', ')}`);
-          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, found, { liveness: checkProcessLiveness, waitMs });
-          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
-          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
-        }
+        stagedDaemons = terminateStagedDaemons(stageRoot, { liveness: checkProcessLiveness }, () => Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
+        if (stagedDaemons && stagedDaemons.length > 0) console.log(`[Squirrel] stopped the staged daemon(s) before uninstall: ${stagedDaemons.join(', ')}`);
       } catch { /* best-effort */ }
 
       // Update.exe removes its own shortcuts. The hook waits for it here and
@@ -600,8 +593,8 @@ if (process.platform === 'win32') {
 
       // #2971: the Start Menu entry and the toast activator classes Electron's
       // toast setup wrote are not Update.exe's, so --removeShortcut leaves
-      // them. Done while Update.exe works, so it never delays --removeShortcut.
-      try { shortcutHygiene.removeToastEntries(process.execPath); } catch { /* best-effort */ }
+      // them.
+      try { shortcutHygiene.removeToastEntries(process.execPath, undefined, Math.max(1_000, hookTimeLeft())); } catch { /* best-effort */ }
 
       // X4: remove the CLI shim + strip <root>\bin from the user PATH. The
       // WM_SETTINGCHANGE broadcast runs detached: it alone can outlast the hook.
@@ -610,6 +603,23 @@ if (process.platform === 'win32') {
       } else {
         console.warn('[Squirrel] out of time before the PATH edit; <root>\\bin stays on the user PATH');
       }
+
+      // Last: how long some 450 MB take to delete is the disk's to say, so
+      // every other step is done by then.
+      try {
+        const stageRoot = daemonStageRootIn(getWmuxDir());
+        if (stagedDaemons === null) {
+          // Not knowing whether a daemon runs from a copy is not "none": keep them.
+          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
+        } else if (hookTimeLeft() <= 0) {
+          console.warn(`[Squirrel] out of time before deleting ${stageRoot}; it stays`);
+        } else {
+          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft()));
+          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, stagedDaemons, { liveness: checkProcessLiveness, waitMs });
+          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
+          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
+        }
+      } catch { /* best-effort */ }
       console.log(`[Squirrel] uninstall hook done at ${Math.round(process.uptime() * 1000)} ms`);
       // Ends the process at once. In this hook process neither process.exit()
       // nor app.exit() returns or emits 'exit': runner probes of both stayed
@@ -1335,6 +1345,16 @@ localCompletionAlarm = new CompletionAlarm({
 registerWorkspaceRpc(rpcRouter, () => mainWindow, { agentControl: browserAgentControl });
 registerSurfaceRpc(rpcRouter, () => mainWindow, browserAgentControl);
 registerPaneRpc(rpcRouter, () => mainWindow, { agentControl: browserAgentControl }, () => daemonClient);
+const unsentBoxes = new UnsentBoxes(
+  () => { sendHeld(); },
+  // Submitted or erased: a stored message that sat there is dropped, or waits to be typed again, now.
+  (ptyId) => { void inputRpc.retryPendingDeliveries(ptyId); },
+);
+/** What the held chips show: the stored messages, and the panes whose input box holds wmux's unsent text. */
+const heldList = (): HeldDeliveryCount[] => unsentBoxes.merge(inputRpc.heldCounts(), inputRpc.heldInBox);
+function sendHeld(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.HELD_DELIVERIES_CHANGED, heldList());
+}
 const inputRpc = registerInputRpc(
   rpcRouter,
   ptyManager,
@@ -1346,12 +1366,14 @@ const inputRpc = registerInputRpc(
     readTurnStartedAt: (ptyId) => hookSignalRouter?.promptSubmitAtFor(ptyId),
     readSessionStart: (ptyId) => hookSignalRouter?.sessionStartFor(ptyId),
     // The held chips: the whole list each time what is held changes.
-    onHeldChange: (counts) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.HELD_DELIVERIES_CHANGED, counts);
-    },
+    onHeldChange: () => { sendHeld(); },
   },
 );
-ipcMain.handle(IPC.HELD_DELIVERIES_LIST, () => inputRpc.heldCounts());
+ipcMain.handle(IPC.HELD_DELIVERIES_LIST, () => {
+  // Asked on mount and on each daemon connect: what the daemon holds by now follows as a push.
+  if (daemonClient) void unsentBoxes.refresh(daemonClient).then((changed) => { if (changed) sendHeld(); });
+  return heldList();
+});
 // Non-operator deliveries (A2A, channel mention nudges) are pasted
 // and submitted here, behind the same approval guard as `input.send`, checked
 // again right before the Enter. Registered once, beside the router, so
@@ -3050,6 +3072,7 @@ app.on('ready', async () => {
     createClient: (pipeName, token) => new DaemonClient(pipeName, token),
     onInstall: async (client) => {
       daemonClient = client;
+      unsentBoxes.attach(client);
       // A pane's agent process ended: what main stored to type into it is dropped.
       client.on('session:agentProcessExit', ({ sessionId }: { sessionId: string }) => {
         inputRpc.agentEnded(sessionId);

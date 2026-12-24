@@ -95,6 +95,9 @@ jobs:
       #     </zip-file>
       #   </artifact-configuration>
       NATIVE_SIGNING_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG != '' }}
+      # The variable alone says that Windows ships it: from then on a release
+      # without it fails (a run by hand warns).
+      NATIVE_EXPECTED: ${{ vars.SIGNPATH_NATIVE_ARTIFACT_CONFIGURATION_SLUG != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -323,7 +326,8 @@ jobs:
           }
           Write-Host "Packaged helper matches the pin ($env:WMUX_WIN_HELPER_SHA256)"
 
-      # The signed exe, byte for byte, or none at all.
+      # The signed exe, byte for byte, or none at all; none fails a release
+      # that is expected to ship it.
       - name: Check the packaged native hook bridge
         shell: pwsh
         env:
@@ -332,6 +336,12 @@ jobs:
           $exes = @(Get-ChildItem out -Recurse -Filter "wmux-native.exe")
           if ($env:NATIVE_SIGNING_ENABLED -ne 'true') {
             if ($exes.Count -ne 0) { Write-Error "an unsigned native hook bridge was packaged: $($exes.FullName -join ', ')"; exit 1 }
+            if ($env:NATIVE_EXPECTED -eq 'true') {
+              $missing = "no native hook bridge packaged: its signing configuration is set, but this run has no token to sign it with"
+              if ($env:GITHUB_EVENT_NAME -eq 'push') { Write-Host "::error::$missing"; exit 1 }
+              Write-Host "::warning::$missing"
+              exit 0
+            }
             Write-Host "No native hook bridge packaged (signing not configured)"
             exit 0
           }

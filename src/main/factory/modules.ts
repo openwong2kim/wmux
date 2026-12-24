@@ -32,6 +32,7 @@ import './botWorkflowModule';
 import './botWorkItemsModule';
 import './botWebReadModule';
 import '../pipe/handlers/memory.rpc';
+import '../pipe/handlers/workFolder.rpc';
 import '../pipe/handlers/look.rpc';
 import './inboxMarks';
 import './botCommandModule';

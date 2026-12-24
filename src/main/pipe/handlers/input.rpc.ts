@@ -1778,6 +1778,8 @@ export function registerInputRpc(
   restoreHeldDeliveries: () => Promise<void>;
   /** How many deliveries wait, per pane and task. */
   heldCounts: () => HeldDeliveryCount[];
+  /** The task of the pane's stored message that sits in its input box. */
+  heldInBox: (ptyId: string) => string | undefined;
 } {
   const ledgerOf = deps.getLedger ?? getTaskLedger;
   const reclaimedOf = deps.reclaimedWorkerWorkspaces ?? ((botId: string, owner: string): string[] => reclaimedWorkerWorkspaces(botId, owner));
@@ -3183,7 +3185,7 @@ export function registerInputRpc(
     leftInBox?: (refusal: GatedSubmitRefusal, pasteId: string) => Promise<boolean>;
     /** A live message only: an earlier one of the task sits in the box and is typed first, so this one is refused, with this detail. Asked before anything is taken out. */
     waitsForBox?: () => Promise<string | null>;
-    /** A stored message whose own paste was in the box, asked once an earlier paste was taken back: why it is not typed, or null. */
+    /** A message whose own paste was left in the box, asked once an earlier paste was taken back: why it is not typed, or null. */
     boxOpened?: (state: Awaited<ReturnType<DaemonClient['getAgentState']>>) => GatedSubmitRefusal | null;
   }
 
@@ -3778,6 +3780,7 @@ export function registerInputRpc(
   (deps.subscribeAgentRecordDropped ?? onAgentRecordDropped)((ptyId) => {
     namedOnce.delete(ptyId);
     unsentPaste.delete(ptyId);
+    leftNotices.delete(ptyId);
   });
 
   /** The local task a delivery may be stored under: none for a hand-off
@@ -3787,6 +3790,42 @@ export function registerInputRpc(
     if (opts?.waitQuiet || text.length > PENDING_TEXT_MAX) return undefined;
     const taskId = opts?.newTask ? opts.taskId : opts?.senderTaskIds?.length === 1 ? opts.senderTaskIds[0] : undefined;
     return taskId && !isRemoteTaskId(taskId) ? taskId : undefined;
+  };
+
+  /**
+   * Channel mentions whose notice was left in a pane's input box, with the paste's id. The renderer sends a mention's
+   * notice again until it counts as delivered, and cannot tell one the person submitted (or cleared) from one wmux
+   * erased. The daemon can: it saw the notice in the box, and then the box empty with no key of wmux's own
+   * (unsentBoxWatch.ts). Only that is taken as delivered; in any other case the notice is typed again.
+   */
+  const leftNotices = new Map<string, Map<string, string>>();
+  /** What `deliverGated` asks about the notice of `mentions`. */
+  const noticeOrder = (ptyId: string, mentions: NonNullable<GatedSubmitOptions['senderMentions']>): TaskOrder => {
+    const keys = mentions.map((m) => `${m.channelId}#${m.seq}`);
+    return {
+      canKeep: () => false,
+      boxOpened: (state) => {
+        if (!state) return null;
+        const notices = leftNotices.get(ptyId);
+        const left = keys.flatMap((key) => notices?.get(key) ?? []);
+        const ids = state.unsentPasteIds;
+        if (left.some((id) => id === ids?.watched)) {
+          return { ok: false, reason: 'input_mode', detail: 'delivery: this notice was in the input box a moment ago; nothing was typed until the box is seen empty', composerNotPlain: true };
+        }
+        const handled = left.length === keys.length && left.every((id) => ids?.handled?.includes(id));
+        // Typed now, or settled: either way the old paste says nothing more.
+        if (handled || left.every((id) => id !== ids?.held)) for (const key of keys) notices?.delete(key);
+        return handled
+          ? { ok: false, reason: 'input_mode', detail: 'delivery: this notice was already in the input box and was submitted or cleared there, so it is not typed again', pasted: true, cleared: false, pasteShown: true }
+          : null;
+      },
+      leftInBox: async (_refusal, pasteId) => {
+        const notices = leftNotices.get(ptyId) ?? new Map<string, string>();
+        leftNotices.set(ptyId, notices);
+        for (const key of keys) notices.set(key, pasteId);
+        return true;
+      },
+    };
   };
 
   /** How often an agent's process ended in each pane: an exit while a message was taken back means it is not typed again. */
@@ -3915,7 +3954,7 @@ export function registerInputRpc(
           // Pasted, so its fresh-context step is over.
           leftInBox: (refusal, pasteId) => storeForLater(ptyId, taskId, text, agent, opts, refusal.reason, true, sameAgent, pasteId),
         } : {}),
-      } : undefined);
+      } : opts?.senderMentions?.length && !opts.waitQuiet ? noticeOrder(ptyId, opts.senderMentions) : undefined);
       if (result.ok || result.stored) return result;
       // Kept: a local task's text the gate could not check, that met a
       // usage-limit hold, that another delivery kept off the pane, or that
@@ -3930,6 +3969,7 @@ export function registerInputRpc(
     },
     retryPendingDeliveries: (ptyId) => pending.retry(ptyId),
     agentEnded: (ptyId) => {
+      leftNotices.delete(ptyId);
       agentEnds.set(ptyId, (agentEnds.get(ptyId) ?? 0) + 1);
       namedOnce.delete(ptyId);
       unsentPaste.delete(ptyId);
@@ -3937,6 +3977,7 @@ export function registerInputRpc(
     },
     restoreHeldDeliveries: () => pending.restoreFromDaemon(),
     heldCounts: () => pending.counts(),
+    heldInBox: (ptyId) => pending.taskInBox(ptyId),
   };
 }
 
