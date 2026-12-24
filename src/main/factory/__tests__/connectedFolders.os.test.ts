@@ -8,6 +8,10 @@ import type { BotProfile } from '../../../shared/bot';
 import { BotFileRecords, contentHash } from '../botFileRecords';
 import { checkConnectedGrep, closedNameOf, connectedDenyRules, decideConnectedRead, deepest, isDownloads, noteCoveredFolders, placeRefusal, type ConnectedContext, type PlaceContext } from '../connectedFolders';
 import { connectedFolderHandlers } from '../connectedFolderOwner';
+import { __resetConversationMarksForTesting, startConversation } from '../conversationMarks';
+import { LookAroundStore } from '../lookAround';
+import { setWakeQueue } from '../wakeQueue';
+import { handleLookSuggest } from '../../pipe/handlers/look.rpc';
 import { __resetFolderProbeForTesting, probeFolder } from '../folderProbe';
 
 const BOT = 'bot-0000000a';
@@ -226,6 +230,30 @@ describe('a search result from a connected folder', () => {
   });
 });
 
+it('a suggestion carries what its look had read by then: the folders, by either way in, and the note', async () => {
+  const p = put('docs/a.md');
+  setWakeQueue({ running: () => ({ id: 'w-look' }) } as never);
+  const store = new LookAroundStore({ file: path.join(dir, 'look.json') });
+  const suggest = (title: string) => handleLookSuggest({ title, why: 'w', ask: `do ${title}` }, { bot: { botId: BOT } } as never, { store: () => store, bot: () => ({}) as never, wakeId: () => 'w-look', isLook: () => true });
+  try {
+    startConversation(BOT, { tainted: false, signedIn: false }, { ofWake: true });
+    expect(suggest('before')).toMatchObject({ ok: true });
+    list = [{ ...folder, noSearch: true }];
+    const real = { ...ctx, note: undefined, mark: undefined };
+    expect(await decideConnectedRead('Read', { file_path: p }, folder, real)).toMatchObject({ ok: true });
+    expect(suggest('after')).toMatchObject({ ok: true });
+    list = [{ ...folder, path: path.join(dir, 'other') }];
+    expect(await noteCoveredFolders(dir, real)).toBeNull();
+    expect(suggest('both')).toMatchObject({ ok: true });
+    store.ended(BOT, 'w-look', 'done', 0);
+    expect(store.suggestions(BOT).map((s) => [s.title, s.noSearch, s.folders])).toEqual([['before', undefined, undefined], ['after', true, [folder.path]], ['both', true, [folder.path, path.join(dir, 'other')]]]);
+    await store.flush();
+  } finally {
+    setWakeQueue(null);
+    __resetConversationMarksForTesting();
+  }
+});
+
 it('a search of the repository that takes in connected folders leaves on the conversation what a read there does', async () => {
   expect(await noteCoveredFolders(path.join(dir, 'elsewhere'), ctx)).toBeNull();
   expect(note).not.toHaveBeenCalled();
@@ -305,19 +333,21 @@ describe('the owner\'s handlers', () => {
     expect(await h.attach(sender, { botId: BOT, tokens })).toMatchObject({ ok: false, error: expect.stringContaining('~/app/in') });
     expect(bot.connected).toEqual([{ path: folder.path, access: 'ask' }, { path: path.join(dir, 'Downloads'), access: 'ask', outside: true }]);
     // A token is used once, and none is made up.
-    expect(await h.attach(sender, { botId: BOT, tokens })).toMatchObject({ ok: false });
-    expect(await h.attach(sender, { botId: BOT, tokens: ['/etc'] })).toMatchObject({ ok: false });
+    expect(await h.attach(sender, { botId: BOT, tokens })).toEqual({ ok: false, error: '', lost: tokens });
+    expect(await h.attach(sender, { botId: BOT, tokens: ['/etc'] })).toEqual({ ok: false, error: '', lost: ['/etc'] });
     expect(bot.connected).toHaveLength(2);
   });
 
   it('take a switch only for a folder that is connected, and nothing from another window', async () => {
-    const h = make();
+    const gone = vi.fn();
+    const h = make({ disconnected: gone });
     bot = { ...bot, connected: [folder] };
     expect(await h.set(sender, { botId: BOT, path: folder.path, outside: true })).toMatchObject({ ok: true, folders: [{ outside: true, noSearch: false }] });
     expect(await h.set(sender, { botId: BOT, path: folder.path, noSearch: true })).toMatchObject({ ok: true, folders: [{ outside: true, noSearch: true }] });
     expect(await h.set(sender, { botId: BOT, path: '/etc', outside: true })).toMatchObject({ ok: false });
     expect(await h.list({ other: true } as never, { botId: BOT })).toMatchObject({ ok: false });
     expect(await h.disconnect(sender, { botId: BOT, path: folder.path })).toMatchObject({ ok: true, folders: [] });
+    expect(gone.mock.calls).toEqual([[BOT, folder.path]]);
   });
 
   it('refuse a network drive, one that cannot be told, one that does not answer, and a ninth folder', async () => {

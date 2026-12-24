@@ -764,10 +764,11 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
             {t('settings.factory.addTeam')}
           </Button>
         </div>
-      ) : (
+      ) : (<>
+        {/* On a line of their own: beside the buttons they break in two. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><BotImportButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /><BotImportAppsButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /></div>
         <div className="flex items-center justify-end gap-1.5">
           {blocked && <span data-testid="factory-add-bot-blocked" className="mr-auto min-w-0 truncate text-[11px] text-[var(--text-muted)]">{t(blocked, { max: BOT_NAME_MAX })}</span>}
-          <span className={`flex items-center gap-3 ${blocked ? '' : 'mr-auto'}`}><BotImportButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /><BotImportAppsButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /></span>
           {canTeam && (
             <Button
               size="sm"
@@ -791,7 +792,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
             {t('settings.factory.addBotSubmit')}
           </Button>
         </div>
-      )}
+      </>)}
     </div>
   );
 }

@@ -217,7 +217,8 @@ export class LookAroundStore {
           // A stored link was checked against the repository when it was
           // kept; read back, it must still be such a link.
           const link = typeof s.link === 'string' && STORED_LINK.test(s.link) ? s.link : null;
-          return c.ok ? [{ ...c.suggestion, ...(link ? { link } : {}) }] : [];
+          const folders = Array.isArray(s.folders) ? s.folders.filter((f): f is string => typeof f === 'string') : [];
+          return c.ok ? [{ ...c.suggestion, ...(link ? { link } : {}), ...(s.noSearch === true ? { noSearch: true as const } : {}), ...(folders.length > 0 ? { folders } : {}) }] : [];
         }).slice(-SUGGESTIONS_MAX) : [],
         dismissed: Array.isArray(r.dismissed) ? (r.dismissed as Array<{ key: unknown; until: unknown }>).flatMap((d) => (typeof d?.key === 'string' && Number.isSafeInteger(d.until) ? [{ key: oneLine(d.key, 320), until: d.until as number }] : [])).slice(-DISMISSED_MAX) : [],
         started: Array.isArray(r.started) ? (r.started as Array<{ title: unknown; at: unknown }>).flatMap((d) => (typeof d?.title === 'string' && Number.isSafeInteger(d.at) ? [{ title: oneLine(d.title, LOOK_LIMITS.TITLE_MAX), at: d.at as number }] : [])).slice(-DISMISSED_MAX) : [],
@@ -277,8 +278,9 @@ export class LookAroundStore {
     return [...this.bots].filter(([, b]) => b.settings.on).map(([id]) => id);
   }
 
-  /** Keep a suggestion of the running look `wakeId`, for its end. */
-  suggest(botId: string, wakeId: string, p: unknown, repoKey: string | null | undefined): { ok: true; kept: number } | { ok: false; code: 'too_many' | 'invalid'; message: string } {
+  /** Keep a suggestion of the running look `wakeId`, for its end. `from`:
+   *  what the look had read in connected folders by then. */
+  suggest(botId: string, wakeId: string, p: unknown, repoKey: string | null | undefined, from: Pick<LookSuggestion, 'noSearch' | 'folders'> = {}): { ok: true; kept: number } | { ok: false; code: 'too_many' | 'invalid'; message: string } {
     const run = this.pending.get(wakeId) ?? { botId, items: [] };
     if (run.botId !== botId) return { ok: false, code: 'invalid', message: 'not this bot\'s look' };
     if (run.items.length >= LOOK_LIMITS.PER_LOOK) return { ok: false, code: 'too_many', message: `a look suggests at most ${LOOK_LIMITS.PER_LOOK}` };
@@ -286,7 +288,7 @@ export class LookAroundStore {
     if (!c.ok) return { ok: false, code: 'invalid', message: c.message };
     const key = suggestionKey(c.suggestion);
     if (run.items.some((x) => suggestionKey(x) === key)) return { ok: true, kept: run.items.length };
-    run.items.push(c.suggestion);
+    run.items.push({ ...c.suggestion, ...(from.noSearch ? { noSearch: true as const } : {}), ...(from.folders?.length ? { folders: from.folders } : {}) });
     this.pending.set(wakeId, run);
     return { ok: true, kept: run.items.length };
   }
@@ -348,6 +350,17 @@ export class LookAroundStore {
     b.dismissed = [...b.dismissed.filter((d) => d.until > this.now()), { key: suggestionKey(s), until: this.now() + LOOK_LIMITS.DISMISS_MS }].slice(-DISMISSED_MAX);
     this.save();
     return true;
+  }
+
+  /** The owner disconnected `folder`: what a look suggested after reading it
+   *  goes, that of one still running too. */
+  forgetFolder(botId: string, folder: string): void {
+    const keep = (s: LookSuggestion): boolean => !s.folders?.includes(folder);
+    for (const run of this.pending.values()) if (run.botId === botId) run.items = run.items.filter(keep);
+    const b = this.bots.get(botId);
+    if (!b || b.suggestions.every(keep)) return;
+    b.suggestions = b.suggestions.filter(keep);
+    this.save();
   }
 
   /** An open suggestion, or null. */

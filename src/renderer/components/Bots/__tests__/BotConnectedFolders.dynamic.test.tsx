@@ -75,4 +75,7 @@ it('a new-bot form keeps what was picked, and connects it to the bot once it is 
   expect(host.textContent).not.toContain('~/f0');
   expect(await state!.attach(BOT)).toBe('~/f1: no');
   expect(attach).toHaveBeenCalledWith({ botId: BOT, tokens: ['t1'] });
+  // One main no longer knows is named by the form.
+  attach.mockResolvedValueOnce({ ok: false, error: '', lost: ['t1'] });
+  expect(await state!.attach(BOT)).toContain('~/f1');
 });

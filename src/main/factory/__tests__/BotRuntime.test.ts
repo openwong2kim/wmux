@@ -1361,6 +1361,34 @@ describe('BotRuntime', () => {
     await settle(10);
   });
 
+  it('a suggestion of a look that read a folder kept out of web searches notes the conversation before the bot reads it', async () => {
+    setBotRuntimePorts({ wakeTainted: () => true, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    r.runtime.wake(id, { text: 'hello' });
+    await settle(10);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    setPendingSuggestion(id, 'sg-1', 'Summarise the receipts', Date.now(), true);
+    const flush = vi.spyOn(r.sessions, 'flush').mockRejectedValueOnce(new Error('disk'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const before = r.adapters.at(-1)!.prompts.length;
+    r.runtime.wake(id, { text: 'Summarise the receipts' });
+    await settle(10);
+    expect(flush).toHaveBeenCalled();
+    // Not saved: the words did not reach the engine in that attempt; saved, they do.
+    const saved = new BotSessionStore(botSessionsPath(dir));
+    await vi.waitFor(() => expect(r.adapters.flatMap((a) => a.prompts).join('\n')).toContain('Summarise the receipts'), { timeout: 5_000 });
+    saved.load();
+    expect(saved.get(id)).toMatchObject({ notes: ['noSearch'] });
+    expect(conversationNoted(id, 'noSearch')).toBe(true);
+    expect(before).toBeGreaterThan(0);
+    clearPendingSuggestion(id);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    vi.restoreAllMocks();
+  });
+
   it('a new conversation is not shown what the bot wrote in a marked one, and still is shown the owner\'s words and another bot\'s', async () => {
     let id = '';
     const card = (n: number, by: 'me' | 'other' | 'owner', marks?: { tainted?: true; signedIn?: true; ofWake?: true }) => ({

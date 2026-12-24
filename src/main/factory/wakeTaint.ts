@@ -844,6 +844,13 @@ export function runningWakeAttended(botId: string): boolean {
   }
 }
 
+/** The owner's own message, outside text only because it carries the words of
+ *  a look around's suggestion they started: they saw them and sent them. */
+function ownerSentSuggestion(taint: WakeTaint, item: WakeItem): boolean {
+  return item.reason.kind === 'human' && item.reason.suggestion !== undefined
+    && taint.wakeTainted({ ...item, reason: { ...item.reason, suggestion: undefined } }) === false;
+}
+
 /** How the wake `botId` is running now may write in the bot's work folder
  *  (botFiles.ts); null: not at all. */
 export interface WakeWrites {
@@ -863,15 +870,18 @@ export interface WakeWrites {
  *  task's data may be in the conversation. A routine is always the owner's:
  *  they wrote it, or it was set in a turn on their words or their approval
  *  (routines.ts). Not ownerRoutineWakeClean: that needs a clean conversation,
- *  and one search would end a daily note. Null when it cannot be told. */
+ *  and one search would end a daily note. A message the owner sent from a
+ *  suggestion writes under the rules for outside text. Null when it cannot
+ *  be told. */
 export function runningWakeWrites(botId: string): WakeWrites | null {
   const c = current;
   if (!c) return null;
   try {
     const item = c.runningWake(botId)?.item;
     if (!item || (!ATTENDED_WAKE_KINDS.has(item.reason.kind) && item.reason.kind !== 'routine')) return null;
-    if (c.taint.wakeTainted(item) !== false || conversationMaybeSignedIn(botId)) return null;
-    return { wake: item.id, outside: conversationTainted(botId) !== false, ...(item.reason.kind === 'routine' ? { routine: true as const } : {}) };
+    const suggested = ownerSentSuggestion(c.taint, item);
+    if ((!suggested && c.taint.wakeTainted(item) !== false) || conversationMaybeSignedIn(botId)) return null;
+    return { wake: item.id, outside: suggested || conversationTainted(botId) !== false, ...(item.reason.kind === 'routine' ? { routine: true as const } : {}) };
   } catch {
     return null;
   }
@@ -879,8 +889,8 @@ export function runningWakeWrites(botId: string): WakeWrites | null {
 
 /** Whether the wake `botId` is running now reads in the folders the owner
  *  connected (connectedFolders.ts): one the owner started, or their routine's,
- *  and known clean; or a look around, which only reads and answers nobody but
- *  the owner. What the conversation holds does not matter: reading brings in,
+ *  and known clean (or from a look around's suggestion they sent); or a look
+ *  around, which only reads and answers nobody but the owner. What the conversation holds does not matter: reading brings in,
  *  it lets nothing out. Null: no, or it cannot be told. */
 export function runningWakeReads(botId: string): { wake: string } | null {
   const c = current;
@@ -889,17 +899,30 @@ export function runningWakeReads(botId: string): { wake: string } | null {
     const item = c.runningWake(botId)?.item;
     if (item?.reason.kind === 'look') return { wake: item.id };
     if (!item || (!ATTENDED_WAKE_KINDS.has(item.reason.kind) && item.reason.kind !== 'routine')) return null;
-    return c.taint.wakeTainted(item) === false ? { wake: item.id } : null;
+    return c.taint.wakeTainted(item) === false || ownerSentSuggestion(c.taint, item) ? { wake: item.id } : null;
   } catch {
     return null;
   }
 }
 
-/** Why a routine sends nothing further out (no web search, no new worker), or
- *  null: nobody watches it, and its conversation holds both outside text and
- *  what it read in a connected folder. */
+/** Whether `botId` runs a message the owner sent from a suggestion. */
+function runningSuggestion(botId: string): boolean {
+  try {
+    const item = current?.runningWake(botId)?.item;
+    return item?.reason.kind === 'human' && item.reason.suggestion !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Why a routine, or a turn on a look around's suggestion, sends nothing
+ *  further out (no web search, no new worker), or null: nobody watches the
+ *  one, the other was asked for in outside words, and its conversation holds
+ *  both outside text and what it read in a connected folder. */
 export function routineHoldsBoth(botId: string): string | null {
-  return runningRoutineWake(botId) !== null && conversationNoted(botId, 'connectedRead') && conversationTainted(botId)
+  if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
+  if (runningSuggestion(botId)) return 'this turn is on a suggestion, whose words came from what a look around read, and the conversation has read one of the owner\'s connected folders, so it searches no more and starts no worker; finish with what you have, or tell the owner, who can ask for it in their own words';
+  return runningRoutineWake(botId) !== null
     ? 'this routine has read outside text and one of the owner\'s connected folders, and nobody watches it, so it searches no more and starts no worker; finish with what you have, or tell the owner'
     : null;
 }

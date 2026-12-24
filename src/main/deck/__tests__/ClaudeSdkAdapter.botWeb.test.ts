@@ -143,6 +143,21 @@ describe('a bot\'s web search', () => {
     await t.finish();
   });
 
+  it('ends in a turn on a suggestion once it read a connected folder, and not in the owner\'s own words after it', async () => {
+    setConversationMarkSaver(async () => undefined);
+    const t = await turn({ web: () => true });
+    running = wake({ kind: 'human', text: 'Summarise the receipts', source: 'desktop', suggestion: 'sg-1' });
+    markConversation(BINDING.botId, 'tainted');
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    await noteConversationSaved(BINDING.botId, ['connectedRead']);
+    expect(routineHoldsBoth(BINDING.botId)).toContain('on a suggestion');
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('starts no worker') });
+    running = wake({ kind: 'human', text: 'look it up', source: 'desktop' });
+    expect(routineHoldsBoth(BINDING.botId)).toBeNull();
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    await t.finish();
+  });
+
   it('the gate itself refuses a guest\'s wake, a look, and a conversation that once ran a wake that could not be told', async () => {
     const mark = vi.fn(async () => undefined);
     const gate = new BotWebGate(BINDING.botId, { enabled: () => true, ended: () => false, mark });

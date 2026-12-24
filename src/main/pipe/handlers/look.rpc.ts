@@ -22,7 +22,9 @@ import { getBotRuntime, onBotRemoved, setBotRuntimePorts } from '../../factory/B
 import { getFactLog } from '../../factory/factLog';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { isGuestWorkspace } from '../../factory/guestWorkspaces';
+import { conversationNoted } from '../../factory/conversationMarks';
 import { LookAroundStore } from '../../factory/lookAround';
+import { foldersRead } from '../../factory/lookReads';
 import { noticeBot } from '../../factory/botNotices';
 import { currentWakeId, getWakeQueue } from '../../factory/wakeQueue';
 import { lookGate } from '../../factory/wakeTaint';
@@ -71,7 +73,7 @@ export function handleLookSuggest(raw: unknown, ctx: RpcContext | undefined, dep
   const s = deps.store();
   const bot = deps.bot(botId);
   if (!wakeId || !s || !bot) return { ok: false, code: 'not_a_look', message: 'look_suggest works only while you look around' };
-  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey);
+  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey, { ...(conversationNoted(botId, 'noSearch') ? { noSearch: true as const } : {}), folders: foldersRead(botId, wakeId) });
 }
 
 export function registerLookHandlers(router: Pick<FactoryRouter, 'register'>, deps: LookDeps): void {

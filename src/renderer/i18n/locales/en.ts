@@ -3622,6 +3622,7 @@ export const en = {
   'bots.connected.remove': "Remove",
   'bots.connected.removeOf': "Remove {folder}",
   'bots.connected.notConnected': "A folder was not connected: {reason}",
+  'bots.connected.pickAgain': "Pick {folders} again on the bot's page.",
   'bots.connected.note.downloadsNew': "Files in Downloads mostly come from elsewhere, so they will count as outside text. The bot's page can switch that off.",
   'bots.folder.label': "Work folder",
   'bots.folder.hint': "The bot keeps your files here, and you can put files in. Drop files on its chat to do that from here.",

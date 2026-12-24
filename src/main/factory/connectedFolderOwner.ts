@@ -22,6 +22,8 @@ export interface ConnectedOwnerDeps {
   /** The folder the owner picks; null: none. */
   pick: () => Promise<string | null>;
   places: () => Pick<PlaceContext, 'secrets' | 'workRoots' | 'platform'>;
+  /** A folder was disconnected. */
+  disconnected?: (botId: string, path: string) => void;
   probe?: typeof probeFolder;
   home?: string;
 }
@@ -75,24 +77,25 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
       return 'wmux could not check that folder. Try again.';
     }
   };
-  /** Connect each that may be, as the bot is now; the first refusal is said. */
-  const add = (botId: string, found: readonly Picked[]): BotConnectedView => {
+  /** Connect each that may be, as the bot is now, and say why another is not
+   *  (`named`: with its path). */
+  const add = (botId: string, found: readonly Picked[], named = false): BotConnectedView => {
     const bot = deps.bot(botId);
     if (!bot) return fail('no such bot');
     const next = [...(bot.connected ?? [])];
-    let why: string | null = null;
+    const why: string[] = [];
     let note: 'downloads' | 'repository' | undefined;
     for (const at of found) {
       const no = next.length >= CONNECTED_FOLDERS_MAX ? TOO_MANY : refusal(at.real, next, bot.repo?.repoPath);
       if (no) {
-        why ??= found.length > 1 ? `${homeShortPath(at.real, home)}: ${no}` : no;
+        why.push(named ? `${homeShortPath(at.real, home)}: ${no}` : no);
         continue;
       }
       note = noteOf(at);
       next.push({ path: at.real, access: 'ask', ...(note === 'downloads' ? { outside: true as const } : {}) });
     }
     const saved = next.length > (bot.connected ?? []).length ? keep(botId, next, note) : null;
-    return saved && !saved.ok ? saved : why ? fail(why) : saved ?? view(botId);
+    return saved && !saved.ok ? saved : why.length > 0 ? fail(why.join(' ')) : saved ?? view(botId);
   };
   return {
     list: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
@@ -131,12 +134,16 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
       const n = named(e, req);
       if ('error' in n) return n;
       if (n.bot.engine.kind !== 'claude-sdk') return fail('This bot reads no folders.');
+      const lost: string[] = [];
       const found = tokensOf(n.req).flatMap((k) => {
         const p = picks.get(k);
         picks.delete(k);
+        if (!p) lost.push(k);
         return p ? [p] : [];
       });
-      return found.length > 0 ? add(n.bot.id, found) : fail('Pick the folder again on the bot\'s page.');
+      const r = found.length > 0 ? add(n.bot.id, found, true) : view(n.bot.id);
+      // Only the form still knows their names.
+      return lost.length > 0 ? { ok: false, error: r.ok ? '' : r.error, lost } : r;
     },
     set: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
       const n = named(e, req);
@@ -154,7 +161,9 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
     disconnect: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
       const n = named(e, req);
       if ('error' in n) return n;
-      return keep(n.bot.id, (n.bot.connected ?? []).filter((f) => f.path !== n.req.path));
+      const r = keep(n.bot.id, (n.bot.connected ?? []).filter((f) => f.path !== n.req.path));
+      if (r.ok && typeof n.req.path === 'string') deps.disconnected?.(n.bot.id, n.req.path);
+      return r;
     },
   };
 }

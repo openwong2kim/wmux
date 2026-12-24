@@ -3567,6 +3567,7 @@ export const pl = {
   'bots.connected.remove': "Usuń",
   'bots.connected.removeOf': "Usuń {folder}",
   'bots.connected.notConnected': "Folder nie został połączony: {reason}",
+  'bots.connected.pickAgain': "Wybierz ponownie na stronie bota: {folders}.",
   'bots.connected.note.downloadsNew': "Pliki w folderze Pobrane zwykle pochodzą z zewnątrz, więc będą liczone jako tekst z zewnątrz. Można to wyłączyć na stronie bota.",
   'bots.folder.label': "Folder roboczy",
   'bots.folder.hint': "Tu bot trzyma twoje pliki. Możesz też sam wkładać tu pliki lub upuścić je na jego czacie.",

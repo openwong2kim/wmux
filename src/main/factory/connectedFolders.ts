@@ -31,6 +31,7 @@ import type { BotFilesDecision } from './botFiles';
 import { botRepoReadDenyRules, globStaysInside, protectedPatternOf } from './botRepoRead';
 import { markConversationSaved, noteConversationSaved } from './conversationMarks';
 import { probeFolder, type FileFacts } from './folderProbe';
+import { noteFolderRead } from './lookReads';
 import { isWin32UnsafeName, namesWin32Stream } from './roomFiles';
 import { runningWakeReads } from './wakeTaint';
 
@@ -176,6 +177,7 @@ export async function decideConnectedRead(toolName: string, input: Record<string
   }
   const last = refusal();
   if (last) return no(last);
+  noteFolderRead(ctx.botId, folder.path);
   return { ok: true, input: { ...input, [toolName === 'Read' ? 'file_path' : 'path']: at.real }, ...(toolName === 'Grep' && at.file ? { searchedFile: true } : {}) };
 }
 
@@ -188,6 +190,7 @@ export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext,
     if (covered.length === 0) return null;
     await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(covered.some((f) => f.noSearch) ? ['noSearch' as const] : [])]);
     if (covered.some((f) => f.outside)) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
+    for (const f of covered) noteFolderRead(ctx.botId, f.path);
     return null;
   } catch {
     return NOT_SAVED;

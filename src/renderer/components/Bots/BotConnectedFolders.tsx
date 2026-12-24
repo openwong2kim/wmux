@@ -143,7 +143,9 @@ export function useNewBotFolders(t: T, port: BotConnectedPort | null = getBotCon
   const attach = useCallback(async (botId: string): Promise<string | null> => {
     if (!port?.attach || folders.length === 0) return null;
     const r = await port.attach({ botId, tokens: folders.map((f) => f.token) }).catch(() => null);
-    return r?.ok ? null : r?.error ?? t('bots.connected.failed');
+    if (r?.ok) return null;
+    const lost = folders.filter((f) => r?.lost?.includes(f.token)).map((f) => f.shown).join(', ');
+    return [r?.error, lost && t('bots.connected.pickAgain', { folders: lost })].filter(Boolean).join(' ') || t('bots.connected.failed');
   }, [port, folders, t]);
   return { available, folders, error, busy, pick, remove, attach };
 }

@@ -3009,6 +3009,7 @@ export const ko = {
   'bots.connected.remove': "빼기",
   'bots.connected.removeOf': "{folder} 빼기",
   'bots.connected.notConnected': "연결하지 못한 폴더가 있습니다: {reason}",
+  'bots.connected.pickAgain': "{folders}: 봇 페이지에서 다시 골라 주세요.",
   'bots.connected.note.downloadsNew': "다운로드 폴더의 파일은 대부분 외부에서 온 것이라 외부 글로 취급합니다. 봇 페이지에서 끌 수 있습니다.",
   'bots.folder.label': "작업 폴더",
   'bots.folder.hint': "봇이 내 파일을 두는 곳이에요. 직접 파일을 넣어도 되고, 채팅에 끌어다 놓아도 들어가요.",

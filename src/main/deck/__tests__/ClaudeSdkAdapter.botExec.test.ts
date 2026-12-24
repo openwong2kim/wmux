@@ -39,6 +39,7 @@ import type { BotBinding } from '../../../shared/bot';
 import type { BotClaudeAuth } from '../../factory/claudeApiKey';
 import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
 import { __resetConversationMarksForTesting, conversationNoted, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
+import { foldersRead, noteFolderRead } from '../../factory/lookReads';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath, getBotCommandRulesStore } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -210,6 +211,8 @@ describe('connected folders', () => {
     const pre = preHook(o);
     const ask = async (tool_name: string, tool_input: Record<string, unknown>) => decision(await pre({ tool_name, tool_input }));
     expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'allow' });
+    noteFolderRead(BINDING.botId, docs, 'w-look');
+    expect([foldersRead(BINDING.botId, 'w-look'), foldersRead(BINDING.botId, 'w-next')]).toEqual([[docs], []]);
     expect(await ask('Grep', { pattern: 'x' })).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('whole path') });
     expect(await ask('Read', { file_path: path.join(work, 'a.md') })).toMatchObject({ permissionDecision: 'deny' });
     expect(await ask('Write', { file_path: path.join(docs, 'n.md'), content: 'x' })).toMatchObject({ permissionDecision: 'deny' });

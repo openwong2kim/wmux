@@ -3741,6 +3741,7 @@ export const zh = {
   'bots.connected.remove': "移除",
   'bots.connected.removeOf': "移除 {folder}",
   'bots.connected.notConnected': "有文件夹未能连接：{reason}",
+  'bots.connected.pickAgain': "请在机器人的页面中重新选择 {folders}。",
   'bots.connected.note.downloadsNew': "“下载”中的文件大多来自外部，因此将视为外部文本。可在机器人的页面中关闭。",
   'bots.folder.label': "工作文件夹",
   'bots.folder.hint': "机器人把你的文件放在这里，你也可以放入文件，或直接拖到它的聊天中。",

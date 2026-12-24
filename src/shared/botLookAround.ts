@@ -71,6 +71,10 @@ export interface LookSuggestion {
   /** A pull request, issue or CI run of the bot's own repository. */
   link?: string;
   createdAt: number;
+  /** The look had read a folder the owner keeps out of web searches. */
+  noSearch?: true;
+  /** The connected folders the look had read: disconnecting one clears it. */
+  folders?: string[];
   /** Scan hits on its text, shown as warnings beside it. */
   warnings?: Array<'pipe-to-shell' | 'sudo' | 'sends-file' | 'hidden-unicode'>;
 }

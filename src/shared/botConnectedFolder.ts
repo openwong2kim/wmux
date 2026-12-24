@@ -56,7 +56,9 @@ export type BotConnectedView =
        *  on; it is a git repository, which has a place of its own. */
       note?: 'downloads' | 'repository';
     }
-  | { ok: false; error: string };
+  /** `lost`, from attach: the tokens main no longer knows (`error` may then
+   *  be empty). */
+  | { ok: false; error: string; lost?: string[] };
 
 /** A folder picked for a bot that is not made yet. Null: none was picked. */
 export type BotConnectedPick =

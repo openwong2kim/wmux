@@ -44,7 +44,7 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
-import { suggestionOfMessage } from './lookPending';
+import { suggestionOnWake } from './lookPending';
 import { LOOK_LIMITS } from '../../shared/botLookAround';
 import { getAccessRequestStore } from './accessRequests';
 import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
@@ -86,7 +86,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationNotes, endConversation, heldBack, holdSignedInForWake, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationNotes, endConversation, heldBack, holdSignedInForWake, markConversation, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -825,11 +825,11 @@ export class BotRuntime {
   ): WakeItem | null {
     const profile = this.deps.store.get(botId);
     if (!profile) return null;
-    const suggestion = opts.text !== undefined ? suggestionOfMessage(botId, opts.text) : undefined;
+    const suggestion = opts.text !== undefined ? suggestionOnWake(botId, opts.text) : {};
     const reason: WakeReason = opts.text !== undefined
       ? {
           kind: 'human',
-          ...(suggestion ? { suggestion } : {}),
+          ...suggestion,
           text: opts.text,
           source: opts.source ?? 'desktop',
           ...(opts.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
@@ -1665,6 +1665,8 @@ export class BotRuntime {
         ownPrompt = ownHermesPrompt(item.reason.kind === 'human' ? item.reason.text : routine?.prompt ?? '');
       }
       if (!s.live.ephemeral && this.wakeTainted(item)) markConversation(botId, 'tainted');
+      // On disk before the bot reads the words; a failed save fails the turn.
+      if (item.reason.kind === 'human' && item.reason.noSearch) await noteConversationSaved(botId, ['noSearch']);
       // What a signed-in task's worker read reaches this conversation now,
       // a guest's conversation of its own included (a wake of unknown
       // provenance runs there; its marks are never saved). A wake that

@@ -38,6 +38,7 @@ import { registerFactoryRpcModule, type FactoryRouter } from '../../factory/fact
 import { getFactLog } from '../../factory/factLog';
 import { guestGateProvenance, lookGate } from '../../factory/wakeTaint';
 import { getWakeQueue } from '../../factory/wakeQueue';
+import { getLookAround } from './look.rpc';
 import { resolveAccessiblePath } from '../../ipc/handlers/fs.handler';
 import { takeDroppedPaths } from '../../ipc/handlers/remote.handler';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
@@ -263,6 +264,7 @@ registerFactoryRpcModule('work-folder', (router: Pick<FactoryRouter, 'register'>
         save: (botId, folders) => getBotStore()?.setConnected(botId, folders).ok === true,
         pick: () => askFolder(deps.getMainWindow),
         places: () => guardedPlaces(deps.wmuxDir()),
+        disconnected: (botId, folder) => getLookAround()?.forgetFolder(botId, folder),
       });
       setRoutineWriteNotice((botId, wakeId, reason) => {
         const bot = getBotStore()?.get(botId);
