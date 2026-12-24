@@ -66,6 +66,7 @@ export const BOT_SKILL_IPC = {
   /** The owner's own skills (main/factory/skillLibrary.ts): the list, one
    *  read from a file or folder they pick (SkillPickRequest → SkillPickResult),
    *  kept (SkillKeepRequest), or removed ({id}). */
+  overview: 'factory:skill:overview',
   library: 'factory:skill:library',
   libraryPick: 'factory:skill:library-pick',
   libraryKeep: 'factory:skill:library-keep',
@@ -206,8 +207,9 @@ export const SKILL_WINDOW_LIMITS = {
 export interface SkillReviewView { id: string; name: string; version: string; description: string; at: number; }
 
 /** `review`: a waiting proposal. `give`: a skill the bot has, for other bots.
- *  `back`: the version it had before. `library`: one of the owner's own. */
-export type SkillWindowOpenRequest = { kind: 'review' | 'library'; id: string } | { kind: 'give' | 'back'; botId: string; name: string };
+ *  `back`: the version it had before. `library`: one of the owner's own.
+ *  `ready`: one that comes with wmux, in the app's language. */
+export type SkillWindowOpenRequest = { kind: 'review' | 'library'; id: string } | { kind: 'ready'; name: string; locale: string } | { kind: 'give' | 'back'; botId: string; name: string };
 /** A bot the skill can go to, and what it has of that name now. `waits`: the
  *  version of a proposal of its own that waits, which the press drops. */
 export interface SkillWindowBot { botId: string; name: string; has?: string; same?: true; changed?: true; waits?: string; }
@@ -345,3 +347,16 @@ export function skillVersionNewer(a: string, b: string): boolean {
   }
   return false;
 }
+
+/** Every bot's approved skills as recorded, for the Skills page: their files
+ *  are not read, so one changed on disk shows only in the bot's settings. */
+export interface BotSkillsOverview {
+  botId: string;
+  name: string;
+  skills: Array<{ name: string; version: string }>;
+}
+
+export type SkillOverviewResult = { ok: true; bots: BotSkillsOverview[] } | { ok: false; error: string };
+
+/** Above this many the Skills page advises fewer. */
+export const SKILLS_PER_BOT_ADVISED = 15;

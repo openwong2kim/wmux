@@ -709,7 +709,14 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         store: getBotSkillStore, approvals: getApprovalService, emit, noteArchived: noteArchivedInRoom, offer, window,
         reviews: getSkillReviews, earlier: () => long?.earlier ?? null,
       });
-      offLibrary = registerSkillLibraryIpc(deps.getMainWindow, { library: () => library });
+      offLibrary = registerSkillLibraryIpc(deps.getMainWindow, {
+        library: () => library,
+        overview: async () => {
+          const store = getBotSkillStore();
+          const bots = (await import('../../factory/botStore')).getBotDirectory()?.list() ?? [];
+          return store ? bots.filter((b) => !isOwnHermesEngine(b.engine)).map((b) => ({ botId: b.id, name: b.name, skills: store.overview(b.id) })) : [];
+        },
+      });
       // A bot deleted while its skills' clean-up did not land: they go now.
       void import('../../factory/botStore').then(({ getBotDirectory }) => {
         const dir = getBotDirectory();

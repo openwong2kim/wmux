@@ -47,6 +47,9 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
     } else if (p.kind === 'library') {
       const s = deps.library()?.get(p.id);
       if (s) src = { kind: 'library', botId: '', name: s.name, files: s.files, hash: s.hash, version: s.version, description: s.description, source: s.source, origin: 'outside' };
+    } else if (p.kind === 'ready' && isEverydaySkill(p.name)) {
+      const v = validateSkillProposal(p.name, everydaySkillText(p.name, typeof p.locale === 'string' ? p.locale : 'en'), undefined);
+      if (v.ok) src = { kind: 'library', botId: '', name: p.name, files: v.files, hash: skillHash(v.files), version: v.version, description: v.description };
     } else if ((p.kind === 'give' || p.kind === 'back') && typeof p.botId === 'string' && typeof p.name === 'string') {
       const { botId, name } = p as { botId: string; name: string };
       if (p.kind === 'give') {

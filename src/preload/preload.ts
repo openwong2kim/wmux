@@ -1929,6 +1929,7 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.windowOpen, req) as Promise<import('../shared/botSkill').SkillWindowOpenResult>,
       windowDecide: (req: import('../shared/botSkill').SkillWindowDecideRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.windowDecide, req) as Promise<import('../shared/botSkill').SkillWindowDecideResult>,
+      overview: () => ipcRenderer.invoke(BOT_SKILL_IPC.overview, {}) as Promise<import('../shared/botSkill').SkillOverviewResult>,
       library: () => ipcRenderer.invoke(BOT_SKILL_IPC.library, {}) as Promise<import('../shared/botSkill').SkillLibraryResult>,
       libraryPick: (req: import('../shared/botSkill').SkillPickRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.libraryPick, req) as Promise<import('../shared/botSkill').SkillPickResult>,

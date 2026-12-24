@@ -650,6 +650,14 @@ export class BotSkillStore {
     });
   }
 
+  /** Its approved skills by name, from the records alone: no file is read. */
+  overview(botId: string): Array<{ name: string; version: string }> {
+    return this.names(botId).flatMap((name) => {
+      const rec = this.record(botId, name);
+      return rec?.state === 'approved' && rec.approved ? [{ name, version: rec.approved.version }] : [];
+    });
+  }
+
   /** What a wake lists: each approved skill whose files are the approved
    *  version, with the description from those files. */
   index(botId: string): SkillIndexEntry[] {
