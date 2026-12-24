@@ -110,7 +110,7 @@ export function carriedUserSettings(configDir: string, fenceEnv: Readonly<Record
 }
 
 /** Every account's Claude config folder (accountStore), [] when unknown. */
-function accountConfigDirsDefault(): string[] {
+export function accountConfigDirsDefault(): string[] {
   try {
     return getAccountStore().listAccounts().map((a) => a.configDir).filter((d): d is string => typeof d === 'string' && path.isAbsolute(d));
   } catch {

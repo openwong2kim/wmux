@@ -63,6 +63,7 @@ import { IconFanOut, IconGear, IconImage, IconPlus } from '../icons';
 import { ChatAttachmentChips } from '../Chat/ChatAttachmentViews';
 import { spliceAtCaret, type ChatAttachment } from '../Chat/chatAttachments';
 import { DictationButton, dictationAvailable } from '../Dictation/DictationButton';
+import { getBotWorkFolderPort, putDrop, putSaid } from './BotWorkFolder';
 import { CardPhotos, ROOM_PHOTO_LIMIT, isRoomPhotoPath, photoOnlyCard, registerBotsDropTarget } from './BotsPhotos';
 import BotsFilePanel, { CardFiles, type OpenRoomFile } from './BotsFiles';
 import { CardSources } from './CardSources';
@@ -116,7 +117,7 @@ import { countNewWorkflows, withWorkflows, type WorkflowTimelineItem } from './b
 import { useTranscriptWindow } from '../shared/useTranscriptWindow';
 import { useConversationWorkflows } from './useBotWorkflows';
 import { BotSuggestions, draftStillSuggested, useLookAround } from './BotLookAround';
-import { dropDraft, keepDraft, keptDraft, keptFailedPost, keptPhotos, openDraftBox, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
+import { dropDraft, keepDraft, keptDraft, keptFailedPost, keptPhotos, movingPhotos, openDraftBox, photosArrived, photosSetOut, returnMessage, takeDraftFocus, takeReturned, type FailedPost } from './botsDrafts';
 import '../Chat/chatMono.css';
 
 const EMPTY_TREE: readonly BotTreeRow[] = [];
@@ -170,7 +171,11 @@ export function pausedHint(row: FactoryBotRow, t: T): string | null {
 /** The composer's placeholder: a Lead's empty 1:1 says what to ask it for
  *  (the first task after adding it), any other "Message <name>". Pure. */
 export function composerHint(conversation: Conversation, shown: number, title: string, t: T): string {
-  if (conversation.kind === 'bot' && conversation.row.bot.role === 'lead' && shown === 0) return t('botsPage.leadHint', { name: title });
+  if (conversation.kind === 'bot' && conversation.row.bot.role === 'lead' && shown === 0) {
+    // Without a repository an issue is no example: its files are.
+    if (conversation.row.bot.repo) return t('botsPage.leadHint', { name: title });
+    if (conversation.row.bot.engine.kind === 'claude-sdk') return t('botsPage.leadHintFiles', { name: title });
+  }
   return t('botsPage.messageTo', { name: title });
 }
 
@@ -1088,7 +1093,10 @@ function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOp
 }
 
 /** Suggested first messages for an empty 1:1. */
-const SUGGESTION_KEYS = ['botsPage.chat.suggestDo', 'botsPage.chat.suggestStart', 'botsPage.chat.suggestStatus'] as const;
+function suggestionKeys(bot: Pick<BotProfileData, 'repo' | 'engine'> | null): readonly string[] {
+  const middle = !bot || bot.repo ? ['botsPage.chat.suggestStart'] : bot.engine.kind === 'claude-sdk' ? ['botsPage.chat.suggestFiles'] : [];
+  return ['botsPage.chat.suggestDo', ...middle, 'botsPage.chat.suggestStatus'];
+}
 
 /** An empty 1:1's start: the bot's face and name, its job in one line, and
  *  a few first messages to pick from (each fills the composer). */
@@ -1101,7 +1109,7 @@ function ChatIntro({ row, t, onPick, readOnly }: { row: FactoryBotRow; t: T; onP
       {job && <p className="mt-0.5 line-clamp-2 text-[13px] text-[var(--text-muted)]">{job}</p>}
       {!readOnly && (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {SUGGESTION_KEYS.map((key) => (
+          {suggestionKeys(row.bot).map((key) => (
             <button key={key} type="button" data-bots-suggestion={key} onClick={() => onPick(t(key))} className={`wmux-bots-suggestion ${FOCUS_RING}`}>
               {t(key)}
             </button>
@@ -1538,6 +1546,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
   // Photos staged for the next message (BotsPhotos.tsx): local paths main
   // copies into the room when the message is sent.
   const [photos, setPhotos] = useState<ChatAttachment[]>(() => keptPhotos(threadId));
+  // On their way into the bot's folder: a message sent meanwhile goes without.
+  const [moving, setMoving] = useState<readonly string[]>(() => movingPhotos(threadId));
+  const sendable = useMemo(() => photos.filter((p) => !moving.includes(p.path)), [photos, moving]);
   const photosNow = useRef(photos);
   photosNow.current = photos;
   const failedPost = useRef<FailedPost | null>(keptFailedPost(threadId));
@@ -1579,7 +1590,11 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       pendingCaret.current = textNow.current.length;
       inputRef.current?.focus();
     }
-    const closeBox = openDraftBox(threadId, () => setCameBack((n) => n + 1));
+    const closeBox = openDraftBox(threadId, (gone) => {
+      setMoving(movingPhotos(threadId));
+      if (gone?.length) setPhotos((current) => current.filter((p) => !gone.includes(p.path)));
+      setCameBack((n) => n + 1);
+    });
     return () => {
       closed.current = true;
       closeBox();
@@ -1642,7 +1657,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     if (inFlight || refusal) return;
     const bridge = api === undefined ? roomsApi() : api;
     const submitted = text;
-    const paths = photos.map((p) => p.path);
+    const paths = sendable.map((p) => p.path);
     const key = JSON.stringify([workspaceId, threadId, text, mentions, paths]);
     const clientPostId = failedPost.current?.key === key ? failedPost.current.clientPostId : newClientPostId();
     const params = paths.length > 0
@@ -1694,10 +1709,10 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     } finally {
       sending.current = null;
       // Words added to it while it was sending: kept as edited, not twice.
-      if (closed.current && !went && !addedTo(submitted, textNow.current)) returnMessage(threadId, { text: posted ? submitted : withoutSuggested(submitted, offered), photos, post: failedPost.current });
+      if (closed.current && !went && !addedTo(submitted, textNow.current)) returnMessage(threadId, { text: posted ? submitted : withoutSuggested(submitted, offered), photos: sendable, post: failedPost.current });
       setInFlight(false);
     }
-  }, [api, inFlight, refusal, text, photos, workspaceId, threadId, mentions, picks, t, locale, onSent]);
+  }, [api, inFlight, refusal, text, sendable, workspaceId, threadId, mentions, picks, t, locale, onSent]);
 
   // Photos: from the picker, a paste or a drop on the window; PNG and JPEG,
   // at most ROOM_PHOTO_LIMIT; a refused one says why in the status line.
@@ -1720,9 +1735,29 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     }
     inputRef.current?.focus();
   }, [refusal, t]);
-  const addPhotosRef = useRef(addPhotos);
-  addPhotosRef.current = addPhotos;
-  useEffect(() => (readOnly ? undefined : registerBotsDropTarget((paths) => void addPhotosRef.current(paths))), [readOnly]);
+  // In a bot's 1:1, dropped files go into its work folder. Photos alone go on
+  // the message, as many as it takes; beside them, Put in its folder.
+  const folderBot = !refusal && conversation.kind === 'bot' && conversation.row.bot.engine.kind === 'claude-sdk' && getBotWorkFolderPort().available ? conversation.row.bot : null;
+  const takeDrop = (paths: string[], registerDrop?: () => Promise<string | null>): void => {
+    const forMessage = paths.every(isRoomPhotoPath) && photos.length + paths.length <= ROOM_PHOTO_LIMIT;
+    if (!folderBot || !registerDrop || forMessage) { void addPhotos(paths); return; }
+    void putDrop(folderBot.id, folderBot.name, registerDrop, t).then((said) => { if (said) useStore.getState().pushToast(said); });
+  };
+  const photosToFolder = async (): Promise<void> => {
+    const put = getBotWorkFolderPort().putPhotos;
+    if (!folderBot || !put || moving.length > 0) return;
+    const paths = photos.map((p) => p.path);
+    photosSetOut(threadId, paths);
+    const r = await put({ botId: folderBot.id, paths }).catch(() => null);
+    // Those that went are in its folder now, whatever chat is open; one that
+    // did not stays on the message.
+    photosArrived(threadId, r?.ok ? paths.filter((_, i) => !r.refused.some((f) => f.at === i)) : []);
+    const said = putSaid(r, folderBot.name, t);
+    if (said) useStore.getState().pushToast(said);
+  };
+  const takeDropRef = useRef(takeDrop);
+  takeDropRef.current = takeDrop;
+  useEffect(() => (readOnly ? undefined : registerBotsDropTarget((paths, registerDrop) => takeDropRef.current(paths, registerDrop))), [readOnly]);
   const pickPhotos = useCallback(async () => {
     const bridge = api === undefined ? roomsApi() : api;
     const picked = await bridge?.pickAttachments?.().catch(() => null);
@@ -1898,7 +1933,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       )}
       {menuOpen && (
         <Popover ref={menuRef} role="menu" data-bots-composer-menu aria-label={t('botsPage.chat.add')} className="wmux-bots-composer-menu">
-          {SUGGESTION_KEYS.map((key) => (
+          {suggestionKeys(conversation.kind === 'bot' ? conversation.row.bot : null).map((key) => (
             <button key={key} type="button" role="menuitem" data-bots-composer-suggestion={key} className="ui-section-row w-full text-left text-[13px]" onClick={() => putText(t(key))}>{t(key)}</button>
           ))}
           {roomCandidates.map((row) => (
@@ -1921,6 +1956,9 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       {photos.length > 0 && (
         <div data-bots-composer-photos>
           <ChatAttachmentChips items={photos} onRemove={(path) => setPhotos((current) => current.filter((p) => p.path !== path))} />
+          {folderBot && getBotWorkFolderPort().putPhotos && (
+            <Button size="sm" variant="secondary" data-testid="bots-photos-to-folder" disabled={moving.length > 0 || inFlight} onClick={() => void photosToFolder()}>{t('bots.folder.putPhotos')}</Button>
+          )}
         </div>
       )}
     <form
@@ -1989,7 +2027,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
         <button
           type="submit"
           data-testid="bots-composer-send"
-          disabled={(!text.trim() && photos.length === 0) || inFlight || !!refusal}
+          disabled={(!text.trim() && sendable.length === 0) || inFlight || !!refusal}
           aria-label={t('room.composer.send')}
           title={t('room.composer.send')}
           className={`wmux-bots-composer-send ${FOCUS_RING}`}

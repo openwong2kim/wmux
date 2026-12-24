@@ -236,4 +236,59 @@ final class BackgroundTests: XCTestCase {
         XCTAssertEqual(backgroundFocusPoint(frame: partlyBelow, window: window), CGPoint(x: 200, y: 275))
         XCTAssertNil(backgroundFocusPoint(frame: CGRect(x: 100, y: 320, width: 200, height: 40), window: window))
     }
+
+    // MARK: Whether the person is away
+
+    func testOwnPostsDoNotBringThePersonBack() {
+        var person = PersonInput()
+        person.read(.keys, hid: 100)
+        person.read(.pointer, hid: 90)
+        XCTAssertTrue(person.away(for: 180, now: 300))
+        // Far more posts than OwnPosts keeps, and only the first moved the HID time.
+        for n in 0..<40 {
+            person.read(.pointer, hid: n == 0 ? 90 : 300.002)
+            person.note(.pointer, 300 + Double(n))
+        }
+        person.read(.pointer, hid: 300.004)
+        XCTAssertTrue(person.away(for: 180, now: 341))
+    }
+
+    func testThePersonIsBackAtTheirFirstInputEvenIfAPostHidesIt() {
+        var person = PersonInput()
+        person.read(.keys, hid: 100)
+        person.note(.keys, 300)
+        person.read(.keys, hid: 301)
+        person.note(.keys, 301.5)
+        person.read(.keys, hid: 301.5)
+        XCTAssertFalse(person.away(for: 180, now: 302))
+        XCTAssertTrue(person.away(for: 180, now: 481))
+    }
+
+    func testAMovedMouseShowsWhileTheHelperTypes() {
+        var person = PersonInput()
+        person.read(.keys, hid: 100)
+        person.read(.pointer, hid: 100)
+        for n in 0..<100 { person.note(.keys, 300 + Double(n) * 0.003) }
+        person.read(.keys, hid: 300.2)
+        XCTAssertTrue(person.away(for: 180, now: 300.2))
+        person.read(.pointer, hid: 300.2)
+        XCTAssertFalse(person.away(for: 180, now: 300.2))
+    }
+
+    func testAVolumeKeyIsThePersonsAndAPostOfOursIsNot() {
+        var person = PersonInput()
+        for kind in PersonInput.Kind.allCases { person.read(kind, hid: 100) }
+        person.note(.pointer, 300)
+        person.read(.any, hid: 300.01)
+        XCTAssertTrue(person.away(for: 180, now: 301))
+        person.read(.any, hid: 302)
+        XCTAssertFalse(person.away(for: 180, now: 303))
+    }
+
+    func testInputNobodyCanTellApartIsThePersons() {
+        var person = PersonInput()
+        XCTAssertFalse(person.away(for: 180, now: 1_000))
+        person.read(.keys, hid: 990)
+        XCTAssertFalse(person.away(for: 180, now: 1_000))
+    }
 }

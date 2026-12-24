@@ -4,6 +4,7 @@
 // in en, ko, pl and zh.
 
 import { describe, expect, it } from 'vitest';
+import { BOT_EVERYDAY_SKILL_NAMES } from '../../../../shared/botEverydaySkills';
 import { en } from '../../../i18n/locales/en';
 import { skillStateText, skillUsageText, sortSkillsForProfile } from '../BotSkills';
 import type { BotSkillView } from '../../../../shared/botSkill';
@@ -55,8 +56,13 @@ describe('bot profile: skills', () => {
     expect(keys.length).toBe(11);
     for (const locale of [ko, pl, zh] as Record<string, string>[]) for (const k of keys) expect(locale[k], k).toBeTruthy();
     const usage = Object.keys(en).filter((k) => k.startsWith('bots.skills.'));
-    expect(usage).toEqual(['bots.skills.lastUsed', 'bots.skills.neverUsed', 'bots.skills.stale', 'bots.skills.staleHint', 'bots.skills.holdsKey', 'bots.skills.holdsKeyHint',
-      ...['teach', 'teachHint', 'teachStart', 'viewApproved', 'viewProposed', 'viewChanged', 'viewProposedChanged', 'viewArchived', 'viewFailed'].map((k) => `bots.skills.${k}`)]);
+    expect(usage).toEqual(['bots.skills.lastUsed', 'bots.skills.neverUsed', 'bots.skills.stale', 'bots.skills.staleHint', 'bots.skills.holdsKey', 'bots.skills.holdsKeyHint', 'bots.skills.notForWorkers', 'bots.skills.notForWorkersHint',
+      ...['teach', 'teachHint', 'teachStart', 'viewApproved', 'viewProposed', 'viewChanged', 'viewProposedChanged', 'viewArchived', 'viewFailed',
+        'readyMade', 'readyMadeHint', 'offer', 'offerNamed', 'offered', 'offerFailed', 'openChat', 'try', 'tryHint'].map((k) => `bots.skills.${k}`)]);
     for (const locale of [ko, pl, zh] as Record<string, string>[]) for (const k of usage) expect(locale[k], k).toBeTruthy();
+    // Each everyday skill has a name, a line and an example sentence.
+    for (const locale of [en, ko, pl, zh] as Record<string, string>[]) {
+      for (const n of BOT_EVERYDAY_SKILL_NAMES) for (const k of ['title', 'line', 'try']) expect(locale[`bots.everyday.${n}.${k}`], `${n}.${k}`).toBeTruthy();
+    }
   });
 });

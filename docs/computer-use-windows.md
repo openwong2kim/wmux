@@ -282,7 +282,17 @@ section); that result says `delivery: "foreground"`. A posted one says
   the target thread's input (`AttachThreadInput`), holds the modifiers in
   that thread's key state (`SetKeyboardState`), posts the keys, waits until
   the target has asked for that many messages, and puts the state back and
-  detaches whatever happens. It does not do this when the target shares its
+  detaches whatever happens. Windows brings that key state up to date only
+  when the target handles a key, so a Ctrl the user pressed before in their
+  own window undid the hold and the letter was typed (one shortcut in five
+  while they used Ctrl now and then). The helper therefore sends the
+  modifiers alone first (an empty message changes nothing) and the key only
+  once the hold has lasted and no other modifier (Shift, Alt, the Windows
+  key) is down. If the user holds one for more than
+  300 ms, nothing is sent and the answer is `user_input_active`; if they come
+  to the app meanwhile, the step needs the front. A modifier they press in the
+  few milliseconds until the app has taken the key ends as an error that says
+  the letter may have been typed or another shortcut run. It does not do this when the target shares its
   input with the front window (the person's own keys would be held too), or
   does not answer within 300 ms; those go the real way. A target that does not
   answer for 2 s, or that the person brings to the front meanwhile, ends as an
@@ -896,6 +906,28 @@ the user had in front gets it back once the action is done (Core
     but the browser goes behind. The taskbar or Alt+Tab gets it, and the guard
     leaves it in front then. What the person types in the moment before the
     front is back goes to the other program.
+- **When the user lends it only while away** (`awayMs`), the helper keeps the
+  time of the last input that was not its own (`OwnInputLedger.PersonIdle`),
+  read before each of its own, as `GetLastInputInfo` holds only the latest.
+  - With the person there, `allow` answers `front_not_allowed` before anything
+    is sent, and `refuse` works as with `neverFront`.
+  - While they are away, `GiveBack.RequireAway` asks again before every batch
+    of real input, every accessibility call and every change of the front.
+    Batches follow each other within one tick of the clock, which hides the
+    person's input in between, so it also looks for a key or button that is
+    down and that the action did not press, and for a cursor that keeps
+    moving elsewhere (`Input.PersonActs`). A key both
+    press shows once the action has ended.
+  - `AwayFront` remembers the window that was in front at the first action
+    after they left. At their first input it gives that window the front, if a
+    program an agent worked in has it: within 50 ms between two actions, or as
+    soon as the running one has stopped. `FrontKeeper` then watches for 3 s.
+    The helper stays as long as wmux does once it was used like this, since
+    the person may be away for hours, and gives the front back when it ends.
+  - Limits: wmux quitting while the screen is locked leaves the front as it is.
+    A single press of theirs during an accessibility call reads as the
+    call's own; the next one counts. Their first key can still go to the
+    agent's program.
 
 ## Measuring background clicks
 

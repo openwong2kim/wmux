@@ -1169,10 +1169,11 @@ export default function AppLayout() {
       dragCounterRef.current = 0;
 
       const state = useStore.getState();
-      // The Bots page: a drop is photos for its open composer, never a path
+      // The Bots page: a drop is for its open composer (photos, or files
+      // for the bot's work folder), never a path
       // typed into a pane the page covers.
       if (state.appRoute === 'bots') {
-        deliverBotsDrop(paths);
+        deliverBotsDrop(paths, registerDrop);
         return;
       }
       const ws = state.workspaces.find((w) => w.id === state.activeWorkspaceId);
