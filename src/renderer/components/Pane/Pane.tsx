@@ -1224,7 +1224,8 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       )}
       {/* #645 — drop indicator. Drawn by the pane being hovered, not by the
           one being dragged, so it lands in the right coordinate space with no
-          overlay layer. Steel accent (navigation), a thin edge line, no wash —
+          overlay layer. A file dragged in from outside outlines the pane that
+          will take it the same way (useFileDrop). Steel accent (navigation), a thin edge line, no wash —
           DESIGN.md's two-accent grammar reserves amber for alive/attention. */}
       {dropIndicator && (
         <div
@@ -1972,7 +1973,7 @@ export function SplitSurfaceView({
           className={`w-px bg-[var(--border-soft)] hover:bg-[var(--accent-blue)] transition-colors cursor-col-resize${expanded ? ' hidden' : ''}`}
         />
 
-        <Panel id={split.workPanelId} defaultSize={50} minSize={20}>
+        <Panel id={split.workPanelId} defaultSize={50} minSize={20} data-split-work="">
           <div className="h-full w-full min-h-0 min-w-0 relative overflow-clip">
             {split.works.map((surface) => renderSurface(surface, surface.id === split.shownWorkId))}
           </div>
