@@ -127,6 +127,8 @@ function parse(raw: unknown): Data | null {
 export class BotFileRecords {
   /** null: not read yet, or not readable (asked again at the next call). */
   private data: Data | null = null;
+  /** `data` holds moves that are not on disk yet. */
+  private unsaved = false;
 
   constructor(private readonly wmuxDir: string, private readonly now: () => number = Date.now) {}
 
@@ -154,6 +156,7 @@ export class BotFileRecords {
         marked: [...next.marked],
       }, { durable: true });
       this.data = next;
+      this.unsaved = false;
       return true;
     } catch (err) {
       console.warn('[factory] bot files: the record could not be saved', err instanceof Error ? err.message : '');
@@ -282,7 +285,8 @@ export class BotFileRecords {
   }
 
   /** A file or folder moved within the work folder: its records go along,
-   *  and whatever was recorded at the new place is no more. */
+   *  and whatever was recorded at the new place is no more. Known at once;
+   *  on disk with the next save (saveMoved). */
   moved(botId: string, from: string, to: string): void {
     const d = this.load();
     const files = d?.bots.get(botId);
@@ -291,16 +295,33 @@ export class BotFileRecords {
     const under = (key: string, top: string): boolean => key === top || key.startsWith(`${top}/`);
     const next = new Map<string, BotFileRecord>();
     const going: BotFileRecord[] = [];
+    let gone = false;
     for (const [key, r] of files) {
       if (under(key, a)) going.push(r);
-      else if (!under(key, b)) next.set(key, r);
+      else if (under(key, b)) gone = true;
+      else next.set(key, r);
     }
+    if (going.length === 0 && !gone) return;
     const depth = a.split('/').length;
     for (const r of going) {
       const at = [...to.split(/[\\/]+/), ...r.path.split('/').slice(depth)].filter(Boolean).join('/');
       next.set(keyOf(at), { ...r, path: at });
     }
-    this.save({ ...d, bots: new Map(d.bots).set(botId, next) });
+    this.data = { ...d, bots: new Map(d.bots).set(botId, next) };
+    this.unsaved = true;
+  }
+
+  /** Put the moves on disk, once for all of a call's. What they carry of
+   *  outside text is there already, by content (remember). */
+  saveMoved(): void {
+    if (this.unsaved && this.data) this.save(this.data);
+  }
+
+  /** What the bot made takes up, of what is still where it is recorded. */
+  madeBytes(botId: string, root: string): number {
+    let n = 0;
+    for (const r of this.load()?.bots.get(botId)?.values() ?? []) if (r.made) n += fs.statSync(path.join(root, r.path), { throwIfNoEntry: false })?.size ?? 0;
+    return n;
   }
 
   /** Whether reading the file `abs` (`rel` below the bot's folder `root`)

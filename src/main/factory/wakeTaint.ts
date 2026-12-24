@@ -847,13 +847,15 @@ export function runningWakeAttended(botId: string): boolean {
 /** How the wake `botId` is running now may write in the bot's work folder
  *  (botFiles.ts); null: not at all. */
 export interface WakeWrites {
+  /** The wake's id. */
+  wake: string;
   /** The conversation has taken in outside text (its own web search, say):
    *  commands are off (runningWakeAttended), files are written under the
    *  narrower rules and recorded with the mark. */
   outside: boolean;
-  /** A routine's wake, by its id: nobody watches it, so the narrower rules
-   *  hold whatever the conversation took in, and a limit per wake. */
-  routine?: string;
+  /** A routine's wake: nobody watches it, so the narrower rules hold whatever
+   *  the conversation took in, and limits. */
+  routine?: true;
 }
 
 /** Nothing is written unless the wake is one the owner started
@@ -869,7 +871,18 @@ export function runningWakeWrites(botId: string): WakeWrites | null {
     const item = c.runningWake(botId)?.item;
     if (!item || (!ATTENDED_WAKE_KINDS.has(item.reason.kind) && item.reason.kind !== 'routine')) return null;
     if (c.taint.wakeTainted(item) !== false || conversationMaybeSignedIn(botId)) return null;
-    return { outside: conversationTainted(botId) !== false, ...(item.reason.kind === 'routine' ? { routine: item.id } : {}) };
+    return { wake: item.id, outside: conversationTainted(botId) !== false, ...(item.reason.kind === 'routine' ? { routine: true as const } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/** The id of the routine's wake `botId` is running now; null: none, or it
+ *  cannot be told. */
+export function runningRoutineWake(botId: string): string | null {
+  try {
+    const item = current?.runningWake(botId)?.item;
+    return item?.reason.kind === 'routine' ? item.id : null;
   } catch {
     return null;
   }

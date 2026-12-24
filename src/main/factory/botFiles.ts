@@ -29,7 +29,7 @@ import type { BotFileRecords, WriteEnd } from './botFileRecords';
 import { checkBotFolderPath, type BotFolderCheck, type BotFolderDeps } from './botFolderPath';
 import { evaluateBotRepoRead } from './botRepoRead';
 import { conversationMaybeSignedIn, markConversationSaved, signedInRefusal } from './conversationMarks';
-import { runningWakeWrites, type WakeWrites } from './wakeTaint';
+import { runningRoutineWake, runningWakeWrites, type WakeWrites } from './wakeTaint';
 import { keepBeforeCommand } from './botCommandChanges';
 
 export const BOT_FILE_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', 'Write', 'Edit'];
@@ -177,22 +177,25 @@ function editedContent(abs: string, input: Record<string, unknown>): string | un
 }
 
 /** Whether the narrower rules hold: new files, and ones the bot made. */
-export const strict = (w: WakeWrites): boolean => w.outside || w.routine !== undefined;
+export const strict = (w: WakeWrites): boolean => w.outside || w.routine === true;
 
 const narrower = (w: WakeWrites): string => (w.outside ? 'this conversation has taken in outside text' : 'this is a routine, with nobody watching');
 
-/** What a routine may write in one wake. */
-export const ROUTINE_WRITE_LIMITS = Object.freeze({ FILES: 20, BYTES: 5 * 1024 * 1024 });
+/** What a routine may write: each time it runs, and in all (what the bot made
+ *  and is still in its folder). */
+export const ROUTINE_WRITE_LIMITS = Object.freeze({ FILES: 20, BYTES: 5 * 1024 * 1024, TOTAL: 1024 * 1024 * 1024 });
 const routineWrites = new Map<string, { files: number; bytes: number }>();
 
 /** Count one write of a routine's wake; why it is one too many, or null. */
-export function overWakeLimit(w: WakeWrites, bytes: number, files = 1): string | null {
-  if (w.routine === undefined) return null;
-  const had = routineWrites.get(w.routine) ?? { files: 0, bytes: 0 };
-  const now = { files: had.files + files, bytes: had.bytes + bytes };
-  if (now.files > ROUTINE_WRITE_LIMITS.FILES || now.bytes > ROUTINE_WRITE_LIMITS.BYTES) return `a routine writes at most ${ROUTINE_WRITE_LIMITS.FILES} files and ${ROUTINE_WRITE_LIMITS.BYTES / 1024 / 1024} MB each time it runs`;
-  routineWrites.delete(w.routine);
-  routineWrites.set(w.routine, now);
+export function overWakeLimit(ctx: Pick<BotFilesContext, 'botId' | 'folder' | 'records'>, w: WakeWrites, bytes: number): string | null {
+  if (!w.routine) return null;
+  const mb = 1024 * 1024;
+  const had = routineWrites.get(w.wake) ?? { files: 0, bytes: 0 };
+  const now = { files: had.files + 1, bytes: had.bytes + bytes };
+  if (now.files > ROUTINE_WRITE_LIMITS.FILES || now.bytes > ROUTINE_WRITE_LIMITS.BYTES) return `a routine writes at most ${ROUTINE_WRITE_LIMITS.FILES} files and ${ROUTINE_WRITE_LIMITS.BYTES / mb} MB each time it runs`;
+  if (bytes > 0 && ctx.records.madeBytes(ctx.botId, ctx.folder) + bytes > ROUTINE_WRITE_LIMITS.TOTAL) return `the files this bot made fill ${ROUTINE_WRITE_LIMITS.TOTAL / mb / 1024} GB, the most its routines may; the owner can remove some`;
+  routineWrites.delete(w.wake);
+  routineWrites.set(w.wake, now);
   for (const id of routineWrites.keys()) {
     if (routineWrites.size <= 200) break;
     routineWrites.delete(id);
@@ -202,22 +205,22 @@ export function overWakeLimit(w: WakeWrites, bytes: number, files = 1): string |
 
 let routineNotice: ((botId: string, wakeId: string, reason: string) => void) | null = null;
 
-/** Where a routine's refused write is said to the owner (workFolder.rpc.ts). */
+/** Where a routine's refused write is said to the owner (workFolder.rpc.ts); it
+ *  shows one line per wake. */
 export function setRoutineWriteNotice(fn: typeof routineNotice): void {
   routineNotice = fn;
 }
 
-/** A refusal the bot is told, and for a routine the owner too: nobody watches
- *  it, and a daily note that stopped would go unseen. */
-export function refusedWrite(ctx: Pick<BotFilesContext, 'botId'>, w: WakeWrites, reason: string): { ok: false; reason: string } {
-  if (w.routine !== undefined) {
-    try {
-      routineNotice?.(ctx.botId, w.routine, reason);
-    } catch {
-      /* the bot is told */
-    }
+/** A write that was refused in a routine's wake is said to the owner too:
+ *  nobody watches it, and a daily note that stopped would go unseen. */
+export function sayRoutineRefusal(botId: string, reason: string): void {
+  const wake = runningRoutineWake(botId);
+  if (wake === null) return;
+  try {
+    routineNotice?.(botId, wake, reason);
+  } catch {
+    /* the bot is told */
   }
-  return { ok: false, reason };
 }
 
 /** How the running wake may write, or why not. */
@@ -233,6 +236,12 @@ export function wakeWrites(ctx: Pick<BotFilesContext, 'botId' | 'writes'>): { ok
 }
 
 export async function decideBotFileTool(toolName: string, input: Record<string, unknown>, ctx: BotFilesContext): Promise<BotFilesDecision> {
+  const d = await decide(toolName, input, ctx);
+  if (!d.ok && (toolName === 'Write' || toolName === 'Edit')) sayRoutineRefusal(ctx.botId, d.reason);
+  return d;
+}
+
+async function decide(toolName: string, input: Record<string, unknown>, ctx: BotFilesContext): Promise<BotFilesDecision> {
   if (!folderInPlace(ctx)) return { ok: false, reason: FOLDER_MOVED };
   if (toolName === 'Grep' || toolName === 'Glob') {
     const given = input.path === undefined ? ctx.folder : workPath(input.path, ctx);
@@ -257,7 +266,7 @@ export async function decideBotFileTool(toolName: string, input: Record<string, 
   const w = wakeWrites(ctx);
   if (!w.ok) return w;
   const { may } = w;
-  const refuse = (reason: string): BotFilesDecision => refusedWrite(ctx, may, reason);
+  const refuse = (reason: string): BotFilesDecision => ({ ok: false, reason });
   if (!at.ok) return { ok: false, reason: `${String(input.file_path)}: ${at.reason}` };
   const rel = below(ctx.folder, at.real) as string;
   const content = toolName === 'Write' ? input.content : undefined;
@@ -282,7 +291,7 @@ export async function decideBotFileTool(toolName: string, input: Record<string, 
       return refuse(`${rel}: it could not be read`);
     }
   }
-  const over = overWakeLimit(may, Buffer.byteLength(after ?? ''));
+  const over = overWakeLimit(ctx, may, Buffer.byteLength(after ?? ''));
   if (over) return refuse(over);
   const call = ctx.records.writing(ctx.botId, rel, at.real, {
     // What an Edit leaves in place may be outside text that came by a copy.

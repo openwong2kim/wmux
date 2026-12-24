@@ -1,15 +1,18 @@
 // ─── What a bot's command would overwrite or delete ────────────────────────
 //
 // Write and Edit keep the owner's version of a file before they change it
-// (botFileCopies.ts). A command changes files too: `mv` and `cp` onto a name
-// that is taken, a redirect (`>`), `rm`. Main reads the approved line
-// (botCommandFloor.ts) before it runs: a file it would write over is kept the
-// same way, unless it is as the bot left it, and `rm` deletes only files the
-// bot made itself (the owner's go to the Trash, with folder_move).
-//
-// What the line does is worked out from the folder as it is now, so a line
-// that writes over, or deletes, what an earlier part of it moved or made is
-// refused: its content could be the owner's, at a place main did not look.
+// (botFileCopies.ts). A command changes files too. Main reads the approved
+// line (botCommandFloor.ts) before it runs:
+//   - a redirect (`>`) onto a file that is not as the bot left it: the file is
+//     kept the same way first;
+//   - `rm` deletes only files the bot made itself (the owner's go to the
+//     Trash, with folder_move);
+//   - `mv` and `cp` run in one small form only, in which they cannot write
+//     over anything: one plain command on its line, a few options, sources
+//     named plainly, and a target that is not there yet, or a folder that
+//     holds none of their names. What a freer form would hit depends on the
+//     system's own mv and cp, and on what the line did before; folder_move
+//     does the rest, and never overwrites.
 //
 // Not covered: a program the owner allowed (an owner rule) changes what it
 // likes, as it reads what it likes.
@@ -21,109 +24,69 @@ import { keepOwnersVersion } from './botFileCopies';
 import { toFile, type BotFilesContext } from './botFiles';
 import { checkBotFolderPath } from './botFolderPath';
 
-/** Files looked at when a folder is copied onto another. */
-const WALK_MAX = 2000;
-
-const keyOf = (p: string): string => p.normalize('NFC').toLowerCase();
-
-/** The words that are not options. */
-function operands(args: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let k = 0; k < args.length; k += 1) {
-    if (args[k] === '--') return [...out, ...args.slice(k + 1)];
-    if (args[k] === '-' || !args[k].startsWith('-')) out.push(args[k]);
-  }
-  return out;
-}
-
-const isDir = (p: string): boolean => {
-  try {
-    return fs.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-};
+const USE_FOLDER_MOVE = 'use folder_move: it makes the folders on the way and overwrites nothing';
+const MOVE_OPTIONS = /^-[RrpafnviI]+$/;
 
 class Refused extends Error {}
+
+const there = (p: string): fs.Stats | null => fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+
+/** Refuse a line with an `mv` or `cp` outside the small form (file header). */
+function checkMove(commands: readonly SimpleCommand[], at: (word: string) => string): void {
+  const c = commands.find((x) => x.argv[0] === 'mv' || x.argv[0] === 'cp');
+  if (!c) return;
+  const name = c.argv[0];
+  if (commands.length > 1 || c.redirects.length > 0) throw new Refused(`${name} runs only alone on its line; ${USE_FOLDER_MOVE}`);
+  const words = c.argv.slice(1);
+  const first = words.findIndex((w) => !w.startsWith('-'));
+  const options = first < 0 ? words : words.slice(0, first);
+  const names = first < 0 ? [] : words.slice(first);
+  if (!options.every((o) => MOVE_OPTIONS.test(o)) || names.length < 2 || names.some((w) => w.startsWith('-'))) throw new Refused(`${name} runs with plain options before its names only; ${USE_FOLDER_MOVE}`);
+  const target = names[names.length - 1];
+  const sources = names.slice(0, -1);
+  // `src/` and `src/.` mean the contents of src to some systems' cp.
+  if (sources.some((w) => /(^|[\\/])\.?$/.test(w))) throw new Refused(`${name} takes files and folders by their name, without a slash or a dot at the end; ${USE_FOLDER_MOVE}`);
+  const dest = at(target);
+  const st = there(dest);
+  if (!st) {
+    if (sources.length > 1 || /[\\/]$/.test(target)) throw new Refused(`${target} is no folder yet; ${USE_FOLDER_MOVE}`);
+    return;
+  }
+  if (!st.isDirectory()) throw new Refused(`${target} is taken; ${USE_FOLDER_MOVE}`);
+  const seen = new Set<string>();
+  for (const w of sources) {
+    const base = path.basename(at(w));
+    const key = base.normalize('NFC').toLowerCase();
+    // The disk itself says whether the name is taken, in any spelling it folds.
+    if (seen.has(key) || there(path.join(dest, base))) throw new Refused(`${target} would hold two files named ${base}; ${USE_FOLDER_MOVE}`);
+    seen.add(key);
+  }
+}
 
 /** Keep the owner's version of every file `commands` would write over. Why the
  *  line does not run, or null. */
 export function keepBeforeCommand(commands: readonly SimpleCommand[], ctx: BotFilesContext): string | null {
-  const made = new Set<string>();
-  const newDirs = new Set<string>();
-  const keep: string[] = [];
-
   const at = (word: string): string => {
     const r = checkBotFolderPath(word, ctx.folder, ctx.fs, { directory: true });
     if (!r.ok) throw new Refused(`${word}: ${r.reason}`);
     return r.real;
   };
   const rel = (p: string): string => path.relative(ctx.folder, p);
-  /** Whether an earlier part of the line put something at `p` or above it. */
-  const madeHere = (p: string): boolean => {
-    for (let k = keyOf(p); ; k = path.dirname(k)) {
-      if (made.has(k)) return true;
-      if (path.dirname(k) === k) return false;
-    }
-  };
-  const over = (p: string): void => {
-    if (madeHere(p)) throw new Refused(`${rel(p)}: one line does not write over what it moved or made itself; do it in two`);
-    if (fs.existsSync(p) && !isDir(p) && !ctx.records.leftSo(ctx.botId, rel(p), p)) keep.push(p);
-    made.add(keyOf(p));
-  };
-  /** The files of `from` that would land on ones of `to`. */
-  const overFolder = (from: string, to: string): void => {
-    let left = WALK_MAX;
-    const queue = [''];
-    for (let d = queue.pop(); d !== undefined; d = queue.pop()) {
-      for (const e of fs.readdirSync(path.join(from, d), { withFileTypes: true })) {
-        left -= 1;
-        if (left < 0) throw new Refused(`${rel(from)} holds too many files to look at; use folder_move`);
-        const below = path.join(d, e.name);
-        if (e.isDirectory()) queue.push(below);
-        else if (fs.existsSync(path.join(to, below))) over(path.join(to, below));
-      }
-    }
-  };
-
-  const one = (c: SimpleCommand): void => {
-    for (const r of c.redirects.filter(toFile)) over(at(r.target));
-    const words = operands(c.argv.slice(1));
-    switch (c.argv[0]) {
-      case 'mkdir':
-        for (const w of words) for (let p = at(w); p !== ctx.folder && path.dirname(p) !== p; p = path.dirname(p)) newDirs.add(keyOf(p));
-        return;
-      case 'touch':
-        for (const w of words) if (!fs.existsSync(at(w))) made.add(keyOf(at(w)));
-        return;
-      case 'rm':
-        for (const w of words) {
-          const p = at(w);
-          if (madeHere(p)) throw new Refused(`${w}: one line does not delete what it moved or made itself`);
-          if (fs.existsSync(p) && !ctx.records.ownUnchanged(ctx.botId, rel(p), p)) throw new Refused(`${w} is not a file you made (or somebody changed it since), so rm does not delete it; put it into the Trash with folder_move`);
-        }
-        return;
-      case 'mv':
-      case 'cp': {
-        if (words.length < 2) return;
-        const last = words[words.length - 1];
-        const dest = at(last);
-        const into = words.length > 2 || /[\\/]$/.test(last) || isDir(dest) || newDirs.has(keyOf(dest));
-        for (const w of words.slice(0, -1)) {
-          const from = at(w);
-          const to = into ? path.join(dest, path.basename(from)) : dest;
-          if (keyOf(from) === keyOf(to)) continue;
-          if (isDir(from) && isDir(to)) overFolder(from, to);
-          else over(to);
-        }
-        return;
-      }
-      default:
-    }
-  };
-
   try {
-    for (const c of commands) one(c);
+    checkMove(commands, at);
+    const keep = new Set<string>();
+    for (const c of commands) {
+      for (const r of c.redirects.filter(toFile)) {
+        const p = at(r.target);
+        if (there(p) && !ctx.records.leftSo(ctx.botId, rel(p), p)) keep.add(p);
+      }
+      if (c.argv[0] !== 'rm') continue;
+      for (const w of c.argv.slice(1).filter((x) => !x.startsWith('-'))) {
+        const p = at(w);
+        if (there(p) && !ctx.records.ownUnchanged(ctx.botId, rel(p), p)) throw new Refused(`${w} is not a file you made (or somebody changed it since), so rm does not delete it; put it into the Trash with folder_move`);
+      }
+      if (c.argv.includes('--')) throw new Refused('rm takes its files without --');
+    }
     for (const p of keep) {
       const failed = keepOwnersVersion(ctx.wmuxDir, ctx.botId, rel(p), p);
       if (failed) return `${rel(p)} would be written over: ${failed}`;

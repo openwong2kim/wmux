@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { FOLDER_MOVE_LIMITS, type FolderMoveResult } from '../../shared/botWorkFolder';
-import { FOLDER_MOVED, folderInPlace, outsideNameRefusal, overWakeLimit, refusedWrite, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
+import { FOLDER_MOVED, folderInPlace, outsideNameRefusal, overWakeLimit, sayRoutineRefusal, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
 import { checkBotFolderPath } from './botFolderPath';
 
 type Refusal = Extract<FolderMoveResult, { ok: false }>;
@@ -41,13 +41,23 @@ const lstat = (p: string): fs.Stats | null => fs.lstatSync(p, { throwIfNoEntry: 
  *  which fails when the name is taken. */
 function renameNew(from: string, to: string, isFile: boolean): void {
   if (isFile) {
+    let linked = false;
     try {
       fs.linkSync(from, to);
-      fs.unlinkSync(from);
-      return;
+      linked = true;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err;
       // No hard links on this file system.
+    }
+    if (linked) {
+      try {
+        fs.unlinkSync(from);
+      } catch (err) {
+        // Open in a program, on Windows: it stays under its old name alone.
+        fs.unlinkSync(to);
+        throw err;
+      }
+      return;
     }
   }
   if (lstat(to)) throw Object.assign(new Error('taken'), { code: 'EEXIST' });
@@ -58,18 +68,36 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
   const req = parse(raw);
   if (!req) return { ok: false, code: 'invalid_argument', message: `give moves ({ from, to }) or trash (paths), at most ${FOLDER_MOVE_LIMITS.ITEMS} together` };
   const w = wakeWrites(ctx);
-  if (!w.ok) return { ok: false, code: 'not_authorized', message: w.reason };
-  const { may } = w;
+  if (!w.ok) {
+    sayRoutineRefusal(ctx.botId, w.reason);
+    return { ok: false, code: 'not_authorized', message: w.reason };
+  }
+  let { may } = w;
   const moved: Array<{ from: string; to: string }> = [];
   const trashed: string[] = [];
   const done = () => ({ ...(moved.length ? { moved } : {}), ...(trashed.length ? { trashed } : {}) });
-  const stop = (reason: string): Refusal => ({ ok: false, code: 'stopped', message: refusedWrite(ctx, may, reason).reason, ...done() });
+  const stop = (reason: string): Refusal => {
+    ctx.records.saveMoved();
+    sayRoutineRefusal(ctx.botId, reason);
+    return { ok: false, code: 'stopped', message: reason, ...done() };
+  };
+  /** Asked again before every item: the owner may have stopped the turn, or
+   *  the conversation taken in something, since the last one. */
+  const stillMay = (): string | null => {
+    const again = wakeWrites(ctx);
+    if (!again.ok) return again.reason;
+    if (again.may.wake !== may.wake) return 'this turn is over';
+    may = again.may;
+    return null;
+  };
   const relOf = (p: string): string => path.relative(ctx.folder, p).split(path.sep).join('/');
 
   /** The file or folder to move, or why it is not. */
-  const source = (given: string): { ok: true; real: string; rel: string; isFile: boolean } | { ok: false; reason: string } => {
+  const source = (given: string): { ok: true; real: string; rel: string; st: fs.Stats } | { ok: false; reason: string } => {
+    const over = stillMay();
+    if (over) return { ok: false, reason: over };
     if (!folderInPlace(ctx)) return { ok: false, reason: FOLDER_MOVED };
-    const at = checkBotFolderPath(workPath(given, ctx), ctx.folder, ctx.fs, { directory: true });
+    const at = checkBotFolderPath(workPath(given, ctx), ctx.folder, ctx.fs, { directory: true, linked: true });
     if (!at.ok) return { ok: false, reason: `${given}: ${at.reason}` };
     const st = lstat(at.real);
     if (!st) return { ok: false, reason: `${given}: there is nothing by that name` };
@@ -80,15 +108,15 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
     }
     // A file known by its path alone is known by its content from here on.
     if (!ctx.records.remember(ctx.botId, ctx.folder, at.real)) return { ok: false, reason: `${rel}: wmux could not look at it` };
-    return { ok: true, real: at.real, rel, isFile: st.isFile() };
+    return { ok: true, real: at.real, rel, st };
   };
 
   for (const m of req.moves) {
     const from = source(m.from);
     if (!from.ok) return stop(from.reason);
     const mapped = String(workPath(m.to, ctx));
-    let to = checkBotFolderPath(mapped, ctx.folder, ctx.fs, { directory: true });
-    if (to.ok && (/[\\/]$/.test(m.to) || lstat(to.real)?.isDirectory()) && to.real !== from.real) to = checkBotFolderPath(path.join(to.real, path.basename(from.real)), ctx.folder, ctx.fs, { directory: true });
+    let to = checkBotFolderPath(mapped, ctx.folder, ctx.fs, { directory: true, linked: true });
+    if (to.ok && (/[\\/]$/.test(m.to) || lstat(to.real)?.isDirectory()) && to.real !== from.real) to = checkBotFolderPath(path.join(to.real, path.basename(from.real)), ctx.folder, ctx.fs, { directory: true, linked: true });
     if (!to.ok) return stop(`${m.to}: ${to.reason}`);
     // The same file in another spelling (`a.md` to `A.md`): the path check
     // answers with the name on the disk.
@@ -102,18 +130,24 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
     }
     if (to.real.startsWith(from.real + path.sep)) return stop(`${from.rel}: a folder is not moved into itself`);
     const there = lstat(to.real);
-    const same = there !== null && there.ino === lstat(from.real)?.ino && from.rel.toLowerCase() === rel.toLowerCase();
-    if (there && !same) return stop(`${rel} is taken; nothing is overwritten`);
+    const sameFile = there !== null && there.ino === from.st.ino && there.dev === from.st.dev;
+    // Both names, one file: wmux ended between the two halves of this move.
+    const half = sameFile && from.st.isFile() && Number(from.st.nlink) === 2 && from.rel !== rel;
+    // The same name in another spelling.
+    const same = sameFile && !half && from.rel.toLowerCase() === rel.toLowerCase();
+    if (!half && from.st.isFile() && Number(from.st.nlink) > 1) return stop(`${from.rel}: it is a hard link`);
+    if (there && !same && !half) return stop(`${rel} is taken; nothing is overwritten`);
     if (from.rel === rel) continue;
-    const over = overWakeLimit(may, 0);
+    const over = overWakeLimit(ctx, may, 0);
     if (over) return stop(over);
     try {
       fs.mkdirSync(path.dirname(to.real), { recursive: true });
-      if (same) fs.renameSync(from.real, to.real);
-      else renameNew(from.real, to.real, from.isFile);
+      if (half) fs.unlinkSync(from.real);
+      else if (same) fs.renameSync(from.real, to.real);
+      else renameNew(from.real, to.real, from.st.isFile());
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      return stop(code === 'EEXIST' ? `${rel} is taken; nothing is overwritten` : `${from.rel} could not be moved (${code ?? 'error'})`);
+      return stop(code === 'EEXIST' ? `${rel} is taken; nothing is overwritten` : code === 'EBUSY' || code === 'EPERM' || code === 'EACCES' ? `${from.rel} could not be moved: a program has it open, or it is protected` : `${from.rel} could not be moved (${code ?? 'error'})`);
     }
     ctx.records.moved(ctx.botId, from.rel, rel);
     moved.push({ from: from.rel, to: rel });
@@ -121,7 +155,8 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
   for (const given of req.trash) {
     const it = source(given);
     if (!it.ok) return stop(it.reason);
-    const over = overWakeLimit(may, 0);
+    if (it.st.isFile() && Number(it.st.nlink) > 1) return stop(`${it.rel}: it is a hard link`);
+    const over = overWakeLimit(ctx, may, 0);
     if (over) return stop(over);
     try {
       await ctx.trash(it.real);
@@ -130,5 +165,6 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
     }
     trashed.push(it.rel);
   }
+  ctx.records.saveMoved();
   return { ok: true, ...done() };
 }

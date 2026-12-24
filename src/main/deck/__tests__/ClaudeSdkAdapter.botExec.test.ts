@@ -346,8 +346,13 @@ describe('bot options with commands', () => {
     expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(dir, 'work', 'Other.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
     expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(work, 'a.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
     expect(JSON.stringify(o.settings)).toContain(`${work}/**/.env`);
+    expect(o.allowedTools).toContain('mcp__wmux__folder_move');
     folderMade = { ok: false, reason: 'no' };
-    expect((await botOptions({ exec: true })).tools).toEqual([]);
+    const none = await botOptions({ exec: true });
+    expect(none.tools).toEqual([]);
+    // Nor the tool that sorts it.
+    expect(none.allowedTools).not.toContain('mcp__wmux__folder_move');
+    expect(none.disallowedTools).toContain('mcp__wmux__folder_move');
   });
 
   it('the sandbox\'s network request and any tool the bot does not hold are refused, and logged', async () => {
