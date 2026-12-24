@@ -74,6 +74,10 @@ export function mapGhPrView(json: GhPrViewJson): PrStatus | null {
     let failing = false;
     let cancelled = false;
     let pending = false;
+    // Beside a cancelled check: one that runs (not one that waits for a person),
+    // and one that ended badly in another way.
+    let running = false;
+    let bad = false;
     for (const c of rollup) {
       const conclusion = (c.conclusion ?? c.state ?? '').toUpperCase();
       const status = (c.status ?? '').toUpperCase();
@@ -83,10 +87,13 @@ export function mapGhPrView(json: GhPrViewJson): PrStatus | null {
         cancelled = true;
       } else if (conclusion === 'PENDING' || (status && status !== 'COMPLETED')) {
         pending = true;
+        if (status !== 'WAITING') running = true;
+      } else if (conclusion === 'STARTUP_FAILURE' || conclusion === 'ACTION_REQUIRED' || conclusion === 'STALE') {
+        bad = true;
       }
     }
     checks = failing || cancelled ? 'failing' : pending ? 'pending' : 'passing';
-    if (cancelled && !failing) cancelledAlone = pending ? 'running' : 'settled';
+    if (cancelled && !failing && !bad) cancelledAlone = running ? 'running' : 'settled';
   }
   const status: PrStatus = { number: json.number, state, checks, url: json.url };
   if (cancelledAlone) status.cancelled = cancelledAlone;

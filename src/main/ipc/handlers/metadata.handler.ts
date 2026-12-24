@@ -542,7 +542,9 @@ export function registerMetadataHandlers(
     (e) => toOwner('pr.checks_passed', e),
     // Not a failed push: no fix cycle is counted. A PR whose nudges are paused stays quiet.
     (e) => {
-      if (prFixCycles === fixCycles && !fixCycles.state(e.url)?.paused) nudgeCi(e, true);
+      if (prFixCycles !== fixCycles || fixCycles.state(e.url)?.paused) return false;
+      nudgeCi(e, true);
+      return true;
     },
   );
   prCiTodos = new PrCiTodos(

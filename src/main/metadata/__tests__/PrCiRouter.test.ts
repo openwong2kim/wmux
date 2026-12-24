@@ -163,10 +163,11 @@ describe('PrCiRouter — merged, closed and cancelled', () => {
   const HEAD = 'aaa1111';
   function rig(resolve: () => string | null = () => 'ws-1') {
     const said: string[] = [];
+    const paused = { on: false };
     const log = (what: string) => (e: PrCiEmit) => { said.push(`${what} ${e.headSha}`); };
-    const router = new PrCiRouter(resolve, log('failed'), log('passed'), log('cancelled'));
+    const router = new PrCiRouter(resolve, log('failed'), log('passed'), (e) => { if (!paused.on) log('cancelled')(e); return !paused.on; });
     const see = (checks: PrStatus['checks'], over: Partial<PrStatus> = {}) => router.note('ptyA', pr(checks, { headSha: HEAD, ...over }));
-    return { router, said, see };
+    return { router, said, see, paused };
   }
   const cancelled = (how: PrStatus['cancelled']) => ({ cancelled: how });
 
@@ -203,6 +204,16 @@ describe('PrCiRouter — merged, closed and cancelled', () => {
     await see('passing');
     await see('failing');
     expect(said).toEqual([`cancelled ${HEAD}`, `failed ${HEAD}`, `passed ${HEAD}`, `failed ${HEAD}`]);
+  });
+
+  it('tells it after a pause in which nobody was told', async () => {
+    const { said, see, paused } = rig();
+    paused.on = true;
+    await see('failing', cancelled('settled'));
+    paused.on = false;
+    await see('failing', cancelled('settled'));
+    await see('failing', cancelled('settled'));
+    expect(said).toEqual([`cancelled ${HEAD}`]);
   });
 
   it('tries again when the workspace did not resolve', async () => {

@@ -14,7 +14,7 @@ import type { PrStatus } from '../../../../shared/types';
 const { handle, routers, emit, ownerEvent, toast, prGet } = vi.hoisted(() => ({
   prGet: vi.fn(),
   handle: vi.fn(),
-  routers: [] as Array<{ failing: (e: PrCiEmit) => void; cancelled: (e: PrCiEmit) => void }>,
+  routers: [] as Array<{ failing: (e: PrCiEmit) => void; cancelled: (e: PrCiEmit) => boolean }>,
   emit: vi.fn(),
   ownerEvent: vi.fn(),
   toast: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock('../../../metadata/PrCiRouter', () => ({
   PrCiRouter: class {
     note = vi.fn(async () => undefined);
     forget = vi.fn();
-    constructor(_resolve: unknown, failing: (e: PrCiEmit) => void, _passed: unknown, cancelled: (e: PrCiEmit) => void) {
+    constructor(_resolve: unknown, failing: (e: PrCiEmit) => void, _passed: unknown, cancelled: (e: PrCiEmit) => boolean) {
       routers.push({ failing, cancelled });
     }
   },
@@ -103,7 +103,7 @@ describe('the fix-cycle cap in the failing sink', () => {
 
   it('a cancelled check counts no cycle, says so in its own words, and stays quiet once nudges are paused', () => {
     const { failing, cancelled } = routers[0];
-    cancelled(red('a'));
+    expect(cancelled(red('a'))).toBe(true);
     cancelled(red('b'));
     cancelled(red('c'));
     expect(ownerEvent.mock.calls.map(([e]) => (e as { kind: string }).kind)).toEqual(Array(3).fill('pr.checks_cancelled'));
@@ -112,7 +112,7 @@ describe('the fix-cycle cap in the failing sink', () => {
     expect(ownerEvent).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'pr.ci_failed' }));
     failing(red('e')); // the cap: paused
     vi.clearAllMocks();
-    cancelled(red('f'));
+    expect(cancelled(red('f'))).toBe(false);
     expect(ownerEvent).not.toHaveBeenCalled();
     expect(prCiEmits()).toBe(0);
   });

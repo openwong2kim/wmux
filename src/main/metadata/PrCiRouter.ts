@@ -70,8 +70,9 @@ export class PrCiRouter {
      *  Fires once when the SAME open PR moves from pending/failing to passing
      *  — never on first sight, or every green PR would ring at startup. */
     private readonly emitPassed?: (e: PrCiEmit) => void,
-    /** Optional sink for a check that was cancelled while none failed or runs. */
-    private readonly emitCancelled?: (e: PrCiEmit) => void,
+    /** Optional sink for a check that was cancelled while none failed or runs.
+     *  False: it told nobody (nudges paused), so the head is offered again. */
+    private readonly emitCancelled?: (e: PrCiEmit) => boolean,
   ) {}
 
   /**
@@ -146,7 +147,8 @@ export class PrCiRouter {
     try {
       const workspaceId = await this.resolveWorkspaceId(ptyId);
       if (!workspaceId) throw new Error('unresolved');
-      this.emitCancelled({ workspaceId, ptyId, prNumber: pr.number, url: pr.url, ...(pr.headSha ? { headSha: pr.headSha } : {}) });
+      const sent = this.emitCancelled({ workspaceId, ptyId, prNumber: pr.number, url: pr.url, ...(pr.headSha ? { headSha: pr.headSha } : {}) });
+      if (!sent) told.delete(head);
     } catch {
       told.delete(head);
     }
