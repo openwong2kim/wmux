@@ -38,6 +38,7 @@ import { CONNECTOR_IPC } from '../shared/botConnector';
 import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
+import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
 import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
@@ -1754,6 +1755,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_BOT_SET_AVATAR, { botId, avatar }) as Promise<import('../shared/botCreate').FactoryBotAvatarSetResult>,
     suggestBotRepo: (workspaceId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_SUGGEST_REPO, { workspaceId }) as Promise<import('../shared/botCreate').FactoryBotRepoSuggestion>,
+    checkBotRepo: (folder: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_CHECK_REPO, { folder }) as Promise<import('../shared/botCreate').FactoryBotRepoSuggestion>,
     clearRemovedBot: (botId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_CLEAR_REMOVED, { botId }) as Promise<import('../shared/botCreate').FactoryBotClearRemovedResult>,
     getSettings: () => ipcRenderer.invoke(IPC.FACTORY_SETTINGS_GET) as Promise<import('../shared/factorySettings').FactorySettings>,
@@ -1957,6 +1960,19 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_COMMAND_IPC.allow, req) as Promise<import('../shared/botCommand').BotCommandSimpleResult>,
       removeRule: (req: import('../shared/botCommand').BotCommandRemoveRuleRequest) =>
         ipcRenderer.invoke(BOT_COMMAND_IPC.removeRule, req) as Promise<import('../shared/botCommand').BotCommandSimpleResult>,
+    },
+    // A bot's work folder (renderer/components/Bots/BotWorkFolder.tsx): main
+    // knows where it is; a drop is named by its token, never by a path.
+    workFolder: {
+      read: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.read, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderView>,
+      open: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.open, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+      put: (req: import('../shared/botWorkFolder').BotWorkFolderPutRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.put, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
+      putPhotos: (req: import('../shared/botWorkFolder').BotWorkFolderPhotosRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.putPhotos, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
+      restore: (req: { botId: string; id: string }) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.restore, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+      preview: (name: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.preview, { name }) as Promise<import('../shared/botWorkFolder').BotWorkPreview>,
+      root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
     },
     // Guest bots (renderer/components/Bots/guestBots.ts): an outside agent's
     // token comes back once, from create; nothing reads one back.

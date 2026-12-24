@@ -88,6 +88,7 @@ export function keepBeforeCommand(commands: readonly SimpleCommand[], ctx: BotFi
       if (c.argv.includes('--')) throw new Refused('rm takes its files without --');
     }
     for (const p of keep) {
+      if (!ctx.records.remember(ctx.botId, ctx.folder, p)) return `${rel(p)} would be written over, and wmux could not record what it holds; try again`;
       const failed = keepOwnersVersion(ctx.wmuxDir, ctx.botId, rel(p), p);
       if (failed) return `${rel(p)} would be written over: ${failed}`;
     }

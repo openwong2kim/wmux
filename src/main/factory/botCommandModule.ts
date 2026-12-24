@@ -166,6 +166,7 @@ export function botCommandIpcHandlers(getWindow: () => BrowserWindow | null, dep
         return {
           ok: true,
           available,
+          files: profile.engine.kind === 'claude-sdk',
           enabled: store.commandsEnabled(botId),
           entries: log.entries(botId).map(offer),
           rules: current.map((r) => ({ text: mask(botCommandRuleText(r)), anyArgs: r.anyArgs === true })),
