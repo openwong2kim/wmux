@@ -39,7 +39,7 @@ describe("ci.yml's changes job", () => {
   });
 
   it('packages nothing it calls no part of the app', () => {
-    const forge = fs.readFileSync(path.join(ROOT, 'forge.config.ts'), 'utf8');
+    const forge = fs.readFileSync(path.join(ROOT, 'forge.config.ts'), 'utf8').replace(/\r\n/g, '\n');
     const resources = [...(/extraResource: \[(.*)\],\n/.exec(forge)?.[1] ?? '').matchAll(/'\.\/([^']+)'/g)].map((m) => m[1]);
     expect(resources).toContain('examples/plugins/office');
     expect(resources.filter((file) => NOT_APP.test(file) || NOT_APP.test(`${file}/x`))).toEqual([]);
@@ -48,7 +48,10 @@ describe("ci.yml's changes job", () => {
   it('counts a moved file under both names, and asks for the e2e when the list is not complete', () => {
     expect(filter.run).toContain('.previous_filename');
     expect(filter.run).toContain('[ "$listed" -eq "$changed" ]');
-    expect(filter.run).toMatch(/if \[ "\$EVENT" != "pull_request" \]; then echo "app=true"/);
+    // Not a pull request, or one onto another branch than main: moved to main
+    // later, it would keep a check its new file list has not earned.
+    expect(filter.run).toContain('if [ "$EVENT" != "pull_request" ] || [ "$BASE" != "$DEFAULT_BRANCH" ]; then echo "app=true"');
+    expect(filter.env.BASE).toBe('${{ github.event.pull_request.base.ref }}');
   });
 
   it('decides runner and steps of both legs, and no answer means they run', () => {
