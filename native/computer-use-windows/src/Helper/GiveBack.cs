@@ -185,6 +185,7 @@ internal static unsafe class GiveBack
         // Nobody to wait for: RequireAway stops the action at their first input.
         if (!refuseForeground && awayMs == 0) WaitForUser();
         Input.ForgetPointerEnd();
+        if (scope.AwayMs > 0 && !refuseForeground) Input.WatchPerson();
         lock (Lock)
         {
             requiredAway = refuseForeground ? 0 : scope.AwayMs;

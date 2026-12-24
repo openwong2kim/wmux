@@ -905,8 +905,8 @@ the user had in front gets it back once the action is done (Core
     of real input, every accessibility call and every change of the front.
     Batches follow each other within one tick of the clock, which hides the
     person's input in between, so it also looks for a key or button that is
-    down and that the action did not press, and for a cursor that is neither
-    where it was nor where the action put it (`Input.PersonActs`). A key both
+    down and that the action did not press, and for a cursor that keeps
+    moving elsewhere (`Input.PersonActs`). A key both
     press shows once the action has ended.
   - `AwayFront` remembers the window that was in front at the first action
     after they left. At their first input it gives that window the front, if a

@@ -225,9 +225,19 @@ internal static unsafe class Input
 
     public static void ForgetPointerEnd()
     {
+        lock (Lock) lastPointerEnd = null;
+    }
+
+    /// <summary>
+    /// Before an action that may go on only while the person is away: what
+    /// PersonActs compares with. Not before others: reading a key clears its
+    /// "pressed since", which FrontKeeper still needs.
+    /// </summary>
+    public static void WatchPerson()
+    {
         lock (Lock)
         {
-            lastPointerEnd = null;
+            strayCursor = null;
             Array.Clear(ownKeys);
             ownPoints.Clear();
             for (int vk = 1; vk < downBefore.Length; vk++) downBefore[vk] = PInvoke.GetAsyncKeyState(vk) < 0;
@@ -241,6 +251,7 @@ internal static unsafe class Input
     private static readonly bool[] downBefore = new bool[255];
     private static System.Drawing.Point? cursorBefore;
     private static readonly HashSet<System.Drawing.Point> ownPoints = [];
+    private static System.Drawing.Point? strayCursor;
 
     // Keys that go down together: a side and its neutral code, and the two
     // mouse buttons, which can be swapped.
@@ -260,7 +271,9 @@ internal static unsafe class Input
 
     /// <summary>
     /// Between two batches: a key or button is down that the action did not
-    /// press, or the cursor is neither where it was nor where the action put it.
+    /// press, or the cursor moves: it is neither where it was nor where the
+    /// action put it, twice at different places. Once can be a program, which
+    /// sets it on the button of a dialog.
     /// </summary>
     public static bool PersonActs()
     {
@@ -272,7 +285,10 @@ internal static unsafe class Input
             }
             if (cursorBefore is not { } before || !PInvoke.GetCursorPos(out var now)) return false;
             bool Near(System.Drawing.Point p) => Math.Abs(now.X - p.X) <= 1 && Math.Abs(now.Y - p.Y) <= 1;
-            return !Near(before) && !ownPoints.Any(Near);
+            if (Near(before) || ownPoints.Any(Near)) return false;
+            bool moves = strayCursor is { } stray && !Near(stray);
+            strayCursor = now;
+            return moves;
         }
     }
 

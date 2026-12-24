@@ -50,11 +50,11 @@ enum OpenApp {
             _ = try? await launch(url, name: resolved.name)
             window = await waitForWindow(resolved, until: min(deadline, Date().addingTimeInterval(reopenWindowWait)))
         }
+        try AwayFront.shared.require()
         guard let window else {
             return ["app": resolved.json, "window": NSNull()]
         }
         let target = ControlTarget(pid: resolved.pid, windowID: window.id)
-        try AwayFront.shared.require()
         await Focus.bringForward(target, window: window.element)
         let fresh = Apps.windows(of: resolved).first(where: { $0.id == window.id }) ?? window
         return ["app": resolved.json, "window": fresh.json(appId: resolved.id, pid: resolved.pid)]
