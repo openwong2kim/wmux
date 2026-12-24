@@ -87,6 +87,21 @@ describe('BotStore', () => {
     again.load();
     expect(again.get(r.bot.id)?.web).toBe(true);
     expect(pipeProfile(again.get(r.bot.id)!, { forBot: true }).web).toBeUndefined();
+  });
+
+  it('keeps a bot\'s work folder over a restart and other changes, and shows it to no other bot', async () => {
+    const store = new BotStore(botsFilePath(dir));
+    const r = store.create({ workspaceId: 'ws-1', role: 'lead', name: 'Desk' });
+    if (!r.ok) throw new Error('create failed');
+    const folder = { path: path.join(dir, 'work', 'Desk') };
+    expect(store.setFolder(r.bot.id, folder)).toMatchObject({ ok: true, bot: { folder } });
+    expect(store.setFolder(r.bot.id, { path: 'relative' }).ok).toBe(false);
+    store.update(r.bot.id, { name: 'Renamed' });
+    await store.flush();
+    const again = new BotStore(botsFilePath(dir));
+    again.load();
+    expect(again.get(r.bot.id)).toMatchObject({ name: 'Renamed', folder });
+    expect(pipeProfile(again.get(r.bot.id)!, { forBot: true }).folder).toBeUndefined();
     s.update(r.bot.id, { web: false });
     expect(s.get(r.bot.id)?.web).toBeUndefined();
     await s.flush();

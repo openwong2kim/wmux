@@ -47,6 +47,8 @@ type Call = { prompt: unknown; options: Record<string, unknown> };
 
 let dir = '';
 let botDir = '';
+/** The bot's work folder. */
+let work = '';
 let running: WakeItem | null = null;
 const wake = (reason: WakeReason): WakeItem => ({ id: 'w-1', botId: BINDING.botId, workspaceId: BINDING.workspaceId, reason, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' });
 
@@ -54,6 +56,8 @@ beforeEach(() => {
   dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botreview-adapter-')));
   botDir = path.join(dir, 'factory', 'bots', BINDING.botId);
   fs.mkdirSync(botDir, { recursive: true });
+  work = path.join(dir, 'work', 'Desk');
+  fs.mkdirSync(work, { recursive: true });
   const runningWake = () => (running ? { item: running, startedAt: 1 } : null);
   setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
   // The bot's own conversation, clean (conversationMarks.ts).
@@ -92,6 +96,7 @@ function rig(opts: { reviewer?: boolean | (() => boolean); auth?: () => BotClaud
     bot: {
       binding: BINDING,
       cwd: botDir,
+      folder: () => ({ ok: true as const, path: work }),
       wmuxDir: dir,
       auth: opts.auth,
       exec: async () => ({ ok: true as const, version: '2.1.305' }),
@@ -134,7 +139,7 @@ describe('the command reviewer at the unlisted seam', () => {
     const o = await r.turn();
     const out = await preHook(o)({ tool_name: 'Bash', tool_input: { command: 'tree -L 2' } });
     expect(r.reviews).toHaveLength(1);
-    expect(out).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('switched this bot\'s commands off') } });
+    expect(out).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('switched this bot\'s commands and file tools off') } });
     expect(logLines().some((l) => l.includes('[factory] bot command') && l.includes('"layer":"off"'))).toBe(true);
     await saving;
     r.adapter.dispose();
@@ -144,10 +149,10 @@ describe('the command reviewer at the unlisted seam', () => {
     const r = rig({ reviewer: true });
     const o = await r.turn();
     const out = await preHook(o)({ tool_name: 'Bash', tool_input: { command: 'tree -L 2', timeout: 600_000, dangerouslyDisableSandbox: true } });
-    expect(out).toEqual({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { command: "\\command 'tree' '-L' '2'", timeout: 120_000 } } });
+    expect(out).toEqual({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { command: `\\builtin cd -- '${work}' && { \\command 'tree' '-L' '2'; }`, timeout: 120_000 } } });
     expect(r.reviews).toHaveLength(1);
     // canUseTool repeats the decision from this turn's answer.
-    expect(await canUse(o)('Bash', { command: 'tree -L 2' })).toMatchObject({ behavior: 'allow', updatedInput: { command: "\\command 'tree' '-L' '2'" } });
+    expect(await canUse(o)('Bash', { command: 'tree -L 2' })).toMatchObject({ behavior: 'allow', updatedInput: { command: `\\builtin cd -- '${work}' && { \\command 'tree' '-L' '2'; }` } });
     expect(r.reviews).toHaveLength(1);
     const line = logLines().find((l) => l.includes('[factory] bot command') && l.includes('"layer":"reviewer"'));
     expect(line).toBeDefined();
@@ -211,7 +216,7 @@ describe('the command reviewer at the unlisted seam', () => {
   });
 
   it('a line that runs code from a file is refused before the reviewer (script); a built-in its check refuses is floor', async () => {
-    fs.writeFileSync(path.join(botDir, 'x.sh'), 'echo hi');
+    fs.writeFileSync(path.join(work, 'x.sh'), 'echo hi');
     const r = rig({ reviewer: true });
     const o = await r.turn();
     const pre = preHook(o);
@@ -252,7 +257,7 @@ describe('the command reviewer at the unlisted seam', () => {
     expect(lines.some((l) => l.includes('"layer":"unlisted"') && l.includes('jq .a f.json'))).toBe(true);
     expect(lines.some((l) => l.includes('"layer":"floor"') && l.includes('tree -o out.txt'))).toBe(true);
     // A listed utility reaches it.
-    expect(await pre({ tool_name: 'Bash', tool_input: { command: 'cp a.txt b.txt' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { command: "\\command 'cp' 'a.txt' 'b.txt'" } } });
+    expect(await pre({ tool_name: 'Bash', tool_input: { command: 'cp a.txt b.txt' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { command: `\\builtin cd -- '${work}' && { \\command 'cp' 'a.txt' 'b.txt'; }` } } });
     expect(r.reviews).toHaveLength(1);
     // An owner rule still allows an unknown program, without the reviewer.
     const { getBotCommandRulesStore } = await import('../../factory/botCommandRules');

@@ -1,38 +1,59 @@
-// ─── What a bot wrote in its work folder, and from which conversation ──────
+// ─── What bots wrote in their work folders, and from which conversation ────
 //
 // A file keeps what a conversation knew. One a bot wrote after it had taken
 // in outside text brings that text into the conversation that reads it, so
 // the reader takes the same mark (conversationMarks.ts). Main records every
-// file a bot's tool writes, before the write runs: path, content hash (null
-// until the write is done) and whether the conversation was marked.
+// file a bot's tool writes, before the write runs: path, content hash, and
+// whether the conversation was marked. An Edit's result is known only after
+// it ran; until then the record is `pending`.
 //
-// A file is looked up by path, whatever is in it now, then by content (size
-// and hash), so a moved or copied one is still known. A file nobody recorded
+// A file is looked up by path, whatever is in it now, then by content. The
+// hashes of marked content are kept apart from the paths and never dropped,
+// over all bots: a file that was moved, copied, or given to another bot is
+// still known after something else took its old name. A file nobody recorded
 // is the owner's, and reading it marks nothing, as with a repository.
 //
-// Records are in `<wmuxDir>/factory/bot-files/<botId>.json`. A file of them
-// that cannot be read means: every read marks, nothing is written over.
+// The mark goes onto a path before the write and comes off only once a whole
+// new content is there: a write that never lands takes no mark away.
+//
+// All in `<wmuxDir>/factory/bot-files.json`. One that cannot be read means:
+// every read marks, nothing is written, and the file is left as it is.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
 import { BOT_ID_RE } from '../../shared/bot';
 
 const VERSION = 1;
-export const BOT_FILE_RECORDS_MAX = 5000;
-/** Entries looked at in a folder before it counts as holding a marked file. */
-export const FOLDER_WALK_MAX = 5000;
+export const BOT_FILE_RECORDS_LIMITS = Object.freeze({
+  /** Paths kept per bot; only ones without a mark make room. */
+  PATHS_PER_BOT: 5000,
+  /** Marked contents kept, over all bots; none makes room. */
+  MARKED: 50_000,
+  /** Entries looked at in a folder before it counts as holding a marked file. */
+  WALK: 5000,
+});
 
 export interface BotFileRecord {
   /** Below the work folder, with `/`. */
   path: string;
-  /** Of the content written; null while the write runs. */
+  /** Of what main last knew the file to hold; null: only an Edit that has
+   *  not been seen to end. */
   hash: string | null;
-  size: number | null;
+  /** An Edit whose result is not known yet. */
+  pending?: true;
   /** Written in a conversation that had taken in outside text. */
   outside: boolean;
   at: number;
+}
+
+interface Data {
+  /** Per bot, by keyOf(path). */
+  bots: Map<string, Map<string, BotFileRecord>>;
+  /** sha256 of marked content → its size. */
+  marked: Map<string, number>;
 }
 
 /** One spelling for a path on file systems that ignore case or compose
@@ -43,43 +64,60 @@ export function contentHash(data: string | Buffer): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
+const HASH_RE = /^[0-9a-f]{64}$/;
+
 function isRecord(raw: unknown): raw is BotFileRecord {
   const r = raw as Partial<BotFileRecord> | null;
   return !!r && typeof r === 'object' && typeof r.path === 'string' && r.path.length > 0 && typeof r.outside === 'boolean' && Number.isSafeInteger(r.at)
-    && (r.hash === null || typeof r.hash === 'string') && (r.size === null || Number.isSafeInteger(r.size));
+    && (r.hash === null || (typeof r.hash === 'string' && HASH_RE.test(r.hash))) && (r.pending === undefined || r.pending === true);
+}
+
+/** null: not a file this build can read. */
+function parse(raw: unknown): Data | null {
+  const d = raw as { version?: unknown; bots?: unknown; marked?: unknown } | null;
+  if (!d || typeof d !== 'object' || d.version !== VERSION || !d.bots || typeof d.bots !== 'object' || !Array.isArray(d.marked)) return null;
+  const out: Data = { bots: new Map(), marked: new Map() };
+  for (const [botId, files] of Object.entries(d.bots)) {
+    if (!BOT_ID_RE.test(botId) || !Array.isArray(files) || !files.every(isRecord)) return null;
+    out.bots.set(botId, new Map(files.map((r) => [keyOf(r.path), r])));
+  }
+  for (const m of d.marked as unknown[]) {
+    if (!Array.isArray(m) || typeof m[0] !== 'string' || !HASH_RE.test(m[0]) || !Number.isSafeInteger(m[1])) return null;
+    out.marked.set(m[0], m[1] as number);
+  }
+  return out;
 }
 
 export class BotFileRecords {
-  /** null: the bot's records cannot be read. */
-  private readonly loaded = new Map<string, Map<string, BotFileRecord> | null>();
+  /** null: not read yet, or not readable (asked again at the next call). */
+  private data: Data | null = null;
 
   constructor(private readonly wmuxDir: string, private readonly now: () => number = Date.now) {}
 
-  private file(botId: string): string {
-    return path.join(this.wmuxDir, 'factory', 'bot-files', `${botId}.json`);
+  private file(): string {
+    return path.join(this.wmuxDir, 'factory', 'bot-files.json');
   }
 
-  private of(botId: string): Map<string, BotFileRecord> | null {
-    if (!BOT_ID_RE.test(botId)) return null;
-    const have = this.loaded.get(botId);
-    if (have) return have;
-    let out: Map<string, BotFileRecord> | null = null;
+  private load(): Data | null {
+    if (this.data) return this.data;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.file(botId), 'utf8')) as { version?: unknown; files?: unknown } | null;
-      if (raw?.version === VERSION && Array.isArray(raw.files) && raw.files.every(isRecord)) out = new Map(raw.files.map((r) => [keyOf(r.path), r]));
+      this.data = parse(JSON.parse(fs.readFileSync(this.file(), 'utf8')));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') out = new Map();
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') this.data = { bots: new Map(), marked: new Map() };
     }
-    // An unreadable file is asked again at the next call.
-    if (out) this.loaded.set(botId, out);
-    return out;
+    return this.data;
   }
 
-  private save(botId: string, files: Map<string, BotFileRecord>): boolean {
+  /** Save `next`; what is in memory changes only once it is on disk. */
+  private save(next: Data): boolean {
     try {
-      fs.mkdirSync(path.dirname(this.file(botId)), { recursive: true, mode: 0o700 });
-      atomicWriteJSONSync(this.file(botId), { version: VERSION, files: [...files.values()] }, { durable: true });
-      this.loaded.set(botId, files);
+      fs.mkdirSync(path.dirname(this.file()), { recursive: true, mode: 0o700 });
+      atomicWriteJSONSync(this.file(), {
+        version: VERSION,
+        bots: Object.fromEntries([...next.bots].map(([id, files]) => [id, [...files.values()]])),
+        marked: [...next.marked],
+      }, { durable: true });
+      this.data = next;
       return true;
     } catch (err) {
       console.warn('[factory] bot files: the record could not be saved', err instanceof Error ? err.message : '');
@@ -87,50 +125,77 @@ export class BotFileRecords {
     }
   }
 
-  readable(botId: string): boolean {
-    return this.of(botId) !== null;
+  private put(d: Data, botId: string, r: BotFileRecord, content?: { hash: string; size: number }): Data | null {
+    const files = new Map(d.bots.get(botId) ?? []);
+    const key = keyOf(r.path);
+    files.delete(key);
+    files.set(key, r);
+    for (const [k, f] of files) {
+      if (files.size <= BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) break;
+      if (!f.outside && k !== key) files.delete(k);
+    }
+    if (files.size > BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) return null;
+    let marked = d.marked;
+    if (r.outside && content && !marked.has(content.hash)) {
+      if (marked.size >= BOT_FILE_RECORDS_LIMITS.MARKED) return null;
+      marked = new Map(marked).set(content.hash, content.size);
+    }
+    return { bots: new Map(d.bots).set(botId, files), marked };
   }
 
   get(botId: string, rel: string): BotFileRecord | null {
-    return this.of(botId)?.get(keyOf(rel)) ?? null;
+    return this.load()?.bots.get(botId)?.get(keyOf(rel)) ?? null;
   }
 
-  /** Record a write that is about to run. False: it may not run. A file that
-   *  held outside text keeps the mark unless it is written whole (`whole`)
-   *  from a conversation without it. */
-  writing(botId: string, rel: string, w: { outside: boolean; whole: boolean }): boolean {
-    const files = this.of(botId);
-    if (!files) return false;
-    const key = keyOf(rel);
-    const outside = w.outside || (!w.whole && files.get(key)?.outside === true);
-    const next = new Map(files);
-    next.delete(key);
-    next.set(key, { path: rel, hash: null, size: null, outside, at: this.now() });
-    // Only records that mark nothing make room.
-    for (const [k, r] of next) {
-      if (next.size <= BOT_FILE_RECORDS_MAX) break;
-      if (!r.outside && k !== key) next.delete(k);
-    }
-    return next.size <= BOT_FILE_RECORDS_MAX && this.save(botId, next);
+  /** Record a write that is about to run, with its content when that is
+   *  known (Write). False: it may not run. The mark only goes on here. */
+  writing(botId: string, rel: string, w: { outside: boolean; content?: string }): boolean {
+    const d = this.load();
+    if (!d || !BOT_ID_RE.test(botId)) return false;
+    const before = this.get(botId, rel);
+    const outside = w.outside || before?.outside === true;
+    const content = w.content === undefined ? undefined : { hash: contentHash(w.content), size: Buffer.byteLength(w.content) };
+    const next = this.put(d, botId, {
+      path: rel.split(path.sep).join('/'),
+      // The old hash stays with an Edit under way: nothing is known of the new one.
+      hash: content?.hash ?? before?.hash ?? null,
+      ...(content ? {} : { pending: true as const }),
+      outside,
+      at: this.now(),
+    }, w.outside ? content : undefined);
+    return next !== null && this.save(next);
   }
 
-  /** The write is done (or did not run): what the file holds now. */
-  written(botId: string, rel: string, abs: string): void {
-    const files = this.of(botId);
-    const r = files?.get(keyOf(rel));
-    if (!files || !r) return;
+  /** The write ended, done or not: what the file `abs` holds now. `clean`:
+   *  the whole of `content` came from a conversation without outside text,
+   *  so when the file holds just that, a mark it had comes off. */
+  written(botId: string, rel: string, abs: string, clean?: { content: string }): void {
+    const d = this.load();
+    const r = this.get(botId, rel);
+    if (!d || !r) return;
+    let data: Buffer;
     try {
-      const data = fs.readFileSync(abs);
-      this.save(botId, new Map(files).set(keyOf(rel), { ...r, hash: contentHash(data), size: data.length }));
+      data = fs.readFileSync(abs);
     } catch {
-      /* the record stays as a write under way: it still marks by its path */
+      // Not there to look at: the record stays, and marks by its path.
+      return;
     }
+    const content = { hash: contentHash(data), size: data.length };
+    const wholeClean = clean !== undefined && content.hash === contentHash(clean.content);
+    const next = this.put(d, botId, { path: r.path, hash: content.hash, outside: r.outside && !wholeClean, at: r.at }, content);
+    if (next) this.save(next);
+  }
+
+  /** Before a turn, when none of the bot's writes runs: an Edit whose end was
+   *  never seen is taken as the file is now. */
+  settle(botId: string, root: string): void {
+    for (const r of this.load()?.bots.get(botId)?.values() ?? []) if (r.pending) this.written(botId, r.path, path.join(root, r.path));
   }
 
   /** Whether the file is the bot's own and nobody changed it since. */
   unchanged(botId: string, rel: string, abs: string): boolean {
     const r = this.get(botId, rel);
-    if (!r?.hash) return false;
+    if (!r?.hash || r.pending) return false;
     try {
       return contentHash(fs.readFileSync(abs)) === r.hash;
     } catch {
@@ -138,35 +203,21 @@ export class BotFileRecords {
     }
   }
 
-  private marking(botId: string): BotFileRecord[] | null {
-    const files = this.of(botId);
-    return files && [...files.values()].filter((r) => r.outside);
-  }
-
-  /** Any file with outside text is recorded (or it cannot be told). */
-  any(botId: string): boolean {
-    return this.marking(botId)?.length !== 0;
-  }
-
-  /** Whether reading the file `abs` (`rel` below `root`) brings in outside text. */
+  /** Whether reading the file `abs` (`rel` below the bot's folder `root`)
+   *  brings in outside text; true when it cannot be told. */
   fileMarks(botId: string, root: string, rel: string, abs: string): boolean {
-    const marked = this.marking(botId);
-    if (!marked) return true;
-    if (marked.length === 0) return false;
-    if (this.get(botId, rel)?.outside) return true;
-    return this.holds(marked, root, abs);
-  }
-
-  /** By content: a moved or copied file. One whose write never finished has
-   *  no hash; once it is not where it was written, any file may be it. */
-  private holds(marked: readonly BotFileRecord[], root: string, abs: string): boolean {
-    if (marked.some((r) => r.hash === null && !fs.existsSync(path.join(root, r.path)))) return true;
+    const d = this.load();
+    if (!d) return true;
+    const files = d.bots.get(botId);
+    if (files?.get(keyOf(rel))?.outside) return true;
+    // An Edit that never ended, of a file that is not there any more: any
+    // file may be it.
+    if (files) for (const r of files.values()) if (r.outside && r.pending && !fs.existsSync(path.join(root, r.path))) return true;
+    if (d.marked.size === 0) return false;
     try {
       const size = fs.statSync(abs).size;
-      const same = marked.filter((r) => r.size === size);
-      if (same.length === 0) return false;
-      const hash = contentHash(fs.readFileSync(abs));
-      return same.some((r) => r.hash === hash);
+      if (![...d.marked.values()].includes(size)) return false;
+      return d.marked.has(contentHash(fs.readFileSync(abs)));
     } catch {
       return true;
     }
@@ -174,17 +225,18 @@ export class BotFileRecords {
 
   /** Whether the folder `dir` (`root` or below it) holds such a file. */
   folderMarks(botId: string, root: string, dir: string): boolean {
-    const marked = this.marking(botId);
-    if (!marked) return true;
-    if (marked.length === 0) return false;
-    let left = FOLDER_WALK_MAX;
+    const d = this.load();
+    if (!d) return true;
+    if (d.marked.size === 0 && ![...(d.bots.get(botId)?.values() ?? [])].some((r) => r.outside)) return false;
+    let left: number = BOT_FILE_RECORDS_LIMITS.WALK;
     const queue = [dir];
     try {
-      for (let d = queue.pop(); d !== undefined; d = queue.pop()) {
-        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      for (let at = queue.pop(); at !== undefined; at = queue.pop()) {
+        for (const e of fs.readdirSync(at, { withFileTypes: true })) {
           left -= 1;
-          if (left < 0) return true;
-          const abs = path.join(d, e.name);
+          // Too many to look at, or a link (it may lead to one).
+          if (left < 0 || e.isSymbolicLink()) return true;
+          const abs = path.join(at, e.name);
           if (e.isDirectory()) queue.push(abs);
           else if (this.fileMarks(botId, root, path.relative(root, abs), abs)) return true;
         }
@@ -195,14 +247,28 @@ export class BotFileRecords {
     return false;
   }
 
-  /** The bot is gone: its records with it (its folder stays the owner's). */
+  /** The bot is gone: its paths with it. The marked contents stay: its
+   *  folder is still the owner's to give to another bot. */
   forget(botId: string): void {
-    this.loaded.delete(botId);
-    if (!BOT_ID_RE.test(botId)) return;
-    try {
-      fs.rmSync(this.file(botId), { force: true });
-    } catch {
-      /* a leftover record names no live bot */
-    }
+    const d = this.load();
+    if (!d?.bots.has(botId)) return;
+    const bots = new Map(d.bots);
+    bots.delete(botId);
+    this.save({ bots, marked: d.marked });
   }
+}
+
+const stores = new Map<string, BotFileRecords>();
+
+/** The one record of a wmux data folder. */
+export function getBotFileRecords(wmuxDir: string = getWmuxDir()): BotFileRecords {
+  const key = path.resolve(wmuxDir);
+  let store = stores.get(key);
+  if (!store) stores.set(key, (store = new BotFileRecords(key)));
+  return store;
+}
+
+/** Test-only. */
+export function __resetBotFileRecordsForTesting(): void {
+  stores.clear();
 }

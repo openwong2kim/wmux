@@ -1,15 +1,18 @@
 // ─── Bot folder paths — where a bot may write ──────────────────────────────
 //
-// A bot that runs commands writes only inside its own folder (the session's
-// cwd, `<wmuxDir>/factory/bots/<botId>`), never the repository it reads.
+// A bot writes only inside its work folder (botWorkFolder.ts), never the
+// repository it reads.
 // Main checks every Write, Edit and output redirection before it runs:
 //   - the path names no `..` segment;
 //   - the path resolves (relative to the folder) lexically inside it;
 //   - its nearest existing parent, symlinks followed, is inside the folder's
 //     own real path;
-//   - an existing final component is a regular file, not a symlink;
-//   - it is not in the folder's `research`, where research tasks worked
-//     before they got a root of their own (`botResearchRoot`);
+//   - an existing final component is a regular file, not a symlink and not
+//     a hard link;
+//   - on Windows, no segment is a name Windows opens as another file;
+//   - in the bot's hidden folder (`hidden`: its old files are still read
+//     there), it is not in `research`, where research tasks worked before
+//     they got a root of their own (`botResearchRoot`);
 //   - no segment below the folder is a protected name (botRepoRead's list
 //     plus files that configure tools or run code: `.githooks`, `.husky`,
 //     `.claude`, `.vscode`, `.envrc`, `.github/workflows`, `package.json`,
@@ -23,6 +26,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { protectedPatternOf } from './botRepoRead';
+import { isWin32UnsafeName, namesWin32Stream } from './roomFiles';
 
 /** Names protected in a bot's folder on top of BOT_REPO_SECRET_PATTERNS. */
 export const BOT_FOLDER_PROTECTED_NAMES: readonly string[] = [
@@ -52,6 +56,8 @@ export function oldBotResearchRoot(wmuxDir: string, botId: string): string {
 }
 
 export interface BotFolderDeps {
+  /** Default process.platform (Windows' own file names are refused there). */
+  platform?: NodeJS.Platform;
   realpath: (p: string) => string;
   /** lstat, or null when nothing is there. */
   lstat: (p: string) => fs.Stats | null;
@@ -103,14 +109,19 @@ export type BotFolderCheck = { ok: true; real: string } | { ok: false; reason: s
  * the bot. Allowed paths come back as the real path to write (the nearest
  * existing parent resolved, the rest appended). Fails closed: an unreadable
  * folder or an unexpected error is a refusal. With `directory`, an existing
- * folder (never a symlink) passes too.
+ * folder (never a symlink) passes too. `hidden`: the folder is the bot's
+ * hidden one, where `research` is not the bot's.
  */
-export function checkBotFolderPath(requested: unknown, botDir: string, deps: BotFolderDeps = defaultDeps, opts: { directory?: boolean } = {}): BotFolderCheck {
+export function checkBotFolderPath(requested: unknown, botDir: string, deps: BotFolderDeps = defaultDeps, opts: { directory?: boolean; hidden?: boolean } = {}): BotFolderCheck {
   if (typeof requested !== 'string' || requested.length === 0) return { ok: false, reason: 'a file path is required' };
   if (requested.includes('\0')) return { ok: false, reason: 'the path is malformed' };
   // `..` is refused outright: resolved by text it would skip a symlink the
   // shell or the file tool follows (`link/../x` lands beside the link's target).
   if (requested.split(/[\\/]+/).includes('..')) return { ok: false, reason: 'a path with ".." is not used; name it from the bot folder' };
+  // Windows opens `a.txt.`, `a.txt::$DATA` and `a.txt` as one file.
+  if ((deps.platform ?? process.platform) === 'win32' && (namesWin32Stream(requested) || requested.replace(/^[\\/]{2}[?.][\\/]|^[A-Za-z]:/, '').split(/[\\/]+/).some((s) => s !== '' && s !== '.' && isWin32UnsafeName(s)))) {
+    return { ok: false, reason: 'Windows does not take that name as it is written' };
+  }
   let realDir: string;
   try {
     realDir = deps.realpath(botDir);
@@ -120,7 +131,7 @@ export function checkBotFolderPath(requested: unknown, botDir: string, deps: Bot
   const lexical = path.resolve(botDir, requested);
   const rel = inside(botDir, lexical) ?? inside(realDir, lexical);
   if (rel === null || (rel === '' && !opts.directory)) return { ok: false, reason: 'it is outside the bot folder' };
-  if (inOldResearch(rel)) return { ok: false, reason: RESEARCH_REFUSED };
+  if (opts.hidden && inOldResearch(rel)) return { ok: false, reason: RESEARCH_REFUSED };
   const hit = botFolderProtectedName(rel);
   if (hit) return { ok: false, reason: `it is a protected file (${hit})` };
   // The nearest existing parent, with symlinks followed, stays inside.
@@ -142,7 +153,7 @@ export function checkBotFolderPath(requested: unknown, botDir: string, deps: Bot
   const real = missing.length > 0 ? path.join(realParent, ...missing) : realParent;
   const realRel = inside(realDir, real);
   if (realRel === null || (realRel === '' && !opts.directory)) return { ok: false, reason: 'it resolves outside the bot folder' };
-  if (inOldResearch(realRel)) return { ok: false, reason: RESEARCH_REFUSED };
+  if (opts.hidden && inOldResearch(realRel)) return { ok: false, reason: RESEARCH_REFUSED };
   const realHit = botFolderProtectedName(realRel);
   if (realHit) return { ok: false, reason: `it is a protected file (${realHit})` };
   if (missing.length === 0) {
@@ -151,6 +162,8 @@ export function checkBotFolderPath(requested: unknown, botDir: string, deps: Bot
     if (!st) return { ok: false, reason: 'the path could not be resolved' };
     if (st.isSymbolicLink()) return { ok: false, reason: 'it is a symbolic link' };
     if (!st.isFile() && !(opts.directory && st.isDirectory())) return { ok: false, reason: 'it is not a regular file' };
+    // The same file has another name, maybe outside the folder.
+    if (st.isFile() && Number(st.nlink) > 1) return { ok: false, reason: 'it is a hard link' };
   }
   return { ok: true, real };
 }

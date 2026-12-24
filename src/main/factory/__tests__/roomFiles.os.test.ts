@@ -5,6 +5,8 @@ import path from 'node:path';
 import { ROOM_FILE_RETAIN_MS, RoomFileStore, isWin32UnsafeName, namesWin32Stream, parseRoomFiles, roomFileMediaType, roomFileName, strictlyInside } from '../roomFiles';
 import { RoomWriter, setGuestTurnProbe } from '../roomWriter';
 import { botFileRoots, handleRoomPost, type BotFileRoots, type RoomHandlerDeps } from '../../pipe/handlers/room.rpc';
+import { __resetBotFileRecordsForTesting, getBotFileRecords } from '../botFileRecords';
+import { __resetConversationMarksForTesting, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { TaskFolders, setTaskFolderPorts, type TaskFolderPorts, type TaskMission } from '../taskFolderCleanup';
 import type { LedgerEntry } from '../../../shared/ledger';
 import { FAR_IDS, fakeFileIds } from '../../../test-utils/fileIds';
@@ -296,6 +298,31 @@ function postSetup(roots: BotFileRoots = { roots: [repo()], base: repo() }) {
 }
 
 describe('room_post files', () => {
+  it('a file with outside text from the bot\'s work folder marks the conversation, on disk, and the card; the owner\'s own does not', async () => {
+    const work = path.join(dir, 'work', 'Desk');
+    write(path.join(work, 'own.md'), 'mine');
+    write(path.join(work, 'news.md'), 'from the web');
+    getBotFileRecords(dir).writing(BOT_ID, 'news.md', { outside: true, content: 'from the web' });
+    const s = postSetup({ roots: [], owned: [{ dir: work, parent: path.dirname(work) }], base: work, work });
+    const saved = vi.fn(async () => undefined);
+    startConversation(BOT_ID, { tainted: false, signedIn: false }, { fresh: true });
+    setConversationMarkSaver(saved);
+    try {
+      expect(await handleRoomPost({ kind: 'status', title: 'Own', clientPostId: 'w-1', files: ['own.md'] }, AS_BOT, s.deps)).toMatchObject({ ok: true });
+      expect(saved).not.toHaveBeenCalled();
+      const r = await handleRoomPost({ kind: 'status', title: 'News', clientPostId: 'w-2', files: ['news.md'] }, AS_BOT, s.deps) as { ok: true; card: RoomCard };
+      expect(r).toMatchObject({ ok: true, card: { marks: { tainted: true } } });
+      expect(saved).toHaveBeenCalledWith(BOT_ID);
+      setConversationMarkSaver(async () => { throw new Error('disk'); });
+      const kept = stored().length;
+      expect(await handleRoomPost({ kind: 'status', title: 'News', clientPostId: 'w-3', files: ['news.md'] }, AS_BOT, s.deps)).toMatchObject({ ok: false, code: 'file' });
+      expect(stored()).toHaveLength(kept);
+    } finally {
+      __resetConversationMarksForTesting();
+      __resetBotFileRecordsForTesting();
+    }
+  });
+
   it('a bot attaches files by absolute or repository-relative path; the card keeps them across a reload', async () => {
     const s = postSetup();
     write(path.join(repo(), 'out', 'spec.md'), '# Spec\n');
@@ -429,6 +456,19 @@ describe('botFileRoots', () => {
     for (const d of [scratch, path.join(dir, 'factory', 'research', 'bot-99999999')]) fs.mkdirSync(d, { recursive: true });
     expect((await botFileRoots(binding, deps(repo()))).owned?.map((o) => o.dir)).toContain(scratch);
     expect((await botFileRoots(binding, deps(repo()))).owned).toHaveLength(3);
+  });
+
+  it('holds the bot\'s work folder, where a relative path is read without a repository; not one that is a link', async () => {
+    ports([], new Map());
+    const work = path.join(dir, 'work', 'Desk');
+    fs.mkdirSync(work, { recursive: true });
+    const withFolder = (repoPath?: string) => ({ wmuxDir: () => dir, ports: () => ({ bots: { get: () => ({ id: BOT_ID, folder: { path: work }, repo: repoPath ? { repoKey: 'h/o/r', repoPath } : undefined } as unknown as BotProfile), listEnabled: () => [] } }) });
+    expect(await botFileRoots(binding, withFolder())).toEqual({ roots: [], owned: [{ dir: work, parent: path.dirname(work) }], base: work, work });
+    expect((await botFileRoots(binding, withFolder(repo()))).base).toBe(repo());
+    if (process.platform === 'win32') return;
+    fs.rmdirSync(work);
+    fs.symlinkSync(outside(), work);
+    expect((await botFileRoots(binding, withFolder())).owned).toBeUndefined();
   });
 
   it.skipIf(process.platform === 'win32')('leaves out a task folder or bot folder that is a link, and says when the tasks could not be listed', async () => {
