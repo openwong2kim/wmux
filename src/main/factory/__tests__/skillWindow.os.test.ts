@@ -348,6 +348,10 @@ describe('one that comes with wmux', () => {
     expect(r.press(w, [A])).toMatchObject({ results: [{ botId: A, ok: true }] });
     expect(r.store.overview(A)).toEqual([{ name: 'folder-tidy', version: '1.0.0', hash: w.hash }]);
     expect(r.store.overview(B)).toEqual([]);
+    // The title is for wmux's text, not for a bot's own of that name.
+    expect(w.ready).toBe(true);
+    r.have(B, 'folder-tidy', '1.0.0', 'Mine.');
+    expect(r.open({ kind: 'give', botId: B, name: 'folder-tidy' }).ready).toBeUndefined();
     expect(r.open({ kind: 'give', botId: A, name: 'folder-tidy' }).origin).toBeUndefined();
     for (const name of ['constructor', 'my-own', 7]) expect(openSkillWindow(r.deps, { kind: 'ready', name, locale: 'en' }, WIN)).toMatchObject({ ok: false });
   });

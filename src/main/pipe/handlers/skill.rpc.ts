@@ -37,7 +37,7 @@ import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
 import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillOriginStore, SkillReviewStore, SkillWindowTokens, noteSkillOrigin, type SkillOrigin, type SkillReview } from '../../factory/skillReviews';
 import { SkillLibrary } from '../../factory/skillLibrary';
 import { registerSkillLibraryIpc } from '../../ipc/handlers/skillLibrary.handler';
-import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../../factory/skillWindow';
+import { decideSkillWindow, isReadyMade, openSkillWindow, type SkillWindowDeps } from '../../factory/skillWindow';
 import { bundledSkill, getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
 import { sameRequestBefore } from '../../factory/earlierRuns';
@@ -720,7 +720,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         overview: async () => {
           const store = getBotSkillStore();
           const bots = (await import('../../factory/botStore')).getBotStore()?.list({}) ?? [];
-          return store ? bots.filter((b) => !isOwnHermesEngine(b.engine)).map((b) => ({ botId: b.id, name: b.name, skills: store.overview(b.id).map(({ name, version }) => ({ name, version })) })) : [];
+          return store ? bots.filter((b) => !isOwnHermesEngine(b.engine)).map((b) => ({ botId: b.id, name: b.name, skills: store.overview(b.id).map(({ name, version, hash }) => ({ name, version, ...(isReadyMade(name, hash) ? { ready: true as const } : {}) })) })) : [];
         },
       });
       // A bot deleted while its skills' clean-up did not land: they go now.

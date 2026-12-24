@@ -84,7 +84,7 @@ export default function SkillsDetail(): React.ReactElement | null {
           {(bots ?? []).map((b) => (
             <li key={b.botId} data-skills-bot={b.name} className="flex flex-col items-start">
               <button type="button" aria-label={t('plugins.skills.openBot', { name: b.name })} onClick={() => useStore.getState().openBotSettings(b.botId)} className={`rounded-[4px] text-[13px] text-[var(--text-main)] hover:underline ${FOCUS_RING}`}>{b.name}</button>
-              <p className="m-0 text-[12px] text-[var(--text-sub)]">{b.skills.length > 0 ? b.skills.map((s) => `${s.name} ${s.version}`).join(', ') : t('plugins.skills.none')}</p>
+              <p className="m-0 text-[12px] text-[var(--text-sub)]">{b.skills.length > 0 ? b.skills.map((s) => `${s.ready ? t(`bots.everyday.${s.name}.title`) : s.name} ${s.version}`).join(', ') : t('plugins.skills.none')}</p>
               {b.skills.length > SKILLS_PER_BOT_ADVISED && <p data-skills-many className="m-0 text-[12px] text-[var(--text-muted)]">{t('plugins.skills.many', { n: b.skills.length, max: SKILLS_PER_BOT_ADVISED })}</p>}
             </li>
           ))}

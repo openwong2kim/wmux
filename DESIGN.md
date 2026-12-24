@@ -2246,7 +2246,7 @@ a rebindable shortcut with no default key) or the `connectors` route.
   three sections under 12px headings: **Comes with wmux** (title, one line, a
   small neutral Give to bots), **Mine** (the My skills list, with Add a folder
   and Add a file under it) and **Your bots'** (each bot's name, which opens its
-  settings, over its skills and versions; over 15, one muted line advises
+  settings, over its skills and versions, a ready-made one by its title; over 15, one muted line advises
   fewer). A muted line under a skill names the bots that have one of that name
   and which version. Give to bots opens the skill window of Bots.
 - **Actions, one primary per state:** available → **Install** + README

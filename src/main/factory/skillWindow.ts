@@ -8,7 +8,7 @@
 import { isOwnHermesEngine, type BotProfile } from '../../shared/bot';
 import { SKILL_WINDOW_LIMITS, type SkillWindowBot, type SkillWindowDecideResult, type SkillWindowOpenResult, type SkillWindowResult, type SkillWindowView } from '../../shared/botSkill';
 import { dmThreadId, type ThreadId } from '../../shared/room';
-import { everydaySkillText, isEverydaySkill } from '../../shared/botEverydaySkills';
+import { BOT_EVERYDAY_SKILLS, everydaySkillText, isEverydaySkill } from '../../shared/botEverydaySkills';
 import type { BotNoticeInput } from './botNotices';
 import { skillFilesDiff, skillHash, skillTextProblem, storedKeyIn, validateSkillProposal, type BotSkillStore, type SkillFiles } from './botSkills';
 import { redactStoredSecrets } from './secretRedaction';
@@ -36,6 +36,12 @@ export interface SkillWindowDeps {
 
 const no = (error: string): { ok: false; error: string } => ({ ok: false, error });
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
+
+/** The text is one that comes with wmux, not only its name: it may be shown
+ *  under wmux's title. */
+export function isReadyMade(name: string, hash: string): boolean {
+  return isEverydaySkill(name) && Object.values(BOT_EVERYDAY_SKILLS[name]).some((content: string) => skillHash({ content, references: [] }) === hash);
+}
 
 /** The owner opens the window of one skill. Never throws. */
 export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: number): SkillWindowOpenResult {
@@ -98,6 +104,7 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
       window: {
         token, kind: src.kind, botId: src.botId, name: src.name, version: src.version, description: src.description, hash: src.hash,
         ...(source ? { source } : {}),
+        ...(isReadyMade(src.name, src.hash) ? { ready: true as const } : {}),
         ...(src.origin ? { origin: src.origin } : {}),
         ...(stillHave.length > 0 ? { stillHave } : {}),
         ...(reason ? { reason: redactStoredSecrets(reason) } : {}),

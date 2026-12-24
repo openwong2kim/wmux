@@ -227,6 +227,8 @@ export interface SkillWindowView {
   reason?: string;
   /** The file or folder it was read from: text from outside. */
   source?: string;
+  /** The text is one that comes with wmux: shown under its title. */
+  ready?: true;
   /** `outside`: it came with a file, from another app, or was asked for in a
    *  conversation that had read outside text. `unknown`: no record is left. */
   origin?: 'outside' | 'unknown';
@@ -356,7 +358,8 @@ export function skillVersionNewer(a: string, b: string): boolean {
 export interface BotSkillsOverview {
   botId: string;
   name: string;
-  skills: Array<{ name: string; version: string }>;
+  /** `ready`: the text is one that comes with wmux. */
+  skills: Array<{ name: string; version: string; ready?: true }>;
 }
 
 export type SkillOverviewResult = { ok: true; bots: BotSkillsOverview[] } | { ok: false; error: string };

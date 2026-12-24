@@ -25,7 +25,7 @@ async function mount(skills: object | null) {
 }
 const many = Array.from({ length: SKILLS_PER_BOT_ADVISED + 1 }, (_, i) => ({ name: `s${i}`, version: '1.0.0' }));
 const port = () => ({
-  overview: vi.fn(async () => ({ ok: true, bots: [{ botId: 'bot-1', name: 'Ada', skills: [{ name: 'reply-draft', version: '1.0.0' }, { name: 'trip', version: '1.0.1' }] }, { botId: 'bot-2', name: 'Bea', skills: many }, { botId: 'bot-3', name: 'Cy', skills: [] }] })),
+  overview: vi.fn(async () => ({ ok: true, bots: [{ botId: 'bot-1', name: 'Ada', skills: [{ name: 'reply-draft', version: '1.0.0', ready: true }, { name: 'folder-tidy', version: '3.0.0' }, { name: 'trip', version: '1.0.1' }] }, { botId: 'bot-2', name: 'Bea', skills: many }, { botId: 'bot-3', name: 'Cy', skills: [] }] })),
   library: async () => ({ ok: true, skills: [{ id: 'skl-1', name: 'trip', version: '1.0.2', description: 'Plans.', source: 'trip', addedAt: 1 }] }),
   libraryPick: vi.fn(), libraryKeep: vi.fn(), libraryRemove: vi.fn(), windowOpen: vi.fn(async () => ({ ok: false, error: 'gone' })), windowDecide: vi.fn(),
 });
@@ -36,7 +36,7 @@ it('lists what comes with wmux, the owner\'s own and each bot\'s, with who has w
   expect(host.querySelectorAll('[data-ready-skill]')).toHaveLength(BOT_EVERYDAY_SKILL_NAMES.length);
   expect(host.querySelector('[data-ready-skill="reply-draft"]')?.textContent).toContain('plugins.skills.has(Ada 1.0.0)');
   expect(host.querySelector('[data-library-skill="trip"]')?.textContent).toContain('plugins.skills.has(Ada 1.0.1)');
-  expect(host.querySelector('[data-skills-bot="Ada"]')?.textContent).toContain('reply-draft 1.0.0, trip 1.0.1');
+  expect(host.querySelector('[data-skills-bot="Ada"]')?.textContent).toContain('bots.everyday.reply-draft.title 1.0.0, folder-tidy 3.0.0, trip 1.0.1');
   expect([...host.querySelectorAll('[data-skills-many]')].map((x) => x.closest('[data-skills-bot]')?.getAttribute('data-skills-bot'))).toEqual(['Bea']);
   expect(host.querySelector('[data-skills-bot="Cy"]')?.textContent).toContain('plugins.skills.none');
   // The list is on the page itself, and one overview was enough.

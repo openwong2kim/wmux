@@ -114,7 +114,7 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
   return (
     <Dialog width={640} onClose={onClose} closeOnEscape={!busy} initialFocusRef={cancelRef} data-testid="skill-window">
       <DialogHeader
-        title={win ? t(`bots.skillWindow.title.${win.kind}`, { skill: win.name, version: win.version }) : t('bots.skillWindow.title')}
+        title={win ? t(`bots.skillWindow.title.${win.kind}`, { skill: win.ready ? t(`bots.everyday.${win.name}.title`) : win.name, version: win.version }) : t('bots.skillWindow.title')}
         description={win?.reason ? t('bots.skillWindow.reason', { name: nameOf(win.botId), reason: win.reason }) : win?.description ? t('bots.skillWindow.says', { text: win.description }) : undefined}
       />
       <DialogBody>
