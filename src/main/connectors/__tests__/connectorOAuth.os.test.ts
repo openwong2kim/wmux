@@ -14,7 +14,7 @@ import type { SecretCrypto } from '../../factory/secretStore';
 const resources: Array<() => void> = [];
 afterEach(() => { for (const clean of resources.splice(0).reverse()) clean(); });
 const crypto: SecretCrypto = { state: () => 'ok', encrypt: (s) => Buffer.from(Buffer.from(s).toString('base64')), decrypt: (b) => Buffer.from(b.toString(), 'base64').toString() };
-async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: string[]; granted?: string; known?: Partial<NonNullable<ConnectorService['signIn']>> } = {}) {
+async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: string[]; readsOnly?: true; granted?: string; known?: Partial<NonNullable<ConnectorService['signIn']>> } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-oauth-'));
   resources.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   let origin = '';
@@ -54,7 +54,7 @@ async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: 
   let connector: Connector | undefined = { id: 'con-12345678', name: 'test-service', transport: 'http', remote: { url: `${origin}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: [] }, scope: { kind: 'bots', botIds: [] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 };
   let opened!: (url: URL) => Promise<void>;
   const store = new ConnectorOAuthStore(dir, crypto);
-  const service = () => (scopes.read || scopes.known ? { ...(scopes.read ? { readScopes: scopes.read } : {}), ...(scopes.known ? { signIn: { issuer: origin, authorizationOrigin: origin, tokenOrigin: origin, ...scopes.known } } : {}) } : undefined);
+  const service = () => (scopes.read || scopes.known ? { ...(scopes.read ? { readScopes: scopes.read } : {}), ...(scopes.readsOnly ? { readsOnly: true as const } : {}), ...(scopes.known ? { signIn: { issuer: origin, authorizationOrigin: origin, tokenOrigin: origin, ...scopes.known } } : {}) } : undefined);
   const manager = new ConnectorOAuth({ timeoutMs, service, store, getConnector: () => connector, openBrowser: async (raw) => {
     const url = new URL(raw); challenge = url.searchParams.get('code_challenge') ?? '';
     await opened(url);
@@ -263,6 +263,17 @@ it('asks a service with separate reading rights for those only, or for all when 
   expect(await askedOf(f, true)).toEqual({ asked: ALL.join(' '), result: { status: 'authorized', changes: true } });
   const other = await fixture(undefined, { offered: ALL });
   expect((await askedOf(other)).asked).toBe(ALL.join(' '));
+});
+it('reads a sign-in from before the rights were noted as one that may change things, so the next one keeps them', async () => {
+  const f = await fixture(undefined, { offered: ALL, read: ['read'] });
+  await askedOf(f, true);
+  const { askedScope: _a, changes: _c, ...old } = f.store.read(f.id, `${f.origin}/mcp`)!;
+  f.store.write(f.id, old);
+  expect(f.manager.status(f.id)).toEqual({ status: 'authorized', changes: true });
+});
+it('never asks an address that only reads for more', async () => {
+  const f = await fixture(undefined, { offered: ['read', 'secrets:read'], read: ['read'], readsOnly: true });
+  expect(await askedOf(f, true)).toEqual({ asked: 'read', result: { status: 'authorized' } });
 });
 it('starts no sign-in when the service offers none of the reading rights any more', async () => {
   const f = await fixture(undefined, { offered: ['write', 'offline_access'], read: ['read', 'offline_access'] });

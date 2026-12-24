@@ -17,7 +17,8 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
   // Ask for the rights to change things too (null: as the stored sign-in).
   const [changes, setChanges] = useState<boolean | null>(null);
   const [held, setHeld] = useState<Pick<ConnectorOAuthResult, 'wider' | 'changes'>>({});
-  const canNarrow = !!connectorServiceAt(endpoint)?.readScopes;
+  const service = connectorServiceAt(endpoint);
+  const canNarrow = !!service?.readScopes && !service.readsOnly;
   const askChanges = canNarrow && (changes ?? held.changes === true);
   const generation = useRef(0);
   const started = useRef(false);

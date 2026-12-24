@@ -15,7 +15,7 @@ interface Options {
   fetch?: typeof fetch;
   timeoutMs?: number;
   /** What the catalog knows of an endpoint (connectorServices.ts). */
-  service?: (url: string) => Pick<ConnectorService, 'signIn' | 'readScopes'> | undefined;
+  service?: (url: string) => Pick<ConnectorService, 'signIn' | 'readScopes' | 'readsOnly'> | undefined;
 }
 
 const scopeList = (raw: string | undefined): string[] => (raw ?? '').split(/[\s,]+/).filter(Boolean);
@@ -54,6 +54,9 @@ export class ConnectorOAuth {
     }
   }
   constructor(private options: Options) {}
+  private service(url: string) {
+    return (this.options.service ?? connectorServiceAt)(url);
+  }
   private connector(id: string): Connector {
     const c = this.options.getConnector(id);
     if (!c || c.transport !== 'http' || !c.remote || !isConnectorUrl(c.remote.url)
@@ -92,7 +95,9 @@ export class ConnectorOAuth {
       const record = this.revoked.has(id) ? undefined : this.options.store.read(id, c.remote!.url);
       if (!record) return { status: 'signed-out' };
       const wider = widerScopes(record);
-      return { status: record.expiresAt > Date.now() ? 'authorized' : 'expired', ...(wider.length > 0 ? { wider } : {}), ...(record.changes ? { changes: true } : {}) };
+      // One made before wmux noted what it asked for had asked for everything.
+      const changes = record.changes || (record.askedScope === undefined && !!this.service(c.remote!.url)?.readScopes);
+      return { status: record.expiresAt > Date.now() ? 'authorized' : 'expired', ...(wider.length > 0 ? { wider } : {}), ...(changes ? { changes: true } : {}) };
     } catch { return { status: 'unavailable' }; }
   }
   approve(id: string, consentId: string): ConnectorOAuthResult {
@@ -174,7 +179,8 @@ export class ConnectorOAuth {
     let expiresAt = saved?.expiresAt ?? 0;
     let verifier = '';
     let askedScope = saved?.askedScope;
-    const service = (this.options.service ?? connectorServiceAt)(endpoint);
+    const service = this.service(endpoint);
+    if (service?.readsOnly) changes = false;
     let discovery: OAuthDiscoveryState | undefined;
     const issuerRequirements = new Map<string, boolean>();
     const state = randomBytes(32).toString('base64url');
