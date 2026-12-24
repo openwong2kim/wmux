@@ -159,6 +159,7 @@ import type { BrowserAgentControl } from '../../browser-session/BrowserAgentCont
 import { heldBrowserSurfaceRefusal } from './surface.rpc';
 import { agentControlRefusal } from '../../../shared/browserAgentControl';
 import { getWmuxDir } from '../../../daemon/config';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import { topWorld } from '../../phone/PhoneBrowserFocus';
 import {
@@ -300,6 +301,7 @@ export async function setFilesInIsolatedWorld(
         return { uploaded: false, missing: value === 'anchor' ? 'near' : value === 'many' ? 'ambiguous' : 'match' };
       }
       if (gaveUp) return { uploaded: false, missing: 'unanswered', waitedMs: timeoutMs };
+      stopIfHeld();
       sent = true;
       await send('DOM.setFileInputFiles', { files, objectId: result.objectId });
       return { uploaded: true, count: files.length };
@@ -1249,13 +1251,44 @@ function scaleRect(rect: PixelRect, scale: number): PixelRect {
   };
 }
 
-/** Sends one CDP Input event, its points in CSS pixels (viewInput). */
-function sendInput(wc: WebContents, method: string, params: Record<string, unknown>): Promise<unknown> {
+/** For the agent action running here: whether the user has stopped it since it
+ *  began (BrowserAgentControl.watch). None outside a leased call. */
+const stoppedInCall = new AsyncLocalStorage<() => Error | null>();
+
+/**
+ * Call right before anything that acts on the page, with no await in between.
+ * An action checks its target, walks the pointer and waits on the page after
+ * main let it in, and the user can take the tab over in the middle of that.
+ */
+function stopIfHeld(): void {
+  const stopped = stoppedInCall.getStore()?.();
+  if (stopped) throw stopped;
+}
+
+/** Sends one CDP Input event, its points in CSS pixels (viewInput). A release
+ *  goes out in any case: the button must not stay down. */
+async function sendInput(wc: WebContents, method: string, params: Record<string, unknown>): Promise<unknown> {
+  if (params.type !== 'mouseReleased') stopIfHeld();
   return wc.debugger.sendCommand(method, viewInput(wc, method, params));
 }
 
+/** The same for touch: a finger that is down when the user stops the action is
+ *  taken off without the tap or the drop. */
 function touchSenderFor(wc: WebContents): TouchSender {
-  return { send: (method: string, params?: unknown) => wc.debugger.sendCommand(method, viewInput(wc, method, params as Record<string, unknown>)) };
+  let down = false;
+  return {
+    send: async (method: string, params?: unknown) => {
+      const event = params as Record<string, unknown>;
+      try {
+        stopIfHeld();
+      } catch (stopped) {
+        if (down) await wc.debugger.sendCommand(method, { type: 'touchCancel', touchPoints: [] });
+        throw stopped;
+      }
+      down = event.type !== 'touchEnd';
+      return wc.debugger.sendCommand(method, viewInput(wc, method, event));
+    },
+  };
 }
 
 /**
@@ -1310,7 +1343,7 @@ function typingPageOf(wc: WebContents): TypingPage {
   ) as Promise<unknown>;
   let frames = frameSessionsByGuest.get(wc);
   if (!frames) frameSessionsByGuest.set(wc, frames = new FrameSessions(wc.debugger));
-  return { contents: wc, send, worlds: frameWorldsOf(wc), frames };
+  return { contents: wc, send, worlds: frameWorldsOf(wc), frames, stopIfHeld };
 }
 
 /** The frame a call names, from its params, or undefined for the top document. */
@@ -1843,7 +1876,7 @@ export function registerBrowserRpc(
   // Agent control of in-app browser tabs (Stop / Take over in the pane). Asked
   // before an agent action takes its lease on a resolved surface; absent means
   // every tab is under agent control, as before.
-  agentControl?: Pick<BrowserAgentControl, 'refusal' | 'forget' | 'list'>,
+  agentControl?: Pick<BrowserAgentControl, 'refusal' | 'watch' | 'forget' | 'list'>,
 ): HelpRequests {
   const getActivePartition = (): string => profileManager.getActiveProfile().partition;
   /** The partition a new tab of this caller gets: a browser worker's is its
@@ -2784,6 +2817,7 @@ export function registerBrowserRpc(
       // refused call never lights the "agent is driving" marker either.
       const userHold = resolved ? agentControl?.refusal(resolved, method) : null;
       if (userHold) throw userHold;
+      const stopped = resolved ? agentControl?.watch(resolved) : undefined;
       if (!resolved) {
         if (backend() === 'external') {
           if (externalFallback) return externalFallback(params);
@@ -2801,7 +2835,8 @@ export function registerBrowserRpc(
           ? webviewCdpManager.beginDialogDispatch?.(resolved)
           : undefined;
         try {
-          return await handler(params, scope, ctx);
+          const run = () => handler(params, scope, ctx);
+          return await (stopped ? stoppedInCall.run(stopped, run) : run());
         } finally {
           endDispatch?.();
         }
@@ -4323,6 +4358,7 @@ export function registerBrowserRpc(
     // Asked again after the wait above: a bot's tab may have loaded meanwhile.
     const refused = ctx?.browserWorker ? null : botTabRefusal('browser.navigate', params, ctx);
     if (refused) throw refused;
+    stopIfHeld();
 
     // Try CDP direct navigation first
     const target = webviewCdpManager.getTarget(surfaceId, scope);
@@ -5467,10 +5503,19 @@ export function registerBrowserRpc(
     });
     // Held-button moves: the drag itself, not a hover, so the button is named
     // on every intermediate event.
-    for (const point of pointerPath(from, to)) {
+    try {
+      for (const point of pointerPath(from, to)) {
+        await sendInput(wc, 'Input.dispatchMouseEvent', {
+          type: 'mouseMoved', x: point.x, y: point.y, button: 'left', buttons: 1,
+        });
+      }
+      stopIfHeld();
+    } catch (error) {
+      // Let go where it was picked up: nothing is dropped where the drag stopped.
       await sendInput(wc, 'Input.dispatchMouseEvent', {
-        type: 'mouseMoved', x: point.x, y: point.y, button: 'left', buttons: 1,
+        type: 'mouseReleased', x: from.x, y: from.y, button: 'left', buttons: 0, clickCount: 1,
       });
+      throw error;
     }
     await sendInput(wc, 'Input.dispatchMouseEvent', {
       type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1,

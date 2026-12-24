@@ -20,6 +20,9 @@ export interface TypingPage {
   send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<unknown>;
   worlds: FrameWorlds;
   frames: FrameSessions;
+  /** Throws once the user has stopped the action this input is part of. Called
+   *  right before what types; a key that is down is always let go. */
+  stopIfHeld: () => void;
 }
 
 /** The debugger sessions of a page's frames that have a process of their own.
@@ -120,6 +123,7 @@ export function insertPageText(page: TypingPage, text: string): Promise<void> {
     const takes = (await send('Runtime.evaluate', { expression: TAKES_TEXT_JS, contextId, returnByValue: true })) as { result?: { value?: unknown } };
     if (takes.result?.value !== 'yes') throw new Error(takes.result?.value === 'closed' ? CLOSED_PART : NO_FIELD);
     // Not document.execCommand: an editor that works from `beforeinput` gets none from it.
+    page.stopIfHeld();
     if (apart) await send('Input.insertText', { text });
     else await page.contents.insertText(text);
   });
@@ -237,6 +241,7 @@ export function pressPageKey(page: TypingPage, key: PageKey, holdMs = 0): Promis
         pressing.delete(contents);
       }
     };
+    page.stopIfHeld();
     let had: unknown;
     let timedOut = false;
     const menuBack = keepFromMenu(contents);

@@ -37,7 +37,7 @@ function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = 
   };
   const ignore: boolean[] = [];
   Object.assign(contents, { setIgnoreMenuShortcuts: (on: boolean) => { ignore.push(on); } });
-  return { order, ignore, contents, page: { contents: contents as never, send, worlds: new FrameWorlds(send), frames: new FrameSessions({ on: vi.fn(), sendCommand: vi.fn(async () => ({})) } as never) }, send };
+  return { order, ignore, contents, page: { contents: contents as never, send, worlds: new FrameWorlds(send), frames: new FrameSessions({ on: vi.fn(), sendCommand: vi.fn(async () => ({})) } as never), stopIfHeld: () => undefined }, send };
 }
 
 describe('typing into an in-app tab', () => {
@@ -182,7 +182,7 @@ describe('typing into an in-app tab', () => {
     const heard: Record<string, (...args: unknown[]) => void> = {};
     const attach = vi.fn(async () => { heard.message({}, 'Target.attachedToTarget', { sessionId: 'S', targetInfo: { targetId: 'away' } }); return {}; });
     const frames = new FrameSessions({ on: (name: string, fn: (...args: unknown[]) => void) => { heard[name] = fn; }, sendCommand: attach } as never);
-    const p = { contents: contents as never, send, worlds: new FrameWorlds(send as CdpSend), frames };
+    const p = { contents: contents as never, send, worlds: new FrameWorlds(send as CdpSend), frames, stopIfHeld: () => undefined };
     await insertPageText(p, '4242');
     expect(calls).toEqual(['S Input.insertText 4242']);
     calls.length = 0;
@@ -215,7 +215,7 @@ describe('typing into an in-app tab', () => {
     const heard: Record<string, (...args: unknown[]) => void> = {};
     const frames = new FrameSessions({ on: (name: string, fn: (...args: unknown[]) => void) => { heard[name] = fn; }, sendCommand: async () => ({}) } as never);
     heard.message({}, 'Target.attachedToTarget', { sessionId: 'S', targetInfo: { targetId: 'away' } });
-    await expect(insertPageText({ contents: {} as never, send, worlds: new FrameWorlds(send as CdpSend), frames }, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
+    await expect(insertPageText({ contents: {} as never, send, worlds: new FrameWorlds(send as CdpSend), frames, stopIfHeld: () => undefined }, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
   });
 
   it('asks again when the debugger was detached while it was asking', async () => {

@@ -294,6 +294,105 @@ describe('browser RPC — the user paused or took over the tab', () => {
   });
 });
 
+describe('an action the user stops while it runs', () => {
+  const TAB = { surfaceId: SURFACE.surfaceId, workspaceId: 'ws-a' };
+  const ENDS = ['mouseReleased', 'keyUp', 'touchEnd', 'touchCancel'];
+
+  /** Runs one action, the user acting during its `at`-th step on the page. */
+  async function run(method: string, params: Record<string, unknown>, at: number, user: (control: BrowserAgentControl) => void) {
+    const { router, control } = setup();
+    Object.assign(mockWebContents, { once: vi.fn(), off: vi.fn(), removeListener: vi.fn(), getUserAgent: () => 'UA', setUserAgent: vi.fn(), getZoomFactor: () => 1 });
+    Object.assign(mockWebContents.debugger, { on: vi.fn() });
+    await router.dispatch({ id: 'r', method: 'browser.emulate', params: { ...TAB, deviceReset: true } });
+    if (params['touch']) {
+      const preset = await router.dispatch({ id: 'p', method: 'browser.emulate', params: { ...TAB, deviceMetrics: { width: 390, height: 844, deviceScaleFactor: 3, mobile: true, hasTouch: true } } });
+      expect(preset.ok, JSON.stringify(preset)).toBe(true);
+    }
+    const inputs: string[] = [];
+    let step = 0;
+    let stoppedAt = Infinity;
+    const next = (input?: string) => {
+      if (input) inputs.push(input);
+      if (step++ === at) { stoppedAt = inputs.length; user(control); }
+    };
+    const answer = (js: string): unknown => {
+      if (js.includes('const selectors = [')) return { from: { x: 10, y: 10 }, to: { x: 200, y: 200 } };
+      if (js.includes('isContentEditable')) return 'yes';
+      if (js.includes("'paint'")) return false;
+      return true;
+    };
+    mockWebContents.debugger.sendCommand.mockImplementation((async (name: string, p: Record<string, unknown> = {}) => {
+      next(name.startsWith('Input.') ? String(p['type'] ?? name) : undefined);
+      if (name === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } };
+      if (name === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+      const js = String(p['expression'] ?? '');
+      return js.includes("'IFRAME'") ? { result: {} } : { result: { value: answer(js) } };
+    }) as never);
+    Object.assign(mockWebContents, {
+      insertText: vi.fn(async () => { next('text'); }),
+      sendInputEvent: vi.fn((e: { type: string }) => { inputs.push(e.type); }),
+      setIgnoreMenuShortcuts: vi.fn(),
+      loadURL: vi.fn(async () => { next('load'); }),
+    });
+    const { touch: _touch, ...sent } = params;
+    const res = await router.dispatch({ id: 'x', method: method as never, params: { ...TAB, ...sent } });
+    return { res, inputs, steps: step, after: inputs.slice(stoppedAt) };
+  }
+
+  it.each([
+    ['browser.click.cdp', { x: 300, y: 200 }, 'mousePressed'],
+    ['browser.click.cdp', { x: 300, y: 200, clickCount: 2 }, 'mousePressed'],
+    ['browser.click.cdp', { x: 300, y: 200, touch: true }, 'touchStart'],
+    ['browser.drag.cdp', { sourceSelector: '#a', targetSelector: '#b' }, 'mousePressed'],
+    ['browser.drag.cdp', { sourceSelector: '#a', targetSelector: '#b', touch: true }, 'touchStart'],
+    ['browser.type.cdp', { text: 'x' }, 'text'],
+    ['browser.press.cdp', { key: 'a' }, 'keyDown'],
+  ] as Array<[string, Record<string, unknown>, string]>)('%s %o: starts nothing more, whenever that is, and leaves nothing pressed', async (method, params, starts) => {
+    const whole = await run(method, params, -1, () => undefined);
+    expect(whole.res.ok, JSON.stringify(whole.res)).toBe(true);
+    expect(whole.inputs).toContain(starts);
+    for (const user of [
+      (c: BrowserAgentControl) => { c.apply(TAB.surfaceId, 'takeOver'); },
+      // Handed back at once: the action was stopped all the same.
+      (c: BrowserAgentControl) => { c.apply(TAB.surfaceId, 'stop'); c.apply(TAB.surfaceId, 'resume'); },
+    ]) {
+      for (let at = 0; at < whole.steps; at++) {
+        const { res, inputs, after } = await run(method, params, at, user);
+        expect(after.filter((type) => !ENDS.includes(type)), `step ${at}: ${inputs.join(' ')}`).toEqual([]);
+        const count = (type: string) => inputs.filter((i) => i === type).length;
+        expect(count('mousePressed') - count('mouseReleased'), `step ${at}: ${inputs.join(' ')}`).toBe(0);
+        expect(count('touchStart') - count('touchEnd') - count('touchCancel'), `step ${at}: ${inputs.join(' ')}`).toBe(0);
+        expect(count('keyDown') - count('keyUp')).toBe(0);
+        if (!inputs.includes(starts)) {
+          expect(res.ok, `step ${at}`).toBe(false);
+          if (!res.ok) expect(res.error).toMatch(/BROWSER_(?:USER_IN_CONTROL|AGENT_PAUSED): .*Part of/);
+        }
+      }
+    }
+  });
+
+  it('lets a stopped drag go where it was picked up', async () => {
+    const drag = { sourceSelector: '#a', targetSelector: '#b' };
+    const whole = await run('browser.drag.cdp', drag, -1, () => undefined);
+    const last = whole.steps - 2; // the last move, before the drop
+    await run('browser.drag.cdp', drag, last, (c) => { c.apply(TAB.surfaceId, 'takeOver'); });
+    const calls = mockWebContents.debugger.sendCommand.mock.calls as unknown as Array<[string, Record<string, unknown>]>;
+    expect(calls.at(-1)?.[1]).toMatchObject({ type: 'mouseReleased', x: 10, y: 10 });
+  });
+
+  it('loads no page over the one the user took', async () => {
+    const { validateResolvedNavigationUrl } = await import('../../../security/navigationPolicy');
+    const { router, control } = setup();
+    Object.assign(mockWebContents, { loadURL: vi.fn(async () => undefined) });
+    vi.mocked(validateResolvedNavigationUrl).mockImplementationOnce(async () => { control.apply(TAB.surfaceId, 'takeOver'); return { valid: true } as never; });
+    const res = await router.dispatch({ id: 'n', method: 'browser.navigate', params: { ...TAB, url: 'https://example.com/' } });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain('BROWSER_USER_IN_CONTROL');
+    expect((mockWebContents as unknown as { loadURL: ReturnType<typeof vi.fn> }).loadURL).not.toHaveBeenCalled();
+    expect(sendToRendererMock).not.toHaveBeenCalledWith(expect.anything(), 'browser.navigate', expect.anything());
+  });
+});
+
 describe('untilAborted', () => {
   it('removes its abort listener whichever side wins', async () => {
     const controller = new AbortController();
