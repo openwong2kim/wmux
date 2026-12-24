@@ -470,6 +470,8 @@ export interface IndexedElement {
    */
   roleIndex: number;
   roleTotal: number;
+  /** The DOM node it was listed for (nodeLookup.ts). Absent on the RPC lane. */
+  backendDOMNodeId?: number;
   /**
    * `role "name"` of the nearest named structural ancestor at snapshot time —
    * the same string the accessibility-lane snapshot mints (see
@@ -937,6 +939,7 @@ function collectInteractiveElements(
     seen.add(backendId);
     const element: IndexedElement = {
       ref: assignSmartRef(identity, backendId),
+      backendDOMNodeId: backendId,
       role,
       name,
       locator: buildLocatorString(role, name),
@@ -1543,9 +1546,7 @@ export async function resolveSmartRefLocator(
   }
   if (count === 0) {
     // CSS can change the name Chrome gave the snapshot; getByRole never sees it.
-    const live = element.ref;
-    const backendDOMNodeId = [...(identity?.byBackendId ?? [])].find(([, numbered]) => numbered === live)?.[0];
-    const same = await resolveByNode(page, page, { ...element, backendDOMNodeId }, options?.timeout);
+    const same = await resolveByNode(page, page, element, options?.timeout);
     if (same) {
       if (recovered) options?.notes?.push(recovered);
       return same;

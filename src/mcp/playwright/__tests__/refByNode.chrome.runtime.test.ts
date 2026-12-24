@@ -118,6 +118,24 @@ for (const mode of MODES) {
       await page.close();
     });
 
+    it('smart refs find such an element on a page with more elements than the ref map holds', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      clearElementCache();
+      const page = (await h.browser().newPage()) as Page;
+      await page.goto(h.origin());
+      // SMART_REF_IDENTITY_CAP is 5000; over it the map is dropped after the listing.
+      await page.evaluate(() => {
+        document.body.insertAdjacentHTML('beforeend', Array.from({ length: 5_001 }, (_, i) => `<button>b${i}</button>`).join(''));
+      });
+      await getSmartSnapshot(page);
+      const elements = listSmartElementsOnPage(page);
+      expect(elements.length).toBeGreaterThan(5_000);
+      const login = elements.find((e) => e.name === 'LOG IN')?.ref as number;
+      expect(await (await resolveSmartRefLocator(page, login)).getAttribute('id')).toBe('login');
+      clearElementCache();
+      await page.close();
+    });
+
     it('leaves nothing in the page', async (ctx) => {
       if (h.skipUnless(ctx)) return;
       const page = (await h.browser().newPage()) as Page;
