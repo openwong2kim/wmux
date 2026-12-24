@@ -15,7 +15,11 @@ export interface WorkerStep {
   target: string;
 }
 
-/** The program a command line starts, without its arguments: they can hold a
+/** Programs whose next word says what they do. */
+const WITH_SUBCOMMAND = new Set(['npm', 'pnpm', 'yarn', 'git', 'cargo', 'go', 'docker']);
+
+/** The program a command line starts, with the subcommand of a known few and
+ *  without its arguments: they can hold a
  *  credential, and the line was cut, so half of one is not recognised. A
  *  leading `NAME=value` is skipped only when the value is one bare word: where
  *  a quoted or computed one ends cannot be told here. '' when not plain. */
@@ -26,8 +30,10 @@ function programOf(command: string): string {
     if (!bare) return '';
     rest = rest.slice(bare[0].length).trimStart();
   }
-  const name = rest.split(' ')[0].split('/').pop() ?? '';
-  return /^[A-Za-z][\w.+-]{0,23}$/.test(name) ? name : '';
+  const [first, next = ''] = rest.split(' ');
+  const name = first.split('/').pop() ?? '';
+  if (!/^[A-Za-z][\w.+-]{0,23}$/.test(name)) return '';
+  return WITH_SUBCOMMAND.has(name) && /^[a-z][a-z-]{1,15}$/.test(next) ? `${name} ${next}` : name;
 }
 
 /** An activity line (shared/activitySummary.ts) as a step; null for none. */

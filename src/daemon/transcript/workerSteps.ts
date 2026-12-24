@@ -5,14 +5,15 @@
 
 import { WORKER_STEPS_SHOWN, workerStep, type WorkerStep, type WorkerStepsReply } from '../../shared/workerNow';
 import { readRange, statTranscript } from './readTail';
-import { PARSERS } from './TranscriptActivityWatcher';
+import { PARSERS, type ParseLine } from './TranscriptActivityWatcher';
 
-/** Read at a time, and at most in one request: a longer file is caught up
- *  over the next ones. */
-const CHUNK_BYTES = 1024 * 1024;
-const REQUEST_BYTES = 8 * CHUNK_BYTES;
+/** The daemon carries every terminal's output, so a read holds it for a slice
+ *  only and goes on after a pause; the clock is looked at after each record. */
+export const SLICE_MS = 10;
+const PAUSE_MS = 30;
+const CHUNK_BYTES = 256 * 1024;
 /** A record longer than this is passed over (a picture, a huge result). */
-const RECORD_BYTES = 4 * CHUNK_BYTES;
+const RECORD_BYTES = 1024 * 1024;
 /** Transcripts remembered between requests. */
 const MAX_FILES = 64;
 
@@ -20,13 +21,46 @@ interface Tally { ino: number; offset: number; /** Inside a record being passed 
 
 export class WorkerStepReader {
   private readonly tallies = new Map<string, Tally>();
+  /** Files being read to their end in slices, one at a time. */
+  private readonly behind = new Map<string, ParseLine>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
 
   /** The steps in `path`; null when it cannot be read or is not an agent's we
-   *  can count, `reading` before its end is reached (no half number). */
-  read(path: string, agent: string): WorkerStepsReply {
+   *  can count, `reading` before its end is reached (no half number): the rest
+   *  is read on its own, so a later call has it. `ms`: the longest to take. */
+  read(path: string, agent: string, ms = SLICE_MS): WorkerStepsReply {
     const parse = Object.hasOwn(PARSERS, agent) ? PARSERS[agent] : undefined;
-    const stat = parse && statTranscript(path);
-    if (!parse || !stat) return null;
+    if (!parse) return null;
+    if (this.behind.has(path)) return 'reading';
+    const state = this.slice(path, parse, Math.min(ms, SLICE_MS));
+    if (state === 'more') {
+      this.behind.set(path, parse);
+      this.goOn();
+      return 'reading';
+    }
+    const tally = state && this.tallies.get(path);
+    if (!tally) return null;
+    const { count, startedAt, lastAt, recent } = tally;
+    return { count, ...(startedAt !== undefined ? { startedAt } : {}), ...(lastAt !== undefined ? { lastAt } : {}), recent: [...recent] };
+  }
+
+  private goOn(): void {
+    if (this.timer || this.behind.size === 0) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      const [path, parse] = this.behind.entries().next().value as [string, ParseLine];
+      if (this.slice(path, parse, SLICE_MS) !== 'more') this.behind.delete(path);
+      this.goOn();
+    }, PAUSE_MS);
+    this.timer.unref?.();
+  }
+
+  /** Reads on for `ms`: `end` once everything whole is read, null when the
+   *  file cannot be read. At least one record, so it always gets on. */
+  private slice(path: string, parse: ParseLine, ms: number): 'end' | 'more' | null {
+    const until = performance.now() + ms;
+    const stat = statTranscript(path);
+    if (!stat) return null;
     let tally = this.tallies.get(path);
     // Another file under the name, or a shorter one: count it afresh.
     if (!tally || tally.ino !== stat.ino || stat.size < tally.offset) tally = { ino: stat.ino, offset: 0, count: 0, recent: [] };
@@ -35,33 +69,38 @@ export class WorkerStepReader {
     if (this.tallies.size > MAX_FILES) this.tallies.delete(this.tallies.keys().next().value as string);
 
     let length = CHUNK_BYTES;
-    for (let spent = 0; tally.offset < stat.size; spent += length) {
-      if (spent >= REQUEST_BYTES) return 'reading';
+    while (tally.offset < stat.size) {
       const raw = readRange(path, tally.offset, Math.min(length, stat.size - tally.offset));
       if (!raw || raw.length === 0) return null;
       const end = raw.lastIndexOf(0x0a);
-      if (end < 0) {
+      if (end < 0 && !tally.skipping && raw.length < RECORD_BYTES) {
         // The last record is still being written, or is longer than a chunk.
-        if (tally.skipping || raw.length >= RECORD_BYTES) {
-          tally.skipping = true;
-          tally.offset += raw.length;
-          continue;
-        }
         if (tally.offset + raw.length >= stat.size) break;
         length *= 2;
         continue;
       }
-      const from = tally.skipping ? raw.indexOf(0x0a) : 0;
-      tally.skipping = false;
-      for (const line of raw.subarray(from, Math.max(from, end)).toString('utf8').split('\n')) if (line) this.note(tally, parse(line, 0));
-      tally.offset += end + 1;
+      if (end < 0) {
+        tally.skipping = true;
+        tally.offset += raw.length;
+      } else {
+        let from = tally.skipping ? raw.indexOf(0x0a) + 1 : 0;
+        tally.skipping = false;
+        // Record by record: a chunk can hold hundreds, and one takes a while.
+        while (from <= end) {
+          const stop = raw.indexOf(0x0a, from);
+          if (stop > from) this.note(tally, parse(raw.toString('utf8', from, stop), 0));
+          from = stop + 1;
+          if (performance.now() >= until) break;
+        }
+        tally.offset += from;
+      }
       length = CHUNK_BYTES;
+      if (performance.now() >= until && tally.offset < stat.size) return 'more';
     }
-    const { count, startedAt, lastAt, recent } = tally;
-    return { count, ...(startedAt !== undefined ? { startedAt } : {}), ...(lastAt !== undefined ? { lastAt } : {}), recent: [...recent] };
+    return 'end';
   }
 
-  private note(tally: Tally, events: ReturnType<(typeof PARSERS)[string]>): void {
+  private note(tally: Tally, events: ReturnType<ParseLine>): void {
     for (const event of events) {
       if (event.ts !== undefined) { tally.startedAt ??= event.ts; tally.lastAt = event.ts; }
       if (event.kind !== 'tool_use') continue;

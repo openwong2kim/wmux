@@ -120,7 +120,7 @@ describe('botWorker on the phone list routes', () => {
     };
     try {
       const shown = await worker(true, true);
-      expect(shown.steps).toEqual({ count: 2, seconds: 30, last: { verb: 'ran', target: 'npm' } });
+      expect(shown.steps).toEqual({ count: 2, seconds: 30, last: { verb: 'ran', target: 'npm test' } });
       expect(shown).not.toHaveProperty('showSteps');
       expect(await worker(true, false)).not.toHaveProperty('steps');
       expect(await worker(false, true)).not.toHaveProperty('steps');

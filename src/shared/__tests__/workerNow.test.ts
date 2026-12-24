@@ -5,8 +5,9 @@ import { WORKER_TARGET_MAX, joinSteps, workerStep } from '../workerNow';
 const ran = (command: string) => workerStep(summarizeActivity('Bash', { command }));
 
 describe('what a worker does, in words', () => {
-  it('names the program of a command and none of its arguments', () => {
-    expect(ran('npm test')).toEqual({ verb: 'ran', target: 'npm' });
+  it('names the program of a command, the subcommand of a known few, and no argument', () => {
+    const names = { 'npm test --token abc': 'npm test', 'git commit -m x': 'git commit', 'git -C x commit': 'git', 'npm run build': 'npm run', 'npm Hunter2': 'npm', 'npx vitest': 'npx', 'make secret': 'make', 'gpg passphrase': 'gpg', 'npm test;id': 'npm' };
+    for (const [command, target] of Object.entries(names)) expect(ran(command), command).toEqual({ verb: 'ran', target });
     expect(ran('/usr/local/bin/gh pr list')).toEqual({ verb: 'ran', target: 'gh' });
     const secret = 'q7Zk2LmX9vB4';
     for (const command of [`curl -H "Authorization: Bearer ${secret}"`, `API_TOKEN=${secret} npm publish`, `mysql -p${secret}`, `API_TOKEN="${secret} ${secret}" run`, `"${secret}`,
@@ -14,7 +15,7 @@ describe('what a worker does, in words', () => {
       expect(JSON.stringify(ran(command)), command).not.toContain(secret);
     }
     expect(ran('PASS="correct horse battery" gpg')).toEqual({ verb: 'ran', target: '' });
-    expect(ran('CI=1 NODE_ENV=test npm test')).toEqual({ verb: 'ran', target: 'npm' });
+    expect(ran('CI=1 NODE_ENV=test npm test')).toEqual({ verb: 'ran', target: 'npm test' });
     expect(ran('$(echo x) y')).toEqual({ verb: 'ran', target: '' });
   });
 

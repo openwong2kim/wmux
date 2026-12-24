@@ -4063,9 +4063,10 @@ export class WebTerminalServer {
    * (PhoneSidebarBotWorker.showSteps).
    */
   private workerStepsOf(sessionId: string, until: number): PhoneWorkerSteps | null {
-    if (this.opts?.allowTranscript !== true || performance.now() > until) return null;
+    const left = until - performance.now();
+    if (this.opts?.allowTranscript !== true || left <= 0) return null;
     const file = this.deps.projector?.()?.sentFileBinding(sessionId);
-    const steps = file ? this.workerSteps.read(file.transcriptPath, file.agent) : null;
+    const steps = file ? this.workerSteps.read(file.transcriptPath, file.agent, left) : null;
     if (!steps || steps === 'reading' || steps.count === 0 || steps.startedAt === undefined || steps.lastAt === undefined) return null;
     const last = steps.recent[steps.recent.length - 1];
     return { count: steps.count, seconds: Math.max(0, Math.floor((steps.lastAt - steps.startedAt) / 1000)), ...(last ? { last } : {}) };

@@ -30,10 +30,10 @@ async function mount(node: React.ReactNode, steps: WorkerStepsReply, activity?: 
 }
 
 describe('what a worker does now', () => {
-  it('says it on the row with the count, a command by its program only', async () => {
+  it('says it on the row with the count, a command without its arguments', async () => {
     const { el, ask } = await mount(<WorkerRowNow workspaceId="t1" targets t={t} />, STEPS, '$ npm test --token abc');
     expect(ask).toHaveBeenCalledWith('pty-1');
-    expect(el.textContent).toBe('fleet.nowing.ran(npm) · botsPage.steps.many(7|1:58)');
+    expect(el.textContent).toBe('fleet.nowing.ran(npm test) · botsPage.steps.many(7|1:58)');
   });
 
   it('folds the steps in the panel, the same kind in a row on one line', async () => {

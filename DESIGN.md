@@ -1295,7 +1295,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   newest steps under it (12px muted, the same kind in a row on one line),
   and the terminal right under that, live and typed into in place. A running
   worker's row in the list carries the same two as one 11px muted line. A
-  command shows its program only; a task with a signed-in connection shows
+  command shows its program ("npm test", "git commit" for a known few) and
+  never its arguments; a task with a signed-in connection shows
   no names at all.
   The panel only views the worker: the pane's tab strip and its split,
   browser and zoom controls stay on Workspaces. A side panel and the chat
