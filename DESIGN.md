@@ -919,8 +919,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   a starting sentence in the composer, focused with the caret at its end, for
   the owner to finish and send; nothing is sent by itself. It joins after
   words already typed there (a 1:1's unsent text is kept in memory while its
-  chat is closed). A My Hermes bot, which proposes no skills, has no such
-  button. There is no Approve on the settings page: a proposal is decided on its
+  chat is closed). Beside it, **Ready-made skills** opens a Dialog
+  (640px, Done) with the skills that come with wmux: name, one line on what it
+  does and works best with, and a small neutral Offer button, which puts it on
+  an approval card in the bot's 1:1. One that waits says so in muted text, and
+  the footer then has Open the chat; one the bot has shows Try it (ghost),
+  which puts an example sentence in the composer. A My Hermes bot, which
+  proposes no skills, has neither button. There is no Approve on the settings page: a proposal is decided on its
   approval card in the chat, the same card as every other approval
   (Approve / Deny, no Always allow — a rule never covers a skill, and the
   owner's typed "ok" does not approve one), titled "Add the skill <name>

@@ -25,11 +25,11 @@
 
 import { BOT_IMPORT_APP_NAMES } from '../../../shared/botImportApps';
 import path from 'node:path';
-import { ipcMain, type BrowserWindow } from 'electron';
-import { BOT_EVENT, type BotEventPayload } from '../../../shared/bot';
+import { app, ipcMain, type BrowserWindow } from 'electron';
+import { BOT_EVENT, isOwnHermesEngine, type BotEventPayload, type BotProfile } from '../../../shared/bot';
 import { dmThreadId, type ThreadId } from '../../../shared/room';
 import type { RoomWriter } from '../../factory/roomWriter';
-import { BOT_SKILL_IPC, BOT_SKILL_RPC } from '../../../shared/botSkill';
+import { BOT_SKILL_IPC, BOT_SKILL_RPC, type SkillOfferResult } from '../../../shared/botSkill';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
@@ -43,6 +43,8 @@ import type { BotBinding } from '../../../shared/bot';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { botRecipe } from '../../../shared/botRecipes';
 import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
+import { everydaySkillText, isEverydaySkill } from '../../../shared/botEverydaySkills';
+import { readUiLocale } from '../../quit/quitAndStopCopy';
 
 type Refusal = { ok: false; code: 'not_bot' | 'not_started' | 'invalid' | 'not_authorized' | 'write_failed'; message: string };
 
@@ -63,6 +65,8 @@ export interface SkillHandlerDeps {
   /** The owner archived a skill: one system card in the bot's conversation.
    *  Best effort. */
   noteArchived?: (botId: string, name: string) => void;
+  /** The owner offers an everyday skill to a bot (offerEverydaySkill). */
+  offer?: (p: { botId?: unknown; name?: unknown }) => Promise<SkillOfferResult>;
   /** Whether the bot's live conversation took in outside text (none: yes).
    *  Missing: conversationMarks.ts. */
   conversationTainted?: (botId: string) => boolean;
@@ -296,6 +300,74 @@ export function skillApprovalHost(store: () => BotSkillStore | null, emit: (payl
   };
 }
 
+/** One skill text wmux ships, offered to a bot: its approval card first, then
+ *  the files. `waiting`: the same text already waits on its card. */
+function offerBundledSkill(
+  store: BotSkillStore,
+  approvals: Pick<ApprovalService, 'proposeTemplateSkill' | 'withdraw'>,
+  bot: { botId: string; workspaceId: string },
+  skill: { name: string; content: string; reason: string },
+): { ok: true; waiting?: true } | { ok: false; message: string } {
+  const { name } = skill;
+  const prep = store.prepareProposal(bot.botId, skill);
+  if (!prep.ok) return prep;
+  if (prep.duplicate) return { ok: true, waiting: true };
+  const req = approvals.proposeTemplateSkill(bot, { name, hash: prep.hash });
+  if (!req.ok) return req;
+  // A card without its files is withdrawn, whatever stopped the write. The
+  // attach only links the card for the profile: Approve and Deny find the
+  // proposal by its hash, so a failed attach keeps the card (as
+  // skill.propose does).
+  try {
+    const res = store.writeProposal(bot.botId, prep);
+    if (!res.ok) throw new Error(res.message);
+    if (!store.attachApproval(bot.botId, res.skill.name, res.hash, req.request.requestId)) {
+      console.warn(`[factory] skills: the card of ${name} is not linked on ${bot.botId}'s profile`);
+    }
+    return { ok: true };
+  } catch (err) {
+    // A card left open here cannot load anything: Approve finds no
+    // proposal with its hash, and the card expires with the others.
+    let withdrawn = false;
+    try {
+      withdrawn = approvals.withdraw(req.request.requestId);
+    } catch (e) {
+      console.warn(`[factory] skills: the card of ${name} could not be withdrawn: ${String(e)}`);
+    }
+    if (!withdrawn) console.warn(`[factory] skills: the card of ${name} stays open on ${bot.botId} with no proposal behind it`);
+    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** An everyday skill (shared/botEverydaySkills.ts) the owner picked for a bot
+ *  in the main window: one approval card in the bot's 1:1, in the app's
+ *  language. Takes only a name; the text is wmux's own. One the bot has or
+ *  that waits for approval is refused; an archived one is offered again. */
+export function offerEverydaySkill(
+  deps: { store: () => BotSkillStore | null; approvals: () => Pick<ApprovalService, 'proposeTemplateSkill' | 'withdraw'> | null; bot: (botId: string) => BotProfile | null; locale: () => string; emit: (payload: BotEventPayload) => void },
+  p: { botId?: unknown; name?: unknown },
+): SkillOfferResult {
+  const store = deps.store();
+  const approvals = deps.approvals();
+  if (!store || !approvals) return { ok: false, error: 'skills are not running yet' };
+  if (!isEverydaySkill(p.name)) return { ok: false, error: 'not a skill that comes with wmux' };
+  const { name } = p;
+  const bot = typeof p.botId === 'string' ? deps.bot(p.botId) : null;
+  // The owner's own Hermes keeps its own skills.
+  if (!bot || isOwnHermesEngine(bot.engine)) return { ok: false, error: 'this bot takes no skills from wmux' };
+  const has = store.list(bot.id).find((s) => s.name === name);
+  if (has?.proposed) return { ok: false, error: `${name} already waits for your approval` };
+  if (has?.state === 'approved') return { ok: false, error: `the bot already has ${name}` };
+  const res = offerBundledSkill(store, approvals, { botId: bot.id, workspaceId: bot.workspaceId }, { name, content: everydaySkillText(name, deps.locale()), reason: 'The owner picked it from the skills that come with wmux.' });
+  if (!res.ok) return { ok: false, error: res.message };
+  try {
+    deps.emit({ type: 'skills-changed', botId: bot.id });
+  } catch {
+    /* the profile re-reads on its next event */
+  }
+  return { ok: true };
+}
+
 /** A bot the owner just added from a recipe: each of the recipe's template
  *  skills (shared/botTemplateSkills.ts) offered as a proposal with its own
  *  approval card, in the bot's 1:1. Called only by the main window's Add bot
@@ -322,40 +394,9 @@ export function offerTemplateSkills(
   let offered = 0;
   for (const name of recipe.skills) {
     if (has.has(name)) continue;
-    const prep = store.prepareProposal(bot.botId, { name, content: BOT_TEMPLATE_SKILLS[name], reason: 'Comes with the recipe the owner picked.' });
-    if (!prep.ok) {
-      console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${prep.message}`);
-      continue;
-    }
-    if (prep.duplicate) continue;
-    const req = approvals.proposeTemplateSkill(bot, { name, hash: prep.hash });
-    if (!req.ok) {
-      console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${req.message}`);
-      continue;
-    }
-    // A card without its files is withdrawn, whatever stopped the write. The
-    // attach only links the card for the profile: Approve and Deny find the
-    // proposal by its hash, so a failed attach keeps the card (as
-    // skill.propose does).
-    try {
-      const res = store.writeProposal(bot.botId, prep);
-      if (!res.ok) throw new Error(res.message);
-      offered += 1;
-      if (!store.attachApproval(bot.botId, res.skill.name, res.hash, req.request.requestId)) {
-        console.warn(`[factory] skills: the card of template skill ${name} is not linked on ${bot.botId}'s profile`);
-      }
-    } catch (err) {
-      console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${String(err)}`);
-      // A card left open here cannot load anything: Approve finds no
-      // proposal with its hash, and the card expires with the others.
-      let withdrawn = false;
-      try {
-        withdrawn = approvals.withdraw(req.request.requestId);
-      } catch (e) {
-        console.warn(`[factory] skills: the card of ${name} could not be withdrawn: ${String(e)}`);
-      }
-      if (!withdrawn) console.warn(`[factory] skills: the card of template skill ${name} stays open on ${bot.botId} with no proposal behind it`);
-    }
+    const res = offerBundledSkill(store, approvals, bot, { name, content: BOT_TEMPLATE_SKILLS[name], reason: 'Comes with the recipe the owner picked.' });
+    if (!res.ok) console.warn(`[factory] skills: template skill ${name} not offered to ${bot.botId}: ${res.message}`);
+    else if (!res.waiting) offered += 1;
   }
   if (offered > 0) {
     try {
@@ -477,6 +518,14 @@ export function registerSkillIpc(getWindow: () => BrowserWindow | null, deps: Sk
       return { ok: false, error: 'The request failed.' };
     }
   });
+  ipcMain.handle(BOT_SKILL_IPC.offer, async (e, req: unknown) => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    try {
+      return deps.offer ? await deps.offer(obj(req)) : { ok: false, error: 'skills are not running yet' };
+    } catch {
+      return { ok: false, error: 'The request failed.' };
+    }
+  });
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
   };
@@ -535,7 +584,15 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
       if (left > 0) console.log(`[factory] skills: ${left} proposal folder(s) left behind shelved`);
       const shelved = reconcileSkillProposals(getBotSkillStore(), getApprovalService(), emit);
       if (shelved > 0) console.log(`[factory] skills: ${shelved} proposal(s) whose card closed while skills were off shelved`);
-      offIpc = registerSkillIpc(deps.getMainWindow, { store: getBotSkillStore, approvals: getApprovalService, emit, noteArchived: noteArchivedInRoom });
+      const offer = async (p: { botId?: unknown; name?: unknown }): Promise<SkillOfferResult> => {
+        const { getBotDirectory } = await import('../../factory/botStore');
+        return offerEverydaySkill({
+          store: getBotSkillStore, approvals: getApprovalService, emit,
+          bot: (botId) => getBotDirectory()?.get(botId) ?? null,
+          locale: () => readUiLocale(app.getPath('userData'), app.getLocale()),
+        }, p);
+      };
+      offIpc = registerSkillIpc(deps.getMainWindow, { store: getBotSkillStore, approvals: getApprovalService, emit, noteArchived: noteArchivedInRoom, offer });
       // A bot deleted while its skills' clean-up did not land: they go now.
       void import('../../factory/botStore').then(({ getBotDirectory }) => {
         const n = forgetSkillsOfRemovedBots(getBotSkillStore(), getBotDirectory());
