@@ -259,8 +259,8 @@ pub(crate) fn release(id: u64) {
     }
 }
 
-/// The "keep background processes" setting: a crash stop with it on ends
-/// only each pane's shell, as a close does.
+/// The "keep background processes" setting: a crash stop with it on ends each
+/// pane's shell and what is attached to its console, as a close does.
 pub(crate) fn set_keep(keep: bool) {
     let Ok(mut state) = reaper().lock() else {
         return;
