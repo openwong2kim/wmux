@@ -48,21 +48,36 @@ export function isReadyMade(name: string, hash: string): boolean {
 /** What is shown first when there is no room for all. */
 const LINE_ORDER: readonly SkillWindowLine['kind'][] = ['steers', 'pipe-to-shell', 'sends-file', 'sudo'];
 
-/** The lines of a text from outside the owner should see first, the worst
- *  ones before the rest, and how many more there are. None named says nothing
- *  about the text: no scan finds every instruction. */
+/** A command written over several lines, whole on its first one; the others
+ *  stay, empty, so that line numbers hold. */
+function withLinesJoined(text: string): string[] {
+  const rows = text.split('\n');
+  for (let i = rows.length - 2; i >= 0; i -= 1) {
+    if (!rows[i].endsWith('\\')) continue;
+    rows[i] = `${rows[i].slice(0, -1)} ${rows[i + 1]}`;
+    rows[i + 1] = '';
+  }
+  return rows;
+}
+
+/** The lines of a text from outside the owner should see first, and how many
+ *  more there are: the first of each kind in each file before any repeat, so
+ *  that no file's harmless ones hide another's. None named says nothing about
+ *  the text: no scan finds every instruction. */
 function linesWorthALook(files: SkillFiles): { lines: SkillWindowLine[]; moreLines?: number } {
   const out: SkillWindowLine[] = [];
+  const note = (x: SkillWindowLine): void => { if (!out.some((y) => y.file === x.file && y.line === x.line && y.kind === x.kind)) out.push(x); };
   for (const f of [{ name: 'SKILL.md', content: files.content }, ...files.references]) {
-    for (const x of scanBotText(f.content)) if (x.kind !== 'secret' && x.kind !== 'hidden-unicode') out.push({ file: f.name, line: x.line, kind: x.kind });
-    f.content.split('\n').forEach((text, i) => {
+    const rows = withLinesJoined(f.content);
+    for (const x of scanBotText(rows.join('\n'))) if (x.kind !== 'secret' && x.kind !== 'hidden-unicode') note({ file: f.name, line: x.line, kind: x.kind });
+    rows.forEach((text, i) => {
       const threat = memoryTextThreat(text);
-      // A download run at once is named already, unless the line says more.
-      const named = !!threat && /download/.test(threat) && out.some((x) => x.file === f.name && x.line === i + 1 && x.kind === 'pipe-to-shell');
-      if (threat && !named) out.push({ file: f.name, line: i + 1, kind: 'steers' });
+      if (threat) note({ file: f.name, line: i + 1, kind: /download/.test(threat) ? 'pipe-to-shell' : 'steers' });
     });
   }
-  const lines = LINE_ORDER.flatMap((kind) => out.filter((x) => x.kind === kind));
+  const sorted = LINE_ORDER.flatMap((kind) => out.filter((x) => x.kind === kind));
+  const first = sorted.filter((x) => sorted.find((y) => y.file === x.file && y.kind === x.kind) === x);
+  const lines = [...first, ...sorted.filter((x) => !first.includes(x))];
   const more = lines.length - SKILL_WINDOW_LIMITS.LINES_MAX;
   return { lines: lines.slice(0, SKILL_WINDOW_LIMITS.LINES_MAX), ...(more > 0 ? { moreLines: more } : {}) };
 }

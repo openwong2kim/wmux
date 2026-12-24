@@ -170,7 +170,8 @@ export class SkillReviewStore {
 
   /** Take back a proposal the owner was never told of. */
   drop(id: string): void {
-    if (this.all.get(id)?.state === 'waiting' && removeQuietly(path.join(this.dir, `${id}.json`))) this.all.delete(id);
+    const r = this.all.get(id);
+    if (r?.state === 'waiting' && !r.cardId && removeQuietly(path.join(this.dir, `${id}.json`))) this.all.delete(id);
   }
 
   /** The chat line that leads to a waiting proposal; false: not kept. */
