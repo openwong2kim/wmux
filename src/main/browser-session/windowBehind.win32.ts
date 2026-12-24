@@ -41,6 +41,8 @@ export interface Screens {
   /** The main screen without the taskbar, in Chrome's units and in pixels. */
   main: Spot;
   mainPixels: Rect;
+  /** Pixels to Chrome's units. */
+  toUnits(rect: Rect): Spot;
 }
 
 export interface WindowBehind {
@@ -52,6 +54,10 @@ export interface WindowBehind {
   place(): Promise<bigint | null>;
   /** Chrome says the window is open. */
   opened(): void;
+  /** After `place` missed it: the new window with these bounds, put behind; null when that is not exactly one. */
+  adopt(bounds: Spot): Promise<bigint | null>;
+  /** Stops looking. */
+  cancel(): void;
 }
 
 export interface WindowPlacer {
@@ -124,40 +130,56 @@ export function createWindowPlacer(win: WindowCalls, screens: () => Screens): Wi
   const behind = (pid: number): WindowBehind => {
     const ours = (hwnd: bigint) => win.pidOf(hwnd) === pid;
     const before = new Set(win.chromeWindows());
-    const { left, main, mainPixels } = screens();
+    const { left, main, mainPixels, toUnits } = screens();
     let openedAt = Infinity;
+    let over = false;
+    const fresh = () => win.chromeWindows().filter((h) => !before.has(h) && !placed.has(h) && ours(h) && win.isOpen(h));
+    const bringIn = async (born: bigint): Promise<bigint | null> => {
+      // As large as the person's Chrome, so that the page has a usual size.
+      const theirs = win.chromeWindows().find((h) => h !== born && !placed.has(h) && ours(h) && win.isOpen(h) && win.isOrdinary(h) && !outside(h));
+      const rect = (theirs === undefined ? null : win.rectOf(theirs)) ?? mainPixels;
+      win.toBottom(born, rect);
+      const moved = Date.now() + MOVES_MS;
+      while (outside(born)) {
+        if (Date.now() >= moved) return null;
+        await pause(LOOK_MS);
+      }
+      placed.set(born, { pid, seen: false });
+      if (!watch) {
+        watch = setInterval(look, FRONT_LOOK_MS);
+        watch.unref?.();
+      }
+      await pause(SETTLES_MS);
+      if (!same(win.rectOf(born), rect) && win.frontWindow() !== born) win.toBottom(born, rect);
+      return born;
+    };
     return {
       spot: { left: Math.round(left) - MARGIN, top: 100, ...SIZE },
       inside: main,
       opened: () => { openedAt = Date.now(); },
+      cancel: () => { over = true; },
+      adopt: async (bounds) => {
+        const near = (a: number, b: number) => Math.abs(a - b) <= 2;
+        const alike = fresh().filter((h) => {
+          const rect = win.rectOf(h);
+          const at = rect && toUnits(rect);
+          return at && near(at.left, bounds.left) && near(at.top, bounds.top) && near(at.width, bounds.width) && near(at.height, bounds.height);
+        });
+        // One the person opened is in front; ours never is.
+        return alike.length === 1 && alike[0] !== win.frontWindow() ? bringIn(alike[0]) : null;
+      },
       place: async () => {
         const until = Date.now() + APPEARS_MS;
         // New, of this Chrome, and outside every screen: never a window the
         // person opens in the same moment.
-        const find = () => win.chromeWindows().find((h) => !before.has(h) && ours(h) && win.isOpen(h) && outside(h));
+        const find = () => fresh().find(outside);
         let born = find();
         while (born === undefined) {
-          if (Date.now() >= until || Date.now() - openedAt > MISSED_MS) return null;
+          if (over || Date.now() >= until || Date.now() - openedAt > MISSED_MS) return null;
           await pause(LOOK_MS);
           born = find();
         }
-        // As large as the person's Chrome, so that the page has a usual size.
-        const theirs = win.chromeWindows().find((h) => h !== born && !placed.has(h) && ours(h) && win.isOpen(h) && win.isOrdinary(h) && !outside(h));
-        const rect = (theirs === undefined ? null : win.rectOf(theirs)) ?? mainPixels;
-        win.toBottom(born, rect);
-        const moved = Date.now() + MOVES_MS;
-        while (outside(born)) {
-          if (Date.now() >= moved) return null;
-          await pause(LOOK_MS);
-        }
-        placed.set(born, { pid, seen: false });
-        if (!watch) {
-          watch = setInterval(look, FRONT_LOOK_MS);
-          watch.unref?.();
-        }
-        await pause(SETTLES_MS);
-        if (!same(win.rectOf(born), rect) && win.frontWindow() !== born) win.toBottom(born, rect);
-        return born;
+        return bringIn(born);
       },
     };
   };

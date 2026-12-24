@@ -363,7 +363,7 @@ describe('LiveChromeClient write scope (agent window)', () => {
         toFront: vi.fn(),
         close: vi.fn(),
         isTheirs: (hwnd: bigint) => theirs.has(hwnd),
-        behind: vi.fn(() => ({ spot: SPOT, inside: INSIDE, place: async () => (works ? ++next : null), opened: () => undefined })),
+        behind: vi.fn(() => ({ spot: SPOT, inside: INSIDE, place: async () => (works ? ++next : null), opened: () => undefined, adopt: async () => null, cancel: () => undefined })),
       };
     }
     /** t1, t2, … each in window 1, 2, …; `more` are tabs a page opened, and their window. */
@@ -392,6 +392,7 @@ describe('LiveChromeClient write scope (agent window)', () => {
       const client = new LiveChromeClient(dir, () => p);
       const [a, b] = await Promise.all([client.openTab('https://a.test/', 'ws-a'), client.openTab('https://b.test/', 'ws-a')]);
       expect(await client.selectSurface(a.surfaceId)).toBe(true);
+      expect(await client.selectSurface('theirs')).toBe(true);
       expect(p.behind).toHaveBeenCalledWith(42);
       expect(sent('Target.createTarget')).toEqual([
         { url: 'https://a.test/', newWindow: true, background: true, ...SPOT },
@@ -440,14 +441,16 @@ describe('LiveChromeClient write scope (agent window)', () => {
       const p = placer();
       const client = new LiveChromeClient(dir, () => p);
       await client.openTab('https://a.test/', 'ws-a');
-      await client.openTab('https://b.test/', 'ws-a');
+      const b = await client.openTab('https://b.test/', 'ws-a');
+      await client.closeSurface(b.surfaceId); // the tab a link opened keeps the window
+      ScriptedWebSocket.sent = [];
       const closed = () => sent('Target.closeTarget').map((c) => c['targetId']);
       await client.closeBehindOf(() => true); // too young: the workspace list can be older
       await later(() => client.closeBehindOf((id) => id !== 'ws-a'));
       expect(closed()).toEqual([]);
       p.theirs.add(1n);
       await later(() => client.closeBehindOf((id) => id === 'ws-a'));
-      expect(closed()).toEqual(['popup', 't2']);
+      expect(closed()).toEqual(['t2', 'popup']); // t2: this Chrome still lists it
     });
 
     it('Show in Chrome raises the newest tab of that workspace, or the one last asked for', async () => {
@@ -460,7 +463,9 @@ describe('LiveChromeClient write scope (agent window)', () => {
       await client.openTab('https://b.test/', 'ws-a');
       expect(await client.revealNewest('ws-b')).toMatchObject({ ok: false });
       expect(await client.revealNewest('ws-a')).toEqual({ ok: true });
+      await client.openTab('https://c.test/', 'ws-c');
       await client.selectSurface('t1');
+      await client.selectSurface('t3');
       expect(await client.revealNewest('ws-a')).toEqual({ ok: true });
       expect(sent('Target.activateTarget')).toEqual([{ targetId: 't2' }, { targetId: 't1' }]);
       expect(p.toFront.mock.calls).toEqual([[2n], [1n]]);

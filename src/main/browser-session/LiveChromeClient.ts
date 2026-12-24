@@ -279,14 +279,21 @@ export class LiveChromeClient implements ChromeBackendClient {
    */
   private readonly agentWindows = new Map<string, number>();
 
-  /** Tabs whose window was put behind the person's: targetId → that window. */
-  private readonly windowsBehind = new Map<string, { hwnd: bigint; placer: WindowPlacer; openedAt: number }>();
+  /**
+   * The windows put behind the person's, by the tab each was opened for. An
+   * entry outlives its tab: a link can have opened others in that window.
+   */
+  private readonly windowsBehind = new Map<
+    string,
+    { hwnd: bigint; windowId: number | undefined; owner: string | undefined; placer: WindowPlacer; openedAt: number }
+  >();
 
-  /** The tab behind that an agent last wanted shown; Show in Chrome shows this one first. */
-  private asked: string | undefined;
+  /** Per workspace, the tab an agent last wanted shown; Show in Chrome shows it first. */
+  private readonly asked = new Map<string, string>();
 
-  /** One openBehind at a time. */
+  /** One openBehind at a time, with what it left to clean up. */
   private opening: Promise<unknown> = Promise.resolve();
+  private leftover: Promise<unknown> | undefined;
 
   /** One key for the ownership maps — an unbound caller (shadow mode) is its
    *  own bucket rather than sharing every other workspace's. */
@@ -398,7 +405,6 @@ export class LiveChromeClient implements ChromeBackendClient {
       const t = liveById.get(targetId);
       if (!t) {
         this.tabOwners.delete(targetId);
-        this.windowsBehind.delete(targetId);
         continue;
       }
       if (workspaceId !== undefined && owner !== undefined && owner !== workspaceId) continue;
@@ -455,7 +461,7 @@ export class LiveChromeClient implements ChromeBackendClient {
     if (placer) {
       // One at a time: a window is told by being new and outside the screens.
       const turn = this.opening.then(() => this.openBehind(url, workspaceId, placer));
-      this.opening = turn.catch(() => undefined);
+      this.opening = turn.catch(() => undefined).then(() => this.leftover);
       const opened = await turn;
       if (opened) return opened;
     }
@@ -486,7 +492,7 @@ export class LiveChromeClient implements ChromeBackendClient {
     workspaceId: string | undefined,
     placer: WindowPlacer,
   ): Promise<{ surfaceId: string; targetId: string; url: string } | null> {
-    let behind: WindowBehind;
+    let behind: WindowBehind | undefined;
     let placed: Promise<bigint | null> | undefined;
     let targetId: string | undefined;
     try {
@@ -501,18 +507,26 @@ export class LiveChromeClient implements ChromeBackendClient {
     } catch (err) {
       // Only an answer of Chrome's means "not like this". After a refused or
       // lost connection another try would ask the person for permission again.
-      if (err instanceof CdpReplyError) return null;
-      // Chrome may have opened the window all the same, and nobody would know it.
-      void placed?.then((hwnd) => { if (hwnd !== null) placer.close(hwnd); });
+      if (err instanceof CdpReplyError) {
+        behind?.cancel();
+        return null;
+      }
+      // Chrome may have opened the window all the same, and nobody would know
+      // it. The next one waits for this: the two could not be told apart.
+      this.leftover = placed?.then((hwnd) => { if (hwnd !== null) placer.close(hwnd); });
       throw err;
     }
     if (!targetId) throw new Error('LiveChromeClient: Target.createTarget returned no targetId');
     this.tabOwners.set(targetId, workspaceId);
     behind.opened();
-    const hwnd = await placed;
-    if (hwnd !== null) this.windowsBehind.set(targetId, { hwnd, placer, openedAt: Date.now() });
+    let hwnd = await placed;
+    const window = await this.windowOf(targetId);
+    if (window) this.agentWindows.set(LiveChromeClient.key(workspaceId), window.windowId);
+    const at = window?.bounds;
+    // Not seen in time: Chrome moved it onto a screen first.
+    if (hwnd === null && at) hwnd = await behind.adopt({ left: at.left ?? 0, top: at.top ?? 0, width: at.width ?? 0, height: at.height ?? 0 });
+    if (hwnd !== null) this.windowsBehind.set(targetId, { hwnd, windowId: window?.windowId, owner: workspaceId, placer, openedAt: Date.now() });
     else await this.bringInside(targetId, behind);
-    await this.recordAgentWindow(targetId, workspaceId);
     return { surfaceId: targetId, targetId, url };
   }
 
@@ -580,7 +594,6 @@ export class LiveChromeClient implements ChromeBackendClient {
     try {
       await this.send('Target.closeTarget', { targetId: surfaceId });
       this.tabOwners.delete(surfaceId);
-      this.windowsBehind.delete(surfaceId);
       // A closed tab cannot stay lent: the id is Chrome's to reuse.
       this.borrowed.delete(surfaceId);
       this.pendingBorrows.delete(surfaceId);
@@ -591,9 +604,10 @@ export class LiveChromeClient implements ChromeBackendClient {
   }
 
   async selectSurface(surfaceId: string): Promise<boolean> {
-    // Its window stays behind the person's; it works there as it is.
-    if (this.windowsBehind.has(surfaceId) && this.behind?.()) {
-      this.asked = surfaceId;
+    // Activating a tab brings its window to the front, and in the person's own
+    // window it switches theirs. Show in Chrome shows it when they want to.
+    if (this.behind?.()) {
+      if (this.tabOwners.has(surfaceId)) this.asked.set(LiveChromeClient.key(this.tabOwners.get(surfaceId)), surfaceId);
       return true;
     }
     try {
@@ -613,9 +627,10 @@ export class LiveChromeClient implements ChromeBackendClient {
     const own = new Set([...this.tabOwners].filter(([, owner]) => owner === workspaceId).map(([id]) => id));
     // Asked only when there is something to show: a new connection makes Chrome ask the person.
     const open = own.size === 0 ? [] : (await this.cdpInfoTargets(workspaceId)).filter((t) => own.has(t.targetId)).map((t) => t.targetId);
-    const shown = open.find((id) => id === this.asked) ?? open.at(-1);
+    const asked = this.asked.get(workspaceId);
+    const shown = open.find((id) => id === asked) ?? open.at(-1);
     if (!shown) return { ok: false, error: 'no open wmux tab for this workspace in your Chrome' };
-    this.asked = undefined;
+    this.asked.delete(workspaceId);
     await this.send('Target.activateTarget', { targetId: shown });
     // Activating does not bring back a minimized window.
     const window = await this.windowOf(shown);
@@ -635,21 +650,19 @@ export class LiveChromeClient implements ChromeBackendClient {
   async closeBehindOf(isGone: (workspaceId: string) => boolean): Promise<void> {
     // Never connect for this: Chrome would ask the person for permission.
     if (!this.socket.isOpen()) return;
-    for (const [targetId, { hwnd, placer, openedAt }] of [...this.windowsBehind]) {
-      const owner = this.tabOwners.get(targetId);
+    for (const [targetId, { hwnd, windowId, owner, placer, openedAt }] of [...this.windowsBehind]) {
       // The list of workspaces can be a moment older than the window.
       if (owner === undefined || Date.now() - openedAt < CLOSE_GRACE_MS || !isGone(owner)) continue;
+      this.windowsBehind.delete(targetId);
       if (placer.isTheirs(hwnd)) continue;
-      // Not only its tab: a link can have opened more of them there.
-      const window = await this.windowOf(targetId);
-      for (const other of window ? await this.listTargets().catch(() => []) : []) {
-        if (other.targetId !== targetId && (await this.windowOf(other.targetId))?.windowId === window?.windowId) await this.closeSurface(other.targetId);
+      for (const tab of await this.listTargets().catch(() => [])) {
+        const there = windowId === undefined ? tab.targetId === targetId : (await this.windowOf(tab.targetId))?.windowId === windowId;
+        if (there) await this.closeSurface(tab.targetId);
       }
-      await this.closeSurface(targetId);
     }
   }
 
-  private async windowOf(targetId: string): Promise<{ windowId: number; bounds?: { left?: number; windowState?: string } } | undefined> {
+  private async windowOf(targetId: string): Promise<{ windowId: number; bounds?: { left?: number; top?: number; width?: number; height?: number; windowState?: string } } | undefined> {
     try {
       const res = (await this.send('Browser.getWindowForTarget', { targetId })) as { windowId?: number };
       return typeof res?.windowId === 'number' ? (res as { windowId: number }) : undefined;

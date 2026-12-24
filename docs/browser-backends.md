@@ -162,7 +162,10 @@ With **Bring windows to the front** set to **Never** or **Only when I'm away**,
 every tab an agent opens in your Chrome gets a window of its own, behind all
 other windows and as large as your Chrome. It never takes the front, and the
 agent works in it while it is covered. Each tab needs its own window because
-Chrome puts a background tab to sleep.
+Chrome puts a background tab to sleep. For the same reason, a page whose link
+opened another tab in its window can stop drawing until that tab is closed:
+`browser_tabs` select does not bring a tab or its window forward with these two
+settings.
 
 **Show in Chrome** in the pane's menu brings the newest one to the front, or the
 one an agent asked you to look at.

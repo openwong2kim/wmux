@@ -29,7 +29,7 @@ function fake(windows: FakeWindow[], front = 0n) {
   return { calls, state };
 }
 const mainPixels: Rect = { left: 0, top: 0, right: 1920, bottom: 1040 };
-const screens = () => ({ left: -1920, main: { left: 0, top: 0, width: 1920, height: 1040 }, mainPixels });
+const screens = () => ({ left: -1920, main: { left: 0, top: 0, width: 1920, height: 1040 }, mainPixels, toUnits: (r: Rect) => ({ left: r.left, top: r.top, width: r.right - r.left, height: r.bottom - r.top }) });
 const OUTSIDE = rect(-5920);
 
 describe('createWindowPlacer', () => {
@@ -90,6 +90,12 @@ describe('createWindowPlacer', () => {
     await vi.advanceTimersByTimeAsync(MISSED_MS + 10);
     expect(await missed).toBeNull();
     expect(state.moves).toEqual([]);
+    // Then Chrome's own bounds tell it from one the person opened.
+    windows.push({ hwnd: 7n, pid: CHROME, rect: rect(300) });
+    expect(await first.adopt({ left: 9, top: 9, width: 9, height: 9 })).toBeNull();
+    const adopted = first.adopt({ left: 1, top: 0, width: 800, height: 600 });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(await adopted).toBe(5n);
 
     state.onMove = () => undefined;
     const stuck = placer.behind(CHROME).place();

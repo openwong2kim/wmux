@@ -1523,6 +1523,10 @@ const chromeRegistry = new ChromeLauncherRegistry({
         left: Math.min(...screen.getAllDisplays().map((d) => d.bounds.x)),
         main: { left: workArea.x, top: workArea.y, width: workArea.width, height: workArea.height },
         mainPixels: { left: px.x, top: px.y, right: px.x + px.width, bottom: px.y + px.height },
+        toUnits: (r) => {
+          const at = screen.screenToDipRect(null, { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top });
+          return { left: at.x, top: at.y, width: at.width, height: at.height };
+        },
       };
     },
   ),
