@@ -74,6 +74,8 @@ export async function handleFolderMove(raw: unknown, ctx: RpcContext | undefined
     logBotExecDecision(botId, 'folder_move', r.ok ? { ok: true, layer: 'path', input: {} } : { ok: false, layer: 'path', reason: r.message });
     return r;
   };
+  // Refused now: it neither waits nor holds up what does.
+  if (!asked.ok) return run();
   const before = queues.get(botId) ?? Promise.resolve();
   const mine = before.then(run, run);
   const settled = mine.catch(() => undefined);

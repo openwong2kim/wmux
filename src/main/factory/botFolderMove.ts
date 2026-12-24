@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sameFileId } from '../../shared/sameFileId';
 import { FOLDER_MOVE_LIMITS, type FolderMoveResult } from '../../shared/botWorkFolder';
-import { FOLDER_MOVED, folderInPlace, outsideNameRefusal, overWakeLimit, sayRoutineRefusal, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
+import { FOLDER_MOVED, folderInPlace, noteOutside, outsideNameRefusal, overWakeLimit, sayRoutineRefusal, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
 import { checkBotFolderPath } from './botFolderPath';
 
 type Refusal = Extract<FolderMoveResult, { ok: false }>;
@@ -79,7 +79,10 @@ function renameNew(from: string, to: string, isFile: boolean): void {
 export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promise<FolderMoveResult> {
   const req = parse(raw);
   if (!req) return { ok: false, code: 'invalid_argument', message: `give moves ({ from, to }) or trash (paths), at most ${FOLDER_MOVE_LIMITS.ITEMS} together` };
-  const w = wakeWrites(ctx);
+  // A path refused anywhere is no reason for a new conversation; nor is a
+  // call that waited (ctx.wake), whose refusal is not the running turn's.
+  const inFolder = (p: string): boolean => checkBotFolderPath(workPath(p, ctx), ctx.folder, ctx.fs, { directory: true, linked: true }).ok;
+  const w = wakeWrites(ctx, !ctx.wake && [...req.moves.flatMap((m) => [m.from, m.to]), ...req.trash].every(inFolder));
   if (!w.ok) {
     sayRoutineRefusal(ctx.botId, w.reason);
     return { ok: false, code: 'not_authorized', message: w.reason };
@@ -120,6 +123,7 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
     const rel = relOf(at.real);
     if (!rel) return { ok: false, reason: 'the work folder itself stays where it is' };
     if (strict(may) && !(st.isFile() && ctx.records.ownUnchanged(ctx.botId, rel, at.real))) {
+      noteOutside(ctx.botId, may);
       return { ok: false, reason: `${rel}: ${may.outside ? 'this conversation has taken in outside text' : 'this is a routine'}, so only files you made that nobody changed since are moved` };
     }
     // A file known by its path alone is known by its content from here on.
@@ -147,7 +151,10 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
       if (!rel) return stop(`${m.to}: give the new name`);
       if (strict(may)) {
         const why = outsideNameRefusal(rel, true);
-        if (why) return stop(`${rel}: ${why}`);
+        if (why) {
+          noteOutside(ctx.botId, may);
+          return stop(`${rel}: ${why}`);
+        }
       }
       if (to.real.startsWith(from.real + path.sep)) return stop(`${from.rel}: a folder is not moved into itself`);
       const there = lstat(to.real);

@@ -59,7 +59,7 @@ import { sameRepoKey } from '../../../shared/forgeHosts';
 import { WorkspaceRepoStore, getWorkspaceRepoStore, setWorkspaceRepoStore, workspaceReposPath } from '../../factory/workspaceRepos';
 import { DISMISSED_ANSWER, getHandoffRouter } from '../../factory/handoffRouter';
 import { getWakeTaint, guestGateProvenance, type GuestProvenance, type WakeTaint } from '../../factory/wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
 import { conversationBotIds } from '../../factory/guestMessage';
 import type { Handoff } from '../../../shared/handoff';
 import type { WakeItem } from '../../../shared/wake';
@@ -326,7 +326,10 @@ export function registerBotRpcHandlers(
       }
       // Nor from a conversation that took in outside text: the owner's words
       // in it do not make what it read clean.
-      if ((setJobPorts.conversationTainted ?? conversationTainted)(botId) !== false) return refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
+      if ((setJobPorts.conversationTainted ?? conversationTainted)(botId) !== false) {
+        noteMarkRefusal(botId, 'tainted');
+        return refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
+      }
     }
     const r = l.store.setJob(botId, job);
     if (!r.ok) return refuse(r.code, r.code === 'invalid_argument' ? `job must be 1-${BOT_JOB_MAX} characters, no control characters but newlines` : r.message);

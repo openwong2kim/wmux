@@ -23,6 +23,8 @@ import { getBotStore } from '../../factory/botStore';
 import { getBotRuntime, type BotRuntime } from '../../factory/BotRuntime';
 import { getFactorySettings, getFactorySettingsStore, type FactorySettings } from '../../factory/factorySettings';
 import { createBotFromFolder, createTeamFromFolder, greetNewBot, checkPickedRepo, suggestBotRepo, type BotRepoDeps, type BotRepoSuggestDeps } from '../../factory/botCreate';
+import { runFromCard, type FreshRunResult } from '../../factory/freshRun';
+import { getRoomWriter } from '../../factory/roomWriter';
 import { getWakeQueue } from '../../factory/wakeQueue';
 import type {
   FactoryBotAvatarPickResult,
@@ -152,6 +154,20 @@ export function factoryBotNewConversationHandler(
     if (!r) return { ok: false, code: 'not_started', message: 'The factory is not running.' };
     const res = r.newConversation(raw);
     return res.ok ? { ok: true } : { ok: false, code: res.code, message: res.message };
+  };
+}
+
+/** FACTORY_BOT_RERUN's body: the sender check, the card's ids, then
+ *  freshRun.ts runFromCard. */
+export function factoryBotRerunHandler(
+  getWindow: () => BrowserWindow | null,
+  run: (workspaceId: string, cardId: string) => Promise<FreshRunResult> = (ws, id) => runFromCard(getRoomWriter(), getWakeQueue(), ws, id),
+): (e: { sender?: unknown; senderFrame?: unknown }, req?: unknown) => Promise<FreshRunResult | { ok: false; code: string; message: string }> {
+  return async (e, req) => {
+    if (!isMainWindowSender(e, getWindow())) return { ok: false, code: 'operator_only', message: 'only the main window may send a message again' };
+    const r = req && typeof req === 'object' && !Array.isArray(req) ? (req as { workspaceId?: unknown; cardId?: unknown }) : {};
+    if (typeof r.workspaceId !== 'string' || typeof r.cardId !== 'string') return { ok: false, code: 'invalid_argument', message: 'workspaceId and cardId are required' };
+    return run(r.workspaceId, r.cardId);
   };
 }
 
@@ -749,6 +765,7 @@ export function registerFactoryHandlers(
     IPC.FACTORY_STOP_ALL,
     IPC.FACTORY_STOP_BOT,
     IPC.FACTORY_BOT_NEW_CONVERSATION,
+    IPC.FACTORY_BOT_RERUN,
     IPC.FACTORY_STOP_TASK,
     IPC.FACTORY_WORKER_RESUME,
     IPC.FACTORY_TASK_APPLY,
@@ -831,6 +848,8 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_STOP_BOT, wrapHandler(IPC.FACTORY_STOP_BOT, factoryStopHandler(getWindow, 'bot')));
 
   ipcMain.handle(IPC.FACTORY_BOT_NEW_CONVERSATION, wrapHandler(IPC.FACTORY_BOT_NEW_CONVERSATION, factoryBotNewConversationHandler(getWindow)));
+
+  ipcMain.handle(IPC.FACTORY_BOT_RERUN, wrapHandler(IPC.FACTORY_BOT_RERUN, factoryBotRerunHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_STOP_TASK, wrapHandler(IPC.FACTORY_STOP_TASK, factoryStopHandler(getWindow, 'task')));
 

@@ -28,7 +28,7 @@ import { keepOwnersVersion } from './botFileCopies';
 import type { BotFileRecords, WriteEnd } from './botFileRecords';
 import { checkBotFolderPath, type BotFolderCheck, type BotFolderDeps } from './botFolderPath';
 import { evaluateBotRepoRead } from './botRepoRead';
-import { conversationMaybeSignedIn, markConversationSaved, signedInRefusal } from './conversationMarks';
+import { conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import { runningRoutineWake, runningWakeWrites, type WakeWrites } from './wakeTaint';
 import { keepBeforeCommand } from './botCommandChanges';
 
@@ -225,8 +225,15 @@ export function sayRoutineRefusal(botId: string, reason: string): void {
   }
 }
 
-/** How the running wake may write, or why not. */
-export function wakeWrites(ctx: Pick<BotFilesContext, 'botId' | 'writes'>): { ok: true; may: WakeWrites } | { ok: false; reason: string } {
+/** Refused by the outside text the conversation holds: a new one may do it
+ *  (freshRun.ts). A routine's rules are the same in any. */
+export function noteOutside(botId: string, w: WakeWrites): void {
+  if (w.outside && !w.routine) noteMarkRefusal(botId, 'tainted');
+}
+
+/** How the running wake may write, or why not. `note`: a new conversation
+ *  may do what is asked, so a refusal by this one's marks offers it. */
+export function wakeWrites(ctx: Pick<BotFilesContext, 'botId' | 'writes'>, note = false): { ok: true; may: WakeWrites } | { ok: false; reason: string } {
   let may: WakeWrites | null = null;
   try {
     may = (ctx.writes ?? runningWakeWrites)(ctx.botId);
@@ -234,7 +241,7 @@ export function wakeWrites(ctx: Pick<BotFilesContext, 'botId' | 'writes'>): { ok
     may = null;
   }
   if (may) return { ok: true, may };
-  return { ok: false, reason: conversationMaybeSignedIn(ctx.botId) ? signedInRefusal('write files', ctx.botId) : 'files are written only in a turn the owner started (their message or the run button), or in a routine' };
+  return { ok: false, reason: conversationMaybeSignedIn(ctx.botId) ? signedInRefusal('write files', ctx.botId, note) : 'files are written only in a turn the owner started (their message or the run button), or in a routine' };
 }
 
 export async function decideBotFileTool(toolName: string, input: Record<string, unknown>, ctx: BotFilesContext): Promise<BotFilesDecision> {
@@ -265,7 +272,7 @@ async function decide(toolName: string, input: Record<string, unknown>, ctx: Bot
     return { ok: true, input: { ...input, file_path: at.real } };
   }
   if (toolName !== 'Write' && toolName !== 'Edit') return { ok: false, reason: `${toolName} is not a file tool` };
-  const w = wakeWrites(ctx);
+  const w = wakeWrites(ctx, at.ok);
   if (!w.ok) return w;
   const { may } = w;
   const refuse = (reason: string): BotFilesDecision => ({ ok: false, reason });
@@ -277,8 +284,14 @@ async function decide(toolName: string, input: Record<string, unknown>, ctx: Bot
   if (toolName === 'Edit' && !there) return refuse(`${rel}: there is no such file in your work folder; to change a file from before you had it, Read it and save it with Write as a new file`);
   if (strict(may)) {
     const why = outsideNameRefusal(rel, !there);
-    if (why) return refuse(`${rel}: ${narrower(may)}, so ${why}`);
-    if (there && !ctx.records.ownUnchanged(ctx.botId, rel, at.real)) return refuse(`${rel}: ${narrower(may)}, so it changes only files you made that nobody changed since; write a new file instead`);
+    if (why) {
+      noteOutside(ctx.botId, may);
+      return refuse(`${rel}: ${narrower(may)}, so ${why}`);
+    }
+    if (there && !ctx.records.ownUnchanged(ctx.botId, rel, at.real)) {
+      noteOutside(ctx.botId, may);
+      return refuse(`${rel}: ${narrower(may)}, so it changes only files you made that nobody changed since; write a new file instead`);
+    }
   }
   // Not as the bot left it: the owner's own version, kept before it changes.
   if (there && !ctx.records.leftSo(ctx.botId, rel, at.real)) {

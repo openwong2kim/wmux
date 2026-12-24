@@ -13,7 +13,7 @@ import type { BotExecDecision } from '../botExec';
 import { BotFileRecords } from '../botFileRecords';
 import { ROUTINE_WRITE_LIMITS, decideBotFileTool, runsOnOpen, setRoutineWriteNotice, settleBotCommand, touchesWorkFolders, type BotFilesContext } from '../botFiles';
 import { moveInFolder } from '../botFolderMove';
-import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation, heldBack, takeMarkRefusals } from '../conversationMarks';
 import { WakeTaint, runningWakeAttended, runningWakeWrites, setWakeTaint } from '../wakeTaint';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -131,6 +131,27 @@ describe('writing', () => {
     fresh();
     expect([(await tool('Write', { file_path: own, content: 'x' })).ok, (await tool('Write', { file_path: path.join(ctx.folder, 'a.html'), content: 'x' })).ok]).toEqual([true, true]);
   });
+});
+
+it('a write refused by what the conversation holds is noted for the new-conversation button; one refused anywhere is not', async () => {
+  const own = put('own.md', 'the owner\'s');
+  const say = async (file: string) => {
+    takeMarkRefusals(BOT);
+    expect((await tool('Write', { file_path: file, content: 'x' })).ok, file).toBe(false);
+    return [...takeMarkRefusals(BOT)];
+  };
+  const inside = (name: string) => path.join(ctx.folder, name);
+  markConversation(BOT, 'tainted');
+  expect([await say(own), await say(inside('a.html')), await say('/etc/hosts')]).toEqual([['tainted'], ['tainted'], []]);
+  fresh({ tainted: true, signedIn: true });
+  expect([await say(inside('new.md')), await say('/etc/hosts')]).toEqual([['signedIn'], []]);
+  // Only the note that it may hold such data: that note, as the turn's start
+  // has it (heldBack), for a file and for a command that writes one.
+  fresh({ maybeSignedIn: true });
+  expect(await say(inside('new.md'))).toEqual(['maybeSignedIn']);
+  expect(heldBack(BOT).has('maybeSignedIn')).toBe(true);
+  expect((await bash('ls > list.txt')).ok).toBe(false);
+  expect([...takeMarkRefusals(BOT)]).toEqual(['maybeSignedIn']);
 });
 
 describe('the owner\'s files', () => {
@@ -420,6 +441,27 @@ describe('folder_move', () => {
       expect(list()).toEqual(['b.md']);
       back();
     }
+  });
+
+  it('a refusal by what the conversation holds is noted for the new-conversation button; one that comes in any, or in a routine, is not', async () => {
+    put('theirs.md', 'the owner\'s');
+    const say = async (req: unknown) => {
+      takeMarkRefusals(BOT);
+      expect((await move(req)).ok, JSON.stringify(req)).toBe(false);
+      return [...takeMarkRefusals(BOT)];
+    };
+    const theirs = { trash: ['theirs.md'] };
+    const elsewhere = { trash: ['/etc/hosts'] };
+    markConversation(BOT, 'tainted');
+    expect([await say(theirs), await say(elsewhere)]).toEqual([['tainted'], []]);
+    const { writes } = ctx;
+    ctx.writes = () => ({ wake: 'r', outside: true, routine: true });
+    expect(await say(theirs)).toEqual([]);
+    ctx.writes = writes;
+    fresh({ tainted: true, signedIn: true });
+    expect([await say(theirs), await say(elsewhere)]).toEqual([['signedIn'], []]);
+    fresh({ maybeSignedIn: true });
+    expect(await say(theirs)).toEqual(['maybeSignedIn']);
   });
 
   it('an item the disk will not say anything about ends the call as any other: what was done is recorded and told', async () => {

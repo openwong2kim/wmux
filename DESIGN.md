@@ -1187,6 +1187,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   again" line, so the card reads as done and takes no second use; a refusal
   shows main's reason in red under the button. A Bots conversation shown
   read-only (the bots are off) does not draw the button.
+- **A bot held back in its conversation:** after a turn in which a bot was
+  refused something because its conversation has read outside text or
+  signed-in data, one system card says so and takes one secondary **Run it in
+  a new conversation** under the text. It sends the owner's message again,
+  photos with it, to a new conversation; the card then reads "Sent again" and
+  takes no second press. No card when a new conversation would be held back
+  the same way. Refusals and read-only as for Run again above.
 - **Working rail (owner decision 2026-10-14):** what is happening now sits
   in one rail right above the composer, never at the end of the history.
   Each bot whose turn runs, on one line: a steady 6px muted dot, "<name>

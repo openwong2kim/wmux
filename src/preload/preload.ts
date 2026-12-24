@@ -1779,6 +1779,9 @@ const electronAPI = {
     // The owner's New conversation for a bot: its next wake starts clean.
     newConversation: (botId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_NEW_CONVERSATION, { botId }) as Promise<{ ok: boolean; code?: string; message?: string }>,
+    // The owner's message again in a new conversation, from its card.
+    rerun: (card: { workspaceId: string; cardId: string }) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_RERUN, card) as Promise<{ ok: true } | { ok: false; code: string; message: string }>,
     // The owner's stop of one bot task's worker (its task cancelled).
     stopTask: (taskId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_STOP_TASK, { taskId }) as Promise<import('../main/factory/factoryStop').FactoryStopResult>,

@@ -652,6 +652,9 @@ export const IPC = {
   FACTORY_STOP_ALL: 'factory:stop:all',
   FACTORY_STOP_BOT: 'factory:stop:bot',
   FACTORY_BOT_NEW_CONVERSATION: 'factory:bot:newConversation',
+  // The owner's message again in a new conversation, from its card
+  // (main/factory/freshRun.ts); main window only.
+  FACTORY_BOT_RERUN: 'factory:bot:rerun',
   // Stop one bot task's worker (factoryStop.ts stopFactoryTask): its row
   // cancelled, its gate and worker stopped; main window only.
   FACTORY_STOP_TASK: 'factory:stop:task',
