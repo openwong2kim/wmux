@@ -262,8 +262,18 @@ export interface WakeQueueOptions {
    *  is dropped `cross_workspace`: a bot runs in its own workspace only,
    *  which keeps a guest workspace an island. Absent: not checked. */
   botWorkspace?: (botId: string) => string | null;
+  /** The routine a fact's task was started in (LedgerDispatch.routineId), or
+   *  null: such facts share a wake only with that routine's, since it runs in
+   *  a conversation of its own. Absent: none has one. */
+  routineOfFact?: (factId: string) => string | null;
   /** Called after every change (the runtime re-schedules on it). */
   onChange?: () => void;
+}
+
+/** The one routine every fact's task was started in, or null. */
+export function routineOfFacts(factIds: readonly string[], of: (factId: string) => string | null): string | null {
+  const ids = new Set(factIds.map(of));
+  return ids.size === 1 ? [...ids][0] : null;
 }
 
 export function wakeQueuePath(wmuxDir: string): string {
@@ -395,6 +405,7 @@ export class WakeQueue implements WakeSinkApi {
         (i) => i.state === 'queued'
           && i.reason.kind === 'facts'
           && triggerKey(i.reason.trigger) === key
+          && this.routineOf(i.reason.factIds) === this.routineOf(fresh)
           && i.threadId === threadId
           && i.reason.factIds.length + fresh.length <= max,
       );
@@ -518,6 +529,10 @@ export class WakeQueue implements WakeSinkApi {
   /** Bots that have at least one queued item. */
   botsWithQueued(): string[] {
     return [...new Set(this.items.filter((i) => i.state === 'queued').map((i) => i.botId))];
+  }
+
+  private routineOf(factIds: readonly string[]): string | null {
+    return this.opts.routineOfFact ? routineOfFacts(factIds, this.opts.routineOfFact) : null;
   }
 
   /** tellOnly, by bot. */

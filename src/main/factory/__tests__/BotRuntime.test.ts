@@ -104,7 +104,7 @@ interface Rig {
   spawns: BotEngineSpawnInput[];
 }
 
-function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; onStatus?: BotRuntimeDeps['onStatus']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles'] } = {}): Rig {
+function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; onStatus?: BotRuntimeDeps['onStatus']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles']; routineOfFact?: BotRuntimeDeps['routineOfFact'] } = {}): Rig {
   const store = new BotStore(botsFilePath(dir), { now: () => clock });
   const sessions = new BotSessionStore(botSessionsPath(dir));
   let runtime: BotRuntime | null = null;
@@ -112,6 +112,7 @@ function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; loa
     now: () => clock,
     isBotEnabled: (id) => store.get(id)?.enabled === true,
     onChange: () => runtime?.kick(),
+    ...(opts.routineOfFact ? { routineOfFact: opts.routineOfFact } : {}),
   });
   if (opts.load) {
     store.load();
@@ -134,6 +135,7 @@ function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; loa
     ...(opts.claudeAccountName ? { claudeAccountName: opts.claudeAccountName } : {}),
     ...(opts.resolveTasks ? { resolveTasks: opts.resolveTasks } : {}),
     ...(opts.resolveTaskFiles ? { resolveTaskFiles: opts.resolveTaskFiles } : {}),
+    ...(opts.routineOfFact ? { routineOfFact: opts.routineOfFact } : {}),
     ...(timers ? {
       setTimer: (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); return timers.length; },
       clearTimer: () => undefined,
@@ -422,6 +424,67 @@ describe('BotRuntime', () => {
     expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
     r.adapters.at(-1)!.end();
     await settle(10);
+  });
+
+  it('the result of a worker a web bot\'s routine started runs in a clean conversation of its own, told what the routine is for', async () => {
+    const tasks: Record<string, string> = { news: 'r-1', other: 'r-2' };
+    const routineOfFact = (id: string) => tasks[/^task\.done:(.+)@/.exec(id)?.[1] ?? ''] ?? null;
+    setBotRuntimePorts({
+      wakeTainted: (item) => item.reason.kind === 'facts', wakeSignedIn: () => false,
+      resolveRoutine: (routineId) => ({ routineId, title: 'Morning news', prompt: 'Post three lines.', schedule: 'daily at 09:00' }) as never,
+    });
+    const r = rig({ routineOfFact, resolveTasks: (ids) => ids.map((taskId) => ({ taskId, title: `Task ${taskId}`, status: 'completed', summary: 'words from a page' })) });
+    const id = createBot(r);
+    const facts = (factId: string) => must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'facts', factIds: [factId], trigger: { kind: 'task.done' } }, priority: 1, threadId: 'general' }));
+    const end = async () => { r.adapters.at(-1)!.end(); await settle(10); };
+    r.runtime.wake(id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    await end();
+    const own = r.sessions.get(id);
+    // Search off: as it always was, in the bot's own.
+    facts('task.done:news@1');
+    await settle(10);
+    expect(r.adapters).toHaveLength(1);
+    expect(r.runtime.currentRoutine(id)).toBeNull();
+    await end();
+    r.sessions.set(id, { ...must(own) });
+    expect(r.store.update(id, { web: true }).ok).toBe(true);
+    r.runtime.newConversation(id);
+    r.runtime.wake(id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    await end();
+    // Alone: the bot's own conversation is as it was.
+    const saved = r.sessions.get(id);
+    expect(saved).toMatchObject({ tainted: false });
+    facts('task.done:news@8');
+    await settle(10);
+    await end();
+    expect(r.sessions.get(id)).toEqual(saved);
+    r.runtime.wake(id, { text: 'still there?', threadId: 'general' });
+    await settle(10);
+    expect(r.adapters.at(-1)!.started?.resumeSessionId).toBe(saved?.sessionId);
+    // Waiting together, but never in one wake: another task's is the bot's own, another routine's that routine's.
+    const [mine, plain, others] = [facts('task.done:news@2'), facts('task.done:code@2'), facts('task.done:other@2')];
+    expect(new Set([mine.id, plain.id, others.id]).size).toBe(3);
+    await end();
+    expect(r.queue.running(id)?.id).toBe(mine.id);
+    expect(r.adapters.at(-1)!.started?.resumeSessionId).toBeUndefined();
+    const prompt = must(r.adapters.at(-1)!.prompts.at(-1));
+    expect(prompt).toContain('A run of your routine "Morning news"');
+    expect(prompt).toContain('Post three lines.');
+    expect(prompt).toContain('words from a page');
+    // What it starts from here belongs to the routine as well, and its card reads as one.
+    expect(r.runtime.currentRoutine(id)).toBe('r-1');
+    expect(cardMarksOf(id)).toMatchObject({ tainted: true, routine: true });
+    await end();
+    // The plain one marks the bot's own, as before.
+    expect(r.queue.running(id)?.id).toBe(plain.id);
+    expect(r.runtime.currentRoutine(id)).toBeNull();
+    expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Morning news');
+    await end();
+    expect(r.sessions.get(id)).toMatchObject({ tainted: true });
+    expect(r.runtime.currentRoutine(id)).toBe('r-2');
+    await end();
   });
 
   it('a routine held by the budget waits as its newest firing only', async () => {

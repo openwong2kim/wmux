@@ -348,6 +348,10 @@ export interface LedgerDispatch {
    *  handoff: a `result` sent from them, with no replyTo, is that handoff's
    *  result. Absent = none. */
   handoffId?: string;
+  /** A bot's task: the routine whose run started it, when that run had a
+   *  conversation of its own. Its result wakes the bot in such a one too, never
+   *  in the bot's own (BotRuntime.ts). Absent = none. */
+  routineId?: string;
   /** A bot's task: the connections its worker was started with (names). */
   connectors?: string[];
   /** A bot's task: which of `connectors` go through main's gateway (signed-in

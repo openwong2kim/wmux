@@ -678,6 +678,9 @@ export function buildWakePrompt(input: WakePromptInput): string {
             + 'Do not recreate its steps with fanout_start. Completed steps stay completed; a blocked workflow needs review, not redispatch.',
         );
       }
+      if (input.routine) {
+        lines.push('', `A run of your routine "${input.routine.title}" (${input.routine.schedule}) started this work, in a conversation of its own that is over; this one is new. Go on with what the routine asks for. What you wrote for it:`, fenceData(input.routine.prompt, 'routine'));
+      }
       const parent = input.taskParent;
       if (parent && !parent.answered) {
         lines.push(

@@ -81,7 +81,7 @@ import {
   type WakeTaskFiles,
   type WakeTaskSummary,
 } from './wakePrompt';
-import type { WakeQueue } from './wakeQueue';
+import { routineOfFacts, type WakeQueue } from './wakeQueue';
 import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
@@ -239,6 +239,8 @@ export interface BotRuntimeDeps {
   resolveFacts?: (ids: readonly string[]) => Fact[];
   /** Resolve fan-out task ids to their ledger rows. */
   resolveTasks?: (taskIds: readonly string[]) => WakeTaskSummary[];
+  /** The routine a fact's task was started in (LedgerDispatch.routineId). */
+  routineOfFact?: (factId: string) => string | null;
   /** The files of the bot's done tasks it has not settled, by task id
    *  (bot.rpc.ts wakeTaskFiles). Read before the prompt is built: a task's
    *  folder is named by the daemon. */
@@ -310,6 +312,8 @@ interface RunningTurn {
   offSwitch: boolean;
   /** The BotStatus.ownerMessages last told to the window (pushWaiting). */
   waiting?: string;
+  /** The routine whose own conversation it runs in. */
+  routineId?: string;
   /** It started on My Hermes, whatever the profile says since. */
   own: boolean;
   /** Ends the turn's wait on the engine now. */
@@ -1497,6 +1501,18 @@ export class BotRuntime {
     return { ok: true, live };
   }
 
+  /** The routine a wake is a run of, or whose workers it tells of; null for
+   *  any other. */
+  private routineOfWake(item: WakeItem): string | null {
+    if (item.reason.kind === 'routine') return item.reason.routineId;
+    return item.reason.kind === 'facts' && this.deps.routineOfFact ? routineOfFacts(item.reason.factIds, this.deps.routineOfFact) : null;
+  }
+
+  /** The routine whose own conversation the bot's turn runs in, or null. */
+  currentRoutine(botId: string): string | null {
+    return this.running.get(botId)?.routineId ?? null;
+  }
+
   private async wakeTaskFiles(botId: string, item: WakeItem, forOwner = false): Promise<ReadonlyMap<string, WakeTaskFiles>> {
     if (item.reason.kind !== 'facts' || !this.deps.resolveTaskFiles) return new Map();
     try {
@@ -1548,6 +1564,8 @@ export class BotRuntime {
           && !this.factRefused(profile, r.trigger, f));
         const taskIds = r.factIds.map(taskIdOfFactId).filter((t): t is string => t !== null);
         if (taskIds.length > 0) tasks = (this.deps.resolveTasks?.(taskIds) ?? []).map((t) => ({ ...t, ...taskFiles.get(t.taskId) }));
+        const routineId = this.running.get(profile.id)?.routineId;
+        if (routineId) routine = ports.resolveRoutine?.(routineId) ?? null;
         const parentId = ports.taskHandoff?.(item);
         if (parentId) taskParent = (this.deps.resolveHandoff ?? ports.resolveHandoff)?.(parentId) ?? null;
       } else if (r.kind === 'handoff' || r.kind === 'mention') {
@@ -1605,7 +1623,9 @@ export class BotRuntime {
     // And a routine of a bot that may search the web: what it finds stays out
     // of the bot's own conversation. It starts clean, and is judged as the
     // bot's own would be.
-    const cleanOwn = item.reason.kind === 'routine' && ((profile.web === true && profile.engine.kind === 'claude-sdk') || botWebApart(profile)) && !guestWake;
+    // So does the result of a worker such a run started.
+    const routineId = this.routineOfWake(item);
+    const cleanOwn = routineId !== null && ((profile.web === true && profile.engine.kind === 'claude-sdk') || botWebApart(profile)) && !guestWake;
     const ownConversation = guestWake || this.googleWake(item) || look || cleanOwn;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
@@ -1645,6 +1665,7 @@ export class BotRuntime {
         && item.reason.fresh === (conversationId(botId) ?? this.deps.sessions.get(botId)?.conversation);
       clearSources(botId);
       const s = this.session(profile, { ephemeral: ownConversation, renew, ...(cleanOwn ? { routine: true } : {}) });
+      if (run && cleanOwn) run.routineId = routineId;
       if (s.ok && renew) this.renewedFor.add(item.id);
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {

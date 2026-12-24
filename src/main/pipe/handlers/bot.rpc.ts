@@ -552,6 +552,12 @@ export function registerBotRpcHandlers(
   });
 }
 
+/** The routine a task fact's task was started in, or null. */
+function routineOfTaskFact(factId: string): string | null {
+  const taskId = taskIdOfFactId(factId);
+  return (taskId && getTaskLedger().get(taskId)?.dispatch?.routineId) || null;
+}
+
 /** A task's ledger row as a wake reports it (exported for tests). */
 export function taskSummaries(taskIds: readonly string[]): WakeTaskSummary[] {
   const ledger = getTaskLedger();
@@ -666,6 +672,7 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
       const queue = new WakeQueue(wakeQueuePath(wmuxDir), {
         isBotEnabled: (botId) => store.get(botId)?.enabled === true,
         botWorkspace: (botId) => store.get(botId)?.workspaceId ?? null,
+        routineOfFact: routineOfTaskFact,
         // A held fan-out's wake that ends, unbooked, hands its slot back.
         onChange: () => {
           runtime?.kick();
@@ -714,6 +721,7 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
         engines: opts.engines ?? createDefaultBotEngineFactory(),
         wmuxDir,
         resolveTasks: taskSummaries,
+        routineOfFact: routineOfTaskFact,
         resolveTaskFiles: (botId, factIds, forOwner) => wakeTaskFiles(botId, factIds, undefined, forOwner),
         onStatus: (status: BotStatus) => send({ type: 'bot.status', status }),
         workerLoad: (botId) => {
