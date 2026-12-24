@@ -1336,9 +1336,11 @@ export class PlaywrightEngine {
   }
 
   /** Backend marker for tool-side path choices; resolves via one cdp.info
-   *  call when not yet learned (no connect attempt, so cheap on builtin). */
+   *  call when not yet learned (no connect attempt, so cheap on builtin). With
+   *  no live connection (the port is off) it is asked every time: only a
+   *  dropped connection forgets the answer, and the user can switch backends. */
   async resolveWorkspaceBackend(workspaceId?: string): Promise<BrowserBackend | undefined> {
-    if (this.workspaceBackend) return this.workspaceBackend;
+    if (this.workspaceBackend && this.browser?.isConnected()) return this.workspaceBackend;
     try {
       const info = (await sendRpc(
         'browser.cdp.info',

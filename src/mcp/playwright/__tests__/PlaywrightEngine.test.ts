@@ -336,6 +336,9 @@ describe('PlaywrightEngine CDP session lifecycle', () => {
     expect(mockConnectOverCDP).not.toHaveBeenCalled();
     // What browser_dialog goes by to have main answer the tab's dialogs.
     expect(await engine.resolveWorkspaceBackend('ws-caller')).toBe('builtin');
+    // The user switches the backend: nothing was connected, so nothing is remembered.
+    mockSendRpc.mockResolvedValue({ workspaceBackend: 'chrome', targets: [] });
+    expect(await engine.resolveWorkspaceBackend('ws-caller')).toBe('chrome');
   });
 
   it('protected: keeps the download-deny session attached for the connection, detached on disconnect', async () => {

@@ -1950,6 +1950,16 @@ describe('browser.cdp.info with no port up', () => {
     }
   });
 
+  it('gives a caller that never gets the port no advice to turn it on', async () => {
+    const response = await registerWith({ port: 0, disabled: true }).dispatch(
+      { id: '1', method: 'browser.cdp.info', params: {}, clientName: 'claude-code' }, { firstParty: true, hostedWorkspace: 'ws-1' });
+    expect(response.ok).toBe(true);
+    if (response.ok) {
+      expect(response.result).not.toHaveProperty('portOff');
+      expect((response.result as { targets: unknown[] }).targets).toHaveLength(1);
+    }
+  });
+
   it('gives no reason while the port is only not up yet', async () => {
     const response = await info(registerWith({ port: 0, disabled: false }));
     if (response.ok) expect(response.result).not.toHaveProperty('portOff');

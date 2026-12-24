@@ -4761,8 +4761,8 @@ export function registerBrowserRpc(
     }
 
     // The user's off switch is answered like a port that is not up: the targets
-    // are real and callers work over the RPC lane. `portOff` says why, for a
-    // tool that needs the port. An error here would be retried as a passing one.
+    // are real and callers work over the RPC lane. `portOff` says why, to a
+    // caller that the port is for. An error here would be retried as a passing one.
     const portOff = webviewCdpManager.isCdpDisabled?.()
       ? 'CDP remote debugging is unavailable: ' + (webviewCdpManager.getCdpFailureReason?.() ?? 'disabled') + '. ' +
         'Enable it via ~/.wmux/config.json (browser.cdp.enabled = true) and restart wmux, ' +
@@ -4820,7 +4820,7 @@ export function registerBrowserRpc(
 
     return {
       ...(discloseAttachInfo && cdpPort > 0 && { cdpPort }),
-      ...(portOff && { portOff }),
+      ...(discloseAttachInfo && portOff && { portOff }),
       ...(discloseAttachInfo && shellUrl && { shellUrl }),
       // Lets a scoped caller tell "I own no live targets" (empty + scoped) from
       // "legacy main that can't scope" (empty + unscoped). The engine gates its
