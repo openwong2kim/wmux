@@ -254,7 +254,7 @@ it('a file main put there with outside text marks the conversation by its place,
   expect(mark).not.toHaveBeenCalled();
   expect(await read(p, c)).toMatchObject({ ok: true });
   expect(mark).toHaveBeenCalledTimes(1);
-  expect(await checkConnectedGrep({ mode: 'files_with_matches', filenames: [p], numFiles: 1 }, folder, { path: folder.path, file: false }, c)).toMatchObject({ ok: true });
+  expect(await checkConnectedSearch({ mode: 'files_with_matches', filenames: [p], numFiles: 1 }, folder, { path: folder.path, file: false }, c)).toMatchObject({ ok: true });
   expect(mark).toHaveBeenCalledTimes(2);
   // Also once the folder is disconnected.
   list = [];
