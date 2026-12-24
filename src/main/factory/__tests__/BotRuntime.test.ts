@@ -21,7 +21,7 @@ import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botH
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
 import { __resetWebAddressesForTesting, mayOpen } from '../webAddresses';
-import { __resetConversationMarksForTesting, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, signedInRefusal } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -453,6 +453,18 @@ describe('BotRuntime', () => {
     expect([open('kept'), open('one'), open('evil')]).toEqual([true, false, false]);
     r.adapters.at(-1)!.end();
     await settle(10);
+  });
+
+  it('a routine\'s card that holds a signed-in worker\'s report is left out of the bot\'s own prompt and marks it when read', () => {
+    const id = 'bot-0000000a';
+    const card = { botId: id, conversation: 'r', tainted: true as const, signedIn: true as const, ofWake: true as const, routine: true as const };
+    startConversation(id, { tainted: false, signedIn: false }, { fresh: true });
+    expect(routineWords(id, card)).toBe(false);
+    expect(cardMarkNews(id, card)).toBe('signedIn');
+    expect(routineWords(id, { ...card, signedIn: undefined })).toBe(true);
+    // A mail's card stays as it was.
+    expect(cardMarkNews(id, { ...card, routine: undefined })).toBeNull();
+    __resetConversationMarksForTesting();
   });
 
   it('a routine held by the budget waits as its newest firing only', async () => {
