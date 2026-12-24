@@ -1,0 +1,249 @@
+// ─── A change a bot proposes in connected folders ──────────────────────────
+//
+// Under a `folder_change` card (the room dock and a Bots conversation alike)
+// and in Settings › Bots, from the change main holds (shared/
+// botFolderChange.ts), never from the card's text. In this order: that outside
+// text was involved; every step, by the folder it goes to, with whole paths,
+// what does not show in a name written out, a program and a name that looks
+// like one already there said; the bot's reason last, as the bot's words. Then
+// Deny and Approve, which sends back the hash of what is shown; for one that
+// stopped, Put back and Finish; for a done one, Undo. Putting back works while
+// the bots are paused too. A file is shown in its folder, never opened.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FolderChangeAnswer, FolderChangeOpen, FolderChangeStepView, FolderChangeView } from '../../../shared/botFolderChange';
+import type { RoomCard } from '../../../shared/room';
+import Button from '../ui/Button';
+import { FOCUS_RING } from '../focusRing';
+import { formatCardTime } from './roomFormat';
+
+type T = (key: string, vars?: Record<string, string | number>) => string;
+type Simple = { ok: true } | { ok: false; error: string };
+
+export interface FolderChangePort {
+  get(id: string): Promise<FolderChangeAnswer>;
+  approve(req: { id: string; hash: string }): Promise<FolderChangeAnswer>;
+  deny(id: string): Promise<FolderChangeAnswer>;
+  finish(id: string): Promise<FolderChangeAnswer>;
+  putBack(id: string): Promise<FolderChangeAnswer>;
+  show(req: { id: string; step: number }): Promise<Simple>;
+  open(): Promise<FolderChangeOpen>;
+  dismiss(id: string): Promise<Simple>;
+}
+
+export function folderChangePort(): FolderChangePort | null {
+  return (globalThis as { electronAPI?: { factory?: { folderChange?: FolderChangePort } } }).electronAPI?.factory?.folderChange ?? null;
+}
+
+/** A name or path with what does not show written out. Pure. */
+export function plainName(s: string): string {
+  return s.replace(/[\p{C}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]|(?! )\p{Zs}| (?= |$|[\\/])|(?<=^|[\\/]) /gu, (c) => `[U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`);
+}
+
+const split = (p: string): { folder: string; name: string } => {
+  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+  return { folder: i > 0 ? p.slice(0, i) : p.slice(0, i + 1), name: p.slice(i + 1) };
+};
+
+/** The file's ending as a word, or null. Pure. */
+export function endingOf(name: string): string | null {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && dot < name.length - 1 ? plainName(name.slice(dot + 1).toUpperCase()) : null;
+}
+
+export function sizeText(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  const [n, unit] = bytes < 999_500 ? [bytes / 1000, 'KB'] : [bytes / 1_000_000, 'MB'];
+  return `${n < 10 ? Math.round(n * 10) / 10 : Math.round(n)} ${unit}`;
+}
+
+/** The steps by the folder they go to, in order. Pure. */
+export function stepGroups(steps: readonly FolderChangeStepView[]): Array<{ folder: string; isNew: boolean; rows: Array<{ step: FolderChangeStepView; index: number }> }> {
+  const out = new Map<string, { folder: string; isNew: boolean; rows: Array<{ step: FolderChangeStepView; index: number }> }>();
+  steps.forEach((step, index) => {
+    const { folder } = split(step.to);
+    const g = out.get(folder) ?? { folder, isNew: step.newFolder, rows: [] };
+    g.rows.push({ step, index });
+    out.set(folder, g);
+  });
+  return [...out.values()];
+}
+
+function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow?: () => void }): React.ReactElement {
+  const { name } = split(step.to);
+  const from = split(step.from);
+  const facts = [
+    step.op === 'put' ? t('room.folderChange.new') : t('room.folderChange.movedFrom', { folder: plainName(from.folder) }),
+    ...(from.name !== name ? [t(step.op === 'put' ? 'room.folderChange.copyOf' : 'room.folderChange.was', { name: plainName(step.op === 'put' ? step.from : from.name) })] : []),
+    endingOf(name) ?? t('room.folderChange.noEnding'),
+    sizeText(step.size),
+  ];
+  const line = 'text-[11px] text-[var(--text-muted)] break-words';
+  return (
+    <li data-folder-step={step.op} className="flex items-start gap-3 py-1">
+      <div className="min-w-0 flex-1">
+        <div data-folder-step-name className="break-all font-mono text-[12px] text-[var(--text-main)]">{plainName(name)}</div>
+        <div className={line}>{facts.join(' · ')}</div>
+        {step.runs && <div data-folder-step-runs className={line}>{t('room.folderChange.runs')}</div>}
+        {step.alike && <div data-folder-step-alike className={line}>{t('room.folderChange.alike', { name: plainName(step.alike) })}</div>}
+        {step.outside && <div data-folder-step-outside className={line}>{t('room.folderChange.stepOutside')}</div>}
+        {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]">{plainName(step.why)}</div>}
+      </div>
+      {onShow && (
+        <button type="button" data-testid="folder-step-show" aria-label={t('room.folderChange.showOf', { name: plainName(name) })} onClick={onShow} className={`shrink-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+          {t('room.folderChange.show')}
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** One change, whole, with what the owner can do now. */
+export function FolderChangeBody({ change: v, t, port, readOnly = false, onChange }: {
+  change: FolderChangeView;
+  t: T;
+  port: FolderChangePort | null;
+  /** The bots are paused: nothing new is approved or gone on with. */
+  readOnly?: boolean;
+  onChange: (v: FolderChangeView) => void;
+}): React.ReactElement {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (ask: () => Promise<FolderChangeAnswer | Simple>): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await ask();
+      if (!r.ok) setError(r.error);
+      else if ('change' in r) onChange(r.change);
+    } catch {
+      setError(t('room.folderChange.failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const said = 'text-[12px] text-[var(--text-sub)]';
+  const button = (key: string, variant: 'primary' | 'secondary', ask: () => Promise<FolderChangeAnswer>): React.ReactElement => (
+    <Button size="sm" variant={variant} disabled={busy} data-testid={`folder-change-${key}`} onClick={() => void run(ask)}>{t(`room.folderChange.${key}`)}</Button>
+  );
+  const settled = v.state === 'denied' || v.state === 'expired' || v.state === 'replaced' || v.state === 'refused' || v.state === 'undone';
+  return (
+    <div data-folder-change={v.id} data-folder-change-state={v.state} className="mt-1.5 flex min-w-0 flex-col gap-1.5">
+      {v.outside && <p data-folder-change-outside className="text-[12px] text-[var(--text-main)]">{t('room.folderChange.outside')}</p>}
+      <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto ${FOCUS_RING}`}>
+        {stepGroups(v.steps).map((g) => (
+          <section key={g.folder} data-folder-change-group className="mb-1.5">
+            <div className="break-all font-mono text-[11px] text-[var(--text-sub)]">
+              {plainName(g.folder)}
+              {g.isNew && <span className="font-sans text-[var(--text-muted)]">{` · ${t('room.folderChange.newFolder')}`}</span>}
+            </div>
+            <ul className="m-0 list-none divide-y divide-[var(--line)] p-0">
+              {g.rows.map(({ step, index }) => (
+                <StepRow key={index} step={step} t={t} {...(port && (step.done || (step.op === 'move' && !settled)) ? { onShow: () => void run(() => port.show({ id: v.id, step: index })) } : {})} />
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+      {v.reason && <p data-folder-change-reason className="break-words text-[12px] text-[var(--text-muted)]">{t('room.folderChange.reason', { reason: v.reason })}</p>}
+      {v.state === 'pending' && port && !readOnly && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {button('deny', 'secondary', () => port.deny(v.id))}
+          {button('approve', 'primary', () => port.approve({ id: v.id, hash: v.hash }))}
+        </div>
+      )}
+      {(v.state === 'applying' || v.state === 'undoing') && <p role="status" className={said}>{t(`room.folderChange.state.${v.state}`)}</p>}
+      {v.state === 'stopped' && (
+        <>
+          <p data-folder-change-message className="break-words text-[12px] text-[var(--accent-red)]">{t('room.folderChange.state.stopped', { reason: plainName(v.message ?? '') })}</p>
+          {port && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {button('putBack', 'secondary', () => port.putBack(v.id))}
+              {v.canFinish && !readOnly && button('finish', 'secondary', () => port.finish(v.id))}
+            </div>
+          )}
+        </>
+      )}
+      {v.state === 'applied' && (
+        <>
+          <p data-folder-change-message className={v.message ? 'text-[12px] text-[var(--text-sub)]' : 'text-[12px] text-[var(--accent-green)]'}>
+            {v.message ? t('room.folderChange.state.part', { count: v.steps.filter((s) => s.done).length, total: v.steps.length }) : t('room.folderChange.state.applied')}
+          </p>
+          {port && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {button('undo', 'secondary', () => port.putBack(v.id))}
+              <span className="min-w-0 flex-1 text-[11px] text-[var(--text-muted)]">{t('room.folderChange.undoHint', { until: formatCardTime(v.undoUntil ?? 0) })}</span>
+            </div>
+          )}
+        </>
+      )}
+      {settled && <p data-folder-change-message className="break-words text-[12px] text-[var(--text-muted)]">{t(`room.folderChange.state.${v.state}`)}{v.state === 'refused' && v.message ? ` ${plainName(v.message)}` : ''}</p>}
+      {error && <p role="alert" className="break-words text-[11px] text-[var(--accent-red)]">{plainName(error)}</p>}
+    </div>
+  );
+}
+
+export function FolderChangeAnswers({ card, t, readOnly = false, port = folderChangePort() }: {
+  card: RoomCard;
+  t: T;
+  readOnly?: boolean;
+  /** Tests. */
+  port?: FolderChangePort | null;
+}): React.ReactElement | null {
+  const id = card.refs?.folderChangeId;
+  const [change, setChange] = useState<FolderChangeView | null>(null);
+  const [gone, setGone] = useState(false);
+  const asked = useRef(0);
+  // Read again whenever main changes the card.
+  const mark = `${card.state ?? ''}:${card.changedSeq ?? card.seq}`;
+  useEffect(() => {
+    if (!port || !id) return;
+    const n = ++asked.current;
+    port.get(id).then((r) => {
+      if (n !== asked.current) return;
+      if (r.ok) setChange(r.change);
+      setGone(!r.ok);
+    }, () => { if (n === asked.current) setGone(true); });
+  }, [port, id, mark]);
+  const took = useCallback((v: FolderChangeView) => { asked.current += 1; setChange(v); }, []);
+  if (!id) return null;
+  if (gone) return <p data-folder-change-gone className="mt-1 text-[12px] text-[var(--text-muted)]">{t('room.folderChange.gone')}</p>;
+  return change ? <FolderChangeBody change={change} t={t} port={port} readOnly={readOnly} onChange={took} /> : null;
+}
+
+/** Settings › Bots: what needs the owner and has no other place: a change that
+ *  stopped or was taken back in part, a done one of a removed bot, and records
+ *  that cannot be read. Nothing when there is none. */
+export function FolderChangesOpen({ t, wrap, port = folderChangePort() }: { t: T; wrap: (children: React.ReactNode) => React.ReactElement; port?: FolderChangePort | null }): React.ReactElement | null {
+  const [open, setOpen] = useState<Extract<FolderChangeOpen, { ok: true }> | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const read = useCallback(() => {
+    port?.open().then((r) => { if (r.ok) setOpen(r); }, () => undefined);
+  }, [port]);
+  useEffect(read, [read]);
+  if (!open || open.changes.length + open.unreadable.length === 0) return null;
+  const dismiss = (id: string): void => {
+    setFailed(null);
+    port?.dismiss(id).then((r) => { if (r.ok) read(); else setFailed(r.error); }, () => setFailed(t('room.folderChange.failed')));
+  };
+  return wrap(
+    <div className="flex min-w-0 flex-col gap-3" data-folder-changes-open>
+      {open.changes.map((c) => (
+        <div key={c.id} className="min-w-0">
+          <div className="text-[12px] text-[var(--text-main)]">{t('room.folderChange.of', { bot: c.bot ?? t('room.folderChange.removedBot'), when: formatCardTime(c.at) })}</div>
+          <FolderChangeBody change={c} t={t} port={port} onChange={(v) => { setOpen({ ...open, changes: open.changes.map((o) => (o.id === v.id ? { ...v, bot: o.bot } : o)) }); }} />
+        </div>
+      ))}
+      {open.unreadable.map((u) => (
+        <div key={u.id} data-folder-change-unreadable={u.id} className="flex items-start gap-3 text-[12px]">
+          <div className="min-w-0 flex-1">
+            <div className="text-[var(--text-main)]">{t('room.folderChange.unreadable')}</div>
+            <div className="break-all font-mono text-[11px] text-[var(--text-muted)]">{u.path}</div>
+          </div>
+          <Button size="sm" variant="secondary" data-testid="folder-change-dismiss" onClick={() => dismiss(u.id)}>{t('room.folderChange.dismiss')}</Button>
+        </div>
+      ))}
+      {failed && <p role="alert" className="text-[11px] text-[var(--accent-red)]">{failed}</p>}
+    </div>,
+  );
+}

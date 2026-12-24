@@ -195,6 +195,8 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['wake.refused', false], ['turn.unsettled', false],
   // freshRun.ts.
   ['conversation.refused', true],
+  // folderChangeModule.ts.
+  ['folder.change', true],
 ]);
 
 /** The notice codes whose title names their subject by a `title` arg, with

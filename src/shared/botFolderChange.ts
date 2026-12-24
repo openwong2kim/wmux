@@ -19,6 +19,8 @@ export const FOLDER_CHANGE_LIMITS = Object.freeze({
   KEEP_MS: 30 * 24 * 3_600_000,
 });
 
+export const FOLDER_CHANGE_RPC = { propose: 'folder.propose' } as const;
+
 export interface FolderProposeParams {
   /** In order; `to` is a whole path in a connected folder, or a folder there
    *  that ends with `/` (the file keeps its name). `put`: a file of the bot's
@@ -39,6 +41,14 @@ export interface FolderChangeStepView {
   from: string;
   to: string;
   size: number;
+  /** Its folder is not there yet. */
+  newFolder: boolean;
+  /** The file carries outside text. */
+  outside: boolean;
+  /** A double click on it runs a program or opens a page. */
+  runs: boolean;
+  /** A file in that folder whose name looks like the new one. */
+  alike?: string;
   done: boolean;
   /** Why it is not as it should be, after an Undo or a stop. */
   why?: string;
@@ -57,8 +67,38 @@ export interface FolderChangeView {
   outside: boolean;
   /** What an approval names: of exactly these steps and contents. */
   hash: string;
-  /** Why it stopped or was refused. */
+  /** Why it stopped or was refused, or what an Undo left. */
   message?: string;
+  /** Where the steps of a stopped one can go on. */
+  canFinish: boolean;
+  /** Until when it can be undone. */
+  undoUntil?: number;
 }
+
+/** What `folder_propose` answers the bot. */
+export type FolderProposeResult = { ok: true; id: string; steps: number; message: string } | { ok: false; code: string; message: string };
+
+/** The owner's window alone; a change is named by its id. */
+export const BOT_FOLDER_CHANGE_IPC = {
+  /** ({ id } → FolderChangeAnswer) */
+  get: 'factory:folder-change:get',
+  /** ({ id, hash }), what the card showed. */
+  approve: 'factory:folder-change:approve',
+  deny: 'factory:folder-change:deny',
+  finish: 'factory:folder-change:finish',
+  /** Put back, and Undo. */
+  putBack: 'factory:folder-change:put-back',
+  /** Show the file of one step in its folder ({ id, step }). */
+  show: 'factory:folder-change:show',
+  /** What stopped, was taken back in part, or cannot be read, of every bot,
+   *  removed ones too (→ FolderChangeOpen). */
+  open: 'factory:folder-change:open',
+  /** The owner has seen that a record cannot be read ({ id }). */
+  dismiss: 'factory:folder-change:dismiss',
+} as const;
+
+export type FolderChangeAnswer = { ok: true; change: FolderChangeView } | { ok: false; error: string };
+export type FolderChangeOpen = { ok: true; changes: Array<FolderChangeView & { bot: string | null }>; unreadable: Array<{ id: string; path: string }> } | { ok: false; error: string };
+
 
 export type FolderChangeResult = { ok: true; change: FolderChangeView } | { ok: false; error: string };

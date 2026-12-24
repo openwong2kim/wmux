@@ -59,6 +59,8 @@ interface Step extends ApplierStep {
   /** Folders on the way to `to` that were not there. */
   dirs: number;
   outside?: true;
+  /** A file there whose name looks like the new one, when it was proposed. */
+  alike?: string;
   /** 'doing' and 'undoing' are written before the step begins. 'left': an Undo
    *  could not take it back. */
   status: 'todo' | 'doing' | 'done' | 'undoing' | 'undone' | 'left';
@@ -94,6 +96,9 @@ export interface FolderChangeDeps {
   /** The bot's own; null: none now. */
   workFolder: (botId: string) => string | null;
   enabled: (botId: string) => boolean;
+  /** What the bot's conversation read is kept out of web searches
+   *  (conversationMarks.ts). */
+  noted?: (botId: string) => boolean;
   /** shell.trashItem. */
   trash: (abs: string) => Promise<void>;
   /** It has another state: the card follows. */
@@ -240,6 +245,10 @@ export class FolderChanges {
     return [...this.unreadable].map((id) => path.join(this.dir, id));
   }
 
+  unreadableRecords(): Array<{ id: string; path: string }> {
+    return [...this.unreadable].map((id) => ({ id, path: path.join(this.dir, id) }));
+  }
+
   /** The owner has seen that one cannot be read: it holds nothing up any more,
    *  and stays on the disk. */
   async dismissUnreadable(id: string): Promise<boolean> {
@@ -290,14 +299,16 @@ export class FolderChanges {
     /** Asked again after every wait. */
     const refusal = (): string | null => {
       if (!this.deps.enabled(ctx.botId)) return BOT_SWITCHED_OFF;
+      // What it makes may hold what it read: only where the same rule holds.
+      if (this.deps.noted?.(ctx.botId) && steps.some((s) => s.op === 'put' && !this.rulesOf(ctx.botId, s.to.root)?.noSearch)) return 'this conversation read a folder the owner keeps out of web searches, so its new files go only into folders with the same rule; tell the owner';
       const again = wakeWrites(ctx);
       return !again.ok ? again.reason : again.may.wake !== wake ? 'this turn is over' : null;
     };
+    const steps: Step[] = [];
     const off = refusal();
     if (off) return no(off);
 
     const id = `chg-${randomBytes(8).toString('hex')}`;
-    const steps: Step[] = [];
     for (const [i, one] of (p.steps as unknown[]).entries()) {
       const s = (one && typeof one === 'object' ? one : {}) as { put?: unknown; move?: unknown; to?: unknown };
       const from = s.put ?? s.move;
@@ -381,10 +392,13 @@ export class FolderChanges {
     return why ?? (!same && name.length > 80 ? 'a new name has at most 80 characters' : null);
   }
 
+  private rulesOf(botId: string, root: string): ConnectedFolder | undefined {
+    return this.deps.connected(botId).find((c) => c.path === root);
+  }
+
   /** A folder's own rule goes where its files go. */
   private rulesRefusal(botId: string, from: Place, to: Place): string | null {
-    const of = (root: string): ConnectedFolder | undefined => this.deps.connected(botId).find((c) => c.path === root);
-    return of(from.root)?.noSearch && !of(to.root)?.noSearch ? 'its folder is kept out of web searches and the other one is not, so the file stays; the owner can move it, or switch that on there' : null;
+    return this.rulesOf(botId, from.root)?.noSearch && !this.rulesOf(botId, to.root)?.noSearch ? 'its folder is kept out of web searches and the other one is not, so the file stays; the owner can move it, or switch that on there' : null;
   }
 
   /** A step that was looked at: may it be, by its names and by what the file
@@ -397,7 +411,7 @@ export class FolderChanges {
   private carriesOutside(botId: string, s: Step): boolean {
     if (s.id.length === 64 && this.deps.records.isMarked(s.id)) return true;
     if (!s.from) return false;
-    return this.deps.connected(botId).find((c) => c.path === s.from?.root)?.outside === true || this.deps.records.placedOutside(abs(s.from));
+    return this.rulesOf(botId, s.from.root)?.outside === true || this.deps.records.placedOutside(abs(s.from));
   }
 
   /** Copy the new files out of the work folder; why not, or null. */
@@ -454,6 +468,8 @@ export class FolderChanges {
       }
       s.to.rel = r.to as string[];
       s.dirs = r.dirs as number;
+      if (r.alike) s.alike = r.alike;
+      else delete s.alike;
     }
     return null;
   }
@@ -473,8 +489,8 @@ export class FolderChanges {
     if (hash !== c.hash || hashOf(c) !== c.hash) return no('that is not what was shown; look at it again');
     if (this.now() - c.at >= FOLDER_CHANGE_LIMITS.PENDING_MS) return this.settle(() => this.end(c, 'expired'), c);
     const unfinished = [...this.all.values()].find((o) => o.state === 'stopped' && overlap(o.roots, c.roots));
-    if (unfinished) return no('an earlier change in this folder stopped half way; finish it or put it back first');
-    if (this.unreadable.size > 0) return no(`the record of an earlier change cannot be read, and it may have stopped half way: ${this.unreadablePaths().join(', ')}`);
+    if (unfinished) return no('an earlier change in this folder stopped half way; finish it or put it back first, on its card or in Settings, Bots');
+    if (this.unreadable.size > 0) return no(`the record of an earlier change cannot be read, and it may have stopped half way; see Settings, Bots: ${this.unreadablePaths().join(', ')}`);
     return this.work(c, async (applier) => {
       let why = this.stillMay(c) ?? await this.lookWith(applier, c.roots, c.steps);
       // It was denied, replaced or let go of meanwhile. From here to 'applying'
@@ -495,7 +511,7 @@ export class FolderChanges {
   async finish(id: string): Promise<FolderChangeResult> {
     const c = this.all.get(id);
     if (c?.state !== 'stopped') return no('there is nothing to finish');
-    if (c.steps.some((s) => s.status === 'undoing' || s.status === 'undone' || s.status === 'left')) return no('it was being put back; put it back');
+    if (c.steps.some(takenBack)) return no('it was being put back; put it back');
     const why = this.stillMay(c);
     return why ? no(why) : this.work(c, (applier) => this.apply(c, applier));
   }
@@ -739,6 +755,7 @@ export class FolderChanges {
   }
 }
 
+const takenBack = (s: Step): boolean => s.status === 'undoing' || s.status === 'undone' || s.status === 'left';
 const no = (error: string): FolderChangeResult => ({ ok: false, error });
 const overlap = (a: readonly string[], b: readonly string[]): boolean => a.some((x) => b.some((y) => within(x, y) || within(y, x)));
 const wire = (s: Step): ApplierStep => ({ op: s.op, ...(s.frozen ? { frozen: s.frozen } : {}), ...(s.from ? { from: s.from } : {}), to: s.to, id: s.id, tmp: s.tmp });
@@ -750,8 +767,20 @@ function hashOf(c: Change): string {
 function view(c: Change): FolderChangeView {
   return {
     id: c.id, botId: c.botId, at: c.at, state: c.state, outside: c.outside, hash: c.hash,
-    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), size: s.size, done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: runsOnOpen(relOf(s.to)), ...(s.alike ? { alike: s.alike } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
     ...(c.reason ? { reason: c.reason } : {}),
     ...(c.message ? { message: c.message } : {}),
+    canFinish: c.state === 'stopped' && !c.steps.some(takenBack),
+    ...(c.state === 'applied' ? { undoUntil: c.since + FOLDER_CHANGE_LIMITS.KEEP_MS } : {}),
   };
+}
+
+/** Told when the owner disconnects a folder or sets it to read only. */
+const closedListeners = new Set<(botId: string) => void>();
+export function onFolderClosed(listener: (botId: string) => void): () => void {
+  closedListeners.add(listener);
+  return () => { closedListeners.delete(listener); };
+}
+export function folderClosed(botId: string): void {
+  for (const l of [...closedListeners]) l(botId);
 }

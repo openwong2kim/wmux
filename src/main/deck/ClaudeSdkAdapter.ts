@@ -543,6 +543,7 @@ export const BOT_EXEC_PROMPT =
   'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder or another drive but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
 const FOLDER_MOVE_TOOL = 'mcp__wmux__folder_move';
+const FOLDER_PROPOSE_TOOL = 'mcp__wmux__folder_propose';
 
 /** What a built-in tool's result is replaced with when it is withheld. claude
  *  takes a replacement only in the tool's own shape and otherwise goes on
@@ -895,8 +896,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // list stays as a second lock.
     options.tools = [];
     // Without a work folder this turn (switched off, a guest, a look around)
-    // the tool that sorts it is not in the session either.
-    const held = this._turnFolder ? this.allowedTools : this.allowedTools.filter((t) => t !== FOLDER_MOVE_TOOL);
+    // the tool that sorts it is not in the session either, nor, without a
+    // connected folder it may propose changes in, the one that does that.
+    const without = [...(this._turnFolder ? [] : [FOLDER_MOVE_TOOL]), ...(this._turnFolder && this._turnConnected.some((f) => f.access !== 'read') ? [] : [FOLDER_PROPOSE_TOOL])];
+    const held = this.allowedTools.filter((t) => !without.includes(t));
     options.allowedTools = [...held];
     options.disallowedTools = botDisallowedTools([]);
     options.canUseTool = async () => ({ behavior: 'deny' as const, message: 'bots act only through their wmux tools' });
@@ -913,7 +916,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     if (bot.repoRoot || this._turnFolder || this._turnConnected.length > 0) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
     this.applyWebTool(options);
-    if (!this._turnFolder) options.disallowedTools = [...(options.disallowedTools as string[]), FOLDER_MOVE_TOOL];
+    options.disallowedTools = [...(options.disallowedTools as string[]), ...without];
     this.applyGuestToolGate(options);
     if (!this.mcpBundlePath) {
       delete options.mcpServers;

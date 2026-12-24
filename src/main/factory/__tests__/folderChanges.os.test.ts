@@ -132,6 +132,30 @@ describe('a proposal', () => {
     expect(await c.propose({ steps: [{ move: real, to: path.join(docs, 'away', 'x.txt') }] }, ctx)).toMatchObject({ ok: false, error: expect.stringContaining('link') });
   });
 
+  it('what a conversation that read a no-search folder makes goes only where the same rule holds', async () => {
+    let noted = false;
+    const c = make({ noted: () => noted });
+    const step = { put: put(path.join(work, 'a.txt')), to: path.join(docs, 'a.txt') };
+    expect(await c.propose({ steps: [step] }, ctx)).toMatchObject({ ok: true });
+    noted = true;
+    expect(await c.propose({ steps: [step] }, ctx)).toMatchObject({ ok: false, error: expect.stringContaining('web searches') });
+    expect(await c.propose({ steps: [{ move: put(path.join(down, 'm.txt')), to: path.join(docs, 'm.txt') }] }, ctx)).toMatchObject({ ok: true });
+    list = [list[0], { ...list[1], noSearch: true }];
+    expect(await c.propose({ steps: [step] }, ctx)).toMatchObject({ ok: true });
+  });
+
+  it('says which names look like one that is there, what runs, what is outside text and what folder is new', async () => {
+    list = [{ ...list[0], outside: true }, list[1]];
+    put(path.join(docs, 'invoice 1.pdf'));
+    const c = make();
+    const v = await proposed(c, [
+      { move: put(path.join(down, 'x.pdf')), to: path.join(docs, 'inv\u043eice-1.pdf') },
+      { move: put(path.join(down, 'tool.dmg')), to: path.join(docs, 'Installers', 'tool.dmg') },
+      { put: put(path.join(work, 'invoice 2.pdf')), to: `${docs}/` },
+    ]);
+    expect(v.steps.map((s) => [s.alike, s.runs, s.outside, s.newFolder])).toEqual([['invoice 1.pdf', false, true, false], [undefined, true, true, true], [undefined, false, false, false]]);
+  });
+
   it('in a conversation with outside text makes nothing that runs, but sorts installers as they are', async () => {
     may = { wake: 'w', outside: true };
     const c = make();

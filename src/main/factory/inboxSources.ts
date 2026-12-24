@@ -37,7 +37,7 @@ import { isNotStartedCard } from '../../shared/botRoutine';
 import { WORK_ITEM_STALE_DAYS, workItemStale, type WorkItem } from '../../shared/botWorkItem';
 import { livePlanIds, waitsOnOwner } from '../../shared/botsWork';
 import { INBOX_LIMITS, inboxKey, type InboxItem, type InboxItemKind } from '../../shared/inbox';
-import { isGuestSourcedCard, type RoomCard } from '../../shared/room';
+import { isGuestSourcedCard, isOwnerOnlyCard, type RoomCard } from '../../shared/room';
 
 export interface InboxSourcePorts {
   factoryOn(): boolean;
@@ -108,9 +108,9 @@ export function inboxItems(p: InboxSourcePorts): InboxGathered {
     const cards = read.cards;
     const live = livePlanIds(cards);
     for (const c of cards) {
-      // An access request (main writes it, in the bot's 1:1) waits on the
-      // owner too: people the bot did not let ask it.
-      const accessBot = c.kind === 'access_request' && c.state === 'open' && c.threadId.startsWith('dm:') ? c.threadId.slice(3) : null;
+      // An access request (people the bot did not let ask it) and a proposed
+      // folder change, which main writes in the bot's 1:1, wait on the owner too.
+      const accessBot = isOwnerOnlyCard(c) && c.state === 'open' && c.threadId.startsWith('dm:') ? c.threadId.slice(3) : null;
       if (accessBot && botIds.has(accessBot)) {
         out.push({
           key: inboxKey.card(c.workspaceId, c.id),

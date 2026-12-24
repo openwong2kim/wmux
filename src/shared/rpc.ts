@@ -896,6 +896,8 @@ export type RpcMethod =
   | 'memory.update'
   // Moves in a bot's work folder (shared/botWorkFolder.ts).
   | 'folder.move'
+  // Proposed changes in connected folders (shared/botFolderChange.ts).
+  | 'folder.propose'
   // A look around's suggestion (shared/botLookAround.ts): a look turn only.
   | 'look.suggest'
   // Task lifecycle on the pipe (pipe/handlers/worktask.rpc.ts) — the half of
@@ -1253,6 +1255,7 @@ export const ALL_RPC_METHODS = [
   'skill.read',
   'memory.update',
   'folder.move',
+  'folder.propose',
   'look.suggest',
   'task.gate.run',
   'task.gate.cancel',

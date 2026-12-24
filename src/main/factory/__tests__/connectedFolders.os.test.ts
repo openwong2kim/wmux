@@ -339,6 +339,20 @@ describe('the owner\'s handlers', () => {
     expect(await h.connect(sender, { botId: BOT })).toMatchObject({ ok: false, error: expect.stringContaining('already') });
   });
 
+  it('set one to read only, which is told, and to ask again; nothing else is taken', async () => {
+    const readOnly = vi.fn();
+    const h = make({ readOnly });
+    await h.connect(sender, { botId: BOT });
+    expect(await h.set(sender, { botId: BOT, path: folder.path, access: 'write' })).toMatchObject({ ok: false });
+    expect(await h.set(sender, { botId: BOT, path: folder.path, noSearch: true })).toMatchObject({ ok: true, folders: [{ access: 'ask' }] });
+    expect(readOnly).not.toHaveBeenCalled();
+    expect(await h.set(sender, { botId: BOT, path: folder.path, access: 'read' })).toMatchObject({ ok: true, folders: [{ access: 'read', noSearch: true }] });
+    expect(readOnly).toHaveBeenCalledWith(BOT);
+    await h.set(sender, { botId: BOT, path: folder.path, access: 'ask' });
+    expect(bot.connected).toEqual([{ path: folder.path, access: 'ask', noSearch: true }]);
+    expect(readOnly).toHaveBeenCalledTimes(1);
+  });
+
   it('keep what a form picked until its bot is made, then connect it as the bot is by then', async () => {
     let pick = path.join(dir, 'docs');
     fs.mkdirSync(path.join(dir, 'Downloads'));

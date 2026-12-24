@@ -27,7 +27,7 @@ export const BOT_CONNECTED_IPC = {
   list: 'factory:connected:list',
   /** Ask the owner for one, in the system's own dialog ({ botId }). */
   connect: 'factory:connected:connect',
-  /** Set a switch of one ({ botId, path, outside?, noSearch? }). */
+  /** Set a rule of one ({ botId, path, outside?, noSearch?, access? }). */
   set: 'factory:connected:set',
   disconnect: 'factory:connected:disconnect',
   /** The new-bot forms, where there is no bot yet: ask the owner for a folder
@@ -44,6 +44,8 @@ export interface ConnectedFolderView {
   shown: string;
   outside: boolean;
   noSearch: boolean;
+  /** Read only, or the bot may propose changes (shared/botFolderChange.ts). */
+  access: 'read' | 'ask';
 }
 
 export type BotConnectedView =
@@ -70,4 +72,5 @@ export interface BotConnectedSetRequest {
   path: string;
   outside?: boolean;
   noSearch?: boolean;
+  access?: 'read' | 'ask';
 }
