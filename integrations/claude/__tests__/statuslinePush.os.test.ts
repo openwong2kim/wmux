@@ -141,9 +141,9 @@ function clearState(): void {
  * take most of that, so the helper threw "timed out waiting" while the child
  * was still on its way. The case timeout is the bound, and it names the case.
  */
-async function waitFor(cond: () => boolean): Promise<void> {
+async function waitFor(cond: () => boolean, signal = caseSignal): Promise<void> {
   // Taken on entry: a case that timed out stops here, never polls on into the next one.
-  const signal = caseSignal;
+  const signal = signal;
   while (!cond()) {
     signal?.throwIfAborted();
     await new Promise((r) => setTimeout(r, 20));
@@ -179,11 +179,16 @@ async function push(
   done: () => boolean,
   opts: { env?: NodeJS.ProcessEnv; onRendered?: () => void; beforeAgain?: () => void } = {},
 ): Promise<Run & { pushes: number }> {
+  // This case's own signal: once it has timed out, `home` is the next case's.
+  const signal = caseSignal;
   for (let pushes = 1; ; pushes++) {
     const ended = fs.readdirSync(pushEnds()).length;
     const r = await run(stdin, pipe, opts.env);
+    signal?.throwIfAborted();
+    // Every render, not only the one whose push arrived.
+    expect(r).toMatchObject({ code: 0, stderr: '' });
     opts.onRendered?.();
-    await waitFor(() => fs.readdirSync(pushEnds()).length > ended);
+    await waitFor(() => fs.readdirSync(pushEnds()).length > ended, signal);
     if (done()) return { ...r, pushes };
     agePushRecords();
     opts.beforeAgain?.();
