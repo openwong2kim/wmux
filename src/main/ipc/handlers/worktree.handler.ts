@@ -349,6 +349,8 @@ interface MergeSessionState {
   sourceBranch: string | null;
   sourceOid: string;
   integrationPath: string;
+  /** Not started in this run but found on the disk: its checks wait for the person (mergeVerify). */
+  found?: true;
   phase: MergePhase;
   conflicts: string[];
   changedFiles: number;
@@ -357,6 +359,9 @@ interface MergeSessionState {
   /** In-flight verify run (kickVerify) — awaited before we delete the integration worktree. */
   verifyPromise?: Promise<void>;
 }
+
+/** For a count nobody pressed for: nothing is fetched. */
+const NO_FETCH = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' };
 
 // repoKey(normPath(mainWt)) → 세션. add/remove와 같은 base 키를 공유한다.
 const mergeSessions = new Map<string, MergeSessionState>();
@@ -504,7 +509,8 @@ async function mergeStart(repoPath: string, sourcePath: string): Promise<MergeSt
 
 // 앱 재시작 후 in-memory 세션 유실 시, integration 워크트리의 MERGING 상태에서
 // 세션을 재구성한다(정본=디스크). base/OID는 integration의 HEAD/MERGE_HEAD와
-// base 재해결로 전부 파생 가능. clean이면 verify를 재실행한다.
+// base 재해결로 전부 파생 가능. It only looks: the page asks for this by
+// itself, so a merge without conflicts stays `clean` until mergeVerify.
 async function recoverSession(ctx: MergeCtx): Promise<MergeSessionState | null> {
   const { mainWt, repoKey, entries } = ctx;
   const intEntry = entries.find((e) => isIntegrationPath(e.path) && existsSync(e.path));
@@ -522,6 +528,10 @@ async function recoverSession(ctx: MergeCtx): Promise<MergeSessionState | null> 
   const baseEntry = entries.find((e) => e.branch === base);
   if (!baseEntry) return null;
   const conflicts = ms.conflicts > 0 ? await detectConflicts(intEntry.path) : [];
+  const changedFiles = await countStaged(intEntry.path, NO_FETCH);
+  // Found by two questions at once, or started meanwhile: the first one stays.
+  const meanwhile = mergeSessions.get(repoKey);
+  if (meanwhile) return meanwhile;
   const session: MergeSessionState = {
     sessionId: randomUUID(),
     repoKey,
@@ -532,12 +542,12 @@ async function recoverSession(ctx: MergeCtx): Promise<MergeSessionState | null> 
     sourceBranch: null,
     sourceOid: mhR.stdout.trim(),
     integrationPath: intEntry.path,
-    phase: ms.conflicts > 0 ? 'conflicted' : 'verifying',
+    found: true,
+    phase: ms.conflicts > 0 ? 'conflicted' : 'clean',
     conflicts,
-    changedFiles: 0,
+    changedFiles,
   };
   mergeSessions.set(repoKey, session);
-  if (session.phase === 'verifying') kickVerify(session);
   return session;
 }
 
@@ -554,9 +564,14 @@ export async function mergeStatus(repoPath: string): Promise<MergeStatusResult> 
       if (ms.merging && ms.conflicts === 0) {
         // Resolved & staged on disk → advance to the verify gate. Guarded against a
         // double kick: phase leaves 'conflicted', so a repeat status call won't re-enter.
-        existing.conflicts = [];
-        existing.changedFiles = await countStaged(existing.integrationPath);
-        kickVerify(existing);
+        const changedFiles = await countStaged(existing.integrationPath, existing.found && NO_FETCH);
+        // Asked twice at once: the other question may have moved it on by now.
+        if (existing.phase === 'conflicted') {
+          existing.conflicts = [];
+          existing.changedFiles = changedFiles;
+          if (existing.found) existing.phase = 'clean';
+          else kickVerify(existing);
+        }
       } else {
         // Still conflicting (or the merge is no longer in progress) — refresh the list.
         existing.conflicts = await detectConflicts(existing.integrationPath);
@@ -566,6 +581,22 @@ export async function mergeStatus(repoPath: string): Promise<MergeStatusResult> 
   }
   const recovered = await recoverSession(ctx);
   return { ok: true, status: recovered ? toStatus(recovered) : null };
+}
+
+/** Start the checks of a merge that was found on the disk. */
+async function mergeVerify(repoPath: string): Promise<MergeStatusResult> {
+  const ctx = await resolveMergeContext(repoPath);
+  if ('error' in ctx) return { ok: false, error: ctx.error };
+  return withRepoLock(ctx.repoKey, async () => {
+    let s = mergeSessions.get(ctx.repoKey) ?? null;
+    if (s?.phase === 'clean') {
+      // It may have waited for days: what is in its folder now counts.
+      mergeSessions.delete(ctx.repoKey);
+      s = await recoverSession(ctx);
+      if (s?.phase === 'clean') kickVerify(s);
+    }
+    return { ok: true, status: s ? toStatus(s) : null };
+  });
 }
 
 async function mergeLand(repoPath: string): Promise<MergeActionResult> {
@@ -606,6 +637,9 @@ async function mergeDiscard(repoPath: string): Promise<MergeActionResult> {
   await pre?.verifyPromise?.catch(() => undefined);
   return withRepoLock(repoKey, async () => {
     const s = mergeSessions.get(repoKey);
+    // Checks that mergeVerify started while this waited for its turn.
+    s?.abort?.abort();
+    await s?.verifyPromise?.catch(() => undefined);
     // 세션이 없어도 디스크의 integration 워크트리를 정리(재시작 후 Discard 등).
     const integrationPath =
       s?.integrationPath ?? entries.find((e) => isIntegrationPath(e.path) && existsSync(e.path))?.path;
@@ -682,6 +716,18 @@ export function registerWorktreeHandlers(): () => void {
     ),
   );
 
+  ipcMain.removeHandler(IPC.WORKTREE_MERGE_VERIFY);
+  ipcMain.handle(
+    IPC.WORKTREE_MERGE_VERIFY,
+    wrapHandler(
+      IPC.WORKTREE_MERGE_VERIFY,
+      async (_e: Electron.IpcMainInvokeEvent, repoPath: unknown): Promise<MergeStatusResult> => {
+        if (typeof repoPath !== 'string' || !repoPath) return { ok: false, error: 'repoPath required' };
+        return mergeVerify(repoPath);
+      },
+    ),
+  );
+
   ipcMain.removeHandler(IPC.WORKTREE_MERGE_LAND);
   ipcMain.handle(
     IPC.WORKTREE_MERGE_LAND,
@@ -712,6 +758,7 @@ export function registerWorktreeHandlers(): () => void {
     ipcMain.removeHandler(IPC.WORKTREE_REMOVE);
     ipcMain.removeHandler(IPC.WORKTREE_MERGE_START);
     ipcMain.removeHandler(IPC.WORKTREE_MERGE_STATUS);
+    ipcMain.removeHandler(IPC.WORKTREE_MERGE_VERIFY);
     ipcMain.removeHandler(IPC.WORKTREE_MERGE_LAND);
     ipcMain.removeHandler(IPC.WORKTREE_MERGE_DISCARD);
   };

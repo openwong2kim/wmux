@@ -5441,6 +5441,8 @@ export const zh = {
   'git.mergePhaseReady': '就绪',
   'git.mergeOpenConflict': '冲突 — 用 Claude 打开',
   'git.mergeOpenConflictDesc': '将集成工作树作为工作区打开，用 Claude 解决冲突',
+  'git.runChecks': '运行验证',
+  'git.runChecksDesc': '在集成工作树中运行 npm test 和 npm run lint',
   'git.land': '落地',
   'git.landDesc': '提交已验证的合并并快进基础分支',
   'git.landed': '已合并到基础分支。',

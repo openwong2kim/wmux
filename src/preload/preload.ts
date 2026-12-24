@@ -2136,6 +2136,11 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.WORKTREE_MERGE_STATUS, repoPath) as Promise<
         import('../main/ipc/handlers/worktree.handler').MergeStatusResult
       >,
+    // Start the checks of a merge that was found on the disk.
+    mergeVerify: (repoPath: string) =>
+      ipcRenderer.invoke(IPC.WORKTREE_MERGE_VERIFY, repoPath) as Promise<
+        import('../main/ipc/handlers/worktree.handler').MergeStatusResult
+      >,
     mergeLand: (repoPath: string) =>
       ipcRenderer.invoke(IPC.WORKTREE_MERGE_LAND, repoPath) as Promise<
         import('../main/ipc/handlers/worktree.handler').MergeActionResult

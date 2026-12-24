@@ -77,8 +77,11 @@ export async function detectConflicts(cwd: string): Promise<string[]> {
 }
 
 /** Number of staged changed files (index vs HEAD after the merge). */
-export async function countStaged(cwd: string): Promise<number> {
-  const r = await git(['diff', '--cached', '--name-only', '-z'], cwd);
+export async function countStaged(cwd: string, extraEnv?: NodeJS.ProcessEnv): Promise<number> {
+  const list = (...more: string[]) => git(['diff', '--cached', '--name-only', '-z', ...more], cwd, extraEnv);
+  let r = await list();
+  // A renamed file counts once, but git tells it by its contents, which a partial clone may lack.
+  if (r.code !== 0) r = await list('--no-renames');
   return parseNulList(r.stdout).length;
 }
 

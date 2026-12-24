@@ -144,6 +144,7 @@ interface WorktreeBridge {
   // Merge session (isolated integration worktree). Optional: an older preload lacks it.
   mergeStart?: (repoPath: string, sourcePath: string) => Promise<MergeStart>;
   mergeStatus?: (repoPath: string) => Promise<MergeStatus>;
+  mergeVerify?: (repoPath: string) => Promise<MergeStatus>;
   mergeLand?: (repoPath: string) => Promise<MergeAction>;
   mergeDiscard?: (repoPath: string) => Promise<MergeAction>;
 }
@@ -649,6 +650,28 @@ export function GitTab({
     },
     [repoPath, busy, session, pushToast, t],
   );
+
+  // Run checks — a merge found on the disk after a restart waits for this press.
+  const handleVerify = useCallback(async () => {
+    if (!repoPath || busy) return;
+    const { worktree } = getBridges();
+    if (!worktree?.mergeVerify) return;
+    setBusy(true);
+    try {
+      const res = await worktree.mergeVerify(repoPath);
+      if (!res.ok) {
+        pushToast({ level: 'warn', message: `${t('git.runChecks')}: ${res.error}` });
+        return;
+      }
+      setSession(res.status);
+      // The merge is no longer there.
+      if (!res.status) void load(true);
+    } catch (e) {
+      pushToast({ level: 'warn', message: `${t('git.runChecks')}: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  }, [repoPath, busy, pushToast, t, load]);
 
   // Land — fast-forward base to the result, only after verify passed.
   const handleLand = useCallback(async () => {
@@ -1157,6 +1180,18 @@ export function GitTab({
               title={t('git.mergeOpenConflictDesc') || 'Open the integration worktree as a workspace to resolve conflicts with Claude'}
             >
               {t('git.mergeOpenConflict') || 'Conflict — open with Claude'}
+            </button>
+          )}
+          {session.phase === 'clean' && (
+            <button
+              type="button"
+              onClick={() => void handleVerify()}
+              disabled={busy}
+              className={`wmux-git-button ${FOCUS_RING}`}
+              title={t('git.runChecksDesc')}
+              data-git-run-checks
+            >
+              {t('git.runChecks')}
             </button>
           )}
           {session.phase === 'verified' && (

@@ -5955,6 +5955,8 @@ export const pl = {
   'git.mergePhaseReady': 'Gotowe',
   'git.mergeOpenConflict': 'Konflikt — otwórz z Claude',
   'git.mergeOpenConflictDesc': 'Otwórz worktree integracji jako obszar roboczy, aby rozwiązać konflikty z Claude',
+  'git.runChecks': 'Uruchom weryfikację',
+  'git.runChecksDesc': 'Uruchom npm test i npm run lint w worktree integracji',
   'git.land': 'Wdróż',
   'git.landDesc': 'Zatwierdź zweryfikowane scalenie i przewiń gałąź bazową (fast-forward)',
   'git.landed': 'Scalono z gałęzią bazową.',
