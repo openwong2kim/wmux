@@ -32,6 +32,16 @@ public class OwnInputLedgerTests
     }
 
     [Fact]
+    public void APersonSeenBetweenOurBatchesIsBack()
+    {
+        var own = new OwnInputLedger();
+        own.Note(call: false, now: 200_000, lastBefore: 1_000);
+        own.PersonSeen(200_010);
+        own.Note(call: false, now: 200_015, lastBefore: 200_000);
+        Assert.Equal(90u, own.PersonIdle(lastInput: 200_015, now: 200_100));
+    }
+
+    [Fact]
     public void InputNobodyCanTellApartIsThePersons()
     {
         // A new helper: the last input may have been that of the helper before it.

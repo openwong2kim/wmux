@@ -46,6 +46,9 @@ internal static unsafe class Native
         [FieldOffset(8)] public ushort Vk;
         [FieldOffset(10)] public ushort Scan;
         [FieldOffset(12)] public uint Flags;
+        [FieldOffset(8)] public int Dx;
+        [FieldOffset(12)] public int Dy;
+        [FieldOffset(20)] public uint MouseFlags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -97,6 +100,13 @@ internal static unsafe class Native
 
     /// <summary>A real Alt+Tab, to the window that had the front before this one.</summary>
     public static void AltTab() => Chord(LeftAlt, 0x09);
+
+    /// <summary>A small move of the real mouse.</summary>
+    public static void MoveMouse()
+    {
+        var input = new Input { Type = 0, Dx = 40, Dy = 40, MouseFlags = 1 /* MOUSEEVENTF_MOVE */ };
+        SendInput(1, &input, sizeof(Input));
+    }
 
     private const ushort LeftAlt = 0xA4;
 

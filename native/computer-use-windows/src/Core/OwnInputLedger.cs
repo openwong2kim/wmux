@@ -49,6 +49,9 @@ public sealed class OwnInputLedger
         return personTick is { } tick ? unchecked(now - tick) : null;
     }
 
+    /// <summary>The person is there: seen another way than by GetLastInputInfo.</summary>
+    public void PersonSeen(uint now) => personTick = now;
+
     private void SeePerson(uint lastInput, uint now)
     {
         if (lastInput == 0) personTick = now;

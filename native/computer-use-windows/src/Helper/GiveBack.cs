@@ -75,7 +75,13 @@ internal static unsafe class GiveBack
     {
         int ms;
         lock (Lock) ms = requiredAway;
-        if (ms > 0 && !PersonAway(ms))
+        if (ms == 0) return;
+        // Between batches a few milliseconds apart GetLastInputInfo shows only our own.
+        if (Input.PersonActs())
+        {
+            lock (Lock) Own.PersonSeen(Now);
+        }
+        if (!PersonAway(ms))
         {
             throw new HelperError("front_not_allowed", "the user came back to the computer, and lets agents bring windows to the front only when away, so the step was stopped. Part of it may have arrived: look at the app before going on");
         }
@@ -171,7 +177,6 @@ internal static unsafe class GiveBack
             {
                 scope.AwayMs = awayMs;
                 AwayFront.Begin(target, awayMs);
-                if (!refuseForeground) lock (Lock) requiredAway = awayMs;
             }
             else if (!refuseForeground) throw new HelperError("front_not_allowed", "the user is at the computer, and lets agents bring windows to the front only when away; nothing was sent");
             // With the person there it works as if they never lend the front.
@@ -182,6 +187,7 @@ internal static unsafe class GiveBack
         Input.ForgetPointerEnd();
         lock (Lock)
         {
+            requiredAway = refuseForeground ? 0 : scope.AwayMs;
             keysSettleUntil = 0;
             actionPosted = false;
             scope.Since = LastInput();

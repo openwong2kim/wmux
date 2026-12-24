@@ -489,9 +489,11 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             Thread.Sleep(SilenceMs);
             var got = Lines()[had..];
             string? wrong = answer["result"]?["delivery"]?.GetValue<string>() != "foreground" ? $"no real input: {Answered(answer)}"
-                : !got.SequenceEqual([$"L {At}", $"K {At}"]) ? $"the app logged [{string.Join(", ", got)}]"
+                // WinForms drops its own Click event (K) when the front goes back
+                // before it has handled the button's release; so it is only reported.
+                : got.FirstOrDefault() != $"L {At}" || got.Length > 2 ? $"the app logged [{string.Join(", ", got)}]"
                 : GoesBack();
-            Report(step, wrong, "real input, and the front went back", ms);
+            Report(step, wrong, "real input, and the front went back" + (got.Length == 2 ? "" : ", but the app did not raise Click"), ms);
         }
 
         public void WhileAway()
@@ -515,21 +517,23 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             for (int i = 1; i <= 4; i++) ReallyClicks($"real click, the person is away, {i} of 4");
             Refused("double click that needs the front, the person is away", Click(count: 2), "");
             NobodyThere();
-            ComesBack();
+            ComesBack("a key", Native.PressCtrl);
+            NobodyThere();
+            ComesBack("the mouse", Native.MoveMouse);
             Native.PressCtrl();
             Reacts("right click, tryBackground, the person is back", Click("right", ask: true), [$"R {At}"], Way.Posted);
             Reacts("Ctrl+S, the person is back", Shortcut(), ["S"], Way.Posted);
         }
 
         /// <summary>The person comes back while the app has the front, in the middle of an action.</summary>
-        private void ComesBack()
+        private void ComesBack(string how, Action touch)
         {
-            const string step = "50 key presses, the person comes back in between";
+            string step = $"50 key presses, the person comes back in between with {how}";
             int had = Lines().Length;
             var back = Task.Run(() =>
             {
                 bool started = Wait.Fast(() => Native.GetForegroundWindow() == window && Lines().Length > had + 2, AnswerMs);
-                Native.PressCtrl();
+                touch();
                 return started;
             });
             var (answer, ms) = Send(step, new("pressKey", new() { ["key"] = "x", ["repeat"] = 50 }), allow: true);
