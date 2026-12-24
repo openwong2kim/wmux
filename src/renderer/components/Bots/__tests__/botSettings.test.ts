@@ -3,7 +3,7 @@
 // what wakes the bot in words.
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BOT_BUDGETS, HERMES_BOT_ENGINE, type BotProfile } from '../../../../shared/bot';
-import { botWakesOn, changedFields, settingsForm, settingsSave } from '../botSettings';
+import { botWakesOn, changedFields, settingsEdits, settingsForm, settingsSave } from '../botSettings';
 
 const t = (key: string, vars?: Record<string, string | number>) => (vars ? `${key}(${JSON.stringify(vars)})` : key);
 
@@ -68,5 +68,14 @@ describe('settingsSave: who can ask', () => {
     expect(settingsSave(bot(), off, { ...off, web: true }, '', (k) => k)).toMatchObject({ ok: true, patch: { web: true } });
     expect(settingsSave(bot(), off, off, '', (k) => k)).toEqual({ ok: true, patch: {} });
     expect(settingsForm(bot({ engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } as never }), '', null).web).toBeNull();
+  });
+
+  it('drops an edited web switch once the bot moved to Hermes with the page open, and keeps the other edits', () => {
+    const moved = bot({ engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } as never });
+    const base = settingsForm(moved, '', null);
+    const edits = settingsEdits(base, { web: true, name: 'Ada' });
+    expect(changedFields(base, edits)).toEqual(['name']);
+    expect(settingsSave(moved, base, { ...base, ...edits }, '', (k) => k)).toEqual({ ok: true, patch: { name: 'Ada' } });
+    expect(settingsEdits(settingsForm(bot(), '', null), { web: true })).toEqual({ web: true });
   });
 });
