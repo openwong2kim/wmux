@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * What wmux reads of a pane's folder on its own (branch, change counts there
- * and in Fleet, files two worktrees both change), with real git: the person's
+ * and in Fleet, files two worktrees both change, the Git page), with real git: the person's
  * settings apply, the repository's own programs are not used. Each of them
  * leaves a mark here, and is first shown to run under a plain git command. The
  * phone's diff, which has tests of its own, is here for the settings it shares.
@@ -17,8 +17,9 @@ import { collectSessionDiff, createGitRunner } from '../../../daemon/web/session
 import { SessionGitController } from '../../../daemon/web/sessionGit';
 import { GitSyncStatusCache } from '../GitSyncStatusCache';
 import { MetadataCollector } from '../MetadataCollector';
+import { ShipActions } from '../../git/shipActions';
 import { SiblingCollisionWatcher, runGit } from '../../git/siblingCollision';
-import { readDiffSummary } from '../../ipc/handlers/diff.handler';
+import { readDiff, readDiffSummary, readUncommittedCount } from '../../ipc/handlers/diff.handler';
 import type { SiblingCollisionSnapshot } from '../../../shared/siblingCollision';
 import { execInPaneFolder } from '../paneFolderExec';
 
@@ -53,6 +54,15 @@ const counts = (cwd: string) => new GitSyncStatusCache().get(cwd);
 const fleetCounts = async (cwd: string) => {
   const r = await readDiffSummary(cwd, '');
   return r.ok && !r.unchanged ? { dirty: r.files, added: r.additions, removed: r.deletions } : null;
+};
+const shipStatus = async (cwd: string, ask?: boolean) => {
+  const r = await new ShipActions(undefined, async () => null).status(cwd, ask);
+  return r.ok ? r.status : null;
+};
+/** The Git page: changed files as the ship button and the row count them, and the files of the diff; null where there is no answer. */
+const page = async (cwd: string) => {
+  const [ship, row, diff] = [await shipStatus(cwd), await readUncommittedCount(cwd), await readDiff(cwd, '', 'workspace')];
+  return { ship: ship?.dirty ?? null, row: row.ok ? row.files : null, diff: diff.ok ? diff.numstat.map((n) => n.path) : null };
 };
 /** The files the phone's diff has lines for; null when it has no answer. */
 const phoneDiff = async (cwd: string): Promise<string[] | null> => {
@@ -115,6 +125,7 @@ describe('the branch and change counts of a pane\'s folder', () => {
       touch(dir);
       expect(await counts(dir)).toEqual(expected);
       expect(await fleetCounts(dir)).toEqual(expected);
+      expect(await page(dir)).toEqual('result' in program ? { ship: null, row: null, diff: null } : { ship: 1, row: 1, diff: ['changed.txt'] });
       expect(await new MetadataCollector().getGitBranch(dir)).toBe('main');
       expect((await runGit(['status', '--porcelain'], dir)).failed).toBe('result' in program);
       expect(ran()).toBe(false);
@@ -155,6 +166,7 @@ describe('the branch and change counts of a pane\'s folder', () => {
     const index = fs.readFileSync(path.join(dir, '.git', 'index'));
     expect(await counts(dir)).toMatchObject(RIGHT);
     expect(await fleetCounts(dir)).toEqual(RIGHT);
+    expect(await page(dir)).toEqual({ ship: 1, row: 1, diff: ['changed.txt'] });
     expect(await phoneDiff(dir)).toEqual(['changed.txt']);
     expect(ran()).toBe(false);
     expect(fs.readFileSync(path.join(dir, '.git', 'index')).equals(index)).toBe(true);
@@ -233,11 +245,13 @@ describe('the branch and change counts of a pane\'s folder', () => {
     const touchPicture = () => fs.utimesSync(path.join(task, 'same.bin'), new Date(clock), new Date(clock += 60_000));
     touchPicture();
     expect(await fleetCounts(task)).toEqual({ dirty: 0, added: 0, removed: 0 });
+    expect(await page(task)).toEqual({ ship: 0, row: 0, diff: [] });
     change('later.bin');
     git(task, 'commit', '-q', '-am', 'one more');
     pictures.forEach(change);
     touchPicture();
     expect(await fleetCounts(task)).toEqual({ dirty: 1 + pictures.length, added: 0, removed: 0 });
+    expect(await page(task)).toMatchObject({ ship: pictures.length, row: pictures.length, diff: { length: pictures.length } });
   });
 
   it('see a submodule at another commit, and nothing inside it', async () => {
@@ -261,6 +275,7 @@ describe('the branch and change counts of a pane\'s folder', () => {
     touch(inner);
     expect(await counts(dir)).toMatchObject({ dirty: 0 });
     expect(await fleetCounts(dir)).toEqual({ dirty: 0, added: 0, removed: 0 });
+    expect(await page(dir)).toEqual({ ship: 0, row: 0, diff: [] });
     expect(await collisions([dir, other])).toEqual([]);
     expect(ran()).toBe(false);
 
@@ -269,6 +284,7 @@ describe('the branch and change counts of a pane\'s folder', () => {
     ran();
     expect(await counts(dir)).toMatchObject({ dirty: 1, added: 1, removed: 1 });
     expect(await fleetCounts(dir)).toEqual({ dirty: 1, added: 1, removed: 1 });
+    expect(await page(dir)).toEqual({ ship: 1, row: 1, diff: ['library'] });
     expect(ran()).toBe(false);
 
     // A patch has one entry for the library, not its changes, whatever this setting says.
@@ -296,7 +312,18 @@ describe('the branch and change counts of a pane\'s folder', () => {
     plainly(dir, ['log', '-1', '--format=%s']);
     expect(ran()).toBe(true);
     expect((await new SessionGitController().read(dir)).lastSubject).toBe('first');
+    expect((await shipStatus(dir))?.headSubject).toBe('first');
     expect(ran()).toBe(false);
+  });
+
+  it('ask the remote nothing before Create PR is pressed', async () => {
+    const dir = repository();
+    git(dir, 'remote', 'add', 'origin', repository());
+    git(dir, 'config', 'remote.origin.uploadpack', `echo ran >> '${MARK}'; git-upload-pack`);
+    expect((await shipStatus(dir))?.defaultBranch).toBeUndefined();
+    expect(ran()).toBe(false);
+    expect((await shipStatus(dir, true))?.defaultBranch).toBe('main');
+    expect(ran()).toBe(true);
   });
 
   /** Makes `dir` a partial clone that lacks the file `spec` names. */
@@ -321,6 +348,7 @@ describe('the branch and change counts of a pane\'s folder', () => {
     expect(status).toMatchObject({ dirty: 1 });
     expect(status?.added).toBeUndefined();
     expect(await fleetCounts(dir)).toBeNull();
+    expect(await page(dir)).toEqual({ ship: 1, row: 1, diff: null });
     expect(ran()).toBe(false);
   });
 

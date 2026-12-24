@@ -121,6 +121,7 @@ import { GitContextWatcher, parseHead, resolveRepoState, type GitWatchFactory, t
 import { networkRepoRefusal } from '../networkRepo';
 import { GitSyncStatusCache } from '../../metadata/GitSyncStatusCache';
 import { GIT_BRANCH_MISS_TTL_MS, MetadataCollector } from '../../metadata/MetadataCollector';
+import { execInPaneFolder, readFilesInPaneFolder } from '../../metadata/paneFolderExec';
 import { PrStatusCache } from '../../metadata/PrStatusCache';
 import { runGit } from '../../git/siblingCollision';
 import { SILENT_DRIVE_MS } from '../../../shared/driveLanes';
@@ -256,6 +257,16 @@ describe('a repository at a network address', () => {
     }
     expect(disk.started).toEqual([]);
     expect(askedOffDrives()).toEqual([]);
+  });
+
+  it('is read where the person asked for the folder', async () => {
+    work('//server/share/repo/.git/worktrees/work');
+    for (const read of [execInPaneFolder, readFilesInPaneFolder]) {
+      await expect(read('git', ['status'], { cwd: 'C:\\work' })).rejects.toThrow(/network/);
+      expect(disk.started.splice(0)).toEqual([]);
+      expect(await read('git', ['status'], { cwd: 'C:\\work', requested: true })).toMatchObject({ stdout: expect.stringContaining('branch.ab') });
+      expect(disk.started.splice(0)).not.toEqual([]);
+    }
   });
 
   it('is found in the folders above, as far as git looks', async () => {

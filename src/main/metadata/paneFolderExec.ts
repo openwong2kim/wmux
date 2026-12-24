@@ -17,11 +17,15 @@ const BARE = ['safe.bareRepository', 'explicit'] as const;
 /** How long the look at a repository's own settings may take. */
 const SETTINGS_TIMEOUT_MS = 10_000;
 
-type PaneFolderOptions = ExecFileOptions & { cwd: string };
+type PaneFolderOptions = ExecFileOptions & {
+  cwd: string;
+  /** The person asked for this folder: its repository is read wherever it is. */
+  requested?: boolean;
+};
 
 /** Fails where git is not to be started. */
-async function checkFolder(cmd: string, cwd: string): Promise<void> {
-  const refusal = await networkRepoRefusal(cwd);
+async function checkFolder(cmd: string, { cwd, requested }: PaneFolderOptions): Promise<void> {
+  const refusal = requested ? null : await networkRepoRefusal(cwd);
   if (refusal) throw Object.assign(new Error(`${cmd} is not started in this folder (${refusal})`), { code: CODE[refusal] });
 }
 
@@ -35,7 +39,7 @@ async function checkFolder(cmd: string, cwd: string): Promise<void> {
  * where it is named.
  */
 export async function execInPaneFolder(cmd: string, args: string[], opts: PaneFolderOptions): Promise<{ stdout: string }> {
-  await checkFolder(cmd, opts.cwd);
+  await checkFolder(cmd, opts);
   const env = { ...(opts.env ?? process.env) };
   if (cmd === 'git') {
     args = [...GIT_READ_SETTINGS, '-c', BARE.join('='), ...args];
@@ -55,7 +59,7 @@ export async function execInPaneFolder(cmd: string, args: string[], opts: PaneFo
  * merge drivers the repository's own settings define.
  */
 export async function readFilesInPaneFolder(cmd: string, args: string[], opts: PaneFolderOptions): Promise<{ stdout: string }> {
-  await checkFolder(cmd, opts.cwd);
+  await checkFolder(cmd, opts);
   let failure: unknown = Object.assign(new Error('the folder does not answer'), { code: 'ETIMEDOUT' });
   const look = programArgsIn(opts.cwd, async (a) => (await execInPaneFolder(cmd, a, opts)).stdout).catch((err: unknown) => { failure = err; });
   const programs = await within(look, SETTINGS_TIMEOUT_MS);
