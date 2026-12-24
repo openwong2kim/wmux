@@ -33,6 +33,11 @@ name: Rerun abandoned macOS jobs
 # The run is read again then, and a run already on a new attempt is not an
 # error.
 #
+# A read GitHub answers with a 5xx, or not at all, is tried three times (on
+# 2026-12-23 one 502 while it listed the jobs left a run red). The rerun request
+# is sent once: by a second try a newer run may have started, and the rerun
+# would cancel it.
+#
 # It reads job metadata through the API and calls one rerun endpoint. It does
 # not check out or run any code from the run it looks at, so it is the same for
 # a fork's pull request: the rerun repeats jobs that already exist, with the
@@ -98,18 +103,37 @@ jobs:
             return runs.find((r) => r.head_repository?.full_name === repo);
           }
           // decide:end
+          // api:start
+          /** The pauses between the three tries of one read. */
+          const PAUSES_MS = [5_000, 15_000];
+          /** One try's own limit: fetch waits 300 s for an answer, as long as this whole job may run. */
+          const TRY_MS = 30_000;
           const api = async (path, init = {}) => {
-            const res = await fetch(`https://api.github.com/repos/${process.env.REPO}${path}`, {
-              ...init,
-              headers: {
-                accept: 'application/vnd.github+json',
-                authorization: `Bearer ${process.env.GH_TOKEN}`,
-                'x-github-api-version': '2022-11-28',
-              },
-            });
-            if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${path}: ${res.status}`);
-            return res.status === 204 || res.status === 201 ? null : res.json();
+            for (let tries = 0; ; tries += 1) {
+              let failure;
+              try {
+                const res = await fetch(`https://api.github.com/repos/${process.env.REPO}${path}`, {
+                  ...init,
+                  signal: AbortSignal.timeout(TRY_MS),
+                  headers: {
+                    accept: 'application/vnd.github+json',
+                    authorization: `Bearer ${process.env.GH_TOKEN}`,
+                    'x-github-api-version': '2022-11-28',
+                  },
+                });
+                if (res.ok) return res.status === 204 || res.status === 201 ? null : await res.json();
+                failure = new Error(`${init.method ?? 'GET'} ${path}: ${res.status}`);
+                // GitHub answered and meant it: the same request gets the same answer.
+                if (res.status < 500) tries = PAUSES_MS.length;
+              } catch (err) {
+                failure = err;
+              }
+              if (init.method === 'POST' || tries >= PAUSES_MS.length) throw failure;
+              console.log(`${failure.message}: trying again in ${PAUSES_MS[tries] / 1000} s`);
+              await new Promise((resolve) => setTimeout(resolve, PAUSES_MS[tries]));
+            }
           };
+          // api:end
           const runId = process.env.RUN_ID;
           const attempt = Number(process.env.RUN_ATTEMPT);
           const jobs = [];
