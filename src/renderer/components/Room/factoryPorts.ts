@@ -114,6 +114,8 @@ export type BotProfilePatch = Partial<Pick<BotProfile, 'name' | 'enabled' | 'tem
   /** Who can ask the bot (shared/botAskers.ts); null puts it back on the
    *  default. */
   askers?: BotAskers | null;
+  /** Whether it may search the web itself (main/factory/botWeb.ts). */
+  web?: boolean;
   /** With `enabled: true` on a bot added from a file: sent only by the
    *  first turn-on confirm, which listed what wakes it. */
   fromFileConfirmed?: true;

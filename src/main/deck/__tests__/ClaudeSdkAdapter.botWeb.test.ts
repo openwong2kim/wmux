@@ -29,7 +29,8 @@ vi.mock('../../account/AccountRotationService', () => ({
 
 import { ClaudeSdkAdapter } from '../ClaudeSdkAdapter';
 import type { BotBinding } from '../../../shared/bot';
-import { BOT_WEB_LIMITS, BotWebGate, checkWebSearchInput } from '../../factory/botWeb';
+import { BOT_WEB_LIMITS, BotWebGate, checkWebSearchInput, clearSources, linkedSources, noteCardAfterSearch, noteSearchResults, placeSources } from '../../factory/botWeb';
+import { sanitizeUsage, takeSearch, type BotUsage } from '../../factory/budget';
 import { setRedactedSecrets } from '../../factory/secretRedaction';
 import { WakeTaint, routineHoldsBoth, setWakeTaint } from '../../factory/wakeTaint';
 import { __resetConversationMarksForTesting, conversationMarks, conversationTainted, holdSignedInForWake, markConversation, maybeSignedInNoted, noteConversationSaved, noteWordsShown, releaseWakeHold, setConversationMarkSaver, startConversation, takeMarkRefusals } from '../../factory/conversationMarks';
@@ -141,6 +142,74 @@ describe('a bot\'s web search', () => {
     startConversation(BINDING.botId, { tainted: false, signedIn: false }, { ofWake: true });
     expect(routineHoldsBoth(BINDING.botId)).toBeNull();
     await t.finish();
+  });
+
+  it('the pages it returned go to the turn\'s next card, the ones it links first', () => {
+    const page = (n: number) => ({ title: `Page ${n}`, url: `https://s${n}.example.com/a` });
+    noteSearchResults(BINDING.botId, { query: 'q', results: ['words', { tool_use_id: 't', content: [...Array.from({ length: 10 }, (_, i) => page(i)), page(0), { title: 'x', url: 'javascript:alert(1)' }] }] });
+    const cited = linkedSources(BINDING.botId, 'See https://s9.example.com/a');
+    expect(cited).toHaveLength(8);
+    expect(cited?.slice(0, 2)).toEqual([page(9), page(0)].map((p) => ({ url: p.url, title: p.title })));
+    expect(linkedSources('bot-ffffffff', 'https://s9.example.com/a')).toBeUndefined();
+    noteSearchResults(BINDING.botId, 'not a result');
+    // A card that links none gets none; the turn's last one does at its end.
+    const setSources = vi.fn(() => null);
+    expect(linkedSources(BINDING.botId, 'Still looking')).toBeUndefined();
+    noteCardAfterSearch(BINDING.botId, { workspaceId: 'ws1', id: 'c-looking' }, false);
+    noteSearchResults(BINDING.botId, { results: [{ content: [page(11)] }] });
+    noteCardAfterSearch(BINDING.botId, { workspaceId: 'ws1', id: 'c-answer' }, false);
+    placeSources(BINDING.botId, { setSources });
+    expect(setSources.mock.calls).toEqual([['ws1', 'c-answer', expect.arrayContaining([page(0), page(11)].map((p) => ({ url: p.url, title: p.title })))]]);
+    // Not when a card linked one, nor a card from before the last search, nor twice.
+    placeSources(BINDING.botId, { setSources });
+    noteSearchResults(BINDING.botId, { results: [{ content: [page(1)] }] });
+    noteCardAfterSearch(BINDING.botId, { workspaceId: 'ws1', id: 'c-1' }, true);
+    placeSources(BINDING.botId, { setSources });
+    noteSearchResults(BINDING.botId, { results: [{ content: [page(1)] }] });
+    noteCardAfterSearch(BINDING.botId, { workspaceId: 'ws1', id: 'c-1' }, false);
+    noteSearchResults(BINDING.botId, { results: [{ content: [page(2)] }] });
+    placeSources(BINDING.botId, { setSources });
+    noteSearchResults(BINDING.botId, { results: [{ content: [page(1)] }] });
+    clearSources(BINDING.botId);
+    placeSources(BINDING.botId, { setSources });
+    expect(setSources).toHaveBeenCalledTimes(1);
+  });
+
+  it('a day has at most 100 searches, counted over a restart', async () => {
+    const DAY = 24 * 3_600_000;
+    let usage: BotUsage = { turns: [], workers: [] };
+    for (let i = 0; i < 100; i += 1) expect(takeSearch(usage, DAY + i)).toBe(true);
+    usage = sanitizeUsage(JSON.parse(JSON.stringify(usage)));
+    expect(takeSearch(usage, DAY + 200)).toBe(false);
+    expect(takeSearch(usage, 2 * DAY + 50)).toBe(true);
+    const mark = vi.fn(async () => undefined);
+    const gate = new BotWebGate(BINDING.botId, { enabled: () => true, ended: () => false, mark, take: () => false });
+    running = wake({ kind: 'human', text: 'look it up', source: 'desktop' });
+    expect(await gate.decide(query, 'd1')).toMatchObject({ ok: false, reason: expect.stringContaining('100 searches of the last 24 hours') });
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('a search that does not go out uses none of the day up', async () => {
+    const usage: BotUsage = { turns: [], workers: [] };
+    const now = Date.now();
+    let on = true;
+    let save: () => Promise<void> = async () => { throw new Error('disk full'); };
+    const gate = new BotWebGate(BINDING.botId, { enabled: () => on, ended: () => false, mark: () => save(), take: (peek) => takeSearch(usage, now, peek) });
+    running = wake({ kind: 'human', text: 'look it up', source: 'desktop' });
+    expect(await gate.decide(query, 'u1')).toMatchObject({ ok: false, reason: expect.stringContaining('could not save') });
+    // Switched off while the mark was being saved.
+    save = async () => { on = false; };
+    expect(await gate.decide(query, 'u2')).toMatchObject({ ok: false, reason: expect.stringContaining('switched web search off') });
+    expect(usage.searches ?? []).toEqual([]);
+    on = true;
+    save = async () => undefined;
+    // The hook and canUseTool ask about one call: one search.
+    expect((await Promise.all([gate.decide(query, 'u3'), gate.decide(query, 'u3')])).every((d) => d.ok)).toBe(true);
+    expect(usage.searches).toHaveLength(1);
+    // Asked together, no more than a turn's go out.
+    const many = await Promise.all(Array.from({ length: 12 }, (_, i) => gate.decide(query, `m${i}`)));
+    expect(many.filter((d) => d.ok)).toHaveLength(BOT_WEB_LIMITS.SEARCHES_PER_TURN - 1);
+    expect(usage.searches).toHaveLength(BOT_WEB_LIMITS.SEARCHES_PER_TURN);
   });
 
   it('the gate itself refuses a guest\'s wake, a look, and a conversation that once ran a wake that could not be told', async () => {

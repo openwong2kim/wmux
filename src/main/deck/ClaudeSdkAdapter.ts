@@ -39,7 +39,7 @@ import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOut
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
-import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate } from '../factory/botWeb';
+import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate, noteSearchResults } from '../factory/botWeb';
 import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, sayRoutineRefusal, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
 import { getBotFileRecords, type WriteEnd } from '../factory/botFileRecords';
@@ -404,6 +404,8 @@ export interface BotDeps {
   /** The owner's switch for the bot's own web searches (factory/botWeb.ts):
    *  read when a turn starts, and again on every call. Absent: off. */
   web?: () => boolean;
+  /** Take one of the bot's web searches of the day; false when used up. */
+  takeSearch?: (peek?: boolean) => boolean;
 }
 
 // ─── Permission defaults (D2) ────────────────────────────────────────────────
@@ -1257,7 +1259,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     }
     if (!bot || !on) return;
     const stops = this._stops;
-    const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops });
+    const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops, ...(bot.takeSearch ? { take: bot.takeSearch } : {}) });
     this._webGate = gate;
     options.tools = [...(options.tools as string[]), BOT_WEB_SEARCH_TOOL];
     options.disallowedTools = botDisallowedTools(options.tools as string[]);
@@ -1278,7 +1280,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       };
     };
     const hooks = (options.hooks ?? {}) as { PreToolUse?: unknown[]; [k: string]: unknown };
-    options.hooks = { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), { hooks: [search] }] };
+    const answered = async (hookInput: { tool_name?: string; tool_response?: unknown }) => {
+      if (hookInput.tool_name === BOT_WEB_SEARCH_TOOL && !this._disposed && this._stops === stops) noteSearchResults(bot.binding.botId, hookInput.tool_response);
+      return {};
+    };
+    options.hooks = { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), { hooks: [search] }], PostToolUse: [...((hooks.PostToolUse as unknown[] | undefined) ?? []), { hooks: [answered] }] };
   }
 
   /** Bot mode, every session: in a wake not known clean (wakeTaint.ts), every

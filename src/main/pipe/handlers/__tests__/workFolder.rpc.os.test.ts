@@ -103,7 +103,7 @@ describe('the owner\'s side', () => {
   const win = { isDestroyed: () => false, webContents } as unknown as BrowserWindow;
   const owner = { sender: webContents, senderFrame: frame } as never;
   const open = vi.fn(async () => '');
-  const dropped = vi.fn((token: unknown, sender: number): string[] | null => (token === 'tok' && sender === 7 ? [path.join(dir, 'from.pdf')] : null));
+  const dropped = vi.fn((token: unknown, sender: number): { paths: string[]; more: number } | null => ((token === 'tok' || token === 'many') && sender === 7 ? { paths: [path.join(dir, 'from.pdf')], more: token === 'many' ? 7 : 0 } : null));
   const make = (engine = 'claude-sdk') => workFolderIpcHandlers(() => win, {
     wmuxDir: () => dir, bot: (id) => (id === BOT ? { id: BOT, engine: { kind: engine }, folder: { path: work } } as unknown as BotProfile : null),
     folder: () => ({ ok: true, path: work }), open, dropped, held: () => [], pick: async () => null,
@@ -125,5 +125,6 @@ describe('the owner\'s side', () => {
     expect((await make().put(owner, { botId: BOT, token: 'other', paths: [path.join(dir, 'from.pdf')] })).ok).toBe(false);
     expect(await make().put(owner, { botId: BOT, token: 'tok' })).toEqual({ ok: true, put: ['from.pdf'], refused: [] });
     expect(fs.readdirSync(work).sort()).toEqual(['a.md', 'from.pdf']);
+    expect(await make().put(owner, { botId: BOT, token: 'many' })).toEqual({ ok: true, put: ['from-2.pdf'], refused: [], more: 7 });
   });
 });

@@ -105,6 +105,19 @@ export interface WakePromptThread {
   /** Cards left out because reading them would mark the conversation
    *  (conversationMarks.ts cardMarkNews). */
   leftOut?: number;
+  /** Cards shown by their title alone (seqs): what the bot's own routines
+   *  wrote after they went to the web (conversationMarks.ts routineWords). */
+  titleOnly?: readonly number[];
+}
+
+const TITLE_ONLY_MAX = 80;
+
+/** A title as a wake shows it where the text behind it stays out: one short
+ *  line, nothing a reader cannot see. Pure. */
+export function plainTitle(title: string): string {
+  const line = title.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\s]+/gu, ' ').trim();
+  const chars = [...line];
+  return chars.length > TITLE_ONLY_MAX ? `${chars.slice(0, TITLE_ONLY_MAX - 1).join('').trimEnd()}…` : line;
 }
 
 export interface WakeLookContext {
@@ -170,6 +183,9 @@ export interface WakePromptInput {
   /** A room-wide owner message: what the other bots already answered to it,
    *  oldest first (bounded). */
   runReplies?: readonly WakeRunReply[];
+  /** The owner's message answers this card, of which the bot sees only the
+   *  title (WakePromptThread.titleOnly). */
+  answersCard?: { seq: number; threadId: ThreadId; title: string };
   /** The language to write in and why (wakeContext.ts). */
   language?: WakeLanguage | null;
   /** The owner's clock: their time zone and local time now. */
@@ -462,7 +478,8 @@ export function buildWakePrompt(input: WakePromptInput): string {
   const shownCards = thread ? thread.cards.filter((c) => guestWake || !isGuestSourcedCard(c)) : [];
   const hiddenGuestCards = thread && !guestWake ? thread.cards.length - shownCards.length + (thread.hiddenGuestCards ?? 0) : 0;
   if (thread && shownCards.length > 0) {
-    const cards = shownCards.map((c) => ({
+    const bare = shownCards.filter((c) => thread.titleOnly?.includes(c.seq));
+    const cards = shownCards.map((c) => (bare.includes(c) ? { at: new Date(c.at).toISOString(), seq: c.seq, actor: c.actor, title: plainTitle(c.title), title_only: true } : {
       at: new Date(c.at).toISOString(),
       kind: c.kind,
       actor: c.actor,
@@ -476,6 +493,9 @@ export function buildWakePrompt(input: WakePromptInput): string {
       `Latest ${cards.length} card(s) of ${thread.threadId}` + (thread.truncated ? ' (truncated: earlier cards exist; read them with room_read)' : '') + ':',
       fenceData(JSON.stringify(cards, null, 2), 'thread'),
     );
+    if (bare.length > 0) {
+      lines.push(`Of a card marked title_only you see only the title: a routine of yours wrote it after it went to the web, in a conversation of its own. When the owner asks about one, read it first: room_read with thread_id "${thread.threadId}", since_seq its seq minus 1, limit 1. This conversation then counts as having read outside text, as after a search. Do not answer from the title.`);
+    }
   }
   if (thread && hiddenGuestCards > 0) {
     lines.push('', `${hiddenGuestCards} card(s) from an external guest agent (or written in a turn it started) in ${thread.threadId} are left out of this wake: they are outside text, not the owner's words, and only a wake an external guest's message started reads them.`);
@@ -492,6 +512,10 @@ export function buildWakePrompt(input: WakePromptInput): string {
   switch (r.kind) {
     case 'human':
       lines.push('', `Message from the owner (${r.source}):`, r.text);
+      if (input.answersCard) {
+        const a = input.answersCard;
+        lines.push('', `It answers this card of yours, of which you see only the title (a routine of yours wrote it after it went to the web): read it before you answer, with room_read thread_id "${a.threadId}", since_seq ${a.seq - 1}, limit 1. This conversation then counts as having read outside text.`, fenceData(a.title, 'title'));
+      }
       if (r.fresh) lines.push('', ...sentAgainLines(input.startedBefore ?? null, input.newConversation === true));
       if (r.lead) {
         lines.push('', `The owner wrote to the ${group ? 'group' : 'room'} without naming a bot. It has you as its coordinator, so the message came to you`
