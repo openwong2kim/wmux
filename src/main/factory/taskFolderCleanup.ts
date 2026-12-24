@@ -12,7 +12,8 @@
 //     verify task's checkout) with commits no ref holds first gets
 //     `refs/wmux/keep/<taskId>`, so removal never leaves them to gc.
 //   - A research task's scratch folder
-//     (`<wmux data>/factory/bots/<botId>/research/<batch>/<task>`) is removed;
+//     (`<wmux data>/factory/research/<botId>/<batch>/<task>`; before,
+//     `<wmux data>/factory/bots/<botId>/research/...`) is removed;
 //     its report is in the ledger and the room. Unless its report's
 //     `artifact` evidence names a file still inside it (reportNamesFileIn,
 //     a regular file with one name, reached through no link): files a worker made for the
@@ -74,6 +75,7 @@ import { BOT_ID_RE } from '../../shared/bot';
 import { getExecEnv } from '../../shared/execEnv';
 import { sameFileId } from '../../shared/sameFileId';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
+import { botResearchRoot, oldBotResearchRoot } from './botFolderPath';
 import { strictlyInside } from './roomFiles';
 import { assertNothingRunsIn, sessionHostDir } from '../worktask/stopSessionsInDir';
 import { treeKillRefusal } from '../../daemon/automation/verifiedTreeKill';
@@ -222,8 +224,17 @@ export function isInside(child: string, parent: string): boolean {
 export interface TaskFolderRoots {
   /** `<wmux home>/worktrees` (TaskWorktreeManager). */
   worktrees: string;
-  /** The wmux data folder (bots' research roots under `factory/bots/`). */
+  /** The wmux data folder (bots' research roots: botFolderPath.ts). */
   wmuxDir: string;
+}
+
+/** The research root of the bot this task folder is strictly inside (a batch
+ *  and a task below it): today's or the old one, or null. Pure. */
+function researchRootOf(folder: string, botId: string, wmuxDir: string): string | null {
+  return [botResearchRoot(wmuxDir, botId), oldBotResearchRoot(wmuxDir, botId)].find((root) => {
+    const rel = path.relative(root, path.resolve(folder));
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) && rel.split(path.sep).length >= 2;
+  }) ?? null;
 }
 
 /** Which kind of bot task folder this is, or null when it is none this
@@ -234,9 +245,7 @@ export function taskFolderKind(folder: string, branch: string | undefined, botId
   if (!folder || !path.isAbsolute(folder)) return null;
   // A bot id names one folder under the bots' root (no separators, no "..").
   if (!BOT_ID_RE.test(botId)) return null;
-  const research = path.join(roots.wmuxDir, 'factory', 'bots', botId, 'research');
-  const relResearch = path.relative(research, path.resolve(folder));
-  if (relResearch && !relResearch.startsWith('..') && !path.isAbsolute(relResearch) && relResearch.split(path.sep).length >= 2) return 'research';
+  if (researchRootOf(folder, botId, roots.wmuxDir)) return 'research';
   const relWorktree = path.relative(path.resolve(roots.worktrees), path.resolve(folder));
   if (relWorktree && !relWorktree.startsWith('..') && !path.isAbsolute(relWorktree) && relWorktree.split(path.sep).length >= 2) {
     return branch === undefined || branch.startsWith('wtask/') ? 'worktree' : null;
@@ -832,7 +841,7 @@ async function cleanTaskFolderNow(
   } catch {
     return 'busy';
   }
-  const root = kind === 'research' ? path.join(ports.roots.wmuxDir, 'factory', 'bots', botId, 'research') : ports.roots.worktrees;
+  const root = (kind === 'research' ? researchRootOf(mission.folder, botId, ports.roots.wmuxDir) : null) ?? ports.roots.worktrees;
   if (!throughNoLink(mission.folder, root)) {
     log(`[factory] folder of ${entry.id} left alone: it is not where its root says (a link)`);
     return 'skipped';

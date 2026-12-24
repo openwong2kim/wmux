@@ -1,5 +1,6 @@
 // A person's pane in the worker fence (paneFence.ts): the fenced line, every
 // refusal, and the session record write-launch reads (paneFenceSessions.ts).
+import { botWorkRoot } from '../../factory/botWorkFolder';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -163,6 +164,14 @@ describe.skipIf(isWin)('an opted-in pane\'s launch', () => {
     expect(refusalOf(() => paneFenceLaunch('claude', '/', {}, deps()))).toContain('root of the disk');
     expect(refusalOf(() => paneFenceLaunch('claude', root, {}, deps()))).toContain('the fence keeps unreadable');
     expect(refusalOf(() => paneFenceLaunch('claude', undefined, {}, deps()))).toContain('no folder');
+  });
+
+  it('a project that holds the bots\' work folders stays open; one of those folders does not', () => {
+    const project = path.dirname(botWorkRoot(home));
+    fs.mkdirSync(path.join(botWorkRoot(home), 'Desk'), { recursive: true });
+    execFileSync('git', ['init', '-q', project]);
+    expect(() => paneFenceLaunch('claude', project, {}, deps())).not.toThrow();
+    expect(refusalOf(() => paneFenceLaunch('claude', path.join(botWorkRoot(home), 'Desk'), {}, deps()))).toContain('the fence keeps unreadable');
   });
 
   it('refuses a folder whose project settings run a program, as a bot worker\'s does', () => {

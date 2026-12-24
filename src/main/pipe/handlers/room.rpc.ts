@@ -31,7 +31,7 @@
 import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
-import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, noteWordsShown, signedInRefusal } from '../../factory/conversationMarks';
+import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, signedInRefusal } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -63,6 +63,8 @@ import type { WakeItem } from '../../../shared/wake';
 import { GROUP_ROUND_LIMITS, silentAckEmoji, splitReaction } from '../../../shared/botGroupProtocol';
 import { resolveThreadDecision } from '../../deck/deckDecisionStore';
 import { botCwd, setBotRuntimePorts } from '../../factory/BotRuntime';
+import { botResearchRoot } from '../../factory/botFolderPath';
+import { getBotFileRecords } from '../../factory/botFileRecords';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { redactStoredSecrets } from '../../factory/secretRedaction';
@@ -169,8 +171,10 @@ export interface BotFileRoots {
    *  each checked again right before a copy (ownedDir): one turned into a
    *  link while the task folders were listed is no root then. */
   owned?: Array<{ dir: string; parent: string }>;
-  /** The repository a relative path is read from, when the bot has one. */
+  /** What a relative path is read from: its repository, else its work folder. */
   base?: string;
+  /** Its work folder, whose files may put a mark on the post (botFileRecords.ts). */
+  work?: string;
   /** Some of its task folders could not be listed (the daemon did not answer). */
   tasksUnread?: true;
 }
@@ -191,8 +195,8 @@ function ownedDir(dir: string, parent: string): boolean {
 }
 
 /** The folders a bot's files may come from: its profile's repository (the
- *  owner's pick, taken as it is), its own folder (`factory/bots/<id>`, which
- *  holds its research tasks' folders), and the worktrees of the bot's own
+ *  owner's pick, taken as it is), its own folder (`factory/bots/<id>`), its
+ *  research tasks' folders (`factory/research/<id>`), and the worktrees of the bot's own
  *  tasks (the ledger rows it started, by the folder the daemon's mission
  *  names). Another bot's or the owner's worktrees are never included, nor a
  *  worktree detached to the owner, nor a task whose row the ledger pruned. */
@@ -205,7 +209,10 @@ export async function botFileRoots(bot: BotBinding, deps: Pick<RoomHandlerDeps, 
   }
   const repo = profile?.repo?.repoPath && path.isAbsolute(profile.repo.repoPath) ? profile.repo.repoPath : undefined;
   const own = botCwd(deps.wmuxDir(), bot.botId);
-  const owned: Array<{ dir: string; parent: string }> = ownedDir(own, path.dirname(own)) ? [{ dir: own, parent: path.dirname(own) }] : [];
+  const work = profile?.folder?.path;
+  const owned = [own, botResearchRoot(deps.wmuxDir(), bot.botId), ...(work ? [work] : [])]
+    .map((dir) => ({ dir, parent: path.dirname(dir) }))
+    .filter((o) => ownedDir(o.dir, o.parent));
   let tasksUnread = false;
   const folders = getTaskFolderPorts();
   if (folders) {
@@ -225,7 +232,8 @@ export async function botFileRoots(bot: BotBinding, deps: Pick<RoomHandlerDeps, 
   return {
     roots: repo ? [repo] : [],
     ...(owned.length > 0 ? { owned } : {}),
-    ...(repo ? { base: repo } : {}),
+    ...(repo ? { base: repo } : work && owned.some((o) => o.dir === work) ? { base: work } : {}),
+    ...(work ? { work } : {}),
     ...(tasksUnread ? { tasksUnread: true as const } : {}),
   };
 }
@@ -233,6 +241,25 @@ export async function botFileRoots(bot: BotBinding, deps: Pick<RoomHandlerDeps, 
 /** One path of a bot's `files` as the refusal names it. */
 function fileLabel(index: number, value: string): string {
   return `files[${index}] ${JSON.stringify(value.length > 200 ? `${value.slice(0, 200)}…` : value)}`;
+}
+
+/** A file of the bot's work folder that holds outside text carries it into the
+ *  post, and to whoever reads the file there: the conversation takes the mark
+ *  first, and the card with it. False: it could not be saved. */
+async function markFromFile(botId: string, work: string, source: string, deps: RoomHandlerDeps): Promise<boolean> {
+  // The owner removed it: no file is from there.
+  if (!fs.existsSync(work)) return true;
+  try {
+    const root = fs.realpathSync.native(work);
+    const real = fs.realpathSync.native(source);
+    const rel = path.relative(root, real);
+    if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return true;
+    if (!getBotFileRecords(deps.wmuxDir()).fileMarks(botId, root, rel, real)) return true;
+    await markConversationSaved(botId, 'tainted');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Copy the files a bot named into the room's file store, all or none. */
@@ -249,12 +276,16 @@ async function copyBotFiles(
     let source: string | null = path.isAbsolute(given) ? given : where.base ? path.resolve(where.base, given) : null;
     if (!source) {
       store.remove(bot.workspaceId, files.map((f) => f.id));
-      return refusal('file', `${fileLabel(index, given)}: a relative path is read from your repository, and you have none; give an absolute path`);
+      return refusal('file', `${fileLabel(index, given)}: a relative path is read from your repository or work folder, and you have none; give an absolute path`);
     }
     source = path.normalize(source);
     // Checked again here, with nothing awaited before the copy.
     const roots = [...where.roots, ...(where.owned ?? []).filter((o) => ownedDir(o.dir, o.parent)).map((o) => o.dir)];
     const r = store.copyIn(bot.workspaceId, source, roots);
+    if (r.ok && where.work && !(await markFromFile(bot.botId, where.work, source, deps))) {
+      store.remove(bot.workspaceId, [...files.map((f) => f.id), r.file.id]);
+      return refusal('file', `${fileLabel(index, given)}: the mark this file puts on the conversation could not be saved; try again. Nothing was posted.`);
+    }
     if (!r.ok) {
       store.remove(bot.workspaceId, files.map((f) => f.id));
       const unread = r.reason === 'outside' && where.tasksUnread ? ' (your task folders could not be listed just now; try again)' : '';

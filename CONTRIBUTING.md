@@ -109,6 +109,10 @@ npm run typecheck:quiet                                   # errors + one line
 
 Run the full `npm test` and `npm run typecheck` once before opening the PR.
 
+`bash scripts/verify.sh` is the gate for one change: lint, types and the tests
+the change touches. `gh workflow run gate.yml --ref <branch>` runs it on a
+GitHub runner instead of your machine.
+
 ### Commit Style
 
 ```
