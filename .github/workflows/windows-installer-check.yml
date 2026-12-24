@@ -9,7 +9,7 @@ name: Windows installer check
 on:
   push:
     branches:
-      - ci/windows-installer-check
+      - ci/windows-network-drive
 
 permissions:
   contents: read
@@ -33,14 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: a, released: 4.13.0, rehearsal: true }
-          - { case: b, released: 4.20.0, rehearsal: true }
-          - { case: c, released: 4.20.0, rehearsal: true }
-          - { case: c-shutdown-first, released: 4.20.0, rehearsal: true }
-          - { case: d, rehearsal: true }
-          - { case: d-waiting, rehearsal: true }
-          - { case: e-keep-off, rehearsal: true }
-          - { case: e-keep-on, rehearsal: true }
+          - { case: network-drive, rehearsal: true }
     steps: &case
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
