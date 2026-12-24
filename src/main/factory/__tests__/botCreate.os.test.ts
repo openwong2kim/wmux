@@ -735,12 +735,14 @@ describe('factoryBotCheckRepoHandler (IPC guard)', () => {
   const win = { isDestroyed: () => false, webContents } as unknown as Electron.BrowserWindow;
 
   it('answers only the main window\'s top frame: the picked folder\'s repository, or why it does not fit', async () => {
-    const git = fakeGit(ok('/home/me/app\n'), ok('git@github.com:acme/app.git\n'));
-    const handler = factoryBotCheckRepoHandler(() => win, { git, realpath: (p) => p, homeDir: '/home/me', platform: 'linux' });
-    expect(await handler({ sender: {}, senderFrame: mainFrame }, { folder: '/home/me/app' })).toEqual({ ok: false, code: 'operator_only' });
+    const home = path.resolve('/home/me');
+    const app = path.join(home, 'app');
+    const git = fakeGit(ok(`${app}\n`), ok('git@github.com:acme/app.git\n'));
+    const handler = factoryBotCheckRepoHandler(() => win, { git, realpath: (p) => p, homeDir: home, platform: process.platform });
+    expect(await handler({ sender: {}, senderFrame: mainFrame }, { folder: app })).toEqual({ ok: false, code: 'operator_only' });
     expect(git).not.toHaveBeenCalled();
     const owner = { sender: webContents, senderFrame: mainFrame };
-    expect(await handler(owner, { folder: '/home/me/app' })).toEqual({ ok: true, repoKey: 'github.com/acme/app', root: '/home/me/app', displayRoot: '~/app', inherited: false });
+    expect(await handler(owner, { folder: app })).toEqual({ ok: true, repoKey: 'github.com/acme/app', root: app, displayRoot: `~${path.sep}app`, inherited: false });
     for (const req of [null, {}, { folder: 'app' }]) expect(await handler(owner, req)).toMatchObject({ ok: false, code: 'invalid_argument' });
   });
 });

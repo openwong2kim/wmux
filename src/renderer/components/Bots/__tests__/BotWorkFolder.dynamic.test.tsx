@@ -59,6 +59,17 @@ describe('BotWorkFolder', () => {
     expect($('[data-bot-work-folder]')?.textContent).toContain('~/wmux/bots/Desk');
   });
 
+  it('says that the folder could not be read, and tries again', async () => {
+    const read = vi.fn<BotWorkFolderPort['read']>(async () => ({ ok: true, available: true, path: '/h/wmux/bots/Desk', kept: [] }));
+    read.mockRejectedValueOnce(new Error('EACCES')).mockResolvedValueOnce({ ok: false, error: 'no' });
+    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} Row={Row} port={fakePort({}, { read })} />));
+    for (let i = 0; i < 2; i++) {
+      expect($('[role="alert"]')?.textContent).toBe('bots.folder.unread');
+      await act(async () => $('[data-testid="bot-work-folder-retry"]')!.click());
+    }
+    expect($('[data-bot-work-folder]')?.textContent).toContain('/h/wmux/bots/Desk');
+  });
+
   it('lists kept versions a page at a time and puts one back; a refusal is said', async () => {
     const kept = Array.from({ length: KEPT_PAGE + 2 }, (_, i) => ({ id: `k${i}`, path: `f${i}.md`, size: 1, at: Date.now() }));
     const port = fakePort({ kept });
@@ -85,6 +96,9 @@ it('a drop is named by its token, never by a path, and what happened is said', a
   // Some went in, some did not: both are said.
   expect(await drop(fakePort({}, { put: async () => ({ ok: true, put: ['a.pdf'], refused: [{ name: 'b', reason: 'folder' }] }) }))).toEqual({ message: 'bots.folder.put Desk a.pdf bots.folder.refused.folder b', level: 'error' });
   expect(await drop(fakePort({}, { put: async () => { throw new Error('gone'); } }))).toMatchObject({ level: 'error' });
+  // What was dropped beyond what main listed counts too.
+  const left = Array.from({ length: 4 }, (_, i) => ({ name: `f${i}`, reason: 'count' as const }));
+  expect((await drop(fakePort({}, { put: async () => ({ ok: true, put: [], refused: left, more: 7 }) })))?.message).toContain('bots.folder.refused.more 8');
 });
 
 it('the place of the folders: Use default only once another was picked; a refusal keeps the path', async () => {
@@ -99,6 +113,13 @@ it('the place of the folders: Use default only once another was picked; a refusa
   await act(async () => $('[data-testid="bot-root-reset"]')!.click());
   expect($('[role="alert"]')?.textContent).toBe('No.');
   expect(host.textContent).toContain('/d/wmux-bots');
+  // A form that says where a new bot works follows the new place.
+  const preview = vi.fn(async () => ({ ok: true as const, path: `/p${preview.mock.calls.length}` }));
+  const port = { preview };
+  await act(async () => root.render(<><BotRootSetting key="with-form" t={t} disabled={false} /><WorksIn name="Ada" t={t} port={port} /></>));
+  expect(host.textContent).toContain('/p1');
+  await act(async () => $('[data-testid="bot-root-choose"]')!.click());
+  expect(host.textContent).toContain('/p2');
   // A saved place that cannot be read: Use default is there to mend it.
   Object.assign(wf, { root: async () => ({ ok: false, error: 'Unreadable.', resettable: true }), resetRoot: async () => ({ ok: true, path: '/h/wmux/bots', chosen: false }) });
   await act(async () => root.render(<BotRootSetting key="unreadable" t={t} disabled={false} />));

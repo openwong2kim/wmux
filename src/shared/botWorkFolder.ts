@@ -96,7 +96,9 @@ export interface BotWorkFolderPhotosRequest {
 }
 
 export type BotWorkFolderPutResult =
-  | { ok: true; put: string[]; refused: Array<{ name: string; reason: 'folder' | 'size' | 'count' | 'failed' }> }
+  /** `at`: which of the paths asked for. `more`: files left out beyond those
+   *  that are listed. */
+  | { ok: true; put: string[]; refused: Array<{ name: string; reason: 'folder' | 'size' | 'count' | 'failed'; at?: number }>; more?: number }
   | { ok: false; error: string };
 
 /** `path` is for showing: the home folder is `~`. */

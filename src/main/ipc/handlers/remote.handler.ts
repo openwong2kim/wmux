@@ -318,15 +318,16 @@ async function exchangePairCode(
 // A send names an OS drop by the token preload asked for when the drop
 // happened (REMOTE_DROP_REGISTER), never by a path. One use each.
 const DROP_PATHS_MAX = 200;
-const dropTokens = new Map<string, { senderId: number; paths: string[]; expiresAt: number }>();
+const dropTokens = new Map<string, { senderId: number; paths: string[]; more: number; expiresAt: number }>();
 
 /** The paths of a drop on the window `senderId`, taken once (a bot's work
- *  folder takes dropped files too, pipe/handlers/workFolder.rpc.ts). */
-export function takeDroppedPaths(token: unknown, senderId: number): string[] | null {
+ *  folder takes dropped files too, pipe/handlers/workFolder.rpc.ts). `more`:
+ *  how many there were beyond them. */
+export function takeDroppedPaths(token: unknown, senderId: number): { paths: string[]; more: number } | null {
   const drop = typeof token === 'string' ? dropTokens.get(token) : undefined;
   if (!drop || drop.senderId !== senderId || drop.expiresAt <= Date.now()) return null;
   dropTokens.delete(token as string);
-  return drop.paths;
+  return { paths: drop.paths, more: drop.more };
 }
 
 export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => void {
@@ -1072,7 +1073,7 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
       const token = randomUUID();
       // Past every limit (a send's, a bot's folder's), so each can still say
       // "too many".
-      dropTokens.set(token, { senderId: e.sender.id, paths: (paths as string[]).slice(0, DROP_PATHS_MAX), expiresAt: now + DROP_TOKEN_TTL_MS });
+      dropTokens.set(token, { senderId: e.sender.id, paths: (paths as string[]).slice(0, DROP_PATHS_MAX), more: Math.max(0, paths.length - DROP_PATHS_MAX), expiresAt: now + DROP_TOKEN_TTL_MS });
       return token;
     }));
 

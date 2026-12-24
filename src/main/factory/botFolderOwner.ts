@@ -35,6 +35,14 @@ function readNote(dir: string, id: string): KeptNote | null {
   }
 }
 
+function sizeOf(p: string): number | undefined {
+  try {
+    return fs.statSync(p, { throwIfNoEntry: false })?.size;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The versions kept of a bot's files, newest first, but for one a file holds
  *  now. */
 export function keptVersions(wmuxDir: string, botId: string, folder: string | null): KeptFileView[] {
@@ -52,8 +60,9 @@ export function keptVersions(wmuxDir: string, botId: string, folder: string | nu
     const n = readNote(dir, id);
     if (!n || !fs.existsSync(path.join(dir, `${id}.bin`))) continue;
     if (folder) {
+      // One that cannot be looked at does not hide the rest.
       const now = path.join(folder, n.path);
-      if (fs.statSync(now, { throwIfNoEntry: false })?.size === n.size && readContent(now)?.hash === n.hash) continue;
+      if (sizeOf(now) === n.size && readContent(now)?.hash === n.hash) continue;
     }
     out.push({ id, path: n.path, size: n.size, at: n.at });
   }
@@ -108,15 +117,15 @@ export function freeName(folder: string, name: string): string {
  *  names them by path, as it does for the message (room.handler.ts), so they
  *  are held to the same: a local file the app may read, a photo by its bytes. */
 export async function putPhotos(folder: string, paths: readonly string[], resolve: (p: string) => Promise<string | null>): Promise<Extract<BotWorkFolderPutResult, { ok: true }>> {
-  const real: string[] = [];
+  const real: Array<{ path: string; at: number }> = [];
   const refused: Extract<BotWorkFolderPutResult, { ok: true }>['refused'] = [];
-  for (const p of paths) {
-    const at = await resolve(p).catch(() => null);
-    if (at && isPhoto(at)) real.push(at);
-    else refused.push({ name: roomFileName(path.basename(p)), reason: 'failed' });
+  for (const [at, p] of paths.entries()) {
+    const found = await resolve(p).catch(() => null);
+    if (found && isPhoto(found)) real.push({ path: found, at });
+    else refused.push({ name: roomFileName(path.basename(p)), reason: 'failed', at });
   }
-  const r = await putFiles(folder, real);
-  return { ...r, refused: [...refused, ...r.refused] };
+  const r = await putFiles(folder, real.map((p) => p.path));
+  return { ...r, refused: [...refused, ...r.refused.map((f) => ({ ...f, at: real[f.at as number].at }))] };
 }
 
 function isPhoto(abs: string): boolean {
@@ -137,19 +146,19 @@ function isPhoto(abs: string): boolean {
 /** Copy the files the owner dropped into the folder. */
 export async function putFiles(folder: string, paths: readonly string[]): Promise<Extract<BotWorkFolderPutResult, { ok: true }>> {
   const put: string[] = [];
-  const refused: Array<{ name: string; reason: 'folder' | 'size' | 'count' | 'failed' }> = [];
-  for (const source of paths) {
+  const refused: Extract<BotWorkFolderPutResult, { ok: true }>['refused'] = [];
+  for (const [at, source] of paths.entries()) {
     const name = roomFileName(path.basename(source));
-    if (put.length >= FOLDER_PUT_LIMITS.FILES) { refused.push({ name, reason: 'count' }); continue; }
+    if (put.length >= FOLDER_PUT_LIMITS.FILES) { refused.push({ name, reason: 'count', at }); continue; }
     try {
       const st = fs.statSync(source);
-      if (!st.isFile()) { refused.push({ name, reason: 'folder' }); continue; }
-      if (st.size > FOLDER_PUT_LIMITS.FILE_BYTES) { refused.push({ name, reason: 'size' }); continue; }
+      if (!st.isFile()) { refused.push({ name, reason: 'folder', at }); continue; }
+      if (st.size > FOLDER_PUT_LIMITS.FILE_BYTES) { refused.push({ name, reason: 'size', at }); continue; }
       const to = freeName(folder, name || 'file');
       await fs.promises.copyFile(source, to, fs.constants.COPYFILE_EXCL);
       put.push(path.basename(to));
     } catch {
-      refused.push({ name, reason: 'failed' });
+      refused.push({ name, reason: 'failed', at });
     }
   }
   return { ok: true, put, refused };

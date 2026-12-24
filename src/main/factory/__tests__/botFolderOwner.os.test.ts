@@ -9,7 +9,7 @@ import { BotFileRecords } from '../botFileRecords';
 import { keepBeforeCommand } from '../botCommandChanges';
 import type { BotFilesContext } from '../botFiles';
 import { keptVersions, putFiles, putPhotos, restoreVersion } from '../botFolderOwner';
-import { keepResearchResults, resultsFolderName } from '../botResearchResults';
+import { keepResearchResults, keepResultsForBot, RESULTS_BYTES, resultsFolderName } from '../botResearchResults';
 import { chooseRoot, readRootChoice, resetRoot } from '../botRootChoice';
 import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, pickedPlaces } from '../botWorkFolder';
 
@@ -115,14 +115,14 @@ it('dropped files are copied in, none over another', async () => {
   put('a.pdf', 'owner');
   const from = path.join(dir, 'from');
   const drop = [put('a.pdf', 'dropped', from), from, path.join(from, 'gone.pdf')];
-  expect(await putFiles(folder, drop)).toEqual({ ok: true, put: ['a-2.pdf'], refused: [{ name: 'from', reason: 'folder' }, { name: 'gone.pdf', reason: 'failed' }] });
+  expect(await putFiles(folder, drop)).toEqual({ ok: true, put: ['a-2.pdf'], refused: [{ name: 'from', reason: 'folder', at: 1 }, { name: 'gone.pdf', reason: 'failed', at: 2 }] });
   expect([text('a.pdf'), text('a-2.pdf')]).toEqual(['owner', 'dropped']);
 });
 
 it('a drop of more files than fit says which were left out', async () => {
   const many = Array.from({ length: 22 }, (_, i) => put(`f${i}.txt`, 'x', path.join(dir, 'many')));
   const r = await putFiles(folder, many);
-  expect([r.put.length, r.refused]).toEqual([20, [{ name: 'f20.txt', reason: 'count' }, { name: 'f21.txt', reason: 'count' }]]);
+  expect([r.put.length, r.refused]).toEqual([20, [{ name: 'f20.txt', reason: 'count', at: 20 }, { name: 'f21.txt', reason: 'count', at: 21 }]]);
 });
 
 it('a message\'s photos go in when the app may read them and they are photos', async () => {
@@ -131,7 +131,12 @@ it('a message\'s photos go in when the app may read them and they are photos', a
   fs.writeFileSync(photo, PNG);
   const paths = [photo, put('notes.png', 'text', from), path.join(from, 'secret.png')];
   const r = await putPhotos(folder, paths, async (p) => (p.endsWith('secret.png') ? null : p));
-  expect(r).toEqual({ ok: true, put: ['r1.png'], refused: [{ name: 'notes.png', reason: 'failed' }, { name: 'secret.png', reason: 'failed' }] });
+  expect(r).toEqual({ ok: true, put: ['r1.png'], refused: [{ name: 'notes.png', reason: 'failed', at: 1 }, { name: 'secret.png', reason: 'failed', at: 2 }] });
+  // Which one failed is said by its place in the request: a name may be shown another way, or twice.
+  vi.spyOn(fs.promises, 'copyFile').mockRejectedValueOnce(new Error('full'));
+  const twin = put('b/r1.png', '', from);
+  fs.writeFileSync(twin, PNG);
+  expect(await putPhotos(folder, [paths[1], photo, twin], async (p) => p)).toMatchObject({ put: ['r1-2.png'], refused: [{ at: 0 }, { at: 1 }] });
 });
 
 describe('a research task\'s files', () => {
@@ -188,12 +193,49 @@ describe('a research task\'s files', () => {
     expect(second.put).toHaveLength(1);
     expect(second.put[0].length).toBeLessThanOrEqual(80);
     // A name taken while it was copied is not taken away.
-    vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (_from, at) => { fs.writeFileSync(String(at), 'owner'); throw Object.assign(new Error('there'), { code: 'EEXIST' }); });
+    const open = fs.promises.open;
+    const taken = vi.spyOn(fs.promises, 'open').mockImplementationOnce(async (...a) => { fs.writeFileSync(String(a[0]), 'owner'); return open(...a); });
     const late = entry([put('late.md', 'z', scratch)]);
     expect((await keepResearchResults(late, scratch, to())).done).toBe(false);
     expect(text(path.join(name, 'late.md'))).toBe('owner');
+    taken.mockRestore();
     vi.spyOn(records, 'madeBytes').mockReturnValue(1024 * 1024 * 1024);
     expect(await keepResearchResults(entry([put('c.md', 'w', scratch)]), scratch, to())).toEqual({ put: [], done: true });
+  });
+});
+
+describe('another try at a research task\'s files', () => {
+  const entry = (files: string[]): LedgerEntry => ({
+    id: 'wtask-2', title: 'Pumps', status: 'done', updatedAt: new Date(2026, 11, 24, 9).getTime(),
+    evidence: { items: files.map((f) => ({ kind: 'artifact', status: 'passed', location: f })) },
+    dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'research' },
+  } as unknown as LedgerEntry);
+  const full = () => vi.spyOn(fs.promises, 'copyFile').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+
+  it('knows its own numbered copy', async () => {
+    const scratch = path.join(dir, 'scratch');
+    const e = entry([put('b.md', 'y', scratch), put('report.md', 'found', scratch)]);
+    const name = resultsFolderName(e.title, e.updatedAt);
+    put(path.join(name, 'report.md'), 'the owner\'s');
+    full();
+    expect(await keepResearchResults(e, scratch, { botId: BOT, folder, records })).toEqual({ put: [path.join(name, 'report-2.md')], done: false });
+    expect(await keepResearchResults(e, scratch, { botId: BOT, folder, records })).toEqual({ put: [path.join(name, 'b.md')], done: true });
+    expect(fs.readdirSync(path.join(folder, name)).sort()).toEqual(['b.md', 'report-2.md', 'report.md']);
+  });
+
+  it('counts what the first one copied toward the 200 MB', async () => {
+    const scratch = path.join(dir, 'scratch');
+    const big = (rel: string, fill: string): string => { const p = put(rel, fill, scratch); fs.truncateSync(p, RESULTS_BYTES / 2); return p; };
+    const e = entry([big('a.bin', 'a'), big('b.bin', 'b'), big('c.bin', 'c')]);
+    full();
+    expect(await keepResearchResults(e, scratch, { botId: BOT, folder, records })).toMatchObject({ put: [expect.stringContaining('b.bin'), expect.stringContaining('c.bin')], done: false });
+    expect(await keepResearchResults(e, scratch, { botId: BOT, folder, records })).toEqual({ put: [], done: true });
+  });
+
+  it('comes while the bots are not read yet, and not for a bot that is gone', async () => {
+    const e = entry([]);
+    expect(await keepResultsForBot(null, e, dir)).toBe(false);
+    expect(await keepResultsForBot({ get: () => null, setFolder: vi.fn() } as never, e, dir)).toBe(true);
   });
 });
 
@@ -243,6 +285,10 @@ describe('the place of the work folders', () => {
     fs.mkdirSync(linked);
     fs.symlinkSync(folder, path.join(linked, 'wmux-bots'), 'junction');
     for (const p of [repo, path.join(repo, 'sub'), keys, path.join(keys, 'x'), linked, path.join(dir, 'none')]) expect(choose(p, [dir, keys]).ok, p).toBe(false);
+    // Nor is the wmux-bots folder in it one.
+    const docs = path.join(dir, 'Docs');
+    fs.mkdirSync(path.join(docs, 'wmux-bots', '.git'), { recursive: true });
+    expect(choose(docs)).toMatchObject({ ok: false, error: expect.stringContaining('repository') });
     expect(readRootChoice(wmux)).toEqual({ root: null, used: [] });
     // The home folder itself is fine: the folder in it is its own.
     expect(choose(dir, [dir, keys]).ok).toBe(true);

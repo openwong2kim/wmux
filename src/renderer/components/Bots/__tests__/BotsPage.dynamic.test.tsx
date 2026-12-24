@@ -1298,7 +1298,7 @@ describe('Bots page', () => {
 
   it('files dropped on a bot\'s chat go into its folder, photos on the message with Put in its folder; more photos than a message takes go in too', async () => {
     const put = vi.fn(async () => ({ ok: true as const, put: ['x'], refused: [] }));
-    const putPhotos = vi.fn(async (_req: { botId: string; paths: string[] }) => ({ ok: true as const, put: ['r1.png'], refused: [] as Array<{ name: string; reason: 'failed' }> }));
+    const putPhotos = vi.fn(async (_req: { botId: string; paths: string[] }) => ({ ok: true as const, put: ['r1.png'], refused: [] as Array<{ name: string; reason: 'failed'; at?: number }> }));
     setBotWorkFolderPort({ available: true, read: async () => ({ ok: false, error: '' }), open: vi.fn(), restore: vi.fn(), put, putPhotos });
     vi.stubGlobal('electronAPI', {
       web: { status: vi.fn(async () => ({ running: false })) },
@@ -1313,12 +1313,30 @@ describe('Bots page', () => {
       await drop('r1.png', 'r2.jpg');
       expect([staged(), put.mock.calls.length]).toEqual([2, 0]);
       // One that did not go stays on the message; then all of them went.
-      putPhotos.mockResolvedValueOnce({ ok: true, put: ['r1.png'], refused: [{ name: 'r2.jpg', reason: 'failed' }] });
+      putPhotos.mockResolvedValueOnce({ ok: true, put: ['r1.png'], refused: [{ name: 'r_2.jpg', reason: 'failed', at: 1 }] });
       await act(async () => { q('[data-testid="bots-photos-to-folder"]')!.click(); });
       expect(staged()).toBe(1);
       await act(async () => { q('[data-testid="bots-photos-to-folder"]')!.click(); });
       expect(putPhotos).toHaveBeenLastCalledWith({ botId: LEAD, paths: ['/d/r2.jpg'] });
       expect(staged()).toBe(0);
+      // On the way, they are in no message, and leave the draft also when another chat is open by then, or this one again.
+      const chat = (sel: string) => act(async () => { q(sel)!.click(); await Promise.resolve(); });
+      for (const back of [false, true]) {
+        await drop('way.png');
+        let arrive: () => void = () => undefined;
+        putPhotos.mockImplementationOnce(() => new Promise((done) => { arrive = () => done({ ok: true, put: ['way.png'], refused: [] }); }));
+        await act(async () => { q('[data-testid="bots-photos-to-folder"]')!.click(); });
+        expect(q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!.disabled).toBe(true);
+        await chat('[data-bots-settings]');
+        expect(q('[data-testid="bots-composer-send"]')).toBeNull();
+        if (back) {
+          await chat('[data-bot-settings-back]');
+          expect([staged(), q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!.disabled]).toEqual([1, true]);
+        }
+        await act(async () => { arrive(); await Promise.resolve(); });
+        if (!back) await chat('[data-bot-settings-back]');
+        expect(staged()).toBe(0);
+      }
       // With another file, or too many for a message: all into the folder.
       await drop('r3.png', 'list.csv');
       await drop('1.png', '2.png', '3.png', '4.png', '5.png');
