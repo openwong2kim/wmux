@@ -1135,12 +1135,15 @@ export async function forgetKeptFolder(ports: Pick<TaskFolderPorts, 'store' | 'n
 
 /** The task's resumed worker stopped again at `at`: a folder a stop kept
  *  counts its 7 days from then. Written at the stop itself, so the clock
- *  does not depend on the reclaimed worker's record outliving its cap. */
+ *  does not depend on the reclaimed worker's record outliving its cap. What a
+ *  research worker wrote meanwhile is copied to its bot's folder too. */
 export async function noteKeptFolderStopped(ports: Pick<TaskFolderPorts, 'store'>, taskId: string, at: number): Promise<void> {
   const rec = ports.store.get(taskId);
   if (rec?.state !== 'kept_stopped' || at <= rec.at) return;
-  await ports.store.put({ ...rec, at }).catch(() => undefined);
+  await ports.store.put(stoppedAgain(rec, at)).catch(() => undefined);
 }
+
+const stoppedAgain = (rec: TaskFolderRecord, at: number): TaskFolderRecord => ({ ...rec, at, ...(rec.kind === 'research' ? { resultsPending: true as const } : {}) });
 
 /**
  * Put a removed task folder back at the same path for a resume: the worktree
@@ -1364,12 +1367,17 @@ export function installTaskFolderCleanup(ports: TaskFolderPorts & {
         for (const rec of ports.store.all()) {
           if (rec.state !== 'kept_stopped' || ports.workerState(rec.taskId) !== 'stopped') continue;
           const stopAt = ports.workerStoppedAt?.(rec.taskId);
-          if (stopAt !== undefined && stopAt > rec.at) await ports.store.put({ ...rec, at: stopAt }).catch(() => undefined);
+          if (stopAt !== undefined && stopAt > rec.at) await ports.store.put(stoppedAgain(rec, stopAt)).catch(() => undefined);
         }
         // Files of a research task that did not reach its bot's folder.
         for (const row of rows) {
-          const key = `${row.id}@results`;
-          if (!ports.store.get(row.id)?.resultsPending || !isEndedBotTask(row) || !mayTry(key)) continue;
+          const rec = ports.store.get(row.id);
+          // Each stop has its own tries.
+          const key = `${row.id}@results@${rec?.at}`;
+          if (!rec?.resultsPending || !isEndedBotTask(row) || !mayTry(key)) continue;
+          // A resumed worker still writes them: after its stop.
+          const worker = ports.workerState(row.id);
+          if (worker === 'resumed' || worker === 'stopping') continue;
           if (!(await inFolderOps(row.id, () => copyResults(ports, row)))) attempts.set(key, (attempts.get(key) ?? 0) + 1);
         }
         // Folders a stop kept that have sat out their TTL (found by their

@@ -103,7 +103,7 @@ export interface WorkFolderIpcDeps {
   held: () => string[];
   /** The folder the owner picks; null: none. */
   pick: () => Promise<string | null>;
-  dropped?: (token: unknown, senderId: number) => string[] | null;
+  dropped?: typeof takeDroppedPaths;
 }
 
 type Sender = Parameters<typeof isMainWindowSender>[0];
@@ -174,9 +174,9 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
     put: async (e: Sender, req: unknown): Promise<BotWorkFolderPutResult> => {
       const n = withFolder(e, req);
       if ('error' in n) return n;
-      const paths = (deps.dropped ?? takeDroppedPaths)(n.req.token, (e.sender as WebContents).id);
-      if (!paths) return { ok: false, error: 'Drop the files again.' };
-      return putFiles(n.folder, paths);
+      const drop = (deps.dropped ?? takeDroppedPaths)(n.req.token, (e.sender as WebContents).id);
+      if (!drop) return { ok: false, error: 'Drop the files again.' };
+      return { ...(await putFiles(n.folder, drop.paths)), ...(drop.more > 0 ? { more: drop.more } : {}) };
     },
     putPhotos: async (e: Sender, req: unknown): Promise<BotWorkFolderPutResult> => {
       const n = withFolder(e, req);

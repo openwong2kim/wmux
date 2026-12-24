@@ -392,7 +392,7 @@ export const REPO_SUGGEST_TIMEOUT_MS = 10_000;
  *  is offered again. */
 export function useAddBotRepo(port: FactoryBotPort, rows: readonly FactoryBotRow[], workspaceId: string, pickFolder: () => Promise<string | null>) {
   // The owner's own choice, kept with the workspace it was made for.
-  const [choice, setChoice] = useState<{ workspaceId: string; folder: string | null; none: boolean } | null>(null);
+  const [choice, setChoice] = useState<{ workspaceId: string; folder: string | null; none: boolean; seq: number } | null>(null);
   const mine = choice?.workspaceId === workspaceId ? choice : null;
   const folder = mine?.folder ?? null;
   const none = mine?.none ?? false;
@@ -423,10 +423,10 @@ export function useAddBotRepo(port: FactoryBotPort, rows: readonly FactoryBotRow
   }, [port, workspaceId, ask]);
   const asked = !!port.suggestRepo && !!workspaceId;
   const current = answer?.ask === ask ? answer : null;
-  // The picked folder is looked at once, when it is picked (and at Check
+  // The picked folder is looked at once, each time it is picked (and at Check
   // again), so what does not fit is said there and not at the add.
   const checkRepo = port.checkRepo;
-  const pick = folder ? [workspaceId, folder, recheckSeq].join('\0') : '';
+  const pick = folder ? [workspaceId, folder, recheckSeq, mine?.seq].join('\0') : '';
   const [looked, setLooked] = useState<{ pick: string; answer: FactoryBotRepoSuggestion | null } | null>(null);
   useEffect(() => {
     if (!checkRepo || !pick) return;
@@ -453,12 +453,12 @@ export function useAddBotRepo(port: FactoryBotPort, rows: readonly FactoryBotRow
     const forWorkspace = workspaceId;
     try {
       const picked = await pickFolder();
-      if (picked) { setChoice({ workspaceId: forWorkspace, folder: picked, none: false }); setError(null); }
+      if (picked) { setChoice((c) => ({ workspaceId: forWorkspace, folder: picked, none: false, seq: (c?.seq ?? 0) + 1 })); setError(null); }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
   };
-  return { view, repoFolder, request, pending: view.kind === 'checking', choose, chooseNone: () => setChoice({ workspaceId, folder: null, none: true }), recheck: () => setRecheckSeq((n) => n + 1), error };
+  return { view, repoFolder, request, pending: view.kind === 'checking', choose, chooseNone: () => setChoice((c) => ({ workspaceId, folder: null, none: true, seq: c?.seq ?? 0 })), recheck: () => setRecheckSeq((n) => n + 1), error };
 }
 
 /** The names "Add team" gives its bots, in the owner's language. */
@@ -738,6 +738,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
       </div>
       {!teamMode && <AddBotEngineRow value={engine} onPick={setEngine} t={t} port={props.hermesPort} disabled={busy} />}
       {teamMode && teamLine && <p data-testid="factory-add-team-plan" className="text-[12px] leading-snug text-[var(--text-sub)]">{teamLine}</p>}
+      <p data-bots-web-note className="text-[11px] leading-snug text-[var(--text-muted)]">{t('bots.web.newBots')}</p>
       {shownError && <SettingNote tone="danger" role="alert" data-testid="factory-add-bot-error">{shownError}</SettingNote>}
       {confirmOn ? (
         <InlineConfirm

@@ -95,6 +95,17 @@ async function mount(r: FactoryBotRow, port: BotSettingsPort, extra: { onBack?: 
 }
 
 describe('BotSettingsPage', () => {
+  it('where a bot only keeps files, its switch turned on and off again is no change', async () => {
+    setBotCommandPort({ ...commandPort(true), read: async () => ({ ok: true, available: false, files: true, enabled: true, entries: [], rules: [] }) });
+    const onDirtyChange = vi.fn();
+    const port: BotSettingsPort = { update: vi.fn(async () => ({ ok: true })), act: vi.fn(async () => ({ ok: true })), remove: vi.fn(async () => ({ ok: true })) };
+    await mount(row(), port, { onDirtyChange });
+    for (const dirty of [true, false]) {
+      await act(async () => q<HTMLButtonElement>('[data-testid="bot-commands-switch"]')!.click());
+      expect(onDirtyChange).toHaveBeenLastCalledWith(dirty);
+    }
+  });
+
   it('holds every setting of the bot and saves the form fields with one Save, through the calls the profile and the Settings row used', async () => {
     const commands = commandPort(true);
     setBotCommandPort(commands);
@@ -144,6 +155,7 @@ describe('BotSettingsPage', () => {
     await choose('[data-testid="bots-profile-workers-engine"]', 'codex');
     await type('[data-testid="bots-profile-worker-model"] input[role="combobox"]', 'gpt-5');
     await act(async () => q<HTMLButtonElement>('[data-testid="bot-commands-switch"]')!.click());
+    await act(async () => q<HTMLButtonElement>('[data-testid="bot-web-switch"]')!.click());
     // Nothing is sent before Save.
     expect(update).not.toHaveBeenCalled();
     expect(setAvatar).not.toHaveBeenCalled();
@@ -159,6 +171,7 @@ describe('BotSettingsPage', () => {
       budget: { maxTurnsPerHour: 8, maxTurnsPerDay: 50, maxConcurrentWorkers: 2 },
       engine: { kind: 'claude-sdk', model: 'sonnet', effort: 'high' },
       workerAgent: { agent: 'codex', model: 'gpt-5' },
+      web: true,
     });
     expect(setAvatar).toHaveBeenCalledWith(ID, PNG);
     expect(commands.setEnabled).toHaveBeenCalledWith({ botId: ID, enabled: false });
