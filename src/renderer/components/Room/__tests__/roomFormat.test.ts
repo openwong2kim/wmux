@@ -386,6 +386,14 @@ describe('factory system cards in the reader\'s language (RoomCard.notice)', () 
       .toBe('Worker resumed: {who} {place}');
   });
 
+  it('a folder change says only what there is', () => {
+    const title = (puts: number, moves: number) => noticeText(card({ notice: { code: 'folder.change', args: { bot: 'Desk', puts, moves } } }), i18nT)?.title;
+    expect([title(1, 2), title(0, 3), title(2, 0)]).toEqual(['Desk, changes in your folders: 1 new, 2 moved', 'Desk, changes in your folders: 3 moved', 'Desk, changes in your folders: 2 new']);
+    setLocale('ko');
+    expect(title(0, 3)).toBe('Desk, 폴더 변경: 이동 3개');
+    setLocale('en');
+  });
+
   it('English words match what main writes', () => {
     expect(noticeText(card({ notice: { code: 'worker.done', args: { status: 'failed' } } }), i18nT)?.body)
       .toBe('Task failed: its Claude stopped because the task ended. Its pane stays open until you have looked at it, then closes. The worktree is kept; no conversation was recorded to resume.');

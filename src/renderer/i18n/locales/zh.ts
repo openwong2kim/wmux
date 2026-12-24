@@ -3404,6 +3404,8 @@ export const zh = {
   'room.notice.conversation.refused': "{bot} 在此对话中无法完成全部内容",
   'room.notice.conversation.refused.body': "它在这里读取过外部文本、登录后的数据或你不让其用于搜索的文件夹，因此有些操作不会执行。在新对话中，它会重新收到你的消息，但不带读过的内容。此聊天会保留。",
   'room.notice.folder.change': "{bot}，你的文件夹更改：新文件 {puts} 个，移动 {moves} 个",
+  'room.notice.folder.change.moves': "{bot}，你的文件夹更改：移动 {moves} 个",
+  'room.notice.folder.change.puts': "{bot}，你的文件夹更改：新文件 {puts} 个",
   'room.notice.folder.change.body': "在你批准之前不会有任何更改。请在电脑上查看每个步骤并答复。",
   'room.signIn': "登录",
   'room.notice.worker.reportAfterEnd': "“{title}”的工作者在任务结束后提交了报告",
