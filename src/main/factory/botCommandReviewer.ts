@@ -179,7 +179,7 @@ export const BOT_COMMAND_REVIEWER_SYSTEM_PROMPT = [
   '',
   'Where it runs:',
   '- The working directory is the bot\'s own folder; relative paths resolve there.',
-  '- An OS sandbox holds the command: it has no network, it writes only inside the bot\'s folder, and the owner\'s home folder is unreadable apart from that folder.',
+  '- An OS sandbox holds the command: it has no network, it writes only inside the bot\'s folder, and the owner\'s home folder and other drives are unreadable apart from that folder and the bot\'s repository.',
   '- wmux has already refused shell expansion, variables, command substitution, eval, inline interpreter code, privilege tools and remote shells, and it runs exactly the words shown.',
   '',
   'Allow a command that is a reasonable small task confined to the bot\'s folder: reading, listing, searching or comparing files; creating, copying, moving or removing single files there.',
