@@ -68,9 +68,16 @@ export function readComputerUseAllowOtherWmux(configPath: string = computerUseCo
 
 /**
  * When an agent may take the person's front window, pointer and focus:
- * `always` or `never`. Input that reaches a window in the background is not affected.
+ * `always`, `away` (only while the person has not used the keyboard or the
+ * mouse for AWAY_MS) or `never`. Input that reaches a window in the background
+ * is not affected.
  */
-export const BRING_TO_FRONT_VALUES = ['always', 'never'] as const;
+export const BRING_TO_FRONT_VALUES = ['always', 'away', 'never'] as const;
+
+/** How long without the person's input counts as away. Reading a page or a phone call takes a while. */
+export const AWAY_MS = 3 * 60_000;
+/** AWAY_MS as an agent hears it. */
+export const AWAY_WORDS = 'three minutes';
 export type BringToFront = (typeof BRING_TO_FRONT_VALUES)[number];
 
 export function isBringToFront(value: unknown): value is BringToFront {

@@ -20,7 +20,7 @@
 // into acting on an app main never vetted. openApp has no snapshot: it checks
 // the selector before the launch and the launched app after it.
 
-import type { BringToFront } from '../../shared/computer/config';
+import { AWAY_MS, AWAY_WORDS, type BringToFront } from '../../shared/computer/config';
 import { ComputerError, inputActionError } from '../../shared/computer/errors';
 import {
   BLOCK_REASON_TEXT,
@@ -962,9 +962,13 @@ export class ComputerService {
         // `never` it is not left there.
         // With no front to take, the helper also tries the toolkits that
         // mostly work without it.
-        if (this.deps.bringToFront?.() === 'never') {
+        const front = this.frontSetting();
+        delete request.awayMs;
+        if (front === 'never') {
           delete request.keepFront;
           if (os === 'win32') request.neverFront = true;
+        } else if (front === 'away') {
+          request.awayMs = AWAY_MS;
         }
       }) as Promise<ActionResult>;
     };
@@ -987,7 +991,7 @@ export class ComputerService {
       modifiers: keys?.modifiers ?? params.modifiers,
       text: params.text,
       direction: params.direction,
-      background: params.tryBackground === true || this.deps.bringToFront?.() === 'never',
+      background: params.tryBackground === true || this.frontSetting() !== 'always',
     }, os);
     // Every action on this app takes its slot first, foreground or not, so
     // one app's actions run in arrival order; other apps' agents never wait
@@ -1031,7 +1035,7 @@ export class ComputerService {
       now = this.now();
       this.recheckInLane(agent, snapshotId, target.pid, generation, now);
       if (wayOn) this.requireFrontAllowed(wayOn);
-      return await this.underLease(agent, now, sent, () => send('allow'), waiting);
+      return await this.underLease(agent, now, sent, () => send('allow'), waiting, wayOn);
     } finally {
       release();
     }
@@ -1044,7 +1048,8 @@ export class ComputerService {
    * lease stays busy, however long the request waits in the helper's queue,
    * so it cannot lapse while its own real input is still on the way. A
    * needs_foreground answer never reaches the agent. `waiting`: the marker
-   * and window to show as waiting when another agent holds the lease.
+   * and window to show as waiting when another agent holds the lease. `wayOn`:
+   * as for requireFrontAllowed.
    */
   private async underLease<T>(
     agent: ComputerAgent,
@@ -1052,6 +1057,7 @@ export class ComputerService {
     sent: { requested: boolean },
     send: () => Promise<T>,
     waiting?: Omit<AgentMarkerWaitParams, 'waitingFor'>,
+    wayOn?: string,
   ): Promise<T> {
     this.requireFrontAllowed();
     let ticket: LeaseTicket;
@@ -1067,6 +1073,8 @@ export class ComputerService {
       return await send();
     } catch (err) {
       sentNothing = err instanceof ComputerError && err.disposition === 'not_delivered';
+      // Only the helper can tell whether the person is away (protocol `awayMs`).
+      if (sentNothing && (err as ComputerError).code === 'front_not_allowed') failFront(this.frontSetting() === 'never' ? 'never' : 'away', wayOn);
       throw needsForegroundAsInternal(err, sent);
     } finally {
       this.lease.touch(ticket, this.now(), sentNothing);
@@ -1081,8 +1089,15 @@ export class ComputerService {
    * the helper's reason, where the agent can still ask for background input.
    */
   private requireFrontAllowed(wayOn?: string): void {
-    if (this.deps.bringToFront?.() !== 'never') return;
-    fail('front_not_allowed', `this step needs the app in front of the user, and the user does not let agents bring windows to the front. Nothing was sent${wayOn ? `: ${wayOn}` : ''}`);
+    if (this.frontSetting() === 'never') failFront('never', wayOn);
+  }
+
+  /** The setting of this moment. A helper that cannot tell whether the person is away never gets the front. */
+  private frontSetting(): BringToFront {
+    const setting = this.deps.bringToFront?.() ?? 'always';
+    const hello = this.helper?.hello;
+    // With no helper up nothing is known yet; it is asked again once the request's turn has come.
+    return setting === 'away' && hello && hello.capabilities.input?.whenAway !== true ? 'never' : setting;
   }
 
   /**
@@ -1242,8 +1257,10 @@ export class ComputerService {
     const opened = await this.underLease(agent, now, { requested: true }, () => {
       this.checkRate(agent.key, now);
       onLaunch();
-      return helper.request('openApp', { app: params.app, ...(marker && { marker }) }, () => {
+      const request: HelperMethods['openApp']['params'] = { app: params.app, ...(marker && { marker }) };
+      return helper.request('openApp', request, () => {
         this.requireFrontAllowed();
+        if (this.frontSetting() === 'away') request.awayMs = AWAY_MS;
         this.requirePane(agent, paneEnds);
       });
     });
@@ -1522,6 +1539,14 @@ export function capabilitiesForAgent(helperCaps: HelperCapabilities): AgentCapab
   // No Accessibility, no input at all: background ways of sending it do not apply.
   const { input, ...rest } = caps;
   return { ...rest, ...(caps.permissions.accessibility && input ? { input } : {}), actions, modes, missingPermissions: missing };
+}
+
+/** What an agent hears when its step needs the front and may not have it. */
+function failFront(setting: 'away' | 'never', wayOn: string | undefined): never {
+  const why = setting === 'away'
+    ? `who is at the computer and lets agents do that only when away (no keyboard or mouse for ${AWAY_WORDS}). Nothing was sent. Go on with work that does not need it, or try again later`
+    : 'and the user does not let agents bring windows to the front. Nothing was sent';
+  throw new ComputerError('front_not_allowed', `this step needs the app in front of the user, ${why}${wayOn ? `: ${wayOn}` : ''}`, 'not_delivered');
 }
 
 /**

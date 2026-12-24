@@ -713,13 +713,17 @@ describe('openApp', () => {
     running?: boolean;
     bundleIds?: Record<string, string | null>;
     blockContext?: BlockContext;
-    bringToFront?: 'never';
+    bringToFront?: 'away' | 'never';
+    hello?: HelperLike['hello'];
+    refuses?: ComputerError;
   } = {}) {
     const calls: Array<{ method: HelperMethod; params: unknown }> = [];
     const opened = opts.opens ?? textEdit;
     const window = win(opened);
     const helper: HelperLike = {
-      request: (async (method: HelperMethod, params: unknown) => {
+      hello: opts.hello,
+      request: (async (method: HelperMethod, params: unknown, beforeSend?: () => void) => {
+        beforeSend?.();
         calls.push({ method, params });
         if (method === 'capabilities') {
           return { actions: opts.actions ?? ['capabilities', 'openApp'], modes: ['ax'], permissions: { accessibility: true, screenRecording: true } };
@@ -728,6 +732,7 @@ describe('openApp', () => {
           if (!opts.running) throw new ComputerError('app_not_found', 'not running');
           return { app: opened, window };
         }
+        if (method === 'openApp' && opts.refuses) throw opts.refuses;
         if (method === 'openApp') return { app: opened, window };
         throw new Error(`unexpected ${method}`);
       }) as HelperLike['request'],
@@ -790,6 +795,18 @@ describe('openApp', () => {
     expect(await codeOf(service.openApp(AGENT_A, { app: 'TextEdit' }))).toBe('front_not_allowed');
     expect(await dispositionOf(service.openApp(AGENT_A, { app: 'TextEdit' }))).toBe('not_delivered');
     expect(calls.some((c) => c.method === 'openApp')).toBe(false);
+    expect(service.inputHolder()).toBeNull();
+  });
+
+  it('lets the helper decide whether the person is away, and launches nothing while they are there', async () => {
+    const hello = {
+      type: 'hello', protocolVersion: 2, os: 'darwin', helperVersion: 'test',
+      capabilities: { actions: ['openApp'], modes: ['ax'], permissions: { accessibility: true, screenRecording: true }, input: { backgroundPointer: true, focusWithoutRaise: true, keyAuth: true, whenAway: true } },
+    } satisfies HelperLike['hello'];
+    const { service, calls } = openAppService({ bringToFront: 'away', hello, refuses: new ComputerError('front_not_allowed', 'the helper says no', 'not_delivered') });
+    const err = await service.openApp(AGENT_A, { app: 'TextEdit' }).catch((e: unknown) => e as ComputerError);
+    expect(calls.at(-1)).toMatchObject({ method: 'openApp', params: { awayMs: 180_000 } });
+    expect(err).toMatchObject({ code: 'front_not_allowed', disposition: 'not_delivered', message: expect.stringContaining('only when away') });
     expect(service.inputHolder()).toBeNull();
   });
 

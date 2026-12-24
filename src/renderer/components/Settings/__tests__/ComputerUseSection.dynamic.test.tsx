@@ -204,9 +204,12 @@ describe('Settings › Computer use', () => {
     const el = await render({ get: async () => ready, set });
     const choices = [...el.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Bring windows to the front"] [role="radio"]')];
     const checked = () => choices.filter((c) => c.getAttribute('aria-checked') === 'true').map((c) => c.textContent);
-    expect(choices.map((c) => c.textContent)).toEqual(['Any time', 'Never']);
+    expect(choices.map((c) => c.textContent)).toEqual(['Any time', 'Only when I\'m away', 'Never']);
     expect(checked()).toEqual(['Any time']);
     await act(async () => { choices[1].click(); });
+    expect(set).toHaveBeenCalledWith({ bringToFront: 'away' });
+    expect(checked()).toEqual(['Only when I\'m away']);
+    await act(async () => { choices[2].click(); });
     expect(set).toHaveBeenCalledWith({ bringToFront: 'never' });
     expect(checked()).toEqual(['Never']);
   });

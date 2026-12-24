@@ -46,7 +46,8 @@ final class Server {
                 "screenRecording": Permission.screenRecording.granted,
             ],
             // deferForeground: input methods honour `foreground: 'refuse'`.
-            "input": SkyLight.capabilities.merging(["deferForeground": true]) { $1 },
+            // whenAway: they and openApp honour `awayMs`.
+            "input": SkyLight.capabilities.merging(["deferForeground": true, "whenAway": true]) { $1 },
         ]
     }
 
@@ -69,6 +70,8 @@ final class Server {
 
     private func armIdle() {
         idleTimer?.invalidate()
+        // Main keeps it too: the person may be away for hours.
+        if AwayFront.shared.used { return }
         idleTimer = Timer.scheduledTimer(withTimeInterval: idleExitSeconds, repeats: false) { _ in
             Wire.log("idle for \(Int(idleExitSeconds)) s; exiting")
             shutdown()
@@ -117,6 +120,10 @@ final class Server {
         // The agent this request is drawn for (protocol `marker`); without
         // one, the default marker.
         let marker = AgentMarker(wire: p["marker"])
+        if controlMethods.contains(method) {
+            try AwayFront.shared.begin(p, mayTakeFront: p.string("foreground") != "refuse")
+        }
+        defer { if controlMethods.contains(method) { AwayFront.shared.end() } }
         if inputMethods.contains(method) {
             defer { Overlay.shared.scheduleFade(marker.id) }
             return try await dispatchInput(method, p, marker)
@@ -156,6 +163,7 @@ final class Server {
         case "releaseInput":
             // What main sends on the stop key: the overlay goes at once too.
             Overlay.shared.hide()
+            AwayFront.shared.back()
             return ["released": try releaseInput(p)]
         default:
             throw HelperError("action_not_supported", "unknown method \"\(method.prefix(40))\"")
@@ -317,5 +325,6 @@ func shutdown(code: Int32 = 0) -> Never {
     shutdownLock.unlock()
     Input.shared.stopPosting()
     Input.shared.releaseAll(releasing: true)
+    AwayFront.shared.back()
     exit(code)
 }
