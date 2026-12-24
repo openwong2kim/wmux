@@ -46,6 +46,13 @@ export function botWorkRoots(home: string = os.homedir(), suffix: string = dataS
   return [...defaultRoots(home, suffix), ...readRootChoice(wmuxDir).used];
 }
 
+/** The places the owner picked that are not the defaults (one of those may be
+ *  picked too, and is made like any default). */
+export function pickedPlaces(home: string = os.homedir(), suffix: string = dataSuffix(), wmuxDir: string = getWmuxDir()): string[] {
+  const own = defaultRoots(home, suffix).map((p) => path.resolve(p));
+  return readRootChoice(wmuxDir).used.filter((p) => !own.includes(path.resolve(p)));
+}
+
 /** A bot's name as a folder name on macOS, Windows and Linux. Pure. */
 export function workFolderName(name: string): string {
   // eslint-disable-next-line no-control-regex
@@ -103,7 +110,7 @@ export function ensureBotWorkFolder(
     const root = kept ? [newRoot, ...roots].find((r) => path.dirname(path.resolve(kept)) === path.resolve(r)) ?? newRoot : newRoot;
     // A place the owner picked may be on a drive that is not there now: an
     // empty folder made in its stead would hide that.
-    const picked = givenPicked ?? readRootChoice(getWmuxDir()).used;
+    const picked = givenPicked ?? pickedPlaces();
     if (picked.some((p) => path.resolve(p) === path.resolve(root)) && !fs.existsSync(root)) return { ok: false, reason: `${root} is not there; connect its drive, or pick another place in Settings › Bots` };
     fs.mkdirSync(root, { recursive: true });
     if (fs.lstatSync(root).isSymbolicLink()) return { ok: false, reason: 'the folder that holds the bots\' work folders is a link' };

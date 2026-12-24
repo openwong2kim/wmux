@@ -729,11 +729,16 @@ export function cleanTaskFolder(
   sessions: readonly TaskFolderSession[],
   opts: { force?: boolean; keptTtl?: boolean } = {},
 ): Promise<TaskFolderOutcome> {
-  const prev = folderOps.get(entry.id) ?? Promise.resolve();
-  const run = prev.catch(() => undefined).then(() => cleanTaskFolderNow(ports, entry, mission, sessions, opts));
-  folderOps.set(entry.id, run);
+  return inFolderOps(entry.id, () => cleanTaskFolderNow(ports, entry, mission, sessions, opts));
+}
+
+/** One thing at a time with a task's folder. */
+function inFolderOps<R>(taskId: string, op: () => Promise<R>): Promise<R> {
+  const prev = folderOps.get(taskId) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(op);
+  folderOps.set(taskId, run);
   void run.finally(() => {
-    if (folderOps.get(entry.id) === run) folderOps.delete(entry.id);
+    if (folderOps.get(taskId) === run) folderOps.delete(taskId);
   }).catch(() => undefined);
   return run;
 }
@@ -1365,7 +1370,7 @@ export function installTaskFolderCleanup(ports: TaskFolderPorts & {
         for (const row of rows) {
           const key = `${row.id}@results`;
           if (!ports.store.get(row.id)?.resultsPending || !isEndedBotTask(row) || !mayTry(key)) continue;
-          if (!(await copyResults(ports, row))) attempts.set(key, (attempts.get(key) ?? 0) + 1);
+          if (!(await inFolderOps(row.id, () => copyResults(ports, row)))) attempts.set(key, (attempts.get(key) ?? 0) + 1);
         }
         // Folders a stop kept that have sat out their TTL (found by their
         // record: the ledger has usually pruned the row by then).

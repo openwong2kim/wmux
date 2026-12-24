@@ -1027,7 +1027,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   refusal is one red line. Files dropped on the bot's chat go
   into the folder and a toast names them, and what was left out and why.
   Photos alone, up to what a message takes, are staged on the message with
-  a ghost "Put in its folder" beside them. Delete bot's confirm
+  a secondary "Put in its folder" beside them. Delete bot's confirm
   says the folder stays. No fills, no chips.
 - **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
   "Let this bot run commands and keep files" with a

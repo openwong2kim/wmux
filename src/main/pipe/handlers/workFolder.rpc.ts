@@ -24,7 +24,7 @@ import { BOT_SWITCHED_OFF, logBotExecDecision } from '../../factory/botExec';
 import { homeShortPath } from '../../factory/botCreate';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { getBotFileRecords } from '../../factory/botFileRecords';
-import { sayRoutineRefusal, setRoutineWriteNotice } from '../../factory/botFiles';
+import { sayRoutineRefusal, setRoutineWriteNotice, wakeWrites } from '../../factory/botFiles';
 import { keptVersions, putFiles, putPhotos, restoreVersion } from '../../factory/botFolderOwner';
 import { chooseRoot, readRootChoice, resetRoot } from '../../factory/botRootChoice';
 import { botSandboxDenyRead } from '../../factory/botExecSandbox';
@@ -58,14 +58,19 @@ export async function handleFolderMove(raw: unknown, ctx: RpcContext | undefined
   if (!botId) return refuse('not_authorized', 'only a bot moves files in its work folder');
   // RpcRouter refused these already; a second lock.
   if (guestGateProvenance(botId) !== false || lookGate(botId)) return refuse('not_authorized', 'this turn has no work folder');
-  if (!(deps.enabled ?? botCommandsEnabled)(botId)) return refuse('not_authorized', BOT_SWITCHED_OFF);
+  const switchedOff = (): string | null => ((deps.enabled ?? botCommandsEnabled)(botId) ? null : BOT_SWITCHED_OFF);
+  if (switchedOff()) return refuse('not_authorized', BOT_SWITCHED_OFF);
+  // Bound to the wake that asks now: by the time its turn in the queue comes,
+  // another may run.
+  const asked = wakeWrites({ botId });
+  const wake = asked.ok ? asked.may.wake : '';
   const run = async (): Promise<FolderMoveResult> => {
     const folder = deps.folder(botId);
     if (!folder.ok) {
       sayRoutineRefusal(botId, folder.reason);
       return refuse('not_started', folder.reason);
     }
-    const r = await moveInFolder(raw, { botId, wmuxDir: deps.wmuxDir(), folder: folder.path, hidden: botCwd(deps.wmuxDir(), botId), records: getBotFileRecords(deps.wmuxDir()), trash: deps.trash });
+    const r = await moveInFolder(raw, { botId, wmuxDir: deps.wmuxDir(), folder: folder.path, hidden: botCwd(deps.wmuxDir(), botId), records: getBotFileRecords(deps.wmuxDir()), trash: deps.trash, wake, switchedOff });
     logBotExecDecision(botId, 'folder_move', r.ok ? { ok: true, layer: 'path', input: {} } : { ok: false, layer: 'path', reason: r.message });
     return r;
   };
@@ -119,7 +124,7 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
       const root = botWorkRoot(undefined, undefined, deps.wmuxDir());
       return { ok: true, path: root, shown: homeShortPath(root, os.homedir()), chosen: readRootChoice(deps.wmuxDir()).root !== null };
     } catch {
-      return { ok: false, error: 'The saved place of the bots\' files cannot be read. Use default starts over; the bots keep their folders.', resettable: true };
+      return { ok: false, error: 'The saved place of the bots\' files cannot be read. Use default starts over: the bots keep their folders, and a place with only deleted bots\' files is no longer kept from workers.', resettable: true };
     }
   };
   return {

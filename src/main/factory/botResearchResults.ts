@@ -70,7 +70,9 @@ export async function keepResearchResults(
       if (fs.statSync(same, { throwIfNoEntry: false })?.size === size && (await readContentAsync(same))?.hash === content.hash) continue;
       const abs = freeName(folder.real, name);
       at = { rel: path.relative(to.folder, abs), abs };
-      call = to.records.writing(to.botId, at.rel, abs, { outside: true });
+      // Known by content before it is there: whatever happens to the record of
+      // its path meanwhile (a turn that begins, the bot deleted), it is marked.
+      call = to.records.writing(to.botId, at.rel, abs, { outside: true, holds: content });
       if (!call) return { put, done: false };
       await fs.promises.copyFile(file, abs, fs.constants.COPYFILE_EXCL);
       to.records.ended(to.botId, at.rel, abs, call, 'done', await readContentAsync(abs));

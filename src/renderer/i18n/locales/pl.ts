@@ -3510,6 +3510,7 @@ export const pl = {
   'bots.memory.removeFailed': "Nie udało się usunąć wpisu.",
   'bots.memory.clearFailed': "Nie udało się wyczyścić pamięci.",
   'botsPage.canDo.files': "Czytać, zapisywać i porządkować pliki w swoim folderze roboczym",
+  'botsPage.canDo.filesSort': "Przenosić, zmieniać nazwy i porządkować pliki w swoim folderze roboczym oraz wrzucać je do kosza",
   'bots.memory.canDo': "Zapisywać notatki na kolejne sesje i to, co mówisz mu o sobie",
   'bots.commands.label': "Polecenia",
   'bots.commands.switch': "Pozwól temu botowi uruchamiać polecenia i trzymać pliki",

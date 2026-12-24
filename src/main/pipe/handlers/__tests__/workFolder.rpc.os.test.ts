@@ -70,6 +70,31 @@ describe('folder.move', () => {
     expect(await handleFolderMove(req, asBot, { ...deps, folder: () => ({ ok: false, reason: 'no' }) })).toMatchObject({ code: 'not_started' });
     expect(fs.readdirSync(work)).toEqual(['a.md']);
   });
+
+  it('a call that waited runs only for the wake that asked, never with a later wake\'s rights', async () => {
+    let release = (): void => undefined;
+    const trash = vi.fn((p: string) => new Promise<void>((done) => { release = () => { fs.rmSync(p); done(); }; }));
+    fs.writeFileSync(path.join(work, 'first.md'), 'x');
+    const first = handleFolderMove({ trash: ['first.md'] }, asBot, { ...deps, trash });
+    await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+    // A routine asks for the owner's file behind it; then the owner's turn begins.
+    running = { ...wake({ kind: 'routine', routineId: 'r' } as unknown as WakeReason), id: 'routine' };
+    const second = handleFolderMove({ trash: ['a.md'] }, asBot, { ...deps, trash });
+    running = { ...wake({ kind: 'human', text: 'hi', source: 'desktop' }), id: 'later' };
+    release();
+    expect(await first).toMatchObject({ trashed: ['first.md'] });
+    expect(await second).toMatchObject({ ok: false, message: 'this turn is over' });
+    expect(trash).toHaveBeenCalledTimes(1);
+    expect(fs.readdirSync(work)).toEqual(['a.md']);
+  });
+
+  it('the owner\'s switch stops it between two items', async () => {
+    let on = true;
+    fs.writeFileSync(path.join(work, 'b.md'), 'x');
+    const trash = vi.fn(async (p: string) => { fs.rmSync(p); on = false; });
+    expect(await handleFolderMove({ trash: ['a.md', 'b.md'] }, asBot, { ...deps, trash, enabled: () => on })).toMatchObject({ ok: false, code: 'stopped', trashed: ['a.md'] });
+    expect(fs.readdirSync(work)).toEqual(['b.md']);
+  });
 });
 
 describe('the owner\'s side', () => {

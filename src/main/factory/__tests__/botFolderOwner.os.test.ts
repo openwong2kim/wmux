@@ -11,7 +11,7 @@ import type { BotFilesContext } from '../botFiles';
 import { keptVersions, putFiles, putPhotos, restoreVersion } from '../botFolderOwner';
 import { keepResearchResults, resultsFolderName } from '../botResearchResults';
 import { chooseRoot, readRootChoice, resetRoot } from '../botRootChoice';
-import { botWorkRoot, botWorkRoots, ensureBotWorkFolder } from '../botWorkFolder';
+import { botWorkRoot, botWorkRoots, ensureBotWorkFolder, pickedPlaces } from '../botWorkFolder';
 
 const BOT = 'bot-0000000a';
 let dir: string;
@@ -163,6 +163,17 @@ describe('a research task\'s files', () => {
     expect(fs.readdirSync(folder)).toEqual([]);
   });
 
+  it('are marked by content before they are there: a turn that begins during the copy, or the bot deleted, changes nothing', async () => {
+    const scratch = path.join(dir, 'scratch');
+    const real = fs.promises.copyFile;
+    for (const [file, meanwhile] of [['one.md', () => records.settle(BOT, folder)], ['two.md', () => records.forget(BOT)]] as const) {
+      const e = entry([put(file, `found ${file}`, scratch)]);
+      vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...a) => { meanwhile(); await real(...a); });
+      const rel = (await keepResearchResults(e, scratch, to())).put[0];
+      expect(records.fileMarks(BOT, folder, rel, path.join(folder, rel)), file).toBe(true);
+    }
+  });
+
   it('get short names, stay within the bot\'s room, and are tried again when a copy fails', async () => {
     const scratch = path.join(dir, 'scratch');
     const long = put(`${'a very long name '.repeat(8)}.md`, 'x', scratch);
@@ -211,6 +222,10 @@ describe('the place of the work folders', () => {
     for (const bot of [{ name: 'Third' }, { name: 'New', folder: { path: fresh.path } }]) expect(ensureBotWorkFolder(bot, () => true, botWorkRoot(home, '', wmux), roots, readRootChoice(wmux).used)).toMatchObject({ ok: false, reason: expect.stringContaining('is not there') });
     expect(fs.existsSync(docs)).toBe(false);
     fs.renameSync(`${docs}-away`, docs);
+    // The default place, picked, is made like any default.
+    const byDefault = path.join(home, 'wmux', 'bots');
+    expect(choose(byDefault)).toEqual({ ok: true, root: byDefault });
+    expect(pickedPlaces(home, '', wmux)).toEqual([path.join(docs, 'wmux-bots')]);
     // Back to the default, the picked place stays one of the bots'.
     expect(resetRoot(wmux, [])).toEqual({ ok: true });
     expect(botWorkRoot(home, '', wmux)).toBe(path.join(home, 'wmux', 'bots'));
@@ -238,6 +253,11 @@ describe('the place of the work folders', () => {
     fs.writeFileSync(path.join(wmux, 'factory', 'bot-work-root.json'), '{"version":9}');
     expect(() => botWorkRoots(dir, '', wmux)).toThrow();
     expect(chooseRoot(wmux, dir, [], [], '', dir)).toMatchObject({ ok: false, error: expect.stringContaining('Use default') });
+    // A reset that fails leaves it as it is: everybody is still kept out.
+    fs.mkdirSync(path.join(wmux, 'factory', 'bot-work-root.json.unreadable'));
+    expect(resetRoot(wmux, []).ok).toBe(false);
+    expect(() => botWorkRoots(dir, '', wmux)).toThrow();
+    fs.rmdirSync(path.join(wmux, 'factory', 'bot-work-root.json.unreadable'));
     // Use default mends it, and keeps the places the bots' folders are in.
     expect(resetRoot(wmux, ['/x/wmux-bots', '/x/wmux-bots'])).toEqual({ ok: true });
     expect(readRootChoice(wmux)).toEqual({ root: null, used: ['/x/wmux-bots'] });

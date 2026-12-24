@@ -94,9 +94,9 @@ export function chooseRoot(wmuxDir: string, picked: string, secrets: readonly st
   }
 }
 
-/** Back to the default for new folders. A file that cannot be read is put
- *  aside, and the places used are then those the bots' folders are in
- *  (`held`). */
+/** Back to the default for new folders. Of a file that cannot be read a copy
+ *  is kept, and the places used are then those the bots' folders are in
+ *  (`held`): one with only deleted bots' files is no longer among them. */
 export function resetRoot(wmuxDir: string, held: readonly string[]): { ok: true } | { ok: false; error: string } {
   try {
     let used: string[];
@@ -104,7 +104,9 @@ export function resetRoot(wmuxDir: string, held: readonly string[]): { ok: true 
       used = readRootChoice(wmuxDir).used;
     } catch {
       used = [...new Set(held)];
-      fs.renameSync(fileOf(wmuxDir), `${fileOf(wmuxDir)}.unreadable`);
+      // Copied, not moved: should the write below fail, the file is still
+      // there and still keeps everybody out.
+      fs.copyFileSync(fileOf(wmuxDir), `${fileOf(wmuxDir)}.unreadable`);
     }
     atomicWriteJSONSync(fileOf(wmuxDir), { version: VERSION, root: null, used }, { durable: true });
     return { ok: true };

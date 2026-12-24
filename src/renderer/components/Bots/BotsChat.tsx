@@ -1946,7 +1946,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
         <div data-bots-composer-photos>
           <ChatAttachmentChips items={photos} onRemove={(path) => setPhotos((current) => current.filter((p) => p.path !== path))} />
           {folderBot && getBotWorkFolderPort().putPhotos && (
-            <Button size="sm" variant="ghost" data-testid="bots-photos-to-folder" disabled={puttingPhotos || inFlight} onClick={() => void photosToFolder()}>{t('bots.folder.putPhotos')}</Button>
+            <Button size="sm" variant="secondary" data-testid="bots-photos-to-folder" disabled={puttingPhotos || inFlight} onClick={() => void photosToFolder()}>{t('bots.folder.putPhotos')}</Button>
           )}
         </div>
       )}

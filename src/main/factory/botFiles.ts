@@ -186,14 +186,16 @@ const narrower = (w: WakeWrites): string => (w.outside ? 'this conversation has 
 export const ROUTINE_WRITE_LIMITS = Object.freeze({ FILES: 20, BYTES: 5 * 1024 * 1024, TOTAL: 1024 * 1024 * 1024 });
 const routineWrites = new Map<string, { files: number; bytes: number }>();
 
-/** Count one write of a routine's wake; why it is one too many, or null. */
-export function overWakeLimit(ctx: Pick<BotFilesContext, 'botId' | 'folder' | 'records'>, w: WakeWrites, bytes: number): string | null {
+/** Count one write of a routine's wake; why it is one too many, or null.
+ *  `replaced`: the size of the bot's own file it writes over. */
+export function overWakeLimit(ctx: Pick<BotFilesContext, 'botId' | 'folder' | 'records'>, w: WakeWrites, bytes: number, replaced = 0): string | null {
   if (!w.routine) return null;
   const mb = 1024 * 1024;
   const had = routineWrites.get(w.wake) ?? { files: 0, bytes: 0 };
   const now = { files: had.files + 1, bytes: had.bytes + bytes };
   if (now.files > ROUTINE_WRITE_LIMITS.FILES || now.bytes > ROUTINE_WRITE_LIMITS.BYTES) return `a routine writes at most ${ROUTINE_WRITE_LIMITS.FILES} files and ${ROUTINE_WRITE_LIMITS.BYTES / mb} MB each time it runs`;
-  if (bytes > 0 && ctx.records.madeBytes(ctx.botId, ctx.folder) + bytes > ROUTINE_WRITE_LIMITS.TOTAL) return `the files this bot made fill ${ROUTINE_WRITE_LIMITS.TOTAL / mb / 1024} GB, the most its routines may; the owner can remove some`;
+  const more = bytes - replaced;
+  if (more > 0 && ctx.records.madeBytes(ctx.botId, ctx.folder, ROUTINE_WRITE_LIMITS.TOTAL - more) + more > ROUTINE_WRITE_LIMITS.TOTAL) return `the files this bot made fill ${ROUTINE_WRITE_LIMITS.TOTAL / mb / 1024} GB, the most its routines may; the owner can remove some`;
   routineWrites.delete(w.wake);
   routineWrites.set(w.wake, now);
   for (const id of routineWrites.keys()) {
@@ -294,7 +296,7 @@ async function decide(toolName: string, input: Record<string, unknown>, ctx: Bot
       return refuse(`${rel}: it could not be read`);
     }
   }
-  const over = overWakeLimit(ctx, may, Buffer.byteLength(after ?? ''));
+  const over = overWakeLimit(ctx, may, Buffer.byteLength(after ?? ''), there && ctx.records.get(ctx.botId, rel)?.made ? fs.statSync(at.real).size : 0);
   if (over) return refuse(over);
   const call = ctx.records.writing(ctx.botId, rel, at.real, {
     // What an Edit leaves in place may be outside text that came by a copy.

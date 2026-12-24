@@ -23,7 +23,15 @@ type Refusal = Extract<FolderMoveResult, { ok: false }>;
 export interface FolderMoveContext extends BotFilesContext {
   /** shell.trashItem. */
   trash: (abs: string) => Promise<void>;
+  /** The wake that asked: a call that waited behind another never runs with
+   *  a later wake's rights. */
+  wake?: string;
+  /** Why the owner's switch holds it back now, or null. */
+  switchedOff?: () => string | null;
 }
+
+const TURN_OVER = 'this turn is over';
+const UNRECORDED = 'wmux could not save its record of what was moved; it tries again before your next turn';
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= FOLDER_MOVE_LIMITS.PATH;
 
@@ -76,21 +84,25 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
     sayRoutineRefusal(ctx.botId, w.reason);
     return { ok: false, code: 'not_authorized', message: w.reason };
   }
+  if (ctx.wake !== undefined && w.may.wake !== ctx.wake) return { ok: false, code: 'not_authorized', message: TURN_OVER };
   let { may } = w;
   const moved: Array<{ from: string; to: string }> = [];
   const trashed: string[] = [];
   const done = () => ({ ...(moved.length ? { moved } : {}), ...(trashed.length ? { trashed } : {}) });
   const stop = (reason: string): Refusal => {
-    ctx.records.saveMoved();
-    sayRoutineRefusal(ctx.botId, reason);
-    return { ok: false, code: 'stopped', message: reason, ...done() };
+    const why = ctx.records.saveMoved() ? reason : `${reason}; and ${UNRECORDED}`;
+    sayRoutineRefusal(ctx.botId, why);
+    return { ok: false, code: 'stopped', message: why, ...done() };
   };
-  /** Asked again before every item: the owner may have stopped the turn, or
-   *  the conversation taken in something, since the last one. */
+  /** Asked again before every item: the owner may have stopped the turn or
+   *  switched the bot's files off, or the conversation taken in something,
+   *  since the last one. */
   const stillMay = (): string | null => {
+    const off = ctx.switchedOff?.() ?? null;
+    if (off) return off;
     const again = wakeWrites(ctx);
     if (!again.ok) return again.reason;
-    if (again.may.wake !== may.wake) return 'this turn is over';
+    if (again.may.wake !== may.wake) return TURN_OVER;
     may = again.may;
     return null;
   };
@@ -115,62 +127,70 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
     return { ok: true, real: at.real, rel, st };
   };
 
-  for (const m of req.moves) {
-    const from = source(m.from);
-    if (!from.ok) return stop(from.reason);
-    const mapped = String(workPath(m.to, ctx));
-    let to = checkBotFolderPath(mapped, ctx.folder, ctx.fs, { directory: true, linked: true });
-    if (to.ok && (/[\\/]$/.test(m.to) || lstat(to.real)?.isDirectory()) && to.real !== from.real) to = checkBotFolderPath(path.join(to.real, path.basename(from.real)), ctx.folder, ctx.fs, { directory: true, linked: true });
-    if (!to.ok) return stop(`${m.to}: ${to.reason}`);
-    // The same file in another spelling (`a.md` to `A.md`): the path check
-    // answers with the name on the disk.
-    const spelled = path.join(path.dirname(to.real), path.basename(mapped));
-    if (to.real === from.real && spelled.toLowerCase() === to.real.toLowerCase()) to = { ok: true, real: spelled };
-    const rel = relOf(to.real);
-    if (!rel) return stop(`${m.to}: give the new name`);
-    if (strict(may)) {
-      const why = outsideNameRefusal(rel, true);
-      if (why) return stop(`${rel}: ${why}`);
+  // Whatever the disk answers to a look at an item ends the call the same way:
+  // what was done is recorded and told.
+  let item = '';
+  try {
+    for (const m of req.moves) {
+      item = m.from;
+      const from = source(m.from);
+      if (!from.ok) return stop(from.reason);
+      const mapped = String(workPath(m.to, ctx));
+      let to = checkBotFolderPath(mapped, ctx.folder, ctx.fs, { directory: true, linked: true });
+      if (to.ok && (/[\\/]$/.test(m.to) || lstat(to.real)?.isDirectory()) && to.real !== from.real) to = checkBotFolderPath(path.join(to.real, path.basename(from.real)), ctx.folder, ctx.fs, { directory: true, linked: true });
+      if (!to.ok) return stop(`${m.to}: ${to.reason}`);
+      // The same file in another spelling (`a.md` to `A.md`): the path check
+      // answers with the name on the disk.
+      const spelled = path.join(path.dirname(to.real), path.basename(mapped));
+      if (to.real === from.real && spelled.toLowerCase() === to.real.toLowerCase()) to = { ok: true, real: spelled };
+      const rel = relOf(to.real);
+      if (!rel) return stop(`${m.to}: give the new name`);
+      if (strict(may)) {
+        const why = outsideNameRefusal(rel, true);
+        if (why) return stop(`${rel}: ${why}`);
+      }
+      if (to.real.startsWith(from.real + path.sep)) return stop(`${from.rel}: a folder is not moved into itself`);
+      const there = lstat(to.real);
+      const sameFile = there !== null && sameFileId(identity(to.real), identity(from.real));
+      // One entry of the folder under two spellings (`a.md` and `A.md`, or
+      // letters composed another way) is one name, however many links it has
+      // elsewhere: taking the "old" one away would take the only one.
+      const same = sameFile && (from.rel.toLowerCase() === rel.toLowerCase() || onDisk(to.real) === onDisk(from.real));
+      // Both names, one file: wmux ended between the two halves of this move.
+      const half = sameFile && !same && from.st.isFile() && Number(from.st.nlink) === 2;
+      if (!half && from.st.isFile() && Number(from.st.nlink) > 1) return stop(`${from.rel}: it is a hard link`);
+      if (there && !same && !half) return stop(`${rel} is taken; nothing is overwritten`);
+      if (from.rel === rel) continue;
+      const over = overWakeLimit(ctx, may, 0);
+      if (over) return stop(over);
+      try {
+        fs.mkdirSync(path.dirname(to.real), { recursive: true });
+        if (half) fs.unlinkSync(from.real);
+        else if (same) fs.renameSync(from.real, to.real);
+        else renameNew(from.real, to.real, from.st.isFile());
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        return stop(code === 'EEXIST' ? `${rel} is taken; nothing is overwritten` : code === 'EBUSY' || code === 'EPERM' || code === 'EACCES' ? `${from.rel} could not be moved: a program has it open, or it is protected` : `${from.rel} could not be moved (${code ?? 'error'})`);
+      }
+      ctx.records.moved(ctx.botId, from.rel, rel);
+      moved.push({ from: from.rel, to: rel });
     }
-    if (to.real.startsWith(from.real + path.sep)) return stop(`${from.rel}: a folder is not moved into itself`);
-    const there = lstat(to.real);
-    const sameFile = there !== null && sameFileId(identity(to.real), identity(from.real));
-    // One entry of the folder under two spellings (`a.md` and `A.md`, or
-    // letters composed another way) is one name, however many links it has
-    // elsewhere: taking the "old" one away would take the only one.
-    const same = sameFile && (from.rel.toLowerCase() === rel.toLowerCase() || onDisk(to.real) === onDisk(from.real));
-    // Both names, one file: wmux ended between the two halves of this move.
-    const half = sameFile && !same && from.st.isFile() && Number(from.st.nlink) === 2;
-    if (!half && from.st.isFile() && Number(from.st.nlink) > 1) return stop(`${from.rel}: it is a hard link`);
-    if (there && !same && !half) return stop(`${rel} is taken; nothing is overwritten`);
-    if (from.rel === rel) continue;
-    const over = overWakeLimit(ctx, may, 0);
-    if (over) return stop(over);
-    try {
-      fs.mkdirSync(path.dirname(to.real), { recursive: true });
-      if (half) fs.unlinkSync(from.real);
-      else if (same) fs.renameSync(from.real, to.real);
-      else renameNew(from.real, to.real, from.st.isFile());
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      return stop(code === 'EEXIST' ? `${rel} is taken; nothing is overwritten` : code === 'EBUSY' || code === 'EPERM' || code === 'EACCES' ? `${from.rel} could not be moved: a program has it open, or it is protected` : `${from.rel} could not be moved (${code ?? 'error'})`);
+    for (const given of req.trash) {
+      item = given;
+      const it = source(given);
+      if (!it.ok) return stop(it.reason);
+      if (it.st.isFile() && Number(it.st.nlink) > 1) return stop(`${it.rel}: it is a hard link`);
+      const over = overWakeLimit(ctx, may, 0);
+      if (over) return stop(over);
+      try {
+        await ctx.trash(it.real);
+      } catch {
+        return stop(`${it.rel} could not be put into the Trash, so it stays`);
+      }
+      trashed.push(it.rel);
     }
-    ctx.records.moved(ctx.botId, from.rel, rel);
-    moved.push({ from: from.rel, to: rel });
+  } catch (err) {
+    return stop(`${item}: wmux could not look at it (${(err as NodeJS.ErrnoException).code ?? 'error'})`);
   }
-  for (const given of req.trash) {
-    const it = source(given);
-    if (!it.ok) return stop(it.reason);
-    if (it.st.isFile() && Number(it.st.nlink) > 1) return stop(`${it.rel}: it is a hard link`);
-    const over = overWakeLimit(ctx, may, 0);
-    if (over) return stop(over);
-    try {
-      await ctx.trash(it.real);
-    } catch {
-      return stop(`${it.rel} could not be put into the Trash, so it stays`);
-    }
-    trashed.push(it.rel);
-  }
-  ctx.records.saveMoved();
-  return { ok: true, ...done() };
+  return ctx.records.saveMoved() ? { ok: true, ...done() } : { ok: false, code: 'stopped', message: `everything was done, but ${UNRECORDED}`, ...done() };
 }
