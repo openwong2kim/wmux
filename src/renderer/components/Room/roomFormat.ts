@@ -193,6 +193,8 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['worker.reportAfterEnd', true],
   // A bot on My Hermes (main/factory/myHermesTurn.ts, myHermesHost.ts).
   ['wake.refused', false], ['turn.unsettled', false],
+  // freshRun.ts.
+  ['conversation.refused', true],
 ]);
 
 /** The notice codes whose title names their subject by a `title` arg, with

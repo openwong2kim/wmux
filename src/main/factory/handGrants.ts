@@ -328,6 +328,12 @@ export class HandReads {
     this.byBot.set(botId, { reads: new Set(), otherTaint: false, handed: false });
   }
 
+  /** Whether what the conversation read may keep it from driving some pane. */
+  blocked(botId: string): boolean {
+    const r = this.byBot.get(botId);
+    return !r || r.reads.size > 0;
+  }
+
   /** The bot went back to an older conversation: what that one read is not
    *  known any more (as after an app restart). */
   forget(botId: string): void {
@@ -350,7 +356,7 @@ export function getHandReads(): HandReads {
   if (!readsSingleton) {
     const reads = new HandReads();
     readsSingleton = reads;
-    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), fresh: (botId) => reads.startFresh(botId), other: (botId) => reads.forget(botId) });
+    setHandReadHooks({ otherTaint: (botId) => reads.noteOtherTaint(botId), fresh: (botId) => reads.startFresh(botId), other: (botId) => reads.forget(botId), blocked: (botId) => reads.blocked(botId) });
   }
   return readsSingleton;
 }

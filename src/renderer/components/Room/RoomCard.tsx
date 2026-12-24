@@ -33,6 +33,7 @@ import { useStore } from '../../stores';
 import { ProposalAnswers, useWorkspaceNames } from './CardAnswers';
 import { ApprovalAnswers } from './ApprovalAnswers';
 import { RoutineRunAgain } from './RoutineRunAgain';
+import { RunInNewConversation } from './RunInNewConversation';
 import { OwnerRequestAnswers } from './OwnerRequestAnswers';
 import { AccessRequestAnswers } from './AccessRequestAnswers';
 import type { RoomsApi } from '../../hooks/useRoomSync';
@@ -247,6 +248,7 @@ export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi,
           )}
           {card.kind === 'approval' && <ApprovalAnswers card={card} t={t} />}
           <RoutineRunAgain card={card} t={t} />
+          <RunInNewConversation card={card} t={t} />
           {card.kind === 'access_request' && <AccessRequestAnswers card={card} t={t} />}
           <OwnerRequestAnswers card={card} t={t} />
           {openQuestion && loaded && (

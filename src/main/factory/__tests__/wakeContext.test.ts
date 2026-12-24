@@ -157,6 +157,9 @@ describe('wakeContext', () => {
     // One written after reading outside text stays; one with a signed-in task's data does not.
     const marked = (signedIn: boolean) => [msg, said('bot-0000000b', 'Read a PR', { marks: { botId: 'bot-0000000b', conversation: 'c', tainted: true, ...(signedIn ? { signedIn: true } : {}) } })];
     expect([false, true].map((x) => wakeRunReplies(ports(marked(x)), me, room).length)).toEqual([1, 0]);
+    // One that may hold such data is left out only when it is from before a new conversation.
+    const maybe = [msg, said('bot-0000000b', 'About that mail', { marks: { botId: 'bot-0000000b', conversation: 'c', maybeSignedIn: true } })];
+    expect([0, Number.MAX_SAFE_INTEGER].map((renewedAt) => wakeRunReplies(ports(maybe), me, room, renewedAt).length)).toEqual([1, 0]);
     // The reply that mentioned this bot is marked for it.
     expect(replies.map((r) => r.toYou ?? false)).toEqual([false, true]);
     expect(wakeRunReplies(ports(cards), me, wake({ kind: 'human', text: 'Hi', source: 'desktop', clientMessageId: 'cp-1' }, 'general'))).toEqual([]);

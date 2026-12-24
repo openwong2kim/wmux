@@ -35,7 +35,8 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandl
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
 import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
 import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
+import { sameRequestBefore } from '../../factory/earlierRuns';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import type { BotBinding } from '../../../shared/bot';
@@ -121,6 +122,8 @@ export function registerSkillHandlers(router: Pick<FactoryRouter, 'register'>, d
     // conversation that took in outside text only the owner's own message
     // there may have a new one proposed, on their card.
     if ((deps.conversationTainted ?? conversationTainted)(bot.botId) !== false) return proposeOwnerAskedSkill(bot, store, approvals, p, deps);
+    const before = sameRequestBefore(bot.botId, 'skill');
+    if (before) return refuse('not_authorized', `skill_propose: ${before}`);
     const prep = store.prepareProposal(bot.botId, { name: p.name, content: p.content, references: p.references, reason: p.reason });
     if (!prep.ok) return prep;
     // The same proposal with its card still open: that one.
@@ -179,17 +182,22 @@ function proposeOwnerAskedSkill(
   bot: BotBinding, store: BotSkillStore, approvals: Pick<ApprovalService, 'proposeOwnerAsked' | 'withdraw' | 'get'>, p: Record<string, unknown>, deps: SkillHandlerDeps,
 ): unknown {
   const refused = refuse('not_authorized', TAINTED_CONVERSATION_SAVES_NOTHING);
+  // Refused by what the conversation holds (freshRun.ts).
+  const heldBack = <R>(answer: R, by: 'tainted' | 'signedIn' = 'tainted'): R => {
+    noteMarkRefusal(bot.botId, by);
+    return answer;
+  };
   try {
     if ((deps.guestWake ?? guestOfRunningWake)(bot.botId) !== false) return refused;
     if ((deps.wakeTainted ?? runningWakeTainted)(bot.botId) !== false) return refused;
-    if ((deps.conversationSignedIn ?? conversationSignedIn)(bot.botId) !== false) return refused;
+    if ((deps.conversationSignedIn ?? conversationSignedIn)(bot.botId) !== false) return heldBack(refused, 'signedIn');
     const proof = (deps.ownerCard ?? runningOwnerCardProof)(bot.botId);
-    if (!proof) return refused;
+    if (!proof) return heldBack(refused);
     const prep = store.prepareProposal(bot.botId, { name: p.name, content: p.content, references: p.references, reason: p.reason });
     if (!prep.ok) return prep;
-    if (prep.update) return refuse('not_authorized', SKILL_CHANGE_REFUSED);
+    if (prep.update) return heldBack(refuse('not_authorized', SKILL_CHANGE_REFUSED));
     const files = prep.prepared.files;
-    if ([files.content, ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t))) return refuse('invalid', SKILL_COMMAND_REFUSED);
+    if ([files.content, ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t))) return heldBack(refuse('invalid', SKILL_COMMAND_REFUSED));
     if (!descriptionReadsAsWritten(files.content, prep.description)) return refuse('invalid', SKILL_DESCRIPTION_REFUSED);
     // A proposal waiting from elsewhere (a recipe's, a clean conversation's,
     // another message of the owner's) is not replaced from here.

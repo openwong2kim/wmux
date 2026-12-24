@@ -293,11 +293,22 @@ export interface CardMarks {
   conversation: string;
   tainted?: true;
   signedIn?: true;
+  /** It may have held a signed-in task's data (conversationMarks.ts
+   *  conversationMaybeSignedIn). */
+  maybeSignedIn?: true;
   /** One wake's own conversation (a mail, a mention, a look around), thrown
    *  away with it. */
   ofWake?: true;
   /** An answer that repeats an option of the question: which one (from 1). */
   option?: number;
+}
+
+/** RoomCard.notice code of the card that offers the owner's message again in
+ *  a new conversation (main/factory/freshRun.ts); `resolved` once used. */
+export const RERUN_NOTICE = 'conversation.refused';
+
+export function isRerunCard(c: Pick<RoomCard, 'actor' | 'notice' | 'refs'>): boolean {
+  return c.actor.kind === 'system' && c.notice?.code === RERUN_NOTICE && typeof c.refs?.botId === 'string';
 }
 
 /** A card as a bot's tool returns it: without main's marks. Pure. */
