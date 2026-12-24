@@ -4582,7 +4582,7 @@ export const pl = {
   'settings.paneFlash': 'Efekt błysku przy nowym powiadomieniu',
   'settings.paneFlashDesc': 'Odtwarza 500ms błysk przed stałą poświatą. Pomija błysk, jeśli wyłączony (od razu poświata).',
   'settings.finishedPane': 'Zakończony panel',
-  'settings.finishedPaneDesc': 'Co miga na zielono w panelu, którego agent skończył, dopóki go nie odwiedzisz. Przy ograniczonym ruchu ramka świeci stale, bez migania.',
+  'settings.finishedPaneDesc': 'Miga na zielono, dopóki go nie odwiedzisz. Przy ograniczonym ruchu ramka świeci stale, bez migania.',
   'settings.finishedPaneBorder': 'Ramka',
   'settings.finishedPaneThree': 'Cały panel, trzy razy',
   'settings.finishedPaneWhole': 'Cały panel, dopóki nie spojrzę',

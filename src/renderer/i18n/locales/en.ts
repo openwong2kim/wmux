@@ -4641,7 +4641,7 @@ export const en = {
   'settings.paneFlash': 'Flash effect on new notification ring',
   'settings.paneFlashDesc': 'Plays a 500ms flash before the steady glow. Skips flash if disabled (goes straight to glow).',
   'settings.finishedPane': 'Finished pane',
-  'settings.finishedPaneDesc': 'What blinks green on a pane whose agent finished, until you visit it. With reduced motion the border stays on without blinking.',
+  'settings.finishedPaneDesc': 'Blinks green until you visit it. With reduced motion the border stays on without blinking.',
   'settings.finishedPaneBorder': 'Border',
   'settings.finishedPaneThree': 'Whole pane, three times',
   'settings.finishedPaneWhole': 'Whole pane until I look',

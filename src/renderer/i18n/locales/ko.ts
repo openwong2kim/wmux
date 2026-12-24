@@ -3963,7 +3963,7 @@ export const ko = {
   'settings.attentionBlinkFinishedDot': '점만',
   'settings.attentionBlinkFinishedPulse': '1회 깜빡임',
   'settings.finishedPane': '작업이 끝난 판',
-  'settings.finishedPaneDesc': '에이전트가 작업을 끝낸 판에서, 그 판을 볼 때까지 초록색으로 깜빡일 부분입니다. 동작 줄이기를 켜면 테두리가 깜빡이지 않고 계속 켜져 있습니다.',
+  'settings.finishedPaneDesc': '에이전트가 작업을 끝낸 판이 볼 때까지 초록색으로 깜빡입니다. 동작 줄이기를 켜면 테두리가 깜빡이지 않고 계속 켜져 있습니다.',
   'settings.finishedPaneBorder': '테두리',
   'settings.finishedPaneThree': '판 전체, 세 번',
   'settings.finishedPaneWhole': '볼 때까지 판 전체',

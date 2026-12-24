@@ -4600,7 +4600,7 @@ export const zh = {
   'settings.paneFlash': '新通知光环的闪烁效果',
   'settings.paneFlashDesc': '在常亮辉光之前播放 500ms 闪烁。禁用则跳过闪烁（直接进入辉光）。',
   'settings.finishedPane': '已完成的面板',
-  'settings.finishedPaneDesc': '智能体完成后，在你查看该面板之前闪烁绿色的部分。开启减少动态效果时，边框保持常亮而不闪烁。',
+  'settings.finishedPaneDesc': '在你查看之前闪烁绿色。开启减少动态效果时，边框保持常亮而不闪烁。',
   'settings.finishedPaneBorder': '边框',
   'settings.finishedPaneThree': '整个面板，三次',
   'settings.finishedPaneWhole': '整个面板，直到我查看',
