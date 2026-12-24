@@ -734,7 +734,8 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
               never markup. */}
           <span
             data-browser-help-prompt
-            className="flex-1 truncate"
+            // wmux's own words on a payment are read in full, not cut.
+            className={`flex-1 ${helpRequest.kind === 'payment' ? 'py-1.5 leading-snug' : 'truncate'}`}
             style={{ fontSize: 13, color: 'var(--text-main)' }}
             title={helpRequest.prompt}
           >

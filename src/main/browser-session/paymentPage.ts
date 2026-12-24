@@ -3,7 +3,8 @@
 //
 // Two signs, either is enough: the address of any frame main sees in the
 // page's own frame tree (frames of other sites included, which cannot be
-// read), and card fields in the frames that can be read. A purchase with a
+// read, and frames still loading, by the address the page gives them), and
+// card fields in the frames that can be read. A purchase with a
 // card the site already keeps shows neither and is not noticed; the bot's
 // settings and the card say so.
 
@@ -48,9 +49,10 @@ export function isPaymentAddress(raw: string): boolean {
 }
 
 /** Whether a document shows card fields (`empty`), or holds something in one
- *  (`filled`, shown or not): runs in the page, in wmux's own world.
- *  Self-contained (it is sent as source text). */
-export function cardFieldsIn(root: Document): 'none' | 'empty' | 'filled' {
+ *  (`filled`, shown or not), and the addresses of its frames: runs in the
+ *  page, in wmux's own world. Self-contained (it is sent as source text). */
+export function cardFieldsIn(root: Document): { card: 'none' | 'empty' | 'filled'; frames: string[] } {
+  const frames: string[] = [];
   const NUMBER = /card[\s_-]*(?:no\b|num|#)|cc[\s_-]*num|카드\s*번호|カード番号|卡号|卡號|numer karty|kartennummer|num[ée]ro de (?:la )?(?:carte|tarjeta)/i;
   const EXPIRY = /exp(?:iry|iration|ires|[\s_-]*(?:date|month|year|mm|yy))|mm\s*\/\s*(?:yy|aa|jj|rr)|유효\s*기간|有効期限|有效期|wa[żz]no[śs]ci/i;
   const SECURITY = /cvc|cvv|cvn\b|csc\b/i;
@@ -82,11 +84,12 @@ export function cardFieldsIn(root: Document): 'none' | 'empty' | 'filled' {
   const walk = (node: Document | ShadowRoot): void => {
     for (const el of Array.from(node.querySelectorAll('*'))) {
       if (el.tagName === 'INPUT' || el.tagName === 'SELECT') check(el as HTMLInputElement);
+      else if (el.tagName === 'IFRAME') frames.push((el as HTMLIFrameElement).src);
       if (el.shadowRoot) walk(el.shadowRoot);
     }
   };
   walk(root);
-  return filled && isCard(seen) ? 'filled' : isCard(shown) ? 'empty' : 'none';
+  return { card: filled && isCard(seen) ? 'filled' : isCard(shown) ? 'empty' : 'none', frames };
 }
 
 const CARD_FIELDS_JS = `(${String(cardFieldsIn)})(document)`;
@@ -109,9 +112,10 @@ export async function paymentPageOf(page: PaymentPageSource): Promise<'none' | '
     if ('unreachable' in top) return 'unknown';
     const children = await Promise.all((await listChildFrames(page.send)).map((f) =>
       evaluateInFrame(page.send, page.worlds, f.frameId, CARD_FIELDS_JS, f.loaderId, READ_MS).catch(() => null)));
-    const found = [top, ...children].map((c) => (c && 'value' in c ? c.value : 'none'));
-    if (found.includes('filled')) return 'filled';
-    return found.includes('empty') || page.addresses().some(isPaymentAddress) ? 'payment' : 'none';
+    const read = [top, ...children].flatMap((c) => (c && 'value' in c ? [c.value as ReturnType<typeof cardFieldsIn>] : []));
+    if (read.some((r) => r.card === 'filled')) return 'filled';
+    const addresses = [...page.addresses(), ...read.flatMap((r) => r.frames)];
+    return read.some((r) => r.card === 'empty') || addresses.some(isPaymentAddress) ? 'payment' : 'none';
   } catch {
     return 'unknown';
   }

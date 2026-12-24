@@ -27,7 +27,7 @@ describe('card fields', () => {
   const shows = (html: string): string => {
     document.body.innerHTML = html;
     // eslint-disable-next-line no-new-func -- the page runs this text
-    return new Function(`return (${String(cardFieldsIn)})(document)`)() as string;
+    return new Function(`return (${String(cardFieldsIn)})(document).card`)() as string;
   };
   it('are found by autocomplete, by name, by label and inside an open shadow root', () => {
     for (const html of [
@@ -37,7 +37,7 @@ describe('card fields', () => {
     ]) expect(shows(html), html).toBe('empty');
     document.body.innerHTML = '<div id="h"></div>';
     document.getElementById('h')!.attachShadow({ mode: 'open' }).innerHTML = '<input autocomplete="cc-csc">';
-    expect(cardFieldsIn(document)).toBe('empty');
+    expect(cardFieldsIn(document).card).toBe('empty');
   });
   it('are not seen in other forms, nor where the page does not show them', () => {
     for (const html of [
@@ -47,8 +47,14 @@ describe('card fields', () => {
   });
 });
 
+it('the addresses of a page\'s frames are read, inside an open shadow root too', () => {
+  document.body.innerHTML = '<iframe src="https://a.example/x"></iframe><div id="h"></div>';
+  document.getElementById('h')!.attachShadow({ mode: 'open' }).innerHTML = '<iframe src="https://b.example/y"></iframe>';
+  expect(cardFieldsIn(document).frames).toEqual(['https://a.example/x', 'https://b.example/y']);
+});
+
 describe('a filled card field', () => {
-  const holds = (html: string) => { document.body.innerHTML = html; return cardFieldsIn(document); };
+  const holds = (html: string) => { document.body.innerHTML = html; return cardFieldsIn(document).card; };
   it('is told, shown or not, in either field of a pair', () => {
     expect(holds('<input autocomplete="cc-number" value="4242">')).toBe('filled');
     expect(holds('<div data-hidden><input autocomplete="cc-csc" value="123"></div>')).toBe('filled');
@@ -59,7 +65,7 @@ describe('a filled card field', () => {
 });
 
 describe('a page', () => {
-  const page = (over: { addresses?: string[]; fields?: Record<string, unknown>; tree?: unknown }): PaymentPageSource => {
+  const page = (over: { addresses?: string[]; fields?: Record<string, unknown>; frames?: string[]; tree?: unknown }): PaymentPageSource => {
     const worlds = new Map<number, string>();
     const send = vi.fn(async (method: string, params?: Record<string, unknown>) => {
       if (method === 'Page.getFrameTree') {
@@ -72,13 +78,15 @@ describe('a page', () => {
       }
       const answer = over.fields?.[worlds.get(params!.contextId as number) as string] ?? 'none';
       if (answer instanceof Error) throw answer;
-      return { result: { value: answer } };
+      return { result: { value: { card: answer, frames: over.frames ?? [] } } };
     });
     return { addresses: () => over.addresses ?? ['https://shop.example/'], topFrameId: async () => 'top', send, worlds: new FrameWorlds(send) };
   };
   it('is a payment\'s by any frame\'s address, or card fields in it or in a frame that can be read', async () => {
     expect(await paymentPageOf(page({}))).toBe('none');
     expect(await paymentPageOf(page({ addresses: ['https://shop.example/', 'https://js.stripe.com/v3/elements-inner-card-1.html'] }))).toBe('payment');
+    // A frame still loading has no address of its own yet; the page names it.
+    expect(await paymentPageOf(page({ addresses: ['https://shop.example/', ''], frames: ['https://js.stripe.com/v3/elements-inner-card-1.html'] }))).toBe('payment');
     expect(await paymentPageOf(page({ fields: { top: 'empty' } }))).toBe('payment');
     expect(await paymentPageOf(page({ fields: { kid: 'empty' } }))).toBe('payment');
     expect(await paymentPageOf(page({ fields: { kid: 'filled' } }))).toBe('filled');

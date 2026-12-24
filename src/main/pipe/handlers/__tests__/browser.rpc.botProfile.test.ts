@@ -55,8 +55,8 @@ function tab(surfaceId: string, id: number, partition: string): Tab {
     // A page that takes no payment: one document, no card fields.
     mainFrame: { framesInSubtree: [{ url: `https://${surfaceId}.example/` }] },
     debugger: {
-      sendCommand: vi.fn(async (method: string) => (method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
-        : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 } : { result: { value: surfaceId } })),
+      sendCommand: vi.fn(async (method: string, p?: { expression?: string }) => (method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
+        : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 } : { result: { value: p?.expression?.includes('cardFieldsIn') ? { card: 'none', frames: [] } : surfaceId } })),
       isAttached: () => true,
     },
   });
@@ -200,7 +200,7 @@ describe('a browser worker\'s tabs', () => {
     const cardFields = (id: number, found: string) => contents.get(id)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => (
       method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
         : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 }
-          : { result: { value: p?.expression?.includes('cardFieldsIn') ? found : 'the page' } }));
+          : { result: { value: p?.expression?.includes('cardFieldsIn') ? { card: found, frames: [] } : 'the page' } }));
     const INPUTS: Array<[string, Record<string, unknown>]> = [
       ['browser.click.cdp', { selector: '#pay' }], ['browser.type.cdp', { text: '\n' }], ['browser.press.cdp', { key: 'Enter' }],
       ['browser.hover.cdp', { selector: '#pay' }], ['browser.drag.cdp', { source: '#a', target: '#b' }], ['browser.evaluate', { expression: '1', input: true }],
