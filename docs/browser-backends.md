@@ -156,6 +156,21 @@ unexpected is still that workspace's tab, and a tab in the agent's window that
 the agent did not open is still yours. Grouping is for your eyes; ownership is
 the recorded fact.
 
+#### On Windows: behind your windows
+
+With **Bring windows to the front** set to **Never** or **Only when I'm away**,
+every tab an agent opens in your Chrome gets a window of its own, directly
+behind your topmost Chrome window and as large. It never takes the front, and
+the agent works in it while it is covered. Each tab needs its own window because
+Chrome puts a background tab to sleep. With no Chrome window of yours open, it
+goes behind all windows.
+
+**Show in Chrome** in the pane's menu brings the newest one to the front.
+Closing the workspace closes these windows, except one that was in front at
+some time; when wmux quits, they stay. If a window cannot be put behind, wmux
+closes it and opens the tab the usual way, which can take the front. When your
+Chrome is maximized, a new window can show for a few milliseconds.
+
 #### The operator opt-out
 
 `liveWriteScope` in `browser-backend.json` (`%APPDATA%\wmux\browser-backend.json`

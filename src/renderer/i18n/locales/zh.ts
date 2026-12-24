@@ -2572,7 +2572,7 @@ export const zh = {
   'settings.computerUseOnWithoutHelperNote': '电脑操控已开启，但此版本没有辅助程序：代理仍能看到该工具，但每次调用都会失败。请暂时将其关闭。',
   'settings.computerUseSaveFailed': '无法保存设置：{error}',
   'settings.computerUseFront': '将窗口置于前台',
-  'settings.computerUseFrontDesc': '仅在我离开时：键盘和鼠标 3 分钟无操作后才会，您回来后即停止。从不：代理只在您的窗口后面工作，并告诉您哪些事没能完成。有些步骤需要应用位于前台，例如键盘快捷键或在 Windows 的 Chrome 中滚动。',
+  'settings.computerUseFrontDesc': '仅在我离开时：键盘和鼠标 3 分钟无操作后才会，您回来后即停止。从不：代理只在您的窗口后面工作，并告诉您哪些事没能完成。选择这两项之一时，在 Windows 上代理在您自己的 Chrome 中打开的标签页会位于您窗口后面的独立窗口中。有些步骤需要应用位于前台，例如键盘快捷键或在 Windows 的 Chrome 中滚动。',
   'settings.computerUseFrontAlways': '随时',
   'settings.computerUseFrontAway': '仅在我离开时',
   'settings.computerUseFrontNever': '从不',

@@ -3535,6 +3535,8 @@ export class ChromeLauncherRegistry {
       downloadsDir?: () => string | null;
       /** ChromeLauncherOptions.protectedPortAllowed. */
       protectedPortAllowed?: () => boolean;
+      /** LiveChromeClient's `behind`. */
+      liveWindowBehind?: ConstructorParameters<typeof LiveChromeClient>[1];
     },
   ) {}
 
@@ -3568,7 +3570,7 @@ export class ChromeLauncherRegistry {
     validateBrowserProfileName(name); // re-validate at the interpolation site
     // Reserved live profile: attach to the user's own Chrome, never spawn.
     if (name === LIVE_CHROME_PROFILE) {
-      this.live ??= new LiveChromeClient();
+      this.live ??= new LiveChromeClient(undefined, this.opts.liveWindowBehind);
       return this.live;
     }
     const existing = this.launchers.get(name);
@@ -3692,12 +3694,11 @@ export class ChromeLauncherRegistry {
    * "Show in Chrome" for a pane: bring the newest tab of `profile` that belongs
    * to `workspaceId` to the front. Never launches — a profile whose Chrome is
    * not up has nothing to show, and spawning a browser to answer a click would
-   * be a surprise. Dedicated profiles only: on Live Chrome the newest tab may
-   * be the user's own.
+   * be a surprise. On Live Chrome only a tab wmux opened for the workspace.
    */
   async revealNewest(profile: string, workspaceId: string): Promise<{ ok: boolean; error?: string }> {
     if (profile === LIVE_CHROME_PROFILE) {
-      return { ok: false, error: 'Show in Chrome applies to a wmux Chrome profile, not Live Chrome' };
+      return this.live ? this.live.revealNewest(workspaceId) : { ok: false, error: 'no open wmux tab for this workspace in your Chrome' };
     }
     const launcher = this.peekLauncher(profile);
     if (!(launcher instanceof ChromeLauncher) || !launcher.isRunning()) {
@@ -3713,6 +3714,12 @@ export class ChromeLauncherRegistry {
     }
     await launcher.restoreWindow(newest.surfaceId);
     return { ok: true };
+  }
+
+  /** LiveChromeClient.closeBehindOf, for the workspaces not in `alive`. */
+  async closeLiveWindowsExcept(alive: ReadonlySet<string>): Promise<void> {
+    // An empty list is no observation: the app always keeps one workspace.
+    if (alive.size > 0) await this.live?.closeBehindOf((id) => !alive.has(id));
   }
 
   /**

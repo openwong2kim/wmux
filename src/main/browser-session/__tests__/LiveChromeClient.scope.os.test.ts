@@ -351,6 +351,95 @@ describe('LiveChromeClient write scope (agent window)', () => {
     });
   });
 
+  describe('windows behind the person\'s', () => {
+    const SPOT = { left: -5920, top: 100, width: 1200, height: 800 };
+    /** A placer that puts windows 1, 2, … behind, or none. */
+    function placer(works = true) {
+      let next = 0n;
+      const seen = new Set<bigint>();
+      return {
+        seen,
+        cancelled: vi.fn(),
+        toFront: vi.fn(),
+        wasInFront: (hwnd: bigint) => seen.has(hwnd),
+        behind: vi.fn(function (this: { cancelled: () => void }) {
+          return { spot: SPOT, place: async () => (works ? ++next : null), opened: () => undefined, cancel: this.cancelled };
+        }),
+      };
+    }
+    function chrome(): void {
+      let next = 0;
+      ScriptedWebSocket.respond = (method) => {
+        if (method === 'SystemInfo.getProcessInfo') return { processInfo: [{ type: 'GPU', id: 5 }, { type: 'browser', id: 42 }] };
+        if (method === 'Target.createTarget') return { targetId: `t${++next}` };
+        if (method === 'Target.getTargets') {
+          return { targetInfos: ['theirs', 't1', 't2'].map((id) => ({ targetId: id, type: 'page', title: id, url: `https://${id}.test/` })) };
+        }
+        return {};
+      };
+    }
+
+    it('every tab gets its own window, and nothing is activated', async () => {
+      chrome();
+      const p = placer();
+      const client = new LiveChromeClient(dir, () => p);
+      const [a, b] = await Promise.all([client.openTab('https://a.test/', 'ws-a'), client.openTab('https://b.test/', 'ws-a')]);
+      expect(await client.selectSurface(a.surfaceId)).toBe(true);
+      expect(p.behind).toHaveBeenCalledWith(42);
+      expect(ScriptedWebSocket.sent.filter((f) => f.method === 'Target.createTarget').map((f) => f.params)).toEqual([
+        { url: 'https://a.test/', newWindow: true, background: true, ...SPOT },
+        { url: 'https://b.test/', newWindow: true, background: true, ...SPOT },
+      ]);
+      expect(methodsSent()).not.toContain('Target.activateTarget');
+      expect(writeScopeOf(client).ownerOf(b.surfaceId, 'ws-a')).toBe('agent');
+    });
+
+    it('a window that did not go behind is closed, and the tab opens the usual way', async () => {
+      chrome();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const client = new LiveChromeClient(dir, () => placer(false));
+      const opened = await client.openTab('https://a.test/', 'ws-a');
+      expect(opened.targetId).toBe('t2');
+      expect(ScriptedWebSocket.sent.find((f) => f.method === 'Target.closeTarget')?.params).toEqual({ targetId: 't1' });
+      expect(writeScopeOf(client).ownerOf('t1', 'ws-a')).toBe('user');
+      warn.mockRestore();
+    });
+
+    it('closes them with their workspace, except one that was in front', async () => {
+      chrome();
+      const p = placer();
+      const client = new LiveChromeClient(dir, () => p);
+      await client.openTab('https://a.test/', 'ws-a');
+      await client.openTab('https://b.test/', 'ws-a');
+      const closed = () => ScriptedWebSocket.sent.filter((f) => f.method === 'Target.closeTarget').map((f) => f.params['targetId']);
+      const now = vi.spyOn(Date, 'now');
+      const start = new Date().getTime();
+      now.mockReturnValue(start);
+      await client.closeBehindOf(() => true); // too young: the workspace list can be older
+      expect(closed()).toEqual([]);
+      now.mockReturnValue(start + 60_000);
+      await client.closeBehindOf((id) => id !== 'ws-a');
+      expect(closed()).toEqual([]);
+      p.seen.add(1n);
+      await client.closeBehindOf((id) => id === 'ws-a');
+      expect(closed()).toEqual(['t2']);
+      now.mockRestore();
+    });
+
+    it('Show in Chrome raises the newest tab wmux opened for that workspace, never another', async () => {
+      chrome();
+      const p = placer();
+      const client = new LiveChromeClient(dir, () => p);
+      expect(await client.revealNewest('ws-a')).toMatchObject({ ok: false });
+      expect(ScriptedWebSocket.sent).toEqual([]);
+      await client.openTab('https://a.test/', 'ws-a');
+      await client.openTab('https://b.test/', 'ws-b');
+      expect(await client.revealNewest('ws-a')).toEqual({ ok: true });
+      expect(ScriptedWebSocket.sent.at(-1)).toEqual({ method: 'Target.activateTarget', params: { targetId: 't1' } });
+      expect(p.toFront).toHaveBeenCalledWith(1n);
+    });
+  });
+
   describe('cdpInfoTargets owner labels', () => {
     it('seeds the workspace own tabs and its lent ones, each labelled', async () => {
       let next = 0;
