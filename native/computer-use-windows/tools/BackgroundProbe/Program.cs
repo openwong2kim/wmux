@@ -124,7 +124,9 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             if (place is Away or AnyTime) watch.Seen.RemoveAll(s => !s.Contains(PersonThere));
             else if (place == Taken) watch.Seen.RemoveAll(s => s.Contains("the front went to"));
             foreach (var seen in watch.Seen) Fail($"{place}: {seen}");
-            table.Append($"| {place} | front and pointer | looked at every millisecond | {(watch.Seen.Count == 0 ? place == Taken ? "the pointer never moved" : "never moved" : $"**moved {watch.Seen.Count} times**")} | |\n");
+            string still = place switch { Taken => "the pointer never moved", Away => "never moved while the person was there", _ => "never moved" };
+            // Under "Any time" both move with each click: ReallyClicks looks where they are afterwards.
+            if (place != AnyTime) table.Append($"| {place} | front and pointer | looked at every millisecond | {(watch.Seen.Count == 0 ? still : $"**moved {watch.Seen.Count} times**")} | |\n");
         }
 
         File.WriteAllText(stop, "");
@@ -539,26 +541,36 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             return Native.GetForegroundWindow() == person ? null : "the front went back, but did not stay";
         }
 
+        /// <summary>The pointer is where the person had it, and that is not the clicked point.</summary>
+        private string? PointerBack(Native.Point before)
+        {
+            Native.GetCursorPos(out var now);
+            if (before == Screen(X, Y)) return "the pointer was on the clicked point before the click, so nothing was tested";
+            return now == before ? null : $"the pointer is at {now}, not back at {before}";
+        }
+
         private static void NobodyThere() => Thread.Sleep(AwayMs + 300);
 
-        /// <summary>A real click brings the covered app forward; the app logs `lines`, and the person's window gets the front back.</summary>
+        /// <summary>A real click brings the covered app forward; the app logs `lines`, and the person's window gets the front back, and the pointer its place.</summary>
         public void ReallyClicks(string step, params string[] lines)
         {
             int had = Lines().Length;
+            Native.GetCursorPos(out var before);
             var (answer, ms) = Send(step, Click(), never: false, allow: true);
             Wait.Until(() => Lines().Length - had >= lines.Length, 1_000);
             Thread.Sleep(SilenceMs);
             var got = Lines()[had..];
             string? wrong = answer["result"]?["delivery"]?.GetValue<string>() != "foreground" ? $"no real input: {Answered(answer)}"
                 : !got.SequenceEqual(lines) ? $"the app logged [{string.Join(", ", got)}], not [{string.Join(", ", lines)}]"
-                : GoesBack();
-            Report(step, wrong, "real input, and the front went back", ms);
+                : GoesBack() ?? PointerBack(before);
+            Report(step, wrong, "real input, and the front and the pointer went back", ms);
         }
 
         /// <summary>The app needs 900 ms for the click, and the person starts to type after 300: their window has the front again at once.</summary>
         public void TypesMeanwhile()
         {
             const string step = "real click into an app that hangs, and the person starts to type";
+            Native.GetCursorPos(out var before);
             var typed = Task.Run(() =>
             {
                 if (!Wait.Fast(() => Native.GetForegroundWindow() == window, AnswerMs)) return -1;
@@ -572,8 +584,8 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             string? wrong = typed.Result < 0 ? $"the app did not have the front for 300 ms, or the person's window did not get it back: {Answered(answer)}"
                 : typed.Result > 250 ? $"the front went back only {typed.Result} ms after the first key"
                 : answer["result"]?["note"]?.GetValue<string>().Contains("Check whether the action took effect") != true ? $"the agent does not hear that the click may be lost: {Answered(answer)}"
-                : GoesBack();
-            Report(step, wrong, $"the front went back {typed.Result} ms after the first key", ms);
+                : GoesBack() ?? PointerBack(before);
+            Report(step, wrong, $"the front went back {typed.Result} ms after the first key, and the pointer too", ms);
             Thread.Sleep(1_000);
         }
 

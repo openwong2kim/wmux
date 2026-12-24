@@ -667,7 +667,8 @@ the app. It is left out while another agent works in the window.
   takes only part of a notch's batch, the error says the cursor may have
   been left at the point. An app that reads the cursor position itself while it
   handles the wheel, instead of the message's point, would see the user's
-  position. A `click` leaves the cursor at the click, as a user's would.
+  position. A `click` leaves the cursor at the click, as a user's would;
+  when the front goes back to the user's window, the cursor goes back too.
 - `type`: Unicode key events (`KEYEVENTF_UNICODE`) in chunks of at most 16
   UTF-16 units, never splitting a surrogate pair or a grapheme; newline and
   tab are Enter and Tab presses. **The clipboard is never used**, whatever

@@ -348,14 +348,16 @@ internal static unsafe class GiveBack
             {
                 // The system hands a batch on by itself, sometimes only after
                 // SendInput returned; until then its input is not the user's.
-                arrived = Input.ButtonsArrived() || waited >= ForegroundReturn.InputHandledTimeoutMs;
+                bool seen = Input.ButtonsArrived();
+                arrived = seen || waited >= ForegroundReturn.InputHandledTimeoutMs;
                 if (!arrived)
                 {
                     late = true;
                     Sta.Sleep(1);
                     continue;
                 }
-                if (late) lock (Lock) Own.Arrived(Now);
+                // Only for a click that was seen: else what came meanwhile may be the user's.
+                if (late && seen) lock (Lock) Own.Arrived(Now);
                 // Input from before the wait keeps its meaning: they may have switched windows.
                 before = User();
             }
@@ -476,6 +478,9 @@ internal static unsafe class GiveBack
     /// </summary>
     private static bool ReturnFront(Scope scope)
     {
+        // What the user does from here on is theirs again, also a click into
+        // the target: read before the front goes back, as they can be quick.
+        uint? userReading = scope.UserCame ? LastInput() : null;
         // Refused when the helper sent no input of its own (posted input) and
         // the target came forward by itself: say so instead of claiming it.
         // A handle that now names another window is never raised.
@@ -486,8 +491,7 @@ internal static unsafe class GiveBack
         {
             PInvoke.SetCursorPos(before.X, before.Y);
         }
-        // What the user does from here on is theirs again, also a click into the target.
-        ScheduleRecheck(scope, userReading: scope.UserCame ? LastInput() : null);
+        ScheduleRecheck(scope, userReading: userReading);
         return true;
     }
 
