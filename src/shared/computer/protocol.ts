@@ -393,7 +393,9 @@ export const FOREGROUND_MODES: readonly ForegroundMode[] = ['allow', 'refuse'];
  * `neverFront` on the same methods (set by main when the user never lets
  * agents bring windows to the front): the helper also posts to MFC, Qt and
  * WinForms windows and dialogs, which mostly work that way. Without it they
- * get real input, as a handler of theirs may read the real pointer.
+ * get real input, as a handler of theirs may read the real pointer. The front
+ * also goes back when the program opened a menu or a window, comes forward up to
+ * 3 s late, or the user is typing, unless they switched windows themselves.
  *
  * `keepFront` on an input method (optional, default false): after real input
  * or an accessibility call that brought the target window to the front, the

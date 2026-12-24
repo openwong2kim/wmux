@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectDangerousPatterns } from '../security';
+import { detectDangerousPatterns, matchSensitiveCookieDomain, matchSensitiveDomain } from '../security';
 
 // Where the browser_evaluate blocklist actually draws its line.
 //
@@ -52,5 +52,15 @@ describe('browser_evaluate dangerous-pattern boundaries', () => {
     expect(detectDangerousPatterns('"use localStorage"')).toEqual(['localStorage access']);
     expect(detectDangerousPatterns('new WebSocket(u)')).toEqual(['WebSocket']);
     expect(detectDangerousPatterns('document.cookie')).toEqual(['document.cookie access']);
+  });
+});
+
+describe('sensitive sites', () => {
+  it.each(['outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft'])('%s is one, with the cookies of its parent domain', (host) => {
+    expect(matchSensitiveDomain(`https://${host}/mail/`)).toBe(host);
+    const parent = host.slice(host.indexOf('.') + 1);
+    expect(matchSensitiveCookieDomain(parent)).toBe(parent);
+    expect(matchSensitiveDomain(`https://www.${parent}/`)).toBeNull();
+    expect(matchSensitiveDomain(`https://${host}.example.org/`)).toBeNull();
   });
 });
