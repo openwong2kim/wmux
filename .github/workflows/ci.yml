@@ -283,6 +283,34 @@ jobs:
           path: test-results/retries-*.json
           if-no-files-found: ignore
 
+  # The only run of the integration lane on Windows that a commit on main gets,
+  # so a red one opens the `Nightly red: CI` issue, as windows.yml's does.
+  report:
+    name: Report to issue
+    needs: integration
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # As in windows.yml. The workflow default stays read-only.
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+      checks: read
+    steps:
+      # Same pins as validate. Node built-ins and gh only: no npm ci.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '>=24.21.0 <25'
+
+      - name: Open, update or close the issue
+        run: node scripts/ci-failure-issue.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_JOBS: '^integration \('
+
   # The native Windows computer-use helper (native/computer-use-windows): the
   # C# unit tests, the NativeAOT publish main spawns in dev builds, and a smoke
   # run against Notepad on the runner's desktop (hello latency, listApps,

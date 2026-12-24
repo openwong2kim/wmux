@@ -203,3 +203,6 @@ jobs:
         run: node scripts/ci-failure-issue.mjs
         env:
           GH_TOKEN: ${{ github.token }}
+          # A push runs only the unit lane: its green run must not close the
+          # issue of a nightly run that failed in the integration lane.
+          REPORT_PUSH_APART: '1'

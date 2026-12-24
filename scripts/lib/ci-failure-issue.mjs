@@ -28,6 +28,12 @@
 // creation time; a rerun keeps its id), so an older green run finishing late
 // never hides a newer red one, and a green rerun still closes.
 //
+// windows.yml tests less on a push than at night, so a green push says nothing
+// about a red night: with REPORT_PUSH_APART=1 pushes have an issue of their
+// own (`… (push)`), and only pushes close it. ci.yml reports the one lane that
+// no other run on main repeats: REPORT_JOBS is a pattern, and only the jobs
+// whose names match it count.
+//
 // GitHub has no lock for read-then-write on an issue, so every write is
 // followed by a read that converges on the newest run: a duplicate issue
 // hands its report to the oldest and closes; a close that raced a newer red
@@ -165,10 +171,18 @@ function readJobs(gh, { repo, runId }) {
  */
 const OWN_RUN_EVENTS = ['push', 'schedule', 'workflow_dispatch'];
 
-export function newestGreenRun(gh, { repo, workflow, branch }, log = () => undefined) {
+/** Whether this run is a push of a workflow whose pushes have their own issue, and the events that count with it. */
+function reportScope(env) {
+  if (env.REPORT_PUSH_APART !== '1') return { suffix: '', events: OWN_RUN_EVENTS };
+  return env.GITHUB_EVENT_NAME === 'push'
+    ? { suffix: ' (push)', events: ['push'] }
+    : { suffix: '', events: OWN_RUN_EVENTS.filter((event) => event !== 'push') };
+}
+
+export function newestGreenRun(gh, { repo, workflow, branch, events = OWN_RUN_EVENTS }, log = () => undefined) {
   if (!branch) return 0;
   let newest = 0;
-  for (const event of OWN_RUN_EVENTS) {
+  for (const event of events) {
     // A query that fails (a 5xx, a rate limit) only means no newer green run
     // from that event: it must not stop the red run being reported.
     try {
@@ -211,9 +225,12 @@ export function markTimeouts(gh, { repo }, jobsJson) {
 export function report({ state = 'auto', env, gh, log = () => undefined }) {
   if (!['failure', 'success', 'auto'].includes(state)) throw new Error(`--state must be failure, success or auto, not ${state}`);
   const repo = env.GITHUB_REPOSITORY;
-  const title = issueTitle(env.GITHUB_WORKFLOW);
+  const scope = reportScope(env);
+  const title = `${issueTitle(env.GITHUB_WORKFLOW)}${scope.suffix}`;
   const url = runUrl(env);
-  const jobsJson = markTimeouts(gh, { repo }, readJobs(gh, { repo, runId: env.GITHUB_RUN_ID }));
+  const run = readJobs(gh, { repo, runId: env.GITHUB_RUN_ID });
+  const wanted = new RegExp(env.REPORT_JOBS || '');
+  const jobsJson = markTimeouts(gh, { repo }, { ...run, jobs: (run.jobs ?? []).filter((job) => wanted.test(job.name)) });
   if (state === 'auto') state = runOutcome(jobsJson);
   if (state === 'cancelled') {
     log('the run was cancelled; nothing to report');
@@ -247,7 +264,7 @@ export function report({ state = 'auto', env, gh, log = () => undefined }) {
     return 'closed';
   }
 
-  const newestGreen = newestGreenRun(gh, { repo, workflow: env.GITHUB_WORKFLOW, branch: env.GITHUB_REF_NAME }, log);
+  const newestGreen = newestGreenRun(gh, { repo, workflow: env.GITHUB_WORKFLOW, branch: env.GITHUB_REF_NAME, events: scope.events }, log);
   if (newestGreen > Number(env.GITHUB_RUN_ID)) {
     log(`run ${env.GITHUB_RUN_ID} is older than green run ${newestGreen}; not reporting a stale red`);
     return 'none';
