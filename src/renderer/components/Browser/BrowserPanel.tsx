@@ -720,7 +720,8 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
           data-browser-help-bar
           role="status"
           aria-label={t('browser.help.barLabel')}
-          className="flex items-center gap-2 px-3 shrink-0"
+          // In a narrow tab the buttons go below the words on a payment.
+          className={`flex items-center gap-2 px-3 shrink-0 ${helpRequest.kind === 'payment' ? 'flex-wrap py-1.5' : ''}`}
           style={{
             minHeight: 30,
             backgroundColor: 'var(--bg-surface)',
@@ -740,54 +741,56 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
           <span
             data-browser-help-prompt
             // wmux's own words on a payment are read in full, not cut.
-            className={`flex-1 ${helpRequest.kind === 'payment' ? 'py-1.5 leading-snug' : 'truncate'}`}
+            className={helpRequest.kind === 'payment' ? 'min-w-0 grow basis-[220px] leading-snug' : 'flex-1 truncate'}
             style={{ fontSize: 13, color: 'var(--text-main)' }}
             title={helpRequest.prompt}
           >
             {helpRequest.prompt}
           </span>
-          {/* Secondary = raised neutral (DESIGN.md). */}
-          <button
-            type="button"
-            data-browser-help-cancel
-            onClick={() => resolveHelp('cancelled')}
-            className="shrink-0 px-2.5 rounded-[5px] border transition-colors"
-            style={{
-              minHeight: 24,
-              minWidth: 24,
-              fontSize: 13,
-              color: 'var(--text-sub)',
-              backgroundColor: 'color-mix(in srgb, var(--text-main) 6%, transparent)',
-              borderColor: 'color-mix(in srgb, var(--text-main) 10%, transparent)',
-              boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--text-main) 6%, transparent)',
-              transitionDuration: '120ms',
-            }}
-          >
-            {t('browser.help.cancel')}
-          </button>
-          {/* The ONE solid warm fill on this surface — DESIGN.md "Primary
-              action = solid warm fill". */}
-          <button
-            type="button"
-            data-browser-help-done
-            onClick={() => resolveHelp('continued')}
-            className="shrink-0 px-2.5 rounded-[5px] font-semibold transition-colors"
-            style={{
-              minHeight: 24,
-              minWidth: 24,
-              fontSize: 13,
-              color: 'var(--bg-base)',
-              backgroundColor: 'var(--accent)',
-              // --surface-highlight, NOT --text-main: this inset sits on a
-              // saturated accent fill and models a light source above the
-              // control, so a text-main mix would invert it on the light themes
-              // and press a groove into the button (tokenDiscipline.test.ts).
-              boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--surface-highlight) 22%, transparent)',
-              transitionDuration: '120ms',
-            }}
-          >
-            {t('browser.help.done')}
-          </button>
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {/* Secondary = raised neutral (DESIGN.md). */}
+            <button
+              type="button"
+              data-browser-help-cancel
+              onClick={() => resolveHelp('cancelled')}
+              className="shrink-0 px-2.5 rounded-[5px] border transition-colors"
+              style={{
+                minHeight: 24,
+                minWidth: 24,
+                fontSize: 13,
+                color: 'var(--text-sub)',
+                backgroundColor: 'color-mix(in srgb, var(--text-main) 6%, transparent)',
+                borderColor: 'color-mix(in srgb, var(--text-main) 10%, transparent)',
+                boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--text-main) 6%, transparent)',
+                transitionDuration: '120ms',
+              }}
+            >
+              {t('browser.help.cancel')}
+            </button>
+            {/* The ONE solid warm fill on this surface — DESIGN.md "Primary
+                action = solid warm fill". */}
+            <button
+              type="button"
+              data-browser-help-done
+              onClick={() => resolveHelp('continued')}
+              className="shrink-0 px-2.5 rounded-[5px] font-semibold transition-colors"
+              style={{
+                minHeight: 24,
+                minWidth: 24,
+                fontSize: 13,
+                color: 'var(--bg-base)',
+                backgroundColor: 'var(--accent)',
+                // --surface-highlight, NOT --text-main: this inset sits on a
+                // saturated accent fill and models a light source above the
+                // control, so a text-main mix would invert it on the light themes
+                // and press a groove into the button (tokenDiscipline.test.ts).
+                boxShadow: 'inset 0 1px 0 color-mix(in srgb, var(--surface-highlight) 22%, transparent)',
+                transitionDuration: '120ms',
+              }}
+            >
+              {t('browser.help.done')}
+            </button>
+          </span>
         </div>
       )}
       {/* Inspector → agent hand-off. Same slot and grammar as the help bar
