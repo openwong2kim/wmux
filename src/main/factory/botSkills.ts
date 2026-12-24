@@ -432,7 +432,10 @@ export class BotSkillStore {
   constructor(private readonly opts: {
     wmuxDir: string; now?: () => number; writeRecord?: (file: string, data: unknown) => void;
     /** Where the approved version an approve replaces is kept (skillReviews.ts). */
-    earlier?: { keep(botId: string, e: { name: string; hash: string; version: string; at: number; files: SkillFiles }): boolean };
+    earlier?: { keep(botId: string, e: { name: string; hash: string; version: string; at: number; files: SkillFiles }): boolean; drop(botId: string, name: string): void };
+    /** A proposal of `name` was written, approved on its card, or the skill
+     *  archived: a long one waiting elsewhere is no longer the newest. */
+    superseded?: (botId: string, name: string) => void;
     /** A deleted bot's skills went: what else is kept of them goes too. */
     removed?: (botId: string) => void;
   }) {
@@ -860,6 +863,7 @@ export class BotSkillStore {
       return refuse('write_failed', `skill ${name} could not be recorded`);
     }
     if (setAside) removeQuietly(aside);
+    this.opts.superseded?.(botId, name);
     return {
       ok: true, skill: view(next, changed), hash, version: prep.version, description: prep.description, update: prep.update, diff: prep.diff,
       ...(meta?.proposed?.approvalId ? { replacedApprovalId: meta.proposed.approvalId } : {}),
@@ -960,7 +964,9 @@ export class BotSkillStore {
     if (keyIn) return refuse('invalid', `${keyIn} holds the value of a stored key; ask the bot to propose the skill again with the key's name instead`);
     const problem = skillTextProblem(files);
     if (problem) return refuse('invalid', `${problem}; ask the bot to propose the skill again`);
-    return this.putApproved(d.dir, botId, name, files, hash, fm.frontmatter, meta);
+    const res = this.putApproved(d.dir, botId, name, files, hash, fm.frontmatter, meta);
+    if (res.ok) this.opts.superseded?.(botId, name);
+    return res;
   }
 
   /** What `botId` has of `name` now, for the owner's window: the hash of the
@@ -1004,7 +1010,9 @@ export class BotSkillStore {
   private putApproved(dir: string, botId: string, name: string, files: SkillFiles, hash: string, front: SkillFrontmatter, meta: SkillMeta | null): { ok: true; skill: BotSkillView } | SkillRefusal {
     const d = { dir };
     const proposedDir = path.join(dir, PROPOSED_DIR);
-    const before = meta?.approved && meta.approved.hash !== hash ? this.verified(botId, name, meta) : null;
+    const replaces = meta?.approved && meta.approved.hash !== hash ? meta.approved : null;
+    // An archived one too: it is the version the bot had last.
+    const before = replaces ? this.verified(botId, name, { ...(meta as SkillMeta), state: 'approved' }) : null;
     const live = path.join(d.dir, SKILL_FILE);
     const liveRefs = path.join(d.dir, REFERENCES_DIR);
     let tmp: string | null = null;
@@ -1066,7 +1074,7 @@ export class BotSkillStore {
       restore();
       return refuse('write_failed', `skill ${name} could not be recorded as approved`);
     }
-    if (before && meta?.approved) this.opts.earlier?.keep(botId, { name, hash: meta.approved.hash, version: before.version, at: meta.approved.at, files: before.files });
+    if (replaces && !(before && this.opts.earlier?.keep(botId, { name, hash: replaces.hash, version: before.version, at: replaces.at, files: before.files }))) this.opts.earlier?.drop(botId, name);
     // Leftovers never load: the record names the approved hash.
     removeQuietly(backup);
     removeQuietly(proposedDir);
@@ -1102,6 +1110,7 @@ export class BotSkillStore {
     const next: SkillMeta = { ...meta, state: 'archived', updatedAt: this.now() };
     delete next.proposed;
     if (!this.commit(botId, skill, next)) return refuse('write_failed', `skill ${skill} could not be archived`);
+    this.opts.superseded?.(botId, skill);
     try {
       if (meta.proposed) this.shelveProposal(d.dir, meta.proposed.hash);
     } catch {

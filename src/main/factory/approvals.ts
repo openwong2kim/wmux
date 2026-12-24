@@ -1307,9 +1307,9 @@ export class ApprovalService {
 
   /** proposeSkill's checks for a skill too long for a card (skillReviews.ts):
    *  the bot's line and the thread its notice goes to. Stores nothing. */
-  longSkillAsk(bot: BotBinding, input: Pick<SkillApprovalInput, 'name' | 'version' | 'reason'>): { ok: true; reason: string; threadId: ThreadId } | Refusal {
+  longSkillAsk(bot: BotBinding, input: Pick<SkillApprovalInput, 'name' | 'version' | 'reason'>): { ok: true; reason: string; threadId: ThreadId; wakeId: string } | Refusal {
     const asked = this.skillAsk(bot, input);
-    return asked.ok ? { ok: true, reason: asked.reason, threadId: this.conversationThread(bot.botId, asked.wake) } : asked;
+    return asked.ok ? { ok: true, reason: asked.reason, threadId: this.conversationThread(bot.botId, asked.wake), wakeId: asked.wake.wakeId } : asked;
   }
 
   /** A bot's skill proposal (the skills module, from `skill_propose`): one

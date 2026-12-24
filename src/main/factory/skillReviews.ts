@@ -40,6 +40,8 @@ export interface SkillReview {
   botId: string;
   workspaceId: string;
   threadId: ThreadId;
+  /** The bot's turn that proposed it (earlierRuns.ts). */
+  wakeId?: string;
   name: string;
   hash: string;
   version: string;
@@ -117,19 +119,30 @@ export class SkillReviewStore {
     }
   }
 
-  /** A bot's long proposal waits for the owner. One waits per bot and skill: a
-   *  newer one takes the place of the one before. */
+  /** A bot's long proposal waits for the owner. One waits per bot and skill:
+   *  once the owner is told of this one, `replaced` ends the one before. */
   add(r: Omit<SkillReview, 'id' | 'kind' | 'state' | 'results' | 'createdAt' | 'updatedAt'> & { files: SkillFiles }): { ok: true; review: SkillReview; duplicate?: true } | { ok: false; code: 'too_many' | 'write_failed'; message: string } {
     this.sweep();
     const waiting = this.waiting(r.botId);
-    const same = waiting.find((w) => w.name === r.name);
-    if (same?.hash === r.hash) return { ok: true, review: same, duplicate: true };
-    if (!same && waiting.length >= SKILL_WINDOW_LIMITS.WAITING_PER_BOT) return { ok: false, code: 'too_many', message: `${waiting.length} long skills already wait for the owner to read` };
+    const same = waiting.find((w) => w.name === r.name && w.hash === r.hash);
+    if (same) return { ok: true, review: same, duplicate: true };
+    if (!waiting.some((w) => w.name === r.name) && waiting.length >= SKILL_WINDOW_LIMITS.WAITING_PER_BOT) return { ok: false, code: 'too_many', message: `${waiting.length} long skills already wait for the owner to read` };
     const at = this.now();
-    const next: Stored = { ...r, id: `skr-${randomBytes(9).toString('base64url')}`, kind: 'proposal', state: 'waiting', results: [], createdAt: at, updatedAt: at };
+    const next: Stored = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason), id: `skr-${randomBytes(9).toString('base64url')}`, kind: 'proposal', state: 'waiting', results: [], createdAt: at, updatedAt: at };
     if (!this.write(next)) return { ok: false, code: 'write_failed', message: 'the proposal could not be stored; propose the skill again' };
-    if (same) this.settle(same.id, 'replaced');
     return { ok: true, review: next };
+  }
+
+  /** Another version of `name` took its place, or the owner archived it: what
+   *  waits of that name, but `except`, ends. */
+  replaced(botId: string, name: string, except?: string): void {
+    for (const r of this.waiting(botId)) if (r.name === name && r.id !== except) this.settle(r.id, 'replaced');
+  }
+
+  /** What the bot proposed in these turns. */
+  askedIn(botId: string, wakeIds: ReadonlySet<string>): SkillReview[] {
+    this.sweep();
+    return [...this.all.values()].filter((r) => r.kind === 'proposal' && r.botId === botId && r.wakeId !== undefined && wakeIds.has(r.wakeId));
   }
 
   /** What the owner decided from a window with no proposal behind it. */
@@ -162,11 +175,12 @@ export class SkillReviewStore {
     return r as SkillReview & { files: SkillFiles };
   }
 
-  /** The review ended: its text goes, its record stays for a while. */
+  /** The review ended: its text goes, its record stays for a while (without
+   *  a key stored since it was written). */
   settle(id: string, state: Exclude<SkillReview['state'], 'waiting'>, results: SkillWindowResult[] = []): boolean {
     const r = this.all.get(id);
     if (!r || r.state !== 'waiting') return false;
-    const rest = { ...r };
+    const rest = { ...r, description: redactStoredSecrets(r.description), reason: redactStoredSecrets(r.reason) };
     delete rest.files;
     const done = this.write({ ...rest, state, results, updatedAt: this.now() });
     // The write's backup would still hold the text.
@@ -221,6 +235,12 @@ export class EarlierSkillStore {
   /** What is kept for `botId`; one that holds a key stored since, or whose
    *  text is not the one that was approved, is dropped from the file. */
   list(botId: string): EarlierSkill[] {
+    return this.load(botId) ?? [];
+  }
+
+  /** `list`, or null when the file is there and cannot be read: it is then
+   *  never written over. */
+  private load(botId: string): EarlierSkill[] | null {
     if (!BOT_ID_RE.test(botId)) return [];
     const known = this.read.get(botId);
     let raw: unknown[] = known ?? [];
@@ -228,7 +248,7 @@ export class EarlierSkillStore {
       const v = readVersionedFile(this.file(botId), FILE_VERSION)?.skills;
       raw = Array.isArray(v) ? v : [];
     } catch {
-      return [];
+      return null;
     }
     const kept = raw.filter((x): x is EarlierSkill => {
       const e = x as EarlierSkill | null;
@@ -242,17 +262,26 @@ export class EarlierSkillStore {
 
   /** Which skills have one, without their text or its checks. */
   info(botId: string): Array<{ name: string; version: string; at: number }> {
-    return (this.read.get(botId) ?? this.list(botId)).map((e) => ({ name: e.name, version: e.version, at: e.at }));
+    const known = this.read.get(botId);
+    return (known && !known.some((e) => storedKeyIn(e.files)) ? known : this.list(botId)).map((e) => ({ name: e.name, version: e.version, at: e.at }));
   }
 
   /** Keep `e` in place of the one kept before; the oldest go when the bot's
    *  are over the limit together. False when it could not be written. */
   keep(botId: string, e: EarlierSkill): boolean {
-    if (!BOT_ID_RE.test(botId) || storedKeyIn(e.files)) return false;
-    const next = [...this.list(botId).filter((x) => x.name !== e.name), e];
+    const had = this.load(botId);
+    if (!had || !BOT_ID_RE.test(botId) || storedKeyIn(e.files)) return false;
+    const next = [...had.filter((x) => x.name !== e.name), e];
     const size = (): number => Buffer.byteLength(JSON.stringify(next), 'utf8');
     while (next.length > 1 && size() > SKILL_WINDOW_LIMITS.EARLIER_BYTES_PER_BOT) next.shift();
     return this.write(botId, next);
+  }
+
+  /** The version replaced now could not be kept: an older one is no longer
+   *  the one before. */
+  drop(botId: string, name: string): void {
+    const had = this.load(botId);
+    if (had?.some((x) => x.name === name)) this.write(botId, had.filter((x) => x.name !== name));
   }
 
   removeBot(botId: string): boolean {
@@ -281,6 +310,15 @@ export class EarlierSkillStore {
       return false;
     }
   }
+}
+
+let reviews: SkillReviewStore | null = null;
+/** The running store of long proposals (skill.rpc.ts starts it). */
+export function getSkillReviews(): SkillReviewStore | null {
+  return reviews;
+}
+export function setSkillReviews(store: SkillReviewStore | null): void {
+  reviews = store;
 }
 
 /** What one open window holds in main: the text it shows, and per bot the

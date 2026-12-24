@@ -34,7 +34,7 @@ import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
 import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
-import { EarlierSkillStore, SkillReviewStore, SkillWindowTokens } from '../../factory/skillReviews';
+import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillReviewStore, SkillWindowTokens } from '../../factory/skillReviews';
 import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../../factory/skillWindow';
 import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
@@ -185,7 +185,7 @@ export function registerSkillHandlers(router: Pick<FactoryRouter, 'register'>, d
  *  store of its own (skillReviews.ts), and a notice leads them to the window
  *  that shows it whole. `tooLarge` is the answer where there is no window. */
 async function proposeLongSkill(
-  bot: BotBinding, store: BotSkillStore, approvals: Pick<ApprovalService, 'longSkillAsk'>, p: Record<string, unknown>, deps: SkillHandlerDeps, tooLarge: unknown,
+  bot: BotBinding, store: BotSkillStore, approvals: Pick<ApprovalService, 'longSkillAsk' | 'withdraw'>, p: Record<string, unknown>, deps: SkillHandlerDeps, tooLarge: unknown,
 ): Promise<unknown> {
   const reviews = deps.reviews?.() ?? null;
   if (!reviews || !deps.noteLong) return tooLarge;
@@ -194,7 +194,7 @@ async function proposeLongSkill(
   const { name, files } = prep.prepared;
   const ask = approvals.longSkillAsk(bot, { name, version: prep.version, reason: prep.prepared.reason });
   if (!ask.ok) return ask;
-  const added = reviews.add({ botId: bot.botId, workspaceId: bot.workspaceId, threadId: ask.threadId, name, hash: prep.hash, version: prep.version, description: prep.description, reason: ask.reason, files });
+  const added = reviews.add({ botId: bot.botId, workspaceId: bot.workspaceId, threadId: ask.threadId, wakeId: ask.wakeId, name, hash: prep.hash, version: prep.version, description: prep.description, reason: ask.reason, files });
   if (!added.ok) return added;
   const message = 'It is long, so the owner reads it in a window of its own; a notice in the chat leads there. Nothing loads until they approve it.';
   if (added.duplicate) return { ok: true, duplicate: true, pending: true, message };
@@ -202,6 +202,10 @@ async function proposeLongSkill(
     reviews.settle(added.review.id, 'expired');
     return refuse('write_failed', 'the owner could not be told of the skill; propose it again');
   }
+  // The owner knows of this one: what waited of that name ends.
+  reviews.replaced(bot.botId, name, added.review.id);
+  const card = store.waitingProposals().find((w) => w.botId === bot.botId && w.name === name);
+  if (card && store.deny(card.botId, name, card.hash).ok) approvals.withdraw(card.approvalId);
   deps.emit({ type: 'skills-changed', botId: bot.botId });
   return { ok: true, pending: true, message };
 }
@@ -517,7 +521,6 @@ let approvalHost: ApprovalSkillHost | null = null;
 
 /** The stores beside the skills' own, while the module runs. */
 let long: { reviews: SkillReviewStore; earlier: EarlierSkillStore } | null = null;
-const getSkillReviews = (): SkillReviewStore | null => long?.reviews ?? null;
 
 /** The host the approval store calls, once the module started. */
 export function getSkillApprovalHost(): ApprovalSkillHost | null {
@@ -639,8 +642,9 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         const wmuxDir = deps.wmuxDir();
         const reviews = new SkillReviewStore({ wmuxDir });
         const earlier = new EarlierSkillStore({ wmuxDir });
-        setBotSkillStore(new BotSkillStore({ wmuxDir, earlier, removed: (botId) => { reviews.removeBot(botId); earlier.removeBot(botId); } }));
+        setBotSkillStore(new BotSkillStore({ wmuxDir, earlier, superseded: (botId, name) => reviews.replaced(botId, name), removed: (botId) => { reviews.removeBot(botId); earlier.removeBot(botId); } }));
         long = { reviews, earlier };
+        setSkillReviews(reviews);
       } catch (err) {
         // An unreadable record file: skills stay off rather than guess.
         console.warn(`[factory] skills not started: ${String(err)}`);
@@ -693,6 +697,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
       offIpc = null;
       approvalHost = null;
       long = null;
+      setSkillReviews(null);
       setBotSkillStore(null);
     },
   };

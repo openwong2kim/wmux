@@ -10,6 +10,7 @@ import { SKILL_WINDOW_LIMITS, type SkillWindowBot, type SkillWindowDecideResult,
 import { dmThreadId, type ThreadId } from '../../shared/room';
 import type { BotNoticeInput } from './botNotices';
 import { skillFilesDiff, skillTextProblem, storedKeyIn, type BotSkillStore, type SkillFiles } from './botSkills';
+import { redactStoredSecrets } from './secretRedaction';
 import type { EarlierSkillStore, HeldSkillWindow, SkillReviewStore, SkillWindowTokens } from './skillReviews';
 
 export interface SkillWindowDeps {
@@ -74,9 +75,9 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
       ok: true,
       window: {
         token, kind: src.kind, botId: src.botId, name: src.name, version: src.version, description: src.description, hash: src.hash,
-        ...(reason ? { reason } : {}),
+        ...(reason ? { reason: redactStoredSecrets(reason) } : {}),
         files: [{ name: 'SKILL.md', content: src.files.content }, ...src.files.references].map((f) => ({ name: f.name, content: f.content, bytes: Buffer.byteLength(f.content, 'utf8') })),
-        ...(before ? { diff: skillFilesDiff(before.files, src.files) } : {}),
+        ...(before ? { diff: redactStoredSecrets(skillFilesDiff(before.files, src.files)) } : {}),
         bots,
       },
     };
@@ -114,6 +115,7 @@ export function decideSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: n
       results.push(res.ok ? { botId, ok: true } : { botId, ok: false, error: res.message });
       if (!res.ok || !bot) continue;
       if ('replacedApprovalId' in res && res.replacedApprovalId) deps.withdraw(res.replacedApprovalId);
+      deps.reviews.replaced(botId, win.name, review?.id);
       const what = `${win.name} ${win.version}`;
       const title = win.kind === 'back' ? `The owner took your skill ${win.name} back to version ${win.version}.`
         : review && botId === review.botId ? `The owner approved your skill ${what}.` : `The owner gave you the skill ${what}.`;

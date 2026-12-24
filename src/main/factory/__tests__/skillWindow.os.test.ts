@@ -38,7 +38,7 @@ function rig() {
   const bots = new Map([bot(A), bot(B), bot(C), bot(H, { engine: myHermesEngine() })].map((b) => [b.id, b]));
   const reviews = new SkillReviewStore({ wmuxDir: dir, now: () => now });
   const earlier = new EarlierSkillStore({ wmuxDir: dir });
-  const store = new BotSkillStore({ wmuxDir: dir, now: () => now, earlier, removed: (id) => { reviews.removeBot(id); earlier.removeBot(id); } });
+  const store = new BotSkillStore({ wmuxDir: dir, now: () => now, earlier, superseded: (id, name) => reviews.replaced(id, name), removed: (id) => { reviews.removeBot(id); earlier.removeBot(id); } });
   const notices: BotNoticeInput[] = [];
   const withdrawn: string[] = [];
   const deps: SkillWindowDeps = {
@@ -52,11 +52,12 @@ function rig() {
     if (!p.ok) throw new Error(p.message);
     expect(store.approve(botId, name, p.hash)).toMatchObject({ ok: true });
   };
-  const long = (botId = A, name = 'guide', body = LONG, version = '1.0.0') => {
+  const long = (botId = A, name = 'guide', body = LONG, version = '1.0.0', reason = 'Learned it.') => {
     const p = store.prepareProposal(botId, { name, content: md(name, version, body), reason: 'r' }, { long: true });
     if (!p.ok) throw new Error(p.message);
-    const r = reviews.add({ botId, workspaceId: WS, threadId: dmThreadId(botId), name, hash: p.hash, version: p.version, description: p.description, reason: 'Learned it.', files: p.prepared.files });
+    const r = reviews.add({ botId, workspaceId: WS, threadId: dmThreadId(botId), name, hash: p.hash, version: p.version, description: p.description, reason, files: p.prepared.files });
     if (!r.ok) throw new Error(r.message);
+    reviews.replaced(botId, name, r.review.id);
     return r.review;
   };
   const open = (req: unknown): SkillWindowView => {
@@ -151,20 +152,59 @@ describe('a proposal too long for a card', () => {
     expect(r.loads(A)).toEqual([]);
   });
 
+  it('a key stored since shows neither in the change nor in the bot\'s line, and stays in no record', () => {
+    const r = rig();
+    r.have(A, 'login', '1.0.0', 'Use abcdefgh.');
+    r.long(A, 'login', LONG, '2.0.0', 'It said abcdefgh.');
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    const w = r.open({ kind: 'review', id: r.reviews.list(A)[0].id });
+    expect(w.diff).toContain('- Use');
+    expect(JSON.stringify(w)).not.toContain('abcdefgh');
+    r.press(w, [], { deny: true });
+    for (const f of fs.readdirSync(path.join(dir, 'factory', 'skill-reviews'))) expect(fs.readFileSync(path.join(dir, 'factory', 'skill-reviews', f), 'utf8')).not.toContain('abcdefgh');
+  });
+
+  it('ends when a card of that name is approved, or the owner archives the skill', () => {
+    const r = rig();
+    r.long(A, 'report', LONG, '1.1.0');
+    r.have(A, 'report', '1.2.0', 'Short.');
+    expect(r.reviews.list(A)).toEqual([]);
+    r.long(A, 'report', LONG, '1.3.0');
+    expect(r.store.archive(A, 'report')).toMatchObject({ ok: true });
+    expect(r.reviews.list(A)).toEqual([]);
+  });
+
   it('skill_propose leads there from a clean conversation only, and says so', async () => {
     const r = rig();
     const handlers = new Map<string, (raw: unknown, ctx: unknown) => Promise<unknown>>();
     let tainted = false;
+    let posts = true;
     const noted: unknown[] = [];
     registerSkillHandlers({ register: (m: string, h: never) => { handlers.set(m, h); } } as never, {
       store: () => r.store, emit: () => undefined, reviews: () => r.reviews, conversationTainted: () => tainted, conversationSignedIn: () => false, guestWake: () => false, wakeTainted: () => false, ownerCard: () => null,
-      approvals: () => ({ longSkillAsk: () => ({ ok: true, reason: 'Learned it.', threadId: dmThreadId(A) }) }) as never,
-      noteLong: async (_ws, _t, x) => { noted.push(x.name); return true; },
+      approvals: () => ({ longSkillAsk: () => ({ ok: true, reason: 'Learned it.', threadId: dmThreadId(A), wakeId: 'w-1' }), withdraw: (id: string) => r.withdrawn.push(id) }) as never,
+      noteLong: async (_ws, _t, x) => { noted.push(x.name); return posts; },
     });
-    const propose = () => handlers.get(BOT_SKILL_RPC.propose)?.({ name: 'guide', content: md('guide', '1.0.0', LONG), reason: 'r' }, { bot: { workspaceId: WS, botId: A, role: 'lead' } });
+    const propose = (body = LONG) => handlers.get(BOT_SKILL_RPC.propose)?.({ name: 'guide', content: md('guide', '1.0.0', body), reason: 'r' }, { bot: { workspaceId: WS, botId: A, role: 'lead' } });
     expect(await propose()).toMatchObject({ ok: true, pending: true });
     expect(await propose()).toMatchObject({ ok: true, duplicate: true });
     expect(noted).toEqual(['guide']);
+    expect(r.reviews.askedIn(A, new Set(['w-1']))).toHaveLength(1);
+    // The owner cannot be told of a newer one: the one that waits stays.
+    const [first] = r.reviews.list(A);
+    posts = false;
+    expect(await propose(`${LONG}More.\n`)).toMatchObject({ ok: false });
+    expect(r.reviews.list(A)).toEqual([first]);
+    // Told: it takes the place of what waited, on a card too.
+    const p = r.store.propose(A, { name: 'guide', content: md('guide', '0.9.0', 'Short.'), reason: 'r' });
+    if (!p.ok) throw new Error(p.message);
+    r.store.attachApproval(A, 'guide', p.hash, 'apr-1');
+    expect(r.reviews.list(A)).toEqual([]);
+    posts = true;
+    expect(await propose(`${LONG}More.\n`)).toMatchObject({ ok: true });
+    expect(r.withdrawn).toEqual(['apr-1']);
+    expect(r.store.waitingProposals()).toEqual([]);
+    expect(r.reviews.list(A)).toHaveLength(1);
     r.reviews.removeBot(A);
     tainted = true;
     expect(await propose()).toMatchObject({ ok: false });
@@ -225,6 +265,33 @@ describe('one step back', () => {
     expect(r.store.approvedText(A, 'report')?.files.content).toContain('The old way.');
     expect(r.notices.at(-1)?.title).toBe('The owner took your skill report back to version 1.0.0.');
     expect(new EarlierSkillStore({ wmuxDir: dir }).info(A)).toEqual([{ name: 'report', version: '1.1.0', at: 1_000 }]);
+  });
+
+  it('is the version the bot had last, or none: never an older one', () => {
+    const r = rig();
+    r.have(A, 'report', '1.0.0', 'One.');
+    r.have(A, 'report', '2.0.0', 'Two.');
+    r.store.archive(A, 'report');
+    r.have(A, 'report', '3.0.0', 'Three.');
+    expect(r.earlier.info(A).map((e) => e.version)).toEqual(['2.0.0']);
+    fs.appendFileSync(path.join(botSkillsRoot(dir, A), 'report', 'SKILL.md'), 'x');
+    r.have(A, 'report', '4.0.0', 'Four.');
+    expect(r.earlier.info(A)).toEqual([]);
+  });
+
+  it('writes over no file it cannot read, and lists none that holds a key stored since', () => {
+    const r = rig();
+    r.have(A, 'report', '1.0.0', 'Use abcdefgh.');
+    r.have(A, 'report', '2.0.0', 'Two.');
+    expect(r.earlier.info(A)).toHaveLength(1);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(r.earlier.info(A)).toEqual([]);
+    const file = path.join(dir, 'factory', 'skill-earlier', `${A}.json`);
+    fs.writeFileSync(file, '{"version":2,"skills":["newer"]}');
+    const again = rig();
+    again.have(A, 'report', '3.0.0', 'Three.');
+    expect(again.earlier.info(A)).toEqual([]);
+    expect(fs.readFileSync(file, 'utf8')).toContain('newer');
   });
 
   it('keeps no version with a key stored since, none beyond the limit, and nothing of a deleted bot', () => {
