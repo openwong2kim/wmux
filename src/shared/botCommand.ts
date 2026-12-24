@@ -99,6 +99,9 @@ export type BotCommandReadResult =
       /** Whether this bot runs commands on this machine at all (a Claude
        *  SDK bot, the OS sandbox present, a new enough Claude Code). */
       available: boolean;
+      /** Whether it keeps files in a work folder (every Claude SDK bot, also
+       *  where it runs no commands). The same switch covers both. */
+      files?: boolean;
       /** The owner's switch (default on). */
       enabled: boolean;
       /** Newest first. */

@@ -230,7 +230,7 @@ snapshot is the v1.1 token saver.
   Details: `docs/computer-use-windows.md`, Giving the front back.
 - **Bring windows to the front (Settings › Computer use).** `bringToFront` in
   `computer-use.json` says when real input may take the person's front
-  window, pointer and focus: `always` (the default) or `never`. Main asks it
+  window, pointer and focus: `always` (the default), `away` or `never`. Main asks it
   before it takes the lease (`ComputerService.underLease`) and again when the
   request's turn in the helper's queue has come, right before it is written,
   so a change counts for what is still waiting. It
@@ -243,6 +243,23 @@ snapshot is the v1.1 token saver.
   the front).
   - Under `never`, `keepFront` is dropped, also by the setting at the
     request's turn.
+  - `away` lends the front only while the person has not used the keyboard
+    or the mouse for three minutes (`AWAY_MS`). Main cannot tell the
+    helper's own input from theirs, so it sends `awayMs` with every action
+    and the helper decides. Every action that can go in the background is
+    tried there first. While the person is there an action works as under
+    `never`; the agent hears that they are at the computer and that it may
+    try again later. While they are away it works as under `always`.
+  - When the person comes back, their first input stops an action that uses
+    the front, before its next key or click, and the window they left gets
+    the front back. The same happens between two actions when a window of an
+    agent's was left in front, such as an open dialog. An action stopped
+    midway answers `delivered_unverified`. On macOS, keys they press while the
+    helper itself is typing show only when that ends; a moved mouse shows at
+    once.
+  - Input nobody can tell from the person's counts as theirs, so a helper that
+    just started may wait three minutes although nobody is there. A helper
+    without `whenAway` is treated as under `never`.
   - What it does not cover: an app that comes forward by itself after
     background input. The helpers put the front back, but on Windows not
     while the target has a menu open or when the action opened a new window

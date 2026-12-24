@@ -49,6 +49,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/factory/BotRuntime.ts#BotRuntime.sweepLimitParks': { kind: 'one-workspace', why: 'each bot\'s own park; reads nothing of another' },
   'src/main/ipc/handlers/botPackage.handler.ts#createBotPackageHandlers': { kind: 'owner', why: 'main window only: marks the bots found in OpenClaw and Hermes as already brought over or used by a bot here; sends only those bots\' id and name' },
   'src/main/pipe/handlers/memory.rpc.ts#createTidyRunner': { kind: 'one-workspace', why: 'listEnabled leaves out guest workspaces; each bot\'s tidy-up reads only its own notes' },
+  'src/main/pipe/handlers/workFolder.rpc.ts#start': { kind: 'owner', why: 'the owner\'s settings, main window only: where the bots\' work folders are, so that a reset keeps workers out of every one, a guest workspace\'s too; shown to nobody' },
   'src/main/index.ts#appInit': { kind: 'owner', why: 'app start: the ids of deleted bots, to remove what their own browser profiles left on this disk; shown to nobody' },
   'src/main/factory/approvals.ts#ApprovalService.noRule': { kind: 'closed', why: 'reviewers on a repository; a guest workspace has none' },
   'src/main/factory/approvals.ts#ApprovalService.onMerged': { kind: 'guest-skip', why: 'repo-keyed watchers skip guest workspaces' },
@@ -107,6 +108,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/routine.rpc.ts#registerRoutineHandlers': { kind: 'not-bots', why: 'the routine store, by one bot' },
   'src/main/pipe/handlers/skill.rpc.ts#registerSkillHandlers': { kind: 'not-bots', why: 'the skill store, by one bot' },
   'src/main/pipe/handlers/skill.rpc.ts#registerSkillIpc': { kind: 'not-bots', why: 'the skill store, by one bot' },
+  'src/main/pipe/handlers/skill.rpc.ts#offerEverydaySkill': { kind: 'not-bots', why: 'the skill store, by one bot' },
   'src/main/pipe/handlers/skill.rpc.ts#offerTemplateSkills': { kind: 'not-bots', why: 'the skill store, by one bot' },
 };
 

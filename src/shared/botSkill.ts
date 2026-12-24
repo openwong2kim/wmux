@@ -55,6 +55,9 @@ export const BOT_SKILL_IPC = {
   /** One skill's text, for the owner to read (SkillViewRequest →
    *  SkillViewResult). Not a use: only `skill_read` counts. */
   view: 'factory:skill:view',
+  /** Offer one of wmux's everyday skills to a bot (SkillOfferRequest →
+   *  SkillOfferResult): an approval card in its 1:1. */
+  offer: 'factory:skill:offer',
 } as const;
 
 export const SKILL_LIMITS = {
@@ -142,6 +145,9 @@ export interface BotSkillView {
   /** The approved version holds the value of a key stored since: a hint for
    *  the owner only — it still loads. */
   holdsKey?: true;
+  /** The approved version holds an inline command: the bot reads it, its
+   *  workers get no copy. */
+  notForWorkers?: true;
   updatedAt: number;
 }
 
@@ -149,12 +155,20 @@ export interface BotSkillView {
 export interface SkillIndexEntry {
   name: string;
   description: string;
+  /** Its workers get no copy (BotSkillView.notForWorkers). */
+  notForWorkers?: true;
 }
 
 export interface SkillListRequest { botId: string; }
 export type SkillListResult = { ok: true; skills: BotSkillView[] } | { ok: false; error: string };
 export interface SkillArchiveRequest { botId: string; name: string; }
 export type SkillArchiveResult = { ok: true; skill: BotSkillView } | { ok: false; error: string };
+
+/** `name`: one of shared/botEverydaySkills.ts; main holds the text. */
+/** `locale`: the window's language now; session.json has it only after its
+ *  next save. */
+export interface SkillOfferRequest { botId: string; name: string; locale?: string; }
+export type SkillOfferResult = { ok: true } | { ok: false; error: string };
 
 export interface SkillViewRequest { botId: string; name: string; }
 /** One version's text: the whole SKILL.md and its reference files. */

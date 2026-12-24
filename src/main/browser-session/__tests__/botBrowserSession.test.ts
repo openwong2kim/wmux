@@ -125,7 +125,7 @@ describe('a bot\'s browser session', () => {
   it('the window asks before it makes a page, and makes none when refused', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'window', 'createWindow.ts'), 'utf8');
     const handler = src.slice(src.indexOf("'will-attach-webview'"), src.indexOf("'will-navigate'"));
-    expect(handler).toMatch(/if \(!guardBotBrowserPartition\(params\.partition\)\) \{\s*event\.preventDefault\(\);\s*return;/);
+    expect(handler).toMatch(/const rules = guestPreferences\(params\.partition\);\s*if \(!rules\) \{\s*event\.preventDefault\(\);\s*return;/);
   });
 
   it('at start, removes what bots recorded as deleted left, and no other bot\'s', async () => {

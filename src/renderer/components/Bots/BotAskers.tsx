@@ -10,7 +10,8 @@
 // asks first when it lets someone new in (AskerGrantConfirm). A bot whose
 // engine cannot hold its tools back takes the default mode or only the
 // owner, nothing more, and says why. Guests and handoffs are told, not set,
-// here.
+// here. Without a repository nobody's issues reach it: the mode, one line that
+// says so, and what is left of an earlier list.
 import { useState } from 'react';
 import type { BotProfile } from '../../../shared/bot';
 import { botEngineGatesTools, isOwnHermesEngine } from '../../../shared/bot';
@@ -67,9 +68,10 @@ export function BotAskers({ bot, value, onChange, trusted, t, handle, now = Date
         options={MODES.map((m) => ({ value: m, label: t(`botsPage.askers.mode.${m}`), disabled: !!limit && m === 'these' && value.mode !== 'these' }))}
         onValueChange={(m) => { onChange(setMode(value, m)); setError(null); }}
       />
-      <p data-bot-askers-help className="text-[12px] leading-snug text-[var(--text-sub)]">
+      {!repo && <p data-bot-askers-no-repo className="text-[12px] leading-snug text-[var(--text-sub)]">{t('botsPage.askers.noRepo')}</p>}
+      {repo && <p data-bot-askers-help className="text-[12px] leading-snug text-[var(--text-sub)]">
         {t(`botsPage.askers.help.${value.mode}`, { count: trusted?.length ?? 0 })}
-      </p>
+      </p>}
       {limit && <p data-bot-askers-limit className="text-[11px] text-[var(--text-muted)]">{limit}</p>}
       {value.mode !== 'only-me' && (grants.length > 0 || !limit) && (
         <div className="flex flex-col gap-1.5">
@@ -91,14 +93,13 @@ export function BotAskers({ bot, value, onChange, trusted, t, handle, now = Date
               })}
             </ul>
           )}
-          {!limit && (
+          {!limit && repo && (
             <div className="flex items-center gap-1.5">
               <Input
                 data-testid="bot-askers-add-input"
                 aria-label={t('botsPage.askers.addLabel')}
-                placeholder={repo ? t('botsPage.askers.addPlaceholder', { host: repo.split('/')[0] }) : t('botsPage.askers.noRepo')}
+                placeholder={t('botsPage.askers.addPlaceholder', { host: repo.split('/')[0] })}
                 value={typed}
-                disabled={!repo}
                 onChange={(e) => { setTyped(e.target.value); setError(null); }}
                 onKeyDown={(e) => {
                   e.stopPropagation();
@@ -106,9 +107,9 @@ export function BotAskers({ bot, value, onChange, trusted, t, handle, now = Date
                 }}
                 className="min-w-0 flex-1 text-[13px]"
               />
-              <Button size="sm" variant="secondary" data-testid="bot-askers-add" disabled={!repo || !typed.trim()} onClick={add}>{t('botsPage.askers.add')}</Button>
+              <Button size="sm" variant="secondary" data-testid="bot-askers-add" disabled={!typed.trim()} onClick={add}>{t('botsPage.askers.add')}</Button>
               {value.mode === 'these' && trusted && trusted.length > 0 && (
-                <Button size="sm" variant="ghost" data-testid="bot-askers-copy" disabled={!repo} onClick={() => onChange(copyTrusted(value, trusted, repo ?? undefined, now()))}>
+                <Button size="sm" variant="ghost" data-testid="bot-askers-copy" onClick={() => onChange(copyTrusted(value, trusted, repo, now()))}>
                   {t('botsPage.askers.copyTrusted')}
                 </Button>
               )}
@@ -119,14 +120,14 @@ export function BotAskers({ bot, value, onChange, trusted, t, handle, now = Date
       )}
       {/* Off GitHub by name the page cannot tell a GitLab host from a GitHub
           Enterprise one gh is signed in to (the watch can): it says nothing. */}
-      {handle && !(handle.kind === 'none' && handle.reason === 'forge') && (
+      {repo && handle && !(handle.kind === 'none' && handle.reason === 'forge') && (
         <p data-bot-askers-handle={handle.kind === 'handle' ? handle.handle : handle.reason} className="text-[12px] leading-snug text-[var(--text-sub)]">
           {handle.kind === 'handle'
             ? <>{t('botsPage.askers.mention')} <code className="font-mono">{`/wmux ${handle.handle} …`}</code></>
-            : t(`botsPage.askers.noHandle.${handle.reason as Exclude<typeof handle.reason, 'forge'>}`)}
+            : t(`botsPage.askers.noHandle.${handle.reason as Exclude<typeof handle.reason, 'forge' | 'no-repo'>}`)}
         </p>
       )}
-      <p data-bot-askers-notes className="text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.askers.notes')}</p>
+      {repo && <p data-bot-askers-notes className="text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.askers.notes')}</p>}
     </div>
   );
 }

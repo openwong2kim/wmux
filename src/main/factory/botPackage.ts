@@ -36,7 +36,7 @@ import {
 import { scanBotText, withoutHiddenText } from '../../shared/botTextScan';
 import { botRecipe } from '../../shared/botRecipes';
 import { sanitizeBotEngine, sanitizeTriggers, type BotStore } from './botStore';
-import { validateSkillProposal } from './botSkills';
+import { skillHoldsCommand, validateSkillProposal } from './botSkills';
 import { workerSkillFile } from './skillFrontmatter';
 import { memoryTextThreat } from './memoryGuard';
 import { parseBotAvatar } from './botAvatar';
@@ -83,15 +83,20 @@ export function buildBotPackage(
       continue;
     }
     // What an import would drop is left out here, so the file holds what arrives.
+    const files = { content: withoutHiddenText(skill), references: s.files.references.map((r) => ({ name: r.name, content: withoutHiddenText(r.content) })) };
+    if (skillHoldsCommand(files)) {
+      notIncluded.push(`The skill ${s.name} (it holds an inline command)`);
+      continue;
+    }
     if (outSkills.length >= BOT_PACKAGE_LIMITS.SKILLS) {
       notIncluded.push(`The skill ${s.name} (a bot added from a file takes at most ${BOT_PACKAGE_LIMITS.SKILLS})`);
       continue;
     }
-    if (checks.cardFits && !checks.cardFits({ content: skill, references: s.files.references.map((r) => ({ name: r.name, content: r.content })) })) {
+    if (checks.cardFits && !checks.cardFits(files)) {
       notIncluded.push(`The skill ${s.name} (too big for an approval card)`);
       continue;
     }
-    outSkills.push({ name: s.name, skill: withoutHiddenText(skill), references: s.files.references.map((r) => ({ name: r.name, text: withoutHiddenText(r.content) })) });
+    outSkills.push({ name: s.name, skill: files.content, references: files.references.map((r) => ({ name: r.name, text: r.content })) });
   }
   const connections = [...new Set(connectorsForBot(library, bot.id).map((c) => c.name).filter((n) => CONNECTOR_NAME_RE.test(n)))].slice(0, BOT_PACKAGE_LIMITS.CONNECTIONS);
   const job = bot.job ? withoutHiddenText(bot.job) : undefined;
@@ -144,6 +149,12 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+/** memoryTextThreat of text already cleaned (withoutHiddenText): the joiners
+ *  and tags it still holds belong to an emoji or a script, not a threat. */
+function instructionIn(cleaned: string): string | null {
+  return memoryTextThreat(cleaned.replace(/[\u180e\u200b-\u200d]|[\u{e0000}-\u{e007f}]/gu, ''));
+}
+
 /** A parsed file checked field by field: the document as it will be added
  *  and the preview, or why the whole file is refused. `cardFits` says
  *  whether a skill fits its approval card. */
@@ -164,7 +175,10 @@ export function readBotPackage(
   notIncluded.push(...Object.keys(b).filter((k) => !BOT_KEYS.has(k)).map((k) => `The bot's "${k}" (not known to this wmux)`));
   const warnings: BotPackageWarning[] = [];
   const scan = (value: string, where: string): string | null => {
-    for (const f of scanBotText(value)) {
+    // As written, and as it reads once cleaned (a soft hyphen is taken out).
+    const flags = scanBotText(value);
+    for (const f of scanBotText(value.replaceAll('\u00ad', ''))) if (!flags.some((x) => x.kind === f.kind && x.line === f.line)) flags.push(f);
+    for (const f of flags) {
       if (f.kind === 'secret') return `${where} holds a key, so this file is not added.`;
       warnings.push({ where, kind: f.kind, line: f.line });
     }
@@ -181,7 +195,7 @@ export function readBotPackage(
     else {
       const key = scan(job, 'job');
       if (key) return { ok: false, code: 'refused', message: key };
-      if (memoryTextThreat(job)) warnings.push({ where: 'job', kind: 'instruction', line: 1 });
+      if (instructionIn(job)) warnings.push({ where: 'job', kind: 'instruction', line: 1 });
       job = withoutHiddenText(job);
     }
   }
@@ -243,12 +257,15 @@ export function readBotPackage(
     if (refs.some((r) => r === null)) { droppedSkills.push({ name: sName, why: 'a reference is not valid' }); continue; }
     const content = withoutHiddenText(s.skill);
     const checked = validateSkillProposal(sName, content, refs);
-    if (!checked.ok) { droppedSkills.push({ name: sName, why: 'not a valid skill' }); continue; }
+    if (!checked.ok) {
+      droppedSkills.push({ name: sName, why: checked.command ? 'it holds an inline command' : 'not a valid skill' });
+      continue;
+    }
     let key: string | null = scan(s.skill, `skill ${sName}`);
     for (const r of rawRefs as Array<{ name: string; raw: string }>) key ??= scan(r.raw, `skill ${sName} · ${r.name}`);
     if (key) return { ok: false, code: 'refused', message: key };
-    if (memoryTextThreat(content)) warnings.push({ where: `skill ${sName}`, kind: 'instruction', line: 1 });
-    for (const r of refs as Array<{ name: string; content: string }>) if (memoryTextThreat(r.content)) warnings.push({ where: `skill ${sName} · ${r.name}`, kind: 'instruction', line: 1 });
+    if (instructionIn(content)) warnings.push({ where: `skill ${sName}`, kind: 'instruction', line: 1 });
+    for (const r of refs as Array<{ name: string; content: string }>) if (instructionIn(r.content)) warnings.push({ where: `skill ${sName} · ${r.name}`, kind: 'instruction', line: 1 });
     if (!cardFits(checked.files)) { droppedSkills.push({ name: sName, why: 'too big for its approval card' }); continue; }
     seen.add(sName);
     skills.push({ name: sName, skill: checked.files.content, references: checked.files.references.map((r) => ({ name: r.name, text: r.content })) });

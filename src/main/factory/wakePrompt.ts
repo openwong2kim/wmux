@@ -464,6 +464,8 @@ export function buildWakePrompt(input: WakePromptInput): string {
       'Your skills (approved by the owner; read one with skill_read before work it covers — Claude Code workers you start in a worktree get copies too, research workers do not):',
       fenceData(skillIndexText(skills), 'skills'),
     );
+    const own = skills.filter((s) => s.notForWorkers).map((s) => s.name);
+    if (own.length > 0) lines.push(`Not copied to any worker (write the steps into its task instead): ${own.join(', ')}.`);
   }
   const handed = input.handedPanes ?? [];
   if (handed.length > 0) {

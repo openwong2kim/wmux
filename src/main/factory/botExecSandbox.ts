@@ -46,6 +46,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { botWorkRoots } from './botWorkFolder';
 import { getAuthTokenPath, getDaemonAuthTokenPath, getLegacyDaemonAuthTokenPath } from '../../shared/constants';
 import { isExecutableFile } from '../claude/resolveClaudeExecutable';
 import { probeClaudeExecutable } from './claudeProbe';
@@ -160,6 +161,9 @@ export function botSandboxDenyRead(input: BotSandboxInput): string[] {
   }
   out.add(path.join(home, '.claude', 'shell-snapshots'));
   for (const dir of input.accountConfigDirs ?? []) if (dir && path.isAbsolute(dir)) out.add(dir);
+  // The bots' work folders, which the owner may keep outside the home folder:
+  // a bot's own is opened again below.
+  for (const root of botWorkRoots(home)) out.add(root);
   return [...out].filter(Boolean);
 }
 
