@@ -35,10 +35,14 @@ export class FrameSessions {
   /** Counts detaches: an answer from before one says nothing about now. */
   private epoch = 0;
 
+  /** Done to each frame before any of its scripts run (`prepareEach`). */
+  private prepare?: (sessionId: string) => Promise<unknown>;
+
   constructor(private readonly dbg: Pick<Debugger, 'on' | 'sendCommand'>) {
     dbg.on('message', (_event, method, params: { sessionId?: string; targetInfo?: { targetId?: string } }) => {
       if (method === 'Target.attachedToTarget' && params.sessionId && params.targetInfo?.targetId) {
         this.byFrame.set(params.targetInfo.targetId, params.sessionId);
+        if (this.prepare) void this.prepared(params.sessionId, this.prepare);
       } else if (method === 'Target.detachedFromTarget' && params.sessionId) {
         this.asked.delete(params.sessionId);
         for (const [frameId, id] of this.byFrame) if (id === params.sessionId) this.byFrame.delete(frameId);
@@ -49,15 +53,40 @@ export class FrameSessions {
 
   /** The session of `frameId`, a frame in the page `parent` speaks to. */
   async of(frameId: string, parent = ''): Promise<string | undefined> {
-    if (!this.asked.has(parent)) {
-      const { epoch } = this;
-      const params = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }] };
-      // The frames there are now are told before the answer comes.
-      await (parent ? this.dbg.sendCommand('Target.setAutoAttach', params, parent) : this.dbg.sendCommand('Target.setAutoAttach', params));
-      if (epoch === this.epoch) this.asked.add(parent);
-    }
+    await this.ask(parent);
     return this.byFrame.get(frameId);
   }
+
+  /** Has every frame of another site, however deep, wait for `prepare` before
+   *  its scripts run. Call before the page loads anything. */
+  async prepareEach(prepare: (sessionId: string) => Promise<unknown>): Promise<void> {
+    this.prepare = prepare;
+    await this.ask('');
+  }
+
+  private async prepared(sessionId: string, prepare: (sessionId: string) => Promise<unknown>): Promise<void> {
+    // A frame that went meanwhile answers with an error; one that is left waiting never shows.
+    await Promise.all([prepare(sessionId), this.ask(sessionId)]).catch(() => undefined);
+    await this.dbg.sendCommand('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => undefined);
+  }
+
+  private async ask(parent: string): Promise<void> {
+    if (this.asked.has(parent)) return;
+    const { epoch } = this;
+    const params = { autoAttach: true, waitForDebuggerOnStart: !!this.prepare, flatten: true, filter: [{ type: 'iframe' }] };
+    // The frames there are now are told before the answer comes.
+    await (parent ? this.dbg.sendCommand('Target.setAutoAttach', params, parent) : this.dbg.sendCommand('Target.setAutoAttach', params));
+    if (epoch === this.epoch) this.asked.add(parent);
+  }
+}
+
+const sessionsOf = new WeakMap<WebContents, FrameSessions>();
+
+/** The one FrameSessions of a page: its settings are the page's, not a caller's. */
+export function frameSessionsOf(wc: WebContents): FrameSessions {
+  let frames = sessionsOf.get(wc);
+  if (!frames) sessionsOf.set(wc, frames = new FrameSessions(wc.debugger));
+  return frames;
 }
 
 const MAX_FRAMES_DEEP = 8;

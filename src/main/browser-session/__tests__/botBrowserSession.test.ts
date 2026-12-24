@@ -48,13 +48,13 @@ describe('a bot\'s browser session', () => {
     expect((sessions.get('persist:wmux-default') as typeof ses).setPermissionRequestHandler).not.toHaveBeenCalled();
     const request = ses.setPermissionRequestHandler.mock.calls[0][0] as (wc: null, p: string, cb: (ok: boolean) => void) => void;
     const check = ses.setPermissionCheckHandler.mock.calls[0][0] as (wc: null, p: string) => boolean;
-    for (const p of ['clipboard-read', 'deprecated-sync-clipboard-read', 'geolocation', 'geolocation-approximate', 'notifications', 'media', 'display-capture', 'openExternal']) {
+    for (const p of ['clipboard-read', 'clipboard-sanitized-write', 'deprecated-sync-clipboard-read', 'geolocation', 'geolocation-approximate', 'notifications', 'media', 'display-capture', 'openExternal', 'fullscreen', 'pointerLock', 'keyboardLock']) {
       const answer = vi.fn();
       request(null, p, answer);
       expect(answer, p).toHaveBeenCalledWith(false);
       expect(check(null, p), p).toBe(false);
     }
-    expect(check(null, 'fullscreen')).toBe(true);
+    expect(check(null, 'sensors')).toBe(true);
     const [event, onDownload] = ses.on.mock.calls[0] as [string, (e: { preventDefault: () => void }) => void];
     const preventDefault = vi.fn();
     onDownload({ preventDefault });
@@ -125,7 +125,7 @@ describe('a bot\'s browser session', () => {
   it('the window asks before it makes a page, and makes none when refused', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'window', 'createWindow.ts'), 'utf8');
     const handler = src.slice(src.indexOf("'will-attach-webview'"), src.indexOf("'will-navigate'"));
-    expect(handler).toMatch(/if \(!guardBotBrowserPartition\(params\.partition\)\) \{\s*event\.preventDefault\(\);\s*return;/);
+    expect(handler).toMatch(/const rules = guestPreferences\(params\.partition\);\s*if \(!rules \|\| botOfBrowserPartition\(params\.partition \?\? ''\)\) \{\s*event\.preventDefault\(\);\s*return;/);
   });
 
   it('at start, removes what bots recorded as deleted left, and no other bot\'s', async () => {

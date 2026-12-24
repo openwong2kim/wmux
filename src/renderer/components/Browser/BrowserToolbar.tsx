@@ -96,6 +96,9 @@ interface BrowserToolbarProps {
   /** Private tab: a neutral "Private" badge sits beside the URL bar. */
   isPrivate?: boolean;
   inspecting: boolean;
+  /** A bot's tab: its page is not here (main/browser-session/BotPages.ts), so
+   *  the row shows the address and nothing that acts on a page. */
+  addressOnly?: boolean;
   /** The tab's surface: its agent marker and Stop / Take over sit in this row. */
   surfaceId?: string;
   /** An open help request speaks for the tab; the agent marker steps aside. */
@@ -121,6 +124,7 @@ export default function BrowserToolbar({
   isActive,
   isPrivate = false,
   inspecting,
+  addressOnly = false,
   surfaceId,
   agentStatusHidden,
   onNavigate,
@@ -173,7 +177,7 @@ export default function BrowserToolbar({
     let url = raw;
     if (!/^https?:\/\//i.test(url) && !/^about:/i.test(url)) {
       // If it looks like a domain, add https://; otherwise treat as search
-      if (/^[\w-]+(\.[\w-]+)+([\/?#].*)?$/.test(url)) {
+      if (/^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(url)) {
         url = `https://${url}`;
       } else {
         url = `https://www.google.com/search?q=${encodeURIComponent(url)}`;
@@ -197,6 +201,7 @@ export default function BrowserToolbar({
       className="flex items-center gap-1.5 px-2 py-1.5 shrink-0"
       style={{ backgroundColor: 'var(--bg-mantle)', borderBottom: '1px solid var(--bg-surface)' }}
     >
+      {!addressOnly && (<>
       {/* Back */}
       <button
         className={canGoBack ? btnEnabled : btnDisabled}
@@ -228,6 +233,7 @@ export default function BrowserToolbar({
           <IconRefresh />
         </span>
       </button>
+      </>)}
 
       {/* URL bar. A minimum width so the address never collapses to nothing in
           a narrow pane, and clipped so its contents never paint over the
@@ -254,6 +260,7 @@ export default function BrowserToolbar({
           <input
             ref={inputRef}
             type="text"
+            readOnly={addressOnly}
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
             onFocus={() => {
@@ -306,6 +313,7 @@ export default function BrowserToolbar({
         </Badge>
       ))}
 
+      {!addressOnly && (<>
       {/* Inspector */}
       <button
         className={inspecting
@@ -328,6 +336,7 @@ export default function BrowserToolbar({
       >
         <IconDevTools />
       </button>
+      </>)}
 
       {/* Close */}
       <button

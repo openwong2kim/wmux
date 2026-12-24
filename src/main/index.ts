@@ -165,8 +165,9 @@ import { setPrFixCycleCap } from './metadata/prFixCycleSetting';
 import { setReviewNudgeHoldMinutes } from './deck/reviewNudgeHold';
 import { registerPreviewProtocol } from './preview/previewProtocol';
 import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtml';
-import { pageZoomKey, stepPageZoom } from '../shared/browserZoom';
-import { isPageKey } from './browser-session/pageTyping';
+import { applyGuestRules } from './browser-session/guestPage';
+import { BotPages } from './browser-session/BotPages';
+import { BOT_PAGES_IPC, readBotTabs } from '../shared/botPages';
 import { registerPluginHostHandlers } from './ipc/handlers/pluginHost.handler';
 import { registerProjectConfigHandlers } from './ipc/handlers/projectConfig.handler';
 import { getWorkspacePrepCards } from './worktask/workspacePrepCards';
@@ -1017,6 +1018,7 @@ const browserAgentControl = new BrowserAgentControl({
   cancelInFlight: (surfaceId, error) => {
     webviewCdpManager.revokeRpcLeases(surfaceId, error);
     webviewCdpManager.stopLoading(surfaceId);
+    webviewCdpManager.disarmDialog(surfaceId);
     relayClientTriggers.userHold(surfaceId);
   },
 });
@@ -2323,8 +2325,34 @@ console.log(
   `[Main] Phase 2.2 enforcement mode: ${enforcementMode} (dev=${isDevEnvironment})`,
 );
 
+// The pages of bots' browser tabs, which main makes itself. Only the app's own
+// window says which tabs there are.
+const botPages = new BotPages({
+  asleep: (surfaceId, botId, workspaceId) => webviewCdpManager.noteAsleep(surfaceId, botId, workspaceId),
+  register: (surfaceId, webContentsId, workspaceId) => webviewCdpManager.register(surfaceId, webContentsId, workspaceId),
+  forget: (surfaceId) => webviewCdpManager.forget(surfaceId),
+  changed: (state) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(BOT_PAGES_IPC.changed, state);
+  },
+  // A tab the person took over accepts nothing an agent armed before.
+  answer: (surfaceId, type, message) => webviewCdpManager.answerDialog(surfaceId, type, message, !!browserAgentControl.refusal(surfaceId, 'browser_dialog')),
+  refused: (surfaceId, type, message) => webviewCdpManager.noteRefused(surfaceId, type, message),
+});
+ipcMain.handle(BOT_PAGES_IPC.sync, (event, tabs: unknown) => {
+  if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
+  botPages.sync(readBotTabs(tabs));
+  return { ok: true };
+});
+ipcMain.handle(BOT_PAGES_IPC.navigate, (event, surfaceId: unknown, url: unknown) => {
+  if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
+  if (typeof surfaceId === 'string' && typeof url === 'string') botPages.navigate(surfaceId, url);
+  return { ok: true };
+});
+
 // IPC: webview CDP registration
 ipcMain.handle('browser:register-webview', async (_event, surfaceId: string, webContentsId: number, workspaceId?: string) => {
+  // Main registers the page of a bot's tab itself.
+  if (botPages.has(surfaceId)) return { ok: false };
   await webviewCdpManager.register(surfaceId, webContentsId, typeof workspaceId === 'string' ? workspaceId : undefined);
   return { ok: true };
 });
@@ -2519,11 +2547,16 @@ registerBrowserPolicyIpc(ipcMain, {
 // element, so main can only ask it to unmount (discard) or remount (wake).
 webviewCdpManager.setDiscardHooks({
   onDiscard: (surfaceId) => {
+    if (botPages.has(surfaceId)) { botPages.sleep(surfaceId); return; }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('browser:discarded', surfaceId);
     }
   },
   onWake: (surfaceId) => {
+    if (botPages.has(surfaceId)) {
+      if (!botPages.wake(surfaceId)) throw new Error('this bot tab gets no page');
+      return;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('browser:wake', surfaceId);
     }
@@ -3838,20 +3871,7 @@ app.on('ready', async () => {
 // browser panes and keep their own policy (main/preview/previewHtml.ts).
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview' || isHtmlPreviewContents(contents)) return;
-  contents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
-      void contents.loadURL(url);
-    }
-    return { action: 'deny' };
-  });
-  // Cmd/Ctrl + = / - / 0 inside the page zoom the page (browserZoom.ts).
-  contents.on('before-input-event', (event, input) => {
-    if (isPageKey(contents)) return;
-    const step = pageZoomKey(input, process.platform);
-    if (!step) return;
-    event.preventDefault();
-    contents.setZoomFactor(stepPageZoom(contents.getZoomFactor(), step));
-  });
+  applyGuestRules(contents);
 });
 
 app.on('window-all-closed', () => {
@@ -4028,6 +4048,7 @@ function adoptMainWindow(win: BrowserWindow): void {
 
 async function prepareInstallQuit(): Promise<void> {
   isQuitting = true;
+  botPages.closeAll();
   mcpBrokerSupervisor.stop();
   // The full before-quit teardown is skipped on this path — the agent Chrome
   // must not outlive the app across an update install. It quits through
@@ -4070,6 +4091,7 @@ async function abortInstallQuit(): Promise<void> {
   isQuitting = false;
   // prepareInstallQuit stopped every agent Chrome and closed the registry.
   chromeRegistry.reopen();
+  botPages.reopen();
   // stop() latches, so start() alone would be a no-op — without resume() one
   // aborted install leaves MCP down for the rest of the session, silently.
   mcpBrokerSupervisor.resume();
@@ -4116,6 +4138,7 @@ app.on('before-quit', async (e) => {
   if (isQuitting) return; // second pass — let quit proceed
   e.preventDefault();
   isQuitting = true;
+  botPages.closeAll();
 
   // #980 — everything below is a sequence of awaits, and the force-exit
   // fallback at the BOTTOM is only armed once they have all resolved. Anything

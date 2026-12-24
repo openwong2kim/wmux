@@ -2369,6 +2369,7 @@ export const zh = {
   'resume.copyCommandTooltip': '复制恢复这一对话的命令。文件夹重新存在后（例如重新添加该 worktree）即可运行。不会替你输入或运行任何内容。',
   'resume.copiesLine': '将复制：{command}',
   'browser.discarded': '已挂起以节省内存 — 点击重新加载',
+  'browser.botPage': '机器人正在后台使用此页面',
   'statusBar.channelsTooltip': '切换频道',
   'web.label': 'web',
   'web.running': '运行中',
