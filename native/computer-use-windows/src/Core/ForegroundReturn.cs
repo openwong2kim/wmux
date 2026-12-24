@@ -79,8 +79,21 @@ public static class ForegroundReturn
     /// <summary>The longest an action waits for the user to stop before answering user_input_active.</summary>
     public const int MaxPreWaitMs = 1000;
 
-    /// <summary>The bound of the WM_NULL round trip that lets the target handle our input before the front goes back.</summary>
+    /// <summary>The bound of the WM_NULL round trips that let the target handle our input before the front goes back.</summary>
     public const int InputHandledTimeoutMs = 200;
+
+    /// <summary>The same after a click or a wheel turn, which the target may handle slowly.</summary>
+    public const int PointerHandledTimeoutMs = 1000;
+
+    /// <summary>
+    /// How many WM_NULL round trips show that the target has handled a batch of
+    /// `pointerEvents`. The thread answers a sent message between two events of
+    /// its queue, before the next event, so the first answer only says that it
+    /// is done with the one before: the front and the pointer would be gone
+    /// while it handles the button's release. Each trip covers one more event;
+    /// two are spare.
+    /// </summary>
+    public static int RoundTrips(int pointerEvents) => pointerEvents == 0 ? 1 : pointerEvents + 2;
 
     /// <summary>
     /// How long the front stays with a Chromium window after keys were sent to

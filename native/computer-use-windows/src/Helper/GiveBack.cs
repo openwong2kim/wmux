@@ -294,9 +294,15 @@ internal static unsafe class GiveBack
         {
             // Let the target handle our input first: a click or a UIA call can
             // activate it on its own thread a moment after the call returns.
-            nuint ignored;
-            PInvoke.SendMessageTimeout(scope.Target, 0 /* WM_NULL */, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG,
-                (uint)ForegroundReturn.InputHandledTimeoutMs, &ignored);
+            int events = Input.LastPointerEvents;
+            long until = Environment.TickCount64 + (events > 0 ? ForegroundReturn.PointerHandledTimeoutMs : ForegroundReturn.InputHandledTimeoutMs);
+            for (int trip = ForegroundReturn.RoundTrips(events); trip > 0; trip--)
+            {
+                nuint ignored;
+                long left = until - Environment.TickCount64;
+                if (left <= 0 || PInvoke.SendMessageTimeout(scope.Target, 0 /* WM_NULL */, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG,
+                    (uint)left, &ignored) == 0) break;
+            }
         }
         var decision = Decide(scope);
         if (decision == ReturnDecision.Return && !ReturnFront(scope))

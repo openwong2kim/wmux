@@ -4,6 +4,14 @@ namespace WmuxComputerUse.Core.Tests;
 
 public class ForegroundReturnTests
 {
+    [Fact]
+    public void AClickIsAskedAboutOncePerEventAndMore()
+    {
+        // Move, press, release: one event is handled between two trips.
+        Assert.Equal(5, ForegroundReturn.RoundTrips(3));
+        Assert.Equal(1, ForegroundReturn.RoundTrips(0));
+    }
+
     // The front moved to the driven window, nothing else going on.
     private static readonly ReturnState Moved = new(
         PreviousInTarget: false,

@@ -223,9 +223,24 @@ internal static unsafe class Input
         }
     }
 
+    /// <summary>The size of this action's last batch, if it moved the pointer or pressed a button; otherwise 0.</summary>
+    public static int LastPointerEvents
+    {
+        get
+        {
+            lock (Lock) return lastPointerEvents;
+        }
+    }
+
+    private static int lastPointerEvents;
+
     public static void ForgetPointerEnd()
     {
-        lock (Lock) lastPointerEnd = null;
+        lock (Lock)
+        {
+            lastPointerEnd = null;
+            lastPointerEvents = 0;
+        }
     }
 
     /// <summary>
@@ -354,7 +369,11 @@ internal static unsafe class Input
             {
                 GiveBack.NoteOwnInput(call: false, lastBefore);
                 var pointer = events.Take((int)sent).LastOrDefault(e => e.Kind is InputKind.Other or InputKind.Button);
-                if (pointer.Kind is InputKind.Other or InputKind.Button) lastPointerEnd = new System.Drawing.Point((int)Math.Round(pointer.X), (int)Math.Round(pointer.Y));
+                if (pointer.Kind is InputKind.Other or InputKind.Button)
+                {
+                    lastPointerEnd = new System.Drawing.Point((int)Math.Round(pointer.X), (int)Math.Round(pointer.Y));
+                    lastPointerEvents = (int)sent;
+                }
             }
             if (sent == inputs.Length)
             {

@@ -790,7 +790,11 @@ the user had in front gets it back once the action is done (Core
 - **Giving it back:** when the action sent input of its own,
   `SendMessageTimeout(WM_NULL)` to the target first, at most 200 ms, so it
   has handled our input (a click or a UIA call can activate it a moment
-  after the call returns); then the checks above, then
+  after the call returns). A program answers it between two events of its
+  queue, so after a click or a wheel turn it is sent once per event and twice
+  more (`ForegroundReturn.RoundTrips`), at most 1 s in all. After one answer
+  the program may still have the button's release before it, with the front
+  and the pointer gone by then, and WinForms raises no Click. Then the checks above, then
   `SetForegroundWindow` to the previous window, only if its handle still
   names the same window (the pid and class `Begin` saw), and the
   foreground is read back before the note says it went back. The cursor
