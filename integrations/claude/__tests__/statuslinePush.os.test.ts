@@ -168,7 +168,8 @@ function agePushRecords(): void {
  * Render until a push did what the case is about (`done`). One push may miss:
  * its child gives up 300 ms after it dialled, and on a busy machine it can be
  * kept waiting longer than that, before its request is out or before it reads
- * the answer. Claude Code renders again and the script then sends again, once
+ * the answer. On Windows a file someone else has open may also refuse to be
+ * replaced or removed, and the script goes on without it. Claude Code renders again and the script then sends again, once
  * the record is old enough; so does this, after each child has ended. The case
  * timeout is the bound.
  */
