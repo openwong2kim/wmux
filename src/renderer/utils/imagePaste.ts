@@ -6,6 +6,8 @@ import {
   resolveImagePasteStrategy,
   shouldCheckRemoteShell,
 } from '../../shared/imagePaste';
+import { quotePathForPane } from '../../shared/panePath';
+import { ptyShell } from './panePaths';
 
 /**
  * Paste an image-only clipboard into a PTY (issue #1196).
@@ -79,7 +81,7 @@ export async function pasteClipboardImage(opts: {
   if (!window.clipboardAPI.readImage) return false;
   const imagePath = await window.clipboardAPI.readImage(ptyId);
   if (!imagePath) return false;
-  const quoted = quoteImagePathForPty(imagePath);
+  const quoted = quotePathForPane(imagePath, platform, await ptyShell(ptyId)) ?? quoteImagePathForPty(imagePath);
   write(bracketedPasteMode ? `\x1b[200~${quoted}\x1b[201~` : quoted);
   return true;
 }

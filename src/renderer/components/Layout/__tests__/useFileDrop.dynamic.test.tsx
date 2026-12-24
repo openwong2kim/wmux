@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// @wmux-lane unit
+// The Windows platform here is a value the page is given; nothing reaches the OS.
 //
 // A file dragged in from Finder or Explorer goes to the pane it is dropped on,
 // by what that pane shows, and that pane is the one marked meanwhile. A drop
@@ -41,6 +43,8 @@ let host: HTMLDivElement;
 let root: Root;
 let write: ReturnType<typeof vi.fn>;
 let overBots = false;
+let paths = ['/tmp/a b.txt'];
+let shell = '/bin/zsh';
 let undo: (() => void)[] = [];
 const before = useStore.getState();
 const token = vi.fn(async () => 'token');
@@ -76,25 +80,33 @@ function drag(type: string, at: string, relatedTarget: Element | null = host) {
   act(() => { host.querySelector(at)!.dispatchEvent(event); });
   return dataTransfer;
 }
+/** Dropped, and the pane's shell looked up, so what is not typed by then is not typed at all. */
+async function drop(at: string) {
+  drag('drop', at);
+  await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+}
 const marked = () => useStore.getState().paneDropTarget?.paneId ?? null;
 const typed = () => write.mock.calls.map(([pty, text]) => [pty, text]);
 const pane = (id: string, part = '.body') => `[data-pane-root="${id}"] ${part}`;
 
 beforeEach(() => {
+  paths = ['/tmp/a b.txt'];
+  shell = '/bin/zsh';
   h.bots.mockClear(); h.notice.mockClear(); h.focused.length = 0;
   write = vi.fn(async () => undefined);
   const callbacks: ((paths: string[], register: () => Promise<string | null>) => void)[] = [];
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     platform: 'darwin',
-    pty: { write },
+    pty: { write, list: async () => useStore.getState().workspaces.flatMap((w) => (w.rootPane as { children: PaneLeaf[] }).children)
+      .flatMap((p) => p.surfaces.map((s) => ({ id: s.ptyId, shell }))) },
     onFileDrop: (cb: (typeof callbacks)[number]) => { callbacks.push(cb); return () => { callbacks.length = 0; }; },
   };
   // What preload does, on `document`.
   const over = (e: Event) => { e.preventDefault(); (e as DragEvent).dataTransfer!.dropEffect = 'copy'; };
-  const drop = (e: Event) => { e.preventDefault(); callbacks.forEach((cb) => cb(['/tmp/a b.txt'], token)); };
+  const dropped = (e: Event) => { e.preventDefault(); callbacks.forEach((cb) => cb(paths, token)); };
   document.addEventListener('dragover', over);
-  document.addEventListener('drop', drop);
-  undo = [() => document.removeEventListener('dragover', over), () => document.removeEventListener('drop', drop)];
+  document.addEventListener('drop', dropped);
+  undo = [() => document.removeEventListener('dragover', over), () => document.removeEventListener('drop', dropped)];
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host.appendChild(document.createElement('div')));
@@ -109,15 +121,28 @@ afterEach(() => {
 });
 
 describe('a file dropped on a pane', () => {
-  it('goes to the pane under the pointer, not to the focused one, and makes it the active one', () => {
+  it('goes to the pane under the pointer, not to the focused one, and makes it the active one', async () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r')])]));
     expect(drag('dragover', pane('right')).dropEffect).toBe('copy');
     expect(marked()).toBe('right');
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     expect(typed()).toEqual([['pty-r', '"/tmp/a b.txt"']]);
     expect(useStore.getState().workspaces[0].activePaneId).toBe('right');
     expect(h.focused).toEqual(['pty-r']);
     expect(marked()).toBeNull();
+  });
+
+  it('is typed as one path by the rules of that pane\'s shell, and one it cannot read is named instead', async () => {
+    (window as unknown as { electronAPI: { platform: string } }).electronAPI.platform = 'win32';
+    show(workspace('w', [leaf('left', [surface('git')]), leaf('right', [surface('cmd')])]));
+    shell = 'C:\\Program Files\\Git\\bin\\bash.exe';
+    paths = ['C:\\a\\report(1).txt', 'C:\\b.txt'];
+    await drop(pane('left'));
+    shell = 'C:\\Windows\\System32\\cmd.exe';
+    paths = ['C:\\a\\%PATH%.txt'];
+    await drop(pane('right'));
+    expect(typed()).toEqual([['pty-git', "'C:\\a\\report(1).txt' 'C:\\b.txt'"]]);
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('%PATH%.txt');
   });
 
   it('counts the header as part of the pane, and moves the mark with the pointer', () => {
@@ -141,40 +166,40 @@ describe('a file dropped on a pane', () => {
     expect(marked()).toBe('left');
   });
 
-  it('finds the pane in another workspace on the screen, which becomes the active one', () => {
+  it('finds the pane in another workspace on the screen, which becomes the active one', async () => {
     show(workspace('w1', [leaf('a', [surface('a')])]), workspace('w2', [leaf('b', [surface('b')]), leaf('c', [surface('c')])]));
     drag('dragover', pane('c'));
     expect(marked()).toBe('c');
-    drag('drop', pane('c'));
+    await drop(pane('c'));
     expect(typed()).toEqual([['pty-c', '"/tmp/a b.txt"']]);
     expect(useStore.getState().activeWorkspaceId).toBe('w2');
     expect(useStore.getState().workspaces[1].activePaneId).toBe('c');
   });
 
-  it('is a chip in that pane\'s own composer while it shows the chat', () => {
+  it('is a chip in that pane\'s own composer while it shows the chat', async () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r', { viewMode: 'chat' })])]));
     const take = vi.fn();
     const focus = vi.fn();
     undo.push(registerChatDropTarget('pty-r', take), registerChatInsertTarget('pty-r', { insert: () => true, focus }));
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     expect(take).toHaveBeenCalledWith(['/tmp/a b.txt']);
     expect(focus).toHaveBeenCalled();
     expect(typed()).toEqual([]);
   });
 
-  it('is uploaded by another PC\'s pane, which says so when it is not connected', () => {
+  it('is uploaded by another PC\'s pane, which says so when it is not connected', async () => {
     const mirror = surface('m', { ptyId: '', surfaceType: 'remote-terminal' });
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [mirror])]));
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     expect(h.notice).toHaveBeenCalledWith('not-connected', expect.any(String));
     const take = vi.fn();
     undo.push(registerMirrorDropTarget('m', take));
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     expect(take).toHaveBeenCalledWith(token);
     expect(typed()).toEqual([]);
   });
 
-  it('puts typing into another PC\'s terminal that an expanded work area had hidden', () => {
+  it('puts typing into another PC\'s terminal that an expanded work area had hidden', async () => {
     const offsetParent = vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get')
       .mockImplementation(function (this: HTMLElement) { return this.closest('[hidden]') ? null : document.body; });
     undo.push(() => offsetParent.mockRestore(), registerMirrorDropTarget('m', vi.fn()));
@@ -182,13 +207,13 @@ describe('a file dropped on a pane', () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', tabs, 'f')]));
     host.lastElementChild!.remove();
     act(() => root.render(createElement(ExpandedPane)));
-    drag('drop', pane('right', '.head'));
+    await drop(pane('right', '.head'));
     expect(document.activeElement).toBe(host.querySelector('textarea'));
   });
 
   it('waits for a chat composer that is not drawn yet, then is a chip there and takes the focus', async () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r', { viewMode: 'chat' })])]));
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     const [take, focus] = [vi.fn(), vi.fn()];
     undo.push(registerChatDropTarget('pty-r', take), registerChatInsertTarget('pty-r', { insert: () => true, focus }));
     await Promise.resolve();
@@ -202,7 +227,7 @@ describe('a file dropped on a pane', () => {
 
   it('leaves the focus alone when another pane is the active one by the time the composer is there', async () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r', { viewMode: 'chat' })])]));
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     act(() => { useStore.getState().focusPaneSurface('w', 'left', 'l'); });
     const [take, focus] = [vi.fn(), vi.fn()];
     undo.push(registerChatDropTarget('pty-r', take), registerChatInsertTarget('pty-r', { insert: () => true, focus }));
@@ -211,54 +236,54 @@ describe('a file dropped on a pane', () => {
     expect(focus).not.toHaveBeenCalled();
   });
 
-  it.each(['editor', 'diff', 'browser', 'placeholder'] as const)('is refused by a pane showing a %s: no mark, no drop, nothing in the focused pane', (surfaceType) => {
+  it.each(['editor', 'diff', 'browser', 'placeholder'] as const)('is refused by a pane showing a %s: no mark, no drop, nothing in the focused pane', async (surfaceType) => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r', { ptyId: '', surfaceType: surfaceType as Surface['surfaceType'] })])]));
     drag('dragover', pane('left'));
     expect(drag('dragover', pane('right')).dropEffect).toBe('none');
     expect(marked()).toBeNull();
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     expect(typed()).toEqual([]);
     expect(useStore.getState().workspaces[0].activePaneId).toBe('left');
   });
 
-  it('beside a file, goes to the terminal; the file and its tabs refuse it', () => {
+  it('beside a file, goes to the terminal; the file and its tabs refuse it', async () => {
     const file = surface('f', { ptyId: '', surfaceType: 'editor' });
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r'), file], 'f')]));
     expect(drag('dragover', pane('right', 'i')).dropEffect).toBe('none');
     expect(drag('dragover', pane('right', '[data-work-tabs]')).dropEffect).toBe('none');
     expect(drag('dragover', pane('right')).dropEffect).toBe('copy');
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     expect(typed()).toEqual([['pty-r', '"/tmp/a b.txt"']]);
   });
 
-  it('beside every pane, goes to the focused one, which is marked', () => {
+  it('beside every pane, goes to the focused one, which is marked', async () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r')])]));
     drag('dragover', '#sidebar');
     expect(marked()).toBe('left');
-    drag('drop', '#sidebar');
+    await drop('#sidebar');
     expect(typed()).toEqual([['pty-l', '"/tmp/a b.txt"']]);
   });
 
-  it('goes to the floating terminal while that is open', () => {
+  it('goes to the floating terminal while that is open', async () => {
     show(workspace('w', [leaf('left', [surface('l')])]));
     useStore.setState({ floatingPanePtyId: 'pty-float' });
     drag('dragover', '[data-floating-pane] b');
     expect(marked()).toBe(FLOATING_DROP_ID);
-    drag('drop', '[data-floating-pane] b');
+    await drop('[data-floating-pane] b');
     expect(typed()).toEqual([['pty-float', '"/tmp/a b.txt"']]);
     expect(h.focused).toEqual(['pty-float']);
   });
 
-  it.each(['git', 'fleet', 'schedules', 'remote', 'plugins', 'settings'] as const)('is refused on the %s page, which covers the panes', (appRoute) => {
+  it.each(['git', 'fleet', 'schedules', 'remote', 'plugins', 'settings'] as const)('is refused on the %s page, which covers the panes', async (appRoute) => {
     show(workspace('w', [leaf('left', [surface('l')])]));
     useStore.setState({ appRoute });
     expect(drag('dragover', '#sidebar').dropEffect).toBe('none');
     expect([overBots, marked()]).toEqual([false, null]);
-    drag('drop', '#sidebar');
+    await drop('#sidebar');
     expect(typed()).toEqual([]);
   });
 
-  it('is refused while another PC\'s workspace, or the question which one to open, covers the panes', () => {
+  it('is refused while another PC\'s workspace, or the question which one to open, covers the panes', async () => {
     show(workspace('w', [leaf('left', [surface('l')])]));
     const covers = [
       { activeRemoteKey: 'k', remoteWorkspaces: [{ key: 'k' }] as never },
@@ -268,26 +293,26 @@ describe('a file dropped on a pane', () => {
       useStore.setState(state);
       expect(drag('dragover', '#sidebar').dropEffect).toBe('none');
       expect(marked()).toBeNull();
-      drag('drop', '#sidebar');
+      await drop('#sidebar');
     }
     expect(typed()).toEqual([]);
   });
 
-  it('over a covering page still goes to the open floating terminal, and with the page inspector to the panes', () => {
+  it('over a covering page still goes to the open floating terminal, and with the page inspector to the panes', async () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r')])]));
     useStore.setState({ appRoute: 'git', floatingPanePtyId: 'pty-float' });
-    drag('drop', '[data-floating-pane] b');
+    await drop('[data-floating-pane] b');
     useStore.setState({ inspectModeActive: true });
-    drag('drop', pane('right'));
+    await drop(pane('right'));
     expect(typed().map(([pty]) => pty)).toEqual(['pty-float', 'pty-r']);
   });
 
-  it('on the Bots page goes to that page, which is told while files are over it', () => {
+  it('on the Bots page goes to that page, which is told while files are over it', async () => {
     show(workspace('w', [leaf('left', [surface('l')])]));
     useStore.setState({ appRoute: 'bots' });
     expect(drag('dragover', pane('left')).dropEffect).toBe('copy');
     expect([overBots, marked()]).toEqual([true, null]);
-    drag('drop', pane('left'));
+    await drop(pane('left'));
     expect(h.bots).toHaveBeenCalledWith(['/tmp/a b.txt'], token);
     expect(overBots).toBe(false);
     expect(typed()).toEqual([]);
