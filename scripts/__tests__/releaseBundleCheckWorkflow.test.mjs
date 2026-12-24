@@ -6,17 +6,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const RELEASE = fs
-  .readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.github', 'workflows', 'release.yml'),
-    'utf8',
-  )
+const workflow = (file) => fs
+  .readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.github', 'workflows', file), 'utf8')
   .replace(/\r\n/g, '\n');
+const RELEASE = workflow('release.yml');
 
 /** Each job's steps, as the text from one `      - ` to the next. */
-function jobs() {
+function jobs(text = RELEASE) {
   const out = [];
-  for (const job of RELEASE.split(/\n(?=  [a-z][\w-]*:\n)/).slice(1)) {
+  for (const job of text.split(/\n(?=  [a-z][\w-]*:\n)/).slice(1)) {
     const steps = job.split(/\n(?= {6}- )/).slice(1);
     out.push({ name: job.slice(2, job.indexOf(':')), steps });
   }
@@ -69,5 +67,18 @@ describe('release.yml bundle check', () => {
       }
     }
     expect(uploads).toBeGreaterThanOrEqual(6);
+  });
+});
+
+describe('ci.yml package steps', () => {
+  // The same build as release.yml's make steps: it ran out of heap on the
+  // 7 GB macOS runner once the default limit was not enough.
+  it('gives every step that packages the app the 4 GB heap limit, for the macOS job too', () => {
+    const ci = jobs(workflow('ci.yml'));
+    const steps = ci.flatMap((j) => j.steps).filter((s) => /\n {8}run: .*npm run (package|make)\b/.test(s));
+    expect(steps.length).toBeGreaterThan(0);
+    for (const s of steps) expect(s).toMatch(/\n {10}NODE_OPTIONS: --max-old-space-size=4096\n/);
+    // The macOS job runs the very steps of the Windows one.
+    expect(workflow('ci.yml')).toMatch(/\n {2}first-run-e2e-macos:\n[\s\S]*?\n {4}steps: \*first-run-steps\n/);
   });
 });
