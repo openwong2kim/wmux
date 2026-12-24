@@ -12,7 +12,7 @@ import { __resetConversationMarksForTesting, noteConversationSaved, setConversat
 import { LookAroundStore } from '../lookAround';
 import { setWakeQueue } from '../wakeQueue';
 import { handleLookSuggest } from '../../pipe/handlers/look.rpc';
-import { __resetFolderProbeForTesting, probeFolder } from '../folderProbe';
+import { __folderProbesWaitingForTesting, __resetFolderProbeForTesting, probeFolder } from '../folderProbe';
 
 const BOT = 'bot-0000000a';
 let dir: string;
@@ -155,6 +155,12 @@ describe('a read in a connected folder', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     expect(await look(dir)).toMatchObject({ ok: true });
     vi.mocked(Date.now).mockRestore();
+    // Nor does one that only waited its turn stay in line once its time is up.
+    const many = Array.from({ length: 9 }, () => look(folder.path, 1));
+    expect(__folderProbesWaitingForTesting(folder.path)).toBeGreaterThan(0);
+    await Promise.all(many);
+    expect(__folderProbesWaitingForTesting(folder.path)).toBe(0);
+    __resetFolderProbeForTesting();
     // A check of many files that took too long does not close the folder.
     expect(await probeFolder({ op: 'files', root: folder.path, paths: [], sizes: [] }, 1)).toEqual({ ok: false, code: 'timeout' });
     expect(await look(folder.path)).toMatchObject({ ok: true });
@@ -339,9 +345,31 @@ describe('what may be connected', () => {
 describe('the owner\'s handlers', () => {
   const sender = {} as never;
   let bot: BotProfile;
+  it('answers once a change is on disk; a write that fails takes nothing back, and is said', async () => {
+    vi.spyOn(await import('../../ipc/mainWindowSender'), 'isMainWindowSender').mockReturnValue(true);
+    let wrote: (ok: boolean) => void = () => undefined;
+    const gone = vi.fn();
+    const h = make({ saved: () => new Promise<void>((done, no) => { wrote = (ok) => (ok ? done() : no(new Error('disk'))); }), disconnected: gone });
+    const docs = path.join(dir, 'docs');
+    bot = { ...bot, connected: [{ path: docs, access: 'ask' }] };
+    let answered = false;
+    const set = h.set(sender, { botId: BOT, path: docs, noSearch: true }).finally(() => { answered = true; });
+    await Promise.resolve();
+    expect([bot.connected?.[0].noSearch, answered]).toEqual([true, false]);
+    wrote(true);
+    expect(await set).not.toHaveProperty('unsaved');
+    const off = h.disconnect(sender, { botId: BOT, path: docs });
+    // Closed, and its suggestions gone, before the disk answers.
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledWith(BOT, docs), { timeout: 1_000 });
+    wrote(false);
+    expect(await off).toMatchObject({ ok: true, folders: [], unsaved: true });
+    expect(bot.connected).toEqual([]);
+  });
+
   const make = (over: object = {}) => connectedFolderHandlers(() => ({}) as never, {
     bot: (id) => (id === BOT ? bot : null),
     save: (_id, folders) => { bot = { ...bot, connected: [...folders] }; return true; },
+    saved: async () => undefined,
     pick: async () => path.join(dir, 'docs'),
     // macOS' temp folder is a system place, so the rules of Linux here.
     places: () => ({ secrets: [], workRoots: [], platform: 'linux' }),

@@ -3591,6 +3591,8 @@ export const pl = {
   'bots.connected.hint': "Bot czyta w tych folderach i niczego w nich nie zmienia. Pliki ukryte, klucze i listy haseł pozostają zamknięte, choć po nazwie nie da się wykryć wszystkiego.",
   'bots.connected.add': "Połącz folder…",
   'bots.connected.failed': "Nie udało się. Spróbuj ponownie.",
+  'bots.connected.unsaved.disconnected': "Odłączono, ale wmux nie zdołał tego zapisać. Po ponownym uruchomieniu folder może być znów podłączony.",
+  'bots.connected.unsaved.changed': "Zmiana już działa, ale wmux nie zdołał jej zapisać. Po ponownym uruchomieniu może zostać cofnięta.",
   'bots.connected.rules': "Reguły",
   'bots.connected.rulesOf': "Reguły folderu {folder}",
   'bots.connected.disconnect': "Odłącz",

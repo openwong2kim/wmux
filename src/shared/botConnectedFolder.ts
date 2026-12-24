@@ -55,6 +55,8 @@ export type BotConnectedView =
       /** What the last connect should say: it is Downloads, so `outside` is
        *  on; it is a git repository, which has a place of its own. */
       note?: 'downloads' | 'repository';
+      /** In force now, but not on disk: a restart may undo it. */
+      unsaved?: true;
     }
   /** `lost`, from attach: the tokens main no longer knows (`error` may then
    *  be empty). */

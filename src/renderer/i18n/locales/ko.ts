@@ -3031,6 +3031,8 @@ export const ko = {
   'bots.connected.hint': "봇이 이 폴더를 읽기만 하고 바꾸지 않습니다. 숨김 파일, 키, 비밀번호 목록은 읽지 않지만, 이름만으로 모두 걸러낼 수는 없습니다.",
   'bots.connected.add': "폴더 연결…",
   'bots.connected.failed': "실패했습니다. 다시 시도하세요.",
+  'bots.connected.unsaved.disconnected': "연결을 해제했지만 저장하지 못했습니다. 다시 시작하면 폴더가 다시 연결될 수 있습니다.",
+  'bots.connected.unsaved.changed': "지금은 적용됐지만 저장하지 못했습니다. 다시 시작하면 이전 상태로 돌아갈 수 있습니다.",
   'bots.connected.rules': "규칙",
   'bots.connected.rulesOf': "{folder} 규칙",
   'bots.connected.disconnect': "연결 해제",

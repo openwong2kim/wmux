@@ -3646,6 +3646,8 @@ export const en = {
   'bots.connected.hint': "The bot reads in these folders and changes nothing there. Files with hidden names, keys and password lists stay closed, though names cannot catch everything.",
   'bots.connected.add': "Connect a folder…",
   'bots.connected.failed': "That did not work. Try again.",
+  'bots.connected.unsaved.disconnected': "Disconnected, but wmux could not save that. The folder may be connected again after a restart.",
+  'bots.connected.unsaved.changed': "This applies now, but wmux could not save it. It may be undone after a restart.",
   'bots.connected.rules': "Rules",
   'bots.connected.rulesOf': "Rules of {folder}",
   'bots.connected.disconnect': "Disconnect",

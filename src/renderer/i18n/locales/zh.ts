@@ -3765,6 +3765,8 @@ export const zh = {
   'bots.connected.hint': "机器人只读取这些文件夹，不做任何更改。隐藏文件、密钥和密码列表不会被读取，但仅凭名称无法识别全部。",
   'bots.connected.add': "连接文件夹…",
   'bots.connected.failed': "操作失败，请重试。",
+  'bots.connected.unsaved.disconnected': "已断开连接，但 wmux 未能保存。重启后该文件夹可能会重新连接。",
+  'bots.connected.unsaved.changed': "更改现已生效，但 wmux 未能保存。重启后可能会恢复原状。",
   'bots.connected.rules': "规则",
   'bots.connected.rulesOf': "{folder} 的规则",
   'bots.connected.disconnect': "断开连接",
