@@ -29,7 +29,8 @@ export interface UnsentPasteGate {
   held(sessionId: string): boolean;
   /** Right after each write the writer makes (the daemon counts it in the same tick). */
   wrote(sessionId: string): void;
-  record(sessionId: string, writer: string): void;
+  /** `text`: what it left, for the pane's chip only. */
+  record(sessionId: string, writer: string, text?: string): void;
 }
 
 /** A chat send refused while the pane is held: how the person clears it. */

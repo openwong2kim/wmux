@@ -4,16 +4,17 @@
  * to take it: not under a dialog, not once part of it is gone or something was added, not on a shell's line. The hold
  * (unsentPasteHold.ts) answers another question, whether wmux may type there, and ends with any key, a click included.
  *
- * A pane is read again only after it printed something.
+ * A pane is read again only after its mark changed.
  */
-import type { DeliveryPresence, ShownPaste } from '../shared/deliveryPresence';
+import type { ShownPaste } from '../shared/deliveryPresence';
 import { boxInput, frameShowsPaste, showsWholePaste, type DeliveryFrame, type PastedText } from './deliveryComposer';
 
 export interface UnsentBoxWatchDeps {
   frame(sessionId: string): Promise<DeliveryFrame | null>;
-  presence(sessionId: string, shown: ShownPaste): Promise<DeliveryPresence>;
-  /** Bytes the pane has printed; undefined: no session. */
-  printed(sessionId: string): number | undefined;
+  /** An Enter pressed in the pane now goes to an agent that submits it. */
+  takesEnter(sessionId: string, shown: ShownPaste): Promise<boolean>;
+  /** Changes whenever the pane printed something, or began or stopped taking keys; undefined: no session. */
+  mark(sessionId: string): string | undefined;
   onChange(sessionId: string, inBox: boolean): void;
   now?: () => number;
   /** Runs `fn` every `ms` until cancelled. */
@@ -22,20 +23,23 @@ export interface UnsentBoxWatchDeps {
 
 interface Watched {
   shown: ShownPaste;
+  /** Since when a readable box has not shown the text, before it was first seen. */
   since: number;
-  /** The pane's output at the last read that needs no second one. */
-  readAt?: number;
+  /** The pane's mark at the last read, and when that read is done again although the mark is the same. */
+  readAt?: { mark: string; again: number };
   inBox: boolean;
   /** The text was seen in the box; until then an agent slow to draw it is given FIRST_SEEN_MS. */
   seen: boolean;
-  /** Reads in a row that found another text, or none, in the box. */
-  missing: number;
+  /** Reads in a row that found the box empty. */
+  empty: number;
 }
 
 export const WATCH_TICK_MS = 1_000;
 export const FIRST_SEEN_MS = 60_000;
+/** How soon a covered box, or an agent that does not take an Enter, is asked again. */
+export const ASK_AGAIN_MS = 10_000;
 /** One read taken while the agent redraws can miss the text. */
-const MISSING_READS = 2;
+const EMPTY_READS = 2;
 
 const everyDefault = (fn: () => void, ms: number): (() => void) => {
   const timer = setInterval(fn, ms);
@@ -56,7 +60,7 @@ export class UnsentBoxWatch {
   /** A paste was left in the pane's box. */
   start(sessionId: string, shown: ShownPaste): void {
     const inBox = this.panes.get(sessionId)?.inBox === true;
-    this.panes.set(sessionId, { shown, since: this.now(), inBox, seen: false, missing: 0 });
+    this.panes.set(sessionId, { shown, since: this.now(), inBox, seen: false, empty: 0 });
     this.stop ??= (this.deps.every ?? everyDefault)(() => { void this.tick(); }, WATCH_TICK_MS);
   }
 
@@ -90,33 +94,33 @@ export class UnsentBoxWatch {
   }
 
   private async look(sessionId: string, watched: Watched): Promise<void> {
-    const printed = this.deps.printed(sessionId);
-    if (printed === undefined || (!watched.seen && this.now() - watched.since > FIRST_SEEN_MS)) {
+    const mark = this.deps.mark(sessionId);
+    if (mark === undefined || (!watched.seen && this.now() - watched.since > FIRST_SEEN_MS)) {
       if (this.panes.get(sessionId) === watched) this.end(sessionId);
       return;
     }
-    if (printed === watched.readAt) return;
+    if (watched.readAt?.mark === mark && this.now() < watched.readAt.again) return;
     const { shown } = watched;
     const pasted: PastedText = { probe: shown.shownProbe, lines: shown.shownLines, chars: shown.shownChars, ...(shown.shownText !== undefined ? { text: shown.shownText } : {}) };
     const frame = await this.deps.frame(sessionId).catch(() => null);
     const box = boxInput(frame);
     const whole = !!box?.text && frameShowsPaste(frame, pasted) && showsWholePaste(box.text, pasted);
-    const presence = whole ? await this.deps.presence(sessionId, shown).catch(() => null) : null;
+    const inBox = whole && (await this.deps.takesEnter(sessionId, shown).catch(() => false));
     if (this.panes.get(sessionId) !== watched) return;
-    // An agent in the middle of a turn takes the Enter too: it queues the message.
-    const inBox = !!presence && (presence.tier !== 'none' || presence.reason === 'agent-working');
     if (whole) watched.seen = true;
-    // No box to read (a dialog over it): nothing is known about the text, so it is looked for again.
-    watched.missing = box && !whole ? watched.missing + 1 : 0;
-    if (watched.seen && watched.missing >= MISSING_READS) {
+    // A dialog over the box: nothing is known about the text, however long it stays.
+    if (!box) watched.since = this.now();
+    watched.empty = box?.text === '' ? watched.empty + 1 : 0;
+    if (watched.seen && watched.empty >= EMPTY_READS) {
       this.end(sessionId);
       return;
     }
-    // Read again without new output only to confirm that the text is gone, or an agent that could not be read.
-    if (watched.missing === 0 && inBox === whole) watched.readAt = printed;
+    // The same mark needs no second read, except to be sure the box is empty, or for a box or an agent not ready yet.
+    // Something else in the box (the person's own words added to it) may still be taken out again: it is watched on.
+    const again = watched.empty > 0 ? 0 : !box || (whole && !inBox) ? this.now() + ASK_AGAIN_MS : Infinity;
+    watched.readAt = { mark, again };
     if (inBox === watched.inBox) return;
     watched.inBox = inBox;
     this.deps.onChange(sessionId, inBox);
   }
 }
-

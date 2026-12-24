@@ -503,9 +503,11 @@ describe('what the pane\'s chip is told', () => {
     let ended = false;
     let ticking = false;
     let reads = 0;
+    /** Whether the agent takes an Enter, and whether the pane's mark tells. */
+    const ready = { on: true, marked: '' };
     const frame = async () => { reads++; return box.frame(); };
     const watch = new UnsentBoxWatch({
-      frame, presence: (_id, shown) => box.presence({ phase: 'enter', ...shown }), printed: () => (ended ? undefined : box.output()),
+      frame, takesEnter: async () => ready.on, mark: () => (ended ? undefined : `${box.output()} ${ready.marked}`),
       onChange: (_id, inBox) => told.push(inBox), now: () => clock, every: () => { ticking = true; return () => { ticking = false; }; },
     });
     const holds = new UnsentPasteHolds({
@@ -514,7 +516,7 @@ describe('what the pane\'s chip is told', () => {
     });
     const ticks = async (n = 3) => { for (let i = 0; i < n; i++) { clock += 1_000; await watch.tick(); } };
     const leave = () => { box.paste(text); holds.wrote('p'); holds.record('p', 'main delivery', shownOf(text)); };
-    return { box, holds, watch, told, ticks, leave, ticking: () => ticking, reads: () => reads, end: () => { ended = true; } };
+    return { box, holds, watch, told, ready, ticks, leave, ticking: () => ticking, reads: () => reads, end: () => { ended = true; } };
   };
   const DIALOG = ['Do you want to proceed?', '❯ 1. Yes', '  2. No', '', 'Esc to cancel'];
 
@@ -585,6 +587,43 @@ describe('what the pane\'s chip is told', () => {
     never.box.text = '';
     await never.ticks(62);
     expect(never.ticking()).toBe(false);
+  });
+
+  it('a dialog that stays open for minutes does not end it', async () => {
+    const p = pane();
+    p.box.overlay = DIALOG;
+    p.leave();
+    await p.ticks(200);
+    p.box.overlay = null;
+    await p.ticks();
+    expect(p.told).toEqual([true]);
+  });
+
+  it('the person adds a word and takes it out again: said again', async () => {
+    const p = pane();
+    p.leave();
+    await p.ticks();
+    p.box.type(' and');
+    await p.ticks(5);
+    p.box.text = NUDGE;
+    await p.ticks();
+    expect(p.told).toEqual([true, false, true]);
+  });
+
+  it('an agent that does not take the Enter (a paused pane, a Codex turn): not said until it does; a refusal nothing tells of is asked again, seldom', async () => {
+    const p = pane();
+    p.leave();
+    await p.ticks();
+    p.ready.on = false;
+    p.ready.marked = 'paused';
+    await p.ticks();
+    expect(p.told).toEqual([true, false]);
+    const before = p.reads();
+    await p.ticks(30);
+    expect(p.reads() - before).toBeLessThanOrEqual(3);
+    p.ready.on = true;
+    await p.ticks(11);
+    expect(p.told).toEqual([true, false, true]);
   });
 
   it('taken back by wmux, the agent\'s exit or the session\'s end: gone at once', async () => {

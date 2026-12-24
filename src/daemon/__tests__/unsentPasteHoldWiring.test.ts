@@ -65,9 +65,11 @@ describe('unsent-paste hold daemon wiring', () => {
   });
 
   it('the box watch reads the pane itself, is told by the holds, and reaches main by event and session list', () => {
-    const watch = block('unsentBoxWatch = new UnsentBoxWatch({', 700);
+    const watch = block('unsentBoxWatch = new UnsentBoxWatch({', 1_100);
     expect(watch).toContain('frame: (id) => presenceDeps.frame(id),');
     expect(watch).toContain("onChange: (id, inBox) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { inBox } }),");
+    expect(watch).toContain('holdsInputMidTurn(presence.slug)');
+    expect(watch).toContain('${treePaused(id)}');
     expect(src).toContain('    watch: unsentBoxWatch,\n');
     expect(src).toContain('...(unsentBoxWatch?.inBox(s.id) ? { unsentInBox: true as const } : {})');
   });

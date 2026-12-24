@@ -225,8 +225,8 @@ import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
 import { isTaskState, TERMINAL_STATES, type AgentStatus, type Message, type Task } from '../shared/types';
 import { ProcessMonitor } from './ProcessMonitor';
 import { processHoldsForeground } from './agentForeground';
-import { PASTE_ID_MAX, SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
-import { deliveryPresence, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
+import { PASTE_ID_MAX, SHOWN_TEXT_MAX, shownOf, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
+import { deliveryPresence, holdsInputMidTurn, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
 import { startLoopSaturationMonitor } from './loopSaturation';
@@ -707,6 +707,11 @@ const paneLocks = new PaneDeliveryLocks({ log: (line) => log('info', line) });
 let unsentPasteHolds: UnsentPasteHolds | null = null;
 /** The panes whose input box shows such a paste now, for their chips (unsentBoxWatch.ts). */
 let unsentBoxWatch: UnsentBoxWatch | null = null;
+/** A writer that types its own text (a chat send, the channel wake nudge) left it in the box: no later delivery erases it, as its hold does not say what it was; the pane's chip does. */
+const recordUnsent = (id: string, writer: string, text?: string): void => {
+  unsentPasteHolds?.record(id, writer);
+  if (text) unsentBoxWatch?.start(id, shownOf(text));
+};
 /** Whether a pane holds a draft, the screen consulted (draftScreen.ts). */
 let draftOnScreen: DraftCheck | undefined;
 let headlessDeliveryRef: HeadlessDelivery | null = null;
@@ -5396,8 +5401,14 @@ function registerRpcHandlers(
   sessionManager.on('session:destroyed', (payload: { id: string }) => { heldAgentStamps.delete(payload.id); heldSessionStarts.delete(payload.id); });
   unsentBoxWatch = new UnsentBoxWatch({
     frame: (id) => presenceDeps.frame(id),
-    presence: (id, shown) => deliveryPresence(presenceDeps, id, undefined, { phase: 'enter', ...shown }),
-    printed: (id) => sessionManager.getSession(id)?.ringBuffer.totalBytesWritten,
+    takesEnter: async (id, shown) => {
+      const presence = await deliveryPresence(presenceDeps, id, undefined, { phase: 'enter', ...shown });
+      return presence.tier !== 'none' && !(holdsInputMidTurn(presence.slug) && presenceDeps.session(id)?.programWorking === true);
+    },
+    mark: (id) => {
+      const managed = sessionManager.getSession(id);
+      return managed && `${managed.ringBuffer.totalBytesWritten} ${treePaused(id)} ${presenceDeps.session(id)?.programWorking === true}`;
+    },
     onChange: (id, inBox) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { inBox } }),
   });
   unsentPasteHolds = new UnsentPasteHolds({
@@ -5885,7 +5896,7 @@ function registerRpcHandlers(
         return true;
       },
       paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),
-      unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+      unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
       emit: (id, data, clients) => {
         nativeChatBridge?.nudgeQueue(id);
         for (const client of clients) {
@@ -5984,7 +5995,7 @@ function registerRpcHandlers(
       return true;
     },
     paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),
-    unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+    unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
     receipts: chatSendReceipts,
     cancelReceipts: chatCancelReceipts,
     queue: chatQueue,
@@ -11627,7 +11638,7 @@ async function main(): Promise<void> {
       return () => paneLocks.release(id, token);
     },
     // #3393 — a pane holding an earlier paste left unsubmitted gets no nudge; a nudge left in the box records one.
-    unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+    unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
     unreadFor: (ws) => channelService.unreadFor(ws),
     // A nudge that never landed must not leave the message it announced sitting
     // at 'pending' forever — the push half used to drop that outcome on the
