@@ -65,7 +65,7 @@ import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
-import { parseOwnerAddresses, type OwnerAddresses } from './webAddresses';
+import { parseOwnerAddresses, type RoutineWeb, type OwnerAddresses } from './webAddresses';
 import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
 
 export const ROUTINES_VERSION = 1 as const;
@@ -435,7 +435,7 @@ export class RoutineStore {
    *  caller has checked that the bot runs a turn on the owner's words.
    *  `clientRoutineId` makes a create idempotent. `web`: the owner's addresses
    *  to keep with it, given those it has; the caller's, never the bot's. */
-  set(bot: { botId: string; workspaceId: string }, params: RoutineSetParams, web: (fields: RoutineFields, had?: OwnerAddresses) => OwnerAddresses | undefined = (_f, had) => had): RoutineResult {
+  set(bot: { botId: string; workspaceId: string }, params: RoutineSetParams, web: (fields: RoutineFields, had?: OwnerAddresses) => RoutineWeb = (_f, had) => had): RoutineResult {
     const p = (params ?? {}) as Partial<RoutineSetParams>;
     const f = this.fields(params);
     if (!f.ok) return f;
@@ -451,6 +451,7 @@ export class RoutineStore {
       if (!r || r.botId !== bot.botId || r.author === 'owner') return { ok: false, code: 'not_found', message: `you have no routine ${String(p.routineId)}` };
       if (r.state === 'done' && this.atCap(bot.botId)) return tooMany();
       const kept = web(f.fields, r.web);
+      if (kept && 'tooMany' in kept) return bad(kept.tooMany);
       if (kept) r.web = kept;
       this.change(r, f.fields, { kind: 'bot', workspaceId: r.workspaceId, botId: r.botId });
       return { ok: true, routine: publicCopy(r) };
@@ -461,6 +462,7 @@ export class RoutineStore {
     }
     if (this.atCap(bot.botId)) return tooMany();
     const kept = web(f.fields);
+    if (kept && 'tooMany' in kept) return bad(kept.tooMany);
     const r: StoredRoutine = {
       id: this.newId(),
       botId: bot.botId,

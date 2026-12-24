@@ -289,7 +289,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     // P4 token lifecycle contract: mint at construction, revoke at dispose.
     // My Hermes: the bot's token reaches room.post only (RpcRouter), and
     // its MCP child lists room_post only.
-    this._commanderToken = deps.bot ? mintBotToken(deps.bot.binding, deps.hermes?.mode === 'own' ? 'room-post' : undefined) : mintCommanderToken(this._workspaceId);
+    this._commanderToken = deps.bot ? mintBotToken(deps.bot.binding, deps.hermes?.mode === 'own' ? 'room-post' : 'no-web') : mintCommanderToken(this._workspaceId);
   }
 
   get sessionId(): string | null {
@@ -703,7 +703,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       // One hand-off per MCP child: every session/new or session/load starts one.
       // Hermes starts this command twice per session (discovery, then its
       // turns), so the file stays until dispose.
-      const handoff = writeBotTokenHandoff(this.deps.bot.binding, this._commanderToken, { dir: this.deps.bot.wmuxDir, keep: !!this.deps.hermes, ...(this.own() ? { surface: 'room-post' as const } : {}) });
+      const handoff = writeBotTokenHandoff(this.deps.bot.binding, this._commanderToken, { dir: this.deps.bot.wmuxDir, keep: !!this.deps.hermes, surface: this.own() ? 'room-post' : 'no-web' });
       this.handoffs.push(handoff);
       return [
         {
