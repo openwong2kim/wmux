@@ -45,6 +45,8 @@ const STDERR_TAIL_BYTES = 4096;
 const IDLE_KILL_GRACE_MS = 5_000;
 /** dispose() mid-input: time for the helper's release-on-EOF before the kill. */
 const DISPOSE_RELEASE_GRACE_MS = 200;
+/** A Windows helper that agents used while the person was away: time to give them the front back on EOF. */
+const AWAY_GRACE_MS = 300;
 /** Background releases in a row before waiting for the next request to retry. */
 const MAX_BACKGROUND_RELEASES = 3;
 /** Release attempts (each on a fresh helper) before a control request fails closed. */
@@ -92,6 +94,8 @@ interface Pending {
 interface Running {
   child: ChildProcessWithoutNullStreams;
   hello: HelperHello;
+  /** Agents used it while the person was away (protocol `awayMs`). */
+  away?: boolean;
 }
 
 /** A request that may leave keys or buttons down if it is cut off. */
@@ -300,6 +304,8 @@ export class HelperProcess {
     const held = pending !== null && holdsInput(pending.method) ? releaseSpecFor(pending.method, pending.params) : null;
     if (pending) this.failPending(error);
     if (this.running?.child === child) {
+      // On macOS the kill is a signal, and the helper does it on that.
+      if (this.running.away && this.running.hello.os === 'win32') graceMs = Math.max(graceMs, AWAY_GRACE_MS);
       this.running = null;
       this.clearIdle();
     }
@@ -561,6 +567,7 @@ export class HelperProcess {
 
   private send(running: Running, method: HelperMethod, params: unknown): Promise<unknown> {
     this.clearIdle();
+    if ((params as { awayMs?: number }).awayMs) running.away = true;
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       const timeoutMs = this.opts.timeoutFor?.(method) ?? defaultTimeout(method);
@@ -611,6 +618,8 @@ export class HelperProcess {
 
   private armIdle(): void {
     this.clearIdle();
+    // It gives the person the front back when they return, however late.
+    if (this.running?.away) return;
     const idleMs = this.opts.idleExitMs ?? HELPER_IDLE_EXIT_MS;
     this.idleTimer = setTimeout(() => {
       if (!this.pending) {
