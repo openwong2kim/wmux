@@ -53,6 +53,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('a browser tab behind another one', () => {
+  it('leaves the layout, a bot\'s own tab only the view: its worker goes on in it', () => {
+    const styleOf = (partition: string, isActive: boolean) => {
+      render(React.cloneElement(panel(partition), { isActive }));
+      const { display, visibility } = (container.firstElementChild as HTMLElement).style;
+      act(() => { root.unmount(); });
+      return [display, visibility];
+    };
+    expect(styleOf('persist:wmux-default', false)).toEqual(['none', '']);
+    expect(styleOf('persist:wmux-bot-0000beef', false)).toEqual(['flex', 'hidden']);
+    expect(styleOf('persist:wmux-bot-0000beef', true)).toEqual(['flex', '']);
+    render(panel('persist:wmux-default'));
+  });
+});
+
 describe('private BrowserPanel waits for a pending session wipe', () => {
   it('mounts the webview only after the in-flight clear resolves', async () => {
     let finish!: () => void;

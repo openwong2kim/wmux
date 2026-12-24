@@ -44,6 +44,10 @@ describe('bot fan-out presets', () => {
     expect(prompt).toContain('no push and no pull request');
   });
 
+  it('the browser worker hands every press that buys to the owner, a saved card included; so does the bot\'s own text', () => {
+    expect(BOT_FANOUT_PRESETS.browser.workerPrompt({})).toMatch(/Every press that buys, orders, subscribes[^\n]*also where no card is asked for[^\n]*browser_request_help/);
+  });
+
   it('verify refuses a missing, non-detached or non-commit checkout', () => {
     expect(botPresetCheckoutRefusal('verify', { sha: SHA, detached: true })).toBeNull();
     expect(botPresetCheckoutRefusal('verify', { sha: SHA, detached: true, fetchRef: 'pull/3/head' })).toBeNull();

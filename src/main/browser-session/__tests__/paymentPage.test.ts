@@ -9,10 +9,10 @@ describe('payment addresses', () => {
     for (const url of [
       'https://js.stripe.com/v3/elements-inner-card-abc.html#x', 'https://js.stripe.com/v3/elements-inner-payment-abc.html', 'https://checkout.stripe.com/c/pay/cs_1',
       'https://www.paypal.com/checkoutnow?token=1', 'https://assets.braintreegateway.com/web/3.9/html/hosted-fields-frame.min.html', 'https://checkoutshopper-live.adyen.com/checkoutshopper/securedfields/x/3/securedFields.html',
-      'https://payment-widget.tosspayments.com/', 'https://stdpay.inicis.com/pay', 'https://PAY.naver.com./x',
+      'https://payment-widget.tosspayments.com/', 'https://stdpay.inicis.com/pay', 'https://PAY.naver.com./x', 'https://pay.google.com/gp/p/ui/pay?x=1',
     ]) expect(isPaymentAddress(url), url).toBe(true);
     for (const url of [
-      'https://js.stripe.com/v3/controller-abc.html', 'https://js.stripe.com/v3/m-outer-abc.html', 'https://m.stripe.network/inner.html', 'https://www.paypal.com/kr/home',
+      'https://js.stripe.com/v3/controller-abc.html', 'https://js.stripe.com/v3/m-outer-abc.html', 'https://m.stripe.network/inner.html', 'https://www.paypal.com/kr/home', 'https://www.paypal.com/smart/buttons?x=1', 'https://pay.google.com/gp/p/ui/payframe?origin=x', 'https://js.stripe.com/v3/elements-inner-express-checkout-a.html',
       'https://notinicis.com/', 'https://inicis.com.evil.example/', 'https://shop.example/?u=https://checkout.stripe.com/', 'about:blank', '', 'data:text/html,checkout.stripe.com',
     ]) expect(isPaymentAddress(url), url).toBe(false);
   });

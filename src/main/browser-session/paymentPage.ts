@@ -14,16 +14,18 @@ import { evaluateInFrame, listChildFrames } from './frameAccess';
 /** Hosts whose pages and frames are payment forms (each with its subdomains). */
 const PAYMENT_HOSTS: readonly string[] = [
   'checkout.stripe.com', 'buy.stripe.com', 'invoice.stripe.com',
-  'pay.google.com', 'payments.amazon.com', 'pay.shopify.com', 'checkout.shopifycs.com', 'checkout.pci.shopifyinc.com',
+  'payments.amazon.com', 'pay.shopify.com', 'checkout.shopifycs.com', 'checkout.pci.shopifyinc.com',
   'frames.checkout.com', 'pci-connect.squareup.com', 'js.verygoodvault.com', 'checkout.paddle.com', 'buy.paddle.com',
   'pay.toss.im', 'tosspayments.com', 'online-pay.kakaopay.com', 'pay.naver.com', 'inicis.com', 'nicepay.co.kr', 'kcp.co.kr', 'danalpay.com', 'eximbay.com',
 ];
 
 /** Hosts that also serve other things: the paths that are payment forms. */
 const PAYMENT_PATHS: ReadonlyArray<readonly [host: string, path: RegExp]> = [
-  // Every page of a site that loads Stripe holds its unseen controller frames.
-  ['js.stripe.com', /\/(?:elements-inner-(?:card|payment|cvc|express-checkout|easel|iban|expiry)|embedded-checkout)/i],
-  ['paypal.com', /^\/(?:checkoutnow|checkoutweb|webapps\/hermes|smart\/(?:buttons?|card|checkout|menu))/i],
+  // Shops load these on every page, with unseen frames of their own or a pay
+  // button beside the goods: only the forms count.
+  ['pay.google.com', /^\/gp\/[a-z]\/ui\/pay(?:\/|$)/i],
+  ['js.stripe.com', /\/(?:elements-inner-(?:card|payment|cvc|iban|expiry)|embedded-checkout)/i],
+  ['paypal.com', /^\/(?:checkoutnow|checkoutweb|webapps\/hermes|smart\/(?:card|checkout))/i],
   ['braintreegateway.com', /hosted-fields-frame/i],
   ['adyen.com', /securedfields/i],
   ['squarecdn.com', /card-element|card-wrapper/i],

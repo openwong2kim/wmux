@@ -2,6 +2,7 @@
 // merge-lane guard's own stages (botWorkerMergeGuard.ts): the settings file
 // it writes, what refuses a launch, a resume and a re-fire, the platform's
 // strength, the off switch and the self-test.
+import { BROWSER_WORKER_TOOLS } from '../../../shared/botBrowser';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -323,7 +324,8 @@ describe.skipIf(isWin)('a resume and a re-fire keep the fence', () => {
       expect(l).toContain('mcp__wmux__terminal_send');
       expect(mcpOf(l)).toMatchObject({ env: { WMUX_BROWSER_WORKER: '1' }, args: ['/opt/wmux/mcp/index.js'] });
       expect(gateOf(l)).toHaveLength(1);
-      expect(denied(l)).toEqual(expect.arrayContaining(['Bash', 'Read', 'Write', 'WebFetch']));
+      expect(denied(l)).toEqual(expect.arrayContaining(['Bash', 'Read', 'Write', 'WebFetch', 'mcp__wmux__browser_repl', 'mcp__wmux__browser_evaluate', 'mcp__wmux__repl_run', 'mcp__wmux__computer', 'mcp__wmux__terminal_send']));
+      for (const t of BROWSER_WORKER_TOOLS) expect(denied(l)).not.toContain(`mcp__wmux__${t}`);
     }
     const other = launch(false);
     expect(other).toContain('mcp__wmux__browser_*');

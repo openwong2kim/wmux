@@ -229,6 +229,7 @@ const BROWSER_PROMPT = (): string => [
   '',
   'What the owner does, not you:',
   '- Paying. On a page that takes a card wmux refuses your clicks and typing and asks the owner to finish there. Wait for them, then go on from the page they leave.',
+  '- Every press that buys, orders, subscribes or confirms a payment, also where no card is asked for (the site may keep one, and wmux may not notice): ask with `browser_request_help` before that button, saying what it would buy and for how much.',
   '- Signing in, a code from a phone or an email, a CAPTCHA, a consent only a person can give, a sign-in window that does not open for you, and a part of a page you cannot get into: ask with `browser_request_help`, saying what you need, and go on when they are done. Passwords are typed by the owner, in the page.',
   '- When nobody answers, or the owner takes the tab over, report input_required and say where you stopped.',
   '',

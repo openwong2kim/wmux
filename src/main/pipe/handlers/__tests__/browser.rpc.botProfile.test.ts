@@ -248,6 +248,21 @@ describe('a browser worker\'s tabs', () => {
       expect(result(await send(OWNER, 'browser.evaluate', { expression: '1', surfaceId: 'owners' }))).toMatchObject({ value: 'the page' });
     });
 
+    it('while the owner pays, the worker neither leaves, closes nor opens over that page', async () => {
+      takesPayment(true);
+      await send(WORKER, 'browser.type.cdp', { text: 'x', surfaceId: 'own' });
+      sendToRendererMock.mockClear();
+      sendToRendererMock.mockImplementation(async (_w: unknown, m: string, p?: { action?: string }) => (m === 'browser.tabs' && p?.action === 'list' ? { ok: true, action: 'list', tabs: [{ surfaceId: 'own', url: 'u', botId: BOT }] } : { ok: true }));
+      const calls: Array<[string, Record<string, unknown>]> = [
+        ['browser.navigate', { url: 'https://a.example', surfaceId: 'own' }], ['browser.goBack', { surfaceId: 'own' }], ['browser.close', { surfaceId: 'own' }], ['browser.close', {}],
+        ['browser.tabs', { action: 'close', surfaceId: 'own' }], ['browser.open', { url: 'https://a.example', openerKey: 'k' }], ['browser.open', { url: 'https://a.example' }],
+      ];
+      for (const [method, params] of calls) expect(JSON.stringify(await send(WORKER, method, params)), `${method} ${JSON.stringify(params)}`).toContain('BROWSER_PAYMENT_PAGE');
+      expect(sendToRendererMock.mock.calls.filter(([, m, p]) => !(m === 'browser.tabs' && p.action === 'list') && m !== 'surface.focus')).toEqual([]);
+      await help.resolveFromRenderer(help.listPending()[0].requestId, 'continued');
+      expect(error(await send(WORKER, 'browser.goBack', { surfaceId: 'own' }))).not.toContain('BROWSER_PAYMENT_PAGE');
+    });
+
     // What each look at the page finds, in turn (the last one stays).
     const looks = (...found: Array<{ card: string; ageMs: number }>) => contents.get(1)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => {
       if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } };
@@ -285,6 +300,26 @@ describe('a browser worker\'s tabs', () => {
       contents.get(1)!.debugger.sendCommand.mockImplementation(async () => { throw new Error('gone'); });
       expect(error(await send(WORKER, 'browser.type.cdp', { text: 'x', surfaceId: 'own' }))).toContain('BROWSER_PAGE_BUSY');
     });
+  });
+
+  it('does not open over a tab the owner has taken', async () => {
+    held = ['own'];
+    sendToRendererMock.mockImplementation(async (_w: unknown, m: string) => (m === 'browser.tabs' ? { ok: true, action: 'list', tabs: [{ surfaceId: 'own', url: 'u', botId: BOT }] } : { ok: true }));
+    for (const params of [{ openerKey: 'k' }, {}]) expect(error(await send(WORKER, 'browser.open', { url: 'https://a.example', ...params }))).toContain('own is held');
+    expect(sendToRendererMock.mock.calls.every(([, m]) => m === 'browser.tabs')).toBe(true);
+  });
+
+  it('neither acts nor looks where a link led to an address it may not open; it may leave', async () => {
+    contents.get(1)!.getURL = () => 'http://10.0.0.7/admin';
+    vi.mocked(validateResolvedNavigationUrl).mockImplementation(async (url) => (String(url).startsWith('http://10.') ? { valid: false, reason: 'private address' } : { valid: true }) as never);
+    try {
+      for (const [method, params] of [['browser.evaluate', { expression: '1' }], ['browser.screenshot', {}], ['browser.type.cdp', { text: 'x' }]] as const) {
+        expect(error(await send(WORKER, method, { ...params, surfaceId: 'own' })), method).toContain('BROWSER_ADDRESS_REFUSED');
+      }
+      expect(error(await send(WORKER, 'browser.goBack', { surfaceId: 'own' }))).not.toContain('BROWSER_ADDRESS_REFUSED');
+    } finally {
+      vi.mocked(validateResolvedNavigationUrl).mockImplementation(async () => ({ valid: true }) as never);
+    }
   });
 
   it('every method it has either needs no tab, or never lands on another one', async () => {

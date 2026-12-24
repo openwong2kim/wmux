@@ -27,9 +27,9 @@
 //  - of two `--settings` flags the last one wins: a line carries exactly one.
 
 import crypto from 'node:crypto';
-import { BOT_WORKER_DENY } from './botWorkerGuard';
+import { BOT_WORKER_DENY, WORKER_FENCE_REFUSED_WMUX_TOOLS } from './botWorkerGuard';
 import type { Connector } from './botConnector';
-import { BROWSER_WORKER_ENV } from './botBrowser';
+import { BROWSER_WORKER_ENV, BROWSER_WORKER_REFUSED_TOOLS } from './botBrowser';
 import { tokenize } from './agentResume';
 import { splitModelEnvMarker } from './workerLaunch';
 import { stripPromptFileArgument } from './promptFileArgument';
@@ -189,7 +189,9 @@ export function buildWorkerSettings(
     hooks.unshift({ matcher: '.*', hooks: [{ type: 'command', command: gateway.gateCommand, timeout: gateway.gateTimeout }] });
   }
   if (browser) {
-    // Denied by name too, so that a gate that did not run leaves no shell.
+    // Denied by name too, so that a gate that did not run leaves no shell, no
+    // scripts and no other way to the computer.
+    deny.push(...new Set([...BROWSER_WORKER_REFUSED_TOOLS.map((n) => `mcp__wmux__${n}`), ...WORKER_FENCE_REFUSED_WMUX_TOOLS]));
     deny.push('Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'Agent');
     hooks.unshift({ matcher: '.*', hooks: [{ type: 'command', command: browser.gateCommand, timeout: browser.gateTimeout }] });
   }

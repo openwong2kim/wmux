@@ -15,6 +15,7 @@ import { holderCounts, liveHolders } from './workerHolders';
 import { getFanOutGuards } from '../worktask/fanoutGuards';
 import type { LedgerEntry } from '../../shared/ledger';
 import { BROWSER_PRESET } from '../../shared/botBrowser';
+import { isTaskEnded } from '../connectors/workerGateway';
 import type { Fact } from '../../shared/facts';
 
 /** The verify tasks among `taskIds` whose verdict.recorded fact (naming the
@@ -102,4 +103,13 @@ export function hasBrowserTask(botId: string, except?: string): boolean {
     preset === BROWSER_PRESET && bot === botId && id !== except;
   return getTaskLedger().list({ openOnly: true }).some((r) => mine(r.id, r.dispatch?.preset, r.dispatch?.origin.botId))
     || (liveHolders()?.holders ?? []).some((h) => h.state !== 'free' && mine(h.taskId, h.preset, h.botId));
+}
+
+/** Why a browser task's worker may not start again, or null; null for any
+ *  other task. Main answers no browser call for an ended task. Pure. */
+export function browserResumeRefusal(row: Pick<LedgerEntry, 'status' | 'dispatch'>, browserOn: boolean, another: () => boolean): string | null {
+  if (row.dispatch?.preset !== BROWSER_PRESET) return null;
+  if (isTaskEnded(row.status)) return 'this browser task has ended, and an ended one has no browser; start a new browser task';
+  if (!browserOn) return 'the bot\'s browser is off; turn it on in the bot\'s settings, then resume';
+  return another() ? 'another browser task of this bot is open, and a bot runs one at a time' : null;
 }

@@ -125,7 +125,8 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
   // would take this tab's cookies with it. A bot's tab waits for main's bot
   // list. Normal tabs never wait.
   const isPrivate = isPrivateBrowserPartition(partition);
-  const [sessionReady, setSessionReady] = useState(() => (isPrivate ? isPrivateSessionReady() : !botOfBrowserPartition(partition) || isBotTabsReady()));
+  const isBotTab = botOfBrowserPartition(partition) !== null;
+  const [sessionReady, setSessionReady] = useState(() => (isPrivate ? isPrivateSessionReady() : !isBotTab || isBotTabsReady()));
   useEffect(() => {
     if (sessionReady) return;
     let alive = true;
@@ -664,7 +665,10 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
       style={{
         position: 'absolute',
         inset: 0,
-        display: (visible ?? isActive) ? 'flex' : 'none',
+        display: (visible ?? isActive) || isBotTab ? 'flex' : 'none',
+        // A bot's worker goes on in its tab behind another one: the page keeps
+        // its size (as WorkspaceViewport does for the whole workspace).
+        ...(!(visible ?? isActive) && isBotTab ? { visibility: 'hidden' as const } : {}),
       }}
     >
       {/* Title bar strip showing page title */}

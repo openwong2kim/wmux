@@ -93,7 +93,7 @@ import { getWorkerSlots, launchPaneOwner, setReclaimedPaneSource, taskOfPane } f
 import { holderInputsRevision, onHolderInputsChanged } from './holderInputs';
 import { holderChangeNotice, holderCounts, liveHolders, setHolderSource, type HolderSnapshot, type WorkerHolder } from './workerHolders';
 import { getVerdictedTasks } from './verdictedTasks';
-import { hasBrowserTask, verdictedTaskIds } from './openBotWorkers';
+import { browserResumeRefusal, hasBrowserTask, verdictedTaskIds } from './openBotWorkers';
 import type { FanOutService } from '../worktask/FanOutService';
 import { sendToRenderer } from '../pipe/handlers/_bridge';
 import { respawnWorkerMode } from '../../shared/workerLaunch';
@@ -655,9 +655,8 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
         return typed;
       },
       browserRefusal: (taskId, botId) => {
-        if (ledger.get(taskId)?.dispatch?.preset !== BROWSER_PRESET) return null;
-        if (!getBotStore()?.get(botId)?.browser?.enabled) return 'the bot\'s browser is off; turn it on in the bot\'s settings, then resume';
-        return hasBrowserTask(botId, taskId) ? 'another browser task of this bot is open, and a bot runs one at a time' : null;
+        const row = ledger.get(taskId);
+        return row ? browserResumeRefusal(row, getBotStore()?.get(botId)?.browser?.enabled === true, () => hasBrowserTask(botId, taskId)) : null;
       },
       folderTrustRefusal: (sessionId) => folderTrustLaunchRefusal(daemon(), sessionId, 'bot worker resume line', { refuseUnknown: true, budgetMs: FOLDER_TRUST_DELIVERY_BUDGET_MS }),
       // The guard decides whether the line is fenced, with the fence support
