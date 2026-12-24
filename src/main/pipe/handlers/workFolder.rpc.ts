@@ -111,7 +111,8 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
   };
   const rootView = (): BotWorkRootView => {
     try {
-      return { ok: true, path: botWorkRoot(undefined, undefined, deps.wmuxDir()), chosen: readRootChoice(deps.wmuxDir()).root !== null };
+      const root = botWorkRoot(undefined, undefined, deps.wmuxDir());
+      return { ok: true, path: root, shown: homeShortPath(root, os.homedir()), chosen: readRootChoice(deps.wmuxDir()).root !== null };
     } catch {
       return { ok: false, error: 'The place of the bots\' files could not be read.' };
     }
@@ -146,7 +147,7 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
       const n = named(e, req);
       if ('error' in n) return n;
       const folder = n.bot.folder?.path ?? null;
-      return { ok: true, available: n.bot.engine.kind === 'claude-sdk', path: folder, kept: keptVersions(deps.wmuxDir(), n.bot.id, folder) };
+      return { ok: true, available: n.bot.engine.kind === 'claude-sdk', path: folder, ...(folder ? { shown: homeShortPath(folder, os.homedir()) } : {}), kept: keptVersions(deps.wmuxDir(), n.bot.id, folder) };
     },
     open: async (e: Sender, req: unknown): Promise<BotWorkFolderSimpleResult> => {
       const n = withFolder(e, req);

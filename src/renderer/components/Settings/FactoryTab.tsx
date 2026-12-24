@@ -1065,7 +1065,7 @@ export function FactoryTab({ settingsPort, botPort, pickFolder, claudeAuthPort }
         <SettingRow id="factoryverifierownprs" label={t('settings.factory.verifierOwnPrs')} description={t('settings.factory.verifierOwnPrsDesc')}>
           <Switch checked={settings?.verifierOnOwnerPrs === true} disabled={off} onCheckedChange={(v) => void patch({ verifierOnOwnerPrs: v })} />
         </SettingRow>
-        <SettingRow id="factorybotroot" label={t('bots.root.label')} description={t('bots.root.desc')}>
+        <SettingRow id="factorybotroot" label={t('bots.root.label')} description={t('bots.root.desc')} layout="stacked">
           <BotRootSetting t={t} disabled={off} />
         </SettingRow>
         <SettingRow id="factorycommandreviewer" label={t('bots.commands.reviewerSetting')}>

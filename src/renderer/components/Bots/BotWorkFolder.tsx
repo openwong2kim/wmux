@@ -109,7 +109,7 @@ export function BotWorkFolder({ botId, name, t, Row, port: p = getBotWorkFolderP
   return (
     <Row label={t('bots.folder.label')} testId="work-folder" hint={t('bots.folder.hint')}>
       <div className="flex items-center gap-2" data-bot-work-folder>
-        <span className={`min-w-0 flex-1 truncate text-[12px] ${view.path || next ? 'font-mono text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`} title={view.path ?? t('bots.folder.none')}>{view.path ?? next ?? t('bots.folder.none')}</span>
+        <span className={`min-w-0 flex-1 truncate text-[12px] ${view.path || next ? 'font-mono text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`} title={view.path ?? t('bots.folder.none')}>{view.shown ?? view.path ?? next ?? t('bots.folder.none')}</span>
         <Button size="sm" variant="secondary" disabled={busy} data-testid="bot-work-folder-open" onClick={() => act(() => p.open(botId), t('bots.folder.openFailed'))}>{t('bots.folder.open')}</Button>
       </div>
       {view.kept.length > 0 && (

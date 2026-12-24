@@ -71,6 +71,8 @@ export type BotWorkFolderView =
       available: boolean;
       /** Null: none was needed yet. */
       path: string | null;
+      /** `path` for showing: the home folder is `~`. */
+      shown?: string;
       /** Newest first; not what a file holds now. */
       kept: KeptFileView[];
     }
@@ -94,7 +96,7 @@ export type BotWorkFolderPutResult =
 /** `path` is for showing: the home folder is `~`. */
 export type BotWorkPreview = { ok: true; path: string } | { ok: false; error: string };
 
-export type BotWorkRootView = { ok: true; path: string; chosen: boolean } | { ok: false; error: string };
+export type BotWorkRootView = { ok: true; path: string; shown?: string; chosen: boolean } | { ok: false; error: string };
 
 export type BotWorkFolderSimpleResult = { ok: true } | { ok: false; error: string };
 

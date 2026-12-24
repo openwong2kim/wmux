@@ -33,12 +33,12 @@ export function BotRootSetting({ t, disabled }: { t: T; disabled: boolean }): Re
   useEffect(() => run(bridge()?.root), []);
   return (
     <div className="min-w-0" data-bot-root-setting>
-      <div className="flex items-center justify-end gap-2">
-        <span className="min-w-0 truncate font-mono text-[12px] text-[var(--text-main)]" title={view?.path}>{view?.path ?? ''}</span>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--text-main)]" title={view?.path}>{view?.shown ?? view?.path ?? ''}</span>
         {view?.chosen && <Button size="sm" variant="ghost" disabled={disabled || busy} data-testid="bot-root-reset" onClick={() => run(bridge()?.resetRoot)}>{t('bots.root.reset')}</Button>}
         <Button size="sm" variant="secondary" disabled={disabled || busy} data-testid="bot-root-choose" onClick={() => run(bridge()?.chooseRoot)}>{t('bots.root.choose')}</Button>
       </div>
-      {error && <p role="alert" className="mt-1 text-right text-[11px] text-[var(--accent-red)]">{error}</p>}
+      {error && <p role="alert" className="mt-1 text-[11px] text-[var(--accent-red)]">{error}</p>}
     </div>
   );
 }
