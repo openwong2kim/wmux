@@ -319,7 +319,8 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   const engineUnanswered = !!engine.readiness && readiness === null;
   // Start and Add a team also wait for main's repository answer (a bot made
   // before it would miss the workspace's repository).
-  const startable = !busy && !blocked && !engineText && !engineUnanswered && !repo.pending;
+  // Start waits too while a picked folder is looked at.
+  const startable = !busy && !folders.busy && !blocked && !engineText && !engineUnanswered && !repo.pending;
   // Add a team: the five team bots here at once, with no name to type; the
   // same readiness as Start, and its lead's chat opens.
   const teamable = !busy && !!workspace && !!botPort.createTeam && !engineText && !engineUnanswered && !repo.pending;

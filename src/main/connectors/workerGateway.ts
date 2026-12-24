@@ -577,9 +577,9 @@ export const WORKER_FOLDER_CONFIG_NAMES: readonly string[] = ['.claude', '.mcp.j
  *  variable but a harmless few unset for its commands, the bearers among
  *  them), writing and reading only in its task folder and its temp folder.
  *  `env` is a superset of the pane's variables (unsetting an absent name is
- *  harmless). */
-export function workerGatewaySandbox(input: { cwd: string; tmpDir?: string; wmuxDir: string; env: Readonly<Record<string, string | undefined>> }): Record<string, unknown> {
-  const base = botSandboxSettings({ botDir: input.cwd, wmuxDir: input.wmuxDir, env: input.env });
+ *  harmless). `closed`: the folders connected to any bot, read by no command. */
+export function workerGatewaySandbox(input: { cwd: string; tmpDir?: string; closed?: readonly string[]; wmuxDir: string; env: Readonly<Record<string, string | undefined>> }): Record<string, unknown> {
+  const base = botSandboxSettings({ botDir: input.cwd, closed: input.closed, wmuxDir: input.wmuxDir, env: input.env });
   const dirs = [path.resolve(input.cwd), ...(input.tmpDir && path.isAbsolute(input.tmpDir) ? [path.resolve(input.tmpDir)] : [])];
   // What claude reads from its folder (project settings, MCP servers,
   // memory) is never written by the worker's commands.

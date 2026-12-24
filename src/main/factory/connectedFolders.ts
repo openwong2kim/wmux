@@ -168,15 +168,19 @@ export async function decideConnectedRead(toolName: string, input: Record<string
 
   const late = refusal();
   if (late) return no(late);
-  try {
-    // Before the read, and on disk: a restart must not lose them.
-    await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(current.noSearch ? ['noSearch' as const] : [])]);
-    if (current.outside || sizes === null || (at.file && toolName !== 'Glob' && marks(at, ctx.records))) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
-  } catch {
-    return no(NOT_SAVED);
+  // The owner may set a rule of the folder while these are saved: again then.
+  for (let kept: ConnectedFolder | null = null; !kept || (current.noSearch && !kept.noSearch) || (current.outside && !kept.outside);) {
+    kept = current;
+    try {
+      // Before the read, and on disk: a restart must not lose them.
+      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(kept.noSearch ? ['noSearch' as const] : [])]);
+      if (kept.outside || sizes === null || (at.file && toolName !== 'Glob' && marks(at, ctx.records))) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
+    } catch {
+      return no(NOT_SAVED);
+    }
+    const last = refusal();
+    if (last) return no(last);
   }
-  const last = refusal();
-  if (last) return no(last);
   noteFolderRead(ctx.botId, folder.path);
   return { ok: true, input: { ...input, [toolName === 'Read' ? 'file_path' : 'path']: at.real }, ...(toolName === 'Grep' && at.file ? { searchedFile: true } : {}) };
 }
@@ -186,12 +190,22 @@ export async function decideConnectedRead(toolName: string, input: Record<string
  *  runs. Why it does not run, or null. */
 export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext, 'botId' | 'now' | 'mark' | 'note'>): Promise<string | null> {
   try {
-    const covered = ctx.now().filter((f) => within(at, f.path) || within(f.path, at));
-    if (covered.length === 0) return null;
-    await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(covered.some((f) => f.noSearch) ? ['noSearch' as const] : [])]);
-    if (covered.some((f) => f.outside)) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
-    for (const f of covered) noteFolderRead(ctx.botId, f.path);
-    return null;
+    const kept = { read: false, noSearch: false, outside: false };
+    for (;;) {
+      const covered = ctx.now().filter((f) => within(at, f.path) || within(f.path, at));
+      const noSearch = covered.some((f) => f.noSearch);
+      const outside = covered.some((f) => f.outside);
+      // The owner may connect one, or set a rule, while these are saved.
+      if ((covered.length === 0 || kept.read) && (!noSearch || kept.noSearch) && (!outside || kept.outside)) {
+        for (const f of covered) noteFolderRead(ctx.botId, f.path);
+        return null;
+      }
+      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(noSearch ? ['noSearch' as const] : [])]);
+      if (outside) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
+      kept.read = true;
+      kept.noSearch ||= noSearch;
+      kept.outside ||= outside;
+    }
   } catch {
     return NOT_SAVED;
   }
@@ -207,11 +221,11 @@ const PATH_MAX = 4096;
 
 export type GrepCheck = { ok: true; response: unknown } | { ok: false; why: string };
 
-/** What of a Grep's result in `folder` goes on: the same object when all of it
+/** What of a Grep's or a Glob's result in `folder` goes on: the same object when all of it
  *  does, one without the files that are closed, or why none does. `searched`:
  *  what was searched, `file` when that was one file: looked at before the
- *  call, and named by no line. */
-export async function checkConnectedGrep(response: unknown, folder: ConnectedFolder, searched: { path: string; file: boolean }, ctx: ConnectedContext): Promise<GrepCheck> {
+ *  call, and named by no line. `names`: a Glob's, which holds no content. */
+export async function checkConnectedSearch(response: unknown, folder: ConnectedFolder, searched: { path: string; file: boolean; names?: boolean }, ctx: ConnectedContext): Promise<GrepCheck> {
   const failed: GrepCheck = { ok: false, why: 'its files could not be checked in time; search in a subfolder' };
   const all: GrepCheck = { ok: true, response };
   const check = async (): Promise<GrepCheck> => {
@@ -237,7 +251,7 @@ export async function checkConnectedGrep(response: unknown, folder: ConnectedFol
     });
     const asked = new Set([...listed.map((f) => path.resolve(searched.path, f)), ...perLine.flat()]);
     if (asked.size > CANDIDATES_MAX) return failed;
-    const sizes = ctx.records.markedSizes();
+    const sizes = searched.names ? [] : ctx.records.markedSizes();
     const at = await (ctx.probe ?? probeFolder)({ op: 'files', root: folder.path, paths: [...asked], sizes: sizes ?? [] }, GREP_CHECK_MS - 2_000);
     if (!at.ok || at.root !== folder.path) return failed;
     const found = new Map(at.files.map((f) => [f.asked, f]));
@@ -281,6 +295,11 @@ export interface PlaceContext {
   env?: Readonly<Record<string, string | undefined>>;
 }
 
+/** Linux' own places, and what is people's or a drive in them (the last three
+ *  where the system's part of the disk is read-only). */
+const LINUX_SYSTEM = ['/etc', '/usr', '/var', '/proc', '/sys', '/boot', '/root', '/dev', '/run', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/opt', '/snap'];
+const LINUX_OPEN = ['/run/media', '/var/home', '/var/mnt', '/var/media'];
+
 /** Why a folder (its real path) is not connected, or null. For people. */
 export function placeRefusal(real: string, ctx: PlaceContext): string | null {
   const home = ctx.home ?? os.homedir();
@@ -292,6 +311,7 @@ export function placeRefusal(real: string, ctx: PlaceContext): string | null {
   const library = path.join(home, 'Library');
   const clouds = [path.join(library, 'Mobile Documents'), path.join(library, 'CloudStorage')];
   if (platform === 'darwin' && ((!within(home, real) && ['/System', '/Library', '/private/var'].some((s) => within(s, real))) || (within(library, real) && !clouds.some((c) => within(c, real))))) return 'That folder is the system\'s or your apps\'. Pick another one.';
+  if (platform === 'linux' && !within(home, real) && LINUX_SYSTEM.some((s) => within(s, real)) && !LINUX_OPEN.some((o) => within(o, real) && keyOf(o) !== keyOf(real))) return 'That folder is the system\'s or your apps\'. Pick another one.';
   const system = platform === 'win32' ? [env.APPDATA, env.LOCALAPPDATA, env.ProgramData, env.SystemRoot, env.ProgramFiles] : [];
   if (system.some((s) => !!s && (within(s, real) || within(real, s)))) return 'That folder is the system\'s or your apps\'. Pick another one.';
   if (within(home, real) && closedNameOf(path.relative(home, real))) return 'That folder holds settings or keys. Pick another one.';

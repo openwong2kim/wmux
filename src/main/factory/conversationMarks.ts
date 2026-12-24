@@ -69,8 +69,9 @@ const notes = new Map<string, Set<ConversationNote>>();
 /** The same of a wake's own conversation: gone with it, never saved. */
 const wakeNotes = new Map<string, Set<ConversationNote>>();
 const notesOf = (botId: string): Map<string, Set<ConversationNote>> => (ofWake.has(botId) ? wakeNotes : notes);
-/** Bots with a note that is not known to be on disk. */
-const unsavedNotes = new Set<string>();
+/** Bots with a note that is not known to be on disk, by its latest change. */
+const unsavedNotes = new Map<string, number>();
+let noteChanges = 0;
 let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
@@ -258,12 +259,14 @@ export async function noteConversationSaved(botId: string, add: readonly Convers
     for (const n of add) had.add(n);
     return;
   }
-  if (add.some((n) => !had.has(n))) unsavedNotes.add(botId);
+  if (add.some((n) => !had.has(n))) unsavedNotes.set(botId, ++noteChanges);
   for (const n of add) had.add(n);
-  if (!unsavedNotes.has(botId)) return;
+  const change = unsavedNotes.get(botId);
+  if (change === undefined) return;
   if (!saver) throw new Error('nothing saves conversations');
   await saver(botId);
-  unsavedNotes.delete(botId);
+  // A later change is still on its way: its own save says so.
+  if (unsavedNotes.get(botId) === change) unsavedNotes.delete(botId);
 }
 
 function tellListener(botId: string, m: ConversationMarks): void {
