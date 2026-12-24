@@ -58,7 +58,7 @@ export class OpenInput {
   }
 
   /** The SDK's own spawn, with the process kept to end it. */
-  readonly spawn = (o: SpawnOptions): ChildProcess => {
+  readonly startProcess = (o: SpawnOptions): ChildProcess => {
     this.child = spawn(o.command, o.args, { cwd: o.cwd, env: o.env as NodeJS.ProcessEnv, signal: o.signal, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     return this.child;
   };

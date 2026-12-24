@@ -141,6 +141,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/factory/humanMessage.ts#linkedGroup': { kind: 'one-workspace', why: 'the owner message\'s own thread, in its own room' },
   'src/main/factory/humanMessage.ts#waitingOnOwner': { kind: 'one-workspace', why: 'the owner message\'s own thread: who asked the owner there' },
   'src/main/factory/morningReport.ts#buildMorningData': { kind: 'guest-skip', why: 'skips guest workspaces\' rooms' },
+  'src/main/factory/ownerAsked.ts#addNowOf': { kind: 'one-workspace', why: 'the owner card that same proof names, in the wake\'s own room' },
   'src/main/factory/ownerAsked.ts#ownerCardProof': { kind: 'one-workspace', why: 'the owner card the wake names, in the wake\'s own room and thread' },
   'src/main/factory/roomWriter.ts#wakeReplyTo': { kind: 'one-workspace', why: 'a card of the poster\'s own room' },
   'src/main/factory/freshRun.ts#onOwnerCard': { kind: 'one-workspace', why: 'the owner card the bot\'s wake runs on, in its own room' },

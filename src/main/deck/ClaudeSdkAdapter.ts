@@ -1531,7 +1531,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         const images = this.bot ? sendOpts?.images ?? [] : [];
         input = this.bot && sendOpts?.addable ? new OpenInput(userMessage(prompt, images)) : null;
         if (input) {
-          options.spawnClaudeCodeProcess = input.spawn;
+          options.spawnClaudeCodeProcess = input.startProcess;
           const hooks = (options.hooks ?? {}) as { PreToolUse?: unknown[]; [k: string]: unknown };
           options.hooks = { ...hooks, PreToolUse: [{ hooks: [input.gate] }, ...(hooks.PreToolUse ?? [])] };
         }
