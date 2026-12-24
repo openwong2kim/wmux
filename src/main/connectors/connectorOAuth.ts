@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { OAuthClientProvider, OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { isConnectorUrl, type Connector } from '../../shared/botConnector';
+import { connectorAddressKey, isConnectorUrl, type Connector } from '../../shared/botConnector';
 import { parseConnectorOAuthClient, type ConnectorOAuthClient, type ConnectorOAuthResult } from '../../shared/connectorOAuth';
 import { connectorServiceAt, type ConnectorService } from '../../shared/connectorServices';
 import { ConnectorOAuthStore, type OAuthRecord } from './oauthStore';
@@ -20,16 +20,29 @@ interface Options {
 
 const scopeList = (raw: string | undefined): string[] => (raw ?? '').split(/[\s,]+/).filter(Boolean);
 /** Who signed in, and staying signed in: no right to anything of the account's. */
-const NO_RIGHT = new Set(['openid', 'profile', 'email', 'offline_access']);
+const NO_RIGHT = new Set(['openid', 'profile', 'email', 'offline_access', 'https://www.googleapis.com/auth/userinfo.email', 'https://www.googleapis.com/auth/userinfo.profile']);
+const WIDER_SHOWN = { NAMES: 10, NAME: 60 } as const;
 
 /** The rights a sign-in has beyond the ones asked for. A service that names
  *  none gave what was asked (RFC 6749 5.1). Pure. */
 export function widerScopes(rec: Pick<OAuthRecord, 'askedScope' | 'tokens'>): string[] {
   if (rec.askedScope === undefined) return [];
   const asked = new Set(scopeList(rec.askedScope));
-  return scopeList(rec.tokens.scope).filter((s) => !asked.has(s) && !NO_RIGHT.has(s));
+  return [...new Set(scopeList(rec.tokens.scope))].filter((s) => !asked.has(s) && !NO_RIGHT.has(s));
 }
 
+/** The rights to register for and ask for: where the catalog knows a
+ *  service's reading rights, those of them it still offers, unless `changes`;
+ *  else all it lists. With staying signed in, when it offers that. Undefined:
+ *  it lists none. Throws when none of the reading rights is left. Pure. */
+export function scopeToAsk(service: Pick<ConnectorService, 'readScopes'> | undefined, changes: boolean, offered: readonly string[] | undefined, signInOffers: readonly string[] | undefined): string | undefined {
+  const read = changes ? undefined : service?.readScopes?.filter((s) => !offered || offered.includes(s));
+  if (read && !read.some((s) => !NO_RIGHT.has(s))) throw new Error('Reading rights unknown');
+  const ask = read ?? offered ?? [];
+  if (ask.length === 0) return undefined;
+  const stay = offered?.includes('offline_access') || signInOffers?.includes('offline_access');
+  return [...new Set([...ask, ...(stay ? ['offline_access'] : [])])].join(' ');
+}
 /** Main-only OAuth sessions. Interactive auth is always an explicit owner action. */
 export class ConnectorOAuth {
   private consent = new Map<string, { view: NonNullable<ConnectorOAuthResult['consent']>; approve: () => void }>();
@@ -95,9 +108,15 @@ export class ConnectorOAuth {
       const record = this.revoked.has(id) ? undefined : this.options.store.read(id, c.remote!.url);
       if (!record) return { status: 'signed-out' };
       const wider = widerScopes(record);
+      const service = this.service(c.remote!.url);
       // One made before wmux noted what it asked for had asked for everything.
-      const changes = record.changes || (record.askedScope === undefined && !!this.service(c.remote!.url)?.readScopes);
-      return { status: record.expiresAt > Date.now() ? 'authorized' : 'expired', ...(wider.length > 0 ? { wider } : {}), ...(changes ? { changes: true } : {}) };
+      const before = record.askedScope === undefined && !!service?.readScopes;
+      return {
+        status: record.expiresAt > Date.now() ? 'authorized' : 'expired',
+        ...(wider.length > 0 ? { wider: wider.slice(0, WIDER_SHOWN.NAMES).map((w) => (w.length > WIDER_SHOWN.NAME ? `${w.slice(0, WIDER_SHOWN.NAME)}…` : w)) } : {}),
+        ...(wider.length > WIDER_SHOWN.NAMES ? { widerMore: wider.length - WIDER_SHOWN.NAMES } : {}),
+        ...(service?.readsOnly ? (before ? { older: true } : {}) : record.changes || before ? { changes: true } : {}),
+      };
     } catch { return { status: 'unavailable' }; }
   }
   approve(id: string, consentId: string): ConnectorOAuthResult {
@@ -163,12 +182,12 @@ export class ConnectorOAuth {
     if (!this.options.store.available()) throw new Error('Secure storage unavailable');
     const endpoint = connector.remote!.url;
     this.endpoints.set(id, endpoint);
-    const snapshot = JSON.stringify(connector);
+    const snapshot = connectorAddressKey(connector);
     const controller = new AbortController();
     this.active.set(id, controller);
     const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? (interactive ? 120_000 : 15_000));
     const valid = () => {
-      if (controller.signal.aborted || this.active.get(id) !== controller || JSON.stringify(this.options.getConnector(id)) !== snapshot) throw new Error('Authorization changed');
+      if (controller.signal.aborted || this.active.get(id) !== controller || connectorAddressKey(this.options.getConnector(id)) !== snapshot) throw new Error('Authorization changed');
     };
     let callback: Awaited<ReturnType<typeof createOAuthCallback>> | undefined;
     let client: OAuthClientInformationMixed | undefined = saved?.client ?? (suppliedClient ? {
@@ -187,7 +206,7 @@ export class ConnectorOAuth {
     try {
       // Keep lightweight credential reconciliation synchronous at startup, but
       // evaluate the SDK only when an authorization/refresh actually needs it.
-      const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js');
+      const { auth, discoverOAuthServerInfo } = await import('@modelcontextprotocol/sdk/client/auth.js');
       valid();
       if (interactive) callback = await createOAuthCallback(state, controller.signal, (issuer) => {
         const metadata = discovery?.authorizationServerMetadata;
@@ -223,15 +242,6 @@ export class ConnectorOAuth {
           valid(); if (!interactive) throw new Error('Sign in required');
           allowedUrl(url.href);
           if (url.searchParams.get('state') !== state || url.searchParams.get('code_challenge_method') !== 'S256') throw new Error('Unsafe authorization');
-          // The SDK asks for everything the service lists. Where the catalog
-          // knows its reading rights, only those of them it still offers are
-          // asked for, unless the owner typed their own.
-          if (service?.readScopes && !changes && !suppliedClient?.scope) {
-            const offered = discovery?.resourceMetadata?.scopes_supported;
-            const read = service.readScopes.filter((s) => !offered || offered.includes(s));
-            if (!read.some((s) => !NO_RIGHT.has(s))) throw new Error('Reading rights unknown');
-            url.searchParams.set('scope', read.join(' '));
-          }
           askedScope = url.searchParams.get('scope') ?? undefined;
           if (suppliedClient?.offlineAccess) { url.searchParams.set('access_type', 'offline'); url.searchParams.set('prompt', 'consent'); }
           await this.options.openBrowser(url.href);
@@ -301,12 +311,18 @@ export class ConnectorOAuth {
         } catch { /* The SDK validates response formats. */ }
         return new Response(text || null, { status: response.status, statusText: response.statusText, headers: response.headers });
       };
-      const result = await auth(provider, { serverUrl: endpoint, scope: suppliedClient?.scope, fetchFn });
+      // Without this the SDK registers for, and asks for, all the service lists.
+      let scope = suppliedClient?.scope;
+      if (interactive && !scope) {
+        const found = await discoverOAuthServerInfo(endpoint, { fetchFn });
+        scope = scopeToAsk(service, changes, found.resourceMetadata?.scopes_supported, found.authorizationServerMetadata?.scopes_supported);
+      }
+      const result = await auth(provider, { serverUrl: endpoint, scope, fetchFn });
       if (result === 'REDIRECT') {
         if (!callback) throw new Error('Sign in required');
         const code = await callback.code;
         valid();
-        await auth(provider, { serverUrl: endpoint, authorizationCode: code, scope: suppliedClient?.scope, fetchFn });
+        await auth(provider, { serverUrl: endpoint, authorizationCode: code, scope, fetchFn });
       }
       valid();
       if (!client || !tokens || expiresAt <= Date.now()) throw new Error('Authorization incomplete');

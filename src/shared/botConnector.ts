@@ -114,6 +114,21 @@ export function connectorCountsCalls(c: { remote: boolean; hasKeys: boolean; hea
   return c.remote && !c.hasKeys && !c.headerNames.some((h) => /^(authorization|cookie)$/i.test(h.trim()));
 }
 
+/** Where a connection's sign-in or keys go: a stored sign-in is that
+ *  address's, whatever else of the connection changes. Pure. */
+export function connectorAddressKey(c: Connector | null | undefined): string {
+  return JSON.stringify(c ? [c.id, c.transport, c.remote?.url, c.remote?.headers, c.secrets] : null);
+}
+
+/** What an open lease of a connection was opened on: where the calls go, with
+ *  what, and what they may do. It ends when any of it changes. Who else gets
+ *  the connection (`scope`, `offFor`, `terminalAccess`), its name and its
+ *  purpose are not in it: whether this bot or terminal still gets it is asked
+ *  apart, on each call. Pure. */
+export function connectorLeaseKey(c: Connector | null | undefined): string {
+  return JSON.stringify([connectorAddressKey(c), c?.tools, c?.enabled, c?.maxCallsPerTask]);
+}
+
 /** Main-window IPC (the owner only). */
 export const CONNECTOR_IPC = {
   list: 'factory:connector:list',

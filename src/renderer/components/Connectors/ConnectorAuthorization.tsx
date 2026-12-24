@@ -16,7 +16,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
   const [client, setClient] = useState(() => initialOAuthClient(endpoint));
   // Ask for the rights to change things too (null: as the stored sign-in).
   const [changes, setChanges] = useState<boolean | null>(null);
-  const [held, setHeld] = useState<Pick<ConnectorOAuthResult, 'wider' | 'changes'>>({});
+  const [held, setHeld] = useState<Pick<ConnectorOAuthResult, 'wider' | 'widerMore' | 'older' | 'changes'>>({});
   const service = connectorServiceAt(endpoint);
   const canNarrow = !!service?.readScopes && !service.readsOnly;
   const askChanges = canNarrow && (changes ?? held.changes === true);
@@ -26,17 +26,18 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
   const reported = useRef(false);
   const authorizedCallback = useRef(onAuthorized);
   authorizedCallback.current = onAuthorized;
-  const show = (r: ConnectorOAuthResult) => { setStatus(r.status); setConsent(r.consent); if (r.status === 'authorized' || r.status === 'expired' || r.status === 'signed-out') setHeld({ wider: r.wider, changes: r.changes }); };
+  const show = (r: ConnectorOAuthResult) => { setStatus(r.status); setConsent(r.consent); if (r.status === 'authorized' || r.status === 'expired' || r.status === 'signed-out') setHeld({ wider: r.wider, widerMore: r.widerMore, older: r.older, changes: r.changes }); };
   useEffect(() => {
     if (status === 'authorized' && !reported.current) { reported.current = true; authorizedCallback.current?.(); }
     if (status !== 'authorized') reported.current = false;
   }, [status]);
   useEffect(() => {
-    if (autoStart && !manual && (status === 'signed-out' || status === 'expired') && !started.current) {
+    // One that allows changes is renewed only after the owner saw the tick.
+    if (autoStart && !manual && !(canNarrow && held.changes) && (status === 'signed-out' || status === 'expired') && !started.current) {
       started.current = true;
       void action('connect');
     }
-  }, [autoStart, manual, status]);
+  }, [autoStart, manual, status, canNarrow, held]);
   useEffect(() => {
     let alive = true;
     const refresh = () => { void window.electronAPI?.connectorOAuth?.action('status', id).then((r) => { if (alive) { show(r); } }).catch(() => { if (alive) setStatus('unavailable'); }); };
@@ -83,8 +84,9 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
       {manual && <OAuthClientFields value={client} onChange={setClient} />}
     </details>}
     <span role="status">{t(`connectors.oauth.${status}`)}</span>
-    {!!held.wider?.length && (status === 'authorized' || status === 'expired') && <p className="w-full break-words" data-testid="connector-wider">{t('connectors.oauth.wider', { rights: held.wider.join(', ') })}</p>}
-    {canNarrow && !autoStart && status !== 'authorizing' && status !== 'confirm' && <label className="flex w-full items-center gap-2"><input type="checkbox" data-testid="connector-changes" checked={askChanges} onChange={(e) => setChanges(e.target.checked)} />{t('connectors.oauth.changes')}</label>}
+    {!!held.wider?.length && (status === 'authorized' || status === 'expired') && <p className="w-full break-words" data-testid="connector-wider">{t(held.widerMore ? 'connectors.oauth.widerMore' : 'connectors.oauth.wider', { rights: held.wider.join(', '), count: held.widerMore ?? 0 })}</p>}
+    {held.older && (status === 'authorized' || status === 'expired') && <p className="w-full" data-testid="connector-older">{t('connectors.oauth.older')}</p>}
+    {canNarrow && (!autoStart || held.changes) && status !== 'authorizing' && status !== 'confirm' && <label className="flex w-full items-center gap-2"><input type="checkbox" data-testid="connector-changes" checked={askChanges} onChange={(e) => setChanges(e.target.checked)} />{t('connectors.oauth.changes')}</label>}
     {status === 'confirm' && consent && <div className="w-full break-all" role="alert">
       <p>{t('connectors.oauth.consent')}</p>
       <p>{t('connectors.oauth.resource')}: {consent.resource}</p>
