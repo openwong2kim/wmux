@@ -6,7 +6,7 @@ import { FrameWorlds, type CdpSend } from '../frameAccess';
 import { FrameSessions, insertPageText, isPageKey, pressPageKey } from '../pageTyping';
 
 /** A page whose focus sits in `path`: frame ids from the top down. */
-function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = true, seen = true, field = true } = {}) {
+function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = true, seen = true, field = true }: { drawn?: boolean; seen?: boolean; field?: boolean | string } = {}) {
   const order: string[] = [];
   const at = new Map<number, string>();
   const send = vi.fn(async (method: string, params?: Record<string, unknown>) => {
@@ -51,15 +51,15 @@ describe('typing into an in-app tab', () => {
   });
 
   it('tells before anything goes into a password field, by text or by key, and only then', async () => {
-    for (const [field, told] of [['password', ['password', 'typed', 'password', 'typed']], ['yes', ['typed', 'typed']]] as const) {
+    for (const [field, expected] of [['password', ['password', 'typed', 'password', 'typed']], ['yes', ['typed', 'typed']]] as const) {
       const p = page(['top'], [], { field });
       const order: string[] = [];
-      p.page.onPassword = () => { order.push('password'); };
       p.contents.insertText.mockImplementation(async () => { order.push('typed'); });
       p.contents.sendInputEvent.mockImplementation((e: { type: string }) => { if (e.type === 'char') order.push('typed'); });
-      await insertPageText(p.page, 'secret');
-      await pressPageKey(p.page, { cdp: {}, keyCode: 's', modifiers: [], text: 's' });
-      expect(order).toEqual(told);
+      const told = { ...p.page, onPassword: () => { order.push('password'); } };
+      await insertPageText(told, 'secret');
+      await pressPageKey(told, { cdp: {}, keyCode: 's', modifiers: [], text: 's' });
+      expect(order).toEqual(expected);
     }
   });
 
