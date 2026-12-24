@@ -435,7 +435,7 @@ describe('the owner\'s handlers', () => {
     const h = make({ pick: async () => pick });
     const tokens: string[] = [];
     const take = async (p: string) => { pick = p; const r = await h.pick(sender, { tokens }); if (r.ok && r.folder) tokens.push(r.folder.token); return r; };
-    expect(await take(path.join(dir, 'docs'))).toMatchObject({ ok: true, folder: { path: folder.path, shown: '~/docs' } });
+    expect(await take(path.join(dir, 'docs'))).toMatchObject({ ok: true, folder: { path: folder.path, shown: path.join('~', 'docs') } });
     expect(await take(path.join(dir, 'docs'))).toMatchObject({ ok: false, error: expect.stringContaining('already') });
     expect(await take(dir)).toMatchObject({ ok: false });
     expect(await take(path.join(dir, 'Downloads'))).toMatchObject({ ok: true, folder: { note: 'downloads' } });
@@ -443,7 +443,7 @@ describe('the owner\'s handlers', () => {
     expect(await h.pick({ other: true } as never, {})).toMatchObject({ ok: false });
     // The bot got a repository that holds the last one: that one is not connected, and it is said.
     bot = { ...bot, repo: { repoKey: 'github.com/a/b', repoPath: path.join(dir, 'app') } };
-    expect(await h.attach(sender, { botId: BOT, tokens })).toMatchObject({ ok: false, error: expect.stringContaining('~/app/in') });
+    expect(await h.attach(sender, { botId: BOT, tokens })).toMatchObject({ ok: false, error: expect.stringContaining(path.join('~', 'app', 'in')) });
     expect(bot.connected).toEqual([{ path: folder.path, access: 'ask' }, { path: path.join(dir, 'Downloads'), access: 'ask', outside: true }]);
     // A token is used once, and none is made up.
     expect(await h.attach(sender, { botId: BOT, tokens })).toEqual({ ok: false, error: '', lost: tokens });
