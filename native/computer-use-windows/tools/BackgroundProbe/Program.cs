@@ -25,7 +25,9 @@ internal static class Program
         switch (args)
         {
             case ["app-winforms-own", var log]: Apps.WinFormsOwn(log); return 0;
-            case ["app-winforms-slow", var log]: Apps.WinFormsSlow(log); return 0;
+            case ["app-winforms-slow", var log]: Apps.WinFormsSlow("winforms-slow", log, 100, 0); return 0;
+            case ["app-winforms-pumps", var log]: Apps.WinFormsSlow("winforms-pumps", log, 0, 100); return 0;
+            case ["app-winforms-stuck", var log]: Apps.WinFormsSlow("winforms-stuck", log, 900, 0); return 0;
             case ["app-winforms-text", var log]: Apps.WinFormsText(log); return 0;
             case ["app-winforms-front", var log]: Apps.WinFormsFront(log); return 0;
             case ["person", var report, var stop, var place]: Apps.Person(report, stop, place == "beside", place is "away" or "anytime", place == "ctrl"); return 0;
@@ -72,7 +74,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         Round("beside", ["winforms-own"]);
         Round(Taken, ["winforms-own", "winforms-front"]);
         Round(Ctrl, ["mfc", "winforms-own"]);
-        Round(AnyTime, ["winforms-own", "winforms-slow"]);
+        Round(AnyTime, ["winforms-own", "winforms-slow", "winforms-pumps", "winforms-stuck"]);
         Round(Away, ["winforms-own", "winforms-front"]);
         helper.StandardInput.Close();
         if (!helper.WaitForExit(10_000)) Fail("the helper did not end when its input closed");
@@ -96,7 +98,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         {
             var command = name switch
             {
-                "winforms-own" or "winforms-slow" or "winforms-text" or "winforms-front" => $"{Quote(Environment.ProcessPath!)} app-{name} {Quote(Log(name))}",
+                "winforms-own" or "winforms-slow" or "winforms-pumps" or "winforms-stuck" or "winforms-text" or "winforms-front" => $"{Quote(Environment.ProcessPath!)} app-{name} {Quote(Log(name))}",
                 "win32-message" or "win32-cursor" => $"{Quote(Path.Combine(cppApps, "win32.exe"))} {Quote(Log(name))} {name["win32-".Length..]}",
                 _ => $"{Quote(Path.Combine(cppApps, name + ".exe"))} {Quote(Log(name))}",
             };
@@ -182,8 +184,9 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             case "winforms-own" when place == AnyTime:
                 for (int i = 1; i <= 5; i++) app.ReallyClicks($"real click, {i} of 5", $"L {app.At}", $"K {app.At}");
                 break;
-            case "winforms-slow":
-                // It handles the release for 100 ms: the front and the pointer must wait for that.
+            case "winforms-stuck": app.TypesMeanwhile(); break;
+            case "winforms-slow" or "winforms-pumps":
+                // The front and the pointer must wait until it has handled the release.
                 for (int i = 1; i <= 3; i++) app.ReallyClicks($"real click into a slow app, {i} of 3", $"L {app.At}", $"K {app.At}", "U");
                 break;
             case "winforms-own" when place == Away: app.WhileAway(); break;
@@ -550,6 +553,26 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
                 : !got.SequenceEqual(lines) ? $"the app logged [{string.Join(", ", got)}], not [{string.Join(", ", lines)}]"
                 : GoesBack();
             Report(step, wrong, "real input, and the front went back", ms);
+        }
+
+        /// <summary>The app needs 900 ms for the click, and the person starts to type after 300: their window has the front again at once.</summary>
+        public void TypesMeanwhile()
+        {
+            const string step = "real click into an app that hangs, and the person starts to type";
+            var typed = Task.Run(() =>
+            {
+                if (!Wait.Fast(() => Native.GetForegroundWindow() == window, AnswerMs)) return -1;
+                Thread.Sleep(300);
+                bool late = Native.GetForegroundWindow() == window;
+                var clock = Stopwatch.StartNew();
+                Native.PressCtrl();
+                return late && Wait.Fast(() => Native.GetForegroundWindow() == person, 2_000) ? clock.ElapsedMilliseconds : -1;
+            });
+            var (answer, ms) = Send(step, Click(), never: false, allow: true);
+            string? wrong = typed.Result < 0 ? $"the app did not have the front for 300 ms, or the person's window did not get it back: {Answered(answer)}"
+                : typed.Result > 250 ? $"the front went back only {typed.Result} ms after the first key" : GoesBack();
+            Report(step, wrong, $"the front went back {typed.Result} ms after the first key", ms);
+            Thread.Sleep(1_000);
         }
 
         public void WhileAway()

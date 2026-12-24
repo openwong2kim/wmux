@@ -794,7 +794,10 @@ the user had in front gets it back once the action is done (Core
   queue, so after a click or a wheel turn it is sent once per event and twice
   more (`ForegroundReturn.RoundTrips`), at most 1 s in all. After one answer
   the program may still have the button's release before it, with the front
-  and the pointer gone by then, and WinForms raises no Click. Then the checks above, then
+  and the pointer gone by then, and WinForms raises no Click. A program that
+  answers while it still handles the press has the mouse captured, so it gets
+  up to 400 ms until it lets go. When the user starts to type or move the
+  mouse meanwhile, the front goes back at once. Then the checks above, then
   `SetForegroundWindow` to the previous window, only if its handle still
   names the same window (the pid and class `Begin` saw), and the
   foreground is read back before the note says it went back. The cursor

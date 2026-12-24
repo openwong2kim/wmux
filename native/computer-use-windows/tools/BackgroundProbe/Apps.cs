@@ -16,16 +16,17 @@ internal static class Apps
     };
 
     /// <summary>
-    /// As WinFormsOwn, but it needs 100 ms before it handles a release. WinForms
-    /// then asks whether its window is still at the point, and raises no Click
-    /// if not. U: at the release the pointer was still where the click went,
+    /// As WinFormsOwn, but it needs `releaseMs` before it handles a release, or
+    /// answers sent messages for `pressMs` while it handles the press, as a COM
+    /// call does. WinForms asks at the release whether its window is still at
+    /// the point, and raises no Click if not. U: at the release the pointer was still where the click went,
     /// V: it was somewhere else.
     /// </summary>
-    public static void WinFormsSlow(string log)
+    public static void WinFormsSlow(string name, string log, int releaseMs, int pressMs)
     {
         var say = Logger(log);
-        var form = new SlowForm { Text = "PROBE winforms-slow", StartPosition = FormStartPosition.Manual, Bounds = new(120, 120, 600, 450) };
-        form.MouseDown += (_, e) => say($"L {e.X} {e.Y}");
+        var form = new SlowForm(releaseMs) { Text = $"PROBE {name}", StartPosition = FormStartPosition.Manual, Bounds = new(120, 120, 600, 450) };
+        form.MouseDown += (_, e) => { say($"L {e.X} {e.Y}"); Native.AnswerSentMessages(pressMs); };
         form.MouseClick += (_, e) => say($"K {e.X} {e.Y}");
         form.MouseUp += (_, e) =>
         {
@@ -35,11 +36,11 @@ internal static class Apps
         Application.Run(form);
     }
 
-    private sealed class SlowForm : Form
+    private sealed class SlowForm(int releaseMs) : Form
     {
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == 0x202 /* WM_LBUTTONUP */) Thread.Sleep(100);
+            if (m.Msg == 0x202 /* WM_LBUTTONUP */) Thread.Sleep(releaseMs);
             base.WndProc(ref m);
         }
     }

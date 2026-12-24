@@ -234,6 +234,30 @@ internal static unsafe class Input
 
     private static int lastPointerEvents;
 
+    // Whether the last batch pressed a button, and whether that was seen since.
+    private static bool pressedButton, sawPress;
+
+    /// <summary>
+    /// The button of the last batch went down and is up again, as the system
+    /// has it: SendInput may return before. True for a batch without a button.
+    /// Left and right both count, as they can be swapped.
+    /// </summary>
+    public static bool ButtonsArrived()
+    {
+        lock (Lock)
+        {
+            if (!pressedButton) return true;
+            bool down = false;
+            foreach (int vk in (ReadOnlySpan<int>)[0x01, 0x02, 0x04])
+            {
+                int state = PInvoke.GetAsyncKeyState(vk);
+                sawPress |= state != 0;
+                down |= (state & 0x8000) != 0;
+            }
+            return sawPress && !down;
+        }
+    }
+
     public static void ForgetPointerEnd()
     {
         lock (Lock)
@@ -361,6 +385,10 @@ internal static unsafe class Input
             NoteOwn(events);
             if (recorded.Count > 0) Persist();
 
+            pressedButton = events.Any(e => e.Kind == InputKind.Button);
+            // Reading them forgets earlier presses.
+            if (pressedButton) foreach (int vk in (ReadOnlySpan<int>)[0x01, 0x02, 0x04]) PInvoke.GetAsyncKeyState(vk);
+            sawPress = false;
             // Read before SendInput: the batch's own events are stamped while it runs.
             uint lastBefore = BackgroundInput.LastInputTick();
             uint sent = PInvoke.SendInput(inputs, sizeof(INPUT));

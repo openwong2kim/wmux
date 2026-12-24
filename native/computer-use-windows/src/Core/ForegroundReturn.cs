@@ -86,6 +86,16 @@ public static class ForegroundReturn
     public const int PointerHandledTimeoutMs = 1000;
 
     /// <summary>
+    /// After the round trips: how long to wait for a target that still has the
+    /// mouse. One that answers messages in the middle of handling the press (a
+    /// COM call does) answers all trips there. A dropdown keeps it for longer.
+    /// </summary>
+    public const int CaptureMs = 400;
+
+    /// <summary>One round trip waits this long, so that the user's input is noticed in between.</summary>
+    public const uint TripMs = 50;
+
+    /// <summary>
     /// How many WM_NULL round trips show that the target has handled a batch of
     /// `pointerEvents`. The thread answers a sent message between two events of
     /// its queue, before the next event, so the first answer only says that it
@@ -94,6 +104,13 @@ public static class ForegroundReturn
     /// two are spare.
     /// </summary>
     public static int RoundTrips(int pointerEvents) => pointerEvents == 0 ? 1 : pointerEvents + 2;
+
+    /// <summary>The target has handled our input, as far as can be told after `trips` answers and `waitedMs`, or it takes too long.</summary>
+    public static bool Handled(int pointerEvents, int trips, bool hasCapture, long waitedMs)
+    {
+        if (waitedMs >= (pointerEvents == 0 ? InputHandledTimeoutMs : PointerHandledTimeoutMs)) return true;
+        return trips >= RoundTrips(pointerEvents) && !(pointerEvents > 0 && hasCapture && waitedMs < CaptureMs);
+    }
 
     /// <summary>
     /// How long the front stays with a Chromium window after keys were sent to
