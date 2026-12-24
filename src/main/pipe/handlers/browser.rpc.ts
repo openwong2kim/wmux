@@ -1297,6 +1297,8 @@ function frameWorldsOf(wc: WebContents): FrameWorlds {
 /** A person's input on a page, and looking at it, as a bot's browser worker
  *  does them (paymentStop). */
 const BOT_INPUT_METHODS: ReadonlySet<string> = new Set(['browser.click.cdp', 'browser.type.cdp', 'browser.press.cdp', 'browser.hover.cdp', 'browser.drag.cdp']);
+/** How long a page has been there before a browser worker acts on it. */
+const PAGE_SETTLE_MS = 4_000;
 const BOT_LOOK_METHODS: ReadonlySet<string> = new Set(['browser.evaluate', 'browser.frames.read', 'browser.screenshot']);
 
 /** The frame a call names, from its params, or undefined for the top document. */
@@ -2233,12 +2235,20 @@ export function registerBrowserRpc(
     const wc = target ? webContents.fromId(target.webContentsId) : undefined;
     if (!wc || wc.isDestroyed()) return; // the handler says so
     const send = cdpSendOf(wc);
-    const found = await paymentPageOf({
+    const look = () => paymentPageOf({
       addresses: () => wc.mainFrame.framesInSubtree.map((f) => f.url),
       topFrameId: async () => ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id,
       send,
       worlds: frameWorldsOf(wc),
     });
+    let { found, ageMs } = await look();
+    // A payment form is often added a moment after the page: input waits until
+    // the page has been there a while, then looks again.
+    for (let i = 0; input && found === 'none' && ageMs < PAGE_SETTLE_MS && i < 2; i++) {
+      await new Promise((resolve) => setTimeout(resolve, PAGE_SETTLE_MS - ageMs));
+      ({ found, ageMs } = await look());
+    }
+    if (input && found === 'none' && ageMs < PAGE_SETTLE_MS) found = 'unknown';
     if (found === 'none' || (found === 'payment' && !input && method !== 'browser.screenshot')) return;
     if (found === 'unknown') throw new Error(`${method}: BROWSER_PAGE_BUSY: the page did not answer, so nothing was sent to it. Take a new snapshot, then try again.`);
     if (!input) {
@@ -5317,7 +5327,7 @@ export function registerBrowserRpc(
    * that in-process frame's document and the press point is hit-checked first.
    * params: { x?: number, y?: number, selector?: string, frameId?: string, loaderId?: string, surfaceId?: string }
    */
-  registerLeased('browser.click.cdp', async (params, scope) => {
+  registerLeased('browser.click.cdp', async (params, scope, ctx) => {
     const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
     const selector = typeof params['selector'] === 'string' ? params['selector'] : undefined;
 
@@ -5358,6 +5368,10 @@ export function registerBrowserRpc(
     } else if (!touch) {
       await movePointerTo(wc, target.webContentsId, x, y);
     }
+
+    // The way to the target takes a moment, in which the page may have become
+    // a payment's.
+    if (ctx?.browserWorker) await paymentStop('browser.click.cdp', { ...params, surfaceId: target.surfaceId }, ctx.browserWorker, ctx);
 
     if (touch) {
       try {

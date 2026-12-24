@@ -6946,6 +6946,7 @@ export const pl = {
   'botsPage.needsYou.openChat': "Otwórz czat",
   'botsPage.needsYou.askedIn': "Zapytano w: {where} · {time}",
   'botsPage.needsYou.savedIn': "Zapisano w: {where} · {time}",
+  'botsPage.needsYou.openPage': "Otwórz stronę",
   'botsPage.needsYou.openWorker': "Otwórz",
   'botsPage.needsYou.workerWaits': "Czeka na twoją odpowiedź",
   'botsPage.needsYou.workerError': "Zatrzymany z błędem",

@@ -6118,6 +6118,7 @@ export const zh = {
   'botsPage.needsYou.openChat': "打开对话",
   'botsPage.needsYou.askedIn': "在 {where} 中提问 · {time}",
   'botsPage.needsYou.savedIn': "保存于 {where} · {time}",
+  'botsPage.needsYou.openPage': "打开页面",
   'botsPage.needsYou.openWorker': "打开",
   'botsPage.needsYou.workerWaits': "等待你的输入",
   'botsPage.needsYou.workerError': "因错误停止",

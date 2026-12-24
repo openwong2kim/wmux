@@ -7018,6 +7018,7 @@ export const en = {
   'botsPage.needsYou.openChat': "Open chat",
   'botsPage.needsYou.askedIn': "Asked in {where} · {time}",
   'botsPage.needsYou.savedIn': "Saved in {where} · {time}",
+  'botsPage.needsYou.openPage': "Open the page",
   'botsPage.needsYou.openWorker': "Open",
   'botsPage.needsYou.workerWaits': "Waiting on your input",
   'botsPage.needsYou.workerError': "Stopped with an error",

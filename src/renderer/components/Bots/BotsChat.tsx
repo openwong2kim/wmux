@@ -99,6 +99,7 @@ import BotsItemCard from './BotsItemCard';
 import { chatWorkItems, countNewItems, oldestShown, withWorkItems, type ChatTimelineItem, type ItemPr, type ItemTimelineItem } from './botsItems';
 import type { PaneWait } from './botWorkModel';
 import { useBotWorkItems } from './useBotWorkItems';
+import { BotOpenPageRow } from './BotOpenPage';
 import { needsYouSummary, type NeedsYouHome } from './botsNeedsYou';
 import { useMessageFold } from './messageFold';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
@@ -2948,6 +2949,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         {!readOnly && !removedBot && conversation.kind === 'bot' && (
           <BotParkedLine key={conversation.id} row={conversation.row} act={jobPort?.act} t={t} className="wmux-bots-parked" />
         )}
+        {!readOnly && !removedBot && conversation.kind === 'bot' && conversation.waitingWorkers?.map((w) => (
+          <BotOpenPageRow key={w.workspaceId} worker={w} t={t} className="wmux-bots-parked" />
+        ))}
         {removedBot ? (
           <>
             <p data-bots-removed-note className="py-3 text-center text-[12px] text-[var(--text-muted)]">{t('botsPage.removedChat')}</p>
@@ -3151,7 +3155,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       )}
                     </div>
                   ))}
-                  {b.workers.map((r) => (
+                  {b.workers.map((r) => (r.pageSurfaceId ? <BotOpenPageRow key={r.workspaceId} worker={r} t={t} className="wmux-bots-needs-worker" /> : (
                     <div key={r.workspaceId} className="wmux-bots-needs-worker" data-bots-needs-worker={r.workspaceId}>
                       <span aria-hidden="true" className="wmux-bots-work-dot" style={{ background: r.cls === 'error' ? 'var(--accent-red)' : 'var(--attention)' }} />
                       <span className="min-w-0 flex-1">
@@ -3164,7 +3168,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                         {t('botsPage.needsYou.openWorker')}
                       </button>
                     </div>
-                  ))}
+                  )))}
                 </section>
               );
             })}

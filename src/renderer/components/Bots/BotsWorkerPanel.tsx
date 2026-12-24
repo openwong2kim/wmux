@@ -24,7 +24,12 @@ import { markWorkerStopUnfinished, stopTaskSummary, type BotsStopPort } from './
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
-const openInWorkspaces = (workspaceId: string) => focusNotificationTarget(() => useStore.getState(), { workspaceId }, { reveal: true });
+/** Straight to the browser tab its worker asks about, when there is one. */
+const openInWorkspaces = (workspaceId: string) => {
+  const { browserHelpRequests } = useStore.getState();
+  const surfaceId = Object.values(browserHelpRequests ?? {}).find((h) => h.workspaceId === workspaceId)?.surfaceId;
+  focusNotificationTarget(() => useStore.getState(), { workspaceId, ...(surfaceId ? { surfaceId } : {}) }, { reveal: true });
+};
 
 /** Stop worker's in-place confirm under the header, as the profile's Stop
  *  asks: what will happen, Cancel and Stop. It stops that one task's worker

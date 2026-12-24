@@ -49,9 +49,9 @@ export function isPaymentAddress(raw: string): boolean {
 }
 
 /** Whether a document shows card fields (`empty`), or holds something in one
- *  (`filled`, shown or not), and the addresses of its frames: runs in the
- *  page, in wmux's own world. Self-contained (it is sent as source text). */
-export function cardFieldsIn(root: Document): { card: 'none' | 'empty' | 'filled'; frames: string[] } {
+ *  (`filled`, shown or not), the addresses of its frames, and how long it has
+ *  been there: runs in the page, in wmux's own world. Self-contained (it is sent as source text). */
+export function cardFieldsIn(root: Document): { card: 'none' | 'empty' | 'filled'; frames: string[]; ageMs: number } {
   const frames: string[] = [];
   const NUMBER = /card[\s_-]*(?:no\b|num|#)|cc[\s_-]*num|카드\s*번호|カード番号|卡号|卡號|numer karty|kartennummer|num[ée]ro de (?:la )?(?:carte|tarjeta)/i;
   const EXPIRY = /exp(?:iry|iration|ires|[\s_-]*(?:date|month|year|mm|yy))|mm\s*\/\s*(?:yy|aa|jj|rr)|유효\s*기간|有効期限|有效期|wa[żz]no[śs]ci/i;
@@ -89,7 +89,7 @@ export function cardFieldsIn(root: Document): { card: 'none' | 'empty' | 'filled
     }
   };
   walk(root);
-  return { card: filled && isCard(seen) ? 'filled' : isCard(shown) ? 'empty' : 'none', frames };
+  return { card: filled && isCard(seen) ? 'filled' : isCard(shown) ? 'empty' : 'none', frames, ageMs: performance.now() };
 }
 
 const CARD_FIELDS_JS = `(${String(cardFieldsIn)})(document)`;
@@ -104,19 +104,22 @@ export interface PaymentPageSource {
   worlds: FrameWorlds;
 }
 
-/** `filled`: a card field holds something. `unknown`: the page itself could not
+const UNKNOWN = { found: 'unknown' as const, ageMs: 0 };
+
+/** `ageMs`: how long the page has been there. `filled`: a card field holds something. `unknown`: the page itself could not
  *  be read. A child frame that cannot be read is judged by its address alone. */
-export async function paymentPageOf(page: PaymentPageSource): Promise<'none' | 'payment' | 'filled' | 'unknown'> {
+export async function paymentPageOf(page: PaymentPageSource): Promise<{ found: 'none' | 'payment' | 'filled' | 'unknown'; ageMs: number }> {
   try {
     const top = await evaluateInFrame(page.send, page.worlds, await page.topFrameId(), CARD_FIELDS_JS, undefined, READ_MS);
-    if ('unreachable' in top) return 'unknown';
+    if ('unreachable' in top) return UNKNOWN;
+    const { ageMs } = top.value as ReturnType<typeof cardFieldsIn>;
     const children = await Promise.all((await listChildFrames(page.send)).map((f) =>
       evaluateInFrame(page.send, page.worlds, f.frameId, CARD_FIELDS_JS, f.loaderId, READ_MS).catch(() => null)));
     const read = [top, ...children].flatMap((c) => (c && 'value' in c ? [c.value as ReturnType<typeof cardFieldsIn>] : []));
-    if (read.some((r) => r.card === 'filled')) return 'filled';
+    if (read.some((r) => r.card === 'filled')) return { found: 'filled', ageMs };
     const addresses = [...page.addresses(), ...read.flatMap((r) => r.frames)];
-    return read.some((r) => r.card === 'empty') || addresses.some(isPaymentAddress) ? 'payment' : 'none';
+    return { found: read.some((r) => r.card === 'empty') || addresses.some(isPaymentAddress) ? 'payment' : 'none', ageMs };
   } catch {
-    return 'unknown';
+    return UNKNOWN;
   }
 }

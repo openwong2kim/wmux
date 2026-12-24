@@ -19,7 +19,7 @@ const { sessions, contents, sendToRendererMock } = vi.hoisted(() => {
         return made.get(partition);
       },
     },
-    contents: new Map<number, { session: unknown; isDestroyed: () => boolean; debugger: { sendCommand: ReturnType<typeof vi.fn>; isAttached: () => boolean }; getURL: () => string; mainFrame: { framesInSubtree: Array<{ url: string }> } }>(),
+    contents: new Map<number, { session: unknown; isDestroyed: () => boolean; once: () => void; debugger: { sendCommand: ReturnType<typeof vi.fn>; isAttached: () => boolean }; getURL: () => string; mainFrame: { framesInSubtree: Array<{ url: string }> } }>(),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each case stubs its own argument shape
     sendToRendererMock: vi.fn(async (..._args: any[]): Promise<unknown> => ({ ok: true })),
   };
@@ -51,12 +51,12 @@ let cdp: any;
 
 function tab(surfaceId: string, id: number, partition: string): Tab {
   contents.set(id, {
-    session: sessions.from(partition), isDestroyed: () => false, getURL: () => `https://${surfaceId}.example`,
+    session: sessions.from(partition), isDestroyed: () => false, once: () => undefined, getURL: () => `https://${surfaceId}.example`,
     // A page that takes no payment: one document, no card fields.
     mainFrame: { framesInSubtree: [{ url: `https://${surfaceId}.example/` }] },
     debugger: {
       sendCommand: vi.fn(async (method: string, p?: { expression?: string }) => (method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
-        : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 } : { result: { value: p?.expression?.includes('cardFieldsIn') ? { card: 'none', frames: [] } : surfaceId } })),
+        : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 } : { result: { value: p?.expression?.includes('cardFieldsIn') ? { card: 'none', frames: [], ageMs: 9_000 } : surfaceId } })),
       isAttached: () => true,
     },
   });
@@ -200,7 +200,7 @@ describe('a browser worker\'s tabs', () => {
     const cardFields = (id: number, found: string) => contents.get(id)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => (
       method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
         : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 }
-          : { result: { value: p?.expression?.includes('cardFieldsIn') ? { card: found, frames: [] } : 'the page' } }));
+          : { result: { value: p?.expression?.includes('cardFieldsIn') ? { card: found, frames: [], ageMs: 9_000 } : 'the page' } }));
     const INPUTS: Array<[string, Record<string, unknown>]> = [
       ['browser.click.cdp', { selector: '#pay' }], ['browser.type.cdp', { text: '\n' }], ['browser.press.cdp', { key: 'Enter' }],
       ['browser.hover.cdp', { selector: '#pay' }], ['browser.drag.cdp', { source: '#a', target: '#b' }], ['browser.evaluate', { expression: '1', input: true }],
@@ -246,6 +246,39 @@ describe('a browser worker\'s tabs', () => {
       expect(error(await send(WORKER, 'browser.screenshot', { surfaceId: 'own' }))).toContain('no picture');
       cardFields(2, 'filled');
       expect(result(await send(OWNER, 'browser.evaluate', { expression: '1', surfaceId: 'owners' }))).toMatchObject({ value: 'the page' });
+    });
+
+    // What each look at the page finds, in turn (the last one stays).
+    const looks = (...found: Array<{ card: string; ageMs: number }>) => contents.get(1)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => {
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } };
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 };
+      if (p?.expression?.includes('cardFieldsIn')) return { result: { value: { frames: [], ...(found.length > 1 ? found.shift() : found[0]) } } };
+      return { result: { value: p?.expression?.includes('elementFromPoint') ? true : { x: 5, y: 5 } } };
+    });
+
+    it('input waits until a page has been there a moment, and finds a form added meanwhile', async () => {
+      vi.useFakeTimers();
+      try {
+        looks({ card: 'none', ageMs: 500 }, { card: 'empty', ageMs: 4_001 });
+        const late = send(WORKER, 'browser.type.cdp', { text: 'x', surfaceId: 'own' });
+        await vi.advanceTimersByTimeAsync(3_400);
+        expect(help.listPending()).toEqual([]);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(error(await late)).toContain('BROWSER_PAYMENT_PAGE');
+        expect(sentInput()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a form added while the pointer was on its way is found before the press', async () => {
+      looks({ card: 'none', ageMs: 9_000 }, { card: 'empty', ageMs: 9_000 });
+      expect(error(await send(WORKER, 'browser.click.cdp', { selector: '#pay', surfaceId: 'own' }))).toContain('BROWSER_PAYMENT_PAGE');
+      expect(sentInput().some(([, p]) => (p as unknown as { type: string }).type === 'mousePressed')).toBe(false);
+      looks({ card: 'none', ageMs: 9_000 });
+      await help.resolveFromRenderer(help.listPending()[0].requestId, 'continued');
+      expect(error(await send(WORKER, 'browser.click.cdp', { selector: '#ok', surfaceId: 'own' }))).toBe('');
+      expect(sentInput().some(([, p]) => (p as unknown as { type: string }).type === 'mousePressed')).toBe(true);
     });
 
     it('a page that does not answer gets no input either', async () => {

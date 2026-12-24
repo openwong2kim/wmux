@@ -78,22 +78,23 @@ describe('a page', () => {
       }
       const answer = over.fields?.[worlds.get(params!.contextId as number) as string] ?? 'none';
       if (answer instanceof Error) throw answer;
-      return { result: { value: { card: answer, frames: over.frames ?? [] } } };
+      return { result: { value: { card: answer, frames: over.frames ?? [], ageMs: 9_000 } } };
     });
     return { addresses: () => over.addresses ?? ['https://shop.example/'], topFrameId: async () => 'top', send, worlds: new FrameWorlds(send) };
   };
+  const foundOn = async (p: PaymentPageSource) => (await paymentPageOf(p)).found;
   it('is a payment\'s by any frame\'s address, or card fields in it or in a frame that can be read', async () => {
-    expect(await paymentPageOf(page({}))).toBe('none');
-    expect(await paymentPageOf(page({ addresses: ['https://shop.example/', 'https://js.stripe.com/v3/elements-inner-card-1.html'] }))).toBe('payment');
+    expect(await foundOn(page({}))).toBe('none');
+    expect(await foundOn(page({ addresses: ['https://shop.example/', 'https://js.stripe.com/v3/elements-inner-card-1.html'] }))).toBe('payment');
     // A frame still loading has no address of its own yet; the page names it.
-    expect(await paymentPageOf(page({ addresses: ['https://shop.example/', ''], frames: ['https://js.stripe.com/v3/elements-inner-card-1.html'] }))).toBe('payment');
-    expect(await paymentPageOf(page({ fields: { top: 'empty' } }))).toBe('payment');
-    expect(await paymentPageOf(page({ fields: { kid: 'empty' } }))).toBe('payment');
-    expect(await paymentPageOf(page({ fields: { kid: 'filled' } }))).toBe('filled');
+    expect(await foundOn(page({ addresses: ['https://shop.example/', ''], frames: ['https://js.stripe.com/v3/elements-inner-card-1.html'] }))).toBe('payment');
+    expect(await foundOn(page({ fields: { top: 'empty' } }))).toBe('payment');
+    expect(await foundOn(page({ fields: { kid: 'empty' } }))).toBe('payment');
+    expect(await foundOn(page({ fields: { kid: 'filled' } }))).toBe('filled');
   });
   it('that cannot be read is not said to be free of one; a frame that cannot be read is judged by its address', async () => {
-    expect(await paymentPageOf(page({ fields: { top: new Error('gone') } }))).toBe('unknown');
-    expect(await paymentPageOf({ ...page({}), addresses: () => { throw new Error('gone'); } })).toBe('unknown');
-    expect(await paymentPageOf(page({ fields: { kid: new Error('gone') } }))).toBe('none');
+    expect(await foundOn(page({ fields: { top: new Error('gone') } }))).toBe('unknown');
+    expect(await foundOn({ ...page({}), addresses: () => { throw new Error('gone'); } })).toBe('unknown');
+    expect(await foundOn(page({ fields: { kid: new Error('gone') } }))).toBe('none');
   });
 });

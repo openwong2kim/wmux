@@ -6600,6 +6600,7 @@ export const ko = {
   'botsPage.needsYou.openChat': "대화 열기",
   'botsPage.needsYou.askedIn': "{where}에서 물음 · {time}",
   'botsPage.needsYou.savedIn': "{where}에서 저장 · {time}",
+  'botsPage.needsYou.openPage': "페이지 열기",
   'botsPage.needsYou.openWorker': "열기",
   'botsPage.needsYou.workerWaits': "입력을 기다리는 중",
   'botsPage.needsYou.workerError': "오류로 멈춤",

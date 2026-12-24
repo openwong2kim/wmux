@@ -774,6 +774,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   section holds exactly what its row counts. With nothing
   waiting: "Nothing waits on you right now." centred, and one muted hint.
   While the bots are paused nothing waits (nothing can be answered).
+  A worker whose browser help request is open (a payment, a sign-in) is one of
+  these rows, in the request's words, not cut, with one primary button, Open
+  the page: it goes to that browser tab on Workspaces. The same row sits above
+  the message box in the bot's 1:1.
 - **Chat:** a centred name pill (avatar, name, presence; a group's bot
   count) in the chat's 44px header row, the messages under it with no rule
   between. A group's pill opens its settings (Group chats, above); a bot's
