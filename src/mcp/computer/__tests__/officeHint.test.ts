@@ -25,7 +25,9 @@ describe('officeHint', () => {
   });
 
   it.each([['excel.exe', 'Excel'], ['winword.exe', 'Word'], ['powerpnt.exe', 'PowerPoint']])('attaches to the open %s instead of starting another', (exe, name) => {
-    expect(headOf(OFFICE + exe).hint).toContain(`GetActiveObject('${name}.Application')`);
+    const { hint } = headOf(OFFICE + exe);
+    expect(hint).toContain(`GetActiveObject('${name}.Application')`);
+    expect(hint).toContain('FullName');
   });
 
   it('is left out while another agent works in the window', () => {

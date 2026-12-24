@@ -115,7 +115,8 @@ type ObservedAppState = AppState & { mode?: ObservationMode; screenshotAdded?: s
  * the snapshotId to act at all.
  */
 export function renderAppState(state: ObservedAppState): CallToolResult {
-  // Not in a window another agent works in: the object model would go past window_in_use.
+  // Not in a window another agent works in: the object model would go past
+  // window_in_use. As of this read only; work through it claims no window.
   const hint = state.usedBy ? undefined : officeHint(state.app.id);
   const head = {
     snapshotId: state.snapshotId,

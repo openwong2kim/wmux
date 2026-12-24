@@ -589,7 +589,8 @@ the app. It is left out while another agent works in the window.
 
 - `New-Object` starts a second, hidden Excel or Word without the user's files.
   `GetActiveObject` attaches to the open one (the one started first, if there
-  are several, so the agent checks for the document it saw). It is part of .NET Framework only, so it needs
+  are several, so the agent checks for the document it saw,
+  by its full path, and asks the user when the title does not tell which). It is part of .NET Framework only, so it needs
   `powershell.exe`; PowerShell 7 (`pwsh`) does not have it.
 - Outlook's programmatic access setting, or a company policy, can ask the user
   or refuse. The hint says to stop then: the same work through the window

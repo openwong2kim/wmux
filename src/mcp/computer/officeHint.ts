@@ -12,7 +12,7 @@ const LIMITS = 'If the user or a company policy refuses it, do not do the same t
 // user's files, so the open one is attached to. Only .NET Framework has that
 // call, so it is powershell.exe and not pwsh.
 const attach = (name: string, does: string, progId: string) =>
-  `${name} can be driven without this window, the front or the mouse: its object model ${does}. In powershell.exe (not pwsh): [Runtime.InteropServices.Marshal]::GetActiveObject('${progId}') is the open one; New-Object starts another. Check that it holds the document in this window's title: with several running you get the first. Change or save a document only if the user asked for work in it. ${LIMITS}`;
+  `${name} can be driven without this window, the front or the mouse: its object model ${does}. In powershell.exe (not pwsh): [Runtime.InteropServices.Marshal]::GetActiveObject('${progId}') is the open one; New-Object starts another. With several running you get the first, so check that it holds the document in this window's title, by its FullName. If you cannot tell which file this window shows, ask the user. Change or save a document only if the user asked for work in it. ${LIMITS}`;
 
 const HINTS: Readonly<Record<string, string>> = {
   'outlook.exe': `Classic Outlook can be driven without this window, the front or the mouse: its object model reads, searches, drafts and files mail and calendar items. In powershell.exe: New-Object -ComObject Outlook.Application. Send only what the user asked to send. ${LIMITS}`,
