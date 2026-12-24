@@ -1,3 +1,9 @@
+import { __resetLookPendingForTesting, clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
+import { ownerWordsOf } from '../../../factory/ownerAsked';
+import { en } from '../../../../renderer/i18n/locales/en';
+import { ko } from '../../../../renderer/i18n/locales/ko';
+import { pl } from '../../../../renderer/i18n/locales/pl';
+import { zh } from '../../../../renderer/i18n/locales/zh';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -15,7 +21,6 @@ import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, se
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
 import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
-import { clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { routePlanAnswer } from '../../../factory/morningReport';
@@ -166,6 +171,19 @@ describe('room.post', () => {
     await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title: '@verifier only you' }, OPERATOR, s.deps);
     expect(s.wakes.map((w) => w.botId)).toEqual([lead.id, lead.id, verifier.id]);
     expect(s.facts.map((f) => f.kind)).toEqual(['human.message', 'human.message', 'human.message']);
+  });
+
+  it.each([en, ko, zh, pl])('the "+" sentence sent as it is counts as the owner\'s own words, also after a look\'s suggestion was sent', async (words) => {
+    const lead = bot('ws1', 'lead');
+    const s = setup([lead]);
+    setPendingSuggestion(lead.id, 'sug-1', 'Look at the three oldest pull requests and say which of them can be closed today.');
+    clearPendingSuggestion(lead.id);
+    try {
+      await handleRoomPost({ workspaceId: 'ws1', title: words['botsPage.chat.learnHow'], learn: true } as never, OPERATOR, s.deps);
+      expect(s.wakes[0].reason).not.toHaveProperty('drafted');
+      expect(s.wakes[0].reason).not.toHaveProperty('suggestion');
+      expect(ownerWordsOf(s.wakes[0], s.deps.writer!(), () => null, s.wakes)).toBe(words['botsPage.chat.learnHow']);
+    } finally { __resetLookPendingForTesting(); }
   });
 
   it('a message sent with the sentence that asks for a skill says so to the bot, from the main window only', async () => {
