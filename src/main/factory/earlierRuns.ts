@@ -13,6 +13,7 @@ import { getHandoffRouter } from './handoffRouter';
 import { getHeldFanouts } from './heldFanouts';
 import { humanCardIdOfRun } from './humanMessage';
 import { getRoutineStore } from './routines';
+import { getSkillReviews } from './skillReviews';
 import { currentWakeItem, getWakeQueue } from './wakeQueue';
 
 export interface StartedItem {
@@ -63,6 +64,7 @@ export function startedBefore(item: WakeItem): StartedItem[] | null | undefined 
     }
     const asked = approvals.askedIn(item.botId, wakes, humanCardIdOfRun(runId));
     for (const r of asked) out.push({ kind: 'approval request', id: r.requestId, state: `${r.action}, ${r.state}` });
+    for (const r of getSkillReviews()?.askedIn(item.botId, wakes) ?? []) out.push({ kind: 'approval request', id: r.id, state: `skill, ${r.state}` });
     for (const r of routines.madeIn(item.botId, wakes, new Set(asked.map((a) => a.requestId)))) out.push({ kind: 'routine', id: r.id, state: r.state });
     for (const h of router.sentInRun(item.botId, runId ?? '', item.enqueuedAt)) {
       out.push({ kind: h.kind === 'ask_person' ? 'question' : 'handoff', id: h.id, state: h.status });
@@ -93,6 +95,7 @@ export function sameRequestBefore(botId: string, action: ApprovalAction): string
   const item = currentWakeItem(botId);
   if (!sentAgain(item) || item.reason.kind !== 'human') return null;
   const wakes = earlierWakes(getWakeQueue()?.list?.({ botId }) ?? [], item);
-  const r = getApprovalService()?.askedIn(botId, wakes, humanCardIdOfRun(item.reason.runId)).find((x) => x.action === action && x.state !== 'expired');
+  const long = action === 'skill' ? getSkillReviews()?.askedIn(botId, wakes).map((x) => ({ requestId: x.id, action, state: x.state })) ?? [] : [];
+  const r = [...getApprovalService()?.askedIn(botId, wakes, humanCardIdOfRun(item.reason.runId)) ?? [], ...long].find((x) => x.action === action && x.state !== 'expired');
   return r ? `one such request was made for this message before (${r.requestId}, ${r.state}); if this is another one, ask the owner to send it as a new message` : null;
 }

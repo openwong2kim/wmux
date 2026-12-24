@@ -5393,6 +5393,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `thread.finished` | `title` string | `Finished: {title}` | — |
 | `thread.stopped` | `title` string | `Stopped: {title}` | — |
 | `skill.archived` | `skill` string | `Skill archived: {skill}` | `skill`: the skill's name. |
+| `skill.toRead` | `skill` string, `version` string | `A skill waits for you to read it: {skill} {version}` | A skill too long for an approval card. It is read and approved in wmux on the computer; the phone shows the notice only. |
 | `memory.tidied` | `count` number | `Tidied its notes · {count} changes` | `count`: how many changes the bot's nightly memory tidy-up applied. |
 | `memory.tidyOff` | — | `Stopped tidying its notes after several failed runs; turn it on again in Memory upkeep.` | — |
 | `secret.deleted` | `name` string | `Key deleted: {name}` | `name`: the key's name (never its value). |

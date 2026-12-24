@@ -1,7 +1,8 @@
 // What the owner reads of a card or a thread: names, never internal ids,
 // role tags or machine codes.
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardKind, RoomCard } from '../../../../shared/room';
+import { SKILL_CARD_LINES } from '../../../../shared/botSkill';
 import { loadLocale, setLocale, t as i18nT } from '../../../i18n';
 import { actorLabel, cardApplyTaskId, cardResumeTaskId, kindLabel, formatCardTime, formatNoticeTime, noticeText, onceText, ownerCardText, requestTitles, routineCardBody, threadLabel, withoutInternalIds, withoutReasonCodes, withoutRoleTags } from '../roomFormat';
 
@@ -464,5 +465,22 @@ describe('kindLabel', () => {
     } finally {
       setLocale('en');
     }
+  });
+});
+
+describe('skillCardText', () => {
+  const ko = i18nT;
+  beforeEach(() => setLocale('ko'));
+  afterEach(() => setLocale('en'));
+  it('words a skill card\'s title and wmux\'s own lines, and nothing inside its blocks', () => {
+    const body = `Ada asks: a short way\n\n${SKILL_CARD_LINES.update}\n\n\`\`\`diff\n${SKILL_CARD_LINES.add}\n+ Ada asks: x\n\`\`\``;
+    const card = { kind: 'approval' as const, title: 'Update the skill report 1.1.0?', body, actor: { kind: 'bot', workspaceId: 'w', botId: 'b' } as never };
+    const got = ownerCardText(card, [], undefined, ko);
+    expect(got.title).toBe(ko('room.approval.skill.updateTitle', { skill: 'report', version: '1.1.0' }));
+    expect(got.body).toBe(`${ko('room.approval.skill.asks', { name: 'Ada', reason: 'a short way' })}\n\n${ko('room.approval.skill.update')}\n\n\`\`\`diff\n${SKILL_CARD_LINES.add}\n+ Ada asks: x\n\`\`\``);
+    // In English it reads as it is stored, title of an update aside.
+    setLocale('en');
+    expect(ownerCardText(card, [], undefined, i18nT).body).toBe(body);
+    expect(ownerCardText({ ...card, title: 'Merge PR #1?' }, [], undefined, i18nT)).toEqual({ title: 'Merge PR #1?', body });
   });
 });

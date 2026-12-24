@@ -26,7 +26,7 @@ registerToolModule({
         + 'Update before you add: the skill you just used, else a broader one it fits, else a reference file of one; a new name only when none fits. '
         + 'Proposing a name you already have updates that skill; an update takes a newer version. '
         + 'Nothing loads until the owner approves the card that shows the change; Deny archives the proposal. '
-        + `The card shows the whole change, so it is at most ${SKILL_LIMITS.DIFF_MAX} characters (a new skill counts in full): keep a skill short, or split it.`,
+        + `Keep it short: a change over ${SKILL_LIMITS.DIFF_MAX} characters (a new skill counts in full) fits no card and waits for the owner in a window.`,
       {
         name: NAME,
         content: z.string().min(1).max(SKILL_LIMITS.BODY_MAX)
