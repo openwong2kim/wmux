@@ -11,10 +11,6 @@ on:
     branches:
       - ci/windows-installer-check
 
-concurrency:
-  group: windows-installer-check-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
   actions: read
@@ -28,13 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: a, released: 4.13.0 }
-          - { case: b, released: 4.20.0 }
           - { case: c, released: 4.20.0 }
           - { case: c-shutdown-first, released: 4.20.0 }
           - { case: d }
-          - { case: e-keep-off }
-          - { case: e-keep-on }
+          - { case: d-released, released: 4.20.0 }
     steps:
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

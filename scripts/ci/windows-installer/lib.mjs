@@ -58,6 +58,10 @@ export function run(file, args, { timeoutMs = 60_000, env = process.env, cwd } =
   });
 }
 
+// A step that runs under PowerShell 7 hands on its module path, and Windows
+// PowerShell then loads the wrong modules. Without one it uses its own.
+delete process.env.PSModulePath;
+
 const PS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'];
 export const ps = (script, opts) => run('powershell.exe', [...PS, '-Command', `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}`], opts);
 /** `script`'s output through ConvertTo-Json; null when it failed or printed nothing. */
@@ -68,24 +72,29 @@ export async function psJson(script, opts) {
 export const psQuote = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 
-/** The environment a program started from the desktop gets: no CI variables, PATH from the registry. */
-export async function userEnv() {
+/** For the CLI: no CI variables, and PATH as a new terminal has it. */
+async function userEnv() {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (/^(GITHUB_|RUNNER_|ACTIONS_|AGENT_|INPUT_|STATE_|npm_|WMUX_|GH_|NODE_|CI$|Path$)/i.test(k)) continue;
-    env[k] = v;
+    if (!/^(GITHUB_|RUNNER_|ACTIONS_|WMUX_|NODE_|CI$|Path$)/i.test(k)) env[k] = v;
   }
-  const r = await ps("[Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))");
-  env.Path = r.out.trim();
+  env.Path = (await ps("[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')")).out.trim();
   return env;
 }
 
-/** Start a program the way the shell does: detached from this process, no inherited handles. */
-export async function startLikeUser(file, args = []) {
-  const list = args.length ? ` -ArgumentList ${args.map(psQuote).join(',')}` : '';
-  const r = await ps(`$p = Start-Process -FilePath ${psQuote(file)}${list} -PassThru; $p.Id`, { env: await userEnv() });
-  if (!r.ok) log(`could not start ${file}: ${r.err.trim().slice(0, 300)}`);
-  return Number.parseInt(r.out.trim(), 10) || null;
+/**
+ * Open a program as a double click does: the desktop's Explorer starts it, so
+ * it gets the signed-in user's own rights and environment, not this (elevated)
+ * process's. Arguments go through a shortcut.
+ */
+export async function openInExplorer(file, args = '') {
+  let target = file;
+  if (args) {
+    target = path.join(TEMP, `open-${Date.now()}.lnk`);
+    await ps(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut(${psQuote(target)}); $s.TargetPath=${psQuote(file)}; $s.Arguments=${psQuote(args)}; $s.Save()`);
+  }
+  // It hands the file over and exits, with 1 on success too.
+  await run('explorer.exe', [target], { timeoutMs: 20_000 });
 }
 
 // ----- processes -------------------------------------------------------------------
@@ -216,9 +225,8 @@ async function installFacts(helperSha) {
     stages: list(STAGES).map((n) => path.join(STAGES, n)).filter(isDir).map(copyFacts),
     helperCopies: await helperCopies(helperSha),
     registry,
-    autostart: asList(others?.run),
-    userPath: asList(others?.path),
-    shortcuts: asList(others?.shortcuts),
+    // PowerShell writes an empty pipeline as {}.
+    ...Object.fromEntries(['run', 'path', 'shortcuts'].map((k) => [{ run: 'autostart', path: 'userPath' }[k] ?? k, asList(others?.[k]).filter((v) => typeof v === 'string')])),
     waitingInstallers: [...new Set([TEMP, path.join(LOCAL, 'Temp')])].flatMap((dir2) => list(dir2).filter((n) => /^wmux-update/i.test(n)).map((n) => path.join(dir2, n))),
   };
 }
@@ -237,7 +245,7 @@ function agentCommands() {
   const add = (file, where, command, args) => {
     const text = [command, ...(args ?? [])].join(' ');
     const named = [command, ...(args ?? [])].flatMap((part) => (/^[A-Za-z]:[\\/]/.test(part) ? [part] : [...part.matchAll(/[A-Za-z]:[\\/][^"'|<>*?\r\n]*?\.(?:exe|mjs|cjs|js|cmd|ps1)/gi)].map((m) => m[0])));
-    entries.push({ file, where, command, args, wmux: /wmux/i.test(text), missing: named.filter((f) => !fs.existsSync(f)) });
+    entries.push({ file, where, command, args, wmux: /wmux/i.test(`${where} ${text}`), missing: named.filter((f) => !fs.existsSync(f)) });
   };
   for (const file of AGENT_CONFIGS) {
     let text;
@@ -249,7 +257,8 @@ function agentCommands() {
         const head = /^\s*\[+([^\]]+)\]+/.exec(line);
         if (head) table = head[1];
         const m = /^\s*(command|args|notify)\s*=\s*(.+)$/.exec(line);
-        if (m) add(file, `${table}.${m[1]}`, parts(m[2]).join(' '));
+        const [first, ...rest] = m ? parts(m[2]) : [];
+        if (first !== undefined) add(file, `${table}.${m[1]}`, first, rest);
       }
       continue;
     }

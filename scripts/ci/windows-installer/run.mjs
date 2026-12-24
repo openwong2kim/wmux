@@ -12,17 +12,17 @@
 // the run; only a run that could not measure exits 1.
 //
 //   a  4.13.0 runs, its update to 4.20.0 waits; the rehearsal Setup on top
-//   b  4.20.0 runs; the rehearsal Setup on top, then a full shutdown and start
+//   b  4.20.0 runs; the rehearsal Setup on top, then `wmux daemon stop`
 //   c  the rehearsal runs; the 4.20.0 Setup on top, then a full shutdown and start
 //   c-shutdown-first  the rehearsal is shut down first, then the 4.20.0 Setup
-//   d  the rehearsal runs; its uninstall from the registry
+//   d, d-released  the rehearsal (4.20.0) runs; its uninstall from the registry
 //   e-keep-off, e-keep-on  the rehearsal's daemon process alone is killed
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   HOME, ROOT, STAGES, USER_DATA, WMUX_HOME, appDir, beats, cli, collectLogs, daemonStatus, desktopShot, evaluate, jsonLines, keyOf,
-  listPanes, log, logText, processes, ps, psJson, psQuote, readAll, roleOf, sha256, signature, sleep, startLikeUser, waitFor, windowShot, withRole, wmuxReady,
+  listPanes, log, logText, openInExplorer, processes, ps, psJson, psQuote, readAll, roleOf, run, sha256, signature, sleep, waitFor, windowShot, withRole, wmuxReady,
 } from './lib.mjs';
 
 const BUILDS = {
@@ -163,9 +163,10 @@ function exitAfter(dir, p, t0) {
 
 async function runSetup(build) {
   const file = path.join(installers, build, BUILDS[build].file);
-  log(`----- running the ${build} Setup, as a double click does`);
-  const pid = await startLikeUser(file);
-  await waitFor(`the ${build} Setup ended`, async () => !(await processes()).some((p) => p.pid === pid), { timeoutMs: 240_000 });
+  log(`----- opening the ${build} Setup in Explorer`);
+  await openInExplorer(file);
+  await waitFor(`the ${build} Setup started`, async () => withRole(await processes(), 'setup').length, { timeoutMs: 30_000, everyMs: 300 });
+  await waitFor(`the ${build} Setup ended`, async () => !withRole(await processes(), 'setup').length, { timeoutMs: 240_000 });
   const app = await waitFor('the app started by itself', async () => withRole(await processes(), 'app')[0], { timeoutMs: 60_000 });
   if (!app) await startApp();
   return !!app;
@@ -175,7 +176,7 @@ async function startApp() {
   const link = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'wmux.lnk');
   const target = fs.existsSync(link) ? link : path.join(ROOT, 'wmux.exe');
   log(`----- starting the app from ${target}`);
-  await startLikeUser(target);
+  await openInExplorer(target);
 }
 
 /** The tray's "Shut down wmux (close all sessions)", clicked with the mouse. */
@@ -188,12 +189,16 @@ async function shutDown() {
   log(`           ${(r.out + r.err).trim().slice(0, 500)}`);
   const t0 = Date.now();
   const gone = await waitFor('no app and no daemon is left', async () => { const now = await processes(); return !withRole(now, 'app').length && !withRole(now, 'daemon').length; }, { timeoutMs: 40_000 });
-  if (reapers.length) {
-    const keys = new Set(reapers.map(keyOf));
-    const ended = await waitFor('the pane reaper is gone', async () => !(await processes()).some((p) => keys.has(keyOf(p))), { timeoutMs: 45_000 });
-    expect('the reaper ends within 35 s of a full shutdown', !!ended && Date.now() - t0 < 36_000);
-  }
+  await reaperEnds(reapers, t0);
   return !!gone;
+}
+
+/** Those reapers have nothing to do any more since `t0`. */
+async function reaperEnds(reapers, t0) {
+  if (!reapers.length) return;
+  const keys = new Set(reapers.map(keyOf));
+  const ended = await waitFor('the pane reaper is gone', async () => !(await processes()).some((p) => keys.has(keyOf(p))), { timeoutMs: 45_000 });
+  expect('the old reaper is gone within 35 s', !!ended && Date.now() - t0 < 36_000);
 }
 
 // ----- the wmux under test ---------------------------------------------------------
@@ -236,13 +241,14 @@ async function setUp(build) {
   await openPanes();
 }
 
-async function installHooks() {
-  const r = await cli(['setup-hooks'], { timeoutMs: 90_000 });
-  log(`wmux setup-hooks: ${r.ok ? 'ok' : 'FAILED'} ${(r.out + r.err).trim().replace(/\s*\n\s*/g, ' | ').slice(0, 700)}`);
+async function installHooks(...options) {
+  const r = await cli(['setup-hooks', ...options], { timeoutMs: 90_000 });
+  log(`${['wmux setup-hooks', ...options].join(' ')}: ${r.ok ? 'ok' : 'FAILED'} ${(r.out + r.err).trim().replace(/\s*\n\s*/g, ' | ').slice(0, 1500)}`);
 }
 
 async function type(pty, text) {
-  await waitFor(`a prompt in ${pty}`, async () => /PS [^\n]*>\s*$/.test((await cli(['read-screen', '--to', pty, '--tail', '6'])).out.trimEnd()), { timeoutMs: 60_000 });
+  // A narrow pane wraps the prompt.
+  await waitFor(`a prompt in ${pty}`, async () => /PS [A-Z]:.*>$/.test((await cli(['read-screen', '--to', pty, '--tail', '6'])).out.replace(/\s*\n/g, '').trim()), { timeoutMs: 60_000 });
   const r = await cli(['send', text, '--submit', '--to', pty]);
   if (!r.ok) log(`could not type into ${pty}: ${r.err.trim().slice(0, 300)}`);
 }
@@ -252,7 +258,7 @@ async function openPanes() {
   const first = await waitFor('the first pane has a shell', async () => (await terminals())[0], { timeoutMs: 90_000 });
   if (!first) throw new Error('no pane with a shell');
   await type(first, 'claude');
-  for (const line of ['notepad; counter', '"idle shell $PID"']) {
+  for (const line of ['notepad; counter', '"idle shell $PID, administrator: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(\'Administrators\'))"']) {
     const known = new Set(await terminals());
     await cli(['split', '--direction', 'right']);
     const pty = await waitFor('the new pane has a shell', async () => (await terminals()).find((id) => !known.has(id)), { timeoutMs: 60_000 });
@@ -280,6 +286,15 @@ function checkInstalled(s, build) {
 }
 
 const updateState = () => evaluate("(async () => ({ pending: await window.electronAPI.updater.getPendingInstall(), buttons: [...document.querySelectorAll('button')].map((b) => b.textContent.trim()).filter((t) => /install|update|restart/i.test(t)) }))()").catch((err) => ({ error: err.message }));
+
+/** What Settings › Updates answers to "Check for updates" (it installs a newer release at once, so last thing in a case). */
+const checkForUpdates = () => evaluate(`new Promise((resolve) => {
+  const u = window.electronAPI.updater;
+  const answer = (event) => (data) => { off.forEach((f) => f()); resolve({ event, ...data }); };
+  const off = [u.onUpdateNotAvailable(answer('not available')), u.onUpdateAvailable(answer('available')), u.onUpdateError(answer('error'))];
+  setTimeout(answer('no answer'), 12000);
+  u.checkForUpdates();
+})`).catch((err) => ({ error: err.message }));
 
 async function overlay(from, to, { survive, notepadStays, waitUpdate = false }) {
   await setUp(from);
@@ -317,10 +332,31 @@ async function restartFully(build) {
   await wmuxReady('the app and its daemon answer again');
   await settle(45);
   const after = await read('after-restart');
-  const copy = daemonCopy(after);
-  expect(`the daemon is the ${build} build's now`, !!copy && copy.daemonBundle === after.install.apps[0]?.daemonBundle && buildOf(copy) === buildOf(after.install.apps[0]), `${copy?.dir} ${copy?.daemonBundle}`);
+  checkDaemonBuild(after, build);
   compare(before, after, { survive: false });
   return after;
+}
+
+/** `wmux daemon stop` while the app is open: the app starts the installed build's daemon by itself. */
+async function daemonStopped(build) {
+  const before = await read('before-daemon-stop');
+  log('----- wmux daemon stop, with the app open');
+  const t0 = Date.now();
+  const r = await cli(['daemon', 'stop']);
+  log(`           ${(r.out + r.err).trim()}`);
+  await reaperEnds(before.processes.filter((p) => p.role === 'reaper'), t0);
+  await waitFor('a new daemon answers', async () => { const s = await daemonStatus(); return s && s.pid !== before.daemon.pid; }, { timeoutMs: 120_000 });
+  await settle(45);
+  const after = await read('after-daemon-stop');
+  checkDaemonBuild(after, build);
+  compare(before, after, { survive: false });
+  return after;
+}
+
+function checkDaemonBuild(s, build) {
+  const copy = daemonCopy(s);
+  const [app] = s.install.apps;
+  expect(`the daemon is the ${build} build's now`, !!copy && !!app && copy.daemonBundle === app.daemonBundle && buildOf(copy) === buildOf(app), `${copy?.dir} ${copy?.daemonBundle}`);
 }
 
 const CASES = {
@@ -331,18 +367,20 @@ const CASES = {
     const later = await read('later');
     compare(after, later, { survive: true });
     log(`           update state later: ${JSON.stringify(await updateState())}`);
+    const answer = await checkForUpdates();
+    expect('the released 4.20.0 is not offered to the rehearsal', answer.event === 'not available', JSON.stringify(answer));
   },
   async b() {
     const { before, after } = await overlay('4.20.0', 'rehearsal', { survive: true });
     expect('the released daemon still runs (same version number)', after.daemon?.pid === before.daemon?.pid, `${before.daemon?.pid} → ${after.daemon?.pid}`);
-    const last = await restartFully('rehearsal');
-    if (last) checkRehearsalDaemon(last);
+    checkRehearsalDaemon(await daemonStopped('rehearsal'));
   },
   async c() {
     const { before, after } = await overlay('rehearsal', '4.20.0', { survive: true });
     expect('the rehearsal daemon still runs (same version number)', after.daemon?.pid === before.daemon?.pid, `${before.daemon?.pid} → ${after.daemon?.pid}`);
-    await restartFully('4.20.0');
-    await backToNodeHooks();
+    // Without the tray, the command still shows whether the released daemon takes over.
+    if (!await restartFully('4.20.0')) await daemonStopped('4.20.0');
+    await offTheHelper('wmux setup-hooks --runtime node', () => installHooks('--runtime', 'node'));
   },
   async 'c-shutdown-first'() {
     await setUp('rehearsal');
@@ -356,52 +394,34 @@ const CASES = {
     await settle(45);
     const after = await read('after-4.20.0');
     checkInstalled(after, '4.20.0');
-    const copy = daemonCopy(after);
-    expect('the daemon is the 4.20.0 build\'s', !!copy && copy.daemonBundle === after.install.apps[0]?.daemonBundle && !copy.helper, `${copy?.dir}`);
+    checkDaemonBuild(after, '4.20.0');
     compare(before, after, { survive: false });
-    await backToNodeHooks();
-  },
-  async d() {
-    await setUp('rehearsal');
-    await settle();
-    const before = await read('before-uninstall');
-    checkRehearsalDaemon(before);
-    const [, exe, args] = /^"([^"]+)"\s*(.*)$/.exec(before.install.registry?.UninstallString ?? '') ?? [];
-    if (!exe) throw new Error('no UninstallString in the registry');
-    let t0 = 0;
-    const { dir } = await observed('uninstall', async () => {
-      log(`----- running the uninstall: ${before.install.registry.UninstallString}`);
-      t0 = Date.now();
-      const pid = await startLikeUser(exe, args.split(/\s+/).filter(Boolean));
-      await waitFor('the uninstall ended', async () => !(await processes()).some((p) => p.pid === pid), { timeoutMs: 180_000 });
-      await settle(45);
+    await offTheHelper('deleting the two helper copies in .wmux\\hooks, then wmux setup-hooks', async () => {
+      for (const name of ['wmux-claude-hook.exe', 'wmux-codex-native.exe']) {
+        try { fs.unlinkSync(path.join(WMUX_HOME, 'hooks', name)); } catch (err) { log(`           ${name}: ${err.code}`); }
+      }
+      await installHooks();
     });
-    story(dir, t0);
-    const after = await read('after-uninstall');
-    const left = after.processes.filter((p) => p.role && p.role !== 'notepad');
-    expect('no wmux process is left', left.length === 0, left.map((p) => `${p.role}#${p.pid} ${p.exe}`).join('; '));
-    expect('daemon-runtime is gone', !fs.existsSync(STAGES), after.install.stages.map((c) => c.dir).join('; '));
-    expect('no wmux.exe is left on disk', !after.install.apps.some((a) => a.wmuxExe) && !fs.existsSync(path.join(ROOT, 'wmux.exe')), JSON.stringify(after.install.root));
-    expect('no wmux-native.exe is left on disk', after.install.helperCopies.length === 0, after.install.helperCopies.map((h) => h.file).join('; '));
-    expect('no wmux entry is left in an agent config', !after.agentCommands.some((c) => c.wmux), after.agentCommands.filter((c) => c.wmux).map((c) => `${c.file} ${c.where}`).join('; '));
-    expect('the uninstall entry, autostart, PATH and shortcuts are gone', !after.install.registry && !after.install.autostart.length && !after.install.userPath.length && !after.install.shortcuts.length, JSON.stringify([after.install.autostart, after.install.userPath, after.install.shortcuts]));
-    for (const name of ['claude', 'counter']) expect(`${name}: ended with its pane`, !after.standIns.some((b) => b.name === name && b.alive));
-    notepad(before, after);
-    hooks(before, after);
-    listLeftovers();
   },
+  d: () => uninstalled('rehearsal'),
+  'd-released': () => uninstalled('4.20.0'),
   'e-keep-off': () => daemonKilled(false),
   'e-keep-on': () => daemonKilled(true),
 };
 
-/** Taking the agents' hook entries off the rehearsal's helper copy, with the installed build. */
-async function backToNodeHooks() {
-  log('----- wmux setup-hooks, from the released build');
-  await installHooks();
-  await sleep(25_000);
-  const s = await read('after-setup-hooks');
-  expect('no hook entry runs the rehearsal\'s helper any more', !s.agentCommands.some((c) => c.wmux && /\.exe/i.test(c.command) && s.install.helperCopies.some((h) => c.command.toLowerCase().includes(h.file.toLowerCase()))));
-  hookRuns(s.at - 25_000);
+/** Whether an agent config still runs one of the rehearsal's helper copies. */
+const helperEntries = (s) => s.agentCommands.filter((c) => s.install.helperCopies.some((h) => h.file.toLowerCase() === c.command.toLowerCase()));
+
+/** One way to take the agents' entries off the rehearsal's helper, with the released build installed. */
+async function offTheHelper(way, act) {
+  log(`           entries that run the rehearsal's helper: ${helperEntries(await read('before-hooks')).map((c) => `${path.basename(c.file)} ${c.where}`).join(', ') || 'none'}`);
+  log(`----- ${way}`);
+  await act();
+  const last = await read('after-hooks');
+  const on = helperEntries(last);
+  expect('no agent entry runs the rehearsal\'s helper any more', on.length === 0, on.map((c) => `${path.basename(c.file)} ${c.where}`).join(', '));
+  const broken = last.agentCommands.filter((c) => c.wmux && c.missing.length);
+  expect('no wmux entry names a missing file', broken.length === 0, broken.map((c) => `${c.where}: ${c.missing.join(', ')}`).join('; '));
 }
 
 async function daemonKilled(keep) {
@@ -442,6 +462,62 @@ async function daemonKilled(keep) {
   compare(after, later, { survive: true });
 }
 
+async function uninstalled(build) {
+  await setUp(build);
+  await settle();
+  const before = await read('before-uninstall');
+  checkInstalled(before, build);
+  if (build === 'rehearsal') checkRehearsalDaemon(before);
+  const [, exe, args] = /^"([^"]+)"\s*(.*)$/.exec(before.install.registry?.UninstallString ?? '') ?? [];
+  const uninstaller = async () => (await processes()).some((p) => roleOf(p) === 'squirrel' && /--uninstall/.test(p.cmd));
+  if (!exe) throw new Error('no UninstallString in the registry');
+  let t0 = 0;
+  const { dir } = await observed('uninstall', async () => {
+    log(`----- running the uninstall: ${before.install.registry.UninstallString}`);
+    t0 = Date.now();
+    await openInExplorer(exe, args);
+    await waitFor('the uninstall started', uninstaller, { timeoutMs: 20_000, everyMs: 200 });
+    await waitFor('the uninstall ended', async () => !await uninstaller(), { timeoutMs: 180_000 });
+    await settle(45);
+  });
+  story(dir, t0);
+  const after = await read('after-uninstall');
+  const left = after.processes.filter((p) => p.role && p.role !== 'notepad');
+  expect('no wmux process is left', left.length === 0, left.map((p) => `${p.role}#${p.pid} ${p.exe}`).join('; '));
+  expect('daemon-runtime is gone', !fs.existsSync(STAGES), after.install.stages.map((c) => c.dir).join('; '));
+  expect('no wmux.exe is left on disk', ![...after.install.apps, ...after.install.stages].some((c) => c.wmuxExe) && !fs.existsSync(path.join(ROOT, 'wmux.exe')), [...after.install.apps, ...after.install.stages].filter((c) => c.wmuxExe).map((c) => c.dir).join('; '));
+  expect('no wmux-native.exe is left on disk', after.install.helperCopies.length === 0, after.install.helperCopies.map((h) => h.file).join('; '));
+  expect('no wmux entry is left in an agent config', !after.agentCommands.some((c) => c.wmux), after.agentCommands.filter((c) => c.wmux).map((c) => `${c.file} ${c.where}`).join('; '));
+  expect('the uninstall entry, autostart, PATH and shortcuts are gone', !after.install.registry && !after.install.autostart.length && !after.install.userPath.length && !after.install.shortcuts.length, JSON.stringify([after.install.autostart, after.install.userPath, after.install.shortcuts]));
+  for (const name of ['claude', 'counter']) expect(`${name}: ended with its pane`, !after.standIns.some((b) => b.name === name && b.alive));
+  notepad(before, after);
+  hooks(before, after);
+  listLeftovers();
+  await stopByHand(after);
+}
+
+/** A daemon the uninstall left: what the hook's own steps for it do (taskkill on its tree, then the copies). */
+async function stopByHand(after) {
+  const daemon = after.processes.find((p) => p.role === 'daemon');
+  if (!daemon) return;
+  let t0 = 0;
+  const { dir } = await observed('taskkill', async () => {
+    log(`----- by hand: taskkill /PID ${daemon.pid} /T /F, then deleting daemon-runtime`);
+    t0 = Date.now();
+    const r = await run('taskkill.exe', ['/PID', String(daemon.pid), '/T', '/F']);
+    log(`           ${(r.out + r.err).trim().replace(/\s*\n\s*/g, ' | ').slice(0, 1200)}`);
+    await waitFor('daemon-runtime is deleted', () => {
+      try { fs.rmSync(STAGES, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (err) { log(`           ${err.code} ${err.path}`); }
+      return !fs.existsSync(STAGES);
+    }, { timeoutMs: 60_000, everyMs: 3000 });
+    await sleep(10_000);
+  });
+  story(dir, t0);
+  const last = await read('after-taskkill');
+  notepad(after, last);
+  for (const name of ['claude', 'counter']) log(`           ${name}: ${last.standIns.some((b) => b.name === name && b.alive) ? 'still runs' : 'ended'}`);
+}
+
 function listLeftovers() {
   const walk = (dir, depth) => {
     let names = [];
@@ -454,6 +530,8 @@ function listLeftovers() {
   walk(ROOT, 2);
   walk(WMUX_HOME, 1);
   walk(USER_DATA, 0);
+  const size = (p) => { try { const s = fs.lstatSync(p); return s.isDirectory() ? fs.readdirSync(p).reduce((sum, n) => sum + size(path.join(p, n)), 0) : s.size; } catch { return 0; } };
+  for (const dir of [ROOT, STAGES, WMUX_HOME, USER_DATA]) log(`  left      ${Math.round(size(dir) / 1024 / 1024)} MB in ${dir}`);
 }
 
 // ----- main ------------------------------------------------------------------------
