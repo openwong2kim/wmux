@@ -155,12 +155,13 @@ export function answerWithoutQuestion(body: string, marks: CardMarks | undefined
  *  owner answers those cards ("answer that mail"). Not so in a routine's own
  *  conversation, which nobody answers in: yesterday's run would come back
  *  into today's as if it were clean. Nor for what a routine wrote after it
- *  went to the web (routineWords). */
+ *  went to the web (routineWords), or from a signed-in worker's report. */
 export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
   const m = marks.get(botId);
   if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
   if (s.conversation === ids.get(botId)) return null;
+  if (s.ofWake && s.routine && s.signedIn) return 'signedIn';
   if (s.ofWake) return (s.routine || routineOwn.has(botId)) && s.tainted && !m?.tainted ? 'tainted' : null;
   if (s.signedIn) return 'signedIn';
   return s.tainted && !(ofWake.has(botId) && m?.tainted) ? 'tainted' : null;
@@ -170,7 +171,8 @@ export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof Con
  *  had read the web, and this is not that one: a prompt shows only their
  *  title, and reading them (room_read, room_search) marks. */
 export function routineWords(botId: string, s: CardMarks | undefined): boolean {
-  return s?.routine === true && s.tainted === true && s.botId === botId && s.conversation !== ids.get(botId);
+  // What a signed-in worker of its reported is not even titled.
+  return s?.routine === true && s.tainted === true && s.signedIn !== true && s.botId === botId && s.conversation !== ids.get(botId);
 }
 
 /** Whether the bot's live conversation is a routine's own. */
