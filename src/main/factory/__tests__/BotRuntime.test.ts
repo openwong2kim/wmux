@@ -1254,7 +1254,7 @@ describe('BotRuntime', () => {
     setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
     let fail = false;
     const adapters: FakeAdapter[] = [];
-    const r = rig({ engines: () => {
+    const r = rig({ engines: (): ReturnType<BotEngineFactory> => {
       if (fail) return { ok: false, message: 'claude is missing' };
       adapters.push(new FakeAdapter('manual'));
       return { ok: true, adapter: adapters.at(-1)! };
