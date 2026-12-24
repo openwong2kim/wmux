@@ -41,7 +41,8 @@ describe('BOT_EVERYDAY_SKILLS', () => {
     expect(Object.keys(BOT_EVERYDAY_SKILLS).sort()).toEqual([...BOT_EVERYDAY_SKILL_NAMES].sort());
     for (const name of BOT_EVERYDAY_SKILL_NAMES) {
       expect(BOT_TEMPLATE_SKILL_NAMES as readonly string[]).not.toContain(name);
-      const shape = Object.entries(BOT_EVERYDAY_SKILLS[name]).map(([lang, text]) => {
+      const shape = (['en', 'ko'] as const).map((lang) => {
+        const text = BOT_EVERYDAY_SKILLS[name][lang];
         const v = validateSkillProposal(name, text, undefined);
         expect(v.ok, `${name} ${lang}`).toBe(true);
         if (v.ok) {
