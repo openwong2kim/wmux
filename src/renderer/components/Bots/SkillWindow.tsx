@@ -33,22 +33,55 @@ function size(bytes: number, t: T): string {
   return bytes < 1024 ? t('bots.skillWindow.bytes', { n: bytes }) : t('bots.skillWindow.kilobytes', { n: Math.round(bytes / 1024) });
 }
 
+/** A skill's files, one at a time as plain text, each with its size and
+ *  whether it was opened; `diff` first when there is one. `onLeft`: how many
+ *  are not opened yet. */
+export function SkillFileReader({ files, diff, t, onLeft }: { files: SkillWindowView['files']; diff?: string; t: T; onLeft?: (n: number) => void }): React.ReactElement {
+  const textRef = useRef<HTMLPreElement>(null);
+  const first = diff !== undefined ? CHANGES : files[0].name;
+  const [shown, setShown] = useState<string>(first);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set([first]));
+  const left = files.filter((f) => !opened.has(f.name)).length;
+  useEffect(() => { onLeft?.(left); }, [left]);
+  const show = (name: string) => {
+    setShown(name);
+    setOpened((had) => new Set([...had, name]));
+    if (textRef.current) textRef.current.scrollTop = 0;
+  };
+  const file = files.find((f) => f.name === shown);
+  const tab = (name: string, label: string, more: string) => (
+    <button
+      key={name || 'changes'}
+      type="button"
+      data-skill-window-file={name || 'changes'}
+      aria-pressed={shown === name}
+      onClick={() => show(name)}
+      className={`rounded-[var(--chip-radius)] px-2 py-1 text-[12px] ${shown === name ? 'bg-[var(--selection)] text-[var(--text-main)]' : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'} ${FOCUS_RING}`}
+    >
+      {label}{more && <span className="text-[var(--text-muted)]">{` · ${more}`}</span>}
+    </button>
+  );
+  return (
+    <>
+      <div role="group" aria-label={t('bots.skillWindow.files')} className="flex flex-wrap gap-1">
+        {diff !== undefined && tab(CHANGES, t('bots.skillWindow.changes'), '')}
+        {files.map((f) => tab(f.name, f.name, !onLeft || opened.has(f.name) ? size(f.bytes, t) : `${size(f.bytes, t)} · ${t('bots.skillWindow.notOpened')}`))}
+      </div>
+      <pre ref={textRef} tabIndex={0} aria-label={file?.name ?? t('bots.skillWindow.changes')} data-testid="skill-window-text" className={`m-0 max-h-[38vh] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] bg-[var(--selection-subtle)] px-3 py-2 font-mono text-[12px] leading-normal text-[var(--text-main)] ${FOCUS_RING}`}>{file ? file.content : diff}</pre>
+    </>
+  );
+}
+
 export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenRequest; port: SkillWindowPort; t: T; onClose: () => void }): React.ReactElement {
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const textRef = useRef<HTMLPreElement>(null);
   const [win, setWin] = useState<SkillWindowView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [shown, setShown] = useState<string>(CHANGES);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  // Files not opened yet, as the reader counts them.
+  const [left, setLeft] = useState(1);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [results, setResults] = useState<SkillWindowResult[] | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const show = (name: string) => {
-    setShown(name);
-    if (name !== CHANGES) setOpened((had) => new Set([...had, name]));
-    if (textRef.current) textRef.current.scrollTop = 0;
-  };
   // Opened once: main holds what this window shows until it is decided.
   useEffect(() => {
     let live = true;
@@ -56,7 +89,6 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
       if (!live) return;
       if (!r.ok) { setError(r.error); return; }
       setWin(r.window);
-      show(r.window.diff !== undefined ? CHANGES : r.window.files[0].name);
       // Only the bot it is about starts ticked.
       setTicked(new Set(r.window.bots.filter((b) => b.botId === r.window.botId && !b.same).map((b) => b.botId)));
     }, () => { if (live) setError(t('bots.skills.viewFailed')); });
@@ -77,27 +109,13 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
     });
   };
   const nameOf = (botId: string) => win?.bots.find((b) => b.botId === botId)?.name ?? botId;
-  const left = win ? win.files.filter((f) => !opened.has(f.name)).length : 0;
-  const file = win?.files.find((f) => f.name === shown);
   const note = 'm-0 text-[12px] text-[var(--text-sub)]';
   const head = 'm-0 text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]';
-  const tab = (name: string, label: string, more: string) => (
-    <button
-      key={name || 'changes'}
-      type="button"
-      data-skill-window-file={name || 'changes'}
-      aria-pressed={shown === name}
-      onClick={() => show(name)}
-      className={`rounded-[var(--chip-radius)] px-2 py-1 text-[12px] ${shown === name ? 'bg-[var(--selection)] text-[var(--text-main)]' : 'text-[var(--text-sub)] hover:text-[var(--text-main)]'} ${FOCUS_RING}`}
-    >
-      {label}{more && <span className="text-[var(--text-muted)]">{` · ${more}`}</span>}
-    </button>
-  );
   return (
     <Dialog width={640} onClose={onClose} closeOnEscape={!busy} initialFocusRef={cancelRef} data-testid="skill-window">
       <DialogHeader
         title={win ? t(`bots.skillWindow.title.${win.kind}`, { skill: win.name, version: win.version }) : t('bots.skillWindow.title')}
-        description={win?.reason ? t('bots.skillWindow.reason', { name: nameOf(win.botId), reason: win.reason }) : win?.description || undefined}
+        description={win?.reason ? t('bots.skillWindow.reason', { name: nameOf(win.botId), reason: win.reason }) : win?.description ? t('bots.skillWindow.says', { text: win.description }) : undefined}
       />
       <DialogBody>
         {error && <p role="alert" className="m-0 text-[12px] text-[var(--accent-red)]">{error}</p>}
@@ -112,12 +130,10 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
         )}
         {win && !results && (
           <div className="flex flex-col gap-3">
+            {win.origin && <p data-testid="skill-window-origin" className={note}>{win.source ? t('bots.skillWindow.source', { source: win.source }) : t(`bots.skillWindow.origin.${win.origin}`)}</p>}
             <p className={note}>{t('bots.skillWindow.readFirst')}</p>
-            <div role="group" aria-label={t('bots.skillWindow.files')} className="flex flex-wrap gap-1">
-              {win.diff !== undefined && tab(CHANGES, t('bots.skillWindow.changes'), '')}
-              {win.files.map((f) => tab(f.name, f.name, opened.has(f.name) ? size(f.bytes, t) : `${size(f.bytes, t)} · ${t('bots.skillWindow.notOpened')}`))}
-            </div>
-            <pre ref={textRef} tabIndex={0} aria-label={file?.name ?? t('bots.skillWindow.changes')} data-testid="skill-window-text" className={`m-0 max-h-[38vh] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] bg-[var(--selection-subtle)] px-3 py-2 font-mono text-[12px] leading-normal text-[var(--text-main)] ${FOCUS_RING}`}>{file ? file.content : win.diff}</pre>
+            {win.stillHave && <p data-testid="skill-window-still" className={note}>{t('bots.skillWindow.stillHave', { names: win.stillHave.join(', ') })}</p>}
+            <SkillFileReader files={win.files} {...(win.diff !== undefined ? { diff: win.diff } : {})} t={t} onLeft={setLeft} />
             {win.kind === 'back' && win.bots[0]?.waits && <p data-testid="skill-window-waits" className={note}>{t('bots.skillWindow.dropsWaitingBack', { version: win.bots[0].waits })}</p>}
             {win.kind !== 'back' && (
               <section className="flex flex-col gap-1.5">

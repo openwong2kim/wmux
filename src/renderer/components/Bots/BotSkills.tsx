@@ -11,7 +11,8 @@
 // opens it) and archives. Teach a skill opens the bot's chat with a starting
 // sentence in the composer, for the owner to finish and send. Ready-made
 // skills lists the ones that come with wmux (shared/botEverydaySkills.ts):
-// Offer puts one on an approval card in the bot's chat. An approved
+// Offer puts one on an approval card in the bot's chat. My skills lists the
+// owner's own, read from a file or folder (SkillLibrary.tsx). An approved
 // skill also says when the bot last read it; a stale one (unused for 30
 // days) carries a Stale tag and sorts first, so the owner can archive it.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -23,6 +24,7 @@ import { getLocale } from '../../i18n';
 import { isOwnHermesEngine } from '../../../shared/bot';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
+import { SkillLibraryDialog, skillLibraryPort, type SkillLibraryPort } from './SkillLibrary';
 import { SkillWindow, skillWindowPort, type SkillWindowPort } from './SkillWindow';
 import { timeAgo } from '../../utils/timeAgo';
 import { BOT_EVERYDAY_SKILL_NAMES, type BotEverydaySkillName } from '../../../shared/botEverydaySkills';
@@ -37,6 +39,7 @@ export interface BotSkillPort {
   archive(req: SkillArchiveRequest): Promise<SkillArchiveResult>;
   offer?(req: SkillOfferRequest): Promise<SkillOfferResult>;
   window?: SkillWindowPort;
+  library?: SkillLibraryPort;
 }
 
 const UNAVAILABLE = { ok: false as const, error: 'Skills are not available in this build.' };
@@ -45,6 +48,7 @@ function bridgePort(): BotSkillPort {
   const api = (globalThis as { electronAPI?: { factory?: { skills?: Partial<BotSkillPort> } } }).electronAPI;
   const b = api?.factory?.skills;
   const win = skillWindowPort();
+  const lib = skillLibraryPort();
   return {
     available: !!b?.list && !!b.archive,
     list: (botId) => b?.list?.(botId) ?? Promise.resolve(UNAVAILABLE),
@@ -52,6 +56,7 @@ function bridgePort(): BotSkillPort {
     archive: (req) => b?.archive?.(req) ?? Promise.resolve(UNAVAILABLE),
     ...(b?.offer ? { offer: (req: SkillOfferRequest) => b.offer?.(req) ?? Promise.resolve(UNAVAILABLE) } : {}),
     ...(win ? { window: win } : {}),
+    ...(lib ? { library: lib } : {}),
   };
 }
 
@@ -237,6 +242,7 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
   const inFlight = useRef(false);
   const [open, setOpen] = useState<string | null>(null);
   const [readyMade, setReadyMade] = useState(false);
+  const [mine, setMine] = useState(false);
   const [win, setWin] = useState<SkillWindowOpenRequest | null>(null);
   if (!p.available) return null;
   const archive = (name: string) => {
@@ -320,8 +326,14 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
               {t('bots.skills.readyMade')}
             </button>
           )}
+          {p.library && p.window && (
+            <button type="button" data-testid="bot-skill-mine" aria-haspopup="dialog" onClick={() => setMine(true)} className={`text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+              {t('bots.skillLibrary.title')}
+            </button>
+          )}
           </div>
         )}
+        {mine && p.library && p.window && <SkillLibraryDialog port={p.library} window={p.window} t={t} onClose={() => setMine(false)} />}
         {readyMade && <EverydaySkillsDialog row={row} skills={skills} port={p} t={t} onClose={() => setReadyMade(false)} />}
         {open && <BotSkillDialog key={open} botId={botId} name={open} back={skills.find((s) => s.name === open)?.earlier} port={p} t={t} onClose={() => setOpen(null)} {...(p.window ? { onWindow: (kind: 'give' | 'back') => { setOpen(null); setWin({ kind, botId, name: open }); } } : {})} />}
         {win && p.window && <SkillWindow req={win} port={p.window} t={t} onClose={() => setWin(null)} />}

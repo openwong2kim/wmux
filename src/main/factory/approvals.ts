@@ -947,6 +947,15 @@ export class ApprovalService {
     return this.requests.get(requestId) ?? null;
   }
 
+  /** Where the text `hash` of a bot's skill came from, by its newest request:
+   *  `outside` (a bot file, another app, or asked for after reading outside
+   *  text), `own`, or null when none is left. */
+  skillOrigin(botId: string, name: string, hash: string): 'outside' | 'own' | null {
+    const r = [...this.requests.values()].filter((x) => x.botId === botId && x.action === 'skill' && x.skill?.name === name && x.skill.hash === hash)
+      .sort((a, b) => b.createdAt - a.createdAt)[0];
+    return r ? (r.tainted || r.skill?.imported ? 'outside' : 'own') : null;
+  }
+
   /** What the bot asked for in these wakes, or on this card of the owner's. */
   askedIn(botId: string, wakeIds: ReadonlySet<string>, ownerCardId: string | null): StoredApproval[] {
     return [...this.requests.values()].filter((r) => r.botId === botId

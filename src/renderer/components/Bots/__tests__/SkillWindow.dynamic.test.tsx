@@ -74,9 +74,12 @@ describe('SkillWindow', () => {
     await act(async () => id('skill-window-deny').click());
     expect(port.windowDecide).toHaveBeenCalledWith({ token: 'skw-1', hash: 'h1', botIds: [], deny: true });
     act(() => root.render(null));
-    const { diff: _diff, ...rest } = WIN;
-    const give = await mount({ ...rest, kind: 'give', files: [WIN.files[0]], bots: WIN.bots.slice(1) }, { ok: true, results: [{ botId: 'bot-0000000c', ok: false, error: 'changed' }] });
+    const { diff: _diff, reason: _reason, ...rest } = WIN;
+    const give = await mount({ ...rest, kind: 'give', origin: 'outside', files: [WIN.files[0]], bots: WIN.bots.slice(1) }, { ok: true, results: [{ botId: 'bot-0000000c', ok: false, error: 'changed' }] });
     expect(id('skill-window-deny')).toBeNull();
+    // The bot's words are marked as such, and where the text came from.
+    expect(id('skill-window-origin').textContent).toContain('origin.outside');
+    expect(id('skill-window').textContent).toContain('says(How to)');
     expect(id('skill-window-approve').disabled).toBe(true);
     act(() => id('skill-window-bot-bot-0000000c').click());
     await act(async () => id('skill-window-approve').click());

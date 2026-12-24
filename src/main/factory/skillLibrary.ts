@@ -53,7 +53,7 @@ export function shortDescription(text: string, max: number = SKILL_LIMITS.DESCRI
 export function referenceName(rel: string): string | null {
   const m = /^(.*)\.(md|txt)$/i.exec(rel.replace(/^references\//i, ''));
   if (!m) return null;
-  const stem = m[1].normalize('NFKD').toLowerCase().replace(/[^a-z0-9_]+/g, '-').replace(/^[-_]+|-+$/g, '').slice(0, 64);
+  const stem = m[1].normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[^a-z0-9_]+/g, '-').replace(/^[-_]+|-+$/g, '').slice(0, 64);
   const name = `${stem}.${m[2].toLowerCase()}`;
   return SKILL_REFERENCE_NAME_RE.test(name) ? name : null;
 }
@@ -159,8 +159,9 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
     }
     if (!DOCUMENT_RE.test(f)) { leave(f, SCRIPT_RE.test(f) ? 'script' : 'kind'); continue; }
     if (neverReadReason(f)) { leave(f, 'never-read'); continue; }
-    const name = referenceName(f);
-    if (!name) { leave(f, 'kind'); continue; }
+    // A name with no plain letters (another script) gets a number.
+    let name = referenceName(f);
+    for (let n = 1; !name; n += 1) if (!from.has(`document-${n}.md`)) name = `document-${n}.md`;
     if (from.has(name)) { leave(f, 'same-name'); continue; }
     if (references.length >= SKILL_LIMITS.REFERENCES_MAX) { leave(f, 'too-many'); continue; }
     const r = readUnder(folder, f, SKILL_LIMITS.REFERENCE_MAX, fsx);

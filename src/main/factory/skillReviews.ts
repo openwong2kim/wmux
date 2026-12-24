@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { BOT_ID_RE } from '../../shared/bot';
-import { SKILL_NAME_RE, SKILL_WINDOW_LIMITS, type SkillReviewView, type SkillWindowResult } from '../../shared/botSkill';
+import { SKILL_NAME_RE, SKILL_WINDOW_LIMITS, type SkillReviewView, type SkillWindowResult, type SkillWindowView } from '../../shared/botSkill';
 import type { ThreadId } from '../../shared/room';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
 import { redactStoredSecrets } from './secretRedaction';
@@ -42,6 +42,10 @@ export interface SkillReview {
   threadId: ThreadId;
   /** The bot's turn that proposed it (earlierRuns.ts). */
   wakeId?: string;
+  /** The line in the chat that leads to it: closed when it ends. */
+  cardId?: string;
+  /** Where the text came from, when not from the bot itself. */
+  origin?: SkillWindowView['origin'];
   name: string;
   hash: string;
   version: string;
@@ -80,7 +84,7 @@ export class SkillReviewStore {
   private readonly dir: string;
   private readonly all = new Map<string, Stored>();
 
-  constructor(private readonly opts: { wmuxDir: string; now?: () => number }) {
+  constructor(private readonly opts: { wmuxDir: string; now?: () => number; ended?: (r: SkillReview) => void }) {
     this.dir = path.join(opts.wmuxDir, 'factory', 'skill-reviews');
     let names: string[] = [];
     try {
@@ -93,13 +97,31 @@ export class SkillReviewStore {
       if (!REVIEW_ID_RE.test(id)) continue;
       try {
         const r = readVersionedFile(path.join(this.dir, n), FILE_VERSION)?.review as Stored | undefined;
+        this.dropOld(n);
         if (!r || r.id !== id || !BOT_ID_RE.test(r.botId) || !SKILL_NAME_RE.test(r.name) || typeof r.hash !== 'string' || !Number.isSafeInteger(r.createdAt) || !Array.isArray(r.results)) continue;
         // A waiting one is worth nothing without the text it was written with.
         if (r.state === 'waiting' && (!isFiles(r.files) || skillHash(r.files) !== r.hash)) continue;
         this.all.set(id, r);
       } catch {
         // One unreadable record loses that one only.
+        this.dropOld(n);
       }
+    }
+    this.sweep();
+  }
+
+  /** A file that is not taken goes once it is past the time a record is
+   *  kept; one a newer wmux wrote stays. */
+  private dropOld(name: string): void {
+    const file = path.join(this.dir, name);
+    try {
+      if (this.now() - fs.statSync(file).mtimeMs < SKILL_WINDOW_LIMITS.RETAIN_MS) return;
+      let version: unknown;
+      try { version = (JSON.parse(fs.readFileSync(file, 'utf8')) as { version?: unknown } | null)?.version; } catch { version = undefined; }
+      if (typeof version === 'number' && version > FILE_VERSION) return;
+      removeQuietly(file);
+    } catch {
+      /* looked at again at the next start */
     }
   }
 
@@ -139,6 +161,29 @@ export class SkillReviewStore {
     for (const r of this.waiting(botId)) if (r.name === name && r.id !== except) this.settle(r.id, 'replaced');
   }
 
+  /** The chat line that leads to a waiting proposal. */
+  noted(id: string, cardId: string): void {
+    const r = this.all.get(id);
+    if (r) this.write({ ...r, cardId });
+  }
+
+  /** The ended ones that had a line in the chat. */
+  endedLines(): SkillReview[] {
+    return [...this.all.values()].filter((r) => r.state !== 'waiting' && r.cardId);
+  }
+
+  /** Where a skill a window gave to `botId` came from, or null: not given so. */
+  originOf(botId: string, name: string, hash: string): NonNullable<SkillReview['origin']> | 'own' | null {
+    const r = [...this.all.values()].filter((x) => x.name === name && x.hash === hash && x.results.some((g) => g.ok && g.botId === botId))
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    return r ? r.origin ?? 'own' : null;
+  }
+
+  /** What waits of `name`, by its hash and version, but `except`. */
+  waits(botId: string, name: string, except?: string): { hash: string; version: string } | null {
+    return this.waiting(botId).find((r) => r.name === name && r.id !== except) ?? null;
+  }
+
   /** What the bot proposed in these turns. */
   askedIn(botId: string, wakeIds: ReadonlySet<string>): SkillReview[] {
     this.sweep();
@@ -146,7 +191,7 @@ export class SkillReviewStore {
   }
 
   /** What the owner decided from a window with no proposal behind it. */
-  record(r: Pick<SkillReview, 'kind' | 'botId' | 'workspaceId' | 'threadId' | 'name' | 'hash' | 'version' | 'description' | 'results'>): void {
+  record(r: Pick<SkillReview, 'kind' | 'botId' | 'workspaceId' | 'threadId' | 'name' | 'hash' | 'version' | 'description' | 'results' | 'origin'>): void {
     const at = this.now();
     this.write({ ...r, id: `skr-${randomBytes(9).toString('base64url')}`, reason: '', state: 'decided', createdAt: at, updatedAt: at });
   }
@@ -185,6 +230,7 @@ export class SkillReviewStore {
     const done = this.write({ ...rest, state, results, updatedAt: this.now() });
     // The write's backup would still hold the text.
     if (done) try { fs.rmSync(path.join(this.dir, `${id}.json.bak`), { force: true }); } catch { /* replaced by the next write */ }
+    if (done) this.opts.ended?.(this.all.get(id) as Stored);
     return done;
   }
 
@@ -215,6 +261,11 @@ export interface EarlierSkill {
   version: string;
   /** When the owner approved it. */
   at: number;
+  /** The hash of the version that took its place: the step back is from
+   *  that one only. */
+  replacedBy: string;
+  /** Where its text came from, as known when it was replaced. */
+  origin?: SkillWindowView['origin'];
   files: SkillFiles;
 }
 
@@ -224,7 +275,7 @@ export class EarlierSkillStore {
   /** Read once per bot: the settings page asks on every bot event. */
   private readonly read = new Map<string, EarlierSkill[]>();
 
-  constructor(opts: { wmuxDir: string }) {
+  constructor(private readonly opts: { wmuxDir: string; originOf?: (botId: string, name: string, hash: string) => SkillWindowView['origin'] }) {
     this.dir = path.join(opts.wmuxDir, 'factory', 'skill-earlier');
   }
 
@@ -252,7 +303,7 @@ export class EarlierSkillStore {
     }
     const kept = raw.filter((x): x is EarlierSkill => {
       const e = x as EarlierSkill | null;
-      return !!e && typeof e.name === 'string' && SKILL_NAME_RE.test(e.name) && typeof e.version === 'string' && Number.isSafeInteger(e.at)
+      return !!e && typeof e.name === 'string' && SKILL_NAME_RE.test(e.name) && typeof e.version === 'string' && Number.isSafeInteger(e.at) && typeof e.replacedBy === 'string'
         && isFiles(e.files) && skillHash(e.files) === e.hash && !storedKeyIn(e.files);
     });
     if (kept.length !== raw.length) this.write(botId, kept);
@@ -261,14 +312,16 @@ export class EarlierSkillStore {
   }
 
   /** Which skills have one, without their text or its checks. */
-  info(botId: string): Array<{ name: string; version: string; at: number }> {
+  info(botId: string): Array<{ name: string; version: string; at: number; replacedBy: string }> {
     const known = this.read.get(botId);
-    return (known && !known.some((e) => storedKeyIn(e.files)) ? known : this.list(botId)).map((e) => ({ name: e.name, version: e.version, at: e.at }));
+    return (known && !known.some((e) => storedKeyIn(e.files)) ? known : this.list(botId)).map((e) => ({ name: e.name, version: e.version, at: e.at, replacedBy: e.replacedBy }));
   }
 
   /** Keep `e` in place of the one kept before; the oldest go when the bot's
    *  are over the limit together. False when it could not be written. */
-  keep(botId: string, e: EarlierSkill): boolean {
+  keep(botId: string, made: Omit<EarlierSkill, 'origin'>): boolean {
+    const origin = this.opts.originOf?.(botId, made.name, made.hash);
+    const e: EarlierSkill = { ...made, ...(origin ? { origin } : {}) };
     const had = this.load(botId);
     if (!had || !BOT_ID_RE.test(botId) || storedKeyIn(e.files)) return false;
     const next = [...had.filter((x) => x.name !== e.name), e];
@@ -333,6 +386,9 @@ export interface HeldSkillWindow {
   description: string;
   files: SkillFiles;
   bases: ReadonlyMap<string, string | null>;
+  /** Per bot, the hash of its own waiting proposal as the window named it. */
+  waits: ReadonlyMap<string, string>;
+  origin?: SkillReview['origin'];
 }
 
 /** One-use tokens, each for the window (webContents id) that opened it. */

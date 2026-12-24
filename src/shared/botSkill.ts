@@ -225,6 +225,11 @@ export interface SkillWindowView {
   reason?: string;
   /** The file or folder it was read from: text from outside. */
   source?: string;
+  /** `outside`: it came with a file, from another app, or was asked for in a
+   *  conversation that had read outside text. `unknown`: no record is left. */
+  origin?: 'outside' | 'unknown';
+  /** `back`: the other bots that still have the version being left. */
+  stillHave?: string[];
   /** Every file whole: SKILL.md first, then its references. */
   files: Array<{ name: string; content: string; bytes: number }>;
   /** What changes against the version `botId` has; absent when it has none. */
