@@ -64,7 +64,7 @@ const EMPTY=process.platform==='win32'?4096n:0n;
 const real=p=>fs.realpathSync.native(p);
 function hash(p){const h=crypto.createHash('sha256'),fd=fs.openSync(p,'r'),b=Buffer.alloc(1<<20);try{for(;;){const n=fs.readSync(fd,b,0,b.length,null);if(!n)break;h.update(b.subarray(0,n))}}finally{fs.closeSync(fd)}return h.digest('hex')}
 function facts(p,sizes){const st=fs.statSync(p),o={real:p,file:st.isFile(),dir:st.isDirectory(),size:st.size};
- if(o.file&&st.size>0&&sizes.has(st.size))o.hash=st.blocks===0?'absent':st.size>MAX?'big':hash(p);return o}
+ if(o.file&&st.size>0&&sizes.has(st.size))o.hash=st.size>EMPTY&&st.blocks===0?'absent':st.size>MAX?'big':hash(p);return o}
 function mounts(){
  if(process.platform==='darwin')return cp.execFileSync('/sbin/mount',{encoding:'utf8',timeout:3000}).split('\\n').map(l=>/^(.*) on (.+) \\(([^,)]+)/.exec(l)).filter(Boolean).map(m=>({at:m[2],type:m[3],from:m[1]}));
  return fs.readFileSync('/proc/self/mounts','utf8').split('\\n').filter(Boolean).map(l=>{const f=l.split(' '),u=s=>s.replace(/\\\\([0-7]{3})/g,(_,o)=>String.fromCharCode(parseInt(o,8)));return{at:u(f[1]),type:f[2],from:u(f[0]),opts:u(f[3]||'')}})}
