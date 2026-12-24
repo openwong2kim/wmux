@@ -561,6 +561,14 @@ export class WakeQueue implements WakeSinkApi {
     });
   }
 
+  /** queued → done or interrupted: the owner's message went into the turn that
+   *  ended so (BotRuntime.ts addNow). */
+  finishAdded(id: string, state: 'done' | 'interrupted'): WakeItem | null {
+    return this.transition(id, ['queued'], (i) => {
+      i.state = state;
+    });
+  }
+
   /** running → queued (a failed attempt that may run again). `notBefore`
    *  holds it until then; `refundAttempt` gives the attempt back (a network
    *  failure is not the wake's fault). */

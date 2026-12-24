@@ -95,10 +95,11 @@ function botIdParam(params: Record<string, unknown>): string | null {
 /** A status as a caller reads it: a bot does not read the owner's account
  *  and its usage limits, nor the account a signed-out bot is on. */
 export function statusFor(caller: Caller, status: BotStatus | null): BotStatus | null {
-  if (!status || caller?.kind !== 'bot' || (!status.quota && !status.ownerMessages && status.lastError?.account === undefined)) return status;
+  if (!status || caller?.kind !== 'bot' || (!status.quota && !status.ownerMessages && !status.addedMessages && status.lastError?.account === undefined)) return status;
   const out = { ...status };
   delete out.quota;
   delete out.ownerMessages;
+  delete out.addedMessages;
   if (out.lastError?.account !== undefined) {
     const lastError = { ...out.lastError };
     delete lastError.account;
@@ -538,6 +539,14 @@ export function registerBotRpcHandlers(
     const wakeId = params['wakeId'];
     if (wakeId !== undefined && typeof wakeId !== 'string') return refuse('invalid_argument', 'wakeId must be the id of a turn\'s wake');
     return l.runtime.interrupt(botId, wakeId);
+  });
+
+  operatorOnly(BOT_RPC.addNow, (l, params) => {
+    const botId = botIdParam(params);
+    if (!botId) return refuse('invalid_argument', 'botId must be a bot id');
+    const wakeId = params['wakeId'];
+    if (typeof wakeId !== 'string') return refuse('invalid_argument', 'wakeId must be the id of a turn\'s wake');
+    return l.runtime.addNow(botId, wakeId);
   });
 }
 

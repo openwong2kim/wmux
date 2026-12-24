@@ -73,7 +73,7 @@ import { ROOM_FILES_DIRNAME, RoomFileStore, setRoomFileStore } from './roomFiles
 import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
 import { getBotRuntime, setBotRuntimePorts } from './BotRuntime';
 import { placeSources } from './botWeb';
-import { ownerWordsOf } from './ownerAsked';
+import { addNowOf, ownerWordsOf } from './ownerAsked';
 import { startedBefore } from './earlierRuns';
 import { offerFreshRun } from './freshRun';
 import { getHandoffRouter, summarizeHandoff } from './handoffRouter';
@@ -876,6 +876,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     wakeImages: (profile, item) => wakeImagesOf(getRoomWriter(), getRoomAttachmentStore(), profile, item),
     offerFreshRun: (profile, item, conversation) => offerFreshRun(getRoomWriter(), profile, item, conversation),
     ownerWords: (item) => ownerWordsOf(item, getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []),
+    addNow: (profile, item) => addNowOf(item, profile.id, getRoomWriter(), getWakeQueue()?.list?.() ?? []),
     onTurnDone: (profile, item) => {
       placeSources(profile.id, getRoomWriter());
       void getHandoffRouter()?.closeAnsweredInChat(profile.id, item);

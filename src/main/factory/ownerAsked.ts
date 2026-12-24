@@ -14,7 +14,7 @@
 // answer), and those name no owner card. A message to several bots or to the
 // whole room is no instruction to this bot alone, so it proves nothing.
 
-import type { RoomCard, ThreadId } from '../../shared/room';
+import { dmThreadId, type RoomCard, type ThreadId } from '../../shared/room';
 import type { Handoff } from '../../shared/handoff';
 import type { WakeItem } from '../../shared/wake';
 import { getBotRuntime } from './BotRuntime';
@@ -109,6 +109,25 @@ export function ownerWordsOf(
   } catch {
     return '';
   }
+}
+
+/** Whether `item` is the owner's own in `botId`'s 1:1, for Add now: a run
+ *  they started by hand, or a message of theirs to that bot alone, in their
+ *  words. `message`: its text, when it may be added to a turn: not one with
+ *  photos, nor one sent again for a new conversation. Never throws. */
+export function addNowOf(
+  item: Pick<WakeItem, 'id' | 'workspaceId' | 'threadId' | 'reason'>,
+  botId: string,
+  writer: Pick<RoomWriter, 'get'> | null,
+  wakes: readonly Pick<WakeItem, 'reason'>[] = [],
+): { message: string | null } | null {
+  const r = item.reason;
+  const dm = dmThreadId(botId);
+  if (r.kind === 'manual') return item.threadId === undefined || item.threadId === dm ? { message: null } : null;
+  if (r.kind !== 'human' || r.suggestion || item.threadId !== dm) return null;
+  const proof = ownerCardProof(item, writer);
+  if (!proof || cardWakes(proof.cardId, wakes) === 'suggestion') return null;
+  return { message: r.fresh || writer?.get(item.workspaceId, proof.cardId)?.attachments?.length ? null : r.text };
 }
 
 /** ownerWordsOf the wake `botId` runs now. */

@@ -459,7 +459,11 @@ export interface BotStatus {
    *  they run: each one's thread, and how many wakes run before it. Absent:
    *  none, or stopping the turn would not start them (the bot is paused, or
    *  on My Hermes, where a stopped turn may still run). Not told to bots. */
-  ownerMessages?: { threadId?: string; ahead: number }[];
+  ownerMessages?: { threadId?: string; ahead: number; /** The running turn can take it now (bot.addNow). */ addable?: true }[];
+  /** The owner's messages added to a turn (bot.addNow), by room card:
+   *  written into it, taken in, or come too late and waiting to run. Not
+   *  told to bots. */
+  addedMessages?: { cardId: string; state: 'adding' | 'added' | 'next' }[];
   /** turnsHour is null when the bot has no hourly cap. `workerSlots`: the
    *  workers the bot may start now under its own cap, `factoryWorkerSlots`:
    *  under the factory-wide one (every bot's workers counted). A full slot is
@@ -532,7 +536,7 @@ export interface BotStatusUsage {
 
 export const BOT_RPC = {
   list: 'bot.list', create: 'bot.create', update: 'bot.update', remove: 'bot.remove',
-  status: 'bot.status', wake: 'bot.wake', park: 'bot.park', resume: 'bot.resume', interrupt: 'bot.interrupt',
+  status: 'bot.status', wake: 'bot.wake', park: 'bot.park', resume: 'bot.resume', interrupt: 'bot.interrupt', addNow: 'bot.addNow',
   /** `job_set`: the bot's own job (BotSetJobParams). Also the operator's. */
   setJob: 'bot.setJob',
   /** `stop_my_work`: stop the calling bot's own workers and pause its

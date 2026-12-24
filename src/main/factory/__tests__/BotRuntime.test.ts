@@ -35,6 +35,11 @@ class FakeAdapter implements BrainAdapter {
   sendOpts: Array<BrainSendOptions | undefined> = [];
   interrupted = 0;
   disposed = false;
+  added: Array<{ id: string; text: string }> = [];
+  /** Answers add(); null: this engine takes no message. */
+  takes: boolean | null = null;
+  resumeAt: string | null = null;
+  private live: Array<(ev: BrainEvent) => void> = [];
   private ends: Array<(ev: BrainEvent[]) => void> = [];
   constructor(private readonly mode: 'manual' | 'ok' | 'error' | 'hang' = 'manual') {}
   start(opts: BrainStartOptions): void {
@@ -48,11 +53,30 @@ class FakeAdapter implements BrainAdapter {
     if (this.mode === 'ok') events = [{ type: 'turn-end', sessionId: 'sess-1' }];
     else if (this.mode === 'error') events = [{ type: 'error', message: 'boom' }];
     else if (this.mode === 'hang') events = await new Promise<BrainEvent[]>(() => undefined);
-    else events = await new Promise<BrainEvent[]>((resolve) => this.ends.push(resolve));
+    else {
+      const queued: Array<BrainEvent | BrainEvent[]> = [];
+      let wake = (): void => undefined;
+      this.live.push((ev) => { queued.push(ev); wake(); });
+      this.ends.push((evs) => { queued.push(evs); wake(); });
+      for (;;) {
+        const next = queued.shift();
+        if (Array.isArray(next)) { events = next; break; }
+        if (next) yield next;
+        else await new Promise<void>((r) => { wake = r; });
+      }
+    }
     for (const ev of events) {
       if (ev.type === 'turn-end' && ev.sessionId) this.sessionId = ev.sessionId;
       yield ev;
     }
+  }
+  /** Tell something of the latest turn while it runs. */
+  tell(ev: BrainEvent): void {
+    this.live.at(-1)?.(ev);
+  }
+  add(id: string, text: string): boolean {
+    if (this.takes) this.added.push({ id, text });
+    return this.takes === true;
   }
   /** End the oldest pending turn. */
   end(events: BrainEvent[] = [{ type: 'turn-end', sessionId: 'sess-1' }]): void {
@@ -465,6 +489,111 @@ describe('BotRuntime', () => {
     // A mail's card stays as it was.
     expect(cardMarkNews(id, { ...card, routine: undefined })).toBeNull();
     __resetConversationMarksForTesting();
+  });
+
+  describe('Add now', () => {
+    const dm = (id: string) => `dm:${id}` as const;
+    /** A bot whose turn on the owner's first message takes messages. */
+    async function running(open = true) {
+      setBotRuntimePorts({ addNow: (_p, i) => (i.reason.kind === 'human' ? { message: i.reason.text.startsWith('photo') ? null : i.reason.text } : null) });
+      const r = rig();
+      const id = createBot(r);
+      const say = (text: string) => must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'human', text, source: 'desktop', clientMessageId: `card-${text}` }, priority: 0, threadId: dm(id) }));
+      const first = say('one');
+      await settle(10);
+      const a = must(r.adapters.at(-1));
+      a.takes = true;
+      if (open) a.tell({ type: 'input-open' });
+      await settle(10);
+      const status = () => must(r.runtime.status(id));
+      return { r, id, say, first, a, status };
+    }
+
+    it('writes the waiting messages into the turn, oldest first, and they end with it', async () => {
+      const { r, id, say, first, a, status } = await running();
+      expect(a.sendOpts[0]).toMatchObject({ addable: true });
+      const [two, three] = [say('two'), say('three')];
+      expect(status().ownerMessages).toEqual([{ ahead: 0, threadId: dm(id), addable: true }, { ahead: 1, threadId: dm(id), addable: true }]);
+      expect(r.runtime.addNow(id, 'w-other')).toMatchObject({ ok: false, code: 'turn_changed' });
+      expect(r.runtime.addNow(id, first.id).ok).toBe(true);
+      expect(a.added.map((m) => m.text.split('\n\n')[1])).toEqual(['two', 'three']);
+      // Written, not taken in: Stop and send now still stands for it, Add now does not, and it is not written twice.
+      expect(status().addedMessages).toEqual([{ cardId: 'card-two', state: 'adding' }, { cardId: 'card-three', state: 'adding' }]);
+      expect(status().ownerMessages).toEqual([{ ahead: 0, threadId: dm(id) }, { ahead: 1, threadId: dm(id) }]);
+      expect(r.runtime.addNow(id, first.id)).toMatchObject({ ok: false, code: 'not_addable' });
+      for (const m of a.added) a.tell({ type: 'input-taken', id: m.id });
+      await settle(10);
+      expect(status()).toMatchObject({ queueDepth: 0, addedMessages: [{ cardId: 'card-two', state: 'added' }, { cardId: 'card-three', state: 'added' }] });
+      expect(status().ownerMessages).toBeUndefined();
+      a.end();
+      await settle(10);
+      expect([two, three].map((i) => r.queue.get(i.id)?.state)).toEqual(['done', 'done']);
+      expect(a.prompts).toHaveLength(1);
+      expect(status().addedMessages).toBeUndefined();
+    });
+
+    it('one that came too late runs next, once, and says so while it waits', async () => {
+      const { r, id, say, first, a, status } = await running();
+      const [two, three] = [say('two'), say('three')];
+      r.runtime.addNow(id, first.id);
+      a.tell({ type: 'input-taken', id: a.added[0].id });
+      await settle(10);
+      a.resumeAt = 'msg-7';
+      a.end();
+      await settle(10);
+      expect(r.queue.get(two.id)?.state).toBe('done');
+      expect(r.queue.running(id)?.id).toBe(three.id);
+      expect(status().addedMessages).toBeUndefined();
+      expect(r.sessions.get(id)?.resumeAt).toBe('msg-7');
+      a.resumeAt = null;
+      a.end();
+      await settle(10);
+      expect(a.prompts).toHaveLength(2);
+      expect(r.sessions.get(id)?.resumeAt).toBeUndefined();
+    });
+
+    it('the owner\'s Stop ends what the turn took in; a usage limit gives it back to wait', async () => {
+      const stop = await running();
+      const [two, three] = [stop.say('two'), stop.say('three')];
+      stop.r.runtime.addNow(stop.id, stop.first.id);
+      stop.a.tell({ type: 'input-taken', id: stop.a.added[0].id });
+      await settle(10);
+      stop.r.runtime.interrupt(stop.id, stop.first.id);
+      await settle(10);
+      expect([stop.first, two].map((i) => stop.r.queue.get(i.id)?.state)).toEqual(['interrupted', 'interrupted']);
+      expect(stop.r.queue.running(stop.id)?.id).toBe(three.id);
+
+      const limit = await running();
+      const late = limit.say('two');
+      limit.r.runtime.addNow(limit.id, limit.first.id);
+      limit.a.tell({ type: 'input-taken', id: limit.a.added[0].id });
+      await settle(10);
+      limit.a.end([{ type: 'error', message: "You've hit your session limit · resets 11:59pm" }]);
+      await settle(10);
+      expect(limit.r.queue.get(late.id)?.state).toBe('queued');
+      expect(limit.status().addedMessages).toEqual([{ cardId: 'card-two', state: 'next' }]);
+      // It is an ordinary queued wake on disk all along.
+      await limit.r.queue.flush();
+      expect(rig({ load: true }).queue.get(late.id)).toMatchObject({ state: 'queued', reason: { kind: 'human', text: 'two' } });
+    });
+
+    it('is not offered before the engine takes messages, past one that cannot be added, or in a turn the owner did not start', async () => {
+      const closed = await running(false);
+      closed.say('two');
+      expect(closed.status().ownerMessages?.[0]).not.toHaveProperty('addable');
+      expect(closed.r.runtime.addNow(closed.id, closed.first.id)).toMatchObject({ ok: false, code: 'not_addable' });
+      const photo = await running();
+      photo.say('photo');
+      photo.say('three');
+      expect(photo.status().ownerMessages?.some((m) => m.addable)).toBe(false);
+      expect(photo.a.added).toEqual([]);
+      setBotRuntimePorts({ addNow: () => null });
+      const r = rig();
+      const id = createBot(r);
+      r.runtime.wake(id, { text: 'x', threadId: 'general' });
+      await settle(10);
+      expect(r.adapters[0].sendOpts[0]?.addable).toBeUndefined();
+    });
   });
 
   it('a routine held by the budget waits as its newest firing only', async () => {

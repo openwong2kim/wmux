@@ -360,7 +360,7 @@ export function conversationCards(cards: readonly RoomCard[], botId: string, opt
  *  A turn the owner's message waits behind also shows where the message was
  *  written, wherever the turn answers (`ahead`: how many wakes run before
  *  their latest one there). Pure. */
-export function conversationTurns(conversation: Conversation, bots: readonly FactoryBotRow[], cards: readonly RoomCard[], threads: ThreadsByWorkspace = {}): { row: FactoryBotRow; ahead?: number }[] {
+export function conversationTurns(conversation: Conversation, bots: readonly FactoryBotRow[], cards: readonly RoomCard[], threads: ThreadsByWorkspace = {}): { row: FactoryBotRow; ahead?: number; addable?: true }[] {
   const started = dmStartedThreads(cards, threads);
   const fromGroups = groupStartedThreads(cards, threads);
   const running = (r: FactoryBotRow): boolean => r.status?.presence === 'running';
@@ -386,8 +386,9 @@ export function conversationTurns(conversation: Conversation, bots: readonly Fac
   const members = new Set(conversation.kind === 'room' ? conversation.bots.map((r) => r.bot.id) : []);
   const rows = conversation.kind === 'room' ? [...conversation.bots, ...bots.filter((r) => r.bot.workspaceId === conversation.workspaceId && !members.has(r.bot.id))] : [conversation.row, ...bots.filter((r) => r.bot.id !== conversation.row.bot.id)];
   return rows.filter(running).flatMap((row) => {
-    const ahead = row.status?.ownerMessages?.filter((m) => here(row, m.threadId)).at(-1)?.ahead;
-    if (ahead !== undefined) return [{ row, ahead }];
+    const waiting = row.status?.ownerMessages?.filter((m) => here(row, m.threadId)) ?? [];
+    const ahead = waiting.at(-1)?.ahead;
+    if (ahead !== undefined) return [{ row, ahead, ...(waiting.some((m) => m.addable) ? { addable: true as const } : {}) }];
     if (conversation.kind === 'room' && !members.has(row.bot.id)) return [];
     return here(row, row.status?.currentTurn?.threadId) ? [{ row }] : [];
   });

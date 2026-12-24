@@ -97,7 +97,7 @@ export interface FactoryStopResult {
   message?: string;
 }
 
-export type BotAction = 'wake' | 'park' | 'resume' | 'interrupt';
+export type BotAction = 'wake' | 'park' | 'resume' | 'interrupt' | 'addNow';
 
 /** What the Factory tab's profile editor changes. */
 /** bot.update's patch as the renderer sends it: `job: null` clears the job,
@@ -130,7 +130,8 @@ export interface FactoryBotPort {
   subscribe(onChange: () => void): () => void;
   /** A refusal carries the handler's code (repo_mismatch, no_remote…).
    *  `parkedAt`: resume only the park made then (code `park_changed`).
-   *  `wakeId`: interrupt only that turn (code `turn_changed`). */
+   *  `wakeId`: interrupt only that turn (code `turn_changed`), or, for
+   *  addNow, write the owner's waiting messages into it. */
   act(action: BotAction, botId: string, parkedAt?: number, wakeId?: string): Promise<{ ok: boolean; message?: string; code?: string }>;
   /** Absent: profiles are read-only here. */
   update?(botId: string, patch: BotProfilePatch): Promise<{ ok: boolean; message?: string; code?: string }>;

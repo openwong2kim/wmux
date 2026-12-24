@@ -1199,8 +1199,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   waits behind the turn, the line also shows in the conversation it was
   written in, with **Stop and send now** before Stop, a neutral secondary:
   the turn ends and the queue goes on, oldest first ("earlier ones go first"
-  when something waits before the message). Waiting stays the default. Not on
-  My Hermes. The workers themselves are rows
+  when something waits before the message). In the 1:1 with a Claude bot,
+  while a turn the owner started can take a message, **Add now** stands
+  before it, a neutral secondary: the waiting message goes into the running
+  turn, and the muted line under it says "Added", or "Will run next" when it
+  came too late. Waiting stays the default. Not on My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
   tasks the list cannot show — waiting for an agent slot, or done and
   resumable with their pane cleared — one 28px row each with Resume; three
