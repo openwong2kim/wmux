@@ -1927,6 +1927,8 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.view, req) as Promise<import('../shared/botSkill').SkillViewResult>,
       archive: (req: import('../shared/botSkill').SkillArchiveRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.archive, req) as Promise<import('../shared/botSkill').SkillArchiveResult>,
+      offer: (req: import('../shared/botSkill').SkillOfferRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.offer, req) as Promise<import('../shared/botSkill').SkillOfferResult>,
     },
     // A bot's notes and the owner's profile (renderer/components/Bots/
     // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive

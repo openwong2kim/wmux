@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() }, BrowserWindow: class {} }));
 
 import { ipcMain } from 'electron';
-import type { BotBinding, BotProfile } from '../../../shared/bot';
+import { myHermesEngine, type BotBinding, type BotProfile } from '../../../shared/bot';
 import { parse as parseYaml } from 'yaml';
 import { BOT_SKILL_IPC, SKILL_LIMITS, SKILL_NAME_RE, SKILL_REFERENCE_NAME_RE, WORKER_SKILLS_EXCLUDE_LINE } from '../../../shared/botSkill';
 import { parseSkillFrontmatter, workerSkillFile } from '../skillFrontmatter';
@@ -31,8 +31,9 @@ import { en } from '../../../renderer/i18n/locales/en';
 import { ko } from '../../../renderer/i18n/locales/ko';
 import { buildWakePrompt, skillIndexText } from '../wakePrompt';
 import { excludeLineOnce } from '../../git/infoExclude';
-import { forgetSkillsOfRemovedBots, offerTemplateSkills, postSkillArchivedCard, reconcileSkillProposals, registerSkillHandlers, registerSkillIpc, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
+import { forgetSkillsOfRemovedBots, offerEverydaySkill, offerTemplateSkills, postSkillArchivedCard, reconcileSkillProposals, registerSkillHandlers, registerSkillIpc, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
 import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
+import { BOT_EVERYDAY_SKILLS } from '../../../shared/botEverydaySkills';
 import { dmThreadId } from '../../../shared/room';
 import { handlePhoneBotApprovalCommand } from '../../phone/PhoneBotApprovals';
 import { PHONE_BOT_APPROVAL_COMMAND, PHONE_BOT_APPROVAL_DECIDE_COMMAND } from '../../../shared/phoneBotApprovals';
@@ -1266,6 +1267,69 @@ describe('a worker gets the approved skills, out of git', () => {
     s.approve(A, 'report', propose(s, A, 'report').hash);
     await expect(installWorkerSkills(s.approved(A), notRepo, { git: realGit, exclude: excludeLineOnce })).rejects.toThrow(/info\/exclude/);
     expect(fs.existsSync(path.join(notRepo, '.claude'))).toBe(false);
+  });
+});
+
+describe('an everyday skill the owner offers to a bot', () => {
+  const offer = (r: ReturnType<typeof approvalRig>, p: { botId?: unknown; name?: unknown; locale?: unknown }, locale = 'en', bot: Partial<BotProfile> = {}) => offerEverydaySkill({
+    store: () => r.skills, approvals: () => r.svc, emit: (e) => r.events.push(e.type), locale: () => locale,
+    bot: (id) => (id === A ? { ...profile(A), ...bot } : null),
+  }, p);
+
+  it('puts wmux\'s own text in the app\'s language on one card in the bot\'s 1:1, and loads it on Approve only', async () => {
+    const r = approvalRig();
+    r.wakes.delete(A);
+    expect(offer(r, { botId: A, name: 'reply-draft' }, 'ko')).toEqual({ ok: true });
+    const [req] = r.svc.listForOperator(WS);
+    expect(req).toMatchObject({ action: 'skill', state: 'pending', tainted: false, threadId: dmThreadId(A), skill: { name: 'reply-draft', hash: skillHash({ content: BOT_EVERYDAY_SKILLS['reply-draft'].ko, references: [] }) } });
+    const body = r.writer.get(WS, req.cardId as string)?.body ?? '';
+    expect(body.startsWith('You picked this skill for the bot.')).toBe(true);
+    expect(body).toContain('답장 초안');
+    expect(req.skill).toMatchObject({ template: true, picked: true });
+    expect(wakeApprovals({ approvals: () => r.svc.listForOperator(WS), skills: () => r.skills, botName: () => null } as never, profile(A), 5_000).map((a) => a.askedBy)).toEqual(['the owner, from the ready-made skills']);
+    expect(r.skills.index(A)).toEqual([]);
+    // It waits: not offered twice, in either language.
+    for (const l of ['ko', 'en']) expect(offer(r, { botId: A, name: 'reply-draft' }, l)).toMatchObject({ ok: false });
+    expect(r.svc.listForOperator(WS)).toHaveLength(1);
+    expect(r.skills.approve(A, 'reply-draft', req.skill?.hash as string)).toMatchObject({ ok: true });
+    expect(r.skills.index(A).map((s) => s.name)).toEqual(['reply-draft']);
+    expect(offer(r, { botId: A, name: 'reply-draft' })).toMatchObject({ ok: false });
+    // Its files changed on disk: it does not load, and may come again.
+    fs.appendFileSync(path.join(botSkillsRoot(wmuxDir, A), 'reply-draft', 'SKILL.md'), 'x');
+    r.svc.withdraw(req.requestId);
+    expect(offer(r, { botId: A, name: 'reply-draft' })).toEqual({ ok: true });
+    const again = r.svc.listForOperator(WS).find((x) => x.state === 'pending');
+    expect(r.skills.approve(A, 'reply-draft', again?.skill?.hash as string)).toMatchObject({ ok: true });
+    r.svc.withdraw(again?.requestId as string);
+    // One the owner archived too.
+    r.skills.archive(A, 'reply-draft');
+    expect(offer(r, { botId: A, name: 'reply-draft' })).toEqual({ ok: true });
+  });
+
+  it('takes the language the window is in now over the saved one, when it is one of the app\'s own', () => {
+    for (const [now, saved, lang] of [['ko', 'en', 'ko'], ['en', 'ko', 'en'], ['pl', 'ko', 'en'], ['constructor', 'ko', 'ko'], [7, 'ko', 'ko']] as const) {
+      const r = approvalRig();
+      expect(offer(r, { botId: A, name: 'reply-draft', locale: now }, saved)).toEqual({ ok: true });
+      expect(r.svc.listForOperator(WS).find((x) => x.state === 'pending')?.skill?.hash, String(now)).toBe(skillHash({ content: BOT_EVERYDAY_SKILLS['reply-draft'][lang], references: [] }));
+      r.skills.removeBot(A);
+      for (const x of r.svc.listForOperator(WS)) r.svc.withdraw(x.requestId);
+    }
+  });
+
+  it('a bot that is off may be given one; a recipe\'s skill still needs it on', () => {
+    const r = approvalRig();
+    const svc = r.svc as unknown as { ports: object };
+    svc.ports = { ...svc.ports, bots: () => ({ listEnabled: () => [], get: (id: string) => (id === A ? { ...profile(A), enabled: false } : null) }) };
+    expect(r.svc.proposeTemplateSkill(binding(A), { name: 'status-brief', hash: skillHash({ content: BOT_TEMPLATE_SKILLS['status-brief'], references: [] }) })).toMatchObject({ ok: false, code: 'not_bot' });
+    expect(offer(r, { botId: A, name: 'reply-draft' }, 'en', { enabled: false })).toEqual({ ok: true });
+  });
+
+  it('takes a name of its own only, for a bot that takes skills', () => {
+    const r = approvalRig();
+    for (const p of [{ botId: A, name: 'pr-review-checklist' }, { botId: A, name: 'constructor' }, { botId: A }, { botId: B, name: 'reply-draft' }, { name: 'reply-draft' }]) expect(offer(r, p)).toMatchObject({ ok: false });
+    expect(offer(r, { botId: A, name: 'reply-draft' }, 'en', { engine: myHermesEngine() })).toMatchObject({ ok: false });
+    expect(r.svc.listForOperator(WS)).toEqual([]);
+    expect(r.skills.list(A)).toEqual([]);
   });
 });
 
