@@ -161,6 +161,13 @@ function macEdit({ keyCode, modifiers }: PageKey): string | undefined {
 const pressing = new WeakSet<object>();
 export const isPageKey = (contents: object): boolean => pressing.has(contents);
 
+/** Whether the focus is on a link, inside a web component too. */
+const LINK_FOCUSED_JS = `(() => {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return !!el && /^(?:a|area)$/.test(el.localName) && (el.hasAttribute('href') || el.hasAttribute('xlink:href'));
+})()`;
+
 // Chromium drops the keys of a document that was never drawn (a tab opened in a
 // workspace nobody has looked at), until something asks for a picture of it.
 const UNDRAWN_JS = `(() => {
@@ -220,6 +227,11 @@ export function pressPageKey(page: TypingPage, key: PageKey, holdMs = 0): Promis
   const { keyCode, modifiers, text, cdp } = key;
   const edit = macEdit(key);
   return inFocusedFrame(page, async ({ contextId, send, apart }) => {
+    // Alt+Enter on a link saves what it leads to, as Alt with a click does.
+    if (cdp.key === 'Enter' && modifiers.includes('alt')) {
+      const link = (await send('Runtime.evaluate', { expression: LINK_FOCUSED_JS, contextId, returnByValue: true })) as { result?: { value?: unknown } };
+      if (link.result?.value !== false) throw new Error('Alt+Enter on a link would save it as a file. Nothing was pressed; press Enter to open it.');
+    }
     const undrawn = (await send('Runtime.evaluate', { expression: UNDRAWN_JS, contextId, returnByValue: true })) as { result?: { value?: unknown } };
     if (undrawn.result?.value === true) {
       void page.send('Page.captureScreenshot', { clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => undefined);
