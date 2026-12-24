@@ -35,6 +35,8 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandl
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
 import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
 import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillReviewStore, SkillWindowTokens } from '../../factory/skillReviews';
+import { SkillLibrary } from '../../factory/skillLibrary';
+import { registerSkillLibraryIpc } from '../../ipc/handlers/skillLibrary.handler';
 import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../../factory/skillWindow';
 import { getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
@@ -521,6 +523,7 @@ let approvalHost: ApprovalSkillHost | null = null;
 
 /** The stores beside the skills' own, while the module runs. */
 let long: { reviews: SkillReviewStore; earlier: EarlierSkillStore } | null = null;
+let library: SkillLibrary | null = null;
 
 /** The host the approval store calls, once the module started. */
 export function getSkillApprovalHost(): ApprovalSkillHost | null {
@@ -630,6 +633,7 @@ function noteArchivedInRoom(botId: string, name: string): void {
 
 export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>): FactoryModuleHandle {
   let offIpc: (() => void) | null = null;
+  let offLibrary: (() => void) | null = null;
   const tokens = new SkillWindowTokens();
   const emit = (payload: BotEventPayload): void => {
     const win = deps.getMainWindow();
@@ -645,6 +649,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         setBotSkillStore(new BotSkillStore({ wmuxDir, earlier, superseded: (botId, name) => reviews.replaced(botId, name), removed: (botId) => { reviews.removeBot(botId); earlier.removeBot(botId); } }));
         long = { reviews, earlier };
         setSkillReviews(reviews);
+        library = new SkillLibrary({ wmuxDir });
       } catch (err) {
         // An unreadable record file: skills stay off rather than guess.
         console.warn(`[factory] skills not started: ${String(err)}`);
@@ -671,7 +676,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         const bots = getBotDirectory();
         if (!store || !long || !bots) return null;
         return {
-          store, ...long, tokens, bots, guest: (ws) => isGuestWorkspace(ws) !== false,
+          store, ...long, library: () => library, tokens, bots, guest: (ws) => isGuestWorkspace(ws) !== false,
           withdraw: (approvalId) => void getApprovalService()?.withdraw(approvalId),
           changed: (botId) => emit({ type: 'skills-changed', botId }),
           notice: (n) => void noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n),
@@ -681,6 +686,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         store: getBotSkillStore, approvals: getApprovalService, emit, noteArchived: noteArchivedInRoom, offer, window,
         reviews: getSkillReviews, earlier: () => long?.earlier ?? null,
       });
+      offLibrary = registerSkillLibraryIpc(deps.getMainWindow, { library: () => library });
       // A bot deleted while its skills' clean-up did not land: they go now.
       void import('../../factory/botStore').then(({ getBotDirectory }) => {
         const dir = getBotDirectory();
@@ -695,6 +701,9 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
     dispose() {
       offIpc?.();
       offIpc = null;
+      offLibrary?.();
+      offLibrary = null;
+      library = null;
       approvalHost = null;
       long = null;
       setSkillReviews(null);

@@ -324,7 +324,7 @@ export function setSkillReviews(store: SkillReviewStore | null): void {
 /** What one open window holds in main: the text it shows, and per bot the
  *  hash of the version it had when shown (null: none). */
 export interface HeldSkillWindow {
-  kind: SkillReview['kind'];
+  kind: SkillReview['kind'] | 'library';
   reviewId?: string;
   botId: string;
   name: string;

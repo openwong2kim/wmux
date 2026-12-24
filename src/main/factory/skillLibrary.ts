@@ -1,0 +1,353 @@
+// ─── The owner's own skills, read from a file or a folder ──────────────────
+//
+// The owner picks a SKILL.md or a skill's folder in main's own dialog; main
+// reads it (readSkillSource) into a wmux skill: a header of name, description
+// and version, up to eight documents beside it under plain names, invisible
+// characters taken out. What is changed, left out or worth a look is listed.
+// Nothing in the folder is run, and a script is never part of the skill.
+//
+// Keeping it (SkillLibrary) approves nothing: no bot and no worker reads this
+// store. The owner gives a kept skill to bots in the skill window
+// (skillWindow.ts), which shows it whole and copies it into each bot.
+//
+// On disk: <wmuxDir>/factory/skill-library/<id>.json, one per skill.
+
+import { randomBytes } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
+import { SKILL_LIBRARY_LIMITS, SKILL_LIMITS, SKILL_NAME_RE, SKILL_REFERENCE_NAME_RE, SKILL_VERSION_RE, type LibrarySkillView, type SkillDraftView, type SkillLeftOutWhy } from '../../shared/botSkill';
+import { hasHiddenText, scanBotText, withoutHiddenText } from '../../shared/botTextScan';
+import { NODE_FS, convertSkill, neverReadReason, readUnder, type ReadFs } from './botImportApps';
+import { skillHash, storedKeyIn, validateSkillProposal, type SkillFiles } from './botSkills';
+import { redactStoredSecrets } from './secretRedaction';
+import { readVersionedFile } from './versionedFile';
+
+const FILE_VERSION = 1;
+const LIBRARY_ID_RE = /^skl-[A-Za-z0-9_-]{12}$/;
+const SKILL_FILE = 'SKILL.md';
+const DOCUMENT_RE = /\.(md|txt)$/i;
+const SCRIPT_RE = /\.(py|js|mjs|cjs|ts|sh|bash|zsh|ps1|bat|cmd|rb|pl|php|go|rs|swift|applescript|command|exe|jar)$/i;
+const LICENSE_RE = /^(licen[sc]e|copying|notice)(\.(md|txt))?$/i;
+
+export type DraftSkill = Omit<SkillDraftView, 'token' | 'files' | 'replaces'> & { files: SkillFiles };
+
+/** A shown file name or path: safe characters, short. */
+const shown = (s: string): string => withoutHiddenText(s).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+
+const kb = (bytes: number): string => `${Math.ceil(bytes / 1024)} KB`;
+
+/** The start of a description that fits: whole sentences, else whole words. Pure. */
+export function shortDescription(text: string, max: number = SKILL_LIMITS.DESCRIPTION_MAX): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const ends = [...cut.matchAll(/[.!?](?=\s)|[\u3002\uff01\uff1f]/g)];
+  const last = ends.at(-1);
+  if (last && last.index >= 40) return cut.slice(0, last.index + 1);
+  const space = cut.slice(0, max - 1).lastIndexOf(' ');
+  return `${cut.slice(0, space >= 40 ? space : max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}\u2026`;
+}
+
+/** A document's plain name here: its path under the folder, without a leading
+ *  `references/`, as one slug. Null when none is left. Pure. */
+export function referenceName(rel: string): string | null {
+  const m = /^(.*)\.(md|txt)$/i.exec(rel.replace(/^references\//i, ''));
+  if (!m) return null;
+  const stem = m[1].normalize('NFKD').toLowerCase().replace(/[^a-z0-9_]+/g, '-').replace(/^[-_]+|-+$/g, '').slice(0, 64);
+  const name = `${stem}.${m[2].toLowerCase()}`;
+  return SKILL_REFERENCE_NAME_RE.test(name) ? name : null;
+}
+
+/** The files below `folder` by path, never through a link, within the limits;
+ *  `more`: there were more than are looked at. */
+function walk(folder: string, fsx: ReadFs): { files: string[]; links: string[]; more: boolean } {
+  const files: string[] = [];
+  const links: string[] = [];
+  let seen = 0;
+  let more = false;
+  const into = (rel: string, depth: number): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fsx.readdirSync(path.join(folder, ...rel.split('/').filter(Boolean)));
+    } catch {
+      return;
+    }
+    for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '__pycache__') continue;
+      seen += 1;
+      if (seen > SKILL_LIBRARY_LIMITS.ENTRIES_MAX) { more = true; return; }
+      const at = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isSymbolicLink()) links.push(at);
+      else if (e.isFile()) files.push(at);
+      else if (e.isDirectory()) {
+        if (depth < SKILL_LIBRARY_LIMITS.DEPTH_MAX) into(at, depth + 1);
+        else more = true;
+      }
+    }
+  };
+  into('', 0);
+  return { files, links, more };
+}
+
+/** The paths of files a text names (`scripts/run.py`, `docs/a.md`). Pure. */
+function namedPaths(text: string): string[] {
+  return [...new Set([...text.matchAll(/(?<![\w./:@-])(?:\.\/)?((?:[\w-]+\/)+[\w.-]+\.[a-z0-9]{1,6})(?![\w/])/gi)].map((m) => m[1]))];
+}
+
+/** Read the SKILL.md or the skill folder at `picked` (a path of main's own
+ *  dialog) as one wmux skill, or say why not. Runs nothing. */
+export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: true; draft: DraftSkill } | { ok: false; error: string } {
+  const no = (error: string): { ok: false; error: string } => ({ ok: false, error });
+  let folder: string;
+  let single: string | null = null;
+  try {
+    const st = fsx.lstatSync(picked);
+    if (st.isSymbolicLink()) return no('Pick the file or folder itself, not a link to it.');
+    if (st.isFile()) single = path.basename(picked);
+    folder = fsx.realpath(single ? path.dirname(picked) : picked);
+  } catch {
+    return no('It could not be read.');
+  }
+  const found = single ? { files: [single], links: [], more: false } : walk(folder, fsx);
+  const main = single ?? found.files.find((f) => f === SKILL_FILE) ?? found.files.find((f) => f.toLowerCase() === 'skill.md');
+  if (!main || !/\.md$/i.test(main)) return no(single ? 'Pick a SKILL.md file.' : 'There is no SKILL.md in this folder.');
+
+  const bytesOf = (rel: string): number => {
+    try { return Number(fsx.lstatSync(path.join(folder, ...rel.split('/'))).size); } catch { return 0; }
+  };
+  const source = shown(path.basename(single ? picked : folder)) || (single ? 'file' : 'folder');
+  const read = readUnder(folder, main, SKILL_LIMITS.BODY_MAX * 4, fsx);
+  if (!read.ok) return no(read.why === 'too-big' ? `SKILL.md is ${kb(bytesOf(main))}; at most ${kb(SKILL_LIMITS.BODY_MAX)} fits. Move parts of it into documents beside it, then pick it again.` : 'SKILL.md could not be read.');
+
+  let hidden = 0;
+  // The count is of what goes: each such character leaves one place.
+  const clean = (text: string): string => {
+    const plain = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    if (!hasHiddenText(plain)) return plain;
+    const out = withoutHiddenText(plain);
+    const kept = [...out];
+    let i = 0;
+    for (const c of plain) {
+      if (kept[i] === c) i += 1;
+      else {
+        hidden += 1;
+        if (c !== '\u00ad') i += 1;
+      }
+    }
+    return out;
+  };
+
+  const base = path.basename(single ? path.dirname(folder + path.sep + main) : folder);
+  const conv = convertSkill(base, clean(read.text));
+  if (!conv.ok) return no(`This does not read as a skill: ${conv.why}.`);
+
+  const leftOut: DraftSkill['leftOut'] = [];
+  const leave = (file: string, why: SkillLeftOutWhy, bytes?: number): void => { leftOut.push({ file: shown(file), why, ...(bytes ? { bytes } : {}) }); };
+  for (const l of found.links) leave(l, 'link');
+  const references: SkillFiles['references'] = [];
+  const renamed: DraftSkill['renamed'] = [];
+  const from = new Map<string, string>();
+  let license: string | undefined = typeof conv.fields.license === 'string' ? conv.fields.license : undefined;
+  let total = 0;
+  for (const f of found.files) {
+    if (f === main) continue;
+    if (LICENSE_RE.test(path.posix.basename(f))) {
+      const text = readUnder(folder, f, 4_000, fsx, { cut: true });
+      if (text.ok) license ??= text.text.split('\n').map((l) => l.trim()).find(Boolean);
+      leave(f, 'licence');
+      continue;
+    }
+    if (!DOCUMENT_RE.test(f)) { leave(f, SCRIPT_RE.test(f) ? 'script' : 'kind'); continue; }
+    if (neverReadReason(f)) { leave(f, 'never-read'); continue; }
+    const name = referenceName(f);
+    if (!name) { leave(f, 'kind'); continue; }
+    if (from.has(name)) { leave(f, 'same-name'); continue; }
+    if (references.length >= SKILL_LIMITS.REFERENCES_MAX) { leave(f, 'too-many'); continue; }
+    const r = readUnder(folder, f, SKILL_LIMITS.REFERENCE_MAX, fsx);
+    if (!r.ok) { leave(f, r.why === 'too-big' ? 'too-big' : r.why === 'link' ? 'link' : 'unreadable', r.why === 'too-big' ? bytesOf(f) : undefined); continue; }
+    const content = clean(r.text);
+    const bytes = Buffer.byteLength(content, 'utf8');
+    if (bytes > SKILL_LIMITS.REFERENCE_MAX || total + bytes > SKILL_LIMITS.REFERENCES_TOTAL_MAX) { leave(f, 'too-big', bytes); continue; }
+    total += bytes;
+    references.push({ name, content });
+    from.set(name, f);
+    if (f !== name && f !== `references/${name}`) renamed.push({ from: shown(f), to: name });
+  }
+  if (found.more) leave('…', 'too-many');
+
+  const given = typeof conv.fields.version === 'string' ? conv.fields.version : '';
+  const version = SKILL_VERSION_RE.test(given) ? given : '1.0.0';
+  const description = shortDescription(conv.described);
+  const files: SkillFiles = { content: skillText(conv.name, description, version, conv.body), references };
+  // A key refuses the whole skill, and the answer names the file only.
+  const all = [{ name: SKILL_FILE, content: `${conv.described}\n${read.text}` }, ...references];
+  const key = all.find((f) => redactStoredSecrets(f.content) !== f.content || scanBotText(f.content).some((x) => x.kind === 'secret'));
+  if (key) return no(`${key.name} holds something that looks like a key or a password. Take it out, then pick the skill again.`);
+  const body = Buffer.byteLength(files.content, 'utf8');
+  if (body > SKILL_LIMITS.BODY_MAX) return no(`SKILL.md is ${kb(body)}; at most ${kb(SKILL_LIMITS.BODY_MAX)} fits. Move parts of it into documents beside it, then pick it again.`);
+  const checked = validateSkillProposal(conv.name, files.content, files.references);
+  if (!checked.ok) return no(`This skill cannot be taken: ${checked.message}.`);
+
+  const lines: DraftSkill['lines'] = [];
+  const named = new Set<string>();
+  const here = new Set([main, ...from.values(), ...references.flatMap((r) => [r.name, `references/${r.name}`])]);
+  for (const f of [{ name: SKILL_FILE, content: checked.files.content }, ...checked.files.references]) {
+    for (const x of scanBotText(f.content)) if (x.kind !== 'secret' && x.kind !== 'hidden-unicode') lines.push({ file: f.name, line: x.line, kind: x.kind });
+    for (const p of namedPaths(f.content)) if (!here.has(p)) named.add(shown(p));
+  }
+  const max = SKILL_LIBRARY_LIMITS.LISTED_MAX;
+  const asks = conv.fields['allowed-tools'];
+  const asked = Array.isArray(asks) ? asks.filter((x) => typeof x === 'string').join(', ') : typeof asks === 'string' ? asks : '';
+  return {
+    ok: true,
+    draft: {
+      name: conv.name, version, source, described: conv.described.slice(0, 4_000), description, files: checked.files,
+      renamed, leftOut: leftOut.slice(0, max), named: [...named].slice(0, max), hidden, lines: lines.slice(0, max),
+      dropped: conv.dropped.filter((k) => k !== 'version' && k !== 'license' && k !== 'allowed-tools').map((k) => shown(k).slice(0, 40)).slice(0, max),
+      ...(asked ? { asks: shown(asked).slice(0, 300) } : {}),
+      ...(license && shown(license) ? { license: shown(license) } : {}),
+    },
+  };
+}
+
+/** SKILL.md from its parts. Pure. */
+function skillText(name: string, description: string, version: string, body: string): string {
+  return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\nversion: ${version}\n---\n\n${body}\n`;
+}
+
+/** The draft with the owner's own description. */
+export function withDescription(d: DraftSkill, description: unknown, version: string = d.version): { ok: true; files: SkillFiles; hash: string; description: string } | { ok: false; error: string } {
+  const text = typeof description === 'string' ? withoutHiddenText(description).replace(/\s+/g, ' ').replace(/-{3,}/g, '–').trim() : '';
+  if (!text || text.length > SKILL_LIMITS.DESCRIPTION_MAX) return { ok: false, error: `Write one line of at most ${SKILL_LIMITS.DESCRIPTION_MAX} characters that says when to use the skill.` };
+  const body = d.files.content.slice(d.files.content.indexOf('\n---\n\n') + '\n---\n\n'.length).replace(/\n$/, '');
+  const checked = validateSkillProposal(d.name, skillText(d.name, text, version, body), d.files.references);
+  return checked.ok ? { ok: true, files: checked.files, hash: skillHash(checked.files), description: text } : { ok: false, error: `This skill cannot be taken: ${checked.message}.` };
+}
+
+export interface LibrarySkill extends LibrarySkillView {
+  hash: string;
+  files: SkillFiles;
+}
+
+/** The skills the owner keeps. Main is the only writer. */
+export class SkillLibrary {
+  private readonly dir: string;
+  private readonly all = new Map<string, LibrarySkill>();
+
+  constructor(private readonly opts: { wmuxDir: string; now?: () => number }) {
+    this.dir = path.join(opts.wmuxDir, 'factory', 'skill-library');
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.dir);
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      const id = n.endsWith('.json') ? n.slice(0, -5) : '';
+      if (!LIBRARY_ID_RE.test(id)) continue;
+      try {
+        const s = readVersionedFile(path.join(this.dir, n), FILE_VERSION)?.skill as LibrarySkill | undefined;
+        if (!s || s.id !== id || !SKILL_NAME_RE.test(s.name) || typeof s.version !== 'string' || typeof s.description !== 'string' || typeof s.source !== 'string' || !Number.isSafeInteger(s.addedAt)) continue;
+        if (typeof s.files?.content !== 'string' || !Array.isArray(s.files.references) || skillHash(s.files) !== s.hash) continue;
+        this.all.set(id, s);
+      } catch {
+        // One unreadable file loses that one only.
+      }
+    }
+  }
+
+  list(): LibrarySkillView[] {
+    return [...this.all.values()].sort((a, b) => (a.name < b.name ? -1 : 1))
+      .map((s) => ({ id: s.id, name: s.name, version: s.version, description: redactStoredSecrets(s.description), source: s.source, addedAt: s.addedAt, ...(s.license ? { license: s.license } : {}) }));
+  }
+
+  get(id: unknown): LibrarySkill | null {
+    return typeof id === 'string' ? this.all.get(id) ?? null : null;
+  }
+
+  byName(name: string): LibrarySkill | null {
+    return [...this.all.values()].find((s) => s.name === name) ?? null;
+  }
+
+  /** Keep a skill the owner read; one of the same name is replaced (each bot
+   *  keeps the version it was given). */
+  keep(d: DraftSkill, description: unknown): { ok: true; skill: LibrarySkillView } | { ok: false; error: string } {
+    const had = this.byName(d.name);
+    if (!had && this.all.size >= SKILL_LIBRARY_LIMITS.SKILLS_MAX) return { ok: false, error: `You keep ${this.all.size} skills already. Remove one first.` };
+    let made = withDescription(d, description);
+    if (!made.ok) return made;
+    let version = d.version;
+    // Another text under the version kept now would read as the same skill.
+    if (had && had.hash !== made.hash && had.version === version) {
+      const [major, minor, patch] = version.split('.').map(Number);
+      const next = `${major}.${minor}.${patch + 1}`;
+      if (SKILL_VERSION_RE.test(next)) {
+        version = next;
+        made = withDescription(d, description, version);
+        if (!made.ok) return made;
+      }
+    }
+    if (storedKeyIn(made.files)) return { ok: false, error: 'This skill holds the value of a key you stored, so it is not kept.' };
+    const s: LibrarySkill = {
+      id: had?.id ?? `skl-${randomBytes(9).toString('base64url')}`, name: d.name, version, description: made.description, source: d.source,
+      addedAt: (this.opts.now ?? Date.now)(), ...(d.license ? { license: d.license } : {}), hash: made.hash, files: made.files,
+    };
+    const file = path.join(this.dir, `${s.id}.json`);
+    try {
+      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      atomicWriteJSONSync(file, { version: FILE_VERSION, skill: s });
+      fs.rmSync(`${file}.bak`, { force: true });
+    } catch (err) {
+      console.warn(`[factory] skill ${s.name} not kept: ${String(err)}`);
+      return { ok: false, error: 'The skill could not be written.' };
+    }
+    this.all.set(s.id, s);
+    return { ok: true, skill: this.list().find((x) => x.id === s.id) as LibrarySkillView };
+  }
+
+  remove(id: unknown): boolean {
+    const s = this.get(id);
+    if (!s) return false;
+    try {
+      const file = path.join(this.dir, `${s.id}.json`);
+      fs.rmSync(file, { force: true });
+      fs.rmSync(`${file}.bak`, { force: true });
+    } catch {
+      return false;
+    }
+    this.all.delete(s.id);
+    return true;
+  }
+}
+
+/** Skills read and not kept yet: each token for the window that asked, used
+ *  once, gone after SKILL_LIBRARY_LIMITS.TOKEN_TTL_MS. */
+export class SkillDrafts {
+  private readonly held = new Map<string, { draft: DraftSkill; sender: number; expiresAt: number }>();
+  constructor(private readonly now: () => number = Date.now) {}
+
+  hold(draft: DraftSkill, sender: number): string {
+    this.sweep();
+    // One window looks at one at a time.
+    for (const [k, h] of this.held) if (h.sender === sender) this.held.delete(k);
+    const token = `skd-${randomBytes(18).toString('base64url')}`;
+    this.held.set(token, { draft, sender, expiresAt: this.now() + SKILL_LIBRARY_LIMITS.TOKEN_TTL_MS });
+    return token;
+  }
+
+  /** Kept until `drop`: a refused description may be written again. */
+  get(token: unknown, sender: number): DraftSkill | null {
+    this.sweep();
+    const h = typeof token === 'string' ? this.held.get(token) : undefined;
+    return h && h.sender === sender ? h.draft : null;
+  }
+
+  drop(token: string): void {
+    this.held.delete(token);
+  }
+
+  private sweep(): void {
+    const t = this.now();
+    for (const [k, h] of this.held) if (h.expiresAt <= t) this.held.delete(k);
+  }
+}

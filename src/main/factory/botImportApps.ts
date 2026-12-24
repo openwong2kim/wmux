@@ -384,8 +384,9 @@ export function entryOf(b: FoundBot): BotImportAppEntry {
 
 /** A skill's SKILL.md made into the form a wmux skill takes: name a slug,
  *  version 1.0.0, only name/description/version in its front matter.
- *  Returns what was dropped from the front matter. */
-export function convertSkill(folderName: string, text: string): { ok: true; name: string; content: string; dropped: string[]; unread?: true } | { ok: false; why: string } {
+ *  Returns what was dropped from the front matter, its fields as they were,
+ *  the body, and the description before its cut. */
+export function convertSkill(folderName: string, text: string): { ok: true; name: string; content: string; dropped: string[]; fields: Record<string, unknown>; body: string; described: string; unread?: true } | { ok: false; why: string } {
   const body0 = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(body0);
   let fields: Record<string, unknown> = {};
@@ -410,7 +411,8 @@ export function convertSkill(folderName: string, text: string): { ok: true; name
   if (!SKILL_NAME_RE.test(name)) return { ok: false, why: 'its name cannot be a skill name here' };
   const firstLine = body.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? '';
   // A run of hyphens would end the front matter early when it is read.
-  const description = withoutHiddenText(typeof fields.description === 'string' ? fields.description : firstLine).replace(/\s+/g, ' ').replace(/-{3,}/g, '–').trim().slice(0, SKILL_LIMITS.DESCRIPTION_MAX);
+  const described = withoutHiddenText(typeof fields.description === 'string' ? fields.description : firstLine).replace(/\s+/g, ' ').replace(/-{3,}/g, '–').trim();
+  const description = described.slice(0, SKILL_LIMITS.DESCRIPTION_MAX);
   if (!description) return { ok: false, why: 'it has no description' };
   if (!body) return { ok: false, why: 'it is empty' };
   const dropped = Object.keys(fields).filter((k) => k !== 'name' && k !== 'description');
@@ -418,7 +420,7 @@ export function convertSkill(folderName: string, text: string): { ok: true; name
   // Read back as a wmux skill is read, so a failure says why.
   const back = parseSkillFrontmatter(content);
   if (!back.ok) return { ok: false, why: `it does not read as a skill here (${back.error})` };
-  return { ok: true, name, content, dropped, ...(unread ? { unread: true as const } : {}) };
+  return { ok: true, name, content, dropped, fields, body, described, ...(unread ? { unread: true as const } : {}) };
 }
 
 /** The job from its sources: every source key-scanned whole first (a key

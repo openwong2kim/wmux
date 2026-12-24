@@ -15,6 +15,7 @@ import { dmThreadId } from '../../../shared/room';
 import { BotSkillStore, botSkillsRoot, skillHash } from '../botSkills';
 import type { BotNoticeInput } from '../botNotices';
 import { EarlierSkillStore, SkillReviewStore, SkillWindowTokens } from '../skillReviews';
+import { SkillLibrary, readSkillSource } from '../skillLibrary';
 import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../skillWindow';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
 import { registerSkillHandlers } from '../../pipe/handlers/skill.rpc';
@@ -39,10 +40,11 @@ function rig() {
   const reviews = new SkillReviewStore({ wmuxDir: dir, now: () => now });
   const earlier = new EarlierSkillStore({ wmuxDir: dir });
   const store = new BotSkillStore({ wmuxDir: dir, now: () => now, earlier, superseded: (id, name) => reviews.replaced(id, name), removed: (id) => { reviews.removeBot(id); earlier.removeBot(id); } });
+  const library = new SkillLibrary({ wmuxDir: dir, now: () => now });
   const notices: BotNoticeInput[] = [];
   const withdrawn: string[] = [];
   const deps: SkillWindowDeps = {
-    store, reviews, earlier, tokens: new SkillWindowTokens(() => now), now: () => now,
+    store, reviews, earlier, library: () => library, tokens: new SkillWindowTokens(() => now), now: () => now,
     bots: { get: (id) => bots.get(id) ?? null, listEnabled: () => [...bots.values()].filter((b) => b.enabled) },
     guest: (ws) => ws === 'ws-guest',
     withdraw: (id) => withdrawn.push(id), changed: () => undefined, notice: (n) => notices.push(n),
@@ -67,7 +69,7 @@ function rig() {
   };
   const press = (w: SkillWindowView, botIds: string[], more: object = {}, sender = WIN) => decideSkillWindow(deps, { token: w.token, hash: w.hash, botIds, ...more }, sender);
   const loads = (botId: string) => store.index(botId).map((s) => s.name);
-  return { bots, store, reviews, earlier, deps, notices, withdrawn, have, long, open, press, loads };
+  return { bots, store, library, reviews, earlier, deps, notices, withdrawn, have, long, open, press, loads };
 }
 
 describe('a proposal too long for a card', () => {

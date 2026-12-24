@@ -11,12 +11,15 @@ import { dmThreadId, type ThreadId } from '../../shared/room';
 import type { BotNoticeInput } from './botNotices';
 import { skillFilesDiff, skillTextProblem, storedKeyIn, type BotSkillStore, type SkillFiles } from './botSkills';
 import { redactStoredSecrets } from './secretRedaction';
+import type { SkillLibrary } from './skillLibrary';
 import type { EarlierSkillStore, HeldSkillWindow, SkillReviewStore, SkillWindowTokens } from './skillReviews';
 
 export interface SkillWindowDeps {
   store: Pick<BotSkillStore, 'held' | 'approvedText' | 'approveText'>;
   reviews: SkillReviewStore;
   earlier: Pick<EarlierSkillStore, 'list'>;
+  /** The owner's own skills. */
+  library: () => Pick<SkillLibrary, 'get'> | null;
   tokens: SkillWindowTokens;
   bots: { get(botId: string): BotProfile | null; listEnabled(): BotProfile[] };
   /** A guest workspace: its bots' skills stay in it. */
@@ -35,10 +38,13 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
 export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: number): SkillWindowOpenResult {
   try {
     const p = obj(raw);
-    let src: { kind: HeldSkillWindow['kind']; botId: string; name: string; files: SkillFiles; hash: string; version: string; description: string; reviewId?: string; reason?: string } | null = null;
+    let src: { kind: HeldSkillWindow['kind']; botId: string; name: string; files: SkillFiles; hash: string; version: string; description: string; reviewId?: string; reason?: string; source?: string } | null = null;
     if (p.kind === 'review') {
       const r = deps.reviews.open(p.id);
       if (r) src = { kind: 'proposal', botId: r.botId, name: r.name, files: r.files, hash: r.hash, version: r.version, description: r.description, reviewId: r.id, reason: r.reason };
+    } else if (p.kind === 'library') {
+      const s = deps.library()?.get(p.id);
+      if (s) src = { kind: 'library', botId: '', name: s.name, files: s.files, hash: s.hash, version: s.version, description: s.description, source: s.source };
     } else if ((p.kind === 'give' || p.kind === 'back') && typeof p.botId === 'string' && typeof p.name === 'string') {
       const { botId, name } = p as { botId: string; name: string };
       if (p.kind === 'give') {
@@ -52,30 +58,31 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
       }
     }
     if (!src) return no('This skill is no longer there to open.');
-    const about = deps.bots.get(src.botId);
-    if (!about || isOwnHermesEngine(about.engine)) return no('This bot takes no skills from wmux.');
+    const about = src.kind === 'library' ? null : deps.bots.get(src.botId);
+    if (src.kind !== 'library' && (!about || isOwnHermesEngine(about.engine))) return no('This bot takes no skills from wmux.');
     if (storedKeyIn(src.files)) return no('This skill holds the value of a key you stored, so it is not shown.');
     const problem = skillTextProblem(src.files);
     if (problem) return no(`This skill cannot be approved: ${problem}.`);
 
-    const others = src.kind === 'back' || deps.guest(about.workspaceId) ? [] : deps.bots.listEnabled().filter((b) => b.id !== about.id && !isOwnHermesEngine(b.engine));
+    const others = src.kind === 'back' || (about && deps.guest(about.workspaceId)) ? [] : deps.bots.listEnabled().filter((b) => b.id !== about?.id && !isOwnHermesEngine(b.engine));
     const bots: SkillWindowBot[] = [];
     const bases = new Map<string, string | null>();
-    for (const b of [...(src.kind === 'give' ? [] : [about]), ...others].slice(0, SKILL_WINDOW_LIMITS.BOTS_MAX)) {
+    for (const b of [...(src.kind === 'give' || !about ? [] : [about]), ...others].slice(0, SKILL_WINDOW_LIMITS.BOTS_MAX)) {
       const has = deps.store.held(b.id, src.name);
       const same = has.hash === src.hash && !has.changed;
       const waits = has.waits ?? deps.reviews.list(b.id).find((r) => r.name === src.name && r.id !== src.reviewId)?.version;
       bots.push({ botId: b.id, name: b.name, ...(has.version ? { has: has.version } : {}), ...(same ? { same: true as const } : {}), ...(has.changed ? { changed: true as const } : {}), ...(waits && !same ? { waits } : {}) });
       if (!same) bases.set(b.id, has.hash);
     }
-    if (bases.size === 0) return no(src.kind === 'give' ? 'Every other bot has this skill already, or there is no other bot.' : 'The bot has this version already.');
-    const before = src.kind === 'give' ? null : deps.store.approvedText(src.botId, src.name);
-    const { reason, ...held } = src;
+    if (bases.size === 0) return no(src.kind === 'library' ? 'Every bot has this skill already, or there is no bot to give it to.' : src.kind === 'give' ? 'Every other bot has this skill already, or there is no other bot.' : 'The bot has this version already.');
+    const before = src.kind === 'give' || src.kind === 'library' ? null : deps.store.approvedText(src.botId, src.name);
+    const { reason, source, ...held } = src;
     const token = deps.tokens.hold({ ...held, bases }, sender);
     return {
       ok: true,
       window: {
         token, kind: src.kind, botId: src.botId, name: src.name, version: src.version, description: src.description, hash: src.hash,
+        ...(source ? { source } : {}),
         ...(reason ? { reason: redactStoredSecrets(reason) } : {}),
         files: [{ name: 'SKILL.md', content: src.files.content }, ...src.files.references].map((f) => ({ name: f.name, content: f.content, bytes: Buffer.byteLength(f.content, 'utf8') })),
         ...(before ? { diff: redactStoredSecrets(skillFilesDiff(before.files, src.files)) } : {}),
@@ -126,9 +133,11 @@ export function decideSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: n
     // A proposal ends when its own bot got it; given to others only, it waits.
     if (review && results.some((r) => r.ok && r.botId === review.botId)) deps.reviews.settle(review.id, 'decided', results);
     else {
-      const about = deps.bots.get(win.botId);
+      // One of the owner's own is recorded with the first bot that got it.
+      const botId = win.kind === 'library' ? results.find((r) => r.ok)?.botId ?? '' : win.botId;
+      const about = deps.bots.get(botId);
       if (about && results.some((r) => r.ok)) {
-        deps.reviews.record({ kind: win.kind === 'back' ? 'back' : 'give', botId: win.botId, workspaceId: about.workspaceId, threadId: dmThreadId(win.botId), name: win.name, hash: win.hash, version: win.version, description: win.description, results });
+        deps.reviews.record({ kind: win.kind === 'back' ? 'back' : 'give', botId, workspaceId: about.workspaceId, threadId: dmThreadId(botId), name: win.name, hash: win.hash, version: win.version, description: win.description, results });
       }
     }
     return { ok: true, results };
