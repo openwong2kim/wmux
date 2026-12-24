@@ -288,10 +288,11 @@ section); that result says `delivery: "foreground"`. A posted one says
   while they used Ctrl now and then). The helper therefore sends the
   modifiers alone first (an empty message changes nothing) and the key only
   once the hold has lasted and no other modifier (Shift, Alt, the Windows
-  key) is down. If that takes more than 300 ms, or the user comes to the app
-  meanwhile, nothing is sent and the step needs the front. A modifier the user
-  presses in the few milliseconds after that ends as an error that says the
-  letter may have been typed or another shortcut run. It does not do this when the target shares its
+  key) is down. If the user holds one for more than
+  300 ms, nothing is sent and the answer is `user_input_active`; if they come
+  to the app meanwhile, the step needs the front. A modifier they press in the
+  few milliseconds until the app has taken the key ends as an error that says
+  the letter may have been typed or another shortcut run. It does not do this when the target shares its
   input with the front window (the person's own keys would be held too), or
   does not answer within 300 ms; those go the real way. A target that does not
   answer for 2 s, or that the person brings to the front meanwhile, ends as an

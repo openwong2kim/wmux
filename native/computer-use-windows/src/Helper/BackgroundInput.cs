@@ -451,35 +451,43 @@ internal static unsafe class BackgroundInput
             int posted = 0;
             try
             {
-                bool lasts = false;
+                bool lasts = false, person = false;
+                int uses = 0;
                 for (long until = Environment.TickCount64 + ChordAnswerMs; !lasts && !Theirs() && Environment.TickCount64 < until;)
                 {
-                    if (PersonHoldsModifier())
+                    person = PersonHoldsModifier();
+                    if (person)
                     {
                         Thread.Sleep(5);
                         continue;
                     }
+                    uses = FrontKeeper.ModifierUses;
                     if (!PInvoke.SetKeyboardState(held)) return 0;
                     if (!Try(0) || !Taken(to, modifiers.Count, Theirs)) break;
-                    lasts = Held(modifiers) && !PersonHoldsModifier();
+                    // Also one pressed and let go meanwhile: the next key the target handles would show it.
+                    person = PersonHoldsModifier() || FrontKeeper.ModifierUses != uses;
+                    lasts = Held(modifiers) && !person;
                 }
                 if (!lasts || Theirs() || !receiverStill())
                 {
                     Try(1);
+                    if (person && !Theirs()) throw new HelperError("user_input_active", "the user is holding Shift, Ctrl, Alt or the Windows key, so nothing was sent; try again shortly");
                     return 0;
                 }
                 posted = Post(to, messages);
                 bool theirs = false;
                 taken = posted > 0 && Taken(to, messages.Count, () => theirs = Theirs());
+                // The key state of a window that is gone says nothing any more.
+                undone = PersonHoldsModifier() || FrontKeeper.ModifierUses != uses || (!Held(modifiers) && PInvoke.IsWindow(to.Hwnd));
                 if (!theirs) Thread.Sleep(ChordHoldMs);
-                // A window that is gone took the shortcut, and its thread's key state with it.
-                undone = !Held(modifiers) && PInvoke.IsWindow(to.Hwnd);
             }
             finally
             {
-                // Only what was changed, to what the real keyboard has now.
+                // Only what was changed. What the person holds in another window is
+                // not this app's: it would take the next click for a Shift+click.
                 if (!PInvoke.GetKeyboardState(now)) now = held;
-                foreach (int vk in ModifierVks) now[vk] = FrontKeeper.ModifierDown(vk) ? (byte)0x80 : (byte)0;
+                bool here = Theirs();
+                foreach (int vk in ModifierVks) now[vk] = here && FrontKeeper.ModifierDown(vk) ? (byte)0x80 : (byte)0;
                 PInvoke.SetKeyboardState(now);
             }
             if (posted > 0 && undone)
