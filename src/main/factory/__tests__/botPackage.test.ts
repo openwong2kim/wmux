@@ -25,11 +25,11 @@ const read = (text: string) => readBotPackage(text, 'reviewer.wmuxbot', () => tr
 
 describe('export', () => {
   it('carries the bot, its approved skills and connection names, and never its repo, id, rules, notes or exporter-specific filters', () => {
-    const built = buildBotPackage(bot(), [{ name: 'triage-notes', files: { content: SKILL, references: [] } }], library);
+    const built = buildBotPackage(bot({ folder: { path: '/Users/me/wmux/bots/Reviewer' } }), [{ name: 'triage-notes', files: { content: SKILL, references: [] } }], library);
     expect(built.ok).toBe(true);
     if (!built.ok) return;
     const text = JSON.stringify(built.doc);
-    for (const leaked of ['bot-0a1b2c3d', '/Users/me/app', 'me@example.com', 'acme/app', 'bot-11111111', 'ws-1']) expect(text).not.toContain(leaked);
+    for (const leaked of ['bot-0a1b2c3d', '/Users/me/app', '/Users/me/wmux', 'me@example.com', 'acme/app', 'bot-11111111', 'ws-1']) expect(text).not.toContain(leaked);
     expect(built.doc.bot.triggers).toEqual([{ kind: 'pr.opened', filter: { authorTrusted: true } }]);
     expect(built.doc.connections).toEqual(['github']);
     expect(built.preview.notIncluded).toEqual(expect.arrayContaining(['Its repository', 'Its Gmail and Calendar rules', 'Its notes and conversations']));

@@ -275,6 +275,10 @@ export interface BotProfile {
    *  the folder was picked (shared/originPin.ts); a task with no pin of its
    *  own is held to it. */
   repo?: { repoKey: string; repoPath: string; originPin?: string };
+  /** The bot's work folder, where the files it writes for the owner are: made
+   *  and set by main alone (factory/botWorkFolder.ts). It is this computer's
+   *  and never goes into an exported bot. Absent: none was needed yet. */
+  folder?: { path: string };
   /** The owner's picture for the bot: a `data:image/png;base64,` URL of a
    *  square PNG at most BOT_AVATAR_PX wide, written only by main. Absent =
    *  the UI draws the name's initials. */
