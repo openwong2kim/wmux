@@ -10,11 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ app: {}, ipcMain: { handle: vi.fn(), removeHandler: vi.fn() }, BrowserWindow: class {} }));
 
 import { myHermesEngine, type BotProfile } from '../../../shared/bot';
+import { BOT_EVERYDAY_SKILLS } from '../../../shared/botEverydaySkills';
 import { BOT_SKILL_RPC, SKILL_LIMITS, SKILL_WINDOW_LIMITS, type SkillWindowView } from '../../../shared/botSkill';
 import { dmThreadId } from '../../../shared/room';
 import { BotSkillStore, botSkillsRoot, skillHash } from '../botSkills';
 import type { BotNoticeInput } from '../botNotices';
-import { EarlierSkillStore, SkillReviewStore, SkillWindowTokens } from '../skillReviews';
+import { EarlierSkillStore, SkillOriginStore, SkillReviewStore, noteSkillOrigin, SkillWindowTokens } from '../skillReviews';
 import { SkillLibrary, readSkillSource } from '../skillLibrary';
 import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../skillWindow';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
@@ -40,9 +41,10 @@ function rig() {
   const ended: string[] = [];
   const origins = new Map<string, 'outside' | 'unknown'>();
   const reviews = new SkillReviewStore({ wmuxDir: dir, now: () => now, ended: (x) => ended.push(x.id) });
-  const originOf = (id: string, name: string, hash: string) => { const o = reviews.originOf(id, name, hash); return o === null ? origins.get(id) : o === 'own' ? undefined : o; };
+  const marks = new SkillOriginStore({ wmuxDir: dir });
+  const originOf = (id: string, name: string, hash: string) => { const o = origins.get(id) ?? marks.get(id, name, hash) ?? 'unknown'; return o === 'own' ? undefined : o; };
   const earlier = new EarlierSkillStore({ wmuxDir: dir, originOf });
-  const store = new BotSkillStore({ wmuxDir: dir, now: () => now, earlier, superseded: (id, name) => reviews.replaced(id, name), removed: (id) => { reviews.removeBot(id); earlier.removeBot(id); } });
+  const store = new BotSkillStore({ wmuxDir: dir, now: () => now, earlier, approved: noteSkillOrigin(marks, (id, name, hash) => reviews.originOf(id, name, hash) ?? 'own'), superseded: (id, name) => reviews.replaced(id, name), removed: (id) => { reviews.removeBot(id); earlier.removeBot(id); } });
   const library = new SkillLibrary({ wmuxDir: dir, now: () => now });
   const notices: BotNoticeInput[] = [];
   const withdrawn: string[] = [];
@@ -72,7 +74,7 @@ function rig() {
   };
   const press = (w: SkillWindowView, botIds: string[], more: object = {}, sender = WIN) => decideSkillWindow(deps, { token: w.token, hash: w.hash, botIds, ...more }, sender);
   const loads = (botId: string) => store.index(botId).map((s) => s.name);
-  return { ended, origins, bots, store, library, reviews, earlier, deps, notices, withdrawn, have, long, open, press, loads };
+  return { ended, origins, marks, bots, store, library, reviews, earlier, deps, notices, withdrawn, have, long, open, press, loads };
 }
 
 describe('a proposal too long for a card', () => {
@@ -310,12 +312,12 @@ describe('giving a skill to other bots', () => {
 });
 
 describe('one of the owner\'s own skills', () => {
-  it('reaches a bot only through the window, says where it came from, and each copy keeps saying so', () => {
+  it('reaches a bot only through the window, says where it came from, and each copy keeps saying so', async () => {
     const r = rig();
     const src = path.join(dir, 'trip');
     fs.mkdirSync(src);
     fs.writeFileSync(path.join(src, 'SKILL.md'), md('trip', '1.0.0', 'Plan it.'));
-    const read = readSkillSource(src);
+    const read = await readSkillSource(src);
     if (!read.ok) throw new Error(read.error);
     const kept = r.library.keep(read.draft, 'How to plan');
     if (!kept.ok) throw new Error(kept.error);
@@ -334,6 +336,52 @@ describe('one of the owner\'s own skills', () => {
     r.library.remove(kept.skill.id);
     expect(openSkillWindow(r.deps, { kind: 'library', id: kept.skill.id }, WIN)).toMatchObject({ ok: false });
     expect(r.loads(B)).toEqual(['trip']);
+  });
+});
+
+describe('one that comes with wmux', () => {
+  it('is given in the app\'s language to the bots ticked, and carries no mark', () => {
+    const r = rig();
+    const w = r.open({ kind: 'ready', name: 'folder-tidy', locale: 'ko' });
+    expect(w).toMatchObject({ kind: 'library', botId: '', name: 'folder-tidy', version: '1.0.0', files: [{ name: 'SKILL.md', content: BOT_EVERYDAY_SKILLS['folder-tidy'].ko }] });
+    expect(w.origin).toBeUndefined();
+    expect(r.press(w, [A])).toMatchObject({ results: [{ botId: A, ok: true }] });
+    expect(r.store.overview(A)).toEqual([{ name: 'folder-tidy', version: '1.0.0', hash: w.hash }]);
+    expect(r.store.overview(B)).toEqual([]);
+    expect(r.open({ kind: 'give', botId: A, name: 'folder-tidy' }).origin).toBeUndefined();
+    for (const name of ['constructor', 'my-own', 7]) expect(openSkillWindow(r.deps, { kind: 'ready', name, locale: 'en' }, WIN)).toMatchObject({ ok: false });
+  });
+});
+
+describe('where a text came from', () => {
+  it('stays with every change of it, for the bot it is given to, and over a start', () => {
+    const r = rig();
+    r.have(A, 'trip', '1.0.0', 'Plan it.');
+    r.marks.set(A, 'trip', r.store.held(A, 'trip').hash as string, 'outside');
+    // The bot changes one line and the owner approves it on its card.
+    r.have(A, 'trip', '1.0.1', 'Plan it well.');
+    const w = r.open({ kind: 'give', botId: A, name: 'trip' });
+    expect(w).toMatchObject({ version: '1.0.1', origin: 'outside' });
+    r.press(w, [B]);
+    const kept = new SkillOriginStore({ wmuxDir: dir });
+    for (const id of [A, B]) expect(kept.get(id, 'trip', w.hash), id).toBe('outside');
+    // Long after the record of the press went.
+    now += SKILL_WINDOW_LIMITS.RETAIN_MS + 1;
+    expect(r.open({ kind: 'give', botId: B, name: 'trip' })).toMatchObject({ origin: 'outside' });
+    // A whole text of its own is no change of it.
+    r.have(C, 'trip', '2.0.0', 'Another one.');
+    const own = r.open({ kind: 'give', botId: C, name: 'trip' });
+    expect(own.origin).toBeUndefined();
+    r.press(own, [B]);
+    expect(r.open({ kind: 'give', botId: B, name: 'trip' }).origin).toBeUndefined();
+  });
+
+  it('a file it cannot read is never written over', () => {
+    const file = path.join(dir, 'factory', 'skill-origins.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{"version":99,"bots":{}}');
+    new SkillOriginStore({ wmuxDir: dir }).set(A, 'trip', 'h', 'own');
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"version":99,"bots":{}}');
   });
 });
 

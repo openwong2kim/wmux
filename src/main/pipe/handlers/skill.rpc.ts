@@ -34,7 +34,7 @@ import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { BotSkillStore, getBotSkillStore, installWorkerSkills, setBotSkillStore } from '../../factory/botSkills';
 import { descriptionReadsAsWritten } from '../../factory/skillFrontmatter';
-import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillReviewStore, SkillWindowTokens, type SkillReview } from '../../factory/skillReviews';
+import { getSkillReviews, setSkillReviews, EarlierSkillStore, SkillOriginStore, SkillReviewStore, SkillWindowTokens, noteSkillOrigin, type SkillOrigin, type SkillReview } from '../../factory/skillReviews';
 import { SkillLibrary } from '../../factory/skillLibrary';
 import { registerSkillLibraryIpc } from '../../ipc/handlers/skillLibrary.handler';
 import { decideSkillWindow, openSkillWindow, type SkillWindowDeps } from '../../factory/skillWindow';
@@ -527,7 +527,7 @@ export function offerImportedSkills(
 let approvalHost: ApprovalSkillHost | null = null;
 
 /** The stores beside the skills' own, while the module runs. */
-let long: { reviews: SkillReviewStore; earlier: EarlierSkillStore } | null = null;
+let long: { reviews: SkillReviewStore; earlier: EarlierSkillStore; origins: SkillOriginStore; originOf: (botId: string, name: string, hash: string) => SkillWindowView['origin'] } | null = null;
 let library: SkillLibrary | null = null;
 
 /** The host the approval store calls, once the module started. */
@@ -633,9 +633,14 @@ function closeSkillLine(r: SkillReview): void {
 
 /** Where a bot's text of that hash came from: its approval, or the window
  *  that gave it. Undefined: written by the bot, or shipped with wmux. */
-function skillOriginOf(botId: string, name: string, hash: string): SkillWindowView['origin'] {
-  const o = getSkillReviews()?.originOf(botId, name, hash) ?? getApprovalService()?.skillOrigin(botId, name, hash) ?? 'unknown';
+function skillOriginOf(origins: SkillOriginStore, botId: string, name: string, hash: string): SkillWindowView['origin'] {
+  const o = origins.get(botId, name, hash) ?? recordedOrigin(botId, name, hash) ?? 'unknown';
   return o === 'own' ? undefined : o;
+}
+
+/** The same from the records that go after a while; null: none left. */
+function recordedOrigin(botId: string, name: string, hash: string): SkillOrigin | null {
+  return getSkillReviews()?.originOf(botId, name, hash) ?? getApprovalService()?.skillOrigin(botId, name, hash) ?? null;
 }
 
 /** The archive card, in the thread the owner last woke the bot in (its 1:1
@@ -667,9 +672,11 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
       try {
         const wmuxDir = deps.wmuxDir();
         const reviews = new SkillReviewStore({ wmuxDir, ended: closeSkillLine });
-        const earlier = new EarlierSkillStore({ wmuxDir, originOf: skillOriginOf });
-        setBotSkillStore(new BotSkillStore({ wmuxDir, earlier, superseded: (botId, name) => reviews.replaced(botId, name), removed: (botId) => { reviews.removeBot(botId); earlier.removeBot(botId); } }));
-        long = { reviews, earlier };
+        const origins = new SkillOriginStore({ wmuxDir });
+        const originOf = (botId: string, name: string, hash: string): SkillWindowView['origin'] => skillOriginOf(origins, botId, name, hash);
+        const earlier = new EarlierSkillStore({ wmuxDir, originOf });
+        setBotSkillStore(new BotSkillStore({ wmuxDir, earlier, approved: noteSkillOrigin(origins, recordedOrigin), superseded: (botId, name) => reviews.replaced(botId, name), removed: (botId) => { reviews.removeBot(botId); earlier.removeBot(botId); origins.removeBot(botId); } }));
+        long = { reviews, earlier, origins, originOf };
         setSkillReviews(reviews);
         library = new SkillLibrary({ wmuxDir });
       } catch (err) {
@@ -699,7 +706,6 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         if (!store || !long || !bots) return null;
         return {
           store, ...long, library: () => library, tokens, bots, guest: (ws) => isGuestWorkspace(ws) !== false,
-          originOf: skillOriginOf,
           withdraw: (approvalId) => void getApprovalService()?.withdraw(approvalId),
           changed: (botId) => emit({ type: 'skills-changed', botId }),
           notice: (n) => void noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, n),
@@ -714,7 +720,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
         overview: async () => {
           const store = getBotSkillStore();
           const bots = (await import('../../factory/botStore')).getBotDirectory()?.list() ?? [];
-          return store ? bots.filter((b) => !isOwnHermesEngine(b.engine)).map((b) => ({ botId: b.id, name: b.name, skills: store.overview(b.id) })) : [];
+          return store ? bots.filter((b) => !isOwnHermesEngine(b.engine)).map((b) => ({ botId: b.id, name: b.name, skills: store.overview(b.id).map(({ name, version }) => ({ name, version })) })) : [];
         },
       });
       // A bot deleted while its skills' clean-up did not land: they go now.
@@ -724,6 +730,12 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
           for (const r of long.reviews.endedLines()) closeSkillLine(r);
           for (const id of long.reviews.botIds()) if (!dir.get(id)) long.reviews.removeBot(id);
           for (const id of long.earlier.botIds()) if (!dir.get(id)) long.earlier.removeBot(id);
+          for (const id of long.origins.botIds()) if (!dir.get(id)) long.origins.removeBot(id);
+          // Approved before the marks were kept: noted while a record says it.
+          for (const b of dir.list()) for (const s of getBotSkillStore()?.overview(b.id) ?? []) {
+            const o = long.origins.get(b.id, s.name, s.hash) ? null : recordedOrigin(b.id, s.name, s.hash);
+            if (o) long.origins.set(b.id, s.name, s.hash, o);
+          }
         }
         const n = forgetSkillsOfRemovedBots(getBotSkillStore(), dir);
         if (n > 0) console.log(`[factory] skills: the skills of ${n} deleted bot(s) removed`);

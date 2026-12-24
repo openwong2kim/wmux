@@ -251,6 +251,8 @@ export const SKILL_LIBRARY_LIMITS = {
   SKILLS_MAX: 100,
   /** What is looked at in a folder: entries, and folders below it. */
   ENTRIES_MAX: 300,
+  /** A pick that takes longer is given up. */
+  READ_MS: 10_000,
   DEPTH_MAX: 3,
   /** Files named in the list of what is left out, and of links. */
   LISTED_MAX: 40,
@@ -259,7 +261,8 @@ export const SKILL_LIBRARY_LIMITS = {
 } as const;
 
 export interface LibrarySkillView { id: string; name: string; version: string; description: string; source: string; addedAt: number; license?: string; }
-export type SkillLibraryResult = { ok: true; skills: LibrarySkillView[] } | { ok: false; error: string };
+/** `unread`: how many kept files could not be read. */
+export type SkillLibraryResult = { ok: true; skills: LibrarySkillView[]; unread?: number } | { ok: false; error: string };
 export interface SkillPickRequest { what: 'file' | 'folder'; }
 /** Why a file of the folder is not part of the skill. */
 export type SkillLeftOutWhy = 'script' | 'kind' | 'too-big' | 'too-many' | 'same-name' | 'link' | 'never-read' | 'licence' | 'unreadable';

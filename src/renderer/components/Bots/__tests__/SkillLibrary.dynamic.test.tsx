@@ -70,7 +70,7 @@ describe('SkillLibraryDialog', () => {
 
   it('says each thing that changed, and nothing when nothing did', () => {
     const lines = draftNotes(DRAFT, t).join('\n');
-    for (const k of ['replaces(0.9.0)', 'leftOut(', '20 KB', 'more(3)', 'partly', 'scripts', 'renamed(docs/a.md → docs-a.md)', 'named(go.py)', 'line.sudo(SKILL.md,4)', 'hidden(2)', 'asks(Bash)', 'dropped(metadata)', 'license(MIT)']) expect(lines).toContain(k);
+    for (const k of ['replaces(0.9.0)', 'leftOut(', '20 KB', 'more(3)', 'partly', 'scripts', 'renamed("docs/a.md" → "docs-a.md")', 'named("go.py")', 'line.sudo("SKILL.md",4)', 'hidden(2)', 'asks("Bash")', 'dropped("metadata")', 'license("MIT")']) expect(lines).toContain(k);
     expect(draftNotes({ ...DRAFT, renamed: [], leftOut: [], named: [], hidden: 0, lines: [], dropped: [], asks: undefined, license: undefined, replaces: undefined, scripts: undefined, partly: undefined, more: { leftOut: 0, named: 0, lines: 0 } }, t)).toEqual([]);
   });
 });

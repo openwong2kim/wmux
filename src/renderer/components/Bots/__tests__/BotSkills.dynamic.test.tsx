@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FactoryBotRow } from '../../Room/factoryPorts';
 import { setFactoryBotPort, type FactoryBotPort } from '../../Room/factoryPorts';
 import { dmThreadId } from '../../../../shared/room';
+import { BOT_EVERYDAY_SKILL_NAMES } from '../../../../shared/botEverydaySkills';
 import type { BotSkillView, SkillArchiveResult, SkillOfferResult } from '../../../../shared/botSkill';
 import { useStore } from '../../../stores';
 import { BotSkills, type BotSkillPort } from '../BotSkills';
@@ -73,7 +74,7 @@ describe('BotSkills', () => {
     const click = (id: string) => act(async () => { q(id)?.click(); });
     await act(async () => root.render(<BotSkills row={row} t={t} port={port} />));
     await click('bot-skill-ready-made');
-    expect(document.querySelectorAll('[data-everyday-skill]')).toHaveLength(6);
+    expect(document.querySelectorAll('[data-everyday-skill]')).toHaveLength(BOT_EVERYDAY_SKILL_NAMES.length);
     expect(q('everyday-offer-text-summary')).toBeNull();
     expect(q('everyday-offer-table-check')).not.toBeNull();
     // Changed on disk: it does not load, so it is offered, not tried.

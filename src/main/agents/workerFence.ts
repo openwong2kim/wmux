@@ -27,7 +27,6 @@ import { WORKER_FENCE_FILE_ALLOW_RULE, WORKER_FENCE_REFUSED_PERMISSION_KEYS, WOR
 import { splitModelEnvMarker } from '../../shared/workerLaunch';
 import { WRAPPER_STEMS } from '../../shared/paneFence';
 import { botSandboxDenyRead, type BotSandboxInput } from '../factory/botExecSandbox';
-import { botWorkRoots } from '../factory/botWorkFolder';
 import { WORKER_GATE_TIMEOUT_S } from './workerToolGate';
 
 // ── The credential set ───────────────────────────────────────────────────────
@@ -39,7 +38,7 @@ import { WORKER_GATE_TIMEOUT_S } from './workerToolGate';
  * each Claude config folder narrowed to its sign-in files (`.credentials.json`,
  * and `.claude.json` in a folder other than `~/.claude`, as `~/.claude.json`
  * is for it; the rest, its shell snapshots included, is what the worker's own
- * commands read). The bots' work folders come on top (botWorkFolder.ts).
+ * commands read). The bots' work folders are among them.
  */
 export function workerFenceCredentialPaths(input: BotSandboxInput): string[] {
   const home = path.resolve(input.home ?? os.homedir());
@@ -61,8 +60,6 @@ export function workerFenceCredentialPaths(input: BotSandboxInput): string[] {
     out.add(path.join(p, '.credentials.json'));
     if (p !== path.join(home, '.claude')) out.add(path.join(p, '.claude.json'));
   }
-  // What bots keep for the owner is theirs and the owner's.
-  for (const root of botWorkRoots(home)) out.add(root);
   return [...out];
 }
 

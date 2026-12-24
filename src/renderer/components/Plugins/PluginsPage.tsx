@@ -7,9 +7,10 @@ import { PluginGlyph } from '../../plugins/pluginGlyph';
 import { useStore } from '../../stores';
 import ConnectorsPage from '../Connectors/ConnectorsPage';
 import { FOCUS_RING } from '../focusRing';
-import { IconCheck, IconPlug, IconSearch, Icon } from '../icons';
+import { IconCheck, IconFile, IconPlug, IconSearch, Icon } from '../icons';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
+import SkillsDetail, { skillsPageAvailable } from './SkillsDetail';
 import {
   PLUGIN_STATE_LABEL_KEYS, PLUGIN_STATE_NOTE_KEYS, pluginActions, pluginPermissionLines, pluginSections,
   type PluginAction, type PluginRow,
@@ -17,6 +18,8 @@ import {
 
 /** The selection id of the Connectors row (the connectors route selects it). */
 export const CONNECTORS_ROW = 'connectors';
+/** The selection id of the Skills row, there while the bots are on. */
+export const SKILLS_ROW = 'skills';
 
 type T = ReturnType<typeof useT>;
 
@@ -29,7 +32,7 @@ function rowTagline(row: PluginRow, t: T): string {
 
 /**
  * The Plugins rail page (owner-approved 2026-10-21): a mantle list column
- * (Signature, Catalog, Installed by hand, Connectors) beside one detail.
+ * (Signature, Catalog, Installed by hand, Skills, Connectors) beside one detail.
  * Installing grants nothing; the page only ever asks main to review a
  * bundle's permissions, through the same approval dialog as before.
  */
@@ -76,6 +79,9 @@ export default function PluginsPage() {
     [inventory.plugins, matchesText, t],
   );
   const connectorsShown = matchesText(t('plugins.page.connectorsName'), t('plugins.page.connectorsTagline'), t('connectors.title'));
+  const botsOn = useStore((s) => s.roomStatus?.enabled === true);
+  const hasSkills = botsOn && skillsPageAvailable();
+  const skillsShown = hasSkills && matchesText(t('plugins.skills.name'), t('plugins.skills.tagline'));
   const rows = [...sections.signature, ...sections.catalog, ...sections.installed];
   // The selection survives the search: an entry filtered out of the list
   // stays open in the detail until another row is picked.
@@ -84,7 +90,8 @@ export default function PluginsPage() {
     return [...all.signature, ...all.catalog, ...all.installed];
   }, [inventory.plugins]);
   const connectorsSelected = selection === CONNECTORS_ROW;
-  const selected = connectorsSelected ? null : allRows.find((row) => row.id === selection) ?? allRows[0] ?? null;
+  const skillsSelected = hasSkills && selection === SKILLS_ROW;
+  const selected = connectorsSelected || skillsSelected ? null : allRows.find((row) => row.id === selection) ?? allRows[0] ?? null;
   const select = (id: string) => { setRemoving(null); useStore.getState().setPluginsSelection(id); };
 
   // Arrow keys walk the rows and select as they go, like the sidebar.
@@ -101,7 +108,7 @@ export default function PluginsPage() {
   };
 
   const renderRow = (row: PluginRow) => {
-    const current = !connectorsSelected && selected?.id === row.id;
+    const current = selected?.id === row.id;
     const stateKey = PLUGIN_STATE_LABEL_KEYS[row.state];
     return <button key={row.id} type="button" data-plugin-row={row.id} aria-current={current ? 'true' : undefined}
       className={`wmux-plugins-row ${FOCUS_RING}`} onClick={() => select(row.id)}>
@@ -113,7 +120,7 @@ export default function PluginsPage() {
       {stateKey && <span className="wmux-plugins-row-state">{t(stateKey)}</span>}
     </button>;
   };
-  const nothingShown = rows.length === 0 && !connectorsShown;
+  const nothingShown = rows.length === 0 && !connectorsShown && !skillsShown;
 
   return <div className="wmux-plugins" data-plugins-page>
     <section className="wmux-plugins-list" aria-label={t('plugins.page.list')} onKeyDown={onListKeyDown}>
@@ -136,6 +143,17 @@ export default function PluginsPage() {
         <h2 className="wmux-plugins-heading" data-plugins-section="installed" data-installed-section>{t('plugins.settings.installed')}</h2>
         {sections.installed.map(renderRow)}
       </>}
+      {skillsShown && <>
+        <h2 className="wmux-plugins-heading" data-plugins-section="skills">{t('plugins.skills.name')}</h2>
+        <button type="button" data-plugin-row={SKILLS_ROW} aria-current={skillsSelected ? 'true' : undefined}
+          className={`wmux-plugins-row ${FOCUS_RING}`} onClick={() => select(SKILLS_ROW)}>
+          <span className="wmux-plugins-tile" aria-hidden="true"><IconFile size={16} /></span>
+          <span className="wmux-plugins-row-text">
+            <span className="wmux-plugins-row-name">{t('plugins.skills.name')}</span>
+            <span className="wmux-plugins-row-tagline">{t('plugins.skills.tagline')}</span>
+          </span>
+        </button>
+      </>}
       {connectorsShown && <>
         <h2 className="wmux-plugins-heading" data-plugins-section="connectors">{t('connectors.title')}</h2>
         <button type="button" data-plugin-row={CONNECTORS_ROW} aria-current={connectorsSelected ? 'true' : undefined}
@@ -154,7 +172,7 @@ export default function PluginsPage() {
       ? <div className="wmux-plugins-connectors"><ConnectorsPage headingLevel={2} /></div>
       : <section className="wmux-plugins-detail" aria-label={t('plugins.page.detail')}>
         {failed && <div role="alert" className="wmux-plugins-alert"><span>{t('plugins.settings.failed')}</span><Button onClick={() => void reload()}>{t('connectors.retry')}</Button></div>}
-        {selected
+        {skillsSelected ? <SkillsDetail /> : selected
           ? <PluginDetail row={selected} busy={busy || loading} known={known} removing={removing === selected.id}
             onRemoving={(on) => setRemoving(on ? selected.id : null)} mutate={mutate} />
           : loading && <p role="status" className="wmux-plugins-muted">{t('connectors.loading')}</p>}

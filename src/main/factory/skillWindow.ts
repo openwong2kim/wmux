@@ -8,8 +8,9 @@
 import { isOwnHermesEngine, type BotProfile } from '../../shared/bot';
 import { SKILL_WINDOW_LIMITS, type SkillWindowBot, type SkillWindowDecideResult, type SkillWindowOpenResult, type SkillWindowResult, type SkillWindowView } from '../../shared/botSkill';
 import { dmThreadId, type ThreadId } from '../../shared/room';
+import { everydaySkillText, isEverydaySkill } from '../../shared/botEverydaySkills';
 import type { BotNoticeInput } from './botNotices';
-import { skillFilesDiff, skillTextProblem, storedKeyIn, type BotSkillStore, type SkillFiles } from './botSkills';
+import { skillFilesDiff, skillHash, skillTextProblem, storedKeyIn, validateSkillProposal, type BotSkillStore, type SkillFiles } from './botSkills';
 import { redactStoredSecrets } from './secretRedaction';
 import type { SkillLibrary } from './skillLibrary';
 import type { EarlierSkillStore, HeldSkillWindow, SkillReviewStore, SkillWindowTokens } from './skillReviews';
@@ -43,7 +44,11 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
     let src: { kind: HeldSkillWindow['kind']; botId: string; name: string; files: SkillFiles; hash: string; version: string; description: string; reviewId?: string; reason?: string; source?: string; origin?: SkillWindowView['origin'] } | null = null;
     if (p.kind === 'review') {
       const r = deps.reviews.open(p.id);
-      if (r) src = { kind: 'proposal', botId: r.botId, name: r.name, files: r.files, hash: r.hash, version: r.version, description: r.description, reviewId: r.id, reason: r.reason };
+      if (r) {
+        // A change of a text from outside is one too.
+        const has = deps.store.held(r.botId, r.name).hash;
+        src = { kind: 'proposal', botId: r.botId, name: r.name, files: r.files, hash: r.hash, version: r.version, description: r.description, reviewId: r.id, reason: r.reason, origin: has ? deps.originOf(r.botId, r.name, has) : undefined };
+      }
     } else if (p.kind === 'library') {
       const s = deps.library()?.get(p.id);
       if (s) src = { kind: 'library', botId: '', name: s.name, files: s.files, hash: s.hash, version: s.version, description: s.description, source: s.source, origin: 'outside' };
@@ -138,7 +143,7 @@ export function decideSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: n
         ? { ok: false as const, message: 'this bot is gone or off, or takes no skill from here' }
         : waits && waits.hash !== win.waits.get(botId)
         ? { ok: false as const, message: `it proposed ${win.name} ${waits.version} since this window opened; open the skill again` }
-        : deps.store.approveText(botId, win.name, win.files, win.hash, win.bases.get(botId) ?? null);
+        : deps.store.approveText(botId, win.name, win.files, win.hash, win.bases.get(botId) ?? null, { from: win.origin ?? 'own', ...(win.kind === 'proposal' ? {} : { whole: true as const }) });
       results.push(res.ok ? { botId, ok: true } : { botId, ok: false, error: res.message });
       if (!res.ok || !bot) continue;
       if ('replacedApprovalId' in res && res.replacedApprovalId) deps.withdraw(res.replacedApprovalId);

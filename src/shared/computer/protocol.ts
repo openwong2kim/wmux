@@ -325,6 +325,8 @@ export interface HelperInputCapabilities {
    * every input action takes the foreground lease, as before.
    */
   deferForeground?: boolean;
+  /** The helper honours `awayMs`. Main treats a helper without it as if the user never lends the front. */
+  whenAway?: boolean;
 }
 
 const HELPER_INPUT_CAPABILITIES = ['backgroundPointer', 'focusWithoutRaise', 'keyAuth'] as const;
@@ -397,6 +399,14 @@ export const FOREGROUND_MODES: readonly ForegroundMode[] = ['allow', 'refuse'];
  * also goes back when the program opened a menu or a window, comes forward up to
  * 3 s late, or the user is typing, unless they switched windows themselves.
  *
+ * `awayMs` on an input method and on `openApp` (set by main when the user lets
+ * agents do that only while away): away means no keyboard or mouse input of the
+ * user's for that long; only the helper can tell its own apart. While they are
+ * there, an action that may use real input answers `front_not_allowed`, and
+ * background input works as under `neverFront`. When they come back, an action
+ * under way stops with the same code, and the window they had in front gets the
+ * front back, also between two actions. Only for a helper that says `whenAway`.
+ *
  * `keepFront` on an input method (optional, default false): after real input
  * or an accessibility call that brought the target window to the front, the
  * Windows helper gives the front back to the window that had it, which closes
@@ -453,27 +463,27 @@ export interface HelperMethods {
       clickCount: number;
       modifiers: Modifier[];
       foreground?: ForegroundMode;
-      keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean;
+      keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; awayMs?: number;
       marker?: AgentMarker;
     };
     result: ActionResult;
   };
   setValue: {
-    params: { snapshotId: string; target: ControlTarget; index: number; value: string; foreground?: ForegroundMode; keepFront?: boolean; marker?: AgentMarker };
+    params: { snapshotId: string; target: ControlTarget; index: number; value: string; foreground?: ForegroundMode; keepFront?: boolean; awayMs?: number; marker?: AgentMarker };
     result: ActionResult;
   };
   type: {
-    params: { snapshotId: string; target: ControlTarget; index?: number; text: string; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; marker?: AgentMarker };
+    params: { snapshotId: string; target: ControlTarget; index?: number; text: string; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; awayMs?: number; marker?: AgentMarker };
     result: ActionResult;
   };
   /** `key` is canonical (normalizeKey); never a modifier on its own. */
   pressKey: {
-    params: { snapshotId: string; target: ControlTarget; key: Key; repeat: number; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; marker?: AgentMarker };
+    params: { snapshotId: string; target: ControlTarget; key: Key; repeat: number; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; awayMs?: number; marker?: AgentMarker };
     result: ActionResult;
   };
   /** Modifiers down in MODIFIERS order, `key` down/up, modifiers up in reverse. */
   hotkey: {
-    params: { snapshotId: string; target: ControlTarget; modifiers: Modifier[]; key: Key; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; marker?: AgentMarker };
+    params: { snapshotId: string; target: ControlTarget; modifiers: Modifier[]; key: Key; foreground?: ForegroundMode; keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; awayMs?: number; marker?: AgentMarker };
     result: ActionResult;
   };
   scroll: {
@@ -485,7 +495,7 @@ export interface HelperMethods {
       direction: ScrollDirection;
       amount: number;
       foreground?: ForegroundMode;
-      keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean;
+      keepFront?: boolean; tryBackground?: boolean; neverFront?: boolean; awayMs?: number;
       marker?: AgentMarker;
     };
     result: ActionResult;
@@ -499,7 +509,7 @@ export interface HelperMethods {
    * absolute .app path. `window` is null only when the app has no window even
    * after reopening (a menu-bar-only app).
    */
-  openApp: { params: { app: string; marker?: AgentMarker }; result: { app: AppInfo; window: WindowInfo | null } };
+  openApp: { params: { app: string; awayMs?: number; marker?: AgentMarker }; result: { app: AppInfo; window: WindowInfo | null } };
   /**
    * Optional (OPTIONAL_HELPER_METHODS). Runtime switches main pushes after the
    * hello and whenever Settings change. `overlay`: draw the agent cursor and
@@ -540,7 +550,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isInputCapabilities(value: unknown): value is HelperInputCapabilities {
   return isRecord(value)
     && HELPER_INPUT_CAPABILITIES.every((key) => typeof value[key] === 'boolean')
-    && (value.deferForeground === undefined || typeof value.deferForeground === 'boolean');
+    && [value.deferForeground, value.whenAway].every((flag) => flag === undefined || typeof flag === 'boolean');
 }
 
 /**

@@ -38,6 +38,7 @@ import { BotConnections } from './BotConnections';
 import { BotRecipeChecklist } from './BotRecipes';
 import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
+import { BotWorkFolder } from './BotWorkFolder';
 import { BotWebHint } from './BotWebHint';
 import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
@@ -219,7 +220,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
   const id = bot.id;
   const startingJob = templateJob(botTemplate(bot), t);
   const commandsView = useBotCommands(id);
-  const commands = commandsView?.available ? commandsView.enabled : null;
+  const commands = commandsView && (commandsView.available || commandsView.files) ? commandsView.enabled : null;
   const base = useMemo(() => settingsForm(bot, startingJob, commands), [bot, startingJob, commands]);
   const [edits, setEdits] = useState<Partial<BotSettingsForm>>({});
   const form: BotSettingsForm = { ...base, ...edits };
@@ -386,13 +387,14 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 />
               </Row>
               <Row label={t('botsPage.profile.workspace')}><span data-bot-settings-workspace className="wmux-bot-settings-value">{workspaceName}</span></Row>
+              <BotWorkFolder botId={bot.id} name={bot.name} t={t} Row={Row} />
               <Row label={t('botsPage.profile.repo')} testId="repo" hint={bot.repo ? undefined : <span data-bots-profile-repo-hint>{t('botsPage.profile.repoHint')}</span>}>
                 <div className="flex min-w-0 items-center gap-2 text-[13px]" data-bots-profile-repo>
-                  <span data-bots-profile-repo-key className="wmux-bot-settings-value min-w-0 truncate" title={form.repoFolder ?? bot.repo?.repoPath}>
-                    {form.repoFolder ?? (bot.repo ? repoKeyLabel(bot.repo.repoKey) : t('botsPage.profile.noRepo'))}
-                  </span>
-                  <Button size="sm" variant="ghost" data-testid="bots-profile-repo-change" onClick={() => void pickRepo()}>
-                    {t(bot.repo || form.repoFolder ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotChooseFolder')}
+                  {(form.repoFolder || bot.repo) && <span data-bots-profile-repo-key className="wmux-bot-settings-value min-w-0 truncate" title={form.repoFolder ?? bot.repo?.repoPath}>
+                    {form.repoFolder ?? (bot.repo ? repoKeyLabel(bot.repo.repoKey) : '')}
+                  </span>}
+                  <Button size="sm" variant={bot.repo || form.repoFolder ? 'ghost' : 'secondary'} data-testid="bots-profile-repo-change" onClick={() => void pickRepo()}>
+                    {t(bot.repo || form.repoFolder ? 'settings.factory.addBotChangeFolder' : 'settings.factory.addBotConnectRepo')}
                   </Button>
                 </div>
               </Row>

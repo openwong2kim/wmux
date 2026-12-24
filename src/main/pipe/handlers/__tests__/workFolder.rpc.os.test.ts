@@ -15,7 +15,9 @@ import type { WakeItem, WakeReason } from '../../../../shared/wake';
 import { __resetBotFileRecordsForTesting } from '../../../factory/botFileRecords';
 import { __resetConversationMarksForTesting, startConversation } from '../../../factory/conversationMarks';
 import { WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
-import { handleFolderMove, type FolderHandlerDeps } from '../workFolder.rpc';
+import type { BrowserWindow } from 'electron';
+import type { BotProfile } from '../../../../shared/bot';
+import { handleFolderMove, workFolderIpcHandlers, type FolderHandlerDeps } from '../workFolder.rpc';
 
 const BOT = 'bot-0000000a';
 const asBot: RpcContext = { origin: 'local', bot: { workspaceId: 'ws', botId: BOT, role: 'lead' } };
@@ -92,5 +94,37 @@ describe('folder.move', () => {
     const trash = vi.fn(async (p: string) => { fs.rmSync(p); on = false; });
     expect(await handleFolderMove({ trash: ['a.md', 'b.md'] }, asBot, { ...deps, trash, enabled: () => on })).toMatchObject({ ok: false, code: 'stopped', trashed: ['a.md'] });
     expect(fs.readdirSync(work)).toEqual(['b.md']);
+  });
+});
+
+describe('the owner\'s side', () => {
+  const frame = {};
+  const webContents = { id: 7, mainFrame: frame };
+  const win = { isDestroyed: () => false, webContents } as unknown as BrowserWindow;
+  const owner = { sender: webContents, senderFrame: frame } as never;
+  const open = vi.fn(async () => '');
+  const dropped = vi.fn((token: unknown, sender: number): { paths: string[]; more: number } | null => ((token === 'tok' || token === 'many') && sender === 7 ? { paths: [path.join(dir, 'from.pdf')], more: token === 'many' ? 7 : 0 } : null));
+  const make = (engine = 'claude-sdk') => workFolderIpcHandlers(() => win, {
+    wmuxDir: () => dir, bot: (id) => (id === BOT ? { id: BOT, engine: { kind: engine }, folder: { path: work } } as unknown as BotProfile : null),
+    folder: () => ({ ok: true, path: work }), open, dropped, held: () => [], pick: async () => null,
+  });
+
+  it('answers the main window only, for a bot there is, and names the folder itself', async () => {
+    const h = make();
+    for (const run of Object.values(h)) for (const e of [{ sender: {}, senderFrame: frame }, { sender: webContents, senderFrame: {} }]) expect((await run(e as never, { botId: BOT, token: 'tok', id: 'x' })).ok).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    for (const botId of [undefined, 'bot-0000000b', '../x']) expect((await h.open(owner, { botId })).ok).toBe(false);
+    expect(await h.open(owner, { botId: BOT, path: '/etc' })).toEqual({ ok: true });
+    expect(open.mock.calls).toEqual([[work]]);
+    expect(await make('hermes').read(owner, { botId: BOT })).toMatchObject({ ok: true, available: false });
+    expect((await make('hermes').open(owner, { botId: BOT })).ok).toBe(false);
+  });
+
+  it('copies in a registered drop, not a path the window names', async () => {
+    fs.writeFileSync(path.join(dir, 'from.pdf'), 'pdf');
+    expect((await make().put(owner, { botId: BOT, token: 'other', paths: [path.join(dir, 'from.pdf')] })).ok).toBe(false);
+    expect(await make().put(owner, { botId: BOT, token: 'tok' })).toEqual({ ok: true, put: ['from.pdf'], refused: [] });
+    expect(fs.readdirSync(work).sort()).toEqual(['a.md', 'from.pdf']);
+    expect(await make().put(owner, { botId: BOT, token: 'many' })).toEqual({ ok: true, put: ['from-2.pdf'], refused: [], more: 7 });
   });
 });

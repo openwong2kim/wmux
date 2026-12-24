@@ -343,6 +343,57 @@ describe('cleanTaskFolder', () => {
     expect(fs.readdirSync(scratch)).toEqual([]);
   });
 
+  it('copies a kept research folder\'s files to the bot once, and tries again on the timer until it worked', async () => {
+    const scratch = path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-r', 'task-r');
+    fs.mkdirSync(scratch, { recursive: true });
+    const file = path.join(scratch, 'report.md');
+    fs.writeFileSync(file, 'found');
+    const done = row('completed', {
+      id: 'wtask-results-1414', updatedAt: 49_000, dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'research' },
+      evidence: { summary: 'Found.', items: [{ kind: 'artifact', status: 'verified', summary: 'report', location: file }] },
+    });
+    const keepResults = vi.fn(async () => true).mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('disk'));
+    const p = ports({ keepResults, log: () => undefined }, new Map([[done.id, { folder: scratch }]]));
+    const installed = installTaskFolderCleanup({ ...p, onTransition: () => () => undefined, allRows: () => [done], retryMs: 20 });
+    await vi.waitFor(() => expect(p.store.get(done.id)).toMatchObject({ state: 'kept_stopped' }), { timeout: 10_000 });
+    await vi.waitFor(() => expect(p.store.get(done.id)?.resultsPending).toBeUndefined(), { timeout: 10_000 });
+    const calls = keepResults.mock.calls.length;
+    expect(calls).toBe(3);
+    installed.kick();
+    await deliberateSleep(60, 'negative: copied results are not copied again');
+    installed.dispose();
+    expect(keepResults).toHaveBeenCalledTimes(calls);
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it('copies a research folder\'s files again after a resumed worker stopped, not while it runs', async () => {
+    const scratch = path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-s', 'task-s');
+    fs.mkdirSync(scratch, { recursive: true });
+    const file = path.join(scratch, 'report.md');
+    fs.writeFileSync(file, 'found');
+    const done = row('completed', {
+      id: 'wtask-results-1515', updatedAt: 49_000, dispatch: { origin: { kind: 'bot', botId: BOT }, preset: 'research' },
+      evidence: { summary: 'Found.', items: [{ kind: 'artifact', status: 'verified', summary: 'report', location: file }] },
+    });
+    let worker: 'resumed' | 'stopped' | null = null;
+    const keepResults = vi.fn(async () => true);
+    const p = ports({ keepResults, workerState: () => worker, log: () => undefined }, new Map([[done.id, { folder: scratch }]]));
+    const installed = installTaskFolderCleanup({ ...p, onTransition: () => () => undefined, allRows: () => [done], retryMs: 20 });
+    await vi.waitFor(() => expect(keepResults).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+    await vi.waitFor(() => expect(p.store.get(done.id)?.resultsPending).toBeUndefined(), { timeout: 10_000 });
+    worker = 'resumed';
+    await noteKeptFolderStopped(p, done.id, 60_000_000);
+    expect(p.store.get(done.id)).toMatchObject({ resultsPending: true });
+    installed.kick();
+    await deliberateSleep(60, 'negative: a running worker still writes them');
+    expect(keepResults).toHaveBeenCalledTimes(1);
+    worker = 'stopped';
+    installed.kick();
+    await vi.waitFor(() => expect(keepResults).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+    await vi.waitFor(() => expect(p.store.get(done.id)?.resultsPending).toBeUndefined(), { timeout: 10_000 });
+    installed.dispose();
+  });
+
   it('★ keeps a research folder while its report names a file inside it, the room takes that file, and the folder goes after the kept TTL', async () => {
     const scratch = path.join(wmuxDir, 'factory', 'bots', BOT, 'research', 'batch-f', 'task-f');
     fs.mkdirSync(scratch, { recursive: true });

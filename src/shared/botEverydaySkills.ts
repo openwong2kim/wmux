@@ -1,9 +1,11 @@
 // ─── Everyday skills — ready-made SKILL.md text the owner offers to a bot ──
 //
-// Data only, written for wmux. Procedures for work that needs no repository, each in English and Korean with the same sections. The owner
-// picks one in the main window (Ready-made skills on a bot's settings page);
-// main offers it as a proposal behind an approval card that shows it whole
-// (pipe/handlers/skill.rpc.ts offerEverydaySkill). One text per name: main
+// Data only, written for wmux. Procedures for work that needs no repository,
+// each in English and Korean with the same sections. The owner picks one in
+// the main window: Ready-made skills on a bot's settings page offers it as a
+// proposal behind an approval card that shows it whole (offerEverydaySkill in
+// pipe/handlers/skill.rpc.ts), the Skills page gives it to several bots in
+// the skill window (main/factory/skillWindow.ts). One text per name: main
 // takes the one in the app's language, English for any other than Korean.
 //
 // Each keeps to reading and drafting: what would be sent, booked or changed
