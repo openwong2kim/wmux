@@ -1039,8 +1039,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   a secondary "Put in its folder" beside them. Delete bot's confirm
   says the folder stays. No fills, no chips.
 - **Connected folders:** under the work folder, one line per folder the
-  owner connected (the path on a main-text mono line, a muted Rules and a
-  muted Disconnect that acts at once), then a secondary "Connect a folder…".
+  owner connected (the path on a main-text mono line, a muted "When new
+  files come" that opens that form on Schedules with the bot and the folder
+  filled in, a muted Rules and a muted Disconnect that acts at once), then a secondary "Connect a folder…".
   Rules opens, under its line, "Changes there" (Read only / Ask me first, a
   segmented control) and the folder's two switches, each with a muted hint; one that came on by itself (Downloads) is shown open, with one muted
   line that says why. A folder that is not taken is one red line. Add bot and

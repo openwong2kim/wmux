@@ -69,17 +69,19 @@ export function parseEndings(text: string): string[] | null {
   return all.length <= 20 && all.every((e) => /^[a-z0-9]{1,12}$/.test(e)) ? [...new Set(all)] : null;
 }
 
-/** Make one, or change `original` (one the owner wrote). */
-export function FilesRoutineEditor({ bots, original, onClose, onSaved }: {
+/** Make one (`at`: with this bot and folder chosen), or change `original` (one
+ *  the owner wrote). */
+export function FilesRoutineEditor({ bots, original, at, onClose, onSaved }: {
   bots: FolderBot[];
+  at?: { botId: string; folder: string };
   original: BotRoutine | null;
   onClose: () => void;
   onSaved: (id: string) => void;
 }): React.ReactElement {
   const t = useT();
   const had = original?.schedule.kind === 'files' ? original.schedule : null;
-  const [botId, setBotId] = useState(original?.botId ?? (bots.length === 1 ? bots[0].id : ''));
-  const [folder, setFolder] = useState(had?.folder ?? (bots.length === 1 && bots[0].folders.length === 1 ? bots[0].folders[0].path : ''));
+  const [botId, setBotId] = useState(original?.botId ?? at?.botId ?? (bots.length === 1 ? bots[0].id : ''));
+  const [folder, setFolder] = useState(had?.folder ?? at?.folder ?? (bots.length === 1 && bots[0].folders.length === 1 ? bots[0].folders[0].path : ''));
   const [endings, setEndings] = useState(had?.endings?.join(', ') ?? '');
   const [prompt, setPrompt] = useState(original?.prompt ?? '');
   const [name, setName] = useState<string | null>(original?.title ?? null);

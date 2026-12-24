@@ -91,6 +91,16 @@ describe('a routine that new files start', () => {
     expect(box.querySelector('[data-files-routine-editor]')).toBeNull();
   });
 
+  it('opens with the bot and the folder filled in from a folder\'s line in the bot\'s settings', async () => {
+    const { set } = await mount([], { [LEAD]: ['/Users/me/Downloads', '/Users/me/Bills'], 'bot-0000000b': ['/Users/me/Scans'] });
+    await act(async () => useStore.getState().openNewFilesRoutine({ botId: LEAD, folder: '/Users/me/Bills' }));
+    expect(useStore.getState().schedulesNewFiles).toBeNull();
+    expect([$<HTMLSelectElement>('[data-files-routine-bot]').value, $<HTMLSelectElement>('[data-files-routine-folder]').value]).toEqual([LEAD, '/Users/me/Bills']);
+    await fill('[data-files-routine-prompt]', 'Sort them.');
+    await click('[data-files-routine-save]');
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ botId: LEAD, schedule: { kind: 'files', folder: '/Users/me/Bills' } }));
+  });
+
   it('stays open with main\'s reason when it was not saved, and with what is no file ending', async () => {
     const { set } = await mount([], { [LEAD]: ['/Users/me/Downloads'] }, vi.fn(async () => ({ ok: false, message: 'too many routines' })));
     await click('[data-files-routine-new]');

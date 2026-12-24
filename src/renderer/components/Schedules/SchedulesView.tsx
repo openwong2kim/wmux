@@ -21,7 +21,7 @@ import { workspaceProbeCwd } from '../../utils/projectConfigProbe';
 type Pane =
   | { mode: 'new'; initial?: ScheduleForm; seq: number; pickBrowserIdentity?: boolean }
   | { mode: 'edit' | 'review'; automation: Automation }
-  | { mode: 'files'; routine: BotRoutine | null; seq: number }
+  | { mode: 'files'; routine: BotRoutine | null; at?: { botId: string; folder: string }; seq: number }
   | null;
 
 /**
@@ -84,6 +84,13 @@ export default function SchedulesView() {
     initial: initial ?? { ...emptyForm(), cwd: defaultCwd },
     ...(pickBrowserIdentity ? { pickBrowserIdentity: true } : {}),
   });
+  // From a folder's line in a bot's settings.
+  const newFiles = useStore((s) => s.schedulesNewFiles);
+  useEffect(() => {
+    if (!newFiles) return;
+    setPane({ mode: 'files', routine: null, at: newFiles, seq: ++newSeq.current });
+    useStore.getState().openNewFilesRoutine(null);
+  }, [newFiles]);
   const startTemplate = (tpl: ScheduleTemplate) => startNew(formFromTemplate(
     tpl, t(`schedules.tpl.${tpl.id}.title`), t(`schedules.tpl.${tpl.id}.prompt`), defaultCwd,
   ), tpl.pickBrowserIdentity === true);
@@ -165,6 +172,7 @@ export default function SchedulesView() {
             key={pane.seq}
             bots={folderBots}
             original={pane.routine}
+            at={pane.at}
             onClose={() => setPane(null)}
             onSaved={(id) => {
               setPane(null);
