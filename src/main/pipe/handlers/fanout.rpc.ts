@@ -2049,16 +2049,18 @@ export function registerFanOutRpc(
     // owner's picked tools (workerGateway.ts).
     const gatewayConversationTainted = gatewayConnectors.length > 0 && !!bot
       && (deps.conversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(bot.botId);
-    const gatewayRefusal = gatewayShapeRefusal({
+    const gatewayShape = {
       connectors: gatewayConnectors,
       all: connectors ?? [],
       platform: deps.workerPlatform ?? process.platform,
       preset: botPresetName,
       wakeTainted: gatewayWakeTainted,
       conversationTainted: gatewayConversationTainted,
-    });
+    };
+    const gatewayRefusal = gatewayShapeRefusal(gatewayShape);
     if (gatewayRefusal) {
-      if (bot && gatewayConversationTainted && !gatewayWakeTainted) noteMarkRefusal(bot.botId, 'tainted');
+      // Only when the conversation is all that refuses it.
+      if (bot && gatewayShapeRefusal({ ...gatewayShape, conversationTainted: false }) === null) noteMarkRefusal(bot.botId, 'tainted');
       return deny('FAILED_PRECONDITION', gatewayRefusal);
     }
 

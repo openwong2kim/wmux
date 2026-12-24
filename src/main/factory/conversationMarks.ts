@@ -259,7 +259,8 @@ export function conversationTainted(botId: string): boolean {
 export type HeldBack = keyof ConversationMarks | 'maybeSignedIn' | 'reads';
 
 /** What refused each bot something in its running turn, when it was what its
- *  conversation holds and not the turn itself (freshRun.ts). */
+ *  conversation holds and nothing else: a new conversation offered for a
+ *  refusal that would come again helps nobody (freshRun.ts). */
 const refusedBy = new Map<string, Set<HeldBack>>();
 
 export function noteMarkRefusal(botId: string, by: HeldBack): void {
@@ -287,8 +288,8 @@ export function heldBack(botId: string): ReadonlySet<HeldBack> {
 
 /** What bot `botId` is told when its conversation, holding data from a
  *  signed-in task, asks to move it somewhere: `what` names the refused act. */
-export function signedInRefusal(what: string, botId: string): string {
-  noteMarkRefusal(botId, 'signedIn');
+export function signedInRefusal(what: string, botId: string, note = true): string {
+  if (note) noteMarkRefusal(botId, 'signedIn');
   return `this conversation holds data from a signed-in task, so it can't ${what}; reply to the owner in your 1:1 instead (room_post with thread_id "dm:${botId}")`;
 }
 

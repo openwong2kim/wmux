@@ -91,13 +91,15 @@ const UNATTENDED = 'commands and file edits run only in a turn the owner started
 const SWITCHED_OFF = 'the owner switched this bot\'s commands off';
 
 /** Why an unattended call is refused: a conversation that holds data from a
- *  signed-in task, or outside text, says so. */
-function unattendedReason(botId: string): string {
+ *  signed-in task, or outside text, says so. `otherwise`: the decision on
+ *  the same call in a turn that is attended. */
+function unattendedReason(botId: string, otherwise: BotExecDecision): string {
+  const only = otherwise.ok || otherwise.layer === 'unlisted';
   // A live conversation's marks, the mark held for its running wake included.
   const live = conversationMarks(botId) !== null;
-  if (live && conversationSignedIn(botId)) return signedInRefusal('run commands or edit files', botId);
+  if (live && conversationSignedIn(botId)) return signedInRefusal('run commands or edit files', botId, only);
   if (live && conversationTainted(botId)) {
-    noteMarkRefusal(botId, 'tainted');
+    if (only) noteMarkRefusal(botId, 'tainted');
     return 'this conversation has taken in outside text, so commands and file edits do not run in it';
   }
   return UNATTENDED;
@@ -129,7 +131,7 @@ export function evaluateBotExecTool(toolName: string, input: Record<string, unkn
     attended = false;
   }
   if (toolName === 'Bash') {
-    if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId), command: typeof input.command === 'string' ? input.command.slice(0, 200) : undefined };
+    if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId, evaluateBotExecTool(toolName, input, { ...ctx, attended: () => true })), command: typeof input.command === 'string' ? input.command.slice(0, 200) : undefined };
     let rules: readonly BotCommandRule[] = [];
     try {
       rules = ctx.rules();
@@ -146,7 +148,7 @@ export function evaluateBotExecTool(toolName: string, input: Record<string, unkn
     // commandLineToRun), never as the model wrote it.
     return { ok: true, layer: d.matched === 'rule' ? 'rule' : d.layer, input: { ...sanitizeBashInput(input), command: d.run }, command: d.command };
   }
-  if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId) };
+  if (!attended) return { ok: false, layer: 'attended', reason: unattendedReason(ctx.botId, evaluateBotExecTool(toolName, input, { ...ctx, attended: () => true })) };
   const r = checkBotFolderPath(input.file_path, ctx.botDir, ctx.fs);
   if (!r.ok) return { ok: false, layer: 'path', reason: `${String(input.file_path)}: ${r.reason}` };
   return { ok: true, layer: 'path', input: { ...input, file_path: r.real } };

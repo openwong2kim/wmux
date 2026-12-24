@@ -48,6 +48,7 @@ import { SecretUseLog, setSecretUseLog } from '../../../factory/vaultLog';
 import type { GatewayOAuth } from '../../../connectors/workerGateway';
 import type { Connector } from '../../../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../../../shared/connectorCheck';
+import { takeMarkRefusals } from '../../../factory/conversationMarks';
 
 const REPO = nodePath.resolve('/repo');
 const WMUX_DIR = nodePath.resolve('/wmux-data');
@@ -399,7 +400,14 @@ describe('task.fanout.start — bot origin', () => {
       expect(errorOf(await ask('research', ['notion', 'shared'])).message).toMatch(/only signed-in connections; start shared/);
       // Outside text in the conversation, or a wake that started from it: none.
       conversationTainted = true;
+      const botId = botCtx('lead').bot!.botId;
+      takeMarkRefusals(botId);
       expect(errorOf(await ask('research')).message).toMatch(/conversation has taken in outside text/);
+      // Noted as the conversation's only when a clean one would have it.
+      expect([...takeMarkRefusals(botId)]).toEqual(['tainted']);
+      await ask('research', ['notion', 'shared']);
+      await ask('repro');
+      expect(takeMarkRefusals(botId).size).toBe(0);
       conversationTainted = false;
       r.setTainted(true);
       expect(errorOf(await ask('research')).message).toMatch(/outside text/);
