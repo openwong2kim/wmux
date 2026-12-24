@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { isUncOrDevicePath } from '../../shared/cwdShape';
+import { askInTurn, SilentDrive } from '../../shared/driveLanes';
 import { mayReadGitDir } from '../../shared/networkServers';
 import { answerAsync, within, type Probe, type ProbeAnswer } from './gitContextWatch';
 
@@ -8,8 +9,6 @@ import { answerAsync, within, type Probe, type ProbeAnswer } from './gitContextW
 // (networkServers.ts)? Reads the files git finds its repository by, never such
 // an address.
 
-/** A drive that leaves a question unanswered for this long counts as silent. */
-export const SILENT_DRIVE_MS = 3_000;
 /** How long a look may take in all. */
 const LOOK_MS = 10_000;
 
@@ -23,8 +22,6 @@ export type RepoRefusal = 'network' | 'silent' | 'unknown';
 /** What git makes of a folder: no repository, or one it goes no further than. */
 type Found = 'none' | 'here' | RepoRefusal;
 
-class SilentDrive extends Error {}
-
 /** Why git is not to be started in `startDir`; null when it may be, as always off Windows. */
 export async function networkRepoRefusal(startDir: string): Promise<RepoRefusal | null> {
   if (process.platform !== 'win32') return null;
@@ -33,29 +30,9 @@ export async function networkRepoRefusal(startDir: string): Promise<RepoRefusal 
   return found === 'none' || found === 'here' ? null : found;
 }
 
-/**
- * Questions about one drive or share wait for each other: one that is not
- * answered holds one of the few file threads.
- */
-const lanes = new Map<string, { turn: Promise<unknown>; silent: boolean }>();
-
-/** The answer; fails where the drive is silent, which is asked nothing more until it is back. */
-async function ask(probe: Probe): Promise<ProbeAnswer> {
-  const drive = path.parse(probe.path).root.toLowerCase();
-  const lane = lanes.get(drive) ?? { turn: Promise.resolve(), silent: false };
-  lanes.set(drive, lane);
-  if (!lane.silent) {
-    let over = false;
-    const turn = lane.turn.then(() => (over ? null : answerAsync(probe)));
-    lane.turn = turn;
-    const answer = await within(turn, SILENT_DRIVE_MS);
-    if (answer !== undefined) return answer;
-    over = true;
-    lane.silent = true;
-    void turn.then(() => { lane.silent = false; });
-  }
-  throw new SilentDrive(drive);
-}
+/** Asked in the lane of the drive or share the path is on. */
+const ask = (probe: Probe): Promise<ProbeAnswer> =>
+  askInTurn(path.parse(probe.path).root.toLowerCase(), () => answerAsync(probe));
 
 /** From `startDir` up, through the folders it is really in, as far as git goes. */
 async function lookUp(startDir: string): Promise<Found> {
