@@ -20,6 +20,19 @@ import {
 } from '../setupStatusline';
 import { createHash } from 'node:crypto';
 
+/** Called with the path of each settings or backup write, just before it. */
+const writing = vi.hoisted(() => ({ before: undefined as ((file: string) => void) | undefined }));
+vi.mock('../../../shared/settingsFile', async (importActual) => {
+  const actual = await importActual<typeof import('../../../shared/settingsFile')>();
+  return {
+    ...actual,
+    writeJsonAtomic: (...args: Parameters<typeof actual.writeJsonAtomic>) => {
+      writing.before?.(args[0]);
+      actual.writeJsonAtomic(...args);
+    },
+  };
+});
+
 let tmpDir: string;
 
 beforeEach(() => {
@@ -662,13 +675,18 @@ describe.skipIf(process.platform === 'win32')('the native statusline runtime', (
     const before = fs.readFileSync(t.settingsPath, 'utf8');
     const paths = nativePaths([t]);
     const backup = path.join(backupDir(paths), fs.readdirSync(backupDir(paths))[0]);
-    const oldCommand = commandOf(t);
-    installStatusline(paths);
-    const settled = JSON.parse(fs.readFileSync(backup, 'utf8'));
-    expect(settled).not.toHaveProperty('previousCommand');
+    let halfway = '';
+    writing.before = (file) => { if (file === t.settingsPath) halfway = fs.readFileSync(backup, 'utf8'); };
+    try {
+      installStatusline(paths);
+    } finally {
+      writing.before = undefined;
+    }
+    expect(commandOf(t)).not.toBe(JSON.parse(before).statusLine.command);
+    expect(JSON.parse(fs.readFileSync(backup, 'utf8'))).not.toHaveProperty('previousCommand');
     // What a crash between the two writes leaves.
     fs.writeFileSync(t.settingsPath, before);
-    fs.writeFileSync(backup, JSON.stringify({ ...settled, previousCommand: oldCommand }));
+    fs.writeFileSync(backup, halfway);
     expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
     expect(commandOf(t)).toBe('bunx ccusage');
   });
