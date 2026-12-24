@@ -13,6 +13,8 @@
 
 import type { PageKey } from '../../browser-session/pageTyping';
 
+export const ALT_BIT = 1;
+
 /** CDP Input.dispatchKeyEvent modifier bitmask. */
 const MODIFIER_BITS: Record<string, number> = {
   alt: 1,

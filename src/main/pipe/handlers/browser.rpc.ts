@@ -119,7 +119,7 @@ import { WebviewCdpManager } from '../../browser-session/WebviewCdpManager';
 import { BrowserCaptureManager } from '../../browser-session/BrowserCaptureManager';
 import { validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
-import { heldKeyBits, isPasteKey, parsePageKey } from './cdpKeys';
+import { ALT_BIT, heldKeyBits, isPasteKey, parsePageKey } from './cdpKeys';
 import { FrameSessions, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
@@ -967,6 +967,24 @@ async function pointIsOnTarget(
     returnByValue: true,
   }) as { result: { value: boolean } };
   return result.result?.value === true;
+}
+
+/** Whether a click at `point` lands on a link, or in a frame, whose links
+ *  cannot be seen from here. */
+async function onLinkOrFrame(wc: WebContents, point: Point): Promise<boolean> {
+  const { result } = await wc.debugger.sendCommand('Runtime.evaluate', {
+    expression: `(() => {
+      let el = document.elementFromPoint(${point.x}, ${point.y});
+      for (let inner; el?.shadowRoot && (inner = el.shadowRoot.elementFromPoint(${point.x}, ${point.y})) && inner !== el;) el = inner;
+      for (; el; el = el.assignedSlot || el.parentNode || el.host) {
+        if (/^(?:iframe|frame|object|embed)$/.test(el.localName)) return true;
+        if (/^(?:a|area)$/.test(el.localName) && (el.hasAttribute('href') || el.hasAttribute('xlink:href'))) return true;
+      }
+      return false;
+    })()`,
+    returnByValue: true,
+  }) as { result?: { value?: unknown } };
+  return result?.value !== false;
 }
 
 /**
@@ -5397,6 +5415,12 @@ export function registerBrowserRpc(
         // the mouse — including the approach that was skipped for the tap.
         await movePointerTo(wc, target.webContentsId, x, y);
       }
+    }
+
+    // Alt on a link asks the browser to save what it leads to. Meta, Control
+    // and Shift open it, through the page's window-open handler (guestPage.ts).
+    if (held && held & ALT_BIT && (frame || await onLinkOrFrame(wc, { x, y }))) {
+      throw new Error('browser.click.cdp: Alt on a link (or inside a frame) would save it as a file. Nothing was clicked; click without Alt to open it.');
     }
 
     for (let clickCount = 1; clickCount <= presses; clickCount++) {
