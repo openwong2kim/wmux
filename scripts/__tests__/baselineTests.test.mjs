@@ -20,11 +20,13 @@ describe('the unit files of the ubuntu-22.04 job', () => {
     for (const file of selected) expect(unit).toContain(file);
   });
 
-  it('keeps the tests of code in src/main that the CLI or the MCP server loads', () => {
+  it('keeps the tests of code in src/main that the CLI, the MCP server or the daemon loads', () => {
     const loaded = userNodeFiles();
     for (const [source, test] of [
       ['src/main/dataIsolation.ts', 'src/main/__tests__/dataIsolation.test.ts'],
       ['src/main/surfaces/safeWrite/jsonEdit.ts', 'src/main/surfaces/safeWrite/__tests__/jsonEdit.test.ts'],
+      // Only the daemon loads it, and `wmux daemon start` runs that on the user's Node.
+      ['src/main/worktask/customAgents.ts', 'src/main/worktask/__tests__/customAgents.test.ts'],
     ]) {
       expect(loaded.has(source), source).toBe(true);
       expect(selected.has(test), test).toBe(true);
@@ -52,6 +54,7 @@ describe('the unit files of the ubuntu-22.04 job', () => {
     }
     write('src/shared/__tests__/s.test.ts', "import { s } from '../s';\n");
     write('src/mcp/index.ts', '');
+    write('src/daemon/index.ts', '');
     write('integrations/hook.mjs', '');
     try {
       expect(baselineUnitTests({ root, loadsTheCore: () => false })).toEqual(['src/main/__tests__/a.test.ts', 'src/main/__tests__/b.test.ts', 'src/shared/__tests__/s.test.ts']);

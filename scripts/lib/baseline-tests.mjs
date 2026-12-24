@@ -3,13 +3,14 @@
 // newer Linux and Node 24, the Node of Electron and of the server package. Two
 // things only this job sees: a terminal core that does not load on the older
 // glibc, and an API that the user's own Node does not have. That Node runs the
-// CLI, the MCP server and the hook scripts.
+// CLI, the MCP server, the hook scripts, and the daemon that `wmux daemon start`
+// starts (by the bundle's path, so no import shows it).
 //
 // So a file is left out only when it tests code that runs inside Electron and
 // nowhere else: it is in src/main, src/renderer or src/preload, imports nothing
-// from there that the CLI, the MCP server or a hook script loads, and does not
-// load the core (src/test-utils/coreTests.ts). Computed from the imports on
-// every run, so a new file needs no entry.
+// from there that one of those four loads, and does not load the core
+// (src/test-utils/coreTests.ts). Computed from the imports on every run, so a
+// new file needs no entry.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, RELATIVE_IMPORT, isTypeOnlyImport, laneOfName, listTestFiles, resolveRelative } from './test-lanes.mjs';
@@ -17,7 +18,7 @@ import { ROOT, RELATIVE_IMPORT, isTypeOnlyImport, laneOfName, listTestFiles, res
 /** Code that runs inside Electron, unless something below loads it too. */
 export const ELECTRON = /^src\/(?:main|renderer|preload)\//;
 /** What the user's own Node starts. */
-export const USER_NODE = ['src/cli', 'src/mcp', 'integrations'];
+export const USER_NODE = ['src/cli', 'src/mcp', 'src/daemon', 'integrations'];
 const SOURCE = /\.(?:[cm]?[jt]s|tsx)$/;
 
 /** The files a source imports at runtime by a relative path; `read` is cached by the caller. */
@@ -42,7 +43,7 @@ function sourcesUnder(folder, root) {
   });
 }
 
-/** Every file the CLI, the MCP server and the hook scripts load, themselves included. */
+/** Every file that code loads, itself included. */
 export function userNodeFiles({ root = ROOT, read = (file) => fs.readFileSync(path.join(root, file), 'utf8') } = {}) {
   const seen = new Set();
   const queue = USER_NODE.flatMap((folder) => sourcesUnder(folder, root));
