@@ -572,8 +572,8 @@ describe('the sandbox settings', () => {
     const bot = path.join(wmuxDir, 'factory', 'bots', 'bot-1');
     const work = path.join(home, 'wmux', 'bots', 'Desk');
     const s = botSandboxSettings({
-      botDir: bot,
-      folder: work,
+      botDir: work,
+      hiddenDir: bot,
       wmuxDir,
       home,
       platform: 'darwin',
@@ -643,8 +643,8 @@ describe('home is denied by default', () => {
     const bot = path.join(home, '.wmux', 'factory', 'bots', 'bot-1');
     const work = path.join(home, 'wmux', 'bots', 'Desk');
     const s = botSandboxSettings({
-      botDir: bot,
-      folder: work,
+      botDir: work,
+      hiddenDir: bot,
       wmuxDir: path.join(home, '.wmux'),
       home,
       platform: 'linux',
@@ -674,8 +674,7 @@ describe('home is denied by default', () => {
   it('on macOS the app\'s Application Support folders are named too', () => {
     const home = '/Users/someone';
     const s = botSandboxSettings({
-      botDir: path.join(home, '.wmux', 'factory', 'bots', 'b'),
-      folder: path.join(home, 'wmux', 'bots', 'B'),
+      botDir: path.join(home, 'wmux', 'bots', 'B'),
       wmuxDir: path.join(home, '.wmux'),
       home,
       platform: 'darwin',

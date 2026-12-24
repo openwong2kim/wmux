@@ -80,10 +80,11 @@ export function botExecUnsetEnv(env: Readonly<Record<string, string | undefined>
 }
 
 export interface BotSandboxInput {
-  /** The bot's work folder: all its commands read and write of the home. */
-  folder: string;
-  /** The bot's hidden folder (the session's cwd): neither. */
+  /** The folder commands read and write: a bot's work folder, a worker's
+   *  task folder. */
   botDir: string;
+  /** A folder they do neither in: the bot's hidden one, the session's cwd. */
+  hiddenDir?: string;
   /** wmux's data folder. */
   wmuxDir: string;
   /** The session's env (what claude runs with). */
@@ -127,7 +128,7 @@ export function botSandboxDenyRead(input: BotSandboxInput): string[] {
   const out = new Set<string>([
     home,
     input.wmuxDir,
-    input.botDir,
+    ...(input.hiddenDir ? [input.hiddenDir] : []),
     path.join(home, '.wmux'),
     getAuthTokenPath(),
     path.join(home, '.wmux-auth-token'),
@@ -175,12 +176,12 @@ export function botSandboxSettings(input: BotSandboxInput): Record<string, unkno
     allowAppleEvents: false,
     excludedCommands: [],
     filesystem: {
-      allowWrite: [input.folder],
+      allowWrite: [input.botDir],
       denyRead: botSandboxDenyRead(input),
       // Re-opened inside the denied home: the bot's work folder only.
-      allowRead: [input.folder],
+      allowRead: [input.botDir],
       // The session's cwd, which claude would open to writes.
-      denyWrite: [input.botDir],
+      ...(input.hiddenDir ? { denyWrite: [input.hiddenDir] } : {}),
     },
     network: { allowedDomains: [], deniedDomains: ['*'], allowUnixSockets: [], allowAllUnixSockets: false, allowLocalBinding: false },
     credentials: { envVars: botExecUnsetEnv(input.env).map((name) => ({ name, mode: 'deny' })) },

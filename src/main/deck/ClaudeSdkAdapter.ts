@@ -1137,7 +1137,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     } catch {
       accountConfigDirs = [];
     }
-    options.sandbox = botSandboxSettings({ folder: this._turnFolder?.path ?? bot.cwd, botDir: bot.cwd, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+    options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
   /** Bot mode, every session: the engine's web search where the owner
