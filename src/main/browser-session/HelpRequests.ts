@@ -149,6 +149,8 @@ export interface PendingHelpRequest {
   readonly deadlineAt: number;
   /** The tab's origin when the request was made, pinned; absent when it was not known then. */
   readonly origin?: string;
+  /** Main's own request (BrowserHelpRequestInfo.kind). */
+  readonly kind?: 'payment';
 }
 
 /** How a phone's answer went: settled by it, unknown here, or already over. */
@@ -349,6 +351,7 @@ export class HelpRequests {
         createdAt: record.createdAt,
         deadlineAt: record.deadlineAt,
         ...(record.origin !== undefined && { origin: record.origin }),
+        ...(record.kind !== undefined && { kind: record.kind }),
       });
     }
     return rows;

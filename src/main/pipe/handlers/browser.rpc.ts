@@ -2359,7 +2359,9 @@ export function registerBrowserRpc(
    *  something, and takes no picture of such a page (a payment form of
    *  another site cannot be read, so whether it is filled is not known). */
   const paymentStop = async (method: RpcMethod, params: Record<string, unknown>, grant: BrowserWorkerGrant, ctx: RpcContext, until = Date.now() + WORKER_STOP_MS, wait = true): Promise<void> => {
-    const input = BOT_INPUT_METHODS.has(method) || (method === 'browser.evaluate' && params['input'] === true);
+    // A yes prepared for the page's next question acts as a press does.
+    const input = BOT_INPUT_METHODS.has(method) || (method === 'browser.evaluate' && params['input'] === true)
+      || (method === 'browser.dialog.arm' && params['accept'] === true);
     // Leaving or closing the page would cut the owner's payment off half way.
     const leaves = BOT_LEAVE_METHODS.has(method) || (method === 'browser.tabs' && params['action'] === 'close');
     if (!input && !leaves && !BOT_LOOK_METHODS.has(method)) return;

@@ -2399,7 +2399,9 @@ const botPages: BotPages = new BotPages({
   },
   gone: (surfaceId) => botPageWindow.gone(surfaceId),
   // A tab the person took over accepts nothing an agent armed before.
-  answer: (surfaceId, type, message) => webviewCdpManager.answerDialog(surfaceId, type, message, !!browserAgentControl.refusal(surfaceId, 'browser_dialog')),
+  answer: (surfaceId, type, message) => webviewCdpManager.answerDialog(surfaceId, type, message,
+    // Nor on a page whose payment is the person's.
+    !!browserAgentControl.refusal(surfaceId, 'browser_dialog') || browserHelpRequests.listPending().some((r) => r.surfaceId === surfaceId && r.kind === 'payment')),
   ask: (surfaceId, type, message, url) => botPageWindow.ask(surfaceId, type, message, url),
   refused: (surfaceId, type, message) => webviewCdpManager.noteRefused(surfaceId, type, message),
 });

@@ -259,6 +259,19 @@ describe('a browser worker\'s tabs', () => {
       expect(sentInput()).toEqual([['thanks']]);
     });
 
+    it('prepares no yes for what the page asks; a no it may', async () => {
+      const armed = vi.fn();
+      Object.assign(cdp, { armDialog: armed });
+      takesPayment(true);
+      expect(error(await send(WORKER, 'browser.dialog.arm', { accept: false, surfaceId: 'own' }))).toBe('');
+      expect(error(await send(WORKER, 'browser.dialog.arm', { accept: true, surfaceId: 'own' }))).toContain('BROWSER_PAYMENT_PAGE');
+      expect(armed.mock.calls).toEqual([['own', false, undefined]]);
+      takesPayment(false);
+      await help.resolveFromRenderer(help.listPending()[0].requestId, 'continued');
+      expect(error(await send(WORKER, 'browser.dialog.arm', { accept: true, surfaceId: 'own' }))).toBe('');
+      expect(armed).toHaveBeenLastCalledWith('own', true, undefined);
+    });
+
     it('looks at it as at any page until it tries to act there; another agent is not asked at all', async () => {
       takesPayment(true);
       expect(result(await send(WORKER, 'browser.evaluate', { expression: '1', surfaceId: 'own' }))).toMatchObject({ value: 'own' });
