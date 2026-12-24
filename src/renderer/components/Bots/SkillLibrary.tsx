@@ -30,19 +30,21 @@ export function skillLibraryPort(): SkillLibraryPort | null {
 /** What changed on the way in, and what is worth a look, one line each. Pure. */
 export function draftNotes(d: SkillDraftView, t: T): string[] {
   const k = (key: string, vars?: Record<string, string | number>) => t(`bots.skillLibrary.${key}`, vars);
+  // Names come from the folder: in quotes, they do not read as our words.
+  const q = (name: string) => `"${name}"`;
   const list = (xs: string[], more = 0) => [...xs, ...(more > 0 ? [k('more', { n: more })] : [])].join(', ');
   return [
     ...(d.replaces ? [k('replaces', { version: d.replaces })] : []),
-    ...(d.leftOut.length > 0 ? [k('leftOut', { files: list(d.leftOut.map((f) => `${f.file} (${k(`why.${f.why}`)}${f.bytes ? `, ${Math.ceil(f.bytes / 1024)} KB` : ''})`), d.more.leftOut) })] : []),
+    ...(d.leftOut.length > 0 ? [k('leftOut', { files: list(d.leftOut.map((f) => `${q(f.file)} (${k(`why.${f.why}`)}${f.bytes ? `, ${Math.ceil(f.bytes / 1024)} KB` : ''})`), d.more.leftOut) })] : []),
     ...(d.partly ? [k('partly')] : []),
     ...(d.scripts ? [k('scripts')] : []),
-    ...(d.renamed.length > 0 ? [k('renamed', { files: list(d.renamed.map((r) => `${r.from} → ${r.to}`)) })] : []),
-    ...(d.named.length > 0 ? [k('named', { files: list(d.named, d.more.named) })] : []),
-    ...(d.lines.length > 0 ? [k('lines', { lines: list(d.lines.map((l) => k(`line.${l.kind}`, { file: l.file, line: l.line })), d.more.lines) })] : []),
+    ...(d.renamed.length > 0 ? [k('renamed', { files: list(d.renamed.map((r) => `${q(r.from)} → ${q(r.to)}`)) })] : []),
+    ...(d.named.length > 0 ? [k('named', { files: list(d.named.map(q), d.more.named) })] : []),
+    ...(d.lines.length > 0 ? [k('lines', { lines: list(d.lines.map((l) => k(`line.${l.kind}`, { file: q(l.file), line: l.line })), d.more.lines) })] : []),
     ...(d.hidden > 0 ? [k('hidden', { n: d.hidden })] : []),
-    ...(d.asks ? [k('asks', { tools: d.asks })] : []),
-    ...(d.dropped.length > 0 ? [k('dropped', { keys: list(d.dropped) })] : []),
-    ...(d.license ? [k('license', { license: d.license })] : []),
+    ...(d.asks ? [k('asks', { tools: q(d.asks) })] : []),
+    ...(d.dropped.length > 0 ? [k('dropped', { keys: list(d.dropped.map(q)) })] : []),
+    ...(d.license ? [k('license', { license: q(d.license) })] : []),
   ];
 }
 
@@ -50,6 +52,7 @@ export function SkillLibraryDialog({ port, window: windowPort, t, onClose }: { p
   const doneRef = useRef<HTMLButtonElement>(null);
   const inFlight = useRef(false);
   const [skills, setSkills] = useState<LibrarySkillView[] | null>(null);
+  const [unread, setUnread] = useState(0);
   const [draft, setDraft] = useState<SkillDraftView | null>(null);
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +72,7 @@ export function SkillLibraryDialog({ port, window: windowPort, t, onClose }: { p
       setBusy(false);
     });
   }, []);
-  useEffect(() => { run(() => port.library(), (r) => setSkills(r.skills)); }, []);
+  useEffect(() => { run(() => port.library(), (r) => { setSkills(r.skills); setUnread(r.unread ?? 0); }); }, []);
   const pick = (what: SkillPickRequest['what']) => run(() => port.libraryPick({ what }), (r) => { setDraft(r.draft); setDescription(r.draft.description); });
   const keep = (d: SkillDraftView) => run(async () => {
     const kept = await port.libraryKeep({ token: d.token, description });
@@ -114,6 +117,7 @@ export function SkillLibraryDialog({ port, window: windowPort, t, onClose }: { p
       <DialogBody>
         {error && <p role="alert" className="m-0 mb-3 text-[12px] text-[var(--accent-red)]">{error}</p>}
         {skills?.length === 0 && <p className="m-0 text-[12px] text-[var(--text-muted)]">{t('bots.skillLibrary.empty')}</p>}
+        {unread > 0 && <p data-testid="library-unread" className="m-0 mb-3 text-[12px] text-[var(--text-sub)]">{t('bots.skillLibrary.unread', { n: unread })}</p>}
         <ul className="m-0 flex list-none flex-col gap-3 p-0">
           {(skills ?? []).map((s) => (
             <li key={s.id} data-library-skill={s.name} className="flex flex-col gap-1.5">

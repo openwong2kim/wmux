@@ -100,6 +100,12 @@ interface SkillMeta {
   updatedAt: number;
 }
 
+/** What the owner's window knows of a text it approves. */
+export interface SkillTextFrom {
+  from?: 'own' | 'outside' | 'unknown';
+  whole?: true;
+}
+
 /** One version's files, as written and hashed. */
 export interface SkillFiles {
   content: string;
@@ -433,6 +439,10 @@ export class BotSkillStore {
     wmuxDir: string; now?: () => number; writeRecord?: (file: string, data: unknown) => void;
     /** Where the approved version an approve replaces is kept (skillReviews.ts). */
     earlier?: { keep(botId: string, e: { name: string; hash: string; version: string; at: number; replacedBy: string; files: SkillFiles }): boolean; drop(botId: string, name: string): void };
+    /** A version was approved in place of `before` (its hash): where its text
+     *  came from is noted (skillReviews.ts SkillOriginStore). `from`: known
+     *  by the window; `whole`: a text of its own, no change of `before`. */
+    approved?: (e: { botId: string; name: string; hash: string; before: string | null } & SkillTextFrom) => void;
     /** A proposal of `name` was written, approved on its card, or the skill
      *  archived: a long one waiting elsewhere is no longer the newest. */
     superseded?: (botId: string, name: string) => void;
@@ -647,6 +657,14 @@ export class BotSkillStore {
         ...(loaded && storedKeyIn(loaded.files) ? { holdsKey: true as const } : {}),
         ...(loaded && skillHoldsCommand(loaded.files) ? { notForWorkers: true as const } : {}),
       };
+    });
+  }
+
+  /** Its approved skills, from the records alone: no file is read. */
+  overview(botId: string): Array<{ name: string; version: string; hash: string }> {
+    return this.names(botId).flatMap((name) => {
+      const rec = this.record(botId, name);
+      return rec?.state === 'approved' && rec.approved ? [{ name, version: rec.approved.version, hash: rec.approved.hash }] : [];
     });
   }
 
@@ -991,7 +1009,7 @@ export class BotSkillStore {
    *  proposal is checked for is checked again; the version may be an older
    *  one. A proposal of that name waiting on a card is taken back
    *  (`replacedApprovalId`: its card is moot). */
-  approveText(botId: string, name: string, files: SkillFiles, hash: string, base: string | null): { ok: true; skill: BotSkillView; replacedApprovalId?: string } | SkillRefusal {
+  approveText(botId: string, name: string, files: SkillFiles, hash: string, base: string | null, from: SkillTextFrom = {}): { ok: true; skill: BotSkillView; replacedApprovalId?: string } | SkillRefusal {
     const checked = validateSkillProposal(name, files.content, files.references);
     if (!checked.ok) return checked;
     if (skillHash(checked.files) !== hash) return refuse('stale', `the text of ${name} is not the one shown`);
@@ -1002,14 +1020,14 @@ export class BotSkillStore {
     if (!meta && this.names(botId).length >= SKILL_LIMITS.PER_BOT) return refuse('too_many', `a bot keeps at most ${SKILL_LIMITS.PER_BOT} skills; archive does not free a place`);
     const d = this.skillDir(botId, name, true);
     if (!('dir' in d)) return d;
-    const res = this.putApproved(d.dir, botId, name, checked.files, hash, fm.frontmatter, meta);
+    const res = this.putApproved(d.dir, botId, name, checked.files, hash, fm.frontmatter, meta, from);
     return res.ok && meta?.proposed?.approvalId ? { ...res, replacedApprovalId: meta.proposed.approvalId } : res;
   }
 
   /** Write `files` as the approved version of `name` and record its hash: the
    *  one place approved files are written. The version it replaces, when it is
    *  still the one approved, is kept for a step back. */
-  private putApproved(dir: string, botId: string, name: string, files: SkillFiles, hash: string, front: SkillFrontmatter, meta: SkillMeta | null): { ok: true; skill: BotSkillView } | SkillRefusal {
+  private putApproved(dir: string, botId: string, name: string, files: SkillFiles, hash: string, front: SkillFrontmatter, meta: SkillMeta | null, from: SkillTextFrom = {}): { ok: true; skill: BotSkillView } | SkillRefusal {
     const d = { dir };
     const proposedDir = path.join(dir, PROPOSED_DIR);
     const replaces = meta?.approved && meta.approved.hash !== hash ? meta.approved : null;
@@ -1077,6 +1095,8 @@ export class BotSkillStore {
       return refuse('write_failed', `skill ${name} could not be recorded as approved`);
     }
     if (replaces && !(before && this.opts.earlier?.keep(botId, { name, hash: replaces.hash, version: before.version, at: replaces.at, replacedBy: hash, files: before.files }))) this.opts.earlier?.drop(botId, name);
+    // After `keep`, which asks for the mark of the one replaced.
+    this.opts.approved?.({ botId, name, hash, before: replaces?.hash ?? null, ...from });
     // Leftovers never load: the record names the approved hash.
     removeQuietly(backup);
     removeQuietly(proposedDir);

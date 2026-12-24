@@ -46,11 +46,11 @@ export function registerSkillLibraryIpc(getWindow: () => BrowserWindow | null, d
       }
     });
   };
-  handle<SkillLibraryResult>(BOT_SKILL_IPC.library, (lib) => ({ ok: true, skills: lib.list() }));
+  handle<SkillLibraryResult>(BOT_SKILL_IPC.library, (lib) => ({ ok: true, skills: lib.list(), ...(lib.unread > 0 ? { unread: lib.unread } : {}) }));
   handle<SkillPickResult>(BOT_SKILL_IPC.libraryPick, async (lib, req, sender) => {
     const picked = await (deps.pick ?? pickInDialog)(getWindow(), req.what === 'folder' ? 'folder' : 'file');
     if (!picked) return { ok: false, error: 'Nothing was picked.', cancelled: true };
-    const r = readSkillSource(picked);
+    const r = await readSkillSource(picked);
     if (!r.ok) return r;
     const { files, ...rest } = r.draft;
     const had = lib.byName(rest.name);

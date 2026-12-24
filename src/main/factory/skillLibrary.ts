@@ -18,7 +18,7 @@ import * as path from 'node:path';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
 import { SKILL_LIBRARY_LIMITS, SKILL_LIMITS, SKILL_NAME_RE, SKILL_REFERENCE_NAME_RE, SKILL_VERSION_RE, skillVersionNewer, type LibrarySkillView, type SkillDraftView, type SkillLeftOutWhy } from '../../shared/botSkill';
 import { hasHiddenText, scanBotText, withoutHiddenText } from '../../shared/botTextScan';
-import { NODE_FS, convertSkill, neverReadReason, readUnder, type ReadFs } from './botImportApps';
+import { NODE_FS_ASYNC, convertSkill, neverReadReason, readUnderAsync, type AsyncReadFs } from './botImportApps';
 import { skillHash, storedKeyIn, validateSkillProposal, type SkillFiles } from './botSkills';
 import { redactStoredSecrets } from './secretRedaction';
 import { readVersionedFile } from './versionedFile';
@@ -32,8 +32,14 @@ const LICENSE_RE = /^(licen[sc]e|copying|notice)(\.(md|txt))?$/i;
 
 export type DraftSkill = Omit<SkillDraftView, 'token' | 'files' | 'replaces'> & { files: SkillFiles };
 
+/** At most `max` characters, none of them halved. */
+const cut = (s: string, max: number): string => (s.length <= max ? s : s.slice(0, max).replace(/[\uD800-\uDBFF]$/, ''));
+
 /** A shown file name or path: safe characters, short. */
-const shown = (s: string): string => withoutHiddenText(s).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+const shown = (s: string, max = 120): string => cut(withoutHiddenText(s).replace(/[\r\n\t]+/g, ' ').trim(), max);
+
+/** Not text: a zero byte, or bytes that are no UTF-8. */
+const notText = (s: string): boolean => s.includes('\0') || s.includes('\uFFFD');
 
 const kb = (bytes: number): string => `${Math.ceil(bytes / 1024)} KB`;
 
@@ -60,33 +66,41 @@ export function referenceName(rel: string): string | null {
 
 /** The files below `folder` by path, never through a link, within the limits;
  *  `more`: there were more than are looked at. */
-function walk(folder: string, fsx: ReadFs): { files: string[]; links: string[]; more: boolean } {
+async function walk(folder: string, fsx: AsyncReadFs, stopped: () => void): Promise<{ files: string[]; links: string[]; more: boolean }> {
   const files: string[] = [];
   const links: string[] = [];
-  let seen = 0;
+  let left: number = SKILL_LIBRARY_LIMITS.ENTRIES_MAX;
   let more = false;
-  const into = (rel: string, depth: number): void => {
-    let entries: fs.Dirent[];
+  const into = async (rel: string, depth: number): Promise<void> => {
+    stopped();
+    if (left <= 0) { more = true; return; }
+    let got: { list: fs.Dirent[]; more: boolean };
     try {
-      entries = fsx.readdirSync(path.join(folder, ...rel.split('/').filter(Boolean)));
+      got = await fsx.entries(path.join(folder, ...rel.split('/').filter(Boolean)), left);
     } catch {
       return;
     }
+    left -= got.list.length;
+    if (got.more) more = true;
     // A folder's own files before what is in its folders.
-    for (const e of entries.sort((a, b) => Number(a.isDirectory()) - Number(b.isDirectory()) || (a.name < b.name ? -1 : 1))) {
+    for (const e of got.list.sort((a, b) => Number(a.isDirectory()) - Number(b.isDirectory()) || (a.name < b.name ? -1 : 1))) {
       if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '__pycache__') continue;
-      seen += 1;
-      if (seen > SKILL_LIBRARY_LIMITS.ENTRIES_MAX) { more = true; return; }
       const at = rel ? `${rel}/${e.name}` : e.name;
       if (e.isSymbolicLink()) links.push(at);
       else if (e.isFile()) files.push(at);
       else if (e.isDirectory()) {
-        if (depth < SKILL_LIBRARY_LIMITS.DEPTH_MAX) into(at, depth + 1);
+        if (depth < SKILL_LIBRARY_LIMITS.DEPTH_MAX) await into(at, depth + 1);
         else more = true;
       }
     }
   };
-  into('', 0);
+  await into('', 0);
+  // A folder over the limit is listed in any order: look for its SKILL.md.
+  if (more && !files.some((f) => f.toLowerCase() === 'skill.md')) {
+    try {
+      if ((await fsx.lstatSync(path.join(folder, SKILL_FILE), { bigint: true })).isFile()) files.unshift(SKILL_FILE);
+    } catch { /* there is none */ }
+  }
   return { files, links, more };
 }
 
@@ -95,32 +109,68 @@ function namedPaths(text: string): string[] {
   return [...new Set([...text.matchAll(/(?<![\w./:@-])(?:\.\/)?((?:[\w-]+\/)+[\w.-]+\.[a-z0-9]{1,6})(?![\w/])/gi)].map((m) => m[1]))];
 }
 
+const TOO_SLOW = 'It did not answer in time. It may be on a network drive or not downloaded yet. Copy it to this computer, then pick the copy.';
+/** Reads that passed their deadline and have not ended: one at a time. */
+let stuck = false;
+
 /** Read the SKILL.md or the skill folder at `picked` (a path of main's own
- *  dialog) as one wmux skill, or say why not. Runs nothing. */
-export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: true; draft: DraftSkill } | { ok: false; error: string } {
+ *  dialog) as one wmux skill, or say why not. Runs nothing, and never holds
+ *  up main: a place that does not answer is given up at the deadline. */
+export async function readSkillSource(picked: string, opts: { fsx?: AsyncReadFs; deadlineMs?: number } = {}): Promise<{ ok: true; draft: DraftSkill } | { ok: false; error: string }> {
+  // A read that hangs keeps one of Node's few file threads: never a second.
+  if (stuck) return { ok: false, error: TOO_SLOW };
+  let late = false;
+  let timer: NodeJS.Timeout | undefined;
+  const run = readSource(picked, opts.fsx ?? NODE_FS_ASYNC, () => { if (late) throw new Error('past its deadline'); })
+    .catch((err: unknown): { ok: false; error: string } => {
+      if (!late) console.warn(`[factory] a skill's folder was not read: ${String(err)}`);
+      return { ok: false, error: 'It could not be read.' };
+    });
+  const deadline = new Promise<null>((done) => { timer = setTimeout(() => done(null), opts.deadlineMs ?? SKILL_LIBRARY_LIMITS.READ_MS); });
+  const r = await Promise.race([run, deadline]);
+  clearTimeout(timer);
+  if (r) return r;
+  late = true;
+  stuck = true;
+  void run.finally(() => { stuck = false; });
+  return { ok: false, error: TOO_SLOW };
+}
+
+async function readSource(picked: string, fsx: AsyncReadFs, stopped: () => void): Promise<{ ok: true; draft: DraftSkill } | { ok: false; error: string }> {
   const no = (error: string): { ok: false; error: string } => ({ ok: false, error });
   let folder: string;
   let single: string | null = null;
   try {
-    const st = fsx.lstatSync(picked);
+    const st = await fsx.lstatSync(picked, { bigint: true });
     if (st.isSymbolicLink()) return no('Pick the file or folder itself, not a link to it.');
     // The name as the disk has it: a dialog may give another Unicode form.
-    const real = fsx.realpath(picked);
+    const real = await fsx.realpath(picked);
     if (st.isFile()) single = path.basename(real);
     folder = single ? path.dirname(real) : real;
   } catch {
     return no('It could not be read.');
   }
-  const found = single ? { files: [single], links: [], more: false } : walk(folder, fsx);
+  const found = single ? { files: [single], links: [], more: false } : await walk(folder, fsx, stopped);
   const main = single ?? found.files.find((f) => f === SKILL_FILE) ?? found.files.find((f) => f.toLowerCase() === 'skill.md');
   if (!main || !/\.md$/i.test(main)) return no(single ? 'Pick a SKILL.md file.' : 'There is no SKILL.md in this folder.');
 
-  const bytesOf = (rel: string): number => {
-    try { return Number(fsx.lstatSync(path.join(folder, ...rel.split('/'))).size); } catch { return 0; }
+  const statOf = async (rel: string): Promise<{ bytes: number; names: number }> => {
+    try {
+      const st = await fsx.lstatSync(path.join(folder, ...rel.split('/')), { bigint: true });
+      return { bytes: Number(st.size), names: Number(st.nlink) };
+    } catch {
+      return { bytes: 0, names: 0 };
+    }
   };
   const source = shown(path.basename(single ? picked : folder)) || (single ? 'file' : 'folder');
-  const read = readUnder(folder, main, SKILL_LIMITS.BODY_MAX * 4, fsx);
-  if (!read.ok) return no(read.why === 'too-big' ? `SKILL.md is ${kb(bytesOf(main))}; at most ${kb(SKILL_LIMITS.BODY_MAX)} fits. Move parts of it into documents beside it, then pick it again.` : 'SKILL.md could not be read.');
+  const mainName = `"${shown(path.posix.basename(main))}"`;
+  if (neverReadReason(main)) return no(`${mainName} is not read: its name says it may hold keys or logins. Rename it if it does not, then pick it again.`);
+  const read = await readUnderAsync(folder, main, SKILL_LIMITS.BODY_MAX * 4, fsx);
+  if (!read.ok && read.why === 'link') return no((await statOf(main)).names > 1
+    ? `${mainName} has a second name elsewhere on this disk (a hard link), so it is not read. Make a copy of it and pick the copy.`
+    : `${mainName} is a link or was replaced while it was read. Pick the file itself.`);
+  if (!read.ok) return no(read.why === 'too-big' ? `SKILL.md is ${kb((await statOf(main)).bytes)}; at most ${kb(SKILL_LIMITS.BODY_MAX)} fits. Move parts of it into documents beside it, then pick it again.` : `${mainName} could not be read.`);
+  if (notText(read.text)) return no(`${mainName} is not plain text (UTF-8), so it could not be read.`);
 
   let hidden = 0;
   // The count is of what goes: each such character leaves one place.
@@ -152,10 +202,12 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
   const from = new Map<string, string>();
   let license: string | undefined = typeof conv.fields.license === 'string' ? conv.fields.license : undefined;
   let total = 0;
+  const texts = [{ name: SKILL_FILE, content: read.text }];
   for (const f of found.files) {
+    stopped();
     if (f === main) continue;
     if (LICENSE_RE.test(path.posix.basename(f))) {
-      const text = readUnder(folder, f, 4_000, fsx, { cut: true });
+      const text = await readUnderAsync(folder, f, 4_000, fsx, { cut: true });
       if (text.ok) license ??= text.text.split('\n').map((l) => l.trim()).find(Boolean);
       leave(f, 'licence');
       continue;
@@ -167,13 +219,15 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
     for (let n = 1; !name; n += 1) if (!from.has(`document-${n}.md`)) name = `document-${n}.md`;
     if (from.has(name)) { leave(f, 'same-name'); continue; }
     if (references.length >= SKILL_LIMITS.REFERENCES_MAX) { leave(f, 'too-many'); continue; }
-    const r = readUnder(folder, f, SKILL_LIMITS.REFERENCE_MAX, fsx);
-    if (!r.ok) { leave(f, r.why === 'too-big' ? 'too-big' : r.why === 'link' ? 'link' : 'unreadable', r.why === 'too-big' ? bytesOf(f) : undefined); continue; }
+    const r = await readUnderAsync(folder, f, SKILL_LIMITS.REFERENCE_MAX, fsx);
+    if (!r.ok) { leave(f, r.why === 'too-big' ? 'too-big' : r.why === 'link' ? 'link' : 'unreadable', r.why === 'too-big' ? (await statOf(f)).bytes : undefined); continue; }
+    if (notText(r.text)) { leave(f, 'unreadable'); continue; }
     const content = clean(r.text);
     const bytes = Buffer.byteLength(content, 'utf8');
     if (bytes > SKILL_LIMITS.REFERENCE_MAX || total + bytes > SKILL_LIMITS.REFERENCES_TOTAL_MAX) { leave(f, 'too-big', bytes); continue; }
     total += bytes;
     references.push({ name, content });
+    texts.push({ name: f, content: r.text });
     from.set(name, f);
     if (f !== name && f !== `references/${name}`) renamed.push({ from: shown(f), to: name });
   }
@@ -185,9 +239,11 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
   const names = renamed.length > 0 ? `\n\n## Names of the documents here\n\n${renamed.map((r) => `- ${r.from}: ${r.to}`).join('\n')}` : '';
   const files: SkillFiles = { content: skillText(conv.name, description, version, `${conv.body}${names}`), references };
   // A key refuses the whole skill, and the answer names the file only.
-  const all = [{ name: SKILL_FILE, content: `${conv.described}\n${read.text}` }, ...references];
-  const key = all.find((f) => redactStoredSecrets(f.content) !== f.content || scanBotText(f.content).some((x) => x.kind === 'secret'));
-  if (key) return no(`${key.name} holds something that looks like a key or a password. Take it out, then pick the skill again.`);
+  if (license) texts.push({ name: 'the licence', content: license });
+  // As it is, cleaned, and closed up: a hidden character may cut a key.
+  const holdsKey = (x: string): boolean => redactStoredSecrets(x) !== x || scanBotText(x).some((f) => f.kind === 'secret');
+  const key = texts.find((f) => [f.content, withoutHiddenText(f.content), f.content.replace(/\p{Default_Ignorable_Code_Point}/gu, '')].some(holdsKey));
+  if (key) return no(`"${shown(key.name)}" holds something that looks like a key or a password. Take it out, then pick the skill again.`);
   const body = Buffer.byteLength(files.content, 'utf8');
   if (body > SKILL_LIMITS.BODY_MAX) return no(`SKILL.md is ${kb(body)}; at most ${kb(SKILL_LIMITS.BODY_MAX)} fits. Move parts of it into documents beside it, then pick it again.`);
   const checked = validateSkillProposal(conv.name, files.content, files.references);
@@ -209,12 +265,12 @@ export function readSkillSource(picked: string, fsx: ReadFs = NODE_FS): { ok: tr
   return {
     ok: true,
     draft: {
-      name: conv.name, version, source, described: conv.described.slice(0, 4_000), description, files: checked.files,
+      name: conv.name, version, source, described: cut(conv.described, 4_000), description, files: checked.files,
       renamed, leftOut: leftOut.slice(0, max), named: [...named].slice(0, max), hidden, lines: lines.slice(0, max),
       more: { leftOut: over(leftOut.length), named: over(named.size), lines: over(lines.length) },
       ...(leftOut.some((x) => x.why === 'script') ? { scripts: true as const } : {}), ...(found.more ? { partly: true as const } : {}),
-      dropped: conv.dropped.filter((k) => k !== 'version' && k !== 'license' && k !== 'allowed-tools').map((k) => shown(k).slice(0, 40)).slice(0, max),
-      ...(asked ? { asks: shown(asked).slice(0, 300) } : {}),
+      dropped: conv.dropped.filter((k) => k !== 'version' && k !== 'license' && k !== 'allowed-tools').map((k) => shown(k, 40)).slice(0, max),
+      ...(asked ? { asks: shown(asked, 300) } : {}),
       ...(license && shown(license) ? { license: shown(license) } : {}),
     },
   };
@@ -243,6 +299,8 @@ export interface LibrarySkill extends LibrarySkillView {
 export class SkillLibrary {
   private readonly dir: string;
   private readonly all = new Map<string, LibrarySkill>();
+  /** Files that were not taken: damaged, changed, or from a newer wmux. */
+  unread = 0;
 
   constructor(private readonly opts: { wmuxDir: string; now?: () => number }) {
     this.dir = path.join(opts.wmuxDir, 'factory', 'skill-library');
@@ -258,10 +316,11 @@ export class SkillLibrary {
       if (!LIBRARY_ID_RE.test(id)) continue;
       try {
         const s = readVersionedFile(path.join(this.dir, n), FILE_VERSION)?.skill as LibrarySkill | undefined;
-        if (!s || s.id !== id || !SKILL_NAME_RE.test(s.name) || typeof s.version !== 'string' || typeof s.description !== 'string' || typeof s.source !== 'string' || !Number.isSafeInteger(s.addedAt)) continue;
-        if (typeof s.files?.content !== 'string' || !Array.isArray(s.files.references) || skillHash(s.files) !== s.hash) continue;
+        if (!s || s.id !== id || !SKILL_NAME_RE.test(s.name) || typeof s.version !== 'string' || typeof s.description !== 'string' || typeof s.source !== 'string' || !Number.isSafeInteger(s.addedAt)) { this.unread += 1; continue; }
+        if (typeof s.files?.content !== 'string' || !Array.isArray(s.files.references) || skillHash(s.files) !== s.hash) { this.unread += 1; continue; }
         this.all.set(id, s);
       } catch {
+        this.unread += 1;
         // One unreadable file loses that one only.
       }
     }

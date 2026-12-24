@@ -26,7 +26,7 @@ import type { ThreadId } from '../../shared/room';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite';
 import { redactStoredSecrets } from './secretRedaction';
 import { readVersionedFile } from './versionedFile';
-import { skillHash, storedKeyIn, type SkillFiles } from './botSkills';
+import { skillHash, storedKeyIn, type SkillFiles, type SkillTextFrom } from './botSkills';
 
 const FILE_VERSION = 1;
 const REVIEW_ID_RE = /^skr-[A-Za-z0-9_-]{12}$/;
@@ -255,6 +255,77 @@ export class SkillReviewStore {
       } else if (at - r.updatedAt >= SKILL_WINDOW_LIMITS.RETAIN_MS && removeQuietly(path.join(this.dir, `${r.id}.json`))) this.all.delete(r.id);
     }
   }
+}
+
+export type SkillOrigin = 'own' | 'outside' | 'unknown';
+
+/** Where the text each bot has of a skill came from, set as it is approved.
+ *  An approval's own record goes after a while; this stays as long as the
+ *  bot. In a file of its own: an older wmux drops fields it does not know. */
+export class SkillOriginStore {
+  private readonly file: string;
+  private readonly bots = new Map<string, Record<string, { hash: string; origin: SkillOrigin }>>();
+  private readonly writable: boolean = true;
+
+  constructor(opts: { wmuxDir: string }) {
+    this.file = path.join(opts.wmuxDir, 'factory', 'skill-origins.json');
+    try {
+      const got = readVersionedFile(this.file, FILE_VERSION)?.bots;
+      for (const [id, v] of Object.entries(got && typeof got === 'object' ? got : {})) {
+        if (!BOT_ID_RE.test(id) || !v || typeof v !== 'object') continue;
+        const kept = Object.entries(v as Record<string, { hash?: unknown; origin?: unknown } | null>).filter(([n, o]) => SKILL_NAME_RE.test(n) && typeof o?.hash === 'string' && ['own', 'outside', 'unknown'].includes(o.origin as string));
+        this.bots.set(id, Object.fromEntries(kept) as Record<string, { hash: string; origin: SkillOrigin }>);
+      }
+    } catch (err) {
+      // Damaged or from a newer wmux: never written over.
+      this.writable = false;
+      console.warn(`[factory] skill origins not read: ${String(err)}`);
+    }
+  }
+
+  get(botId: string, name: string, hash: string): SkillOrigin | null {
+    const o = this.bots.get(botId);
+    return o && Object.hasOwn(o, name) && o[name].hash === hash ? o[name].origin : null;
+  }
+
+  set(botId: string, name: string, hash: string, origin: SkillOrigin): void {
+    if (this.get(botId, name, hash) === origin) return;
+    this.bots.set(botId, { ...this.bots.get(botId), [name]: { hash, origin } });
+    this.save();
+  }
+
+  removeBot(botId: string): void {
+    if (this.bots.delete(botId)) this.save();
+  }
+
+  botIds(): string[] {
+    return [...this.bots.keys()];
+  }
+
+  private save(): void {
+    if (!this.writable) return;
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+      atomicWriteJSONSync(this.file, { version: FILE_VERSION, bots: Object.fromEntries(this.bots) });
+    } catch (err) {
+      console.warn(`[factory] skill origins not written: ${String(err)}`);
+    }
+  }
+}
+
+/** What an approved text counts as: `direct` where it came from itself, and
+ *  `before` that of the version it is a change of. A change keeps the mark. */
+export function originAfter(direct: SkillOrigin, before: SkillOrigin | null): SkillOrigin {
+  return direct === 'outside' || before === 'outside' ? 'outside' : direct === 'unknown' || before === 'unknown' ? 'unknown' : 'own';
+}
+
+/** BotSkillStore's `approved`: the mark of the version now approved. */
+export function noteSkillOrigin(origins: SkillOriginStore, recorded: (botId: string, name: string, hash: string) => SkillOrigin | null) {
+  const known = (botId: string, name: string, hash: string): SkillOrigin => origins.get(botId, name, hash) ?? recorded(botId, name, hash) ?? 'unknown';
+  return (e: { botId: string; name: string; hash: string; before: string | null } & SkillTextFrom): void => {
+    const direct = e.from ?? known(e.botId, e.name, e.hash);
+    origins.set(e.botId, e.name, e.hash, originAfter(direct, e.before && !e.whole ? known(e.botId, e.name, e.before) : null));
+  };
 }
 
 export interface EarlierSkill {
