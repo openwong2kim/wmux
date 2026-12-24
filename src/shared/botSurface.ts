@@ -348,7 +348,7 @@ export function botSurfaceRefusal(role: BotRole, method: string, narrowing?: Bot
   // A binding whose tag is no role is malformed: nothing passes.
   if (!isBotRole(role) || !SHARED_SURFACE.rpc.has(method)) return 'surface';
   if (narrowing === 'room-post' && !ROOM_POST_SURFACE_RPC.has(method)) return 'surface';
-  if (narrowing === 'no-web' && BOT_TOOL_RPC.web_read.includes(method as RpcMethod)) return 'surface';
+  if (narrowing === 'no-web' && (BOT_TOOL_RPC.web_read as readonly string[]).includes(method)) return 'surface';
   return null;
 }
 
