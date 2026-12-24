@@ -23,6 +23,7 @@ import { findCodexHooksBlock, getNotify, parseConfig, renderCodexHooksBlockToml 
 import { cachedCodexSelfTest, registerCodexNotify } from '../mcpRegistration';
 import { getMcpTarget } from '../mcpTargets';
 import { getWmuxHomeDir } from '../constants';
+import { writeClaudeRuntime } from '../hooks/claudeNativeHook';
 
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const BIN = path.join(REPO, 'integrations', 'codex', 'bin');
@@ -241,6 +242,35 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(out.codexNative).toMatchObject({ hooks: null, notify: null, reason: 'ported from other bridges than the ones installed' });
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
     expect(hookBlock().native).toBeNull();
+  });
+
+  it('moves both entries to node when the operator chose node, and back when they choose native', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const hooksDir = path.join(home, '.wmux', 'hooks');
+    const copy = path.join(hooksDir, codexNativeBasename());
+    installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    writeClaudeRuntime(hooksDir, 'node');
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    expect(out.codexNative).toMatchObject({ hooks: null, notify: null, runtimeNode: true });
+    expect(getNotify(parseConfig(readConfig(), 'toml'))).toEqual(['node', paths.codex.destinationPath]);
+    expect(hookBlock().native).toBeNull();
+    writeClaudeRuntime(hooksDir, 'native');
+    expect(installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK }).codexNative).toMatchObject({ hooks: copy, notify: copy });
+  });
+
+  // Codex runs a changed hook only once the operator approved it again.
+  it('keeps a hooks block that already fired on the copy when node is chosen, and says so', () => {
+    writeCodexConfig('model = "o3"\n');
+    const paths = pathsWith(fakeNative(home));
+    const hooksDir = path.join(home, '.wmux', 'hooks');
+    installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    logFiring();
+    writeClaudeRuntime(hooksDir, 'node');
+    const out = installLifecycleIntegrations(paths, { codexVersionOutput: VERSION_OK });
+    expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
+    expect(out.codexNative).toMatchObject({ notify: null, hooks: path.join(hooksDir, codexNativeBasename()) });
+    expect(out.codexNative.reason).toContain('approve');
   });
 
   it('upgrades an existing node install in place, and is idempotent after', async () => {
