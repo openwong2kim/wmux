@@ -63,6 +63,7 @@ import type { WakeItem } from '../../../shared/wake';
 import { GROUP_ROUND_LIMITS, silentAckEmoji, splitReaction } from '../../../shared/botGroupProtocol';
 import { resolveThreadDecision } from '../../deck/deckDecisionStore';
 import { botCwd, setBotRuntimePorts } from '../../factory/BotRuntime';
+import { botResearchRoot } from '../../factory/botFolderPath';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { redactStoredSecrets } from '../../factory/secretRedaction';
@@ -191,8 +192,8 @@ function ownedDir(dir: string, parent: string): boolean {
 }
 
 /** The folders a bot's files may come from: its profile's repository (the
- *  owner's pick, taken as it is), its own folder (`factory/bots/<id>`, which
- *  holds its research tasks' folders), and the worktrees of the bot's own
+ *  owner's pick, taken as it is), its own folder (`factory/bots/<id>`), its
+ *  research tasks' folders (`factory/research/<id>`), and the worktrees of the bot's own
  *  tasks (the ledger rows it started, by the folder the daemon's mission
  *  names). Another bot's or the owner's worktrees are never included, nor a
  *  worktree detached to the owner, nor a task whose row the ledger pruned. */
@@ -205,7 +206,9 @@ export async function botFileRoots(bot: BotBinding, deps: Pick<RoomHandlerDeps, 
   }
   const repo = profile?.repo?.repoPath && path.isAbsolute(profile.repo.repoPath) ? profile.repo.repoPath : undefined;
   const own = botCwd(deps.wmuxDir(), bot.botId);
-  const owned: Array<{ dir: string; parent: string }> = ownedDir(own, path.dirname(own)) ? [{ dir: own, parent: path.dirname(own) }] : [];
+  const owned = [own, botResearchRoot(deps.wmuxDir(), bot.botId)]
+    .map((dir) => ({ dir, parent: path.dirname(dir) }))
+    .filter((o) => ownedDir(o.dir, o.parent));
   let tasksUnread = false;
   const folders = getTaskFolderPorts();
   if (folders) {

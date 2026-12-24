@@ -48,6 +48,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getAuthTokenPath, getDaemonAuthTokenPath, getLegacyDaemonAuthTokenPath } from '../../shared/constants';
 import { isExecutableFile } from '../claude/resolveClaudeExecutable';
+import { OLD_BOT_RESEARCH_NAME } from './botFolderPath';
 import { probeClaudeExecutable } from './claudeProbe';
 
 /** The lowest claude checked to honour the sandbox options bots need. */
@@ -99,6 +100,15 @@ function listDirDefault(dir: string): string[] {
     return fs.readdirSync(dir);
   } catch {
     return [];
+  }
+}
+
+/** A link (it may lead anywhere), or an entry that cannot be told. */
+function isLink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return true;
   }
 }
 
@@ -162,6 +172,12 @@ export function botSandboxDenyRead(input: BotSandboxInput): string[] {
 /** The SDK `sandbox` option of a bot session that runs commands. Pure apart
  *  from the token path helpers. */
 export function botSandboxSettings(input: BotSandboxInput): Record<string, unknown> {
+  const listDir = input.listDir ?? listDirDefault;
+  // Research tasks once worked inside the bot's folder. While files of theirs
+  // are still there, only the folder's other entries are opened (an allowed
+  // folder cannot have a denied one inside), and nothing is moved out.
+  const oldResearch = path.join(input.botDir, OLD_BOT_RESEARCH_NAME);
+  const hasOld = listDir(oldResearch).length > 0;
   return {
     enabled: true,
     failIfUnavailable: true,
@@ -175,7 +191,8 @@ export function botSandboxSettings(input: BotSandboxInput): Record<string, unkno
       allowWrite: [input.botDir],
       denyRead: botSandboxDenyRead(input),
       // Re-opened inside the denied home: the bot's folder only.
-      allowRead: [input.botDir],
+      allowRead: hasOld ? listDir(input.botDir).filter((n) => n.toLowerCase() !== OLD_BOT_RESEARCH_NAME).map((n) => path.join(input.botDir, n)).filter((p) => !isLink(p)) : [input.botDir],
+      ...(hasOld ? { denyWrite: [oldResearch] } : {}),
     },
     network: { allowedDomains: [], deniedDomains: ['*'], allowUnixSockets: [], allowAllUnixSockets: false, allowLocalBinding: false },
     credentials: { envVars: botExecUnsetEnv(input.env).map((name) => ({ name, mode: 'deny' })) },

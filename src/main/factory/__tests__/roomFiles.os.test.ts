@@ -424,6 +424,11 @@ describe('botFileRoots', () => {
     expect(r.owned?.map((o) => o.dir).sort()).toEqual([path.join(dir, 'factory', 'bots', BOT_ID), mine].sort());
     expect(r.base).toBe(repo());
     expect(r.tasksUnread).toBeUndefined();
+    // Its research tasks' folders, once it has one; never another bot's.
+    const scratch = path.join(dir, 'factory', 'research', BOT_ID);
+    for (const d of [scratch, path.join(dir, 'factory', 'research', 'bot-99999999')]) fs.mkdirSync(d, { recursive: true });
+    expect((await botFileRoots(binding, deps(repo()))).owned?.map((o) => o.dir)).toContain(scratch);
+    expect((await botFileRoots(binding, deps(repo()))).owned).toHaveLength(3);
   });
 
   it.skipIf(process.platform === 'win32')('leaves out a task folder or bot folder that is a link, and says when the tasks could not be listed', async () => {

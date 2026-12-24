@@ -611,6 +611,32 @@ describe('the sandbox settings', () => {
   });
 });
 
+describe('research tasks that worked inside the bot folder', () => {
+  it('are not read or written by the bot\'s file tools, and while any are left a command gets the other entries only', () => {
+    const bot = fs.mkdtempSync(path.join(os.tmpdir(), 'wp2-old-research-'));
+    try {
+      const old = path.join(bot, 'research', 'batch-1', 'task-1');
+      fs.mkdirSync(old, { recursive: true });
+      fs.writeFileSync(path.join(old, 'mail.md'), 'x');
+      fs.writeFileSync(path.join(bot, 'research-notes.md'), 'mine');
+      fs.symlinkSync(path.join(bot, 'research'), path.join(bot, 'link'));
+      for (const p of [path.join(old, 'mail.md'), 'research/batch-1/task-1/mail.md', './research/new.md', 'Research/batch-1/task-1/mail.md', 'link/batch-1/task-1/mail.md']) {
+        expect(checkBotFolderPath(p, bot), p).toMatchObject({ ok: false, reason: expect.stringContaining('research task') });
+      }
+      expect(checkBotFolderPath('research-notes.md', bot).ok).toBe(true);
+      const files = () => (botSandboxSettings({ botDir: bot, wmuxDir: '/w', home: '/h', platform: 'darwin', env: {} }) as { filesystem: Record<string, string[]> }).filesystem;
+      // Not the link either: it leads there.
+      expect(files().allowRead).toEqual([path.join(bot, 'research-notes.md')]);
+      expect(files().denyWrite).toEqual([path.join(bot, 'research')]);
+      fs.rmSync(path.join(bot, 'research', 'batch-1'), { recursive: true });
+      expect(files().allowRead).toEqual([bot]);
+      expect(files().denyWrite).toBeUndefined();
+    } finally {
+      fs.rmSync(bot, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('home is denied by default', () => {
   it('denies all of home, re-opens only the bot folder and the shell snapshots, and names every wmux instance', () => {
     const home = '/home/someone';

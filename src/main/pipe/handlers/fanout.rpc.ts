@@ -154,7 +154,8 @@ import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
 import { CONNECTOR_LIMITS, CONNECTOR_NAME_RE, CONNECTOR_WORKER_AGENTS, type Connector } from '../../../shared/botConnector';
 import { codexConnectorRefusal } from '../../../shared/codexWorkerGuard';
 import { BOT_SECRET_LIMITS } from '../../../shared/botSecret';
-import { botCwd, getBotRuntime } from '../../factory/BotRuntime';
+import { getBotRuntime } from '../../factory/BotRuntime';
+import { botResearchRoot } from '../../factory/botFolderPath';
 import { getWmuxDir } from '../../../daemon/config';
 import { RESEARCH_PRESET } from '../../../shared/ledger';
 import type { BaseGate } from '../../worktask/TaskGateRunner';
@@ -2229,11 +2230,11 @@ export function registerFanOutRpc(
     // A bot has no pane: it fans out in the repository its profile names,
     // which must still be a git repository root.
     const botRepoPath = bot ? botProfile?.repo?.repoPath ?? '' : '';
-    // A research task's scratch folders: under the bot's own data folder,
-    // never in a repository (FanOutService.runOutputTasks makes the batch).
-    const botResearchRoot = bot && botResearch ? path.join(botCwd((deps.wmuxDir ?? getWmuxDir)(), bot.botId), 'research') : '';
+    // A research task's scratch folders: under wmux's data folder, apart
+    // from the bot's own (botFolderPath.ts), never in a repository (FanOutService.runOutputTasks makes the batch).
+    const researchRoot = bot && botResearch ? botResearchRoot((deps.wmuxDir ?? getWmuxDir)(), bot.botId) : '';
     const deriveBotRoot = async (): Promise<{ root: string } | { code: string; message: string }> => {
-      if (botResearchRoot) return { root: botResearchRoot };
+      if (researchRoot) return { root: researchRoot };
       let expected = botRepoPath;
       try {
         expected = fs.realpathSync(botRepoPath);
@@ -2328,7 +2329,7 @@ export function registerFanOutRpc(
         : {
             worktree: false,
             outputFolder: fanoutPresetOutputFolder((selection as { preset: FanoutPreset }).preset),
-            ...(botResearchRoot ? { outputRoot: botResearchRoot } : {}),
+            ...(researchRoot ? { outputRoot: researchRoot } : {}),
           }),
       verifiedWorkspaceId: callerWorkspaceId,
       // A task's own fan-out (only above depth 1): its tasks branch from the
@@ -2421,8 +2422,8 @@ export function registerFanOutRpc(
               // the permission mode and tool rules, not just the prompt.
               promptPreview:
                 buildFanOutPreview(sharedPrompt, parsed.titles, parsed.taskPrompts, parsed.roles, agentLabels, graph) +
-                (worktree ? '' : botResearchRoot
-                  ? `\n\nno worktree: a research task; each task works in its own scratch folder under ${botResearchRoot}`
+                (worktree ? '' : researchRoot
+                  ? `\n\nno worktree: a research task; each task works in its own scratch folder under ${researchRoot}`
                   : '\n\nno worktree: each task writes into its own folder under the wmux outputs directory') +
                 // Only when a task can actually run claude: the flags are claude-only.
                 (agentChoices.length === 0 || agentChoices.some((c) => c.agent === 'claude')

@@ -8,6 +8,8 @@
 //   - its nearest existing parent, symlinks followed, is inside the folder's
 //     own real path;
 //   - an existing final component is a regular file, not a symlink;
+//   - it is not in the folder's `research`, where research tasks worked
+//     before they got a root of their own (`botResearchRoot`);
 //   - no segment below the folder is a protected name (botRepoRead's list
 //     plus files that configure tools or run code: `.githooks`, `.husky`,
 //     `.claude`, `.vscode`, `.envrc`, `.github/workflows`, `package.json`,
@@ -34,6 +36,21 @@ export const BOT_FOLDER_PROTECTED_NAMES: readonly string[] = [
   'GNUmakefile',
 ];
 
+/** Where a bot's research tasks work: beside the bots' own folders, never
+ *  inside one, so that no file tool and no command of a bot reaches it. */
+export function botResearchRoot(wmuxDir: string, botId: string): string {
+  return path.join(wmuxDir, 'factory', 'research', botId);
+}
+
+/** Where they worked before: inside the bot's own folder. Tasks started there
+ *  still finish, resume and are cleaned up there; the bot reads none of it
+ *  (below, and botExecSandbox.ts). */
+export const OLD_BOT_RESEARCH_NAME = 'research';
+
+export function oldBotResearchRoot(wmuxDir: string, botId: string): string {
+  return path.join(wmuxDir, 'factory', 'bots', botId, OLD_BOT_RESEARCH_NAME);
+}
+
 export interface BotFolderDeps {
   realpath: (p: string) => string;
   /** lstat, or null when nothing is there. */
@@ -57,6 +74,13 @@ function inside(root: string, target: string): string | null {
   if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   return rel;
 }
+
+/** A path in the research tasks' old place (OLD_BOT_RESEARCH_NAME). */
+function inOldResearch(rel: string): boolean {
+  return rel.split(/[\\/]+/).find((s) => s && s !== '.')?.toLowerCase() === OLD_BOT_RESEARCH_NAME;
+}
+
+const RESEARCH_REFUSED = 'it is a research task\'s folder; read the result in its task, and hand its files over by path in room_post';
 
 /** The protected name a path below the folder hits, or null. */
 export function botFolderProtectedName(rel: string): string | null {
@@ -96,6 +120,7 @@ export function checkBotFolderPath(requested: unknown, botDir: string, deps: Bot
   const lexical = path.resolve(botDir, requested);
   const rel = inside(botDir, lexical) ?? inside(realDir, lexical);
   if (rel === null || (rel === '' && !opts.directory)) return { ok: false, reason: 'it is outside the bot folder' };
+  if (inOldResearch(rel)) return { ok: false, reason: RESEARCH_REFUSED };
   const hit = botFolderProtectedName(rel);
   if (hit) return { ok: false, reason: `it is a protected file (${hit})` };
   // The nearest existing parent, with symlinks followed, stays inside.
@@ -117,6 +142,7 @@ export function checkBotFolderPath(requested: unknown, botDir: string, deps: Bot
   const real = missing.length > 0 ? path.join(realParent, ...missing) : realParent;
   const realRel = inside(realDir, real);
   if (realRel === null || (realRel === '' && !opts.directory)) return { ok: false, reason: 'it resolves outside the bot folder' };
+  if (inOldResearch(realRel)) return { ok: false, reason: RESEARCH_REFUSED };
   const realHit = botFolderProtectedName(realRel);
   if (realHit) return { ok: false, reason: `it is a protected file (${realHit})` };
   if (missing.length === 0) {
