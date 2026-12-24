@@ -111,6 +111,62 @@ describe('newestFrom', () => {
   });
 });
 
+describe('api', () => {
+  const apiSource = script.slice(script.indexOf('// api:start'), script.indexOf('// api:end'));
+  const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  const refused = (status) => ({ ok: false, status });
+  /** The script's own `api`, against these answers (an Error is thrown), with its pauses recorded instead of waited. */
+  function apiWith(answers) {
+    const pauses = [];
+    const methods = [];
+    const signals = [];
+    const fetch = async (_url, init) => {
+      methods.push(init.method ?? 'GET');
+      signals.push(init.signal);
+      const answer = answers.shift();
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const setTimeout = (resolve, ms) => { pauses.push(ms); resolve(); };
+    const api = new Function('fetch', 'setTimeout', 'console', `${apiSource}\nreturn api;`)(fetch, setTimeout, { log() {} });
+    return { api, pauses, methods, signals };
+  }
+
+  it('asks again after a 5xx or a lost connection, with a pause before each try', async () => {
+    const { api, pauses } = apiWith([refused(502), new TypeError('fetch failed'), ok({ total_count: 1 })]);
+    await expect(api('/jobs')).resolves.toEqual({ total_count: 1 });
+    expect(pauses).toEqual([5_000, 15_000]);
+  });
+
+  it('gives every try a time limit of its own, and all of them fit into the job', async () => {
+    const { api, signals } = apiWith([new DOMException('timed out', 'TimeoutError'), ok({})]);
+    await expect(api('/jobs')).resolves.toEqual({});
+    expect(signals).toHaveLength(2);
+    expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
+    expect(signals[0]).not.toBe(signals[1]);
+    const tryMs = Number(/TRY_MS = ([\d_]+)/.exec(apiSource)[1].replaceAll('_', ''));
+    expect(3 * tryMs + 20_000).toBeLessThan(doc.jobs.rerun['timeout-minutes'] * 60_000);
+  });
+
+  it('gives up after the third 5xx and names it', async () => {
+    const { api, methods } = apiWith([refused(502), refused(503), refused(500), ok({})]);
+    await expect(api('/jobs')).rejects.toThrow('GET /jobs: 500');
+    expect(methods).toHaveLength(3);
+  });
+
+  it('does not ask again after a 4xx', async () => {
+    const { api, pauses } = apiWith([refused(404), ok({})]);
+    await expect(api('/jobs')).rejects.toThrow('GET /jobs: 404');
+    expect(pauses).toEqual([]);
+  });
+
+  it('sends the rerun request once: by a second try a newer run may have started', async () => {
+    const { api, methods } = apiWith([refused(502), { ok: true, status: 201 }]);
+    await expect(api('/rerun-failed-jobs', { method: 'POST' })).rejects.toThrow('POST /rerun-failed-jobs: 502');
+    expect(methods).toEqual(['POST']);
+  });
+});
+
 describe('the workflow', () => {
   it('runs after CI, the Cross-Platform Baseline or Native hooks completes, on a failed first or second attempt', () => {
     expect(doc.on).toEqual({ workflow_run: { workflows: ['CI', 'CI Cross-Platform Baseline', 'Native hooks'], types: ['completed'] } });
