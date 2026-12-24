@@ -43,7 +43,7 @@ import { BotWebHint } from './BotWebHint';
 import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
-import { botWakesOn, changedFields, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
+import { botWakesOn, changedFields, settingsEdits, settingsForm, settingsSave, type BotSettingsForm } from './botSettings';
 import { InlineConfirm } from './InlineConfirm';
 import { BotAskers } from './BotAskers';
 import { AskerGrantConfirm } from './AskerGrantConfirm';
@@ -222,7 +222,8 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
   const commandsView = useBotCommands(id);
   const commands = commandsView && (commandsView.available || commandsView.files) ? commandsView.enabled : null;
   const base = useMemo(() => settingsForm(bot, startingJob, commands), [bot, startingJob, commands]);
-  const [edits, setEdits] = useState<Partial<BotSettingsForm>>({});
+  const [allEdits, setEdits] = useState<Partial<BotSettingsForm>>({});
+  const edits = settingsEdits(base, allEdits);
   const form: BotSettingsForm = { ...base, ...edits };
   const dirty = changedFields(base, edits).length > 0;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);

@@ -61,7 +61,7 @@
 // those same wakes (the queue keys each by the clientPostId and keeps that
 // record for HUMAN_RETRY_WINDOW_MS).
 
-import { suggestionOfMessage } from './lookPending';
+import { messageFromSuggestion, suggestionOfMessage } from './lookPending';
 import type { BotProfile, BotRole } from '../../shared/bot';
 import { BOT_ID_RE, botTakesTurns, isBotRole, isCoordinatorBot } from '../../shared/bot';
 import type { FactDraft } from '../../shared/facts';
@@ -230,7 +230,8 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
   // bot is the room's coordinator (`lead`), one waiting on the owner there
   // (addressed), or one of every bot of a room without a coordinator
   // (`roomWide`, with the routing's answerer as `roomAnswerer`).
-  const wake = (card: RoomCard, to: BotProfile, said: string, several: boolean, routed: RoomCard['routed']): string | undefined => {
+  const wake = (card: RoomCard, to: BotProfile, said: string, all: readonly string[], routed: RoomCard['routed']): string | undefined => {
+    const several = all.length > 1;
     const first = routed?.answerer;
     const waiting = routed?.waiting?.includes(to.id) === true;
     const asLead = !!routed?.lead && routed.lead === to.id;
@@ -238,6 +239,8 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
     // A suggestion the owner started for this bot: its words came from
     // what the bot read (lookPending.ts).
     const suggestion = suggestionOfMessage(to.id, said);
+    // Another bot's: told on this wake too, since that bot's may be forgotten first.
+    const drafted = !suggestion && messageFromSuggestion(said, all);
     try {
       return ports.wakes?.enqueue({
         botId: to.id,
@@ -245,6 +248,7 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
         reason: {
           kind: 'human',
           ...(suggestion ? { suggestion } : {}),
+          ...(drafted ? { drafted: true as const } : {}),
           // Processed whole, shortened last.
           text: redactStoredSecrets(said).slice(0, HUMAN_WAKE_TEXT_MAX),
           source,
@@ -360,7 +364,7 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
     for (const id of ids) {
       const bot = safeGet(ports, id);
       if (!bot || !bot.enabled || crossesGuestBoundary(workspaceId, bot.workspaceId)) continue;
-      const wakeId = wake(card, bot, said, ids.length > 1, card.routed);
+      const wakeId = wake(card, bot, said, ids, card.routed);
       results.push({ botId: bot.id, role: bot.role, ...(wakeId ? { wakeId } : {}) });
     }
     return results.length > 0 ? answer(card, results, true) : r;
@@ -386,7 +390,7 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
     } catch (err) {
       console.warn('[factory] rooms: human.message fact not written', err);
     }
-    const wakeId = wake(card, bot, text, to.length > 1, routed);
+    const wakeId = wake(card, bot, text, to.map((b) => b.id), routed);
     results.push({ botId: bot.id, role: bot.role, ...(wakeId ? { wakeId } : {}) });
   }
   return answer(card, results, false);
