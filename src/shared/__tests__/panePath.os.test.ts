@@ -1,6 +1,6 @@
 // The quoting a path gets for a pane, by the pane's shell, and what the real
 // shells of this machine make of it. On Windows: PowerShell, cmd and Git Bash.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -113,8 +113,8 @@ describe('read back by the shells of this machine', () => {
   }, 60_000);
 
   it.skipIf(!windows)('cmd finds every file', () => {
-    const found = words(CMD).map((w) => execFileSync(CMD, ['/d', '/s', '/c', `"chcp 65001>nul & dir /b ${w}"`],
-      { encoding: 'utf8', windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim());
+    const found = words(CMD).map((w) => spawnSync(CMD, ['/d', '/s', '/c', `"chcp 65001>nul & dir /b ${w}"`],
+      { encoding: 'utf8', windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).stdout.trim());
     expect(found).toEqual(NAMES);
   }, 60_000);
 });
