@@ -926,8 +926,15 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   does and works best with, and a small neutral Offer button, which puts it on
   an approval card in the bot's 1:1. One that waits says so in muted text, and
   the footer then has Open the chat; one the bot has shows Try it (ghost),
-  which puts an example sentence in the composer. A My Hermes bot, which
-  proposes no skills, has neither button. A proposal is decided on its
+  which puts an example sentence in the composer. Then **My skills**, a
+  Dialog (640px) with the owner's own: name, muted version and source, two
+  lines of its description, a small neutral Give to bots, a muted Remove that
+  asks in place; the footer has Add a folder and Add a file (secondary) and
+  Done. What was read is shown before Keep (the one primary): where it came
+  from, a list of what changed or stays out and why, the description to
+  shorten when it is over 300 characters, and every file as plain text. Give
+  to bots opens the skill window below; no bot starts ticked. A My Hermes bot,
+  which proposes no skills, has none of the three buttons. A proposal is decided on its
   approval card in the chat, the same card as every other approval
   (Approve / Deny, no Always allow — a rule never covers a skill, and the
   owner's typed "ok" does not approve one), titled "Add the skill <name>
