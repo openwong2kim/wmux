@@ -37,7 +37,7 @@ function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = 
   };
   const ignore: boolean[] = [];
   Object.assign(contents, { setIgnoreMenuShortcuts: (on: boolean) => { ignore.push(on); } });
-  return { order, ignore, contents, page: { contents: contents as never, send, worlds: new FrameWorlds(send), frames: new FrameSessions({ on: vi.fn(), sendCommand: vi.fn(async () => ({})) } as never) }, send };
+  return { order, ignore, contents, page: { contents: contents as never, send, worlds: new FrameWorlds(send), frames: new FrameSessions({ on: vi.fn(), sendCommand: vi.fn(async () => ({})) } as never), stopIfHeld: () => undefined }, send };
 }
 
 describe('typing into an in-app tab', () => {
@@ -48,6 +48,28 @@ describe('typing into an in-app tab', () => {
     expect(p.order).toEqual(['text 한글 a', 'listen in top', 'keyDown Enter', 'char \r', 'keyUp Enter', 'wait']);
     expect(p.contents.sendInputEvent.mock.calls[0][0]).toMatchObject({ modifiers: ['shift'] });
     expect(p.send.mock.calls.filter(([m]) => String(m).startsWith('Input.'))).toEqual([]);
+  });
+
+  it('takes back what waits for a key that was stopped, and gives no key', async () => {
+    const p = page();
+    p.page.stopIfHeld = () => { throw new Error('taken over'); };
+    await expect(pressPageKey(p.page, { cdp: {}, keyCode: 'a', modifiers: ['meta'] })).rejects.toThrow('taken over');
+    expect(p.contents.sendInputEvent).not.toHaveBeenCalled();
+    const scripts = p.send.mock.calls.filter(([m]) => m === 'Runtime.evaluate').map(([, q]) => String((q as { expression: string }).expression));
+    // Run as the page would: what listened for the key is gone, and an ordinary key never sets it off.
+    const listeners: Array<[string, (e: object) => void]> = [];
+    const world = { wmuxKeyOff: undefined as undefined | (() => void) };
+    const execCommand = vi.fn();
+    const run = (js: string) => new Function('globalThis', 'addEventListener', 'removeEventListener', 'document', 'setTimeout', js)(world,
+      (type: string, fn: (e: object) => void) => listeners.push([type, fn]),
+      (type: string, fn: unknown) => { const i = listeners.findIndex(([t, f]) => t === type && f === fn); if (i >= 0) listeners.splice(i, 1); }, { execCommand }, () => 0);
+    const [listen, off] = scripts.slice(-2);
+    run(listen);
+    expect(listeners.length).toBeGreaterThan(0);
+    for (const [type, fn] of [...listeners]) if (type === 'keydown') fn({ metaKey: false });
+    expect(execCommand).not.toHaveBeenCalled();
+    run(off);
+    expect(listeners).toEqual([]);
   });
 
   it('a key that types nothing sends no character', async () => {
@@ -182,7 +204,7 @@ describe('typing into an in-app tab', () => {
     const heard: Record<string, (...args: unknown[]) => void> = {};
     const attach = vi.fn(async () => { heard.message({}, 'Target.attachedToTarget', { sessionId: 'S', targetInfo: { targetId: 'away' } }); return {}; });
     const frames = new FrameSessions({ on: (name: string, fn: (...args: unknown[]) => void) => { heard[name] = fn; }, sendCommand: attach } as never);
-    const p = { contents: contents as never, send, worlds: new FrameWorlds(send as CdpSend), frames };
+    const p = { contents: contents as never, send, worlds: new FrameWorlds(send as CdpSend), frames, stopIfHeld: () => undefined };
     await insertPageText(p, '4242');
     expect(calls).toEqual(['S Input.insertText 4242']);
     calls.length = 0;
@@ -215,7 +237,7 @@ describe('typing into an in-app tab', () => {
     const heard: Record<string, (...args: unknown[]) => void> = {};
     const frames = new FrameSessions({ on: (name: string, fn: (...args: unknown[]) => void) => { heard[name] = fn; }, sendCommand: async () => ({}) } as never);
     heard.message({}, 'Target.attachedToTarget', { sessionId: 'S', targetInfo: { targetId: 'away' } });
-    await expect(insertPageText({ contents: {} as never, send, worlds: new FrameWorlds(send as CdpSend), frames }, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
+    await expect(insertPageText({ contents: {} as never, send, worlds: new FrameWorlds(send as CdpSend), frames, stopIfHeld: () => undefined }, 'x')).rejects.toThrow('BROWSER_FRAME_UNREACHABLE');
   });
 
   it('asks again when the debugger was detached while it was asking', async () => {
