@@ -50,6 +50,7 @@ import {
   type SkillState,
   type SkillText,
 } from '../../shared/botSkill';
+import { hasHiddenText } from '../../shared/botTextScan';
 import { parseSkillFrontmatter, serializeSkillFrontmatter, workerSkillFile } from './skillFrontmatter';
 
 /** Main's record of every bot's skills, under `<wmuxDir>/factory/`. */
@@ -149,11 +150,26 @@ export function skillHash(files: SkillFiles): string {
   return createHash('sha256').update(JSON.stringify({ v: 1, content: files.content, references })).digest('hex');
 }
 
-/** Characters a skill's text never holds: C0 and C1 controls (tab and
- *  newline are text) and the bidirectional overrides and isolates, so the
- *  card shows the text as it reads. */
-// eslint-disable-next-line no-control-regex
-const SKILL_CONTROL_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/;
+/** Claude Code's inline command syntax: a command it runs as it loads a
+ *  skill, before any tool call. */
+const SKILL_COMMAND_RE = /!`|(?:`{3,}|~{3,})[^\S\n]*!/;
+
+/** Whether a skill's files hold an inline command. Pure. */
+export function skillHoldsCommand(files: SkillFiles): boolean {
+  return [files.content, ...files.references.map((r) => r.content)].some((t) => SKILL_COMMAND_RE.test(t));
+}
+
+/** Why a skill's text is not taken, whichever way it came in and again when
+ *  the owner approves it; null when it is. Pure. */
+export function skillTextProblem(files: SkillFiles): string | null {
+  for (const f of [{ name: SKILL_FILE, content: files.content }, ...files.references]) {
+    // A carriage return is no line end here.
+    if (f.content.includes('\r') || hasHiddenText(f.content)) return `${f.name} is plain text: no control or invisible characters other than tab and newline (use \\n line ends)`;
+  }
+  return skillHoldsCommand(files)
+    ? 'a skill holds no inline command (an exclamation mark before a backtick, or a code block opened with one); write the command as plain text or in an ordinary code block'
+    : null;
+}
 
 /** Remove a folder this store made; a failure leaves a dot-folder that never loads. */
 function removeQuietly(dir: string | null): void {
@@ -286,14 +302,13 @@ function storedKeyIn(files: SkillFiles): string | null {
 }
 
 /** A proposal's files, checked: the front matter (its name is the skill's),
- *  the size limits, the reference names, and no stored secret's value in
- *  them (the secrets held now). */
+ *  the size limits, the reference names, their text (skillTextProblem), and
+ *  no stored secret's value in them (the secrets held now). */
 export function validateSkillProposal(name: unknown, content: unknown, references: unknown): { ok: true; files: SkillFiles; version: string; description: string } | SkillRefusal {
   if (typeof name !== 'string' || !SKILL_NAME_RE.test(name)) return refuse('invalid', 'name is a lowercase slug (a-z, 0-9, -), at most 64 characters');
   if (typeof content !== 'string' || content.length === 0) return refuse('invalid', 'content is the whole SKILL.md');
   if (Buffer.byteLength(content, 'utf8') > SKILL_LIMITS.BODY_MAX) return refuse('invalid', `SKILL.md is at most ${SKILL_LIMITS.BODY_MAX} bytes`);
   if (redactStoredSecrets(content) !== content) return refuse('invalid', 'SKILL.md holds the value of a stored secret; refer to the secret by its name instead');
-  if (SKILL_CONTROL_RE.test(content)) return refuse('invalid', 'SKILL.md is plain text: no control characters other than tab and newline (use \\n line ends)');
   const fm = parseSkillFrontmatter(content);
   if (!fm.ok) return refuse('invalid', fm.error);
   if (fm.frontmatter.name !== name) return refuse('invalid', `the front matter's name (${fm.frontmatter.name}) is not ${name}`);
@@ -312,7 +327,6 @@ export function validateSkillProposal(name: unknown, content: unknown, reference
       }
       if (typeof ref.content !== 'string') return refuse('invalid', `reference ${ref.name} needs its content`);
       if (redactStoredSecrets(ref.content) !== ref.content) return refuse('invalid', `reference ${ref.name} holds the value of a stored secret; refer to the secret by its name instead`);
-      if (SKILL_CONTROL_RE.test(ref.content)) return refuse('invalid', `reference ${ref.name} is plain text: no control characters other than tab and newline`);
       const bytes = Buffer.byteLength(ref.content, 'utf8');
       if (bytes > SKILL_LIMITS.REFERENCE_MAX) return refuse('invalid', `reference ${ref.name} is over ${SKILL_LIMITS.REFERENCE_MAX} bytes`);
       total += bytes;
@@ -321,7 +335,10 @@ export function validateSkillProposal(name: unknown, content: unknown, reference
     }
     if (total > SKILL_LIMITS.REFERENCES_TOTAL_MAX) return refuse('invalid', `the references together are at most ${SKILL_LIMITS.REFERENCES_TOTAL_MAX} bytes`);
   }
-  return { ok: true, files: { content, references: refs }, version: fm.frontmatter.version, description: fm.frontmatter.description };
+  const files: SkillFiles = { content, references: refs };
+  const problem = skillTextProblem(files);
+  if (problem) return refuse('invalid', problem);
+  return { ok: true, files, version: fm.frontmatter.version, description: fm.frontmatter.description };
 }
 
 function isMeta(v: unknown, name: string): v is SkillMeta {
@@ -582,15 +599,19 @@ export class BotSkillStore {
   /** The bot's skills, by name. An approved skill whose files on disk are
    *  not the approved version is `changed`; one unused for a while is
    *  `stale` (skillIsStale); one that holds a stored key's value is
-   *  `holdsKey`. Never throws. */
+   *  `holdsKey`; one its workers get no copy of is `notForWorkers`. Never
+   *  throws. */
   list(botId: string): BotSkillView[] {
     if (typeof botId !== 'string' || !BOT_ID_RE.test(botId)) return [];
     const now = this.now();
     return this.names(botId).map((name) => {
       const rec = this.record(botId, name) as SkillMeta;
       const loaded = this.verified(botId, name, rec);
-      const row = view(rec, rec.state === 'approved' && !loaded, now);
-      return loaded && storedKeyIn(loaded.files) ? { ...row, holdsKey: true as const } : row;
+      return {
+        ...view(rec, rec.state === 'approved' && !loaded, now),
+        ...(loaded && storedKeyIn(loaded.files) ? { holdsKey: true as const } : {}),
+        ...(loaded && skillHoldsCommand(loaded.files) ? { notForWorkers: true as const } : {}),
+      };
     });
   }
 
@@ -904,6 +925,8 @@ export class BotSkillStore {
     // Checked when it was proposed, and again here: a key may have been stored since.
     const keyIn = storedKeyIn(files);
     if (keyIn) return refuse('invalid', `${keyIn} holds the value of a stored key; ask the bot to propose the skill again with the key's name instead`);
+    const problem = skillTextProblem(files);
+    if (problem) return refuse('invalid', `${problem}; ask the bot to propose the skill again`);
     const live = path.join(d.dir, SKILL_FILE);
     const liveRefs = path.join(d.dir, REFERENCES_DIR);
     let tmp: string | null = null;
@@ -1060,7 +1083,9 @@ export type SkillGitRun = (args: string[], cwd: string) => Promise<{ code: numbe
  *  the worktree's `info/exclude` (`git rev-parse --git-path`, the common
  *  one for a linked worktree) so they are never committed. Nothing is copied
  *  when the exclude cannot be written, and a folder already there (one the
- *  repository holds) is left alone. Once copied, every file is checked with
+ *  repository holds) is left alone, as is a skill that holds an inline
+ *  command (one approved before those were refused). Once copied, every file
+ *  is checked with
  *  `git check-ignore`: when the repository's own ignore rules would let any
  *  of them into git, the files and folders this call wrote are removed again
  *  and it throws. Returns the names copied. */
@@ -1109,7 +1134,7 @@ export async function installWorkerSkills(
       // Never the bytes as written: the front matter Claude Code reads is
       // written again from the parsed fields.
       const text = workerSkillFile(s.files.content);
-      if (text === null || lstatOrNull(target)) continue;
+      if (text === null || skillHoldsCommand({ content: text, references: s.files.references }) || lstatOrNull(target)) continue;
       mkdir(target);
       write(path.join(target, SKILL_FILE), text);
       if (s.files.references.length > 0) {

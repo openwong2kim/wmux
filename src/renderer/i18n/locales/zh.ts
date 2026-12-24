@@ -3668,6 +3668,8 @@ export const zh = {
   'bots.skills.staleHint': "30 天未使用。它仍会加载；如果机器人不再需要，请将其归档。",
   'bots.skills.holdsKey': "含有已保存的密钥",
   'bots.skills.holdsKeyHint': "内容中包含你已保存的密钥的值。它仍会加载；请让机器人改用密钥名称后重新提议。",
+  'bots.skills.notForWorkers': "不提供给工作者",
+  'bots.skills.notForWorkersHint': "其中包含一条在加载技能时就会运行的命令。机器人仍会读取它；请让机器人把命令写成普通文字后重新提议。",
   'bots.skills.teach': "教一项技能",
   'bots.skills.teachHint': "打开聊天并填好开头一句。在你发送之前不会发送任何内容。",
   'bots.skills.teachStart': "把这个学成一项技能，以后每次都这样做：",

@@ -36,7 +36,7 @@ import {
 import { scanBotText, withoutHiddenText } from '../../shared/botTextScan';
 import { botRecipe } from '../../shared/botRecipes';
 import { sanitizeBotEngine, sanitizeTriggers, type BotStore } from './botStore';
-import { validateSkillProposal } from './botSkills';
+import { skillHoldsCommand, validateSkillProposal } from './botSkills';
 import { workerSkillFile } from './skillFrontmatter';
 import { memoryTextThreat } from './memoryGuard';
 import { parseBotAvatar } from './botAvatar';
@@ -83,6 +83,10 @@ export function buildBotPackage(
       continue;
     }
     // What an import would drop is left out here, so the file holds what arrives.
+    if (skillHoldsCommand({ content: skill, references: [...s.files.references] })) {
+      notIncluded.push(`The skill ${s.name} (it holds an inline command)`);
+      continue;
+    }
     if (outSkills.length >= BOT_PACKAGE_LIMITS.SKILLS) {
       notIncluded.push(`The skill ${s.name} (a bot added from a file takes at most ${BOT_PACKAGE_LIMITS.SKILLS})`);
       continue;
@@ -243,7 +247,10 @@ export function readBotPackage(
     if (refs.some((r) => r === null)) { droppedSkills.push({ name: sName, why: 'a reference is not valid' }); continue; }
     const content = withoutHiddenText(s.skill);
     const checked = validateSkillProposal(sName, content, refs);
-    if (!checked.ok) { droppedSkills.push({ name: sName, why: 'not a valid skill' }); continue; }
+    if (!checked.ok) {
+      droppedSkills.push({ name: sName, why: skillHoldsCommand({ content, references: refs as Array<{ name: string; content: string }> }) ? 'it holds an inline command' : 'not a valid skill' });
+      continue;
+    }
     let key: string | null = scan(s.skill, `skill ${sName}`);
     for (const r of rawRefs as Array<{ name: string; raw: string }>) key ??= scan(r.raw, `skill ${sName} · ${r.name}`);
     if (key) return { ok: false, code: 'refused', message: key };

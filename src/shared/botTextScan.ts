@@ -8,7 +8,7 @@
 //   pipe-to-shell   a download piped (or substituted) into a shell
 //   sudo            sudo where a command starts
 //   sends-file      curl sending a local file
-//   hidden-unicode  a control, bidi or zero-width character
+//   hidden-unicode  a control, bidi or invisible character
 // Only `secret` refuses; the others are warnings shown with their line. No
 // flag never means the text is safe: this does not detect instructions
 // written in plain words, which the owner reads in the preview.
@@ -32,11 +32,22 @@ const DATA_OPTION = /^(?:-d|--data(?:-binary|-raw|-urlencode|-ascii)?|--json)$/;
 const FORM_OPTION = /^(?:-F|--form)$/;
 const UPLOAD_OPTION = /^(?:-T|--upload-file)$/;
 
-// C0 and C1 controls with DEL, the Bidi_Control set and zero-width
-// characters. Escaped, since they are invisible.
-const UNSAFE_TEXT_SOURCE = '[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]';
-const UNSAFE_TEXT = new RegExp(UNSAFE_TEXT_SOURCE, 'u');
-const UNSAFE_TEXT_ALL = new RegExp(UNSAFE_TEXT_SOURCE, 'gu');
+// The one list of characters bot text may not carry: C0 and C1 controls with
+// DEL, the Bidi_Control set, line and paragraph separators, and characters
+// that show nothing (zero width, word joiners, fillers, variation selectors,
+// tags). Escaped, since they are invisible.
+const HIDDEN = '[\\u034f\\u180b-\\u180f\\ufe00-\\ufe0f\\u{e0100}-\\u{e01ef}\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u115f\\u1160\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufeff\\uffa0\\u{e0000}-\\u{e007f}]';
+// Where writing needs one of them: an emoji's style, keycap and joiner, the
+// three subdivision flags, and a joiner between letters of joined scripts.
+const JOINED = '[\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Nko}\\p{Script=Devanagari}\\p{Script=Bengali}\\p{Script=Gurmukhi}\\p{Script=Gujarati}\\p{Script=Oriya}\\p{Script=Tamil}\\p{Script=Telugu}\\p{Script=Kannada}\\p{Script=Malayalam}\\p{Script=Sinhala}\\p{Script=Khmer}\\p{Script=Myanmar}]';
+const NEEDED = [
+  '(?<=\\p{Extended_Pictographic})[\\ufe0e\\ufe0f]',
+  '(?<=[0-9#*])\\ufe0f(?=\\u20e3)',
+  '(?<=\\p{Extended_Pictographic}(?:\\ufe0f|\\p{Emoji_Modifier})?)\\u200d(?=\\p{Extended_Pictographic})',
+  '(?<=\\u{1f3f4})\\u{e0067}\\u{e0062}(?:\\u{e0065}\\u{e006e}\\u{e0067}|\\u{e0073}\\u{e0063}\\u{e0074}|\\u{e0077}\\u{e006c}\\u{e0073})\\u{e007f}',
+  `(?<=${JOINED})[\\u200c\\u200d](?=${JOINED})`,
+].join('|');
+const NEEDED_OR_HIDDEN = new RegExp(`(${NEEDED})|${HIDDEN}`, 'gu');
 
 /** The line's words, with pipes, && and ; as words of their own and quotes stripped. */
 function commandWords(line: string): string[] {
@@ -88,13 +99,14 @@ function sendsFile(words: readonly string[]): boolean {
 /** Whether text holds a character bot text may not carry (a body line may
  *  hold tabs and a CRLF's CR). Pure. */
 export function hasHiddenText(value: string): boolean {
-  return UNSAFE_TEXT.test(value.replace(/[\t\r\n]/g, ''));
+  for (const m of value.matchAll(NEEDED_OR_HIDDEN)) if (m[1] === undefined && !'\t\r\n'.includes(m[0])) return true;
+  return false;
 }
 
 /** The text with each such character replaced by a space (newlines and
  *  tabs kept). Pure. */
 export function withoutHiddenText(value: string): string {
-  return value.replace(UNSAFE_TEXT_ALL, (c) => (c === '\n' || c === '\t' ? c : ' '));
+  return value.replace(NEEDED_OR_HIDDEN, (c, needed: string | undefined) => (needed !== undefined || c === '\n' || c === '\t' ? c : ' '));
 }
 
 const WARNINGS: Array<[BotTextFlagKind, (words: readonly string[], line: string) => boolean]> = [
