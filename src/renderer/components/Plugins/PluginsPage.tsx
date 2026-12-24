@@ -18,8 +18,9 @@ import {
 
 /** The selection id of the Connectors row (the connectors route selects it). */
 export const CONNECTORS_ROW = 'connectors';
-/** The selection id of the Skills row, there while the bots are on. */
-export const SKILLS_ROW = 'skills';
+/** The selection id of the Skills row, there while the bots are on. No plugin
+ *  can have this name. */
+export const SKILLS_ROW = ':skills';
 
 type T = ReturnType<typeof useT>;
 

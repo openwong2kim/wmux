@@ -15,7 +15,7 @@ vi.mock('../../Connectors/ConnectorsPage', () => ({ default: () => <div /> }));
 
 let root: Root;
 let host: HTMLDivElement;
-beforeEach(() => { useStore.setState({ pluginsSelection: 'skills', appRoute: 'plugins', roomStatus: { enabled: true } as never }); });
+beforeEach(() => { useStore.setState({ pluginsSelection: ':skills', appRoute: 'plugins', roomStatus: { enabled: true } as never }); });
 afterEach(() => { act(() => root?.unmount()); host?.remove(); vi.unstubAllGlobals(); });
 
 async function mount(skills: object | null) {
@@ -49,11 +49,11 @@ it('lists what comes with wmux, the owner\'s own and each bot\'s, with who has w
 it('is not there with the bots off or without the bridge', async () => {
   useStore.setState({ roomStatus: { enabled: false } as never });
   await mount(port());
-  expect(host.querySelector('[data-plugin-row="skills"]')).toBeNull();
+  expect(host.querySelector('[data-plugin-row=":skills"]')).toBeNull();
   expect(host.querySelector('[data-plugin-detail]')?.getAttribute('data-plugin-detail')).toBe('office');
   act(() => root.unmount());
   host.remove();
   useStore.setState({ roomStatus: { enabled: true } as never });
   await mount(null);
-  expect(host.querySelector('[data-plugin-row="skills"]')).toBeNull();
+  expect(host.querySelector('[data-plugin-row=":skills"]')).toBeNull();
 });
