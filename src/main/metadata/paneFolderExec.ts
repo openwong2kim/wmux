@@ -24,6 +24,6 @@ export async function execInPaneFolder(
   const refusal = await networkRepoRefusal(opts.cwd);
   if (refusal) throw Object.assign(new Error(`${cmd} is not started in this folder (${refusal})`), { code: CODE[refusal] });
   // By its absolute path, as found on PATH (exeSearch.ts).
-  const { stdout } = await execFileAsync(resolveExecutable(cmd, { env: opts.env }), args, { ...opts, encoding: 'utf8' });
+  const { stdout } = await execFileAsync(resolveExecutable(cmd, { env: opts.env }), args, { ...opts, encoding: 'utf8', windowsHide: true });
   return { stdout };
 }

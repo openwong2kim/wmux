@@ -90,7 +90,7 @@ export function mayReadGitDirSync(gitDir: string, from: string, { wait = false }
     void ask();
   } else {
     try {
-      learn(execFileSync(NET, ['use'], { ...OPTIONS, stdio: ['ignore', 'pipe', 'ignore'] }));
+      learn(execFileSync(NET, ['use'], { ...OPTIONS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
     } catch {
       learn(null);
     }
