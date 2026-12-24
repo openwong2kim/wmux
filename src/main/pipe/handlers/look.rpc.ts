@@ -16,6 +16,7 @@ import { LOOK_LIMITS, LOOK_RPC, type LookSuggestResult, type LookView } from '..
 import type { RpcContext } from '../../../shared/rpc';
 import { dmThreadId } from '../../../shared/room';
 import type { WakeItem } from '../../../shared/wake';
+import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { getBotDirectory } from '../../factory/botStore';
 import { getBotRuntime, onBotRemoved, setBotRuntimePorts } from '../../factory/BotRuntime';
 import { getFactLog } from '../../factory/factLog';
@@ -45,10 +46,11 @@ export function lookAroundLoaded(): boolean {
   return store !== null && !unreadable;
 }
 
-/** Why `bot` cannot look around, or null. Pure. */
-export function lookUnavailable(bot: Pick<BotProfile, 'engine' | 'repo' | 'connected' | 'workspaceId'>, guestWorkspace: (id: string) => unknown = isGuestWorkspace): LookView['unavailable'] {
+/** Why `bot` cannot look around, or null. Its connected folders count while
+ *  its file switch is on (`filesOn`): without it a look reads none of them. */
+export function lookUnavailable(bot: Pick<BotProfile, 'id' | 'engine' | 'repo' | 'connected' | 'workspaceId'>, guestWorkspace: (id: string) => unknown = isGuestWorkspace, filesOn: (botId: string) => boolean = botCommandsEnabled): LookView['unavailable'] {
   if (!botEngineGatesTools(bot.engine)) return 'engine';
-  if (!bot.repo?.repoKey && !bot.connected?.length) return 'no_repo';
+  if (!bot.repo?.repoKey && !(bot.connected?.length && filesOn(bot.id))) return 'no_repo';
   if (guestWorkspace(bot.workspaceId) !== false) return 'guest';
   return null;
 }
