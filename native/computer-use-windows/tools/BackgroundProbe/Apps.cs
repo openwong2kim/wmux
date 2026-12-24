@@ -25,7 +25,7 @@ internal static class Apps
         form.MouseDoubleClick += (_, e) => say($"D {e.X} {e.Y}");
         form.MouseWheel += (_, e) => say($"W {e.Delta}");
         form.KeyPress += (_, e) => { if (e.KeyChar >= 32) say($"C {e.KeyChar}"); };
-        form.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.S) say("S"); };
+        form.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.S) say(e.Modifiers == Keys.Control ? "S" : $"S with {e.Modifiers}"); };
         Application.Run(form);
     }
 
@@ -38,7 +38,7 @@ internal static class Apps
         var box = new TextBox { AccessibleName = "Name", Bounds = new(20, 60, 300, 30) };
         button.Click += (_, _) => say("F");
         box.TextChanged += (_, _) => say($"E {box.Text}");
-        form.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.S) say("S"); };
+        form.KeyDown += (_, e) => { if (e.Control && e.KeyCode == Keys.S) say(e.Modifiers == Keys.Control ? "S" : $"S with {e.Modifiers}"); };
         form.Controls.AddRange([button, box]);
         Application.Run(form);
     }
@@ -93,8 +93,8 @@ internal static class Apps
         Application.Run(form);
     }
 
-    /// <summary>Types into its own window with real input until `stop` exists; `away`: only has the window.</summary>
-    public static void Person(string report, string stop, bool beside, bool away)
+    /// <summary>Types into its own window with real input until `stop` exists; `away`: only has the window; `ctrl`: also presses Ctrl or Shift now and then.</summary>
+    public static void Person(string report, string stop, bool beside, bool away, bool ctrl)
     {
         var form = new Form { Text = "PERSON", StartPosition = FormStartPosition.Manual };
         if (beside) form.Bounds = new(730, 60, 280, 500);
@@ -114,6 +114,8 @@ internal static class Apps
                 while (!File.Exists(stop))
                 {
                     if (away) { Thread.Sleep(40); continue; }
+                    if (ctrl && typed.Length % 20 == 9) Native.PressCtrl();
+                    if (ctrl && typed.Length % 20 == 19) Native.PressShift();
                     char c = (char)('a' + typed.Length % 26);
                     Native.Type(c);
                     typed.Append(c);

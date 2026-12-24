@@ -42,8 +42,8 @@ run as two vitest projects. A test file that spawns a process (git, node,
 PowerShell), opens a socket or pipe, runs such code in a real temp dir, or
 mentions `win32` at all is in `integration`, which runs fewer files at once
 with 30-second timeouts, on Windows in CI; every other file is in `unit`,
-which CI runs on Linux (a nightly workflow, `windows.yml`, still runs both
-lanes on Windows, and on every push to main). The lane is in the file name:
+which CI runs on Linux (`windows.yml` runs it on Windows too, on every push to
+main, and both lanes every night). The lane is in the file name:
 `x.os.test.ts` runs in `integration`, `x.test.ts` in `unit`.
 `scripts/test-lanes.mjs` decides from each file's source which lane it
 belongs in, and a guard test fails when a name disagrees, printing the
@@ -54,7 +54,11 @@ for that lane. `npm run
 test:parallel` runs both lanes, `npm run test:unit` and `npm run
 test:integration` one each. CI runs the unit lane in `validate (1/2)` and
 `validate (2/2)` (Linux) and the integration lane in jobs of its own,
-`integration (1/2)` and `integration (2/2)` (Windows).
+`integration (1/2)` and `integration (2/2)` (Windows). `Baseline (ubuntu-22.04,
+tests)` runs `npm run test:linux` on Node 22: the integration lane, and the unit
+files except those of code that runs inside Electron and nowhere else
+(`scripts/lib/baseline-tests.mjs`). One of those that loads the terminal core and
+is not in `src/test-utils/coreTests.ts` fails and says so.
 
 `--shard` splits each lane by recorded file duration, not by file count
 (`scripts/lib/duration-sequencer.mjs`, reading `vitest.durations.json`). A new
