@@ -242,7 +242,7 @@ export function FolderChangesOpen({ t, wrap, port = folderChangePort() }: { t: T
   const [open, setOpen] = useState<Extract<FolderChangeOpen, { ok: true }> | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const read = useCallback(() => {
-    port?.open().then((r) => { if (r.ok) setOpen(r); }, () => undefined);
+    port?.open().then((r) => { if (r?.ok) setOpen(r); }, () => undefined);
   }, [port]);
   useEffect(read, [read]);
   if (!open || open.changes.length + open.unreadable.length === 0) return null;
