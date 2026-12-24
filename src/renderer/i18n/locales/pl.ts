@@ -2209,6 +2209,8 @@ export const pl = {
   'paneTree.goToPane': "Przejdź do panelu",
   'held.label': "Czeka: {count}",
   'held.labelBoth': "Czeka: {count} · wysłane: {sent}",
+  'held.labelInBox': "Naciśnij Enter, aby wysłać",
+  'held.titleInBox': "Wiadomość od wmux jest w polu wprowadzania. Naciśnij Enter, aby ją wysłać.",
   'held.titleHere': "Wiadomości czekające na wpisanie tutaj: {count}. wmux wpisze je, gdy agent będzie mógł je przyjąć.",
   'held.titleHereOne': "1 wiadomość czeka na wpisanie tutaj. wmux wpisze ją, gdy agent będzie mógł ją przyjąć.",
   'held.titleSent': "Czeka na {name}",
