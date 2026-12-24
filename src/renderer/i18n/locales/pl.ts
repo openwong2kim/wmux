@@ -2744,7 +2744,7 @@ export const pl = {
   'botsPage.browser.switch': "Praca na stronach internetowych",
   'botsPage.browser.help': "Pracuje na stronach we własnym profilu przeglądarki, nigdzie niezalogowanym, dopóki Ty tego nie zrobisz: wybierz Przejmij na jego karcie, zaloguj się, a potem ją oddaj.",
   'botsPage.browser.payment': "Na stronie, która przyjmuje kartę, zatrzymuje się i prosi Cię o zapłatę. Zakup kartą zapisaną już w serwisie może zostać niezauważony.",
-  'botsPage.browser.windows': "W systemie Windows bot nie może jeszcze używać przeglądarki.",
+  'botsPage.browser.macOnly': "Na razie bot może używać przeglądarki tylko na Macu.",
   'botsPage.browser.clear': "Wyczyść dane przeglądarki",
   'botsPage.browser.clearConfirm': "Zamknąć karty przeglądarki bota {name} i usunąć jego logowania, pliki cookie oraz zapisane dane witryn?",
   'botsPage.browser.cleared': "Usunięto dane przeglądarki bota {name}.",

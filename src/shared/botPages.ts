@@ -3,6 +3,11 @@
 import { botOfBrowserPartition } from './botBrowser';
 
 /** A bot's browser tab as the window keeps it. */
+/** Where main makes a bot's pages, and so where a bot can browse. Only macOS is
+ *  measured: elsewhere a page may not draw in a window that was never shown, or
+ *  may take the focus. */
+export const botPagesSupported = (platform: NodeJS.Platform = process.platform): boolean => platform === 'darwin';
+
 export interface BotTab {
   surfaceId: string;
   workspaceId: string;

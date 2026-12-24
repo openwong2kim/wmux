@@ -159,6 +159,7 @@ import { botResearchRoot } from '../../factory/botFolderPath';
 import { getWmuxDir } from '../../../daemon/config';
 import { RESEARCH_PRESET } from '../../../shared/ledger';
 import { BROWSER_PRESET, OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../../shared/botBrowser';
+import { botPagesSupported } from '../../../shared/botPages';
 import { botBrowserSignedIn } from '../../browser-session/BotBrowserState';
 import type { BaseGate } from '../../worktask/TaskGateRunner';
 import { repoBaseGate } from '../../factory/verifyPreset';
@@ -1209,7 +1210,7 @@ export function registerFanOutRpc(
   const browserFanouts = new Map<string, string>();
   /** Why a bot may not start a browser task now, or null. */
   const browserTaskRefusal = (botId: string): string | null => {
-    if ((deps.workerPlatform ?? process.platform) === 'win32') return 'browser tasks do not run on Windows yet';
+    if (!botPagesSupported(deps.workerPlatform)) return 'browser tasks run only on macOS for now';
     const browser = (deps.bot ?? defaultBotPort)()?.profile(botId)?.browser;
     if (!browser?.enabled) return 'this bot\'s browser is off; the owner turns it on in the bot\'s settings';
     if (browser.source !== 'bot') return 'a bot can use only its own browser profile';

@@ -2799,7 +2799,7 @@ export const en = {
   'botsPage.browser.switch': "Work on websites",
   'botsPage.browser.help': "It works on websites in a browser profile of its own, signed in nowhere until you do it: choose Take over on its tab, sign in, then Hand back.",
   'botsPage.browser.payment': "On a page that takes a card it stops and asks you to pay. A purchase with a card the site already keeps may not be noticed.",
-  'botsPage.browser.windows': "A bot cannot use a browser on Windows yet.",
+  'botsPage.browser.macOnly': "For now a bot can use a browser only on a Mac.",
   'botsPage.browser.clear': "Clear browser data",
   'botsPage.browser.clearConfirm': "Close {name}'s browser tabs and remove its sign-ins, cookies and saved site data?",
   'botsPage.browser.cleared': "{name}'s browser data was removed.",

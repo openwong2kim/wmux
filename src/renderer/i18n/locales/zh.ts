@@ -2937,7 +2937,7 @@ export const zh = {
   'botsPage.browser.switch': "处理网站任务",
   'botsPage.browser.help': "它用自己的浏览器配置处理网站任务，在你登录之前不会登录任何网站：在它的标签页上点 Take over，登录后再点 Hand back。",
   'botsPage.browser.payment': "遇到需要填写银行卡的页面，它会停下来请你付款。使用网站已保存的卡购买时，可能不会被发现。",
-  'botsPage.browser.windows': "Windows 上机器人暂时不能使用浏览器。",
+  'botsPage.browser.macOnly': "目前机器人只能在 Mac 上使用浏览器。",
   'botsPage.browser.clear': "清除浏览器数据",
   'botsPage.browser.clearConfirm': "关闭 {name} 的浏览器标签页，并删除它的登录状态、Cookie 和已保存的网站数据吗？",
   'botsPage.browser.cleared': "已删除 {name} 的浏览器数据。",

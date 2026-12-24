@@ -8,7 +8,7 @@
 // it is a tab like any other: WebviewCdpManager knows it by its surface id.
 import { BrowserWindow, WebContentsView, type WebContents } from 'electron';
 import { botOfBrowserPartition } from '../../shared/botBrowser';
-import type { BotPageState, BotTab } from '../../shared/botPages';
+import { botPagesSupported, type BotPageState, type BotTab } from '../../shared/botPages';
 import { markAuxiliaryWindow } from '../window/auxiliaryWindows';
 import { FRAME_WORLD_NAME } from './frameAccess';
 import { applyGuestRules, guestPreferences, setOwnSize } from './guestPage';
@@ -60,10 +60,6 @@ export const REFUSED_COMMANDS_JS = `(() => {
     return refused[apply(lower, command, [])] ? false : apply(real, this, [command, ...rest]);
   });
 })()`;
-
-/** Only macOS is measured: elsewhere a page may not draw in a window that was
- *  never shown, or may take the focus. */
-export const botPagesSupported = (platform: NodeJS.Platform = process.platform): boolean => platform === 'darwin';
 
 const webAddress = (url: string): string => (/^https?:\/\//i.test(url) ? url : 'about:blank');
 

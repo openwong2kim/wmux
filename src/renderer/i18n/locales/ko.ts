@@ -2186,7 +2186,7 @@ export const ko = {
   'botsPage.browser.switch': "웹사이트 작업",
   'botsPage.browser.help': "봇 전용 브라우저 프로필로 웹사이트 작업을 합니다. 로그인은 직접 해 주셔야 합니다. 봇의 탭에서 넘겨받기를 누르고 로그인한 뒤 돌려주세요.",
   'botsPage.browser.payment': "카드 정보를 받는 페이지에서는 멈추고 결제를 부탁합니다. 사이트에 이미 저장된 카드로 하는 구매는 알아채지 못할 수 있습니다.",
-  'botsPage.browser.windows': "Windows에서는 아직 봇이 브라우저를 쓸 수 없습니다.",
+  'botsPage.browser.macOnly': "지금은 Mac에서만 봇이 브라우저를 쓸 수 있습니다.",
   'botsPage.browser.clear': "브라우저 데이터 지우기",
   'botsPage.browser.clearConfirm': "{name}의 브라우저 탭을 닫고 로그인, 쿠키, 저장된 사이트 데이터를 지울까요?",
   'botsPage.browser.cleared': "{name}의 브라우저 데이터를 지웠습니다.",

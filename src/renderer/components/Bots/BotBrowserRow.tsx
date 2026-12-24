@@ -20,7 +20,7 @@ export function BotBrowserRow({ bot, value, onChange, t }: {
 }): React.ReactElement {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const windows = window.electronAPI?.platform === 'win32';
+  const missing = window.electronAPI?.platform !== 'darwin';
   const run = async () => {
     setBusy(true);
     const r = await window.electronAPI.browser.clearBotData(bot.id).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
@@ -35,15 +35,15 @@ export function BotBrowserRow({ bot, value, onChange, t }: {
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 text-[13px] text-[var(--text-main)]">{t('botsPage.browser.switch')}</span>
         <Switch
-          checked={value && !windows}
-          disabled={windows}
+          checked={value && !missing}
+          disabled={missing}
           onCheckedChange={onChange}
           aria-label={t('botsPage.browser.switch')}
           data-testid="bot-settings-browser"
         />
       </div>
-      <p className="m-0 text-[12px] leading-snug text-[var(--text-sub)]">{t(windows ? 'botsPage.browser.windows' : 'botsPage.browser.help')}</p>
-      {!windows && <p className="m-0 text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.browser.payment')}</p>}
+      <p className="m-0 text-[12px] leading-snug text-[var(--text-sub)]">{t(missing ? 'botsPage.browser.macOnly' : 'botsPage.browser.help')}</p>
+      {!missing && <p className="m-0 text-[11px] leading-snug text-[var(--text-muted)]">{t('botsPage.browser.payment')}</p>}
       {confirming ? (
         <InlineConfirm
           text={t('botsPage.browser.clearConfirm', { name: bot.name })}

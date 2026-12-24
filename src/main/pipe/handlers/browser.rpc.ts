@@ -124,8 +124,7 @@ import { BrowserCaptureManager } from '../../browser-session/BrowserCaptureManag
 import { leadsToThisComputer, validateResolvedNavigationUrl } from '../../security/navigationPolicy';
 import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../shared/types';
 import { isPasteKey, parsePageKey } from './cdpKeys';
-import { botPagesSupported } from '../../browser-session/BotPages';
-import { addressWithoutQuery } from '../../../shared/botPages';
+import { addressWithoutQuery, botPagesSupported } from '../../../shared/botPages';
 import { asksWhatIsTyped, maskedWorldsOf, NO_PICTURE, readsMasked, withoutTypedAddress } from '../../browser-session/maskedReads';
 import { frameSessionsOf, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {

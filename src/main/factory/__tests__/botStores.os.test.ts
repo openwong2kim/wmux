@@ -75,10 +75,10 @@ describe('BotStore', () => {
     expect(bad.ok && bad.bot.importedFrom).toBeUndefined();
   });
 
-  it('a new bot\'s browser is on, but not on Windows yet', () => {
+  it('a new bot\'s browser is on where it can browse: on a Mac for now', () => {
     for (const platform of ['darwin', 'linux', 'win32'] as const) {
       const made = new BotStore(botsFilePath(dir), { now, platform }).create({ workspaceId: 'ws-1', name: 'Web' });
-      expect(made.ok && made.bot.browser, platform).toEqual({ enabled: platform !== 'win32', source: 'bot' });
+      expect(made.ok && made.bot.browser, platform).toEqual({ enabled: platform === 'darwin', source: 'bot' });
     }
   });
 

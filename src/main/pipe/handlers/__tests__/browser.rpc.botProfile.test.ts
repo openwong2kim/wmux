@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Which systems bots browse on: the same answer here on every one.
 const pages = vi.hoisted(() => ({ supported: true }));
-vi.mock('../../../browser-session/BotPages', () => ({ botPagesSupported: () => pages.supported }));
+vi.mock('../../../../shared/botPages', async (original) => ({ ...await original<object>(), botPagesSupported: () => pages.supported }));
 
 import type { BrowserWindow } from 'electron';
 import { RpcRouter } from '../../RpcRouter';

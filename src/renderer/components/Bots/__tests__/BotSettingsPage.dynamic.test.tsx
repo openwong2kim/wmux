@@ -190,13 +190,13 @@ describe('BotSettingsPage', () => {
     }
   });
 
-  it('on Windows the browser switch is off and says so', async () => {
-    vi.stubGlobal('electronAPI', { platform: 'win32' });
+  it.each(['win32', 'linux'])('on %s the browser switch is off and says so', async (platform) => {
+    vi.stubGlobal('electronAPI', { platform });
     try {
       await mount(row({ browser: { enabled: true, source: 'bot' } }), { update: vi.fn(async () => ({ ok: true })) });
       const sw = q<HTMLButtonElement>('[data-testid="bot-settings-browser"]')!;
       expect([sw.disabled, sw.getAttribute('aria-checked')]).toEqual([true, 'false']);
-      expect(q('[data-bot-browser]')?.textContent).toContain('Windows');
+      expect(q('[data-bot-browser]')?.textContent).toContain('only on a Mac');
     } finally {
       vi.unstubAllGlobals();
     }
