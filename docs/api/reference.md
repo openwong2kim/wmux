@@ -451,6 +451,7 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `skill.propose` | `wmux.internal` |  |
 | `skill.read` | `wmux.internal` |  |
 | `memory.update` | `wmux.internal` |  |
+| `folder.move` | `wmux.internal` |  |
 | `look.suggest` | `wmux.internal` |  |
 | `task.gate.run` | `task.write` | `a2a` |
 | `task.gate.cancel` | `task.write` | `a2a` |

@@ -746,6 +746,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'skill.propose':       { capability: 'wmux.internal' },
   'skill.read':          { capability: 'wmux.internal' },
   'memory.update':       { capability: 'wmux.internal' },
+  'folder.move':         { capability: 'wmux.internal' },
   'look.suggest':        { capability: 'wmux.internal' },
 
   // --- Task lifecycle (pipe/handlers/worktask.rpc.ts) ---

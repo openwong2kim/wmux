@@ -895,6 +895,8 @@ export type RpcMethod =
   | 'skill.read'
   // A bot's own notes and the owner's profile (shared/botMemory.ts).
   | 'memory.update'
+  // Moves in a bot's work folder (shared/botWorkFolder.ts).
+  | 'folder.move'
   // A look around's suggestion (shared/botLookAround.ts): a look turn only.
   | 'look.suggest'
   // Task lifecycle on the pipe (pipe/handlers/worktask.rpc.ts) — the half of
@@ -1252,6 +1254,7 @@ export const ALL_RPC_METHODS = [
   'skill.propose',
   'skill.read',
   'memory.update',
+  'folder.move',
   'look.suggest',
   'task.gate.run',
   'task.gate.cancel',
@@ -1408,6 +1411,11 @@ export interface DaemonEvent {
     // PaneTreePausedEvent). While paused, every write to the pane is held.
     //   session.treePaused → PaneTreePausedEvent
     | 'session.treePaused'
+    // The pane's input box now shows a text wmux pasted and did not submit, so
+    // an Enter there sends it, or no longer does (daemon/unsentBoxWatch.ts). Additive: a main that
+    // predates it ignores the type.
+    //   session.unsentPaste → { inBox: boolean }
+    | 'session.unsentPaste'
     // LanLink PR-2 inbound durable inbox. FIRE-AND-FORGET NUDGE ONLY — the
     // broadcast says "a remote message landed, re-pull"; it is NOT a delivery
     // guarantee. Durability + exactly-once come from the disk inbox +

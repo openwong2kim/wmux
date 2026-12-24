@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { chatAgentStatus, confirmedStopAt, transcriptTurnEnd } from '../chatAgentStatus';
 import { parseTranscriptLine } from '../parseEntry';
 import { parseCodexLineDetailed } from '../parseCodexEntry';
+import { turnIdOf } from '../codexTurnText';
 import type { TurnEvent } from '../../../shared/transcript/turnEvents';
 const final = { id: 'a', kind: 'assistant_text' as const, text: 'done', ts: 200, turnComplete: true };
 it('reconciles repaint activity only with a current recorded completion', () => {
@@ -61,4 +64,11 @@ it('confirms a Codex stop hook only from the rollout end of the same turn', () =
   expect(confirmedStopAt([...started, ...done], 'turn-3')).toBeUndefined();
   expect(confirmedStopAt([...started, ...done], 'turn-2')).toBe(Date.parse('2026-09-28T00:00:40.000Z'));
   expect(confirmedStopAt([...started, ...done], undefined)).toBe(Date.parse('2026-09-28T00:00:40.000Z'));
+  // Both bridges name the turn, each in its own spelling, and the daemon reads both.
+  for (const key of ['turn-id', 'turn_id']) {
+    expect(confirmedStopAt([...started, ...done], turnIdOf({ payload: { [key]: 'turn-3' } }))).toBeUndefined();
+    expect(confirmedStopAt([...started, ...done], turnIdOf({ payload: { [key]: 'turn-2' } }))).toBe(Date.parse('2026-09-28T00:00:40.000Z'));
+  }
+  const daemon = readFileSync(join(__dirname, '..', '..', 'index.ts'), 'utf8');
+  expect(daemon).toContain('confirmedStopAt(projector.snapshot(sessionId)?.events, turnIdOf(data.signal))');
 });

@@ -10,6 +10,7 @@ import './botJob';
 import './botRoutines';
 import './botSkills';
 import './botMemory';
+import './botWorkFolder';
 import './botLookAround';
 import './botWorkers';
 import './botHand';

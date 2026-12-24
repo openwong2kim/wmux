@@ -20,6 +20,19 @@ import {
 } from '../setupStatusline';
 import { createHash } from 'node:crypto';
 
+/** Called with the path of each settings or backup write, just before it. */
+const writing = vi.hoisted(() => ({ before: undefined as ((file: string) => void) | undefined }));
+vi.mock('../../../shared/settingsFile', async (importActual) => {
+  const actual = await importActual<typeof import('../../../shared/settingsFile')>();
+  return {
+    ...actual,
+    writeJsonAtomic: (...args: Parameters<typeof actual.writeJsonAtomic>) => {
+      writing.before?.(args[0]);
+      actual.writeJsonAtomic(...args);
+    },
+  };
+});
+
 let tmpDir: string;
 
 beforeEach(() => {
@@ -654,6 +667,38 @@ describe.skipIf(process.platform === 'win32')('the native statusline runtime', (
     expect(commandOf(t)).toMatch(/^node "/);
     expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
     expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
+  it('a crash between the backup write and the settings write loses nothing: remove still restores', () => {
+    const t = target('acc');
+    forcedOverForeign(t);
+    const before = fs.readFileSync(t.settingsPath, 'utf8');
+    const paths = nativePaths([t]);
+    const backup = path.join(backupDir(paths), fs.readdirSync(backupDir(paths))[0]);
+    let halfway = '';
+    writing.before = (file) => { if (file === t.settingsPath) halfway = fs.readFileSync(backup, 'utf8'); };
+    try {
+      installStatusline(paths);
+    } finally {
+      writing.before = undefined;
+    }
+    expect(commandOf(t)).not.toBe(JSON.parse(before).statusLine.command);
+    expect(JSON.parse(fs.readFileSync(backup, 'utf8'))).not.toHaveProperty('previousCommand');
+    // What a crash between the two writes leaves.
+    fs.writeFileSync(t.settingsPath, before);
+    fs.writeFileSync(backup, halfway);
+    expect(removeStatusline(paths).targets[0].outcome).toBe('restored');
+    expect(commandOf(t)).toBe('bunx ccusage');
+  });
+
+  it('once the entry has changed form, its old command is no longer one to restore over', () => {
+    const t = target('acc');
+    forcedOverForeign(t);
+    const before = fs.readFileSync(t.settingsPath, 'utf8');
+    const paths = nativePaths([t]);
+    installStatusline(paths);
+    fs.writeFileSync(t.settingsPath, before);
+    expect(removeStatusline(paths).targets[0].outcome).toBe('removed');
   });
 
   it('at boot, an entry whose native copy is gone goes back to node', () => {
