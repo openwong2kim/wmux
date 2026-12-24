@@ -101,6 +101,8 @@ describe('build-native-hooks', () => {
         : "needs.changes.outputs.relevant != 'false'";
       expect(gatedIf(step.if, gate, matrixNames), `${step.name ?? step.uses ?? step.run}: ${step.if}`).toBe(true);
     }
+    // A file moved away from the bridge counts by its old name.
+    expect(workflow).toContain('.previous_filename');
     const pattern = new RegExp(workflow.match(/RELEVANT: '([^']+)'/)[1]);
     for (const file of [
       'core/wmux-native/src/rpc.rs', 'core/wmux-native/.cargo/config.toml', 'integrations/shared/bin/wmux-hooks-bridge.mjs',

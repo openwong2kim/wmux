@@ -470,20 +470,23 @@ jobs:
           # moved to main, where its file list is longer: it runs the e2e.
           BASE: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # Other *.md files are not here: some are packaged (examples/plugins),
           # and a Rust crate can compile its README in.
           NOT_APP: '^(docs/|changelog\.d/|[^/]+\.md$|\.github/|(src|scripts|integrations)/(.*/)?__tests__/|(src|scripts|integrations)/.*\.test\.(ts|tsx|mjs)$)'
-          # What these jobs themselves are made of.
-          E2E: '^\.github/(workflows/ci\.yml$|actions/)'
+          # What these jobs themselves are made of, and a folder the package
+          # takes whole, tests included.
+          E2E: '^(\.github/(workflows/ci\.yml$|actions/)|src/main/pty/shell-hooks/)'
         run: |
           if [ "$EVENT" != "pull_request" ] || [ "$BASE" != "$DEFAULT_BRANCH" ]; then echo "app=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           # A moved file counts under both names. GitHub lists 3000 files at
-          # most, so a list that is not complete is no answer.
+          # most, so a list that is not complete is no answer; nor is one read
+          # after the pull request got another base or commit than this run's.
           files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
           listed="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename' | wc -l)"
-          changed="$(gh api "repos/$REPO/pulls/$PR" --jq '.changed_files')"
+          now="$(gh api "repos/$REPO/pulls/$PR" --jq '"\(.changed_files) \(.base.ref) \(.head.sha)"')"
           app=true
-          if [ -n "$files" ] && [ "$listed" -eq "$changed" ] && ! grep -Evq "$NOT_APP" <<<"$files" && ! grep -Eq "$E2E" <<<"$files"; then app=false; fi
+          if [ -n "$files" ] && [ "$now" = "$((listed)) $BASE $HEAD_SHA" ] && ! grep -Evq "$NOT_APP" <<<"$files" && ! grep -Eq "$E2E" <<<"$files"; then app=false; fi
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
 
   # A new user's first run, end to end, on a packaged app (#2584): the wizard,
