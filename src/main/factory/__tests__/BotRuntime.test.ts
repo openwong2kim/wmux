@@ -21,6 +21,7 @@ import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botH
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
 import { __resetWebAddressesForTesting, mayOpen } from '../webAddresses';
+import { earlierWakes } from '../earlierRuns';
 import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
@@ -575,6 +576,66 @@ describe('BotRuntime', () => {
       // It is an ordinary queued wake on disk all along.
       await limit.r.queue.flush();
       expect(rig({ load: true }).queue.get(late.id)).toMatchObject({ state: 'queued', reason: { kind: 'human', text: 'two' } });
+    });
+
+    it('what the bot writes and is refused after it took a message in is for that message', async () => {
+      const { r, id, say, first, a } = await running();
+      const [two, three] = [say('two'), say('three')];
+      const postTurnText = vi.fn();
+      const offerFreshRun = vi.fn();
+      const onTurnDone = vi.fn();
+      setBotRuntimePorts({ postTurnText, offerFreshRun, onTurnDone });
+      markConversation(id, 'tainted');
+      a.tell({ type: 'text-delta', text: 'For one.' });
+      r.runtime.addNow(id, first.id);
+      clock += 1_000;
+      const since = clock;
+      for (const m of a.added) a.tell({ type: 'input-taken', id: m.id });
+      await settle(10);
+      clock += 1_000;
+      noteMarkRefusal(id, 'tainted');
+      a.end([{ type: 'text-delta', text: 'For two and three.' }, { type: 'turn-end', sessionId: 'sess-1' }]);
+      await settle(10);
+      expect(postTurnText).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: three.id }), 'For two and three.', since, dm(id));
+      // A chat message of the owner's closes the question it answers, added or not.
+      expect(onTurnDone.mock.calls.map((c) => c[1].id)).toEqual([two.id, three.id, first.id]);
+      expect(offerFreshRun).not.toHaveBeenCalled();
+    });
+
+    it('offers in a new conversation the message something was refused for, not the one before it', async () => {
+      const offerFreshRun = vi.fn();
+      const { r, id, say, first, a } = await running();
+      a.end();
+      await settle(10);
+      // The next turn starts in a conversation that holds something back.
+      markConversation(id, 'tainted');
+      setBotRuntimePorts({ offerFreshRun });
+      const [two, three] = [say('two'), say('three')];
+      await settle(10);
+      expect(r.queue.running(id)?.id).toBe(two.id);
+      a.tell({ type: 'input-open' });
+      await settle(10);
+      r.runtime.addNow(id, two.id);
+      a.tell({ type: 'input-taken', id: a.added.at(-1)!.id });
+      await settle(10);
+      noteMarkRefusal(id, 'tainted');
+      a.end();
+      await settle(10);
+      expect(offerFreshRun.mock.calls.map((c) => c[1].id)).toEqual([three.id]);
+      expect(first.id).not.toBe(three.id);
+    });
+
+    it('a message a failed turn took in knows that turn when it runs itself, also after a restart', async () => {
+      const { r, id, say, first, a } = await running();
+      const two = say('two');
+      r.runtime.addNow(id, first.id);
+      a.tell({ type: 'input-taken', id: a.added[0].id });
+      await settle(10);
+      a.end([{ type: 'error', message: "You've hit your session limit · resets 11:59pm" }]);
+      await settle(10);
+      await r.queue.flush();
+      expect(rig({ load: true }).queue.get(two.id)?.reason).toMatchObject({ takenBy: first.id });
+      expect(earlierWakes([{ id: first.id, botId: id, reason: first.reason }], { ...two, reason: { ...two.reason, runId: 'run-two', takenBy: first.id } as never })).toEqual(new Set([first.id]));
     });
 
     it('is not offered before the engine takes messages, past one that cannot be added, or in a turn the owner did not start', async () => {

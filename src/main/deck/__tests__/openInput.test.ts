@@ -26,6 +26,7 @@ vi.mock('../../account/AccountRotationService', () => ({
 
 import { ClaudeSdkAdapter, type SdkQueryFn } from '../ClaudeSdkAdapter';
 import type { BrainEvent } from '../BrainAdapter';
+import { OpenInput } from '../openInput';
 import type { BotBinding } from '../../../shared/bot';
 
 const FAKE_CLI = path.join(__dirname, 'fixtures', 'fakeClaudeCliAdd.mjs');
@@ -35,12 +36,14 @@ let dir = '';
 let log = '';
 let mode = 'take';
 let one = false;
+let lost = false;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-sdk-add-'));
   log = path.join(dir, 'cli.jsonl');
   mode = 'take';
   one = false;
+  lost = false;
 });
 afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -54,12 +57,12 @@ async function realQuery(): Promise<SdkQueryFn> {
       ...params.options,
       pathToClaudeCodeExecutable: FAKE_CLI,
       executable: 'node',
-      env: { ...process.env, ...(params.options?.env as Record<string, string> | undefined), FAKE_CLI_LOG: log, FAKE_CLI_MODE: mode, FAKE_CLI_ONE: one ? '1' : '0' },
+      env: { ...process.env, ...(params.options?.env as Record<string, string> | undefined), FAKE_CLI_LOG: log, FAKE_CLI_MODE: mode, FAKE_CLI_ONE: one ? '1' : '0', FAKE_CLI_NO_MESSAGE: lost ? '1' : '0' },
     },
   });
 }
 
-type Row = { start?: { resumeAt: string | null }; user?: string; uuid?: string | null; priority?: string | null; ran?: string; refused?: string };
+type Row = { start?: { resumeAt: string | null; resume: string | null }; user?: string; uuid?: string | null; priority?: string | null; ran?: string; refused?: string };
 const rows = (): Row[] => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 const ID = '11111111-2222-4333-8444-555555555555';
 const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -121,6 +124,32 @@ describe('ClaudeSdkAdapter: a message added to a running turn', () => {
     expect(a.resumeAt).toBeNull();
     a.dispose();
   }, 30_000);
+
+  it('a resume point that was never saved is dropped: the same conversation resumes at its end', async () => {
+    const a = await start();
+    mode = 'late';
+    await turn(a, () => { a.add(ID, 'too late'); });
+    mode = 'take';
+    one = true;
+    lost = true;
+    const events = await turn(a);
+    expect(events.at(-1)).toMatchObject({ type: 'turn-end', sessionId: 'sess-add' });
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(rows().filter((r) => r.start).map((r) => r.start)).toEqual([{ resumeAt: null, resume: null }, { resumeAt: 'msg-2', resume: 'sess-add' }, { resumeAt: null, resume: 'sess-add' }]);
+    a.dispose();
+  }, 30_000);
+
+  it('takes nothing before the turn has a message of its own to resume at', () => {
+    const input = new OpenInput({ type: 'user', message: { role: 'user', content: [] }, parent_tool_use_id: null, session_id: '' });
+    input.observe({ type: 'system', subtype: 'init', capabilities: ['msg_lifecycle_v1'] });
+    expect([input.ready, input.begun]).toEqual([true, false]);
+    // A subagent's, or the prompt played back, is none.
+    input.observe({ type: 'assistant', uuid: 'x', parent_tool_use_id: 'toolu_1' });
+    input.observe({ type: 'user', uuid: 'y', isReplay: true });
+    expect(input.begun).toBe(false);
+    input.observe({ type: 'assistant', uuid: 'z', parent_tool_use_id: null });
+    expect(input.begun).toBe(true);
+  });
 
   it('a claude that does not tell what it does with a message takes none', async () => {
     const a = await start();

@@ -323,10 +323,17 @@ interface RunningTurn {
    *  (nothing else of the bot starts while it runs), and whether the engine
    *  took each in. In memory: after a restart they run as any queued one. */
   added: Map<string, { wakeId: string; taken: boolean }>;
+  /** The owner's messages it works on since it last took one in. */
+  current: { items: WakeItem[]; since: number };
+  /** What was refused while it worked on earlier ones. */
+  refused: Array<{ items: WakeItem[]; by: ReadonlySet<HeldBack> }>;
   /** Ends the turn's wait on the engine now. */
   stop: () => void;
   stopped: Promise<'stop'>;
 }
+
+/** How long the end of a timed-out turn that messages were added to is waited for. */
+const ADDED_END_WAIT_MS = 5_000;
 
 /** The wakes of the messages `run` took in. */
 function takenBy(run: RunningTurn | undefined): Set<string> {
@@ -338,7 +345,7 @@ function runningTurn(item: WakeItem, startedAt: number, own: boolean): RunningTu
   const stopped = new Promise<'stop'>((resolve) => {
     stop = () => resolve('stop');
   });
-  return { item, startedAt, adapter: null, interrupted: false, offSwitch: false, own, added: new Map(), stop, stopped };
+  return { item, startedAt, adapter: null, interrupted: false, offSwitch: false, own, added: new Map(), current: { items: [item], since: startedAt }, refused: [], stop, stopped };
 }
 
 /** What later factory modules plug into the runtime (the roles module's
@@ -394,7 +401,7 @@ export interface BotRuntimePorts {
    *  through room.post, unless the bot
    *  wrote a card there since `since` (room.rpc.ts postTurnText). Called
    *  while the wake still runs. */
-  postTurnText?: (profile: BotProfile, item: WakeItem, text: string, since: number) => Promise<unknown> | void;
+  postTurnText?: (profile: BotProfile, item: WakeItem, text: string, since: number, threadId?: ThreadId) => Promise<unknown> | void;
   /** A turn on a group chat's card (an owner message or a mention there)
    *  finished: its reaction or acknowledgement on that card, and its words
    *  as postTurnText posts them (room.rpc.ts endGroupTurn). False: not a
@@ -877,13 +884,28 @@ export class BotRuntime {
     return { ok: true, status: this.status(botId) as BotStatus };
   }
 
+  private turnDone(profile: BotProfile, item: WakeItem): void {
+    try {
+      ports.onTurnDone?.(profile, item);
+    } catch (err) {
+      console.warn(`[factory] after the turn of ${item.id}: ${String(err)}`);
+    }
+  }
+
   /** The turn ended: the messages it took in end with it when it finished or
    *  was stopped; any other waits as the queued message it still is. */
-  private settleAdded(botId: string, run: RunningTurn, outcome: 'done' | 'failed' | 'interrupted' | 'engine'): void {
+  private settleAdded(profile: BotProfile, run: RunningTurn, outcome: 'done' | 'failed' | 'interrupted' | 'engine'): void {
+    const botId = profile.id;
     const late = this.late.get(botId) ?? new Set<string>();
     for (const m of run.added.values()) {
-      if (m.taken && (outcome === 'done' || outcome === 'interrupted')) this.deps.queue.finishAdded(m.wakeId, outcome);
-      else late.add(m.wakeId);
+      if (m.taken && (outcome === 'done' || outcome === 'interrupted')) {
+        const item = this.deps.queue.finishAdded(m.wakeId, outcome);
+        if (item && outcome === 'done') this.turnDone(profile, item);
+      } else {
+        // Its own turn is told what this one started already.
+        if (m.taken) this.deps.queue.noteTakenBy(m.wakeId, run.item.id);
+        late.add(m.wakeId);
+      }
     }
     if (late.size > 0) this.late.set(botId, late);
   }
@@ -1845,9 +1867,12 @@ export class BotRuntime {
             console.warn(`[factory] the group turn of ${item.id} did not end cleanly: ${String(err)}`);
           }
         }
-        if (!groupTurn && item.reason.kind === 'human' && item.reason.roomWide !== true && result.text.trim() && ports.postTurnText) {
+        // The words answer the last message the turn took in, when it took one.
+        const said = [...run?.added.values() ?? []].some((m) => m.taken) ? run?.current : undefined;
+        const answered = said?.items.at(-1) ?? item;
+        if (!groupTurn && answered.reason.kind === 'human' && answered.reason.roomWide !== true && result.text.trim() && ports.postTurnText) {
           try {
-            await ports.postTurnText(profile, item, result.text, turnStartedAt);
+            await ports.postTurnText(profile, answered, result.text, said?.since ?? turnStartedAt, said ? answered.threadId : undefined);
           } catch (err) {
             console.warn(`[factory] the reply of ${item.id} was not posted: ${String(err)}`);
           }
@@ -1877,11 +1902,16 @@ export class BotRuntime {
       releaseWakeHold(botId);
       const refused = takeMarkRefusals(botId);
       const conversation = conversationId(botId);
-      if (conversation && outcome === 'done' && item.reason.kind === 'human' && !item.reason.suggestion && [...refused].some((by) => this.heldAtStart.get(item.id)?.has(by))) {
-        try {
-          ports.offerFreshRun?.(profile, item, conversation);
-        } catch (err) {
-          console.warn(`[factory] ${item.id} was not offered again: ${String(err)}`);
+      // Each of the owner's messages something was refused for.
+      for (const { items, by } of [...run?.refused ?? [], { items: run?.current.items ?? [item], by: refused }]) {
+        if (!conversation || outcome !== 'done' || ![...by].some((b) => this.heldAtStart.get(item.id)?.has(b))) continue;
+        for (const one of items) {
+          if (one.reason.kind !== 'human' || one.reason.suggestion) continue;
+          try {
+            ports.offerFreshRun?.(profile, one, conversation);
+          } catch (err) {
+            console.warn(`[factory] ${one.id} was not offered again: ${String(err)}`);
+          }
         }
       }
       if (ephemeral && this.live.get(botId) === ephemeral) this.endSession(botId);
@@ -1947,6 +1977,8 @@ export class BotRuntime {
     let errorCostUsd: number | undefined;
     // The turn's last assistant message: the text after its last tool call.
     let text = '';
+    // The event before this one was a message taken in.
+    let took = false;
     try {
       for (;;) {
         const next = await Promise.race([iterator.next(), timeout, stopped]);
@@ -1960,7 +1992,10 @@ export class BotRuntime {
           } catch {
             /* best effort */
           }
-          void Promise.resolve(iterator.return?.()).catch(() => undefined);
+          const closed = Promise.resolve(iterator.return?.()).catch(() => undefined);
+          // A message that came too late is cut from the conversation once the
+          // engine has ended (BrainAdapter.resumeAt).
+          if (open && open.added.size > 0) await Promise.race([closed, new Promise<void>((r) => { this.setTimer(r, ADDED_END_WAIT_MS); })]);
           return { ok: false, error: `the turn ran past ${Math.round(timeoutMs / 1000)}s`, timedOut: true };
         }
         if (next.done) break;
@@ -1971,12 +2006,23 @@ export class BotRuntime {
           const costUsd = ev.usage?.costUsd;
           return { ok: true, sessionId: ev.sessionId, text, ...(costUsd !== undefined ? { costUsd } : {}) };
         }
+        const justTook = took;
+        took = ev.type === 'input-taken';
         if (ev.type === 'input-open' && open) {
           open.open = true;
           this.pushWaiting();
         } else if (ev.type === 'input-taken') {
           const m = open?.added.get(ev.id);
-          if (m) m.taken = true;
+          const item = m ? this.deps.queue.get(m.wakeId) : null;
+          if (open && m && item) {
+            m.taken = true;
+            // What the bot writes, and is refused, from here on is for it.
+            const by = takeMarkRefusals(open.item.botId);
+            const together = justTook && by.size === 0;
+            if (!together) open.refused.push({ items: open.current.items, by });
+            open.current = { items: together ? [...open.current.items, item] : [item], since: this.now() };
+            text = '';
+          }
           this.pushWaiting();
         }
         if (ev.type === 'text-delta') text += ev.text;
@@ -2010,7 +2056,7 @@ export class BotRuntime {
     // Quitting: the item stays `running` on disk, so the next start marks it
     // interrupted (R8) instead of replaying it.
     if (this.disposed) return;
-    if (ended) this.settleAdded(botId, ended, outcome);
+    if (ended) this.settleAdded(profile, ended, outcome);
     const limitNotice = outcome === 'failed' || outcome === 'engine' ? usageLimitNoticeOf(message) : null;
     // The subscription refused a Claude bot's request: no retry changes
     // that. The bot parks and the owner is told to switch Bots to an API key
@@ -2050,11 +2096,7 @@ export class BotRuntime {
     } else if (outcome === 'done') {
       this.deps.queue.finish(item.id);
       this.lastError.delete(botId);
-      try {
-        ports.onTurnDone?.(profile, item);
-      } catch (err) {
-        console.warn(`[factory] after the turn of ${item.id}: ${String(err)}`);
-      }
+      this.turnDone(profile, item);
     } else if (outcome === 'interrupted') {
       this.deps.queue.interrupt(item.id);
       // Cut by the off switch: reported like a turn a quit cut (R8).

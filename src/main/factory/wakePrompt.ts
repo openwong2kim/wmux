@@ -133,8 +133,10 @@ const STARTED_BEFORE_MAX = 40;
 
 /** What a message sent again tells the bot (freshRun.ts): what its earlier
  *  turns on it started, by id and state. Pure. */
-export function sentAgainLines(started: readonly StartedItem[] | null, newConversation: boolean): string[] {
-  const lines = [newConversation
+export function sentAgainLines(started: readonly StartedItem[] | null, newConversation: boolean, added = false): string[] {
+  const lines = [added
+    ? 'You were given this message while you worked on the one before it, and that turn did not finish.'
+    : newConversation
     ? 'The owner sent you this message before, and sends it again to this new conversation because the earlier one could not do all of it.'
     : 'The owner sent you this message before, and sends it again because you could not do all of it then.'];
   if (!started) {
@@ -519,7 +521,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
         const a = input.answersCard;
         lines.push('', `It answers this card of yours, of which you see only the title (a routine of yours wrote it after it went to the web): read it before you answer, with room_read thread_id "${a.threadId}", since_seq ${a.seq - 1}, limit 1. This conversation then counts as having read outside text.`, fenceData(a.title, 'title'));
       }
-      if (r.fresh) lines.push('', ...sentAgainLines(input.startedBefore ?? null, input.newConversation === true));
+      if (r.fresh || r.takenBy) lines.push('', ...sentAgainLines(input.startedBefore ?? null, input.newConversation === true, !r.fresh));
       if (r.lead) {
         lines.push('', `The owner wrote to the ${group ? 'group' : 'room'} without naming a bot. It has you as its coordinator, so the message came to you`
           + (r.room ? ' (and to the bots waiting on the owner in this thread, which may be getting their answer)' : '')

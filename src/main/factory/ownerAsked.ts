@@ -114,7 +114,8 @@ export function ownerWordsOf(
 /** Whether `item` is the owner's own in `botId`'s 1:1, for Add now: a run
  *  they started by hand, or a message of theirs to that bot alone, in their
  *  words. `message`: its text, when it may be added to a turn: not one with
- *  photos, nor one sent again for a new conversation. Never throws. */
+ *  photos, nor one sent again for a new conversation or taken in before by a
+ *  turn that failed (its own turn is told what that one started). Never throws. */
 export function addNowOf(
   item: Pick<WakeItem, 'id' | 'workspaceId' | 'threadId' | 'reason'>,
   botId: string,
@@ -127,7 +128,7 @@ export function addNowOf(
   if (r.kind !== 'human' || r.suggestion || item.threadId !== dm) return null;
   const proof = ownerCardProof(item, writer);
   if (!proof || cardWakes(proof.cardId, wakes) === 'suggestion') return null;
-  return { message: r.fresh || writer?.get(item.workspaceId, proof.cardId)?.attachments?.length ? null : r.text };
+  return { message: r.fresh || r.takenBy || writer?.get(item.workspaceId, proof.cardId)?.attachments?.length ? null : r.text };
 }
 
 /** ownerWordsOf the wake `botId` runs now. */

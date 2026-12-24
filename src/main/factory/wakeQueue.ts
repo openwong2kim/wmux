@@ -129,6 +129,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       if (r.roomAnswerer !== undefined && !boundedId(r.roomAnswerer)) return null;
       if (r.suggestion !== undefined && !boundedId(r.suggestion)) return null;
       if (r.fresh !== undefined && !boundedId(r.fresh)) return null;
+      if (r.takenBy !== undefined && !boundedId(r.takenBy)) return null;
       return {
         kind: 'human',
         text: r.text,
@@ -141,6 +142,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
         ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
         ...(r.fresh !== undefined ? { fresh: r.fresh as string } : {}),
+        ...(r.takenBy !== undefined ? { takenBy: r.takenBy as string } : {}),
       };
     }
     case 'schedule':
@@ -566,6 +568,13 @@ export class WakeQueue implements WakeSinkApi {
   finishAdded(id: string, state: 'done' | 'interrupted'): WakeItem | null {
     return this.transition(id, ['queued'], (i) => {
       i.state = state;
+    });
+  }
+
+  /** The turn of wake `by` took the queued message in and did not finish. */
+  noteTakenBy(id: string, by: string): void {
+    this.transition(id, ['queued'], (i) => {
+      if (i.reason.kind === 'human') i.reason.takenBy = by;
     });
   }
 

@@ -38,6 +38,11 @@ export class OpenInput {
   /** The last message of the conversation before the result. */
   private last: string | null = null;
 
+  /** The turn has a message one that comes too late can be cut after. */
+  get begun(): boolean {
+    return this.last !== null;
+  }
+
   constructor(first: SdkUserMessage, private readonly saveMs = INPUT_SAVE_MS) {
     this.unread = [first];
   }

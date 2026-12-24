@@ -1478,14 +1478,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
             if (unreached) events = events.map((e): BrainEvent => (e.type === 'turn-end' ? { type: 'error', message: unreached, botTools: 'unreached', ...(e.usage ? { usage: e.usage } : {}) } : e));
           }
           for (const ev of events) {
-            if (ev.type === 'error' && execStartFailed() && !noTools) {
-              retryWithoutExec = true;
-              break outer;
-            }
             // The saved session does not hold the message it was to be resumed
             // at (it was not saved in time): resume at its end instead.
             if (ev.type === 'error' && resumedAt && !yielded && /no message found with message\.uuid/i.test(ev.message)) {
               retryAtEnd = true;
+              break outer;
+            }
+            if (ev.type === 'error' && execStartFailed() && !noTools) {
+              retryWithoutExec = true;
               break outer;
             }
             // A turn that errors before ANYTHING reached the renderer, on the
@@ -1534,8 +1534,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           }
           if (stopForTools || (input && result)) break;
           // Once the conversation is surely the one the turn keeps: a retry
-          // on a new one would lose a message written into this.
-          if (input?.ready && !opened && (yielded || (!resumingUnvalidated && !resumedAt))) {
+          // on a new one would lose a message written into this. And once it
+          // has a message of its own, to resume at when one comes too late.
+          if (input?.ready && input.begun && !opened && (yielded || (!resumingUnvalidated && !resumedAt))) {
             opened = true;
             this._input = input;
             yield { type: 'input-open' };
@@ -1543,7 +1544,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         }
         // Some SDK error paths end the stream without a `result` frame; make
         // sure the session id captured mid-stream survives for resume.
-        if (!retryFresh && state.sessionId) this._sessionId = state.sessionId;
+        // (A refused resume point may name a session claude never made.)
+        if (!retryFresh && !retryAtEnd && state.sessionId) this._sessionId = state.sessionId;
       } catch (err) {
         if (execStartFailed()) {
           retryWithoutExec = true;

@@ -5,6 +5,7 @@
 // FAKE_CLI_MODE=late: the result comes first; then a turn of its own starts
 // for it, which calls a tool, also once stdin is closed.
 // FAKE_CLI_MODE=old: no msg_lifecycle_v1.
+// FAKE_CLI_NO_MESSAGE=1: the message to resume at was never saved.
 // A tool call asks the PreToolUse hooks while stdin is open.
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -16,7 +17,7 @@ const write = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 const at = args.indexOf('--resume');
 const sessionId = at >= 0 ? args[at + 1] : 'sess-add';
 const resumeAt = args.find((a) => a.startsWith('--resume-session-at='))?.split('=')[1] ?? (args.includes('--resume-session-at') ? args[args.indexOf('--resume-session-at') + 1] : null);
-note({ start: { resumeAt } });
+note({ start: { resumeAt, resume: at >= 0 ? args[at + 1] : null } });
 const allowedAt = args.indexOf('--allowedTools');
 const tools = allowedAt >= 0 ? args[allowedAt + 1].split(',').filter(Boolean) : [];
 let hooks = [];
@@ -63,6 +64,7 @@ rl.on('line', (line) => {
   }
   if (msg.type !== 'user') return;
   note({ user: msg.message.content.map((c) => c.text ?? c.type).join('|'), uuid: msg.uuid ?? null, priority: msg.priority ?? null });
+  if (resumeAt && process.env.FAKE_CLI_NO_MESSAGE === '1') { write({ type: 'result', subtype: 'error_during_execution', session_id: sessionId, is_error: true, errors: [`No message found with message.uuid of: ${resumeAt}`], duration_ms: 1, duration_api_ms: 1, num_turns: 0, total_cost_usd: 0, usage: {} }); return; }
   if (n++ === 0) { init(); say('Working.', 'msg-1'); if (process.env.FAKE_CLI_ONE === '1') { say('Done.', 'msg-2'); result(); } return; }
   life(msg.uuid, 'queued');
   if (mode === 'take') { life(msg.uuid, 'started'); say('With yours.', 'msg-3'); result(); return; }
