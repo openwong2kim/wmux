@@ -105,4 +105,24 @@ describe('WorkspaceViewport under a rail page', () => {
     expect([seen.get('w1'), seen.get('w2')]).toEqual([true, true]);
     expect([covered.get('w1'), covered.get('w2')]).toEqual([true, true]);
   });
+
+  it('a workspace nobody looks at keeps its layout, unseen, while it holds a bot\'s own tab, tiles or not', () => {
+    const proto = Element.prototype as { scrollIntoView?: () => void };
+    const had = proto.scrollIntoView;
+    proto.scrollIntoView = vi.fn();
+    cleanups.unshift(() => { proto.scrollIntoView = had; });
+    const holding = (id: string, browserPartition: string): Workspace => ({
+      ...ws(id), rootPane: { type: 'leaf', id: `${id}-root`, surfaces: [{ id: `${id}-tab`, ptyId: '', surfaceType: 'browser', browserPartition }], activeSurfaceId: `${id}-tab` } as unknown as Workspace['rootPane'],
+    });
+    const style = (id: string) => { const s = (document.querySelector(`[data-panes="${id}"]`)?.parentElement as HTMLElement | undefined)?.style; return s && [s.display, s.visibility]; };
+    mount({ workspaces: [ws('w1'), ws('w2'), holding('bot', 'persist:wmux-bot-0000beef'), holding('own', 'persist:wmux-default')] });
+    expect([style('bot'), style('own'), style('w2')]).toEqual([['flex', 'hidden'], ['none', ''], ['none', '']]);
+    expect(seen.get('bot')).toBe(false);
+    act(() => useStore.setState({ activeWorkspaceId: 'bot' } as never));
+    expect(style('bot')).toEqual(['flex', '']);
+    act(() => useStore.setState({ appRoute: 'bots' } as never));
+    expect(style('bot')).toEqual(['flex', 'hidden']);
+    act(() => useStore.setState({ appRoute: 'workspaces', activeWorkspaceId: 'w1', multiviewIds: ['w1', 'w2'] } as never));
+    expect([style('bot'), style('own')]).toEqual([['flex', 'hidden'], undefined]);
+  });
 });
