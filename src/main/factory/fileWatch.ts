@@ -30,6 +30,7 @@ import { closedNameOf } from './connectedFolders';
 import type { FolderChanges } from './folderChanges';
 import { probeFolder, type ListedFile } from './folderProbe';
 import { inQuietHours, type RoutineStore } from './routines';
+import type { WakeSinkApi } from './triggerEngine';
 import type { WakeQueue } from './wakeQueue';
 
 export const FILE_WATCH = Object.freeze({
@@ -214,7 +215,8 @@ export interface FileWatchDeps {
   /** `<wmuxDir>/factory/file-watch`. */
   dir: string;
   routines: Pick<RoutineStore, 'list' | 'fireFiles' | 'pauseFiles'>;
-  wakes: () => Pick<WakeQueue, 'list'> | null;
+  /** Without `list` nothing is known of a wake, so none is made. */
+  wakes: () => (WakeSinkApi & Partial<Pick<WakeQueue, 'list'>>) | null;
   folder: (botId: string, folder: string) => WatchedFolder;
   /** What bots proposed and did, once it is read. */
   changes: () => Pick<FolderChanges, 'waitsIn' | 'placed'> | null;
@@ -390,7 +392,7 @@ export class FileWatch {
     const wakes = this.deps.wakes();
     const get = (): FilesRoutine | undefined => this.deps.routines.list().filter(isFiles).find((x) => x.id === id && x.state === 'active');
     const r = get();
-    if (s && wakes && r) {
+    if (s && wakes?.list && r) {
       const wake = s.batch && wakes.list({ botId: r.botId }).filter((w) => w.reason.kind === 'routine' && w.reason.routineId === id && w.reason.dueAt === s.batch?.dueAt).pop();
       const onItsWay = !!wake && (wake.state === 'queued' || wake.state === 'running' || wake.state === 'parked');
       if (s.batch && wake?.state === 'interrupted' && this.restarted.has(id)) {
