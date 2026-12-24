@@ -896,6 +896,21 @@ the user had in front gets it back once the action is done (Core
     but the browser goes behind. The taskbar or Alt+Tab gets it, and the guard
     leaves it in front then. What the person types in the moment before the
     front is back goes to the other program.
+- **When the user lends it only while away** (`awayMs`), the helper keeps the
+  time of the last input that was not its own (`OwnInputLedger.PersonIdle`),
+  read before each of its own, as `GetLastInputInfo` holds only the latest.
+  - With the person there, `allow` answers `front_not_allowed` before anything
+    is sent, and `refuse` works as with `neverFront`.
+  - While they are away, `GiveBack.RequireAway` asks again before every batch
+    of real input, every accessibility call and every change of the front.
+  - `AwayFront` remembers the window that was in front at the first action
+    after they left. At their first input it gives that window the front, if a
+    program an agent worked in has it: within 50 ms between two actions, or as
+    soon as the running one has stopped. `FrontKeeper` then watches for 3 s.
+    A helper that ends gives the front back as well.
+  - Limits: a single press of theirs during an accessibility call reads as the
+    call's own; the next one counts. Their first key can still go to the
+    agent's program.
 
 ## Measuring background clicks
 

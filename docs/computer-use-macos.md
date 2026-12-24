@@ -414,6 +414,26 @@ action that needs more answers `front_not_allowed`):
 Clicks and keys are also refused for a window of the app the person has in
 front when another of its windows has the focus.
 
+## Only while the person is away
+
+With `awayMs` (protocol) the helper answers `front_not_allowed` while the
+person used the keyboard or the mouse within that time: for `openApp`, and
+for input that may be real (`foreground: 'allow'`). Background input goes on.
+
+- **Whose input it is.** The HID idle time holds only the latest input, and a
+  posted event can reset it. So it is read before every post, for keys and
+  pointer apart, and input that no post explains is the person's
+  (`PersonInput` in ComputerUseCore). It needs no further permission.
+- **When they come back.** It is asked again before every key, chunk of text,
+  click and scroll notch, and before an app is brought forward. After real
+  input the agent's app stays in front, so `AwayFront` remembers the app and
+  window the person left and gives them the front at their first input: within
+  50 ms between two actions, or as soon as the running one has stopped.
+- **Limits.** Typing of theirs while the helper itself is typing shows only
+  when that ends; a moved mouse shows at once. An app that comes forward
+  again later is not sent back. A step that has begun to bring an app forward
+  finishes that (half a second at most) before it stops.
+
 ## openApp
 
 `openApp { app }` is an optional method (protocol `OPTIONAL_HELPER_METHODS`),
