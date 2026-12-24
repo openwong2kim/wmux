@@ -145,6 +145,8 @@ export function answerWithoutQuestion(body: string, marks: CardMarks | undefined
  *  into today's as if it were clean. */
 export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
+  // Such words never reach this bot, whichever conversation it is in.
+  if ((s.signedIn || s.maybeSignedIn) && signedInStaysOut(botId)) return 'signedIn';
   const m = marks.get(botId);
   if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
   if (s.conversation === ids.get(botId)) return null;
@@ -197,8 +199,26 @@ export function wordsHeldBack(botId: string, s: CardMarks | undefined): boolean 
   return cardMarkNews(botId, s) !== null || (maybeSignedInWords(botId, s) && !maybeSignedInNoted(botId));
 }
 
+let staysOut: ((botId: string) => boolean) | null = null;
+
+/** Which bots are kept from a signed-in task's data altogether: those whose
+ *  engine searches the web by itself (shared/bot.ts botWebApart). */
+export function setSignedInStaysOut(fn: ((botId: string) => boolean) | null): void {
+  staysOut = fn;
+}
+
+export function signedInStaysOut(botId: string): boolean {
+  try {
+    return staysOut?.(botId) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The bot was shown words with these marks. */
 export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
+  // Left out wherever words are shown to it (cardMarkNews).
+  if (signedInStaysOut(botId)) return;
   if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
 }
 
@@ -346,6 +366,7 @@ export function __resetConversationMarksForTesting(): void {
   ofWake.clear();
   maybeSignedIn.clear();
   refusedBy.clear();
+  staysOut = null;
   routineOwn.clear();
   maybeOfWake.clear();
   listener = null;

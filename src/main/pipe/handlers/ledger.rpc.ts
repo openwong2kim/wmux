@@ -23,7 +23,7 @@ import { LEDGER_SUMMARY_MAX_BYTES, truncateHead, type TaskLedger } from '../../.
 import { reportOnEndedTask } from '../../factory/endedTaskReport';
 import type { NoChangesVerdict } from '../../factory/noChangesCheck';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
-import { conversationSignedIn, markConversation, signedInRefusal } from '../../factory/conversationMarks';
+import { conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 
 type GetWindow = () => BrowserWindow | null;
 
@@ -198,7 +198,11 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     const row = res.entry;
     const wrote = res.ok && res.noop !== true;
     const reported = (!!row?.summary && !(wrote && text(params.summary))) || (!!row?.evidence && !(wrote && params.evidence !== undefined)) || !!row?.gate?.tail;
-    if (ctx?.bot && row && taskSignedIn(row) && reported) markConversation(ctx.bot.botId, 'signedIn');
+    // Not to a bot whose engine searches the web by itself (webApart.ts): its
+    // row comes back without what the worker wrote.
+    const apart = !!ctx?.bot && !!row && taskSignedIn(row) && signedInStaysOut(ctx.bot.botId);
+    if (apart) res.entry = withoutReport(row);
+    else if (ctx?.bot && row && taskSignedIn(row) && reported) markConversation(ctx.bot.botId, 'signedIn');
     if (!res.ok) {
       refusedOnOwnTask(ledgerOf().get(taskId));
       // A worker that named a task that is not its own is told which one is.

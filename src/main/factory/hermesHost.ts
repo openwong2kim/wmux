@@ -49,6 +49,7 @@ import {
   type ProcessInfo,
 } from './hermesEngine';
 import { readHermesInstall, type HermesInstall, type HermesInstallRead } from './hermesInstall';
+import { markHermesWebUse } from './webApart';
 
 /** How long the owner has to answer a Hermes permission card (Hermes's own
  *  approvals.timeout, 300 s, is the backstop behind it). */
@@ -479,6 +480,7 @@ export class HermesHost {
         return approvals.askNativeTool(binding, req, { timeoutMs: HERMES_PERMISSION_TIMEOUT_MS, signal });
       },
       toolAllowed: hermesToolAllowed,
+      toolStarted: (name) => markHermesWebUse(binding.botId, name),
       mcpFix: hermesHomeLine(this.deps.platform ?? process.platform, this.env(), HERMES_MCP_FIX_COMMAND) ?? HERMES_MCP_FIX_COMMAND,
       mcpReady: (token, since) => waitForCommanderTokenUse(token, since, MCP_READY_MS),
       unsettled: () => {
