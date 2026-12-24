@@ -50,6 +50,28 @@ describe('typing into an in-app tab', () => {
     expect(p.send.mock.calls.filter(([m]) => String(m).startsWith('Input.'))).toEqual([]);
   });
 
+  it('takes back what waits for a key that was stopped, and gives no key', async () => {
+    const p = page();
+    p.page.stopIfHeld = () => { throw new Error('taken over'); };
+    await expect(pressPageKey(p.page, { cdp: {}, keyCode: 'a', modifiers: ['meta'] })).rejects.toThrow('taken over');
+    expect(p.contents.sendInputEvent).not.toHaveBeenCalled();
+    const scripts = p.send.mock.calls.filter(([m]) => m === 'Runtime.evaluate').map(([, q]) => String((q as { expression: string }).expression));
+    // Run as the page would: what listened for the key is gone, and an ordinary key never sets it off.
+    const listeners: Array<[string, (e: object) => void]> = [];
+    const world = { wmuxKeyOff: undefined as undefined | (() => void) };
+    const execCommand = vi.fn();
+    const run = (js: string) => new Function('globalThis', 'addEventListener', 'removeEventListener', 'document', 'setTimeout', js)(world,
+      (type: string, fn: (e: object) => void) => listeners.push([type, fn]),
+      (type: string, fn: unknown) => { const i = listeners.findIndex(([t, f]) => t === type && f === fn); if (i >= 0) listeners.splice(i, 1); }, { execCommand }, () => 0);
+    const [listen, off] = scripts.slice(-2);
+    run(listen);
+    expect(listeners.length).toBeGreaterThan(0);
+    for (const [type, fn] of [...listeners]) if (type === 'keydown') fn({ metaKey: false });
+    expect(execCommand).not.toHaveBeenCalled();
+    run(off);
+    expect(listeners).toEqual([]);
+  });
+
   it('a key that types nothing sends no character', async () => {
     const p = page();
     await pressPageKey(p.page, { cdp: {}, keyCode: 'Tab', modifiers: [] });

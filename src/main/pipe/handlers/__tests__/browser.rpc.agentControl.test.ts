@@ -362,6 +362,8 @@ describe('an action the user stops while it runs', () => {
         // The one move a stopped drag still makes is back to where it began, right before the release.
         const undo = method === 'browser.drag.cdp' && after.join() === 'mouseMoved,mouseReleased';
         expect(undo ? [] : after.filter((type) => !ENDS.includes(type)), `step ${at}: ${inputs.join(' ')}`).toEqual([]);
+        // A finger that is down is taken off, and the caller told: no tap, no drop.
+        if (params['touch'] && after.length > 0) expect([after, res.ok], `step ${at}: ${inputs.join(' ')}`).toEqual([['touchCancel'], false]);
         const count = (type: string) => inputs.filter((i) => i === type).length;
         expect(count('mousePressed') - count('mouseReleased'), `step ${at}: ${inputs.join(' ')}`).toBe(0);
         expect(count('touchStart') - count('touchEnd') - count('touchCancel'), `step ${at}: ${inputs.join(' ')}`).toBe(0);
@@ -383,6 +385,44 @@ describe('an action the user stops while it runs', () => {
     expect(calls.slice(-4).map(([m, p]) => (m === 'Runtime.evaluate' ? String(p['expression']).slice(0, 30) : `${String(p['type'])} ${String(p['x'])},${String(p['y'])}`))).toEqual([
       "void addEventListener('click',", 'mouseMoved 10,10', 'mouseReleased 10,10', "removeEventListener('click', w",
     ]);
+    // Each has a guard of its own, or one of two at once would stay in the page.
+    const guard = () => /window\.__wmuxNoClick\d+/.exec(String((mockWebContents.debugger.sendCommand.mock.calls as unknown as Array<[string, Record<string, unknown>]>).slice(-1)[0][1]['expression']))?.[0];
+    const first = guard();
+    expect(first).toBeDefined();
+    await run('browser.drag.cdp', drag, last, (c) => { c.apply(TAB.surfaceId, 'takeOver'); });
+    expect(guard()).not.toBe(first);
+  });
+
+  it('a named tab taken over and handed back while it wakes: the action does not start', async () => {
+    const { router, control, cdp, unregister } = setup();
+    unregister(); // discarded
+    cdp.ensureAwake.mockImplementation((async () => {
+      control.apply(TAB.surfaceId, 'takeOver');
+      control.apply(TAB.surfaceId, 'handBack');
+      cdp.getTarget.mockReturnValue(SURFACE);
+      return SURFACE;
+    }) as never);
+    mockWebContents.debugger.sendCommand.mockClear();
+    const res = await router.dispatch({ id: 'w', method: 'browser.click.cdp', params: { ...TAB, x: 1, y: 1 } });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain('BROWSER_USER_IN_CONTROL');
+    expect(mockWebContents.debugger.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('navigates the tab the call came in for, or none: never one that is the default only by then', async () => {
+    const { router, cdp } = setup();
+    const other = { ...SURFACE, surfaceId: 'tab-2' };
+    let gone = false;
+    cdp.getTarget.mockImplementation(((id?: string) => (id ? (id === SURFACE.surfaceId && !gone ? SURFACE : null) : gone ? other : SURFACE)) as never);
+    const loadURL = vi.fn(async () => undefined);
+    Object.assign(mockWebContents, { loadURL, once: vi.fn(), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() });
+    sendToRendererMock.mockClear();
+    // The first tab closes while the address is looked at.
+    cdp.withAutomationLease.mockImplementation(async (_s: string, fn: () => Promise<unknown>) => { gone = true; return fn(); });
+    const res = await router.dispatch({ id: 'n', method: 'browser.navigate', params: { workspaceId: 'ws-a', url: 'https://93.184.216.34/' } });
+    expect(res.ok, JSON.stringify(res)).toBe(false);
+    expect(loadURL).not.toHaveBeenCalled();
+    expect(sendToRendererMock).not.toHaveBeenCalledWith(expect.anything(), 'browser.navigate', expect.anything());
   });
 
   it('leaves a script that failed alone once the user has stopped the action', async () => {

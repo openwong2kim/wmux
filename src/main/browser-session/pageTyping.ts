@@ -174,7 +174,8 @@ const DRAW_MS = 100;
 const keySeenJs = (ms: number, edit: string | undefined): string => `void (globalThis.wmuxKeySeen = new Promise((done) => {
   let had = false;
   const down = () => { had = true; };
-  const edit = (e) => { if (!e.defaultPrevented) document.execCommand('${edit ?? ''}'); };
+  // For the key that was given, never for one the person presses meanwhile.
+  const edit = (e) => { if (e.metaKey && !e.defaultPrevented) document.execCommand('${edit ?? ''}'); };
   const end = (seen) => {
     removeEventListener('keydown', down, true);
     removeEventListener('keyup', up, true);
@@ -182,6 +183,7 @@ const keySeenJs = (ms: number, edit: string | undefined): string => `void (globa
     done(seen);
   };
   const up = () => end(true);
+  globalThis.wmuxKeyOff = () => end(false);
   addEventListener('keydown', down, true);
   addEventListener('keyup', up, true);
   ${edit ? "addEventListener('keydown', edit);" : ''}
@@ -241,7 +243,13 @@ export function pressPageKey(page: TypingPage, key: PageKey, holdMs = 0): Promis
         pressing.delete(contents);
       }
     };
-    page.stopIfHeld();
+    try {
+      page.stopIfHeld();
+    } catch (stopped) {
+      // No key comes: what waits for it must not act on the person's next one.
+      await send('Runtime.evaluate', { expression: 'globalThis.wmuxKeyOff?.()', contextId }).catch(() => undefined);
+      throw stopped;
+    }
     let had: unknown;
     let timedOut = false;
     const menuBack = keepFromMenu(contents);

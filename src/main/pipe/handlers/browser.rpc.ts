@@ -1273,17 +1273,21 @@ async function sendInput(wc: WebContents, method: string, params: Record<string,
   return wc.debugger.sendCommand(method, viewInput(wc, method, params));
 }
 
+let undoneDrags = 0;
+
 /**
  * Ends a drag that must not go on: back to where it was picked up, so that a
  * page that follows the pointer drops nothing elsewhere, and let go there
  * without the click a press and a release on one element would make.
  */
 async function undoDrag(wc: WebContents, from: Point): Promise<void> {
+  // Its own: two drags may be undone at once, and each takes away what it put in.
+  const guard = `window.__wmuxNoClick${++undoneDrags}`;
   const raw = (method: string, params: Record<string, unknown>) => wc.debugger.sendCommand(method, viewInput(wc, method, params)).catch(() => undefined);
-  await raw('Runtime.evaluate', { expression: `void addEventListener('click', window.__wmuxNoClick = (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true)` });
+  await raw('Runtime.evaluate', { expression: `void addEventListener('click', ${guard} = (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true)` });
   await raw('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y, button: 'left', buttons: 1 });
   await raw('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x, y: from.y, button: 'left', buttons: 0, clickCount: 1 });
-  await raw('Runtime.evaluate', { expression: `removeEventListener('click', window.__wmuxNoClick, true); delete window.__wmuxNoClick` });
+  await raw('Runtime.evaluate', { expression: `removeEventListener('click', ${guard}, true); delete ${guard}` });
 }
 
 /** The same for touch: a finger that is down when the user stops the action is
@@ -2791,10 +2795,12 @@ export function registerBrowserRpc(
   // and guarantees one decision — and at most one audit entry — per RPC.
   const registerLeased = (
     method: Parameters<RpcRouter['register']>[0],
+    // `resolved`: the live tab the call came in for, the one its stop is watched on.
     handler: (
       params: Record<string, unknown>,
       scope: string | undefined,
       ctx?: RpcContext,
+      resolved?: string,
     ) => Promise<unknown>,
     // #517 backend fork: what to do when no builtin target resolves while the
     // backend is 'external'. Default is the fail-closed contract error; the
@@ -2830,15 +2836,20 @@ export function registerBrowserRpc(
       // The person on their phone is not an agent: a tab they paused or took
       // over is theirs to use.
       const control = ctx?.person ? undefined : agentControl;
+      // From before the wake below: the user can take a named tab over and hand
+      // it back while it is made.
+      const named = surfaceId ? control?.watch(surfaceId) : undefined;
       const resolved = await resolveTargetSurface(surfaceId, scope, method, control ?? null);
       // The user paused or took over this tab: refuse before the lease, so the
       // refused call never lights the "agent is driving" marker either.
       const userHold = resolved ? control?.refusal(resolved, method) : null;
       if (userHold) throw userHold;
+      const early = named?.();
+      if (early) throw early;
       // A named tab that has not registered yet can be taken over all the same.
       const watched = resolved ?? surfaceId;
-      const stopped = watched ? control?.watch(watched) : undefined;
-      const run = () => (stopped ? stoppedInCall.run(stopped, () => handler(params, scope, ctx)) : handler(params, scope, ctx));
+      const stopped = named ?? (watched ? control?.watch(watched) : undefined);
+      const run = () => (stopped ? stoppedInCall.run(stopped, () => handler(params, scope, ctx, resolved ?? undefined)) : handler(params, scope, ctx, resolved ?? undefined));
       if (!resolved) {
         if (backend() === 'external') {
           if (externalFallback) return externalFallback(params);
@@ -4370,10 +4381,12 @@ export function registerBrowserRpc(
     }
     return params['url'];
   };
-  registerLeased('browser.navigate', async (params, scope, ctx) => {
+  registerLeased('browser.navigate', async (params, scope, ctx, watched) => {
     const navUrl = requireNavigateUrl(params);
     await validateUrl(navUrl, 'browser.navigate', navigationPolicy());
-    const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : undefined;
+    // The tab the call came in for, whose stop is watched, also when the wait
+    // above made another one the default.
+    const surfaceId = typeof params['surfaceId'] === 'string' ? params['surfaceId'] : watched;
 
     // Asked again after the wait above: a bot's tab may have loaded meanwhile.
     const refused = ctx?.browserWorker ? null : botTabRefusal('browser.navigate', params, ctx);
@@ -4382,8 +4395,7 @@ export function registerBrowserRpc(
 
     // Try CDP direct navigation first
     const target = webviewCdpManager.getTarget(surfaceId, scope);
-    // It may be another tab than the one the call came in for, or one that has
-    // only just registered.
+    // It may be one that has only just registered.
     const held = target && !ctx?.person && agentControl?.refusal(target.surfaceId, 'browser.navigate');
     if (held) throw held;
     if (target) {
