@@ -144,6 +144,7 @@ describe('BotSettingsPage', () => {
     await choose('[data-testid="bots-profile-workers-engine"]', 'codex');
     await type('[data-testid="bots-profile-worker-model"] input[role="combobox"]', 'gpt-5');
     await act(async () => q<HTMLButtonElement>('[data-testid="bot-commands-switch"]')!.click());
+    await act(async () => q<HTMLButtonElement>('[data-testid="bot-web-switch"]')!.click());
     // Nothing is sent before Save.
     expect(update).not.toHaveBeenCalled();
     expect(setAvatar).not.toHaveBeenCalled();
@@ -159,6 +160,7 @@ describe('BotSettingsPage', () => {
       budget: { maxTurnsPerHour: 8, maxTurnsPerDay: 50, maxConcurrentWorkers: 2 },
       engine: { kind: 'claude-sdk', model: 'sonnet', effort: 'high' },
       workerAgent: { agent: 'codex', model: 'gpt-5' },
+      web: true,
     });
     expect(setAvatar).toHaveBeenCalledWith(ID, PNG);
     expect(commands.setEnabled).toHaveBeenCalledWith({ botId: ID, enabled: false });

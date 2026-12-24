@@ -810,8 +810,10 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   bot's folder picker and wording), **Engine** (the engine picker with its
   readiness, as below; Thinks on: model combobox and effort Select, or the
   Hermes model as text), **Work** (workers run on, worker model and effort,
-  the commands switch with its log and rules, Look around (below), Who can ask
-  (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
+  the commands switch with its log and rules, Search the web (a switch, on a
+  bot on Claude only, on for a new bot; off, its hint starts with one line
+  that offers it; its hint says that queries leave this computer and the
+  limits, the rest behind Show more), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,
@@ -1172,6 +1174,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   again" line, so the card reads as done and takes no second use; a refusal
   shows main's reason in red under the button. A Bots conversation shown
   read-only (the bots are off) does not draw the button.
+- **Web sources:** a card a bot wrote after searching the web carries up to 8
+  of the pages its searches returned, those it links first: one 11px muted
+  line under the bubble, "Sources" and the first three site names as links in
+  `--text-sub` (the page's title and address on hover), then "5 more", which
+  shows the rest in place. A card that links none of them ("Still looking")
+  has none; when no card does, the turn's last card gets them. The first run,
+  Add bot and Add team say in one 11px muted line that new bots can search
+  the web and that queries leave this computer.
 - **A bot held back in its conversation:** after a turn in which a bot was
   refused something because its conversation has read outside text or
   signed-in data, one system card says so and takes one secondary **Run it in
