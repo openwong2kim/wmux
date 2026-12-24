@@ -271,6 +271,10 @@ describe('installLifecycleIntegrations — the Codex native form', () => {
     expect(getNotify(parseConfig(readConfig(), 'toml'))?.[0]).toBe('node');
     expect(out.codexNative).toMatchObject({ notify: null, hooks: path.join(hooksDir, codexNativeBasename()) });
     expect(out.codexNative.reason).toContain('approve');
+    // Still in use, so a newer build still replaces it.
+    const newer = fakeExecutable(home, { owned: true, line: 'a newer build' });
+    installLifecycleIntegrations(pathsWith(newer), { codexVersionOutput: VERSION_OK });
+    expect(fs.readFileSync(path.join(hooksDir, codexNativeBasename())).equals(fs.readFileSync(newer))).toBe(true);
   });
 
   it('upgrades an existing node install in place, and is idempotent after', async () => {

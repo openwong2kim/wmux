@@ -485,7 +485,10 @@ function prepareCodexNative(paths: LifecycleIntegrationPaths, selfTestTimeoutMs?
   if (!codexConfig || !fs.existsSync(codexConfig)) return { copy: null, hooks: null, notify: null, reason: 'Codex is not set up' };
   // One choice for every agent's entries (`wmux setup-hooks --runtime node`).
   if (readClaudeRuntime(path.dirname(spec.destinationPath)) === 'node') {
-    return { copy: null, hooks: null, notify: null, reason: 'node was chosen with `wmux setup-hooks --runtime node`', runtimeNode: true };
+    // Hooks that stay on the copy (see registerCodexHooks) still get its newer builds.
+    const hooks = writtenHooksNative(codexConfig);
+    const copy = hooks && normalizePath(hooks) === normalizePath(spec.destinationPath) ? installLifecycleAsset(spec) : null;
+    return { copy, hooks: null, notify: null, reason: 'node was chosen with `wmux setup-hooks --runtime node`', runtimeNode: true };
   }
   const copy = installLifecycleAsset(spec);
   // Never run a file wmux does not own (no marker): it is not wmux's copy.
