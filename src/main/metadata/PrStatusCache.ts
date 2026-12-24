@@ -54,6 +54,9 @@ interface GhPrViewJson {
   }> | null;
 }
 
+/** Conclusions that are a failure, as in GhPrReviewService. CANCELLED is kept apart. */
+export const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['FAILURE', 'TIMED_OUT', 'ERROR', 'STARTUP_FAILURE', 'ACTION_REQUIRED', 'STALE']);
+
 /** Map a gh JSON payload onto the frozen PrStatus shape. Exported for tests. */
 export function mapGhPrView(json: GhPrViewJson): PrStatus | null {
   if (typeof json.number !== 'number' || typeof json.url !== 'string') return null;
@@ -65,22 +68,31 @@ export function mapGhPrView(json: GhPrViewJson): PrStatus | null {
     : 'open';
 
   let checks: PrStatus['checks'] = null;
+  let cancelledAlone: PrStatus['cancelled'];
   const rollup = json.statusCheckRollup;
   if (Array.isArray(rollup) && rollup.length > 0) {
     let failing = false;
+    let cancelled = false;
     let pending = false;
+    // A pending check that is not waiting for a person.
+    let running = false;
     for (const c of rollup) {
       const conclusion = (c.conclusion ?? c.state ?? '').toUpperCase();
       const status = (c.status ?? '').toUpperCase();
-      if (conclusion === 'FAILURE' || conclusion === 'TIMED_OUT' || conclusion === 'CANCELLED' || conclusion === 'ERROR') {
+      if (FAILED_CONCLUSIONS.has(conclusion)) {
         failing = true;
+      } else if (conclusion === 'CANCELLED') {
+        cancelled = true;
       } else if (conclusion === 'PENDING' || (status && status !== 'COMPLETED')) {
         pending = true;
+        if (status !== 'WAITING') running = true;
       }
     }
-    checks = failing ? 'failing' : pending ? 'pending' : 'passing';
+    checks = failing || cancelled ? 'failing' : pending ? 'pending' : 'passing';
+    if (cancelled && !failing) cancelledAlone = running ? 'running' : 'settled';
   }
   const status: PrStatus = { number: json.number, state, checks, url: json.url };
+  if (cancelledAlone) status.cancelled = cancelledAlone;
   if ((json.mergeable ?? '').toUpperCase() === 'CONFLICTING') status.conflicting = true;
   if (typeof json.headRefOid === 'string' && /^[0-9a-f]{7,64}$/i.test(json.headRefOid)) status.headSha = json.headRefOid;
   return status;
