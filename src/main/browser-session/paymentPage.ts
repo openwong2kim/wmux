@@ -97,6 +97,9 @@ export function cardFieldsIn(root: Document): { card: 'none' | 'empty' | 'filled
 const CARD_FIELDS_JS = `(${String(cardFieldsIn)})(document)`;
 /** One read's limit: a page that does not answer is not clicked either. */
 const READ_MS = 1_500;
+/** For a frame of another site, beside the page's own: well inside what a press
+ *  waits for all of this, or one busy advert would stop every press. */
+const OTHER_READ_MS = 700;
 
 export interface PaymentPageSource {
   /** The addresses of every frame in the page, the page's own included. */
@@ -110,14 +113,34 @@ export interface PaymentPageSource {
 
 const UNKNOWN = { found: 'unknown' as const, ageMs: 0 };
 
+/** Whether a frame has a place on its page a person could see, now or by
+ *  scrolling down: a shop may keep an empty card form ready beside the page. */
+async function frameShows(page: CdpSend, frameId: string): Promise<boolean> {
+  try {
+    const { backendNodeId } = (await page('DOM.getFrameOwner', { frameId })) as { backendNodeId: number };
+    const [box, layout] = await Promise.all([page('DOM.getBoxModel', { backendNodeId }), page('Page.getLayoutMetrics')]) as [
+      { model: { border: number[]; width: number; height: number } }, { cssLayoutViewport: { clientWidth: number } }];
+    const { border: [left], width, height } = box.model;
+    return width > 10 && height > 10 && left + width > 0 && left < layout.cssLayoutViewport.clientWidth;
+  } catch (err) {
+    // Without a box it is not drawn. Anything else is not known: taken as shown.
+    return !/box model/i.test(err instanceof Error ? err.message : String(err));
+  }
+}
+
 /** A frame of another site, and the frames of its own in the same process. */
-async function readOther(send: CdpSend): Promise<Array<{ value: unknown } | { unreachable: string }>> {
-  const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('late')), READ_MS).unref?.(); });
+async function readOther(page: CdpSend, send: CdpSend): Promise<Array<{ value: unknown } | null>> {
+  const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('late')), OTHER_READ_MS).unref?.(); });
   const read = async () => {
     const worlds = new FrameWorlds(send);
     const top = ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
     const ids = [top, ...(await listChildFrames(send)).map((f) => f.frameId)];
-    return Promise.all(ids.map((id) => evaluateInFrame(send, worlds, id, CARD_FIELDS_JS, undefined, READ_MS)));
+    const [seen, ...read] = await Promise.all([frameShows(page, top), ...ids.map((id) => evaluateInFrame(send, worlds, id, CARD_FIELDS_JS, undefined, OTHER_READ_MS).catch(() => null))]);
+    return read.flatMap((r) => {
+      if (!r || !('value' in r)) return [];
+      const value = r.value as ReturnType<typeof cardFieldsIn>;
+      return [seen || value.card !== 'empty' ? r : { value: { ...value, card: 'none' as const } }];
+    });
   };
   return Promise.race([read(), late]);
 }
@@ -125,13 +148,14 @@ async function readOther(send: CdpSend): Promise<Array<{ value: unknown } | { un
 /** `ageMs`: how long the page has been there. `filled`: a card field holds something. `unknown`: the page itself could not
  *  be read. A child frame that cannot be read is judged by its address alone. */
 export async function paymentPageOf(page: PaymentPageSource): Promise<{ found: 'none' | 'payment' | 'filled' | 'unknown'; ageMs: number }> {
+  const reading = Promise.all((page.others ?? []).map((send) => readOther(page.send, send).catch(() => [])));
   try {
     const top = await evaluateInFrame(page.send, page.worlds, await page.topFrameId(), CARD_FIELDS_JS, undefined, READ_MS);
     if ('unreachable' in top) return UNKNOWN;
     const { ageMs } = top.value as ReturnType<typeof cardFieldsIn>;
     const children = await Promise.all((await listChildFrames(page.send)).map((f) =>
       evaluateInFrame(page.send, page.worlds, f.frameId, CARD_FIELDS_JS, f.loaderId, READ_MS).catch(() => null)));
-    const others = await Promise.all((page.others ?? []).map((send) => readOther(send).catch(() => [])));
+    const others = await reading;
     const read = [top, ...children, ...others.flat()].flatMap((c) => (c && 'value' in c ? [c.value as ReturnType<typeof cardFieldsIn>] : []));
     if (read.some((r) => r.card === 'filled')) return { found: 'filled', ageMs };
     const addresses = [...page.addresses(), ...read.flatMap((r) => r.frames)];

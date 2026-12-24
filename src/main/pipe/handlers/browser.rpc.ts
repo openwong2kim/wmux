@@ -126,7 +126,7 @@ import { navigationPolicyOptions, type NavigationPolicyOptions } from '../../../
 import { isPasteKey, parsePageKey } from './cdpKeys';
 import { botPagesSupported } from '../../browser-session/BotPages';
 import { addressWithoutQuery } from '../../../shared/botPages';
-import { maskedWorldsOf, readsMasked, withoutTypedText } from '../../browser-session/maskedReads';
+import { asksWhatIsTyped, maskedWorldsOf, NO_PICTURE, readsMasked, withoutTypedAddress } from '../../browser-session/maskedReads';
 import { frameSessionsOf, insertPageText, pressPageKey, type TypingPage } from '../../browser-session/pageTyping';
 import {
   BROWSER_TABS_ACTIONS,
@@ -2451,6 +2451,11 @@ export function registerBrowserRpc(
     return new Error(`${method}: BROWSER_NOT_OWNED: that tab is a bot's own. Do not retry; use a tab from browser_tabs list.`);
   };
 
+  /** The live pages of the bot a worker works for. */
+  const botPagesNow = (grant: BrowserWorkerGrant): WebContents[] => webviewCdpManager.listTargets()
+    .filter((t) => webviewCdpManager.botOfTab?.(t.surfaceId) === grant.botId)
+    .flatMap((t) => webContents.fromId(t.webContentsId) ?? []);
+
   const router: Pick<RpcRouter, 'register'> = {
     register: (method, handler) =>
       rawRouter.register(method, (params, ctx) => {
@@ -2466,7 +2471,13 @@ export function registerBrowserRpc(
               if (method !== 'browser.tabs') throw err;
               return { answer: browserTabsError('BROWSER_TABS_SCOPE_REFUSED', err instanceof Error ? err.message : String(err)) };
             })
-            .then((own) => ('answer' in own ? own.answer : handler(own.params, ctx)));
+            .then((own) => {
+              if ('answer' in own) return own.answer;
+              const asked = [own.params['selector'], own.params['source'], own.params['target']].some((s) => typeof s === 'string' && asksWhatIsTyped(s));
+              if (asked && botPagesNow(ctx.browserWorker as BrowserWorkerGrant).some(readsMasked)) throw new Error(`${method}: BROWSER_FIELD_MASKED: the user had this page open, so a selector cannot ask what a field holds. Use a ref from browser_snapshot.`);
+              return handler(own.params, ctx);
+            })
+            .then((answer) => withoutTypedAddress(answer, botPagesNow(ctx.browserWorker as BrowserWorkerGrant)));
         }
         const answerRefused = (refused: Error): Promise<unknown> => (method === 'browser.tabs'
           ? Promise.resolve(browserTabsError('BROWSER_TABS_SCOPE_REFUSED', refused.message))
@@ -2921,7 +2932,8 @@ export function registerBrowserRpc(
   // not wait on (or fail with) the CDP domain enable.
   // A bot's page a person has: ordinary tabs are as before.
   const personHas = (surfaceId: string): boolean => !!webviewCdpManager.botOfTab?.(surfaceId) && agentControl?.get(surfaceId).mode === 'user';
-  captureManager.personHolds = (webContentsId) => webviewCdpManager.listTargets().some((t) => t.webContentsId === webContentsId && personHas(t.surfaceId));
+  captureManager.personHolds = (webContentsId) => readsMasked(webContents.fromId(webContentsId))
+    || webviewCdpManager.listTargets().some((t) => t.webContentsId === webContentsId && personHas(t.surfaceId));
   webviewCdpManager.setDialogNoteSink?.((webContentsId, note) => captureManager.noteDialog(webContentsId, note));
   webviewCdpManager.setCaptureAttach((webContentsId) => {
     void captureManager.ensure(webContentsId).catch(() => {
@@ -3117,10 +3129,14 @@ export function registerBrowserRpc(
     // unbounded read would strand both.
     const run = async (): Promise<unknown> => {
       if (readsMasked(wc)) {
-        const send = cdpSendOf(wc);
-        const top = ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
-        const read = await evaluateInFrame(send, maskedWorldsOf(wc, send), top, expression);
-        return 'value' in read ? read.value : null;
+        try {
+          const send = cdpSendOf(wc);
+          const top = ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
+          const read = await evaluateInFrame(send, maskedWorldsOf(wc, send), top, expression);
+          return 'value' in read ? read.value : null;
+        } catch {
+          return null;
+        }
       }
       try {
         const cdpResult = (await wc.debugger.sendCommand('Runtime.evaluate', {
@@ -5237,69 +5253,68 @@ export function registerBrowserRpc(
 
     const wc = webContents.fromId(target.webContentsId);
     if (!wc || wc.isDestroyed()) throw new Error('browser.screenshot: WebContents unavailable');
-    const picture = async () => {
+    // Hiding what was typed would miss some of it (a page's own animations, parts it keeps closed).
+    if (readsMasked(wc)) throw new Error(NO_PICTURE);
 
-      if (typeof selector === 'string') {
-        return captureElement(wc, selector, { jpeg: wantsJpeg, quality, scale });
-      }
+    if (typeof selector === 'string') {
+      return captureElement(wc, selector, { jpeg: wantsJpeg, quality, scale });
+    }
 
-      // CDP first — it is the only path that supports captureBeyondViewport.
-      // But its compositor-path capture is unreliable for <webview> guests
-      // (#529): the command can wait forever on a frame that never comes, and
-      // WHICH visibility state hangs varies by machine/GPU session (measured
-      // both "hidden hangs" and "visible hangs" on the same box). So the call
-      // is bounded, with Electron's capturePage() — a different, synchronous
-      // readback path — as the fallback.
-      const cdpCapture = wc.debugger
-        .sendCommand('Page.captureScreenshot', {
-          format: 'png',
-          ...(fullPage && { captureBeyondViewport: true }),
-        })
-        // The abandoned promise may settle (or reject on detach) long after the
-        // timeout below — never let it surface as an unhandled rejection.
-        .catch(() => null);
-      const timeoutMarker = Symbol('cdp-screenshot-timeout');
-      const raced = await Promise.race([
-        cdpCapture,
-        new Promise<typeof timeoutMarker>((resolve) => {
-          const t = setTimeout(() => resolve(timeoutMarker), CDP_SCREENSHOT_TIMEOUT_MS);
-          t.unref?.();
-        }),
-      ]);
-      if (raced !== timeoutMarker && raced && typeof (raced as { data?: unknown }).data === 'string') {
-        const png = (raced as { data: string }).data;
-        return wantsJpeg
-          ? reencodeCapture(Buffer.from(png, 'base64'), quality, scale)
-          : { data: png };
-      }
+    // CDP first — it is the only path that supports captureBeyondViewport.
+    // But its compositor-path capture is unreliable for <webview> guests
+    // (#529): the command can wait forever on a frame that never comes, and
+    // WHICH visibility state hangs varies by machine/GPU session (measured
+    // both "hidden hangs" and "visible hangs" on the same box). So the call
+    // is bounded, with Electron's capturePage() — a different, synchronous
+    // readback path — as the fallback.
+    const cdpCapture = wc.debugger
+      .sendCommand('Page.captureScreenshot', {
+        format: 'png',
+        ...(fullPage && { captureBeyondViewport: true }),
+      })
+      // The abandoned promise may settle (or reject on detach) long after the
+      // timeout below — never let it surface as an unhandled rejection.
+      .catch(() => null);
+    const timeoutMarker = Symbol('cdp-screenshot-timeout');
+    const raced = await Promise.race([
+      cdpCapture,
+      new Promise<typeof timeoutMarker>((resolve) => {
+        const t = setTimeout(() => resolve(timeoutMarker), CDP_SCREENSHOT_TIMEOUT_MS);
+        t.unref?.();
+      }),
+    ]);
+    if (raced !== timeoutMarker && raced && typeof (raced as { data?: unknown }).data === 'string') {
+      const png = (raced as { data: string }).data;
+      return wantsJpeg
+        ? reencodeCapture(Buffer.from(png, 'base64'), quality, scale)
+        : { data: png };
+    }
 
-      // Fallback: viewport-only, so a fullPage request degrades to the viewport
-      // — still strictly better than hanging for the caller. capturePage rides
-      // the same surface-copy machinery and hangs for the same guests (measured
-      // live), so it gets its own bound.
-      const fallback = await Promise.race([
-        wc.capturePage().catch(() => null),
-        new Promise<typeof timeoutMarker>((resolve) => {
-          const t = setTimeout(() => resolve(timeoutMarker), CAPTURE_PAGE_TIMEOUT_MS);
-          t.unref?.();
-        }),
-      ]);
-      if (fallback !== timeoutMarker && fallback && !fallback.isEmpty()) {
-        return wantsJpeg
-          ? reencodeNativeImage(fallback, quality, scale)
-          : { data: fallback.toPNG().toString('base64') };
-      }
-      // No capture path can produce pixels for this guest right now. Typical
-      // cause: the pane's workspace is hidden and the compositor has stopped
-      // producing frames for the guest (#529 — no CDP-side lever unblocks this;
-      // reveal tricks, bringToFront and lifecycle overrides were all measured
-      // ineffective). Fail fast with the workarounds instead of hanging.
-      throw new Error(
-        'browser.screenshot: the guest is not producing frames (its pane is likely in a hidden workspace — #529). ' +
-        'Bring the workspace to front (workspace.focus / pane_focus) and retry, or use browser_snapshot / browser_extract_text for content without pixels.',
-      );
-    };
-    return readsMasked(wc) ? withoutTypedText(wc, cdpSendOf(wc), picture) : picture();
+    // Fallback: viewport-only, so a fullPage request degrades to the viewport
+    // — still strictly better than hanging for the caller. capturePage rides
+    // the same surface-copy machinery and hangs for the same guests (measured
+    // live), so it gets its own bound.
+    const fallback = await Promise.race([
+      wc.capturePage().catch(() => null),
+      new Promise<typeof timeoutMarker>((resolve) => {
+        const t = setTimeout(() => resolve(timeoutMarker), CAPTURE_PAGE_TIMEOUT_MS);
+        t.unref?.();
+      }),
+    ]);
+    if (fallback !== timeoutMarker && fallback && !fallback.isEmpty()) {
+      return wantsJpeg
+        ? reencodeNativeImage(fallback, quality, scale)
+        : { data: fallback.toPNG().toString('base64') };
+    }
+    // No capture path can produce pixels for this guest right now. Typical
+    // cause: the pane's workspace is hidden and the compositor has stopped
+    // producing frames for the guest (#529 — no CDP-side lever unblocks this;
+    // reveal tricks, bringToFront and lifecycle overrides were all measured
+    // ineffective). Fail fast with the workarounds instead of hanging.
+    throw new Error(
+      'browser.screenshot: the guest is not producing frames (its pane is likely in a hidden workspace — #529). ' +
+      'Bring the workspace to front (workspace.focus / pane_focus) and retry, or use browser_snapshot / browser_extract_text for content without pixels.',
+    );
   });
 
   /**

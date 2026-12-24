@@ -32,6 +32,7 @@ vi.mock('electron', () => {
 vi.mock('../../spellcheckSetting', () => ({ spellcheckEnabled: () => false }));
 
 import { setBotBrowserClearer } from '../botBrowserSession';
+import { marksOf } from '../maskedReads';
 import { readBotTabs, type BotTab } from '../../../shared/botPages';
 import { BotPages, REFUSED_COMMANDS_JS } from '../BotPages';
 import { guestPreferences } from '../guestPage';
@@ -290,6 +291,20 @@ describe('BotPages', () => {
     expect(made.windows[1].destroyed).toBe(false);
     pages.keepOnly([]);
     expect(made.windows[1].destroyed).toBe(true);
+  });
+
+  it('remembers what a person had open in a tab when its page sleeps and wakes', async () => {
+    const { deps, pages } = rig();
+    pages.sync([TAB]);
+    pages.wake('s1');
+    await vi.waitFor(() => expect(deps.register).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+    pages.show('s1', { getContentSize: () => [800, 600], contentView: { addChildView: vi.fn() } } as never);
+    const first = marksOf(made.views[0].webContents as never);
+    expect(first?.shown).toBe(true);
+    pages.sleep('s1');
+    expect(first?.shown).toBe(false);
+    pages.wake('s1');
+    expect(marksOf(made.views[1].webContents as never)).toBe(first);
   });
 
   it('takes only bots\' tabs from the window', () => {

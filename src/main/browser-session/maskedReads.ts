@@ -10,34 +10,56 @@
 // which boxes are ticked.
 import type { WebContents } from 'electron';
 import { addressWithoutQuery } from '../../shared/botPages';
-import { evaluateInFrame, FrameWorlds, listChildFrames, type CdpSend } from './frameAccess';
-import { frameSessionsOf } from './pageTyping';
+import { FrameWorlds, type CdpSend } from './frameAccess';
 
-interface Marks {
+/** What is remembered of a tab a person had open; it outlives a page that sleeps. */
+export interface PersonMarks {
   /** The person has the page open. */
   shown: boolean;
-  /** The document there now is one they had. */
+  /** The document there now is one they had, or one a form of theirs led to. */
   now: boolean;
+  /** What comes next was asked for with a form, or while the person had the
+   *  page: a site often answers with the same fields, filled in. */
+  carry: boolean;
   /** Where they were in it. Going back brings what they typed back too. */
   visited: Set<string>;
 }
 
-const marks = new WeakMap<WebContents, Marks>();
+const marks = new WeakMap<WebContents, PersonMarks>();
+
+/** Goes on with what is remembered of the tab this page is for. */
+export function keepMarks(page: WebContents, m: PersonMarks): void {
+  marks.set(page, m);
+  let top: string | undefined;
+  const topFrame = async (): Promise<void> => {
+    top ??= ((await page.debugger.sendCommand('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
+  };
+  page.debugger.on('message', (_event, method: string, params: { frameId?: string; reason?: string }) => {
+    if (method !== 'Page.frameRequestedNavigation' || !params.reason?.startsWith('formSubmission') || !m.now) return;
+    // Not known which frame yet: taken for the page itself.
+    if (top === undefined || params.frameId === top) m.carry = true;
+  });
+  page.on('did-start-navigation', (details) => {
+    void topFrame().catch(() => undefined);
+    if (details.isMainFrame && !details.isSameDocument && m.shown) m.carry = true;
+  });
+  page.on('did-navigate', (_event, url) => {
+    m.now = m.shown || m.carry || m.visited.has(addressWithoutQuery(url));
+    m.carry = false;
+    if (m.now) m.visited.add(addressWithoutQuery(url));
+  });
+  // The same document under another address: what is typed in it stays.
+  page.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame && m.now) m.visited.add(addressWithoutQuery(url)); });
+}
+
+export function marksOf(page: WebContents): PersonMarks | undefined {
+  return marks.get(page);
+}
 
 /** Call when a person opens a bot's page, before it shows. */
 export function personOpens(page: WebContents): void {
   let m = marks.get(page);
-  if (!m) {
-    const made: Marks = m = { shown: true, now: true, visited: new Set() };
-    marks.set(page, made);
-    const at = (url: string): string => addressWithoutQuery(url);
-    page.on('did-navigate', (_event, url) => {
-      if (made.shown) made.visited.add(at(url));
-      made.now = made.shown || made.visited.has(at(url));
-    });
-    // The same document under another address: what is typed in it stays.
-    page.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame && made.now) made.visited.add(at(url)); });
-  }
+  if (!m) keepMarks(page, m = { shown: true, now: true, carry: false, visited: new Set() });
   m.shown = m.now = true;
   m.visited.add(addressWithoutQuery(page.mainFrame.url));
 }
@@ -48,16 +70,41 @@ export function personLeaves(page: WebContents): void {
   if (m) m.shown = false;
 }
 
-export function readsMasked(page: WebContents): boolean {
-  return marks.get(page)?.now === true;
+export function readsMasked(page: WebContents | undefined | null): boolean {
+  return !!page && marks.get(page)?.now === true;
+}
+
+/** `answer` without the query of a masked page's address: a form may have put
+ *  what was typed there. */
+export function withoutTypedAddress<T>(answer: T, pages: readonly WebContents[]): T {
+  let json: string | undefined;
+  for (const page of pages) {
+    if (page.isDestroyed() || !readsMasked(page)) continue;
+    const url = page.getURL();
+    const told = addressWithoutQuery(url);
+    if (told === url) continue;
+    json ??= JSON.stringify(answer);
+    json = json?.split(JSON.stringify(url).slice(1, -1)).join(JSON.stringify(told).slice(1, -1));
+  }
+  return json === undefined ? answer : JSON.parse(json) as T;
+}
+
+/** A selector that tells what a field holds by whether it matches. */
+export function asksWhatIsTyped(selector: string): boolean {
+  const plain = selector.replace(/\\([0-9a-f]{1,6})\s?/gi, (_m, hex: string) => String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff))).replace(/\\/g, '');
+  return /:(?:checked|(?:user-)?(?:in)?valid|in-range|out-of-range)|\[[\s*|]*value/i.test(plain);
 }
 
 /** Runs once in the masked world of each document, before anything else does. */
-export function maskFields(filled: string): void {
+export function maskFields(filled: string, asks: (selector: string) => boolean): void {
   const world = globalThis as unknown as { __wmuxMasked?: true };
   if (world.__wmuxMasked) return;
   world.__wmuxMasked = true;
   const SAYS_NOTHING = ['button', 'submit', 'reset', 'image', 'checkbox', 'radio'];
+  // As the page's own document has them, before any of this.
+  const all = Element.prototype.querySelectorAll;
+  const allOf = (node: Node, selector: string): Element[] => Array.from((node.nodeType === 9 ? Document.prototype.querySelectorAll : node.nodeType === 11 ? DocumentFragment.prototype.querySelectorAll : all).call(node, selector));
+  const { closest, matches } = Element.prototype;
   /** What an agent's script put in through this world it may read back. */
   const own = new WeakMap<object, string>();
   const descriptor = (proto: object, name: string): PropertyDescriptor | undefined => Object.getOwnPropertyDescriptor(proto, name);
@@ -80,7 +127,26 @@ export function maskFields(filled: string): void {
   const plain = (el: HTMLInputElement): boolean => SAYS_NOTHING.includes(el.type);
   field(HTMLInputElement.prototype, plain);
   field(HTMLTextAreaElement.prototype, () => false);
-  field(HTMLSelectElement.prototype, () => false);
+  // A list as the page made it is still to be chosen from.
+  const isSelected = descriptor(HTMLOptionElement.prototype, 'selected')!.get!;
+  const untouched = (el: HTMLSelectElement): boolean => {
+    const options = Array.from(el.options);
+    const preset = options.some((o) => o.defaultSelected);
+    const first = el.multiple || el.size > 1 ? undefined : options.find((o) => !o.disabled) ?? options[0];
+    return options.every((o) => isSelected.call(o) === (preset ? o.defaultSelected : o === first));
+  };
+  const chosen = descriptor(HTMLSelectElement.prototype, 'value')!;
+  Object.defineProperty(HTMLSelectElement.prototype, 'value', {
+    ...chosen,
+    get(this: HTMLSelectElement) {
+      const real = chosen.get!.call(this) as string;
+      return own.get(this) === real ? real : untouched(this) ? '' : mask(real);
+    },
+    set(this: HTMLSelectElement, next: string) {
+      chosen.set!.call(this, next);
+      own.set(this, chosen.get!.call(this) as string);
+    },
+  });
   const says = (proto: object, name: string, value: (el: HTMLInputElement, real: unknown) => unknown): void => {
     const d = descriptor(proto, name);
     if (d?.get) Object.defineProperty(proto, name, { ...d, get(this: HTMLInputElement) { return value(this, d.get!.call(this)); } });
@@ -108,16 +174,16 @@ export function maskFields(filled: string): void {
   const EDITOR = '[contenteditable]:not([contenteditable="false" i])';
   const inEditor = (node: Node): boolean => {
     const el = (node.nodeType === 1 ? node : node.parentElement) as Element | null;
-    return !!el?.closest(EDITOR) || el?.tagName === 'TEXTAREA';
+    return node.ownerDocument?.designMode === 'on' || (!!el && !!closest.call(el, EDITOR)) || el?.tagName === 'TEXTAREA';
   };
   const HOLDS = `${EDITOR},textarea,input[value]`;
   const realText = descriptor(Node.prototype, 'textContent')!;
   /** The same nodes with their fields masked, where no page script sees them. */
   const maskedCopy = <T extends Node>(node: T): T => {
     const copy = document.implementation.createHTMLDocument('').importNode(node, true);
-    const all = Array.from((copy as unknown as Element).querySelectorAll(HOLDS));
-    if (copy.nodeType === 1 && (copy as unknown as Element).matches(HOLDS)) all.push(copy as unknown as Element);
-    for (const el of all) {
+    const holders = allOf(copy, HOLDS);
+    if (copy.nodeType === 1 && matches.call(copy as unknown as Element, HOLDS)) holders.push(copy as unknown as Element);
+    for (const el of holders) {
       if (el.tagName === 'INPUT') {
         if (!plain(el as HTMLInputElement) && attribute.call(el, 'value')) el.setAttribute('value', filled);
       } else if ((realText.get!.call(el) as string).trim()) realText.set!.call(el, filled);
@@ -133,7 +199,7 @@ export function maskFields(filled: string): void {
         const real = d.get!.call(this) as string | null;
         if (!real) return real;
         if (inEditor(this)) return real.trim() ? filled : real;
-        return (this.nodeType === 1 || this.nodeType === 11) && this.querySelector(HOLDS) || name === 'outerHTML' ? read(this, real, d.get!) : real;
+        return (this.nodeType === 1 || this.nodeType === 11) && allOf(this, HOLDS).length > 0 || name === 'outerHTML' ? read(this, real, d.get!) : real;
       },
     });
   };
@@ -148,9 +214,11 @@ export function maskFields(filled: string): void {
   for (const name of ['innerText', 'outerText']) {
     text(HTMLElement.prototype, name, (node, real, get) => {
       let shown = `\n${real}\n`;
-      for (const el of Array.from(node.querySelectorAll(EDITOR))) {
+      for (const el of allOf(node, EDITOR)) {
         const part = (get.call(el) as string).trim();
         if (!part) continue;
+        // Only a block surely stands on lines of its own.
+        if (!/^(?:block|flex|grid|flow-root|list-item)$/.test(getComputedStyle(el).display)) return realText.get!.call(maskedCopy(node));
         const next = shown.split(`\n${part}\n`).join(`\n${filled}\n`);
         if (next === shown) return realText.get!.call(maskedCopy(node));
         shown = next;
@@ -158,12 +226,24 @@ export function maskFields(filled: string): void {
       return shown.slice(1, -1);
     });
   }
+  // Whether a selector matches would tell too.
+  const protos: Array<[object, string[]]> = [[Element.prototype, ['querySelector', 'querySelectorAll', 'matches', 'closest']],
+    [Document.prototype, ['querySelector', 'querySelectorAll']], [DocumentFragment.prototype, ['querySelector', 'querySelectorAll']]];
+  for (const [proto, names] of protos) {
+    for (const name of names) {
+      const real = (proto as Record<string, (selector: string) => unknown>)[name];
+      (proto as Record<string, unknown>)[name] = function (this: unknown, selector: string) {
+        if (asks(String(selector))) throw new Error('BROWSER_FIELD_MASKED: the user had this page open, so a selector cannot ask what a field holds.');
+        return real.call(this, selector);
+      };
+    }
+  }
 }
 
 /** What a filled field reads as. */
 export const FILLED = '(filled by the user)';
 export const MASKED_WORLD = 'wmux-masked-reads';
-const MASK_JS = `(${String(maskFields)})(${JSON.stringify(FILLED)})`;
+const MASK_JS = `(${String(maskFields)})(${JSON.stringify(FILLED)}, ${String(asksWhatIsTyped)})`;
 
 const worldsOf = new WeakMap<WebContents, FrameWorlds>();
 
@@ -174,50 +254,4 @@ export function maskedWorldsOf(page: WebContents, send: CdpSend): FrameWorlds {
   return worlds;
 }
 
-/** In a picture typed text is dots, and what else a field shows is not drawn. */
-function hideText(on: boolean): boolean {
-  const world = globalThis as unknown as { __wmuxHidden?: { sheet: CSSStyleSheet; roots: Array<Document | ShadowRoot> } };
-  const done = world.__wmuxHidden;
-  if (done) for (const root of done.roots) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== done.sheet);
-  world.__wmuxHidden = undefined;
-  if (!on) return true;
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync('input:not([type=button i],[type=submit i],[type=reset i],[type=checkbox i],[type=radio i]),textarea{-webkit-text-security:disc!important}'
-    + 'select,input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i],[type=color i],[type=range i],[type=file i]),[contenteditable]:not([contenteditable="false" i]),[contenteditable]:not([contenteditable="false" i]) *'
-    + '{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important}input:is([type=color i],[type=range i]){opacity:0!important}');
-  const roots: Array<Document | ShadowRoot> = [];
-  const walk = (root: Document | ShadowRoot): void => {
-    roots.push(root);
-    root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
-    for (const el of Array.from(root.querySelectorAll('*'))) if (el.shadowRoot) walk(el.shadowRoot);
-  };
-  walk(document);
-  world.__wmuxHidden = { sheet, roots };
-  return true;
-}
-
-export const NO_PICTURE = 'BROWSER_NO_PICTURE: the user worked in this page, and a part of it could not be kept out of a picture. Read it with browser_snapshot instead.';
-
-/** Takes a picture of a page a person had, without what they typed. */
-export async function withoutTypedText<T>(page: WebContents, send: CdpSend, take: () => Promise<T>): Promise<T> {
-  // The page's own process, and each frame of another site on its own session.
-  const sessions: Array<{ send: CdpSend; worlds: FrameWorlds }> = [{ send, worlds: maskedWorldsOf(page, send) }];
-  for (const id of frameSessionsOf(page).all()) {
-    const there: CdpSend = (method, params) => page.debugger.sendCommand(method, params, id) as Promise<unknown>;
-    sessions.push({ send: there, worlds: new FrameWorlds(there, MASKED_WORLD, MASK_JS) });
-  }
-  const everywhere = async (on: boolean): Promise<boolean> => {
-    const answers = await Promise.all(sessions.map(async ({ send: there, worlds }) => {
-      const top = ((await there('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
-      const frames = [top, ...(await listChildFrames(there)).map((f) => f.frameId)];
-      return Promise.all(frames.map((id) => evaluateInFrame(there, worlds, id, `(${String(hideText)})(${on})`, undefined, 1_500)));
-    }));
-    return answers.flat().every((a) => 'value' in a && a.value === true);
-  };
-  try {
-    if (!(await everywhere(true).catch(() => false))) throw new Error(NO_PICTURE);
-    return await take();
-  } finally {
-    await everywhere(false).catch(() => false);
-  }
-}
+export const NO_PICTURE = 'BROWSER_NO_PICTURE: the user had this page open, so no picture is taken of it. Read it with browser_snapshot; pictures work again on the next page.';

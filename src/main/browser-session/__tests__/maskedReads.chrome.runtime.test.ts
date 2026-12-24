@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDomSnapshotExpression, getSmartSnapshotViaEval } from '../../../mcp/playwright/dom-intelligence';
 import { MODES, harnessFor } from '../../../test-utils/realBrowserHarness';
 import { evaluateInFrame, FrameWorlds, type CdpSend } from '../frameAccess';
-import { FILLED, maskedWorldsOf, personLeaves, personOpens, readsMasked, withoutTypedText } from '../maskedReads';
+import { FILLED, maskedWorldsOf, personLeaves, personOpens, readsMasked } from '../maskedReads';
 
 const SECRET = 'hunter2-4242';
 function serve(req: IncomingMessage, res: ServerResponse): void {
@@ -29,14 +29,17 @@ for (const mode of MODES) {
       const cdp: CDPSession = await context.newCDPSession(page);
       await cdp.send('Page.enable');
       const send: CdpSend = (method, params) => cdp.send(method as never, params as never) as Promise<unknown>;
-      const heard = new Map<string, (event: null, url: string, isMainFrame: boolean) => void>();
-      const wc = { on: (name: string, fn: never) => { heard.set(name, fn); }, mainFrame: { url: page.url() }, debugger: { on: () => undefined, sendCommand: send } } as unknown as WebContents;
+      const heard = new Map<string, (first: unknown, url?: string, isMainFrame?: boolean) => void>();
+      let told: (event: null, method: string, params: object) => void = () => undefined;
+      const wc = { on: (name: string, fn: never) => { heard.set(name, fn); }, mainFrame: { url: page.url() }, debugger: { on: (_name: string, fn: typeof told) => { told = fn; }, sendCommand: send } } as unknown as WebContents;
       const top = async () => ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string }; childFrames: Array<{ frame: { id: string } }> } }).frameTree;
       const read = async (expression: string, worlds: FrameWorlds = maskedWorldsOf(wc, send), frame?: string) => {
         const answer = await evaluateInFrame(send, worlds, frame ?? (await top()).frame.id, expression);
         return 'value' in answer ? answer.value : answer;
       };
-      return { context, page, wc, send, heard, top, read };
+      const go = (url: string) => { heard.get('did-start-navigation')!({ isMainFrame: true, isSameDocument: false }); heard.get('did-navigate')!(null, url, true); };
+      const form = (frameId: string) => told(null, 'Page.frameRequestedNavigation', { frameId, reason: 'formSubmissionPost' });
+      return { context, page, wc, send, heard, go, form, top, read };
     };
     const fillAll = async (page: Page) => {
       for (const id of ['n', 'p', 't']) await page.locator(`#${id}`).fill(SECRET);
@@ -103,28 +106,33 @@ for (const mode of MODES) {
       }
     });
 
-    it('takes a picture without what was typed, and puts the page back', async (ctx) => {
+    it('tells a list still as the page made it from one with a choice, and no selector tells which', async (ctx) => {
       if (h.skipUnless(ctx)) return;
-      const { context, page, wc, send } = await open();
+      const { context, page, wc, read } = await open();
       try {
-        const shot = () => page.screenshot({ caret: 'hide' }).then((b) => b.toString('base64'));
-        await page.locator('#n').fill('aaaaaaaaaaaa');
-        await page.locator('#s').selectOption('');
-        await page.locator('#e').fill('x');
-        await page.locator('#n').focus();
         personOpens(wc);
-        const first = await withoutTypedText(wc, send, shot);
-        const plain = await shot();
-        await page.locator('#n').fill('bbbbbbbbbbbb');
-        await page.locator('#s').selectOption('choice-9');
-        await page.locator('#e').fill(SECRET);
-        await page.locator('#n').focus();
-        const second = await withoutTypedText(wc, send, shot);
-        // As long, and nothing else can be told apart.
-        expect(first).not.toBe(plain);
-        expect(second).toBe(first);
-        expect(await shot()).not.toBe(second);
-        expect(await page.evaluate('document.adoptedStyleSheets.length')).toBe(0);
+        await page.locator('#s').evaluate((el) => { el.innerHTML = '<option>Choose a size<option>Ninth'; });
+        expect(await read("document.getElementById('s').value")).toBe('');
+        await page.locator('#s').selectOption('Ninth');
+        expect(await read("document.getElementById('s').value")).toBe(FILLED);
+        for (const how of ["document.querySelector('#s option:checked')", "document.querySelectorAll('#s option:\\\\63 hecked')", "document.body.matches(':has(:checked)')", "document.querySelector('input[value^=h]')"]) {
+          await expect(read(how), how).rejects.toThrow('BROWSER_FIELD_MASKED');
+        }
+        expect(await page.evaluate("document.querySelector('#s option:checked').textContent")).toBe('Ninth');
+      } finally {
+        await context.close();
+      }
+    });
+
+    it('masks an editor in the middle of a line, and a document that is one', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const { context, page, wc, read } = await open();
+      try {
+        personOpens(wc);
+        await page.evaluate("document.body.innerHTML = '<div>Answer: <span contenteditable>Yes</span></div><p>Yes</p>'");
+        expect(await read('document.body.innerText')).toBe(`Answer: ${FILLED}Yes`);
+        await page.evaluate("document.designMode = 'on'");
+        expect(await read('document.body.innerText')).toBe(FILLED);
       } finally {
         await context.close();
       }
@@ -132,9 +140,8 @@ for (const mode of MODES) {
 
     it('ends with a document the person never had, and is there again when one of theirs comes back', async (ctx) => {
       if (h.skipUnless(ctx)) return;
-      const { context, wc, heard } = await open();
+      const { context, wc, go, heard } = await open();
       try {
-        const go = (url: string) => heard.get('did-navigate')!(null, url, true);
         expect(readsMasked(wc)).toBe(false);
         personOpens(wc);
         go('https://a.example/pay?step=1');
@@ -148,6 +155,31 @@ for (const mode of MODES) {
           expect(readsMasked(wc), back).toBe(true);
           go('https://a.example/other');
         }
+      } finally {
+        await context.close();
+      }
+    });
+
+    it('goes on where a form leads, and where the person was already going when they gave the page back', async (ctx) => {
+      if (h.skipUnless(ctx)) return;
+      const { context, wc, go, heard, form } = await open();
+      try {
+        personOpens(wc);
+        personLeaves(wc);
+        form('some frame');
+        go('https://a.example/signup/submit');
+        expect(readsMasked(wc)).toBe(true);
+        go('https://a.example/news');
+        expect(readsMasked(wc)).toBe(false);
+        // A form on a page that was never theirs is the bot's own.
+        form('some frame');
+        go('https://a.example/found');
+        expect(readsMasked(wc)).toBe(false);
+        personOpens(wc);
+        heard.get('did-start-navigation')!({ isMainFrame: true, isSameDocument: false });
+        personLeaves(wc);
+        heard.get('did-navigate')!(null, 'https://a.example/welcome', true);
+        expect(readsMasked(wc)).toBe(true);
       } finally {
         await context.close();
       }

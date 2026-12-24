@@ -101,6 +101,17 @@ describe('a page', () => {
     expect(await foundOn({ ...page({}), others: other('empty') })).toBe('payment');
     expect(await foundOn({ ...page({}), others: other('filled') })).toBe('filled');
     expect(await foundOn({ ...page({}), others: [...other(new Error('gone')), ...other('filled')] })).toBe('filled');
+    // One frame in it that cannot be read hides nothing; an empty form kept out of sight is not a payment yet.
+    expect(await foundOn({ ...page({}), others: [page({ fields: { top: 'filled', kid: new Error('gone') } }).send] })).toBe('filled');
+    const beside = (left: number): PaymentPageSource => {
+      const p = page({});
+      const send: typeof p.send = async (m, params) => (m === 'DOM.getFrameOwner' ? { backendNodeId: 1 } : m === 'DOM.getBoxModel' ? { model: { border: [left, 0], width: 300, height: 80 } }
+        : m === 'Page.getLayoutMetrics' ? { cssLayoutViewport: { clientWidth: 1280 } } : p.send(m, params));
+      return { ...p, send };
+    };
+    expect(await foundOn({ ...beside(1300), others: other('empty') })).toBe('none');
+    expect(await foundOn({ ...beside(1300), others: other('filled') })).toBe('filled');
+    expect(await foundOn({ ...beside(20), others: other('empty') })).toBe('payment');
   });
   it('that cannot be read is not said to be free of one; a frame that cannot be read is judged by its address', async () => {
     expect(await foundOn(page({ fields: { top: new Error('gone') } }))).toBe('unknown');

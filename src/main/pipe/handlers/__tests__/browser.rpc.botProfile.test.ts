@@ -123,7 +123,7 @@ const error = (res: unknown) => (res as { error?: string }).error ?? '';
 
 describe('a browser worker\'s tabs', () => {
   it('reads a page a person had open in the masked world only, never the page\'s own', async () => {
-    const wc = contents.get(1)! as unknown as { on: unknown; mainFrame: { url: string }; debugger: { sendCommand: ReturnType<typeof vi.fn> } };
+    const wc = contents.get(1)! as unknown as { on: unknown; getURL: () => string; mainFrame: { url: string }; debugger: { sendCommand: ReturnType<typeof vi.fn> } };
     wc.on = () => undefined;
     wc.mainFrame.url = 'https://own.example/';
     const evaluations = () => wc.debugger.sendCommand.mock.calls.filter(([m, p]) => m === 'Runtime.evaluate' && (p as { expression: string }).expression === 'read()')
@@ -135,6 +135,13 @@ describe('a browser worker\'s tabs', () => {
     expect(error(await send(WORKER, 'browser.evaluate', { expression: 'read()', surfaceId: 'own' }))).toBe('');
     expect(evaluations()).toEqual([undefined, 7]);
     expect(wc.debugger.sendCommand).toHaveBeenCalledWith('Page.createIsolatedWorld', { frameId: 'top', worldName: MASKED_WORLD });
+    // No picture, no address with what a form put in it, no question about a field.
+    expect(error(await send(WORKER, 'browser.screenshot', { surfaceId: 'own' }))).toContain('BROWSER_NO_PICTURE');
+    wc.getURL = () => 'https://own.example/find?name=Jane&x="1"';
+    const reply = wc.debugger.sendCommand.getMockImplementation()!;
+    wc.debugger.sendCommand.mockImplementation(async (m: string, p?: { expression?: string }) => (p?.expression === 'read()' ? { result: { value: { url: wc.getURL(), text: `URL: ${wc.getURL()} end` } } } : reply(m, p)));
+    expect(result(await send(WORKER, 'browser.evaluate', { expression: 'read()', surfaceId: 'own' })).value).toEqual({ url: 'https://own.example/find', text: 'URL: https://own.example/find end' });
+    expect(error(await send(WORKER, 'browser.click.cdp', { selector: '#band option:checked', surfaceId: 'own' }))).toContain('BROWSER_FIELD_MASKED');
     // A world that cannot be made is an error, not a look at the page itself.
     wc.debugger.sendCommand.mockImplementation(async (m: string) => {
       if (m === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l2', url: '' } } };
@@ -142,7 +149,7 @@ describe('a browser worker\'s tabs', () => {
       return { result: { value: 'typed' } };
     });
     expect(error(await send(WORKER, 'browser.evaluate', { expression: 'read()', surfaceId: 'own' }))).toContain('BROWSER_PAGE_BUSY');
-    expect(evaluations()).toEqual([undefined, 7]);
+    expect(evaluations()).toEqual([undefined, 7, 7]);
   });
 
   it('lists where a person is in the tab they have, not with what', async () => {
