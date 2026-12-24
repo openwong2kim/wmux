@@ -48,7 +48,7 @@ function Probe() { overBots = useFileDrop(); return null; }
 
 /** Every workspace's panes on the screen, with the parts of a pane a drop can meet. */
 function show(...workspaces: Workspace[]) {
-  useStore.setState({ workspaces, activeWorkspaceId: workspaces[0].id, appRoute: 'workspaces', chatViewEnabled: true, floatingPanePtyId: null });
+  useStore.setState({ workspaces, activeWorkspaceId: workspaces[0].id, appRoute: 'workspaces', inspectModeActive: false, chatViewEnabled: true, floatingPanePtyId: null });
   const page = document.createElement('div');
   page.innerHTML = '<div id="sidebar"></div>' + workspaces.flatMap((w) => (w.rootPane as { children: PaneLeaf[] }).children.map((p) =>
     `<div data-pane-root="${p.id}" data-pane-workspace="${w.id}"><div class="head"></div><div data-work-tabs></div>`
@@ -199,6 +199,24 @@ describe('a file dropped on a pane', () => {
     drag('drop', '[data-floating-pane] b');
     expect(typed()).toEqual([['pty-float', '"/tmp/a b.txt"']]);
     expect(h.focused).toEqual(['pty-float']);
+  });
+
+  it.each(['git', 'fleet', 'schedules', 'remote', 'plugins', 'settings'] as const)('is refused on the %s page, which covers the panes', (appRoute) => {
+    show(workspace('w', [leaf('left', [surface('l')])]));
+    useStore.setState({ appRoute });
+    expect(drag('dragover', '#sidebar').dropEffect).toBe('none');
+    expect([overBots, marked()]).toEqual([false, null]);
+    drag('drop', '#sidebar');
+    expect(typed()).toEqual([]);
+  });
+
+  it('over a covering page still goes to the open floating terminal, and with the page inspector to the panes', () => {
+    show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r')])]));
+    useStore.setState({ appRoute: 'git', floatingPanePtyId: 'pty-float' });
+    drag('drop', '[data-floating-pane] b');
+    useStore.setState({ inspectModeActive: true });
+    drag('drop', pane('right'));
+    expect(typed().map(([pty]) => pty)).toEqual(['pty-float', 'pty-r']);
   });
 
   it('on the Bots page goes to that page, which is told while files are over it', () => {

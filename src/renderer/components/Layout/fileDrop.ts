@@ -53,6 +53,8 @@ export interface FileDropState {
   activeWorkspaceId: string;
   chatViewEnabled: boolean;
   floatingPanePtyId: string | null;
+  appRoute: string;
+  inspectModeActive: boolean;
 }
 
 /** The tab a hit pane shows under the pointer. Beside a work area its terminal
@@ -71,6 +73,9 @@ export function resolveFileDrop(state: FileDropState, hit: FileDropHit): FileDro
     const ptyId = state.floatingPanePtyId;
     return ptyId ? { kind: 'terminal', paneId: FLOATING_DROP_ID, ptyId, onPane: false } : null;
   }
+  // Another page covers the panes (WorkspaceViewport's selectRailCovered): a
+  // path would be typed where nobody sees it.
+  if (state.appRoute !== 'workspaces' && !state.inspectModeActive) return null;
   const onPane = hit.at === 'pane';
   const ws = state.workspaces.find((w) => w.id === (onPane ? hit.workspaceId : state.activeWorkspaceId));
   const leaf = ws && findLeaf(ws.rootPane, onPane ? hit.paneId : ws.activePaneId);

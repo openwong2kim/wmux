@@ -2533,8 +2533,9 @@ A pane is a terminal column plus, when it needs one, a work area.
 A file dragged in from Finder or Explorer outlines the one pane that will take
 it with the line a dragged pane draws for a swap (2px `--accent-blue`): the pane
 under the pointer, or the focused one beside every pane. A pane that cannot take
-it (an editor, a diff) shows no line and the cursor refuses. The window is never
-tinted for it, except on the Bots page, which takes files anywhere.
+it (an editor, a diff) shows no line and the cursor refuses, as it does on a page
+that covers the panes. The window is never tinted for it, except on the Bots
+page, which takes files anywhere.
 
 ```
 ┌ pane tab strip ───────────────┬ work strip ───────────────────── [◫]┐
