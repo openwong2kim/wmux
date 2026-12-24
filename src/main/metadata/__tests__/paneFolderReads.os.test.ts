@@ -22,7 +22,8 @@ import { readDiffSummary } from '../../ipc/handlers/diff.handler';
 import type { SiblingCollisionSnapshot } from '../../../shared/siblingCollision';
 import { execInPaneFolder } from '../paneFolderExec';
 
-const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-reads-')));
+// The long name, as git prints it.
+const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-reads-')));
 /** Where the person's git settings are, from before the first read on: getExecEnv() keeps what it saw first. */
 const personal = { dir: home, config: path.join(home, 'gitconfig') };
 fs.writeFileSync(personal.config, '');
