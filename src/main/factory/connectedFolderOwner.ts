@@ -166,13 +166,13 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
       if (!had.some((f) => f.path === which)) return fail('That folder is not connected.');
       if ([outside, noSearch].some((v) => v !== undefined && typeof v !== 'boolean')) return fail('A switch is on or off.');
       if (access !== undefined && access !== 'read' && access !== 'ask') return fail('A folder is read only, or changes there are asked for.');
-      const r = keep(n.bot.id, had.map((f) => {
+      const done = keep(n.bot.id, had.map((f) => {
         if (f.path !== which) return f;
         const on = { outside: outside ?? f.outside === true, noSearch: noSearch ?? f.noSearch === true };
         return { path: f.path, access: access ?? f.access, ...(on.outside ? { outside: true as const } : {}), ...(on.noSearch ? { noSearch: true as const } : {}) };
       }));
-      if (r.ok && access === 'read') deps.readOnly?.(n.bot.id);
-      return r;
+      if (access === 'read' && deps.bot(n.bot.id)?.connected?.some((f) => f.path === which && f.access === 'read')) deps.readOnly?.(n.bot.id);
+      return done;
     },
     disconnect: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
       const n = named(e, req);
