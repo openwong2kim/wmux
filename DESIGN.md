@@ -2030,6 +2030,10 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   cannot run is disabled with its reason in a muted line (a merge session,
   a detached HEAD, no upstream, behind the upstream, the default branch).
   Commit needs no upstream; Push and Create PR do. main re-checks each step.
+  Where the repository does not know its remote's default branch, a press of
+  Create PR asks the remote first (the button reads Loading…); on the default
+  branch the button then says so and is disabled, and a press from the menu
+  gets its reason in the same muted line.
 - **Tabs:** text tabs **Issues · Pull requests**, then **Worktrees** as a
   quieter, secondary tab at the end, set apart by a gap with no rule (the
   active one carries the 2px accent bar; a first visit opens on Issues,
@@ -2120,8 +2124,9 @@ refresh button. Nothing about branches or worktrees sits above the lists.
   clean, and detached, or no commits in 14 days with a held, complete
   open PR list that has none from it),
   captioned as something to check before removing, never as safe to
-  delete, and **No workspace** (the rest). The main worktree, a locked one
-  and a merge session's are never candidates. The sections are judged from
+  delete, and **No workspace** (the rest). The main worktree, a locked one,
+  a merge session's and one with submodules checked out (changes inside them
+  are not counted) are never candidates. The sections are judged from
   what wmux already reads: the worktree list, every worktree's uncommitted
   state (the diff counts where a workspace sits, a status-only count
   elsewhere: local git, once per load, a few reads at a time; a failed

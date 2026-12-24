@@ -57,6 +57,8 @@ let dirty: Record<string, number>;
 let statusFails: Set<string>;
 // Paths only git status lists (a change staged and then reverted in the tree).
 let statusOnly: Record<string, number>;
+/** Worktrees with submodules checked out. */
+let withSubmodules: Set<string>;
 const worktrees = () => [
   { path: MAIN, branch: 'main' },
   { path: wt('feat'), branch: 'feat' },
@@ -82,6 +84,7 @@ beforeEach(() => {
   dirty = { [wt('wip')]: 2 };
   statusFails = new Set();
   statusOnly = {};
+  withSubmodules = new Set();
   try { localStorage.clear(); } catch { /* none */ }
   prList = vi.fn(async () => ({ ok: true, prs: [pr(7, 'feat'), pr(8, 'review')] }));
   list = vi.fn(async (p: string) => ({ ok: true, repoPath: p, mainPath: MAIN, worktrees: worktrees() }));
@@ -89,7 +92,9 @@ beforeEach(() => {
     platform: 'linux',
     diff: {
       resolveRepo: vi.fn(async (cwd: string) => (cwd.startsWith('/code/alpha') ? { ok: true, repoPath: cwd } : { ok: false })),
-      status: vi.fn(async (p: string) => (statusFails.has(p) ? { ok: false, error: 'git status failed' } : { ok: true, files: (dirty[p] ?? 0) + (statusOnly[p] ?? 0) })),
+      status: vi.fn(async (p: string) => (statusFails.has(p) ? { ok: false, error: 'git status failed' } : {
+        ok: true, files: (dirty[p] ?? 0) + (statusOnly[p] ?? 0), ...(withSubmodules.has(p) ? { submodules: true } : {}),
+      })),
       read: vi.fn(async (p: string) => ({
         ok: true, files: [],
         numstat: Array.from({ length: dirty[p] ?? 0 }, (_, i) => ({ path: `f${i}.ts`, additions: 1, deletions: 0 })),
@@ -153,6 +158,17 @@ describe('settle', () => {
 });
 
 describe('Git page Worktrees: who acts next', () => {
+  it('offers no worktree for cleanup, and calls none clean, where submodules are checked out', async () => {
+    withSubmodules = new Set([wt('done'), wt('ship')]);
+    list.mockImplementation(async (p: string) => ({ ok: true, repoPath: p, mainPath: MAIN, worktrees: worktrees().map((w) => (w.path === wt('ship') ? { ...w, branch: null, detached: true } : w)) }));
+    await mount();
+    expect(branchesIn('inUse')).toEqual(['main', 'feat', 'done']);
+    expect(sections()).not.toContain('cleanup');
+    expect(section('inUse')!.textContent).toContain('clean');
+    const done = [...section('inUse')!.querySelectorAll('[data-git-worktree-row]')].find((r) => r.textContent!.includes('done'))!;
+    expect(done.querySelector('.wmux-git-stat')).toBeNull();
+  });
+
   it('splits the worktrees into sections from signals the page already has, with a summary under the title', async () => {
     await mount();
     expect(sections()).toEqual(['inUse', 'uncommitted', 'noPr', 'cleanup', 'idle']);

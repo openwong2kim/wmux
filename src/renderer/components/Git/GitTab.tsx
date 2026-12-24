@@ -231,11 +231,11 @@ export function selectBusyParties(s: StoreState): string {
 }
 
 /** Diff counts, coloured like a diff; the changed-path count when only untracked files changed. */
-function DiffCounts({ stat, t }: { stat: DiffStat; t: (k: string) => string }): React.ReactElement {
+function DiffCounts({ stat, t }: { stat: DiffStat; t: (k: string) => string }): React.ReactElement | null {
   if (stat.error) {
     return <span className="wmux-git-stat" title={stat.error}>—</span>;
   }
-  if (stat.files === 0) return <span className="wmux-git-stat">{t('review.clean') || 'clean'}</span>;
+  if (stat.files === 0) return stat.submodules ? null : <span className="wmux-git-stat">{t('review.clean') || 'clean'}</span>;
   return (
     <span className="wmux-git-stat" title={`${stat.files} ${t('review.files') || 'files'} +${stat.additions} −${stat.deletions}`}>
       {stat.additions > 0 && <span style={{ color: 'var(--accent-green)' }}>+{stat.additions}</span>}
@@ -468,7 +468,7 @@ export function GitTab({
         ]));
         if (!diff.ok) return { files: 0, additions: 0, deletions: 0, error: diff.error };
         if (st && !st.ok && diff.numstat.length === 0) return { files: 0, additions: 0, deletions: 0, error: st.error };
-        const stat: DiffStat = { files: Math.max(st?.ok ? st.files : 0, diff.numstat.length), additions: 0, deletions: 0, error: null };
+        const stat: DiffStat = { files: Math.max(st?.ok ? st.files : 0, diff.numstat.length), additions: 0, deletions: 0, error: null, ...(st?.ok && st.submodules ? { submodules: true } : {}) };
         for (const n of diff.numstat) {
           stat.additions += n.additions ?? 0;
           stat.deletions += n.deletions ?? 0;
@@ -482,7 +482,7 @@ export function GitTab({
       if (!readStatus) return null;
       try {
         const st = await withStatReadSlot(() => readStatus(path));
-        return st.ok ? { files: st.files, additions: 0, deletions: 0, error: null } : { files: 0, additions: 0, deletions: 0, error: st.error };
+        return st.ok ? { files: st.files, additions: 0, deletions: 0, error: null, ...(st.submodules ? { submodules: true } : {}) } : { files: 0, additions: 0, deletions: 0, error: st.error };
       } catch (e) {
         return failed(e);
       }

@@ -19,6 +19,8 @@ import { randomUUID } from 'node:crypto';
 import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
 import { git } from '../../git/git';
+import { execInPaneFolder } from '../../metadata/paneFolderExec';
+import { getExecEnv } from '../../../shared/execEnv';
 import { localSpelling, resolveAccessiblePath } from './fs.handler';
 import { getProjectConfigStore } from '../../project/ProjectConfigStore';
 import { ensureSecretHook } from '../../git/secretHookHost';
@@ -192,9 +194,13 @@ async function listWorktrees(repoPath: string): Promise<WorktreeListResult> {
   if (r.code !== 0) return { ok: false, error: r.stderr.slice(0, 300) };
   const parsed = listedWorktrees(r.stdout, top);
   if (!parsed) return { ok: false, error: NOT_LOCAL };
-  // Every branch's last commit time in one call, however many worktrees.
-  const refs = await git(['for-each-ref', '--format=%(refname:short)%09%(committerdate:unix)', 'refs/heads'], top);
-  const dates = refs.code === 0 ? parseBranchDates(refs.stdout) : new Map<string, number>();
+  // Every branch's last commit time in one call, however many worktrees; read
+  // as the branch badge is, so nothing is fetched for it.
+  const dates = await execInPaneFolder(
+    'git',
+    ['for-each-ref', '--format=%(refname:short)%09%(committerdate:unix)', 'refs/heads'],
+    { cwd: top, requested: true, timeout: 30_000, maxBuffer: 16 * 1024 * 1024, env: getExecEnv() },
+  ).then((refs) => parseBranchDates(refs.stdout), () => new Map<string, number>());
   // 재시작 복구: 각 워크트리의 MERGING 상태를 디스크에서 파생해 붙인다(병렬).
   // 앱 재시작으로 in-memory 세션이 유실돼도 UI가 integration 워크트리를
   // 인식해 Land/Discard를 제시할 수 있게 하는 정본은 git 디스크 상태다.
