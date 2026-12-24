@@ -401,3 +401,88 @@ describe('a delivery that meets the hold', () => {
     expect(holds.held('p')).toBe(true);
   });
 });
+
+describe('which of main\'s pastes were erased, by their ids', () => {
+  let pid: number | undefined;
+  const pane = (): { box: Box; holds: UnsentPasteHolds; leave: (text: string, pasteId?: string, onlyCopy?: boolean) => void } => {
+    pid = 1;
+    const box = new Box(60);
+    const holds = new UnsentPasteHolds({
+      keyRevision: () => box.keys, promptSubmittedAt: () => turnAt, agentPid: () => pid, now: () => clock,
+      box: { frame: async () => box.frame(), presence: (_id, check) => box.presence(check), eraseLine: () => box.ctrlU(), sleep: async (ms) => { clock += ms; } },
+    });
+    let lock = 0;
+    const leave = (text: string, pasteId?: string, onlyCopy = false): void => {
+      box.paste(text);
+      holds.wrote('p');
+      holds.report('p', 'main delivery', `tok-${++lock}`, shownOf(text), onlyCopy, pasteId);
+      clock += 1_000;
+    };
+    return { box, holds, leave };
+  };
+
+  it('names the paste the box holds, then as erased once any delivery took it back; two of them stay apart', async () => {
+    const { holds, leave } = pane();
+    leave('message A', 'id-a');
+    expect(holds.pasteIds('p')).toEqual({ held: 'id-a', erased: [] });
+    expect(await holds.freeAndSettle('p')).toBe(true);
+    leave('message B', 'id-b');
+    expect(holds.pasteIds('p')).toEqual({ held: 'id-b', erased: ['id-a'] });
+    expect(await holds.free('p')).toBe(true);
+    expect(holds.pasteIds('p')).toEqual({ erased: ['id-a', 'id-b'] });
+  });
+
+  it('main\'s take-back of its own paste, erased whole or not', async () => {
+    const { box, holds } = pane();
+    box.paste(NUDGE);
+    holds.wrote('p');
+    expect(await holds.takeBack('p', 'main delivery', shownOf(NUDGE), { token: 't', pasteId: 'id-a' })).toBe('gone');
+    expect(holds.pasteIds('p')).toEqual({ erased: ['id-a'] });
+    box.paste(NUDGE);
+    holds.wrote('p');
+    box.hidden = true;
+    expect(await holds.takeBack('p', 'main delivery', shownOf(NUDGE), { token: 'u', pasteId: 'id-b' })).toBe('left');
+    expect(holds.pasteIds('p')).toEqual({ held: 'id-b', erased: ['id-a'] });
+  });
+
+  it('A cleared by a person, then B erased: only B is named', async () => {
+    const { box, holds, leave } = pane();
+    leave('message A', 'id-a');
+    box.ctrlU();
+    expect(holds.pasteIds('p')).toEqual({ erased: [] });
+    leave('message B', 'id-b');
+    expect(await holds.free('p')).toBe(true);
+    expect(holds.pasteIds('p')).toEqual({ erased: ['id-b'] });
+  });
+
+  it('an empty box after a turn frees the pane but names nothing: the text may have been submitted', async () => {
+    const { box, holds, leave } = pane();
+    leave('message A', 'id-a');
+    box.text = '';
+    turnAt = clock;
+    expect(await holds.free('p')).toBe(true);
+    expect(holds.pasteIds('p')).toEqual({ erased: [] });
+  });
+
+  it('forgets them when the agent exits, another process starts or the session ends; the same process keeps them', async () => {
+    for (const [name, change, kept] of [
+      ['exit', (h: UnsentPasteHolds) => h.agentState('p', false), false],
+      ['another process', (h: UnsentPasteHolds) => { pid = 2; h.agentState('p', true); }, false],
+      ['the same process', (h: UnsentPasteHolds) => h.agentState('p', true), true],
+      ['session end', (h: UnsentPasteHolds) => h.sessionEnded('p'), false],
+    ] as const) {
+      const { holds, leave } = pane();
+      leave('message A', 'id-a');
+      expect(await holds.free('p')).toBe(true);
+      change(holds);
+      expect(holds.pasteIds('p').erased, name).toEqual(kept ? ['id-a'] : []);
+    }
+  });
+
+  it('a paste that may be the only copy is never erased', async () => {
+    const { box, holds, leave } = pane();
+    leave('message A', 'id-a', true);
+    expect(await holds.free('p')).toBe(false);
+    expect(box.text).toBe('message A');
+  });
+});

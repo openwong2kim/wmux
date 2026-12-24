@@ -637,6 +637,23 @@ describe('PendingDeliveries with the daemon\'s copy', () => {
     expect(after.logs.at(-1)).toContain('it was being typed when the app stopped and was never confirmed; not typed');
   });
 
+  it('a text in the input box keeps its paste mark, so an app restart drops it', async () => {
+    const d = fakeDaemon();
+    const before = harness({ held: d.api });
+    before.queue.store({ ...before.entry('t1'), inBox: 'id-a', pasting: 1 });
+    await settle();
+    // Two tries while it is still there change nothing.
+    await before.queue.retry('pty-1');
+    await before.queue.retry('pty-1', 'queued');
+    await settle();
+    expect([...d.copies.values()][0]?.attemptedAt).toBeDefined();
+    const after = harness({ held: d.api });
+    await after.queue.restoreFromDaemon();
+    await after.queue.retry('pty-1');
+    expect(after.typed).toEqual([]);
+    expect(d.copies.size).toBe(0);
+  });
+
   it('a refusal that wrote nothing clears the paste mark, so the delivery comes back after a restart', async () => {
     const d = fakeDaemon();
     const before = harness({ held: d.api, result: { ok: false, reason: 'user_typing', detail: 'typing' } });
