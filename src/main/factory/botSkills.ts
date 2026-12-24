@@ -970,11 +970,13 @@ export class BotSkillStore {
   }
 
   /** What `botId` has of `name` now, for the owner's window: the hash of the
-   *  version they approved last (null: none, or archived), and that version. */
-  held(botId: string, name: string): { hash: string | null; version?: string; changed?: true } {
+   *  version they approved last (null: none, or archived), that version, and
+   *  the version of a proposal waiting on a card. */
+  held(botId: string, name: string): { hash: string | null; version?: string; changed?: true; waits?: string } {
     const rec = BOT_ID_RE.test(botId) && SKILL_NAME_RE.test(name) ? this.record(botId, name) : null;
-    if (rec?.state !== 'approved' || !rec.approved) return { hash: null };
-    return { hash: rec.approved.hash, version: rec.approved.version, ...(this.verified(botId, name, rec) ? {} : { changed: true as const }) };
+    const waits = rec?.proposed ? { waits: rec.proposed.version } : {};
+    if (rec?.state !== 'approved' || !rec.approved) return { hash: null, ...waits };
+    return { ...waits, hash: rec.approved.hash, version: rec.approved.version, ...(this.verified(botId, name, rec) ? {} : { changed: true as const }) };
   }
 
   /** The approved text of one skill as it loads, or null. */

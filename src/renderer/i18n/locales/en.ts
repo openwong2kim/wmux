@@ -3602,6 +3602,8 @@ export const en = {
   'bots.skillWindow.has': "has {version}, which this replaces",
   'bots.skillWindow.same': "has it already",
   'bots.skillWindow.changedHere': "its copy changed on disk; this replaces it",
+  'bots.skillWindow.dropsWaiting': "its own proposal {version} is dropped",
+  'bots.skillWindow.dropsWaitingBack': "The bot's own proposal {version}, which waits for you, is dropped.",
   'bots.skillWindow.later': "Not now",
   'bots.skillWindow.press.proposal': "Approve",
   'bots.skillWindow.press.give': "Give",

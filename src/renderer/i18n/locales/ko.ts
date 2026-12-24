@@ -2987,6 +2987,8 @@ export const ko = {
   'bots.skillWindow.has': "지금 쓰는 {version} 버전을 대신함",
   'bots.skillWindow.same': "이미 있음",
   'bots.skillWindow.changedHere': "디스크에서 바뀐 사본을 대신함",
+  'bots.skillWindow.dropsWaiting': "대기 중인 이 봇의 제안 {version}은 없어짐",
+  'bots.skillWindow.dropsWaitingBack': "승인을 기다리는 이 봇의 제안 {version}은 없어집니다.",
   'bots.skillWindow.later': "나중에",
   'bots.skillWindow.press.proposal': "승인",
   'bots.skillWindow.press.give': "주기",

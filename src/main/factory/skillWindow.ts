@@ -64,7 +64,8 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
     for (const b of [...(src.kind === 'give' ? [] : [about]), ...others].slice(0, SKILL_WINDOW_LIMITS.BOTS_MAX)) {
       const has = deps.store.held(b.id, src.name);
       const same = has.hash === src.hash && !has.changed;
-      bots.push({ botId: b.id, name: b.name, ...(has.version ? { has: has.version } : {}), ...(same ? { same: true as const } : {}), ...(has.changed ? { changed: true as const } : {}) });
+      const waits = has.waits ?? deps.reviews.list(b.id).find((r) => r.name === src.name && r.id !== src.reviewId)?.version;
+      bots.push({ botId: b.id, name: b.name, ...(has.version ? { has: has.version } : {}), ...(same ? { same: true as const } : {}), ...(has.changed ? { changed: true as const } : {}), ...(waits && !same ? { waits } : {}) });
       if (!same) bases.set(b.id, has.hash);
     }
     if (bases.size === 0) return no(src.kind === 'give' ? 'Every other bot has this skill already, or there is no other bot.' : 'The bot has this version already.');

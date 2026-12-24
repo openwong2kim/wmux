@@ -3547,6 +3547,8 @@ export const pl = {
   'bots.skillWindow.has': "zastąpi wersję {version}",
   'bots.skillWindow.same': "już ją ma",
   'bots.skillWindow.changedHere': "zastąpi kopię zmienioną na dysku",
+  'bots.skillWindow.dropsWaiting': "jego własna propozycja {version} przepadnie",
+  'bots.skillWindow.dropsWaitingBack': "Czekająca na Ciebie propozycja bota {version} przepadnie.",
   'bots.skillWindow.later': "Nie teraz",
   'bots.skillWindow.press.proposal': "Zatwierdź",
   'bots.skillWindow.press.give': "Daj",

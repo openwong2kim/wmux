@@ -242,6 +242,9 @@ describe('giving a skill to other bots', () => {
     const p = r.store.propose(C, { name: 'report', content: md('report', '1.0.0', 'Mine.'), reason: 'r' });
     if (!p.ok) throw new Error();
     r.store.attachApproval(C, 'report', p.hash, 'apr-1');
+    r.long(B, 'report', LONG, '3.0.0');
+    // The window says what the press would drop.
+    expect(r.open({ kind: 'give', botId: A, name: 'report' }).bots).toEqual([{ botId: B, name: 'B', waits: '3.0.0' }, { botId: C, name: 'C', waits: '1.0.0' }]);
     expect(r.press(r.open({ kind: 'give', botId: A, name: 'report' }), [C])).toMatchObject({ results: [{ ok: true }] });
     expect(r.withdrawn).toEqual(['apr-1']);
     expect(r.store.list(C)[0]).not.toHaveProperty('proposed');

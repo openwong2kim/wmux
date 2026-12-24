@@ -201,8 +201,9 @@ export interface SkillReviewView { id: string; name: string; version: string; de
 /** `review`: a waiting proposal. `give`: a skill the bot has, for other bots.
  *  `back`: the version it had before. */
 export type SkillWindowOpenRequest = { kind: 'review'; id: string } | { kind: 'give' | 'back'; botId: string; name: string };
-/** A bot the skill can go to, and what it has of that name now. */
-export interface SkillWindowBot { botId: string; name: string; has?: string; same?: true; changed?: true; }
+/** A bot the skill can go to, and what it has of that name now. `waits`: the
+ *  version of a proposal of its own that waits, which the press drops. */
+export interface SkillWindowBot { botId: string; name: string; has?: string; same?: true; changed?: true; waits?: string; }
 export interface SkillWindowView {
   token: string;
   kind: 'proposal' | 'give' | 'back';

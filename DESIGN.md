@@ -941,7 +941,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   instruction, then shows one file at a time as plain text in a mono block that
   scrolls. Its files are neutral toggle chips with their size, "not opened"
   until opened, and What changes comes first when the bot has a version. Under it,
-  a checkbox per bot with what it has now; only the proposing bot starts
+  a checkbox per bot with what it has now and any waiting proposal of its own
+  that the press drops; only the proposing bot starts
   ticked. The footer says how many files are left to open; Approve (the one
   primary) works once none is and a bot is ticked. Deny is beside it, Not now
   leaves the proposal waiting. A bot that did not get it is a red line in

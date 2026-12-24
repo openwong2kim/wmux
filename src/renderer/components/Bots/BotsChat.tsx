@@ -743,7 +743,9 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
   };
   // A run holding a card with a Resume, an Apply, a Run again or a Run it in a new conversation shows its lines, so the button shows.
   const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
-  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c))) {
+  // So does one with a skill to read: its window opens from its line.
+  const toRead = (c: RoomCardData): boolean => !ctx.readOnly && c.actor.kind === 'system' && c.notice?.code === 'skill.toRead';
+  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
         {cards.map((c) => {

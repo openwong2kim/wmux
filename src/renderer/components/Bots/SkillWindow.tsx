@@ -94,7 +94,7 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
     </button>
   );
   return (
-    <Dialog width={640} onClose={onClose} initialFocusRef={cancelRef} data-testid="skill-window">
+    <Dialog width={640} onClose={onClose} closeOnEscape={!busy} initialFocusRef={cancelRef} data-testid="skill-window">
       <DialogHeader
         title={win ? t(`bots.skillWindow.title.${win.kind}`, { skill: win.name, version: win.version }) : t('bots.skillWindow.title')}
         description={win?.reason ? t('bots.skillWindow.reason', { name: nameOf(win.botId), reason: win.reason }) : win?.description || undefined}
@@ -118,12 +118,14 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
               {win.files.map((f) => tab(f.name, f.name, opened.has(f.name) ? size(f.bytes, t) : `${size(f.bytes, t)} · ${t('bots.skillWindow.notOpened')}`))}
             </div>
             <pre ref={textRef} tabIndex={0} aria-label={file?.name ?? t('bots.skillWindow.changes')} data-testid="skill-window-text" className={`m-0 max-h-[46vh] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] bg-[var(--selection-subtle)] px-3 py-2 font-mono text-[12px] leading-normal text-[var(--text-main)] ${FOCUS_RING}`}>{file ? file.content : win.diff}</pre>
+            {win.kind === 'back' && win.bots[0]?.waits && <p data-testid="skill-window-waits" className={note}>{t('bots.skillWindow.dropsWaitingBack', { version: win.bots[0].waits })}</p>}
             {win.kind !== 'back' && (
               <section className="flex flex-col gap-1.5">
                 <h3 className={head}>{t('bots.skillWindow.bots')}</h3>
                 <ul className="m-0 flex max-h-[20vh] list-none flex-col gap-1.5 overflow-y-auto p-0.5 text-[12px]">
                   {win.bots.map((b) => {
                     const on = ticked.has(b.botId);
+                    const waits = b.waits ? t('bots.skillWindow.dropsWaiting', { version: b.waits }) : '';
                     const has = b.same ? t('bots.skillWindow.same') : b.changed ? t('bots.skillWindow.changedHere') : b.has ? t('bots.skillWindow.has', { version: b.has }) : '';
                     return (
                       <li key={b.botId} className="flex items-center gap-2">
@@ -134,8 +136,8 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
                           data-testid={`skill-window-bot-${b.botId}`}
                           onCheckedChange={(v) => setTicked((had) => new Set(v ? [...had, b.botId] : [...had].filter((x) => x !== b.botId)))}
                         />
-                        <span className={`min-w-0 truncate ${on ? 'text-[var(--text-main)]' : 'text-[var(--text-sub)]'}`}>
-                          {b.name}{has && <span className="text-[var(--text-muted)]">{` · ${has}`}</span>}
+                        <span className={`min-w-0 ${on ? 'text-[var(--text-main)]' : 'text-[var(--text-sub)]'}`}>
+                          {b.name}{(has || waits) && <span className="text-[var(--text-muted)]">{` · ${[has, waits].filter(Boolean).join(' · ')}`}</span>}
                         </span>
                       </li>
                     );
@@ -148,7 +150,7 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
       </DialogBody>
       <DialogFooter>
         {win && !results && left > 0 && <span data-testid="skill-window-left" className="mr-auto self-center text-[12px] text-[var(--text-muted)]">{t(left === 1 ? 'bots.skillWindow.leftOne' : 'bots.skillWindow.left', { n: left })}</span>}
-        <Button ref={cancelRef} size="md" variant="ghost" data-testid="skill-window-close" onClick={onClose}>{win && !results ? t('bots.skillWindow.later') : t('bots.memoryHistory.done')}</Button>
+        <Button ref={cancelRef} size="md" variant="ghost" data-testid="skill-window-close" disabled={busy} onClick={onClose}>{win && !results ? t('bots.skillWindow.later') : t('bots.memoryHistory.done')}</Button>
         {win && !results && win.kind === 'proposal' && <Button size="md" variant="secondary" data-testid="skill-window-deny" disabled={busy} onClick={() => decide([], true)}>{t('room.approval.deny')}</Button>}
         {win && !results && (
           <Button size="md" variant="primary" data-testid="skill-window-approve" disabled={busy || left > 0 || ticked.size === 0} onClick={() => decide([...ticked])}>

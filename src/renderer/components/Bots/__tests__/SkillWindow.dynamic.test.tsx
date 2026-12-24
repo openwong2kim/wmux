@@ -56,6 +56,19 @@ describe('SkillWindow', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('stays open until the answer is there, and says which waiting proposal a press drops', async () => {
+    let answer: (r: SkillWindowDecideResult) => void = () => undefined;
+    const { port, onClose } = await mount({ ...WIN, bots: [{ botId: A, name: 'Ada', waits: '1.0.5' }] });
+    port.windowDecide.mockImplementation(() => new Promise((r) => { answer = r; }));
+    expect(id('skill-window').textContent).toContain('dropsWaiting(1.0.5)');
+    act(() => id('skill-window-deny').click());
+    expect(id('skill-window-close').disabled).toBe(true);
+    act(() => { id('skill-window').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => answer({ ok: true, results: [] }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('turns a proposal down unread, and says which bots did not get a skill', async () => {
     const { port } = await mount(WIN);
     await act(async () => id('skill-window-deny').click());

@@ -3721,6 +3721,8 @@ export const zh = {
   'bots.skillWindow.has': "将取代现有的 {version}",
   'bots.skillWindow.same': "已有此技能",
   'bots.skillWindow.changedHere': "磁盘上的副本已更改，将被取代",
+  'bots.skillWindow.dropsWaiting': "它自己等待批准的 {version} 提议将被撤销",
+  'bots.skillWindow.dropsWaitingBack': "该机器人正在等你批准的 {version} 提议将被撤销。",
   'bots.skillWindow.later': "以后再说",
   'bots.skillWindow.press.proposal': "批准",
   'bots.skillWindow.press.give': "给予",
