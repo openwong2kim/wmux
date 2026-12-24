@@ -23,7 +23,7 @@ afterEach(() => {
 const $ = (sel: string) => host.querySelector(sel) as HTMLElement | null;
 const click = (id: string) => act(async () => $(`[data-testid="${id}"]`)?.click());
 
-const step = (over: Partial<FolderChangeStepView> = {}): FolderChangeStepView => ({ op: 'move', from: '/h/Downloads/a.pdf', to: '/h/Documents/Bills/a.pdf', size: 24_000, newFolder: true, outside: false, runs: false, done: false, ...over });
+const step = (over: Partial<FolderChangeStepView> = {}): FolderChangeStepView => ({ op: 'move', from: '/h/Downloads/a.pdf', to: '/h/Documents/Bills/a.pdf', fromFolder: '~/Downloads', toFolder: '~/Documents/Bills', size: 24_000, newFolder: true, outside: false, runs: false, done: false, ...over });
 const change = (over: Partial<FolderChangeView> = {}): FolderChangeView => ({ id: 'chg-00000000000000aa', botId: 'bot-0000000a', at: 1, state: 'pending', outside: false, hash: 'h1', canFinish: false, steps: [step()], ...over });
 const card = (over: Partial<RoomCard> = {}) => ({ version: 1, id: 'c1', seq: 4, workspaceId: 'ws1', threadId: 'dm:bot-0000000a', kind: 'folder_change', at: 1, actor: { kind: 'system' }, title: 'x', state: 'open', refs: { folderChangeId: 'chg-00000000000000aa' }, ...over }) as RoomCard;
 const make = (v: FolderChangeView, over: Partial<FolderChangePort> = {}) => {
@@ -38,14 +38,14 @@ it('writes out what does not show in a name, and leaves plain names and other sc
   expect(plainName('a    .pdf ')).toBe('a[U+0020][U+0020][U+0020] .pdf[U+0020]');
   for (const n of ['/h/Meine Rechnungen/über.pdf', '한글 자료.xlsx', '見積 (2).pdf']) expect(plainName(n)).toBe(n);
   expect([sizeText(12), sizeText(2_400), sizeText(24_000), sizeText(999_900), sizeText(100_000_000)]).toEqual(['12 B', '2.4 KB', '24 KB', '1 MB', '100 MB']);
-  expect(stepGroups([step(), step({ to: 'C:\\Docs\\x.txt' }), step({ to: '/h/Documents/Bills/b.pdf' })]).map((g) => [g.folder, g.rows.map((r) => r.index)])).toEqual([['/h/Documents/Bills', [0, 2]], ['C:\\Docs', [1]]]);
+  expect(stepGroups([step(), step({ to: 'C:\\Docs\\x.txt', toFolder: 'C:\\Docs' }), step({ to: '/h/Documents/Bills/b.pdf' })]).map((g) => [g.folder, g.rows.map((r) => r.index)])).toEqual([['~/Documents/Bills', [0, 2]], ['C:\\Docs', [1]]]);
 });
 
 it('shows outside text first, whole paths, the flags, and the bot\'s words last; Approve sends back what was shown', async () => {
-  const port = make(change({ outside: true, reason: 'to tidy up', steps: [step({ from: '/h/Downloads/x.dmg', to: '/h/Documents/Bills/tool.dmg', runs: true, alike: 'too1.dmg', outside: true })] }));
+  const port = make(change({ outside: true, why: 'routine', reason: 'to tidy up', steps: [step({ from: '/h/Downloads/x.dmg', to: '/h/Documents/Bills/tool.dmg', runs: true, alike: 'too1.dmg', outside: true })] }));
   await show(port);
   const text = host.textContent ?? '';
-  const order = ['room.folderChange.outside', '/h/Documents/Bills', 'room.folderChange.newFolder', 'tool.dmg', '/h/Downloads', 'x.dmg', 'DMG', 'room.folderChange.runs', 'too1.dmg', 'room.folderChange.stepOutside', 'to tidy up', 'room.folderChange.deny', 'room.folderChange.approve'].map((w) => text.indexOf(w));
+  const order = ['room.folderChange.outside.routine', '~/Documents/Bills', 'room.folderChange.newFolder', 'tool.dmg', '~/Downloads', 'x.dmg', 'DMG', 'room.folderChange.runs', 'too1.dmg', 'room.folderChange.stepOutside', 'to tidy up', 'room.folderChange.deny', 'room.folderChange.approve'].map((w) => text.indexOf(w));
   expect(order.every((n) => n >= 0)).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expect(host.querySelector('a')).toBeNull();

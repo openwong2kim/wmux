@@ -3,7 +3,7 @@
 // Under a `folder_change` card (the room dock and a Bots conversation alike)
 // and in Settings › Bots, from the change main holds (shared/
 // botFolderChange.ts), never from the card's text. In this order: that outside
-// text was involved; every step, by the folder it goes to, with whole paths,
+// text or a routine was involved; every step, by the folder it goes to, with whole paths,
 // what does not show in a name written out, a program and a name that looks
 // like one already there said; the bot's reason last, as the bot's words. Then
 // Deny and Approve, which sends back the hash of what is shown; for one that
@@ -39,10 +39,7 @@ export function plainName(s: string): string {
   return s.replace(/[\p{C}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]|(?! )\p{Zs}| (?= |$|[\\/])|(?<=^|[\\/]) /gu, (c) => `[U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`);
 }
 
-const split = (p: string): { folder: string; name: string } => {
-  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
-  return { folder: i > 0 ? p.slice(0, i) : p.slice(0, i + 1), name: p.slice(i + 1) };
-};
+const nameOf = (p: string): string => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
 
 /** The file's ending as a word, or null. Pure. */
 export function endingOf(name: string): string | null {
@@ -60,8 +57,8 @@ export function sizeText(bytes: number): string {
 export function stepGroups(steps: readonly FolderChangeStepView[]): Array<{ folder: string; isNew: boolean; rows: Array<{ step: FolderChangeStepView; index: number }> }> {
   const out = new Map<string, { folder: string; isNew: boolean; rows: Array<{ step: FolderChangeStepView; index: number }> }>();
   steps.forEach((step, index) => {
-    const { folder } = split(step.to);
-    const g = out.get(folder) ?? { folder, isNew: step.newFolder, rows: [] };
+    const folder = step.to.slice(0, step.to.length - nameOf(step.to).length);
+    const g = out.get(folder) ?? { folder: step.toFolder, isNew: step.newFolder, rows: [] };
     g.rows.push({ step, index });
     out.set(folder, g);
   });
@@ -69,11 +66,11 @@ export function stepGroups(steps: readonly FolderChangeStepView[]): Array<{ fold
 }
 
 function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow?: () => void }): React.ReactElement {
-  const { name } = split(step.to);
-  const from = split(step.from);
+  const name = nameOf(step.to);
+  const was = nameOf(step.from);
   const facts = [
-    step.op === 'put' ? t('room.folderChange.new') : t('room.folderChange.movedFrom', { folder: plainName(from.folder) }),
-    ...(from.name !== name ? [t(step.op === 'put' ? 'room.folderChange.copyOf' : 'room.folderChange.was', { name: plainName(step.op === 'put' ? step.from : from.name) })] : []),
+    step.op === 'put' ? t('room.folderChange.new') : t('room.folderChange.movedFrom', { folder: plainName(step.fromFolder) }),
+    ...(was !== name ? [t(step.op === 'put' ? 'room.folderChange.copyOf' : 'room.folderChange.was', { name: plainName(step.op === 'put' ? step.from : was) })] : []),
     endingOf(name) ?? t('room.folderChange.noEnding'),
     sizeText(step.size),
   ];
@@ -130,7 +127,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
   const settled = v.state === 'denied' || v.state === 'expired' || v.state === 'replaced' || v.state === 'refused' || v.state === 'undone';
   return (
     <div data-folder-change={v.id} data-folder-change-state={v.state} className="mt-1.5 flex min-w-0 flex-col gap-1.5">
-      {v.outside && <p data-folder-change-outside className="text-[12px] text-[var(--text-main)]">{t('room.folderChange.outside')}</p>}
+      {v.outside && <p data-folder-change-outside className="text-[12px] text-[var(--text-main)]">{t(`room.folderChange.outside.${v.why ?? 'both'}`)}</p>}
       <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
         {stepGroups(v.steps).map((g) => (
           <section key={g.folder} data-folder-change-group className="mb-1.5">

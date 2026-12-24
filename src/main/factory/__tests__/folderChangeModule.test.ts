@@ -13,8 +13,8 @@ const ID = 'chg-00000000000000aa';
 const change = (over: Partial<FolderChangeView> = {}): FolderChangeView => ({
   id: ID, botId: BOT.id, at: 1, state: 'pending', outside: false, hash: 'h', canFinish: false, reason: 'secret words',
   steps: [
-    { op: 'move', from: '/h/Downloads/a.pdf', to: '/h/Documents/b.pdf', size: 1, newFolder: false, outside: false, runs: false, done: false },
-    { op: 'put', from: 'n.md', to: '/h/Documents/n.md', size: 1, newFolder: false, outside: false, runs: false, done: false },
+    { op: 'move', from: '/h/Downloads/a.pdf', to: '/h/Documents/b.pdf', fromFolder: '~/Downloads', toFolder: '~/Documents', size: 1, newFolder: false, outside: false, runs: false, done: false },
+    { op: 'put', from: 'n.md', to: '/h/Documents/n.md', fromFolder: '', toFolder: '~/Documents', size: 1, newFolder: false, outside: false, runs: false, done: false },
   ], ...over,
 });
 

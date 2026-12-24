@@ -163,7 +163,12 @@ describe('a proposal', () => {
     expect(await c.propose({ steps: [{ put: put(path.join(work, 'x.txt')), to: path.join(docs, 'x.html') }] }, ctx)).toMatchObject({ ok: false, error: expect.stringContaining('double click') });
     expect(await c.propose({ steps: [{ move: put(path.join(down, 'n.txt')), to: path.join(docs, 'n.command') }] }, ctx)).toMatchObject({ ok: false });
     expect(await c.propose({ steps: [{ move: put(path.join(down, 'notes.md')), to: path.join(docs, 'AGENTS.md') }] }, ctx)).toMatchObject({ ok: false, error: expect.stringContaining('agent') });
-    expect(await c.propose({ steps: [{ move: dmg, to: `${path.join(docs, 'Installers', 'Mac', 'Old')}/` }] }, ctx)).toMatchObject({ ok: true, change: { outside: true } });
+    expect(await c.propose({ steps: [{ move: dmg, to: `${path.join(docs, 'Installers', 'Mac', 'Old')}/` }] }, ctx)).toMatchObject({ ok: true, change: { outside: true, why: 'text' } });
+    const one = [{ put: path.join(work, 'x.txt'), to: path.join(docs, 'y.txt') }];
+    for (const [is, why] of [[{ outside: false, routine: true }, 'routine'], [{ outside: true, routine: true }, 'both'], [{ outside: false }, undefined]] as const) {
+      may = { wake: 'w', ...is };
+      expect((await proposed(c, one)).why).toBe(why);
+    }
   });
 
   it('carries outside text along, by content and by place, before the file is there', async () => {

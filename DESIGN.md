@@ -1472,8 +1472,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   proposes in the owner's connected folders. Like the access request card it is
   a message bubble named "wmux", and everything under its title comes from the
   change main holds. In this order: when outside text or a routine was
-  involved, one main-text line that says so; the steps, grouped by the folder
-  they go to (its whole path in 11px mono, "new folder" in words), at most
+  involved, one main-text line that says which; the steps, grouped by the folder
+  they go to (its whole path in 11px mono, `~` for the home folder, "new folder" in words), at most
   320px high and scrolled inside; the bot's reason in quotes, muted, called the
   bot's words. A step is the file's name in 12px mono, wrapped and never cut,
   with what does not show in it written out ([U+202E]), then one muted 11px

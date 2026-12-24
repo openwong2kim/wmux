@@ -40,6 +40,9 @@ export interface FolderChangeStepView {
   /** Whole paths; of a `put`, `from` is below the work folder. */
   from: string;
   to: string;
+  /** The folders of both for showing: the home folder is `~`. */
+  fromFolder: string;
+  toFolder: string;
   size: number;
   /** Its folder is not there yet. */
   newFolder: boolean;
@@ -65,6 +68,8 @@ export interface FolderChangeView {
   /** Proposed in a conversation that had taken in outside text, or by a
    *  routine. */
   outside: boolean;
+  /** Which of the two. */
+  why?: 'text' | 'routine' | 'both';
   /** What an approval names: of exactly these steps and contents. */
   hash: string;
   /** Why it stopped or was refused, or what an Undo left. */

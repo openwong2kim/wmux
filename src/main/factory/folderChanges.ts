@@ -27,12 +27,14 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
 import { BOT_ID_RE } from '../../shared/bot';
 import type { ConnectedFolder } from '../../shared/botConnectedFolder';
 import { withoutHiddenText } from '../../shared/botTextScan';
 import { FOLDER_CHANGE_LIMITS, type FolderChangeResult, type FolderChangeState, type FolderChangeView } from '../../shared/botFolderChange';
+import { homeShortPath } from './botCreate';
 import { BOT_SWITCHED_OFF } from './botExec';
 import { outsideNameRefusal, runsOnOpen, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
 import { readContentAsync, type BotFileRecords } from './botFileRecords';
@@ -79,6 +81,7 @@ interface Change {
   steps: Step[];
   reason?: string;
   outside: boolean;
+  why?: 'text' | 'routine' | 'both';
   hash: string;
   message?: string;
   /** Its last process. */
@@ -172,7 +175,7 @@ const isPlace = (v: unknown): v is Place => {
 function parse(raw: unknown, id: string): Change | null {
   const c = raw as Partial<Change> | null;
   if (!c || typeof c !== 'object' || c.version !== VERSION || c.id !== id || typeof c.botId !== 'string' || !BOT_ID_RE.test(c.botId)) return null;
-  if (!Number.isSafeInteger(c.at) || !Number.isSafeInteger(c.since) || typeof c.hash !== 'string' || typeof c.outside !== 'boolean' || !Array.isArray(c.roots) || !Array.isArray(c.steps)) return null;
+  if (!Number.isSafeInteger(c.at) || !Number.isSafeInteger(c.since) || typeof c.hash !== 'string' || typeof c.outside !== 'boolean' || (c.why !== undefined && !['text', 'routine', 'both'].includes(c.why)) || !Array.isArray(c.roots) || !Array.isArray(c.steps)) return null;
   if (!['pending', 'applying', 'stopped', 'applied', 'undoing'].includes(c.state as string) && !FINAL.has(c.state as FolderChangeState)) return null;
   for (const s of c.steps as Array<Partial<Step> | null>) {
     if (!s || (s.op !== 'put' && s.op !== 'move') || !isPlace(s.to) || (s.op === 'move') !== isPlace(s.from) || typeof s.id !== 'string' || !/^\.wmux-[0-9a-f]{16}-\d+\.tmp$/.test(s.tmp ?? '')) return null;
@@ -343,6 +346,7 @@ export class FolderChanges {
       const now = this.now();
       const c: Change = {
         version: VERSION, id, botId: ctx.botId, at: now, since: now, state: 'pending', roots, steps, outside,
+        ...(outside ? { why: w.may.routine ? (w.may.outside ? 'both' as const : 'routine' as const) : 'text' as const } : {}),
         ...(p.reason ? { reason: withoutHiddenText(p.reason).replace(/\s+/g, ' ').trim().slice(0, FOLDER_CHANGE_LIMITS.REASON) } : {}),
         hash: '',
       };
@@ -761,13 +765,15 @@ const overlap = (a: readonly string[], b: readonly string[]): boolean => a.some(
 const wire = (s: Step): ApplierStep => ({ op: s.op, ...(s.frozen ? { frozen: s.frozen } : {}), ...(s.from ? { from: s.from } : {}), to: s.to, id: s.id, tmp: s.tmp });
 
 function hashOf(c: Change): string {
-  return createHash('sha256').update(JSON.stringify([c.id, c.botId, c.outside, c.roots, c.steps.map((s) => [s.op, s.source ?? null, s.from ? [s.from.root, s.from.rel] : null, [s.to.root, s.to.rel], s.id, s.size])])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([c.id, c.botId, c.outside, c.why ?? null, c.roots, c.steps.map((s) => [s.op, s.source ?? null, s.from ? [s.from.root, s.from.rel] : null, [s.to.root, s.to.rel], s.id, s.size])])).digest('hex');
 }
 
 function view(c: Change): FolderChangeView {
+  const folder = (p: string): string => homeShortPath(path.dirname(p), os.homedir());
   return {
     id: c.id, botId: c.botId, at: c.at, state: c.state, outside: c.outside, hash: c.hash,
-    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: runsOnOpen(relOf(s.to)), ...(s.alike ? { alike: s.alike } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: runsOnOpen(relOf(s.to)), ...(s.alike ? { alike: s.alike } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    ...(c.why ? { why: c.why } : {}),
     ...(c.reason ? { reason: c.reason } : {}),
     ...(c.message ? { message: c.message } : {}),
     canFinish: c.state === 'stopped' && !c.steps.some(takenBack),
