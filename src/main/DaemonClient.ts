@@ -1239,6 +1239,8 @@ export class DaemonClient extends EventEmitter {
     settledAgoMs?: number;
     /** #3393 — the input box holds a delivery's paste left unsubmitted. Absent on an older daemon. */
     unsentPasteHeld?: boolean;
+    /** This client's pastes by id: the one the box still holds, and those the daemon erased. Absent on an older daemon. */
+    unsentPasteIds?: { held?: string; erased: string[] };
   } | null> {
     try {
       const result = await (opts.timeoutMs !== undefined || opts.transcriptOffset
@@ -1262,6 +1264,7 @@ export class DaemonClient extends EventEmitter {
         agentMidTurn?: unknown;
         settledAgoMs?: unknown;
         unsentPasteHeld?: unknown;
+        unsentPasteIds?: { held?: unknown; erased?: unknown } | null;
       };
       const validStatuses: AgentStatus[] = [
         'running',
@@ -1312,6 +1315,12 @@ export class DaemonClient extends EventEmitter {
           ? { settledAgoMs: result.settledAgoMs }
           : {}),
         ...(typeof result.unsentPasteHeld === 'boolean' ? { unsentPasteHeld: result.unsentPasteHeld } : {}),
+        ...(result.unsentPasteIds && Array.isArray(result.unsentPasteIds.erased)
+          ? { unsentPasteIds: {
+            ...(typeof result.unsentPasteIds.held === 'string' ? { held: result.unsentPasteIds.held } : {}),
+            erased: result.unsentPasteIds.erased.filter((e): e is string => typeof e === 'string'),
+          } }
+          : {}),
       };
     } catch {
       return null;
