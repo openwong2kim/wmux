@@ -130,6 +130,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
       if (r.suggestion !== undefined && !boundedId(r.suggestion)) return null;
       if (r.noSearch !== undefined && r.noSearch !== true) return null;
       if (r.fresh !== undefined && !boundedId(r.fresh)) return null;
+      if (r.drafted !== undefined && r.drafted !== true) return null;
       return {
         kind: 'human',
         text: r.text,
@@ -142,6 +143,7 @@ export function sanitizeWakeReason(raw: unknown): WakeReason | null {
         ...(r.roomAnswerer !== undefined ? { roomAnswerer: r.roomAnswerer as string } : {}),
         ...(r.suggestion !== undefined ? { suggestion: r.suggestion as string } : {}),
         ...(r.noSearch === true ? { noSearch: true as const } : {}),
+        ...(r.drafted === true ? { drafted: true as const } : {}),
         ...(r.fresh !== undefined ? { fresh: r.fresh as string } : {}),
       };
     }

@@ -432,8 +432,9 @@ export interface BotBinding { workspaceId: string; botId: string; role: BotRole;
 
 /** A bot token's narrowed surface. `room-post`: a bot on My Hermes (the
  *  owner's own Hermes) holds one wmux tool, `room_post`; RpcRouter refuses
- *  every other method for its token. Absent: the shared bot surface. */
-export type BotSurfaceNarrowing = 'room-post';
+ *  every other method for its token. `no-web`: a Hermes bot wmux runs, which
+ *  has web tools of its own: all but `web_read`. Absent: the shared surface. */
+export type BotSurfaceNarrowing = 'room-post' | 'no-web';
 
 const BINDING_WORKSPACE_RE = /^[A-Za-z0-9._-]{1,80}$/;
 
@@ -553,6 +554,9 @@ export const BOT_RPC = {
    *  delivery the report nudge uses (it waits while someone types there).
    *  Refused when the worker's agent is not running; rate-limited per task. */
   workerMessage: 'bot.workerMessage',
+  /** `web_read`: one public web page as text, fetched by main
+   *  (main/factory/botWebReadModule.ts). A Claude bot with `web` on only. */
+  webRead: 'bot.webRead',
   /** `question_close`: close one of the calling bot's own open question
    *  cards (BotQuestionCloseParams) once it no longer needs an answer. */
   questionClose: 'bot.questionClose',

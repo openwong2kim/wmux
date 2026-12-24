@@ -913,6 +913,9 @@ describe('WakeQueue', () => {
     expect(sanitizeWakeReason({ ...base, room: false })).toBeNull();
     expect(sanitizeWakeReason({ ...base, lead: true })).toEqual({ ...base, lead: true });
     expect(sanitizeWakeReason({ ...base, lead: 'yes' })).toBeNull();
+    const three = { ...base, suggestion: 'sg-1', noSearch: true, drafted: true };
+    expect(sanitizeWakeReason(three)).toEqual(three);
+    for (const k of ['noSearch', 'drafted']) expect(sanitizeWakeReason({ ...three, [k]: 'yes' }), k).toBeNull();
   });
 
   it('a routine wake that waited past the fact TTL is dropped expired, like facts', () => {

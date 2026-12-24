@@ -542,6 +542,7 @@ const BOT_GRANTABLE_TOOLS: readonly string[] = [...BOT_FILE_TOOLS, ...BOT_EXEC_T
 export const BOT_EXEC_PROMPT =
   'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder or another drive but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
+const WEB_READ_TOOL = 'mcp__wmux__web_read';
 const FOLDER_MOVE_TOOL = 'mcp__wmux__folder_move';
 const FOLDER_PROPOSE_TOOL = 'mcp__wmux__folder_propose';
 
@@ -895,11 +896,16 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // No built-in tool exists in the session (`--tools ""`); the disallow
     // list stays as a second lock.
     options.tools = [];
-    // Without a work folder this turn (switched off, a guest, a look around)
-    // the tool that sorts it is not in the session either, nor, without a
-    // connected folder it may propose changes in, the one that does that.
-    const without = [...(this._turnFolder ? [] : [FOLDER_MOVE_TOOL]), ...(this._turnFolder && this._turnConnected.some((f) => f.access !== 'read') ? [] : [FOLDER_PROPOSE_TOOL])];
-    const held = this.allowedTools.filter((t) => !without.includes(t));
+    // Without the web switch the tool that reads a page is not in the session;
+    // without a work folder this turn (switched off, a guest, a look around)
+    // the tool that sorts it is not either, nor, without a connected folder it
+    // may propose changes in, the one that does that.
+    const missing = [
+      ...(this.webOn() ? [] : [WEB_READ_TOOL]),
+      ...(this._turnFolder ? [] : [FOLDER_MOVE_TOOL]),
+      ...(this._turnFolder && this._turnConnected.some((f) => f.access !== 'read') ? [] : [FOLDER_PROPOSE_TOOL]),
+    ];
+    const held = this.allowedTools.filter((t) => !missing.includes(t));
     options.allowedTools = [...held];
     options.disallowedTools = botDisallowedTools([]);
     options.canUseTool = async () => ({ behavior: 'deny' as const, message: 'bots act only through their wmux tools' });
@@ -916,7 +922,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     if (bot.repoRoot || this._turnFolder || this._turnConnected.length > 0) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
     this.applyWebTool(options);
-    options.disallowedTools = [...(options.disallowedTools as string[]), ...without];
+    if (missing.length > 0) options.disallowedTools = [...(options.disallowedTools as string[]), ...missing];
     this.applyGuestToolGate(options);
     if (!this.mcpBundlePath) {
       delete options.mcpServers;
@@ -1248,6 +1254,15 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, closed: bot.closedToCommands?.() ?? [], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
+  /** Bot mode: the owner's web switch is on. */
+  private webOn(): boolean {
+    try {
+      return this.bot?.web?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Bot mode, every session: the engine's web search where the owner
    *  switched it on, each call decided by factory/botWeb.ts. For a bot with
    *  neither a repository nor commands too. */
@@ -1256,13 +1271,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     this._webGate?.close();
     this._webGate = null;
     const enabled = (): boolean => bot?.web?.() === true;
-    let on = false;
-    try {
-      on = enabled();
-    } catch {
-      on = false;
-    }
-    if (!bot || !on) return;
+    if (!bot || !this.webOn()) return;
     const stops = this._stops;
     const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops, ...(bot.takeSearch ? { take: bot.takeSearch } : {}) });
     this._webGate = gate;

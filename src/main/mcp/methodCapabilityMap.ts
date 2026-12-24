@@ -724,6 +724,7 @@ export const METHOD_CAPABILITY: Record<RpcMethod, RequiredCapability> = {
   'bot.stopMyWork':      { capability: 'wmux.internal' },
   'bot.resumeWorker':    { capability: 'wmux.internal' },
   'bot.workerMessage':   { capability: 'wmux.internal' },
+  'bot.webRead':         { capability: 'wmux.internal' },
   'bot.paneSend':        { capability: 'wmux.internal' },
   'bot.questionClose':   { capability: 'wmux.internal' },
   'routine.set':         { capability: 'wmux.internal' },

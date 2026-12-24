@@ -53,6 +53,8 @@ describe('bot prompts (job, powers and outputs)', () => {
 
       it('describes every tool on the surface, once, with what it is for', () => {
         for (const tool of SHARED_SURFACE.tools) {
+          // Told with the owner's web switch on only (botWeb.ts BOT_WEB_PROMPT).
+          if (tool === 'web_read') { expect(prompt).not.toContain(tool); continue; }
           const lines = prompt.split('\n').filter((l) => l.startsWith(`- ${tool}: `));
           expect({ tool, n: lines.length }).toEqual({ tool, n: 1 });
           expect(lines[0].length).toBeGreaterThan(`- ${tool}: `.length + 10);

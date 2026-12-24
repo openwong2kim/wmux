@@ -1,0 +1,153 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BotProfile } from '../../../shared/bot';
+import type { RpcContext } from '../../../shared/rpc';
+import type { WakeItem, WakeReason } from '../../../shared/wake';
+import { registerWebReadRpc, type WebReadDeps } from '../botWebReadModule';
+import { BOT_WEB_LIMITS, clearSources, linkedSources } from '../botWeb';
+import { sanitizeUsage, takePage, type BotUsage } from '../budget';
+import { __resetConversationMarksForTesting, markConversation, noteConversationSaved, noteWordsShown, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { setRedactedSecrets } from '../secretRedaction';
+import { WakeTaint, setWakeTaint } from '../wakeTaint';
+import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../webAddresses';
+import type { WebPageDeps } from '../webPage';
+
+const BOT = 'bot-0a1b2c3d';
+const ctx = { origin: 'local', bot: { workspaceId: 'ws-1', botId: BOT, role: 'lead' } } as unknown as RpcContext;
+const item = (reason: WakeReason): WakeItem => ({ id: 'w-1', botId: BOT, workspaceId: 'ws-1', reason, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' });
+
+let running: WakeItem;
+let turn: { wakeId: string } | null;
+let profile: Partial<BotProfile>;
+let order: string[];
+
+beforeEach(() => {
+  running = item({ kind: 'human', text: 'x', source: 'desktop' });
+  turn = { wakeId: 'w-1' };
+  profile = { web: true, engine: { kind: 'claude-sdk' } };
+  order = [];
+  const runningWake = () => ({ item: running, startedAt: 1 });
+  setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+  startConversation(BOT, { tainted: false, signedIn: false }, { id: 'main' });
+  noteOwnerAddresses(BOT, 'read example.com for me');
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+afterEach(() => {
+  setWakeTaint(null);
+  __resetConversationMarksForTesting();
+  __resetWebAddressesForTesting();
+  setRedactedSecrets([]);
+  clearSources(BOT);
+  vi.restoreAllMocks();
+});
+
+function reader(over: Partial<WebReadDeps> = {}) {
+  let handler: ((raw: unknown, ctx?: RpcContext) => unknown) | undefined;
+  const fetch = vi.fn(async (url: string, _deps?: WebPageDeps) => {
+    order.push('fetch');
+    return { ok: true as const, page: { url, title: 'Prices', text: 'from 5', cut: false, links: [{ text: 'More', url: 'https://found.example/more?id=2' }] } };
+  });
+  registerWebReadRpc({ register: (_m: string, h: typeof handler) => { handler = h; } } as never, {
+    profile: () => profile as BotProfile, turn: () => turn, stopped: () => false, mark: async () => { order.push('mark'); }, fetch, ...over,
+  });
+  return { fetch, read: async (url: unknown, c: RpcContext | undefined = ctx) => (await handler?.({ url }, c)) as { ok: boolean; message?: string; [k: string]: unknown } };
+}
+
+describe('web_read', () => {
+  it('marks the conversation, then reads; the page is a source, and its links may be opened', async () => {
+    const { read, fetch } = reader();
+    expect(await read('https://found.example/more?id=2')).toMatchObject({ ok: false });
+    expect(await read('http://example.com/pricing')).toMatchObject({ ok: true, url: 'https://example.com/pricing', title: 'Prices', text: 'from 5' });
+    expect(order).toEqual(['mark', 'fetch']);
+    expect(linkedSources(BOT, 'See https://example.com/pricing')).toEqual([{ url: 'https://example.com/pricing', title: 'Prices' }]);
+    // The bot made that path up: it opens no other site's link from there.
+    expect(await read('https://found.example/more?id=2')).toMatchObject({ ok: false });
+    expect(await read('https://example.com/')).toMatchObject({ ok: true });
+    expect(await read('https://found.example/more?id=2')).toMatchObject({ ok: true });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('sends nothing when the mark is not saved, the turn may not, or the address is not one it knows', async () => {
+    const { read, fetch } = reader();
+    const no = async (url = 'https://example.com/', c: RpcContext | undefined = ctx) => expect(await read(url, c)).toMatchObject({ ok: false });
+    expect(await reader({ mark: async () => { throw new Error('disk full'); }, fetch }).read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('could not save') });
+    expect(await read('https://evil.example/notes')).toMatchObject({ ok: false, message: expect.stringContaining('ask the owner for the address') });
+    await no('https://example.com/?q=notes');
+    await no('https://127.0.0.1/');
+    await no('https://example.com/', { origin: 'local' } as RpcContext);
+    setRedactedSecrets([{ name: 'KEY', value: 's3cret/value+long' }] as never);
+    await no(`https://example.com/${encodeURIComponent('s3cret/value+long')}`);
+    setRedactedSecrets([{ name: 'KEY', value: 'ab+cd/efgh1234' }] as never);
+    await no('https://example.com/ab+cd%2Fefgh1234');
+    await no('https://example.com/%zz/ab%2Bcd%2Fefgh1234');
+    profile = { engine: { kind: 'claude-sdk' } };
+    await no();
+    profile = { web: true, engine: { kind: 'acp' } as BotProfile['engine'] };
+    await no();
+    profile = { web: true, engine: { kind: 'claude-sdk' } };
+    turn = null;
+    await no();
+    turn = { wakeId: 'w-1' };
+    noteWordsShown(BOT, { botId: BOT, conversation: 'mail', tainted: true, signedIn: true, ofWake: true });
+    await no();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(order).toEqual([]);
+  });
+
+  it('opens no page after a read in a folder kept out of searches, nor in a routine that holds outside text and one of the connected folders', async () => {
+    const { read, fetch } = reader();
+    setConversationMarkSaver(async () => undefined);
+    await noteConversationSaved(BOT, ['connectedRead']);
+    markConversation(BOT, 'tainted');
+    // The owner's turn goes on; a routine's does not.
+    expect(await read('https://example.com/')).toMatchObject({ ok: true });
+    running = item({ kind: 'routine', routineId: 'r' } as unknown as WakeReason);
+    expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('nobody watches it') });
+    running = item({ kind: 'human', text: 'x', source: 'desktop' });
+    await noteConversationSaved(BOT, ['noSearch']);
+    expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('keeps out of web searches') });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads at most 100 pages a day, counted over a restart', async () => {
+    const DAY = 24 * 3_600_000;
+    let usage: BotUsage = { turns: [], workers: [] };
+    for (let i = 0; i < 100; i += 1) expect(takePage(usage, DAY + i)).toBe(true);
+    usage = sanitizeUsage(JSON.parse(JSON.stringify(usage)));
+    const { read, fetch } = reader({ take: () => takePage(usage, DAY + 200) });
+    expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('100 pages of the last 24 hours') });
+    expect(order).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(takePage(usage, 2 * DAY + 50)).toBe(true);
+  });
+
+  it('a page that is not asked for uses none of the day up', async () => {
+    const usage: BotUsage = { turns: [], workers: [] };
+    const take = (_id: string, peek: boolean) => takePage(usage, Date.now(), peek);
+    expect(await reader({ take, mark: async () => { throw new Error('disk full'); } }).read('https://example.com/')).toMatchObject({ ok: false });
+    expect(await reader({ take, mark: async () => { profile = { engine: { kind: 'claude-sdk' } }; } }).read('https://example.com/')).toMatchObject({ ok: false });
+    expect(usage.pages ?? []).toEqual([]);
+    profile = { web: true, engine: { kind: 'claude-sdk' } };
+    expect(await reader({ take }).read('https://example.com/')).toMatchObject({ ok: true });
+    expect(usage.pages).toHaveLength(1);
+  });
+
+  it('counts pages read together, and gives nothing once the turn is over', async () => {
+    const { read, fetch } = reader();
+    const all = await Promise.all(Array.from({ length: BOT_WEB_LIMITS.PAGES_PER_TURN + 2 }, (_, i) => read(`https://example.com/${i}`)));
+    expect(all.filter((r) => r.ok)).toHaveLength(BOT_WEB_LIMITS.PAGES_PER_TURN);
+    expect(fetch).toHaveBeenCalledTimes(BOT_WEB_LIMITS.PAGES_PER_TURN);
+    turn = { wakeId: 'w-2' };
+    const late = reader({ fetch: async (url) => { turn = { wakeId: 'w-3' }; return { ok: true, page: { url, title: '', text: 'late', cut: false, links: [] } }; } });
+    expect(await late.read('https://example.com/')).toMatchObject({ ok: false, message: 'web_read: this turn is over' });
+  });
+
+  it('lets a page it named send it on within its site only', async () => {
+    const { read, fetch } = reader();
+    await read('https://example.com/go/evil.example/notes');
+    const follow = fetch.mock.calls[0][1]?.mayFollow;
+    expect(follow?.('https://evil.example/notes')).toBe(false);
+    expect(follow?.('https://www.example.com/en')).toBe(true);
+    turn = null;
+    expect(follow?.('https://www.example.com/en')).toBe(false);
+  });
+});
