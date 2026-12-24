@@ -342,13 +342,8 @@ export function loadWorkspaceMode(workspaceId: string, dir?: string): AgentMode 
 
 // ── Change notification ─────────────────────────────────────────────────────
 //
-// The daemon needs to know a workspace's autonomy mode to decide whether an
-// AUTOMATED approval press may land in it, and it cannot read this file (it is
-// main's store, and a daemon→main fetch would hang with the GUI closed). So
-// main pushes, and this is how the push learns a write happened. Deliberately
-// a bare "something changed" signal rather than a diff: the subscriber sends
-// the whole table anyway (workspaceFactsFeed.ts), so a payload here would only
-// be a second thing to keep correct.
+// A bare "something changed" signal: the subscriber (main/index.ts) drops its
+// cached copy and lowers the open tasks of an owner that was lowered.
 
 const writeListeners = new Set<() => void>();
 

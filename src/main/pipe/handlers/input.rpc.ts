@@ -68,7 +68,7 @@ import {
   type AnswerPolicy,
 } from './approvals.rpc';
 import type { FolderTrustState } from '../../../daemon/folderTrustState';
-import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceFactsFeed';
+import { readWorkspaceAutonomyEntry } from '../../workspace/workspaceAutonomy';
 import {
   assertCallerMayAccessPty,
   assertCallerMayAccessSurface,

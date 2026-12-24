@@ -357,10 +357,9 @@ import {
   type PushPresenceSuppressionConfig,
 } from './push/presence';
 import { ApprovalRegistry, type PromptScreenMark } from './approvals/ApprovalRegistry';
-import { WorkspaceFactStore, type WorkspaceFactRowInput } from './approvals/workspaceFacts';
 import { MoaPaneRpc, resolveMoaPane } from './web/moaPane';
 import { MoaPromptSync } from './web/moaPrompt';
-import { parseApprovalResolveRequest, parsePlanAnswerRequest, planDetailOnly } from './approvals/resolveRequest';
+import { parsePlanAnswerRequest, planDetailOnly } from './approvals/resolveRequest';
 import { GateBroker } from './approvals/GateBroker';
 import type { DeskAnswer, DeskAnswerKey } from './approvals/deskAnswer';
 import { coerceGate } from './approvals/gateConfig';
@@ -902,13 +901,6 @@ let liveActivityPusher: LiveActivityPusher | null = null;
 // sites are always wired (only test/legacy construction paths lack it → 503).
 let channelPhoneApi: ChannelPhoneApi | null = null;
 
-// The press-scope fact table main pushes down (see approvals/workspaceFacts.ts).
-// Module-scoped for the same reason the registry is: the RPC handler writes it,
-// the registry reads it through a closure, and the client-close sweep drops it.
-const workspaceFacts = new WorkspaceFactStore();
-/** The pipe client whose push the current table came from, so the table can be
- *  dropped when that client disconnects rather than outliving its publisher. */
-let workspaceFactsPublisher: string | null = null;
 
 // The Moa (HQ brain) pane main pushes down (see web/moaPane.ts). Module-scoped
 // like the fact table: the RPC handler writes it, the web server and the
@@ -1135,11 +1127,6 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
     notifyGateDropped: (gateId) => {
       gateBroker?.cancel(gateId, 'record-expired');
     },
-    // The workspace-shaped half of the press scope. `null` until main has
-    // pushed a table at all, which is what makes a missing integration report
-    // as `scope-unavailable` instead of looking like a policy refusal.
-    pressScope: (workspaceId) => workspaceFacts.get(workspaceId),
-    hqLane: () => workspaceFacts.hqLane(),
     log: (level, message) => log(level, message),
   });
 }
@@ -6558,19 +6545,6 @@ function registerRpcHandlers(
   pipeServer.onRpc('daemon.approvals.list', async () =>
     approvalRegistry?.list() ?? { pending: [], recentlyResolved: [] });
 
-  pipeServer.onRpc('daemon.approvals.resolve', async (params, ctx) => {
-    // Parsing AND the resolver derivation live in approvals/resolveRequest.ts:
-    // `resolver: 'human'` switches the whole press scope off, so it is derived
-    // from this client's first-party classification — a fact the daemon
-    // assigns — and never read from the caller's own params.
-    const request = parseApprovalResolveRequest(params as Record<string, unknown>, {
-      isFirstParty: pipeServer.isFirstParty(ctx.clientId),
-    });
-    if ('ok' in request) return request;
-    if (!approvalRegistry) return { ok: false, reason: 'not-found' };
-    return approvalRegistry.resolve(request);
-  });
-
   // The desktop's answer to Claude's plan dialog and the plan it shows: the
   // first-party client only (see parsePlanAnswerRequest). Every other client
   // keeps answering it in the terminal or from a paired phone.
@@ -6588,12 +6562,6 @@ function registerRpcHandlers(
     return planDetailOnly(id ? approvalRegistry?.terminalPromptDetail(id) ?? null : null);
   });
 
-  // ── Main → daemon workspace facts (approval press scope) ─────────────────
-  // The two facts `decideApprovalPress` needs about a pane's workspace — is it
-  // a WorkTask task workspace, and what is its deck autonomy mode — live in
-  // main. Main pushes the whole table here on every change; until it does, the
-  // store answers "not established" and an automated press is refused as
-  // `scope-unavailable`. See approvals/workspaceFacts.ts.
   // ── Main → daemon bot approvals waiting on the owner (phone push) ─────────
   // The whole table, on every change; see shared/botApprovalPush.ts.
   pipeServer.onRpc('daemon.botApprovals.set', async (params, ctx) => {
@@ -6636,49 +6604,6 @@ function registerRpcHandlers(
     return result;
   });
   pipeServer.onClientClose((clientId) => helpTable.onClientClose(clientId));
-
-  pipeServer.onRpc('daemon.workspaceFacts.set', async (params, ctx) => {
-    // FIRST-PARTY ONLY, and this one is load-bearing rather than hygienic: a
-    // client that could write this table would be choosing which panes an
-    // automated approval may be pressed into — it could mark its own workspace
-    // a delegated task workspace with press on. Same classification the
-    // transcript RPCs use.
-    if (!firstPartyOnly(ctx.clientId, 'daemon.workspaceFacts.set')) {
-      return { ok: false, error: 'daemon.workspaceFacts.set is first-party only' };
-    }
-    const payload = params as { facts?: unknown; seq?: unknown; lane?: unknown };
-    if (!Array.isArray(payload?.facts)) {
-      return { ok: false, error: 'daemon.workspaceFacts.set requires a facts array' };
-    }
-    if (typeof payload.seq !== 'number' || !Number.isFinite(payload.seq)) {
-      return { ok: false, error: 'daemon.workspaceFacts.set requires a numeric seq' };
-    }
-    // One publisher at a time, first-writer-wins while it lives. Last-writer
-    // -wins would let a second first-party client take the slot and then, on
-    // ITS disconnect, drop a table the real main is still maintaining.
-    if (workspaceFactsPublisher !== null && workspaceFactsPublisher !== ctx.clientId) {
-      log(
-        'warn',
-        `[approvals] refused a workspace fact push from ${ctx.clientId}: ` +
-          `${workspaceFactsPublisher} is already the publisher`,
-      );
-      return { ok: false, error: 'another client is already publishing the workspace fact table' };
-    }
-    const result = workspaceFacts.replace(
-      payload.facts as WorkspaceFactRowInput[],
-      payload.seq,
-      payload.lane,
-    );
-    if (!result.ok) {
-      // A push that lost a race. Not an error the caller must handle — the
-      // newer table it raced is already in place.
-      return { ok: true, applied: false, reason: result.reason, seq: result.seq };
-    }
-    // Remembered so the table is dropped when its publisher goes away: a row
-    // main is no longer maintaining must not keep authorizing presses.
-    workspaceFactsPublisher = ctx.clientId;
-    return { ok: true, applied: true, accepted: result.accepted, seq: result.seq };
-  });
 
   // ── Main → daemon Moa pane (phone access to the HQ brain) ────────────────
   // Which daemon session is the Moa (HQ brain) pane, while Moa is on and its
@@ -11196,14 +11121,6 @@ async function main(): Promise<void> {
     }
     desktopPresence.forget(clientId);
     deferredPush.onPresenceChanged();
-    // The press-scope table belongs to the main process that published it. Once
-    // that client is gone nobody is maintaining it, so it stops being evidence
-    // — an automated press falls back to `scope-unavailable` rather than being
-    // authorized by a row that may already be wrong.
-    if (workspaceFactsPublisher !== null && workspaceFactsPublisher === clientId) {
-      workspaceFacts.clear();
-      workspaceFactsPublisher = null;
-    }
     // Same for the Moa pane: nobody is vouching for it any more, so the phone
     // loses it until a main process publishes again.
     moaPaneRpc?.onClientClose(clientId);
