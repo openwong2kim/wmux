@@ -50,7 +50,7 @@ import { getAccessRequestStore } from './accessRequests';
 import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
+import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, botWebApart, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
 import { inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
 import { WAKE_LIMITS, type WakeItem, type WakeReason } from '../../shared/wake';
@@ -87,7 +87,7 @@ import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from '.
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
 import { clearSources } from './botWeb';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -402,6 +402,12 @@ export interface BotRuntimePorts {
   /** A bot on My Hermes was not sent a wake: say why in the wake's thread
    *  (a system card; `code` words it in the reader's language). */
   noteOwnHermesRefusal?: (profile: BotProfile, item: WakeItem, why: string, code: OwnHermesRefusalCode | null) => void;
+  /** The reports of the tasks behind these facts, on cards for the owner: the
+   *  bot is kept from them (webApart.ts postApartResults). */
+  postApartResults?: (profile: BotProfile, item: WakeItem, factIds: readonly string[], files: ReadonlyMap<string, WakeTaskFiles>) => void;
+  /** Such a bot was not sent a wake: say why in its thread, once for each
+   *  owner's message and else once for each conversation. */
+  noteWebApart?: (profile: BotProfile, item: WakeItem, conversation: string) => void;
   /** Whether a routine wake of `botId` and its conversation are clean; null
    *  when that cannot be told now (wakeTaint.ts ownerRoutineWakeClean, the
    *  default). */
@@ -623,6 +629,16 @@ export class BotRuntime {
     if (!live || !m) throw new Error('no live conversation');
     if (live.ephemeral || !live.savedAs || live.savedAs !== this.deps.sessions.get(botId)?.sessionId) return;
     this.saveMarks(botId, m);
+    await this.deps.sessions.flush();
+  }
+
+  /** The owner has what the bot reads online marked from now on: what its own
+   *  conversation read before is not known, so it counts as outside text, on
+   *  disk once this resolves. */
+  async markOwnConversation(botId: string): Promise<void> {
+    if (this.live.get(botId)) return markConversationSaved(botId, 'tainted');
+    const rec = this.deps.sessions.get(botId);
+    if (rec) this.deps.sessions.set(botId, { ...rec, tainted: true });
     await this.deps.sessions.flush();
   }
 
@@ -1615,7 +1631,34 @@ export class BotRuntime {
       if (run) run.adapter = s.live.adapter;
       if (!this.heldAtStart.has(item.id)) this.heldAtStart.set(item.id, heldBack(botId));
       const maybeBefore = maybeSignedInNoted(botId);
-      const signedIn = this.wakeSignedIn(item);
+      let signedIn = this.wakeSignedIn(item);
+      if (botWebApart(profile)) {
+        const giveBack = (): void => { if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); }); };
+        // Its engine goes to the web without asking, so what a signed-in
+        // task's worker read stays out of it (webApart.ts): the owner gets it,
+        // and the bot what else this wake carries.
+        if (signedIn !== false && item.reason.kind === 'facts') {
+          const reason = item.reason;
+          const apart = reason.factIds.filter((id) => this.wakeSignedIn({ ...item, reason: { ...reason, factIds: [id] } }) !== false);
+          ports.postApartResults?.(profile, item, apart, await this.wakeTaskFiles(botId, { ...item, reason: { ...reason, factIds: apart } }));
+          const rest = reason.factIds.filter((id) => !apart.includes(id));
+          if (rest.length === 0) {
+            giveBack();
+            outcome = 'done';
+            return;
+          }
+          item = { ...item, reason: { ...reason, factIds: rest } };
+          signedIn = this.wakeSignedIn(item);
+        }
+        // A conversation that may hold such data from before gets nothing more.
+        if (signedIn !== false || conversationMaybeSignedIn(botId)) {
+          for (const by of heldBack(botId)) if (by === 'signedIn' || by === 'maybeSignedIn') noteMarkRefusal(botId, by);
+          ports.noteWebApart?.(profile, item, conversationId(botId) ?? item.id);
+          giveBack();
+          outcome = 'done';
+          return;
+        }
+      }
       // My Hermes: the owner's own message only, checked on every turn
       // (myHermesTurn.ts) before the wake marks the conversation: a refused
       // wake runs no turn, reaches nothing, and says why.

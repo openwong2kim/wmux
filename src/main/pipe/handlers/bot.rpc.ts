@@ -28,7 +28,7 @@
 import { poolReserveHeldForWorkspace } from '../../worktask/fanoutAccountPool';
 import path from 'node:path';
 import type { RpcContext, RpcMethod } from '../../../shared/rpc';
-import { BOT_EVENT, BOT_ID_RE, BOT_IDENTITY_SLOTS, BOT_JOB_MAX, BOT_RPC, type BotProfile, type BotStatus } from '../../../shared/bot';
+import { botWebApart, BOT_EVENT, BOT_ID_RE, BOT_IDENTITY_SLOTS, BOT_JOB_MAX, BOT_RPC, type BotProfile, type BotStatus } from '../../../shared/bot';
 import type { FactoryRefusal } from '../../../shared/botSurface';
 import { parseThreadId, type ThreadId } from '../../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
@@ -70,7 +70,7 @@ import { noteBotSetChanged } from '../../phone/BotPromptPushFeed';
 import { usageReserveHoldForWorkspace } from '../../usage/usageReserve';
 import { agentRow } from '../../../shared/agentIdentity';
 
-type Refusal = FactoryRefusal<'not_authorized' | 'not_started' | 'invalid_argument' | 'not_found' | 'not_running' | 'too_many_bots' | 'dropped' | 'not_owner_words' | 'not_a_repo' | 'repo_untrusted' | 'no_remote' | 'repo_mismatch' | 'stop_failed'>;
+type Refusal = FactoryRefusal<'not_authorized' | 'not_started' | 'invalid_argument' | 'not_found' | 'not_running' | 'too_many_bots' | 'dropped' | 'not_owner_words' | 'not_a_repo' | 'repo_untrusted' | 'no_remote' | 'repo_mismatch' | 'stop_failed' | 'not_saved'>;
 
 function refuse(code: Refusal['code'], message: string): Refusal {
   return { ok: false, code, message };
@@ -441,6 +441,17 @@ export function registerBotRpcHandlers(
       // A repository a bot of the workspace already held is not newly chosen:
       // the bots without one were left so by the owner and stay so.
       const heldBefore = workspaceBotsRepo(l.store, l.store.get(botId)?.workspaceId) !== null;
+      // From now on a Hermes bot's web use is marked (webApart.ts): what its
+      // conversation read before is not known, so that is marked first.
+      const cur = l.store.get(botId);
+      if (patch.web === true && cur && cur.web !== true && botWebApart({ engine: cur.engine, web: true })) {
+        try {
+          await l.runtime.markOwnConversation(botId);
+        } catch (err) {
+          console.warn(`[factory] ${botId}: its conversation could not be marked: ${String(err)}`);
+          return refuse('not_saved', 'wmux could not save this bot\'s conversation, so nothing changed; try again');
+        }
+      }
       const r = l.store.update(botId, patch);
       if (!r.ok) return refuse(r.code, r.message);
       l.runtime.profileChanged(botId);

@@ -1064,6 +1064,7 @@ export class AcpBrainAdapter implements BrainAdapter {
           return;
         }
         if (!(await this.toolSaves)) {
+          this.toolSaves = Promise.resolve(true);
           yield { type: 'error', message: HERMES_WEB_UNSAVED_LEAD };
           return;
         }

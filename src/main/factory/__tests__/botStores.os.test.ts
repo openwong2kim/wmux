@@ -75,13 +75,17 @@ describe('BotStore', () => {
     expect(bad.ok && bad.bot.importedFrom).toBeUndefined();
   });
 
-  it('web search is on for a new bot on Claude only, and the owner\'s switch survives a restart', async () => {
+  it('web search is on for a new bot on Claude, a new one on Hermes has its web use marked with no way back, and the owner\'s switch survives a restart', async () => {
     const s = new BotStore(botsFilePath(dir));
     const r = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'A' });
     if (!r.ok) throw new Error(r.message);
     expect(r.bot.web).toBe(true);
     const hermes = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'H', engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } });
-    expect(hermes.ok && hermes.bot.web).toBeUndefined();
+    if (!hermes.ok) throw new Error(hermes.message);
+    expect(hermes.bot.web).toBe(true);
+    expect(s.update(hermes.bot.id, { web: false })).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(s.update(hermes.bot.id, { web: false, engine: { kind: 'claude-sdk' } }).ok).toBe(true);
+    expect(s.get(hermes.bot.id)?.web).toBeUndefined();
     const file = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'F', enabled: false, fromFile: true });
     expect(file.ok && file.bot.web).toBeUndefined();
     s.update(r.bot.id, { web: false });

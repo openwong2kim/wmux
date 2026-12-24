@@ -2354,6 +2354,82 @@ describe('conversation marks and removal', () => {
   });
 });
 
+describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
+  const HERMES = { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes' };
+  function apartRig(web = true) {
+    const taken: Array<{ ids: readonly string[]; files: number }> = [];
+    const notes: string[] = [];
+    const offers: string[] = [];
+    const prompted: string[][] = [];
+    const r = rig({ resolveTasks: (ids) => { prompted.push([...ids]); return []; }, resolveTaskFiles: async (_b, ids) => new Map(ids.map((i) => [i, { files: ['/f'] }])) });
+    const res = r.store.create({ workspaceId: 'ws-1', name: 'Hermes', engine: HERMES });
+    if (!res.ok) throw new Error(res.message);
+    // Every new one is marked; one from before is as it was.
+    expect(res.bot.web).toBe(true);
+    if (!web) (r.store as unknown as { bots: Map<string, unknown> }).bots.set(res.bot.id, { ...res.bot, web: undefined });
+    setBotRuntimePorts({
+      wakeTainted: () => false,
+      wakeSignedIn: (item) => item.reason.kind === 'facts' && (item.reason.factIds.some((f) => f.includes('mail')) ? true : item.reason.factIds.some((f) => f === 'gone') ? 'unknown' : false),
+      postApartResults: (_p, _i, ids, files) => { taken.push({ ids, files: files.size }); },
+      noteWebApart: (_p, _i, conversation) => { notes.push(conversation); },
+      offerFreshRun: (_p, item) => { offers.push(item.id); },
+    });
+    const facts = (...factIds: string[]) => must(r.queue.enqueue({ botId: res.bot.id, workspaceId: 'ws-1', reason: { kind: 'facts', factIds, trigger: { kind: 'task.done' } }, priority: 1, threadId: `dm:${res.bot.id}` }));
+    return { ...r, id: res.bot.id, taken, notes, offers, facts, prompted };
+  }
+
+  it('is not told what a signed-in task reported: the owner is, and the bot gets the rest of the wake', async () => {
+    const r = apartRig();
+    const only = r.facts('task.done:mail@2');
+    await settle(10);
+    expect(r.taken).toEqual([{ ids: ['task.done:mail@2'], files: 1 }]);
+    expect(r.adapters.flatMap((a) => a.prompts)).toEqual([]);
+    // Handled: no retry, no parked bot, no turn counted, nothing marked.
+    expect(r.queue.get(only.id)?.state).toBe('done');
+    expect(r.store.get(r.id)?.parked).toBeUndefined();
+    expect(r.store.usageOf(r.id).turns).toEqual([]);
+    expect(conversationMarks(r.id)).toEqual({ tainted: false, signedIn: false });
+    r.facts('task.done:mail@3', 'gone', 'task.done:code@1');
+    await settle(10);
+    expect(r.taken[1].ids).toEqual(['task.done:mail@3', 'gone']);
+    expect(r.prompted).toEqual([['code']]);
+    expect(conversationMarks(r.id)).toEqual({ tainted: false, signedIn: false });
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.notes).toEqual([]);
+  });
+
+  it('a conversation that may hold signed-in data gets no wake, and a new one is offered for the owner\'s message', async () => {
+    const r = apartRig();
+    r.runtime.wake(r.id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    markConversation(r.id, 'signedIn');
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    const again = must(r.runtime.wake(r.id, { text: 'search for it', threadId: 'general' }));
+    await settle(10);
+    expect(r.adapters.flatMap((a) => a.prompts)).toHaveLength(1);
+    expect(r.notes).toEqual([conversationId(r.id)]);
+    expect(r.offers).toEqual([again.id]);
+    expect(r.queue.get(again.id)?.state).toBe('done');
+    expect(r.store.get(r.id)?.parked).toBeUndefined();
+  });
+
+  it('one from before is told as it always was, until its owner has it marked: then its saved conversation is', async () => {
+    const r = apartRig(false);
+    r.facts('task.done:mail@2');
+    await settle(10);
+    expect(r.taken).toEqual([]);
+    expect(conversationMarks(r.id)).toEqual({ tainted: true, signedIn: true });
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    const other = apartRig(false);
+    other.sessions.set(other.id, { sessionId: 's-old', tainted: false, signedIn: false, updatedAt: clock });
+    await other.runtime.markOwnConversation(other.id);
+    expect(other.sessions.get(other.id)).toMatchObject({ sessionId: 's-old', tainted: true, signedIn: false });
+  });
+});
+
 describe('BotRuntime: a bot on My Hermes', () => {
   const OWN = { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'own', profile: 'default' };
   function ownRig(opts: { attended?: boolean; roomClean?: boolean | null } = {}) {

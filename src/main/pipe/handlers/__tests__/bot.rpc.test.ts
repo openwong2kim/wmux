@@ -282,7 +282,8 @@ describe('bot.setJob', () => {
     const changed = vi.fn();
     const posted: Posted[] = [];
     const given: string[] = [];
-    const runtime = { profileChanged: changed, status: () => null } as unknown as BotRuntime;
+    const mark = vi.fn(async (_botId: string) => undefined);
+    const runtime = { profileChanged: changed, status: () => null, markOwnConversation: mark } as unknown as BotRuntime;
     const queue = {
       get: (id: string) => (id === 'w-run' && wake ? { id, botId: wake.owner === 'other' ? 'bot-ffffffff' : botId, state: wake.state, reason: wake.reason } : null),
     } as unknown as WakeQueue;
@@ -299,7 +300,7 @@ describe('bot.setJob', () => {
     });
     const ctx: RpcContext = { origin: 'local', commanderWorkspace: 'ws-1', bot: { workspaceId: 'ws-1', botId, role: 'lead' } };
     const call = (p: Record<string, unknown>, c: RpcContext = ctx) => (handlers.get('bot.setJob') as Handler)(p, c);
-    return { store, botId, changed, posted, given, call, handlers };
+    return { store, botId, changed, posted, given, call, handlers, mark };
   }
 
   it('a bot sets its own job during a wake on the owner\'s words; main posts a job_changed card carrying the previous job', async () => {
@@ -444,6 +445,17 @@ describe('bot.setJob', () => {
     // The owner's profile edit gives one too.
     expect(await (r.handlers.get('bot.update') as Handler)({ botId: r.botId, patch: { job: 'Triage issues.' } }, OPERATOR)).toMatchObject({ ok: true });
     expect(r.given).toEqual([r.botId, r.botId]);
+    // A Hermes bot's web use is marked from now on: its conversation first, and nothing when that fails.
+    const engine = { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes' };
+    expect(r.store.update(r.botId, { engine, web: true }).ok).toBe(true);
+    (r.store as unknown as { bots: Map<string, unknown> }).bots.set(r.botId, { ...r.store.get(r.botId), web: undefined });
+    r.mark.mockRejectedValueOnce(new Error('disk full')).mockResolvedValue(undefined);
+    const markWeb = () => (r.handlers.get('bot.update') as Handler)({ botId: r.botId, patch: { web: true } }, OPERATOR);
+    expect(await markWeb()).toMatchObject({ ok: false, code: 'not_saved' });
+    expect(r.store.get(r.botId)?.web).toBeUndefined();
+    expect(await markWeb()).toMatchObject({ ok: true, bot: { web: true } });
+    expect(r.mark).toHaveBeenCalledTimes(2);
+    expect(r.store.update(r.botId, { engine: { kind: 'claude-sdk' }, web: false }).ok).toBe(true);
     // A repository change goes through the folder, resolved as Add bot does.
     const update = r.handlers.get('bot.update') as Handler;
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'lfui-botrepo-'));

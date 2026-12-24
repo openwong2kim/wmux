@@ -27,6 +27,12 @@ import { conversationSignedIn, markConversation, signedInRefusal, signedInStaysO
 
 type GetWindow = () => BrowserWindow | null;
 
+/** A row without what its worker wrote. */
+function withoutReport(row: LedgerEntry): LedgerEntry {
+  const { summary: _summary, evidence: _evidence, prGrades: _prGrades, gate, ...rest } = row;
+  return { ...rest, ...(gate ? { gate: { ...gate, tail: '' } } : {}) };
+}
+
 export interface LedgerRpcDeps {
   /** Injected in tests; defaults to the hosted instance. */
   getLedger?: () => TaskLedger;
@@ -201,14 +207,14 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // Not to a bot whose engine searches the web by itself (webApart.ts): its
     // row comes back without what the worker wrote.
     const apart = !!ctx?.bot && !!row && taskSignedIn(row) && signedInStaysOut(ctx.bot.botId);
-    if (apart) res.entry = withoutReport(row);
-    else if (ctx?.bot && row && taskSignedIn(row) && reported) markConversation(ctx.bot.botId, 'signedIn');
+    const entry = apart ? withoutReport(row) : res.entry;
+    if (!apart && ctx?.bot && row && taskSignedIn(row) && reported) markConversation(ctx.bot.botId, 'signedIn');
     if (!res.ok) {
       refusedOnOwnTask(ledgerOf().get(taskId));
       // A worker that named a task that is not its own is told which one is.
       const hint = res.error === 'not_found' && ownTask && ownTask.id !== taskId ? ` (your task is ${ownTask.id} at rev ${ownTask.rev})` : '';
-      return { ...deny(res.error.toUpperCase(), `ledger.update: ${res.message}${hint}`), ...(res.entry ? { entry: res.entry } : {}) };
+      return { ...deny(res.error.toUpperCase(), `ledger.update: ${res.message}${hint}`), ...(entry ? { entry } : {}) };
     }
-    return { ok: true, entry: res.entry, ...(res.noop ? { noop: true } : {}) };
+    return { ok: true, entry, ...(res.noop ? { noop: true } : {}) };
   });
 }

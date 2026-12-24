@@ -69,7 +69,10 @@ import { onBotHook, type BotHookEvent } from './botHooks';
 import { normalizeRepoKey } from './repoWatch';
 import { setFactoryTriggerPorts, type BotDirectoryApi, type FactLogApi, type FactoryTrustApi } from './triggerEngine';
 import { ROOM_ATTACHMENTS_DIRNAME, RoomAttachmentStore, cardImages, getRoomAttachmentStore, setRoomAttachmentStore } from './roomAttachments';
-import { ROOM_FILES_DIRNAME, RoomFileStore, setRoomFileStore } from './roomFiles';
+import { ROOM_FILES_DIRNAME, RoomFileStore, getRoomFileStore, setRoomFileStore } from './roomFiles';
+import { noteWebApart, postApartResults, webApart } from './webApart';
+import { setSignedInStaysOut } from './conversationMarks';
+import { botResearchRoot } from './botFolderPath';
 import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
 import { getBotRuntime, setBotRuntimePorts } from './BotRuntime';
 import { placeSources } from './botWeb';
@@ -865,6 +868,7 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     uiLocale: uiLocaleNow,
     group: (workspaceId, threadId) => getGroupStore()?.byThread(workspaceId, threadId) ?? null,
   });
+  setSignedInStaysOut(webApart);
   setBotRuntimePorts({
     resolveFacts: (ids) => resolveFactsFrom(getFactLog(), ids),
     resolveHandoff: summarizeHandoff,
@@ -885,6 +889,10 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     contextReady: () => getRoomWriter() !== null && getHandoffRouter() !== null && getRoutineStore() !== null && getWakeTaint() !== null,
     // A bot on My Hermes (myHermesTurn.ts): its 1:1 chat must hold no other
     // bot's or guest's card, and a wake it is not sent says why there.
+    postApartResults: (profile, item, factIds, files) => postApartResults({
+      writer: getRoomWriter, task: (id) => getTaskLedger().get(id), fileStore: getRoomFileStore, taskRoot: (id) => botResearchRoot(deps.wmuxDir(), id),
+    }, profile, item, factIds, files),
+    noteWebApart: (profile, item, conversation) => noteWebApart(getRoomWriter(), profile, item, conversation),
     ownHermesRoomClean: (profile) => ownHermesRoomClean(getRoomWriter(), profile.workspaceId, profile.id),
     noteOwnHermesRefusal: (profile, item, why, code) => {
       noticeBot({ factLog: getFactLog, wakes: getWakeQueue }, {
