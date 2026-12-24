@@ -1877,7 +1877,10 @@ export function registerInteractionTools(server: McpServer, deps: BrowserToolDep
             } catch (err) {
               if (firstError === undefined) firstError = err;
               if (effectTagOf(err)?.effect !== 'none') untouched = false;
-              errors.push(describeToolError(err));
+              const told = describeToolError(err);
+              errors.push(told);
+              // The page is a person's now: the rest is not typed, also when they give it back meanwhile.
+              if (/\bBROWSER_(?:USER_IN_CONTROL|AGENT_PAUSED|PAYMENT_PAGE)\b/.test(told)) break;
             }
           }
         };

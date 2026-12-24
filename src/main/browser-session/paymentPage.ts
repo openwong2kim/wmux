@@ -2,14 +2,13 @@
 // is the owner's (browser.rpc.ts refuses it and asks them).
 //
 // Two signs, either is enough: the address of any frame main sees in the
-// page's own frame tree (frames of other sites included, which cannot be
-// read, and frames still loading, by the address the page gives them), and
-// card fields in the frames that can be read. A purchase with a
+// page's own frame tree (frames of other sites included, and frames still
+// loading, by the address the page gives them), and card fields in the frames
+// that can be read. A purchase with a
 // card the site already keeps shows neither and is not noticed; the bot's
 // settings and the card say so.
 
-import type { CdpSend, FrameWorlds } from './frameAccess';
-import { evaluateInFrame, listChildFrames } from './frameAccess';
+import { evaluateInFrame, FrameWorlds, listChildFrames, type CdpSend } from './frameAccess';
 
 /** Hosts whose pages and frames are payment forms (each with its subdomains). */
 const PAYMENT_HOSTS: readonly string[] = [
@@ -105,9 +104,23 @@ export interface PaymentPageSource {
   topFrameId: () => Promise<string>;
   send: CdpSend;
   worlds: FrameWorlds;
+  /** One for each frame of another site, which has a process of its own. */
+  others?: readonly CdpSend[];
 }
 
 const UNKNOWN = { found: 'unknown' as const, ageMs: 0 };
+
+/** A frame of another site, and the frames of its own in the same process. */
+async function readOther(send: CdpSend): Promise<Array<{ value: unknown } | { unreachable: string }>> {
+  const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('late')), READ_MS).unref?.(); });
+  const read = async () => {
+    const worlds = new FrameWorlds(send);
+    const top = ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id;
+    const ids = [top, ...(await listChildFrames(send)).map((f) => f.frameId)];
+    return Promise.all(ids.map((id) => evaluateInFrame(send, worlds, id, CARD_FIELDS_JS, undefined, READ_MS)));
+  };
+  return Promise.race([read(), late]);
+}
 
 /** `ageMs`: how long the page has been there. `filled`: a card field holds something. `unknown`: the page itself could not
  *  be read. A child frame that cannot be read is judged by its address alone. */
@@ -118,7 +131,8 @@ export async function paymentPageOf(page: PaymentPageSource): Promise<{ found: '
     const { ageMs } = top.value as ReturnType<typeof cardFieldsIn>;
     const children = await Promise.all((await listChildFrames(page.send)).map((f) =>
       evaluateInFrame(page.send, page.worlds, f.frameId, CARD_FIELDS_JS, f.loaderId, READ_MS).catch(() => null)));
-    const read = [top, ...children].flatMap((c) => (c && 'value' in c ? [c.value as ReturnType<typeof cardFieldsIn>] : []));
+    const others = await Promise.all((page.others ?? []).map((send) => readOther(send).catch(() => [])));
+    const read = [top, ...children, ...others.flat()].flatMap((c) => (c && 'value' in c ? [c.value as ReturnType<typeof cardFieldsIn>] : []));
     if (read.some((r) => r.card === 'filled')) return { found: 'filled', ageMs };
     const addresses = [...page.addresses(), ...read.flatMap((r) => r.frames)];
     return { found: read.some((r) => r.card === 'empty') || addresses.some(isPaymentAddress) ? 'payment' : 'none', ageMs };

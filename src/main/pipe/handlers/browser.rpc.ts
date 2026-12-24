@@ -2386,6 +2386,7 @@ export function registerBrowserRpc(
       topFrameId: async () => ((await send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id,
       send,
       worlds: frameWorldsOf(wc),
+      others: frameSessionsOf(wc).all().map((id): CdpSend => (m, p) => wc.debugger.sendCommand(m, p, id) as Promise<unknown>),
     }), { found: 'unknown' as const, ageMs: 0 });
     let { found, ageMs } = await look();
     // A payment form is often added a moment after the page: input waits until

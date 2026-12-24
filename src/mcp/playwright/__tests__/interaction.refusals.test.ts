@@ -76,6 +76,17 @@ describe('browser_fill that filled nothing', () => {
     expect((await fill({ 1: select })).text).toMatch(/browser_select.\n\neffect_state: none\n/);
   });
 
+  it('leaves the rest alone once a person has the page, also when they give it back meanwhile', async () => {
+    const later = { fill: vi.fn(async () => undefined), evaluate: async () => false };
+    const taken = { fill: async () => { throw new Error('browser.type.cdp: BROWSER_USER_IN_CONTROL: the user took over this tab'); }, evaluate: async () => false };
+    const { text } = await fill({ 1: taken, 2: later });
+    expect(text).toContain('Filled 0/2');
+    expect(later.fill).not.toHaveBeenCalled();
+    // Any other failure is that field's own.
+    await fill({ 1: select, 2: later });
+    expect(later.fill).toHaveBeenCalledTimes(1);
+  });
+
   it('says unknown when another field may have been typed into', async () => {
     expect((await fill({ 1: select, 2: lost })).text).toMatch(/effect_state: unknown\n/);
   });

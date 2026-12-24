@@ -95,6 +95,13 @@ describe('a page', () => {
     expect(await foundOn(page({ fields: { kid: 'empty' } }))).toBe('payment');
     expect(await foundOn(page({ fields: { kid: 'filled' } }))).toBe('filled');
   });
+  it('is one also by the card fields in a frame of another site, read in its own process', async () => {
+    const other = (card: unknown) => [page({ fields: { top: card } }).send];
+    expect(await foundOn({ ...page({}), others: other('none') })).toBe('none');
+    expect(await foundOn({ ...page({}), others: other('empty') })).toBe('payment');
+    expect(await foundOn({ ...page({}), others: other('filled') })).toBe('filled');
+    expect(await foundOn({ ...page({}), others: [...other(new Error('gone')), ...other('filled')] })).toBe('filled');
+  });
   it('that cannot be read is not said to be free of one; a frame that cannot be read is judged by its address', async () => {
     expect(await foundOn(page({ fields: { top: new Error('gone') } }))).toBe('unknown');
     expect(await foundOn({ ...page({}), addresses: () => { throw new Error('gone'); } })).toBe('unknown');
