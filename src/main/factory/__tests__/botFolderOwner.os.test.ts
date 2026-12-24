@@ -91,6 +91,12 @@ it('dropped files are copied in, none over another', async () => {
   expect([text('a.pdf'), text('a-2.pdf')]).toEqual(['owner', 'dropped']);
 });
 
+it('a drop of more files than fit says which were left out', async () => {
+  const many = Array.from({ length: 22 }, (_, i) => put(`f${i}.txt`, 'x', path.join(dir, 'many')));
+  const r = await putFiles(folder, many);
+  expect([r.put.length, r.refused]).toEqual([20, [{ name: 'f20.txt', reason: 'count' }, { name: 'f21.txt', reason: 'count' }]]);
+});
+
 describe('a research task\'s files', () => {
   const entry = (files: string[], more: Partial<LedgerEntry['dispatch']> = {}): LedgerEntry => ({
     id: 'wtask-1', title: 'Compare: pumps?', status: 'done', updatedAt: new Date(2026, 11, 24, 9).getTime(),

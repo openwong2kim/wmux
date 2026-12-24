@@ -6,6 +6,7 @@
 // here overwrites without keeping: a file put back takes the place of one that
 // is kept first, and a dropped file whose name is taken gets the next free one.
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FOLDER_PUT_LIMITS, isMessagePhoto, type BotWorkFolderPutResult, type BotWorkFolderSimpleResult, type KeptFileView } from '../../shared/botWorkFolder';
@@ -74,7 +75,7 @@ export function restoreVersion(wmuxDir: string, botId: string, folder: string, i
       if (failed) return { ok: false, error: `The file as it is now could not be kept: ${failed}.` };
     }
     fs.mkdirSync(path.dirname(at.real), { recursive: true });
-    const tmp = `${at.real}.wmux-restore`;
+    const tmp = `${at.real}.${randomUUID().slice(0, 8)}.tmp`;
     fs.writeFileSync(tmp, data, { flag: 'wx' });
     try {
       fs.renameSync(tmp, at.real);

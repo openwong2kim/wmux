@@ -317,6 +317,7 @@ async function exchangePairCode(
 
 // A send names an OS drop by the token preload asked for when the drop
 // happened (REMOTE_DROP_REGISTER), never by a path. One use each.
+const DROP_PATHS_MAX = 200;
 const dropTokens = new Map<string, { senderId: number; paths: string[]; expiresAt: number }>();
 
 /** The paths of a drop on the window `senderId`, taken once (a bot's work
@@ -1069,8 +1070,9 @@ export function registerRemoteHandlers(deps: RegisterRemoteHandlersDeps): () => 
       for (const [token, drop] of dropTokens) if (drop.expiresAt <= now) dropTokens.delete(token);
       while (dropTokens.size >= DROP_TOKEN_MAX) dropTokens.delete(dropTokens.keys().next().value as string);
       const token = randomUUID();
-      // One past the limit is kept, so a send can still say "too many".
-      dropTokens.set(token, { senderId: e.sender.id, paths: (paths as string[]).slice(0, REMOTE_UPLOAD_LIMITS.MAX_FILES + 1), expiresAt: now + DROP_TOKEN_TTL_MS });
+      // Past every limit (a send's, a bot's folder's), so each can still say
+      // "too many".
+      dropTokens.set(token, { senderId: e.sender.id, paths: (paths as string[]).slice(0, DROP_PATHS_MAX), expiresAt: now + DROP_TOKEN_TTL_MS });
       return token;
     }));
 
