@@ -27,7 +27,7 @@ internal static class Program
             case ["app-winforms-own", var log]: Apps.WinFormsOwn(log); return 0;
             case ["app-winforms-text", var log]: Apps.WinFormsText(log); return 0;
             case ["app-winforms-front", var log]: Apps.WinFormsFront(log); return 0;
-            case ["person", var report, var stop, var place]: Apps.Person(report, stop, place == "beside", place == "away"); return 0;
+            case ["person", var report, var stop, var place]: Apps.Person(report, stop, place == "beside", place == "away", place == "ctrl"); return 0;
             case [var helper, var limited, var apps, var work]: return new Probe(helper, limited, apps, work).Run();
             default: Console.Error.WriteLine("usage: BackgroundProbe <helper.exe> <RunLimited.exe> <C++ apps folder> <work folder>"); return 2;
         }
@@ -39,6 +39,8 @@ internal enum Way { Posted, Pressed }
 
 internal sealed class Probe(string helperExe, string limited, string cppApps, string work)
 {
+    /// <summary>Shortcuts in the round with Ctrl. The fault it is for hit one in five.</summary>
+    private const int Many = 60;
     private const int AnswerMs = 30_000, WindowMs = 30_000, ReactMs = 5_000;
     /// <summary>How long an app gets to show that it understood something it must not have been sent, or got twice.</summary>
     private const int SilenceMs = 300;
@@ -46,6 +48,8 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
     private const int BackMs = 1_000, StayMs = 600;
     /// <summary>The round in which the app takes the front by itself, so that it moves and characters get lost.</summary>
     private const string Taken = "taken";
+    /// <summary>The round in which the person also presses Ctrl or Shift now and then, as for Ctrl+C or a capital letter.</summary>
+    private const string Ctrl = "ctrl";
     /// <summary>The round under "Only when I'm away": nobody types, and the probe presses a key when the person is to come back.</summary>
     private const string Away = "away";
     private const int AwayMs = 2_000;
@@ -64,6 +68,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         Round("covered", ["mfc", "mfc-dialog", "winforms-own", "winforms-text", "win32-message", "win32-cursor"]);
         Round("beside", ["winforms-own"]);
         Round(Taken, ["winforms-own", "winforms-front"]);
+        Round(Ctrl, ["mfc", "winforms-own"]);
         Round(Away, ["winforms-own", "winforms-front"]);
         helper.StandardInput.Close();
         if (!helper.WaitForExit(10_000)) Fail("the helper did not end when its input closed");
@@ -144,6 +149,11 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
     private static void Steps(App app, string place, string name)
     {
         const string ask = "tryBackground: true";
+        if (place == Ctrl)
+        {
+            app.ManyShortcuts(name == "mfc");
+            return;
+        }
         switch (name)
         {
             case "mfc":
@@ -471,6 +481,40 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
                 }
             }
             Report(step, wrong, back ? "the window the person was in got the front back" : "left in front", ms);
+        }
+
+        /// <summary>
+        /// A shortcut must never type its letter. When the person presses Ctrl or Shift
+        /// in the very moment, the helper may say so instead, but rarely.
+        /// </summary>
+        public void ManyShortcuts(bool leftClick)
+        {
+            Send("where the keys go", leftClick ? Click() : Click("right", ask: true));
+            Thread.Sleep(SilenceMs);
+            var state = State();
+            int right = 0, said = 0;
+            var wrong = new List<string>();
+            var clock = Stopwatch.StartNew();
+            for (int i = 1; i <= Many; i++)
+            {
+                if (i % 25 == 0) state = State();
+                int had = Lines().Length;
+                var answer = probe.Call("hotkey", new()
+                {
+                    ["modifiers"] = new JsonArray("ctrl"), ["key"] = "s", ["snapshotId"] = state["snapshotId"]!.GetValue<string>(),
+                    ["target"] = new JsonObject { ["pid"] = pid, ["windowId"] = windowId }, ["foreground"] = "refuse", ["neverFront"] = true,
+                });
+                Wait.Until(() => Lines().Length > had, answer["error"] == null ? 1_000 : SilenceMs);
+                Thread.Sleep(30);
+                var got = string.Join(", ", Lines()[had..]);
+                if (answer["error"] != null) said++;
+                if (got == "S") right++;
+                else if (answer["error"] == null) wrong.Add($"no. {i}: [{got}]");
+                else if (got != "") wrong.Add($"no. {i}: [{got}], and the helper said so");
+            }
+            bool fine = wrong.All(w => w.EndsWith("said so")) && right >= Many * 95 / 100;
+            string count = $"{right} right, {said} times the helper reported a clash{(wrong.Count > 0 ? "; " + string.Join(", ", wrong.Take(8)) : "")}";
+            Report($"Ctrl+S, {Many} times", fine ? null : count, count, clock.ElapsedMilliseconds);
         }
 
         /// <summary>What the front does once the person presses a key: their window has it soon, and keeps it.</summary>

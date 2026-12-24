@@ -224,6 +224,26 @@ internal static unsafe class FrontKeeper
             agentsProcess: process != null);
     }
 
+    private const int LeftAlt = 0xA4, LeftWindows = 0x5B, RightWindows = 0x5C, Control = 0x11;
+    private static int switchKeySeen, modifierUses;
+
+    /// <summary>Goes up whenever a read finds a modifier of the real keyboard down, or pressed since the read before.</summary>
+    public static int ModifierUses => Volatile.Read(ref modifierUses);
+
+    /// <summary>
+    /// Whether a modifier of the real keyboard is down, for other parts of the
+    /// helper: a read clears "pressed since the last read", which Pressed
+    /// needs as well, so what each of them finds is kept for the other.
+    /// </summary>
+    public static bool ModifierDown(int vk)
+    {
+        int state = PInvoke.GetAsyncKeyState(vk);
+        if (state != 0) Interlocked.Increment(ref modifierUses);
+        if (state != 0 && vk == Control) Volatile.Write(ref openedAt, Environment.TickCount64);
+        if (state != 0 && vk is (LeftAlt or LeftWindows or RightWindows)) Volatile.Write(ref switchKeySeen, 1);
+        return (state & 0x8000) != 0;
+    }
+
     /// <summary>
     /// The person pressed something that can switch windows since the last
     /// look. Not the right Alt: it types characters on many layouts. A mouse
@@ -232,10 +252,14 @@ internal static unsafe class FrontKeeper
     /// </summary>
     private static bool Pressed()
     {
-        static bool Down(int vk) => PInvoke.GetAsyncKeyState(vk) != 0;
-        const int leftAlt = 0xA4, leftWindows = 0x5B, rightWindows = 0x5C, control = 0x11;
+        static bool Down(int vk)
+        {
+            if (PInvoke.GetAsyncKeyState(vk) == 0) return false;
+            Interlocked.Increment(ref modifierUses);
+            return true;
+        }
         // No short circuit: each read clears its key.
-        bool keys = Down(leftAlt) | Down(leftWindows) | Down(rightWindows);
+        bool keys = Down(LeftAlt) | Down(LeftWindows) | Down(RightWindows) | (Interlocked.Exchange(ref switchKeySeen, 0) != 0);
         bool mouse = false;
         for (int i = 0; i < Buttons.Length; i++)
         {
@@ -246,7 +270,7 @@ internal static unsafe class FrontKeeper
             held[i] = down;
         }
         // Ctrl+N, or a click on "New window" in their own program.
-        if (Down(control) || mouse) openedAt = Environment.TickCount64;
+        if (Down(Control) || mouse) openedAt = Environment.TickCount64;
         if (keys || !mouse || !PInvoke.GetCursorPos(out var at)) return keys;
         return Classify(Win.Root(PInvoke.WindowFromPoint(at)), out _) != FrontKind.Persons;
     }
