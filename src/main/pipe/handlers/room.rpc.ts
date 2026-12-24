@@ -472,6 +472,8 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     ...(p.clientPostId ? { clientPostId: p.clientPostId } : {}),
     source: 'desktop',
     ...(photos ? { attachments: photos } : {}),
+    // Told by the main window's composer only, like the photos.
+    ...(ctx?.operator === true && (p as { learn?: unknown }).learn === true ? { learn: true as const } : {}),
   });
   // The owner hears "sent" once the wakes are on disk: a restart then still
   // runs them. A failed write is retryable with the same clientPostId (the

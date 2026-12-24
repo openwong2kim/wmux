@@ -86,7 +86,7 @@ import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { deliveryLine, deliveryTaken, photoPostParams, roomLead, roomPostParams, sentFrom, useMentionPicks, type SentTo } from '../Room/RoomComposer';
 import { actorLabel, cardApplyTaskId, cardResumeTaskId, cardTone, isRefThread, kindLabel, onceText, ownerCardText, planTextWithNames, requestTitles, threadLabel, threadRef, type IdLabels, type RoomActorView } from '../Room/roomFormat';
-import { botTemplate, delegatesFromConversation, type BotPresence, type BotProfile as BotProfileData } from '../../../shared/bot';
+import { botTemplate, delegatesFromConversation, isOwnHermesEngine, type BotPresence, type BotProfile as BotProfileData } from '../../../shared/bot';
 import { templateJob } from '../Settings/FactoryTab';
 import BotAvatar, { botHueIndex, botIdentityColor, noteRemovedBotHues } from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
@@ -1102,6 +1102,11 @@ function suggestionKeys(bot: Pick<BotProfileData, 'repo' | 'engine'> | null): re
   return ['botsPage.chat.suggestDo', ...middle, 'botsPage.chat.suggestStatus'];
 }
 
+/** wmux's sentences that ask a bot for a skill: the message says so to main
+ *  while one is still in it (the prompt then says how to write one). */
+const LEARN_KEYS = ['bots.skills.teachStart', 'botsPage.chat.learnHow'] as const;
+export const asksToLearn = (text: string, t: T): boolean => LEARN_KEYS.some((key) => text.includes(t(key).trim()));
+
 /** An empty 1:1's start: the bot's face and name, its job in one line, and
  *  a few first messages to pick from (each fills the composer). */
 function ChatIntro({ row, t, onPick, readOnly }: { row: FactoryBotRow; t: T; onPick: (text: string) => void; readOnly: boolean }) {
@@ -1690,7 +1695,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
     // whole, is a retry.
     let posted = false;
     try {
-      const r = await bridge.post(params);
+      const r = await bridge.post(conversation.kind === 'bot' && asksToLearn(submitted, t) ? { ...params, learn: true } : params);
       went = r.ok;
       posted = !r.ok && r.code === 'queue_full';
       failedPost.current = r.ok ? null : { key, clientPostId };
@@ -1946,7 +1951,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       )}
       {menuOpen && (
         <Popover ref={menuRef} role="menu" data-bots-composer-menu aria-label={t('botsPage.chat.add')} className="wmux-bots-composer-menu">
-          {suggestionKeys(conversation.kind === 'bot' ? conversation.row.bot : null).map((key) => (
+          {[...suggestionKeys(conversation.kind === 'bot' ? conversation.row.bot : null), ...(conversation.kind === 'bot' && !isOwnHermesEngine(conversation.row.bot.engine) ? ['botsPage.chat.learnHow'] : [])].map((key) => (
             <button key={key} type="button" role="menuitem" data-bots-composer-suggestion={key} className="ui-section-row w-full text-left text-[13px]" onClick={() => putText(t(key))}>{t(key)}</button>
           ))}
           {roomCandidates.map((row) => (

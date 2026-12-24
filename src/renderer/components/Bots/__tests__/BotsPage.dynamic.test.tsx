@@ -1205,6 +1205,27 @@ describe('Bots page', () => {
     expect(q('[data-bots-thread-panel]')).toBeNull();
   });
 
+  it('"+" offers to save how it was done as a skill, and the message says so while the sentence is in it', async () => {
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const put = async (text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const send = () => act(async () => { q('[data-testid="bots-composer-send"]')!.click(); });
+    const pick = () => { act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click()); act(() => q('[data-bots-composer-suggestion="botsPage.chat.learnHow"]')!.click()); };
+    pick();
+    expect(posted).toHaveLength(0);
+    await put(`${input().value} Call it report.`);
+    await send();
+    pick();
+    await put('Never mind.');
+    await send();
+    expect(posted.map((p) => (p as { learn?: true }).learn)).toEqual([true, undefined]);
+  });
+
   it('sends a 1:1 message to that bot (it is the one mention) and says who got it', async () => {
     seedRooms();
     await render(<BotsPage />);

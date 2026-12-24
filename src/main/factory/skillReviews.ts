@@ -50,6 +50,8 @@ export interface SkillReview {
    *  message (one proposal per message) and its start, as the window quotes it. */
   ownerCardId?: string;
   asked?: string;
+  /** Pages it had read only the start of (webAddresses.ts cutPages). */
+  partly?: string[];
   name: string;
   hash: string;
   version: string;

@@ -375,7 +375,7 @@ export interface ApprovalRoutineHost {
 export type OwnerAsk =
   | { action: 'routine'; routine: ApprovalRoutine }
   /** A new skill (never an update): its content hash and its files, whole. */
-  | { action: 'skill'; skill: { name: string; hash: string; version: string }; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> } }
+  | { action: 'skill'; skill: { name: string; hash: string; version: string }; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> }; partly?: boolean }
   | { action: 'bot_memory' | 'owner_profile'; change: MemoryChange };
 
 /** What `proposeSkill` takes (the store has written the proposal). */
@@ -1686,7 +1686,7 @@ export class ApprovalService {
       ...ownerAskedLines(proof.excerpt),
       ...(ask.action === 'routine'
         ? routineCardLines(ask.routine, { botId: bot.botId, botName: profile.name || 'the bot', now: this.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-        : ask.action === 'skill' ? ownerAskedSkillLines(ask.files)
+        : ask.action === 'skill' ? [...(ask.partly ? ['', SKILL_CARD_LINES.partly] : []), ...ownerAskedSkillLines(ask.files)]
           : ownerProfileCardLines(ask.change, ask.action === 'bot_memory' ? 'This bot reads its notes when its session starts.' : undefined)),
     ];
     // Measured as posted, and never cut: the owner reads all of what they

@@ -41,6 +41,7 @@ import { decideSkillWindow, isReadyMade, openSkillWindow, type SkillWindowDeps }
 import { bundledSkill, getApprovalService, type ApprovalService, type ApprovalSkillHost, type ImportOrigin } from '../../factory/approvals';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
 import { sameRequestBefore } from '../../factory/earlierRuns';
+import { cutPages } from '../../factory/webAddresses';
 import { runningOwnerCardProof, runningOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import type { BotBinding } from '../../../shared/bot';
@@ -92,6 +93,8 @@ export interface SkillHandlerDeps {
   /** What the owner themselves wrote in that message ('': a suggestion of
    *  the bot's they sent on). Missing: ownerAsked.ts. */
   ownerWords?: (botId: string) => string;
+  /** The pages it read only the start of. Missing: webAddresses.ts. */
+  cutPages?: (botId: string) => string[];
 }
 
 /** What a bot is told when its skill waits on an owner-asked card. */
@@ -296,6 +299,7 @@ function proposeOwnerAskedSkill(
     if (had?.state === 'waiting' && had.name === name && had.hash === prep.hash && reviews) return tellOfLong(reviews, had, deps).then((told) => (told ? { ok: true, pending: true, duplicate: true, message: SKILL_PENDING_LONG } : refuse('write_failed', SKILL_NOT_TOLD)));
     if (had) return refuse(had.state === 'waiting' ? 'too_many' : 'not_pending', had.state === 'waiting' ? SKILL_ONE_PER_MESSAGE : SKILL_ANSWERED);
     if (deps.reviews?.()?.waits(bot.botId, name)) return refuse('not_authorized', SKILL_NAME_WAITS);
+    const partly = (deps.cutPages ?? cutPages)(bot.botId);
     if (long) {
       // The owner's own words, not a suggestion of the bot's they sent on.
       if (!(deps.ownerWords ?? runningOwnerWords)(bot.botId).trim()) return heldBack(refused);
@@ -303,9 +307,9 @@ function proposeOwnerAskedSkill(
       const bytes = [files.content, ...files.references.map((x) => x.content)].reduce((n, x) => n + Buffer.byteLength(x, 'utf8'), 0);
       if (bytes > SKILL_WINDOW_LIMITS.OUTSIDE_BYTES_MAX) return refuse('too_large', SKILL_OUTSIDE_TOO_LONG);
       const asked = approvals.longSkillOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files }, proof);
-      return asked.ok ? noteOutsideSkill(bot, reviews as SkillReviewStore, { name, hash: prep.hash, version: prep.version, description: prep.description, files }, { ...asked, proof }, deps) : asked;
+      return asked.ok ? noteOutsideSkill(bot, reviews as SkillReviewStore, { name, hash: prep.hash, version: prep.version, description: prep.description, files, ...(partly.length > 0 ? { partly } : {}) }, { ...asked, proof }, deps) : asked;
     }
-    const asked = approvals.proposeOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files }, proof);
+    const asked = approvals.proposeOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files, ...(partly.length > 0 ? { partly: true } : {}) }, proof);
     if (!asked.ok) return asked;
     const approvalId = asked.request.requestId;
     const pending = { ok: true, pending: true, approvalId, message: SKILL_PENDING };
@@ -343,7 +347,7 @@ function proposeOwnerAskedSkill(
 /** Store an owner-asked skill that is too long for a card, and tell the owner.
  *  It ends no other proposal. */
 async function noteOutsideSkill(
-  bot: BotBinding, reviews: SkillReviewStore, skill: { name: string; hash: string; version: string; description: string; files: SkillFiles },
+  bot: BotBinding, reviews: SkillReviewStore, skill: { name: string; hash: string; version: string; description: string; files: SkillFiles; partly?: string[] },
   at: { threadId: ThreadId; wakeId: string; proof: OwnerCardProof }, deps: SkillHandlerDeps,
 ): Promise<unknown> {
   const added = reviews.add({ ...skill, botId: bot.botId, workspaceId: bot.workspaceId, threadId: at.threadId, wakeId: at.wakeId, reason: '', origin: 'outside', ownerCardId: at.proof.cardId, asked: at.proof.excerpt });

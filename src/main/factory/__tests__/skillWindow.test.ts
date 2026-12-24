@@ -263,10 +263,10 @@ describe('a long skill asked for in a conversation that has read outside text', 
     const handlers = new Map<string, (raw: unknown, ctx: unknown) => Promise<unknown>>();
     const holds = vi.fn((): unknown => ({ ok: true, threadId: dmThreadId(A), wakeId: 'w-2' }));
     const cards = vi.fn(() => ({ ok: true, request: { requestId: 'apr-9' } }));
-    const s = { proof: PROOF as unknown, words: 'Learn this page.', line: 'c-1' as string | null };
+    const s = { proof: PROOF as unknown, words: 'Learn this page.', line: 'c-1' as string | null, cut: [] as string[] };
     registerSkillHandlers({ register: (m: string, h: never) => { handlers.set(m, h); } } as never, {
       store: () => r.store, emit: () => undefined, reviews: () => r.reviews, conversationTainted: () => true, conversationSignedIn: () => false, guestWake: () => false, wakeTainted: () => false,
-      ownerCard: () => s.proof as never, ownerWords: () => s.words, noteLong: async () => s.line,
+      ownerCard: () => s.proof as never, ownerWords: () => s.words, noteLong: async () => s.line, cutPages: () => s.cut,
       approvals: () => ({ longSkillOwnerAsked: holds, proposeOwnerAsked: cards, get: () => null, withdraw: () => true }) as never,
       ...over,
     });
@@ -295,6 +295,16 @@ describe('a long skill asked for in a conversation that has read outside text', 
     expect(next).toMatchObject({ origin: 'outside', reason: 'Learned it.' });
     r.press(next, [A]);
     expect(r.open({ kind: 'back', botId: A, name: 'guide' })).toMatchObject({ version: '1.0.0', origin: 'outside' });
+  });
+
+  it('says when a page was read only in part, in the window and on a card', async () => {
+    const r = asked();
+    r.s.cut = ['https://a.example/long'];
+    expect(await r.propose('short', 'Short.')).toMatchObject({ ok: true });
+    expect(r.cards).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ partly: true }), expect.anything());
+    r.s.proof = { ...PROOF, cardId: 'c-next' };
+    expect(await r.propose()).toMatchObject({ ok: true });
+    expect(r.open({ kind: 'review', id: r.reviews.list(A)[0].id })).toMatchObject({ partly: ['https://a.example/long'] });
   });
 
   it('is one per owner message, answered or not, and ends nothing that waits', async () => {

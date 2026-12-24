@@ -168,6 +168,16 @@ describe('room.post', () => {
     expect(s.facts.map((f) => f.kind)).toEqual(['human.message', 'human.message', 'human.message']);
   });
 
+  it('a message sent with the sentence that asks for a skill says so to the bot, from the main window only', async () => {
+    const lead = bot('ws1', 'lead');
+    const s = setup([lead]);
+    const post = (ctx: RpcContext) => handleRoomPost({ workspaceId: 'ws1', title: 'Learn this', learn: true } as never, ctx, s.deps);
+    await post(OPERATOR);
+    expect(await post({ origin: 'local', firstParty: true })).toMatchObject({ ok: false });
+    await handleRoomPost({ workspaceId: 'ws1', title: 'Hello' }, OPERATOR, s.deps);
+    expect(s.wakes.map((w) => (w.reason.kind === 'human' ? w.reason.learn : null))).toEqual([true, undefined]);
+  });
+
   it('the owner posts to the room: one card, a directed fact and a priority-0 wake per bot of the room, one run', async () => {
     const lead = bot('ws1', 'lead');
     const verifier = bot('ws1', 'verifier');

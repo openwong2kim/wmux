@@ -962,7 +962,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   then stands on `--selection`), and a file counts as read once it was scrolled
   from its start to its end; a jump to a line does not count. One the bot
   proposed after reading outside text also asks "Did you ask for this skill?"
-  with the owner's message, in place of the bot's words, and is at most 32 KB.
+  with the owner's message, in place of the bot's words, says which pages the
+  bot read only the start of, and is at most 32 KB.
   The Dialog with a skill's text leads to the same window
   twice: **Give to other bots** (secondary), and **Back to <version>** (ghost)
   when the version before is kept. In a conversation that has
@@ -1409,7 +1410,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   files, not of issues) that fill the composer (they never send by themselves).
 - **Composer:** one rounded pill at the foot (22px radius, a `--line`
   hairline, `--line-strong` while focused): "+" on the left — a menu of
-  first messages to put in the box and, in a group, the bots to address —
+  first messages to put in the box (in a 1:1 also one that asks the bot to save
+  how it did something as a skill) and, in a group, the bots to address —
   a muted picture button beside it (Attach photos: a PNG/JPEG picker), the
   text ("Message <name>"; "Reply in thread" in a thread), the muted
   dictation mic (see Dictation under Component Rules), and the

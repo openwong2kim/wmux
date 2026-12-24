@@ -190,6 +190,8 @@ export interface HumanMessageInput {
   source: 'desktop' | 'phone';
   /** Photos already in the room's store (roomAttachments.ts). */
   attachments?: RoomCard['attachments'];
+  /** WakeReason `learn`. */
+  learn?: true;
 }
 
 /** One addressee's outcome. `wakeId` absent: its queue took no wake. */
@@ -249,6 +251,7 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
           kind: 'human',
           ...(suggestion ? { suggestion } : {}),
           ...(drafted ? { drafted: true as const } : {}),
+          ...(input.learn ? { learn: true as const } : {}),
           // Processed whole, shortened last.
           text: redactStoredSecrets(said).slice(0, HUMAN_WAKE_TEXT_MAX),
           source,

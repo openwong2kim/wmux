@@ -8,7 +8,7 @@ import { sanitizeUsage, takePage, type BotUsage } from '../budget';
 import { __resetConversationMarksForTesting, noteWordsShown, startConversation } from '../conversationMarks';
 import { setRedactedSecrets } from '../secretRedaction';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
-import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../webAddresses';
+import { __resetWebAddressesForTesting, cutPages, noteOwnerAddresses } from '../webAddresses';
 import type { WebPageDeps } from '../webPage';
 
 const BOT = 'bot-0a1b2c3d';
@@ -134,5 +134,15 @@ describe('web_read', () => {
     expect(follow?.('https://www.example.com/en')).toBe(true);
     turn = null;
     expect(follow?.('https://www.example.com/en')).toBe(false);
+  });
+
+  it('remembers for this conversation which pages it read only the start of', async () => {
+    const page = (cut: boolean) => async (url: string) => ({ ok: true as const, page: { url, title: '', text: 't', cut, links: [] } });
+    await reader({ fetch: page(false) }).read('https://example.com/short');
+    expect(cutPages(BOT)).toEqual([]);
+    await reader({ fetch: page(true) }).read('https://example.com/long');
+    expect(cutPages(BOT)).toEqual(['https://example.com/long']);
+    startConversation(BOT, { tainted: false, signedIn: false }, { id: 'next' });
+    expect(cutPages(BOT)).toEqual([]);
   });
 });

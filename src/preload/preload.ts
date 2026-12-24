@@ -1647,7 +1647,7 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.ROOM_SEARCH_CONVERSATIONS, { query }) as Promise<import('../main/ipc/handlers/room.handler').ConversationSearchResult>,
     // `attachmentPaths`: photos the owner picked, pasted or dropped (main
     // copies them into the room's store before it posts).
-    post: (params: { workspaceId: string; threadId?: import('../shared/room').ThreadId; title: string; body?: string; mentions?: string[]; to?: import('../shared/bot').BotRole; replyTo?: string; clientPostId?: string; attachmentPaths?: string[] }) =>
+    post: (params: { workspaceId: string; threadId?: import('../shared/room').ThreadId; title: string; body?: string; mentions?: string[]; to?: import('../shared/bot').BotRole; replyTo?: string; learn?: true; clientPostId?: string; attachmentPaths?: string[] }) =>
       ipcRenderer.invoke(IPC.ROOM_POST, { ...params, kind: 'human' }) as Promise<import('../main/ipc/handlers/room.handler').RoomPostResponse | import('../main/ipc/handlers/room.handler').RoomPhotoRefusal>,
     /** A photo of an owner card, as a data URL. */
     attachment: (params: { workspaceId: string; attachmentId: string }) =>
