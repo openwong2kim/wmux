@@ -603,10 +603,14 @@ export class LiveChromeClient implements ChromeBackendClient {
     }
   }
 
+  keepsBehind(): boolean {
+    return !!this.behind?.();
+  }
+
   async selectSurface(surfaceId: string): Promise<boolean> {
     // Activating a tab brings its window to the front, and in the person's own
     // window it switches theirs. Show in Chrome shows it when they want to.
-    if (this.behind?.()) {
+    if (this.keepsBehind()) {
       if (this.tabOwners.has(surfaceId)) this.asked.set(LiveChromeClient.key(this.tabOwners.get(surfaceId)), surfaceId);
       return true;
     }
