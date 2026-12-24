@@ -146,6 +146,8 @@ export const en = {
   "connectors.oauth.busy": "Authorization is busy",
   "connectors.oauth.signIn": "Sign in with browser",
   "connectors.oauth.disconnect": "Disconnect account",
+  "connectors.oauth.changes": "Also allow changes there, for tools you use in your own terminals",
+  "connectors.oauth.wider": "The service gave more rights than wmux asked for: {rights}. A bot still gets only the tools you pick.",
 
   "connectors.registry": "MCP Registry",
   "connectors.registryHint": "Browse published MCP servers across services. Listings are not compatibility endorsements. Review the endpoint, account setup and tool permissions before enabling a connection.",

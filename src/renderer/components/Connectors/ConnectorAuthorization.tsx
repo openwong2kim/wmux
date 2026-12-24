@@ -4,6 +4,7 @@ import { useT } from '../../hooks/useT';
 import Button from '../ui/Button';
 import OAuthClientFields, { initialOAuthClient } from './OAuthClientFields';
 import { parseConnectorOAuthClient } from '../../../shared/connectorOAuth';
+import { connectorServiceAt } from '../../../shared/connectorServices';
 
 /** Independent of configuration enabled/disabled and server reachability. */
 export default function ConnectorAuthorization({ id, fingerprint, onChange, endpoint = '', autoStart = false, onAuthorized }: { id: string; fingerprint: string; onChange: () => void; endpoint?: string; autoStart?: boolean; onAuthorized?: () => void }) {
@@ -13,12 +14,18 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
   const [consent, setConsent] = useState<ConnectorOAuthResult['consent']>();
   const [manual, setManual] = useState(() => !!initialOAuthClient(endpoint).issuer || endpoint === 'https://mcp.hubspot.com');
   const [client, setClient] = useState(() => initialOAuthClient(endpoint));
+  // Ask for the rights to change things too (null: as the stored sign-in).
+  const [changes, setChanges] = useState<boolean | null>(null);
+  const [held, setHeld] = useState<Pick<ConnectorOAuthResult, 'wider' | 'changes'>>({});
+  const canNarrow = !!connectorServiceAt(endpoint)?.readScopes;
+  const askChanges = canNarrow && (changes ?? held.changes === true);
   const generation = useRef(0);
   const started = useRef(false);
   const settledAttempt = useRef<number | undefined>(undefined);
   const reported = useRef(false);
   const authorizedCallback = useRef(onAuthorized);
   authorizedCallback.current = onAuthorized;
+  const show = (r: ConnectorOAuthResult) => { setStatus(r.status); setConsent(r.consent); if (r.status === 'authorized' || r.status === 'expired' || r.status === 'signed-out') setHeld({ wider: r.wider, changes: r.changes }); };
   useEffect(() => {
     if (status === 'authorized' && !reported.current) { reported.current = true; authorizedCallback.current?.(); }
     if (status !== 'authorized') reported.current = false;
@@ -31,7 +38,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
   }, [autoStart, manual, status]);
   useEffect(() => {
     let alive = true;
-    const refresh = () => { void window.electronAPI?.connectorOAuth?.action('status', id).then((r) => { if (alive) { setStatus(r.status); setConsent(r.consent); } }).catch(() => { if (alive) setStatus('unavailable'); }); };
+    const refresh = () => { void window.electronAPI?.connectorOAuth?.action('status', id).then((r) => { if (alive) { show(r); } }).catch(() => { if (alive) setStatus('unavailable'); }); };
     refresh();
     return () => { alive = false; generation.current++; };
   }, [id, fingerprint, statusRefresh]);
@@ -40,7 +47,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
     let alive = true;
     const attempt = generation.current;
     const timer = setInterval(() => {
-      void window.electronAPI?.connectorOAuth?.action('status', id).then((r) => { if (alive && generation.current === attempt && settledAttempt.current !== attempt && r.status !== 'authorizing') { setStatus(r.status); setConsent(r.consent); } }).catch(() => undefined);
+      void window.electronAPI?.connectorOAuth?.action('status', id).then((r) => { if (alive && generation.current === attempt && settledAttempt.current !== attempt && r.status !== 'authorizing') { show(r); } }).catch(() => undefined);
     }, 2000);
     return () => { alive = false; clearInterval(timer); };
   }, [id, status]);
@@ -53,11 +60,12 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
     try {
       const result = value === 'approve'
         ? await window.electronAPI.connectorOAuth.action(value, id, consent?.id)
+        : value === 'connect' && askChanges ? await window.electronAPI.connectorOAuth.action(value, id, undefined, supplied, true)
         : supplied ? await window.electronAPI.connectorOAuth.action(value, id, undefined, supplied)
           : await window.electronAPI.connectorOAuth.action(value, id);
       if (generation.current === attempt && !(value === 'approve' && settledAttempt.current === attempt)) {
         if (value === 'connect') settledAttempt.current = attempt;
-        setStatus(result.status); setConsent(result.consent);
+        show(result);
       }
     } catch { if (generation.current === attempt) { if (value === 'connect') settledAttempt.current = attempt; setStatus('failed'); } }
     finally { if (supplied) setClient((prior) => ({ ...prior, clientSecret: '' })); }
@@ -74,6 +82,8 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
       {manual && <OAuthClientFields value={client} onChange={setClient} />}
     </details>}
     <span role="status">{t(`connectors.oauth.${status}`)}</span>
+    {!!held.wider?.length && (status === 'authorized' || status === 'expired') && <p className="w-full break-words" data-testid="connector-wider">{t('connectors.oauth.wider', { rights: held.wider.join(', ') })}</p>}
+    {canNarrow && !autoStart && status !== 'authorizing' && status !== 'confirm' && <label className="flex w-full items-center gap-2"><input type="checkbox" data-testid="connector-changes" checked={askChanges} onChange={(e) => setChanges(e.target.checked)} />{t('connectors.oauth.changes')}</label>}
     {status === 'confirm' && consent && <div className="w-full break-all" role="alert">
       <p>{t('connectors.oauth.consent')}</p>
       <p>{t('connectors.oauth.resource')}: {consent.resource}</p>

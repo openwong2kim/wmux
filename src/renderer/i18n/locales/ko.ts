@@ -152,6 +152,8 @@ export const ko = {
   "connectors.oauth.busy": "인증 처리 중",
   "connectors.oauth.signIn": "브라우저로 로그인",
   "connectors.oauth.disconnect": "계정 연결 해제",
+  "connectors.oauth.changes": "변경 권한도 요청 (내 터미널에서 쓰는 도구용)",
+  "connectors.oauth.wider": "wmux가 요청한 것보다 많은 권한을 서비스가 주었습니다: {rights}. 그래도 봇은 선택한 도구만 쓸 수 있습니다.",
 
   "connectors.registry": "MCP 공개 목록",
   "connectors.registryHint": "다양한 서비스의 공개 MCP 서버를 탐색합니다. 목록 등록은 호환성 보장이 아닙니다. 활성화 전에 주소·계정 연결·도구 권한을 확인하세요.",

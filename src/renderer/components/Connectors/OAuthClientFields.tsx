@@ -5,10 +5,11 @@ import type { ConnectorOAuthClient } from '../../../shared/connectorOAuth';
 export function initialOAuthClient(endpoint: string): ConnectorOAuthClient {
   const google = /^https:\/\/(?:gmailmcp|calendarmcp|drivemcp|docsmcp|sheetsmcp|slidesmcp|chatmcp|people|classroommcp)\.googleapis\.com\/mcp\/v1$/.test(endpoint);
   const slack = endpoint === 'https://mcp.slack.com/mcp';
+  const asana = endpoint === 'https://mcp.asana.com/v2/command/mcp';
   return {
     clientId: '', clientSecret: '', callbackPort: 42813, tokenAuthMethod: 'client_secret_post',
-    issuer: google ? 'https://accounts.google.com' : slack ? 'https://mcp.slack.com' : '',
-    tokenEndpoint: google ? 'https://oauth2.googleapis.com/token' : slack ? 'https://slack.com/api/oauth.v2.user.access' : '',
+    issuer: google ? 'https://accounts.google.com' : slack ? 'https://mcp.slack.com' : asana ? 'https://app.asana.com' : '',
+    tokenEndpoint: google ? 'https://oauth2.googleapis.com/token' : slack ? 'https://slack.com/api/oauth.v2.user.access' : asana ? 'https://app.asana.com/-/oauth_token' : '',
     offlineAccess: google,
   };
 }

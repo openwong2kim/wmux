@@ -152,6 +152,8 @@ export const zh = {
   "connectors.oauth.busy": "正在处理授权",
   "connectors.oauth.signIn": "使用浏览器登录",
   "connectors.oauth.disconnect": "断开账户连接",
+  "connectors.oauth.changes": "同时允许在该服务中进行更改（用于你自己终端里的工具）",
+  "connectors.oauth.wider": "该服务授予的权限多于 wmux 请求的：{rights}。机器人仍然只能使用你选择的工具。",
 
   "connectors.registry": "MCP 公共目录",
   "connectors.registryHint": "浏览各类服务发布的 MCP 服务器。列出并不代表兼容性保证。启用前请检查地址、账户设置和工具权限。",

@@ -8,12 +8,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ConnectorOAuth } from '../connectorOAuth';
 import { ConnectorOAuthStore } from '../oauthStore';
 import type { Connector } from '../../../shared/botConnector';
+import type { ConnectorService } from '../../../shared/connectorServices';
 import type { SecretCrypto } from '../../factory/secretStore';
 
 const resources: Array<() => void> = [];
 afterEach(() => { for (const clean of resources.splice(0).reverse()) clean(); });
 const crypto: SecretCrypto = { state: () => 'ok', encrypt: (s) => Buffer.from(Buffer.from(s).toString('base64')), decrypt: (b) => Buffer.from(b.toString(), 'base64').toString() };
-async function fixture(timeoutMs?: number) {
+async function fixture(timeoutMs?: number, scopes: { offered?: string[]; read?: string[]; granted?: string; known?: Partial<NonNullable<ConnectorService['signIn']>> } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-oauth-'));
   resources.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   let origin = '';
@@ -29,7 +30,7 @@ async function fixture(timeoutMs?: number) {
   const server: Server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     const send = (body: unknown) => res.end(JSON.stringify(body));
-    if (req.url?.startsWith('/.well-known/oauth-protected-resource')) return send({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: ['read'] });
+    if (req.url?.startsWith('/.well-known/oauth-protected-resource')) return send({ resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: scopes.offered ?? ['read'] });
     if (req.url?.startsWith('/.well-known/oauth-authorization-server')) return send({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], authorization_response_iss_parameter_supported: true });
     let body = ''; for await (const b of req) body += b;
     if (req.url === '/register') { registrations++; const metadata = JSON.parse(body); redirect = metadata.redirect_uris[0]; return send({ ...metadata, client_id: 'test-client', ...registrationExtra }); }
@@ -41,7 +42,7 @@ async function fixture(timeoutMs?: number) {
         if (params.get('code') !== 'test-code' || createHash('sha256').update(params.get('code_verifier') ?? '').digest('base64url') !== challenge || params.get('redirect_uri') !== redirect) { res.statusCode = 400; return send({ error: 'invalid_grant' }); }
       } else refreshes++;
       if (mode === 'invalid-grant') { res.statusCode = 400; return send({ error: 'invalid_grant' }); }
-      const finish = () => send({ access_token: `access-token-${refreshes}`, token_type: 'Bearer', refresh_token: `refresh-token-${refreshes}`, expires_in: 3600 });
+      const finish = () => send({ access_token: `access-token-${refreshes}`, token_type: 'Bearer', refresh_token: `refresh-token-${refreshes}`, expires_in: 3600, ...(scopes.granted && refreshes === 0 ? { scope: scopes.granted } : {}) });
       if (mode === 'delay') { finishToken = finish; return; }
       finish(); return;
     }
@@ -53,7 +54,8 @@ async function fixture(timeoutMs?: number) {
   let connector: Connector | undefined = { id: 'con-12345678', name: 'test-service', transport: 'http', remote: { url: `${origin}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: [] }, scope: { kind: 'bots', botIds: [] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 };
   let opened!: (url: URL) => Promise<void>;
   const store = new ConnectorOAuthStore(dir, crypto);
-  const manager = new ConnectorOAuth({ timeoutMs, store, getConnector: () => connector, openBrowser: async (raw) => {
+  const service = () => (scopes.read || scopes.known ? { ...(scopes.read ? { readScopes: scopes.read } : {}), ...(scopes.known ? { signIn: { issuer: origin, authorizationOrigin: origin, tokenOrigin: origin, ...scopes.known } } : {}) } : undefined);
+  const manager = new ConnectorOAuth({ timeoutMs, service, store, getConnector: () => connector, openBrowser: async (raw) => {
     const url = new URL(raw); challenge = url.searchParams.get('code_challenge') ?? '';
     await opened(url);
   } });
@@ -246,4 +248,46 @@ it('says whether a sign-in is stored and tells listeners when one is replaced or
   const unavailable = vi.spyOn(f.store, 'available').mockReturnValue(false);
   expect(f.manager.hasRecord(f.id)).toBe('unknown');
   unavailable.mockRestore();
+});
+
+const ALL = ['read', 'write', 'delete', 'offline_access'];
+const askedOf = async (f: Awaited<ReturnType<typeof fixture>>, changes = false) => {
+  let asked: string | null = null;
+  f.setOpen(async (url) => { asked = url.searchParams.get('scope'); await f.callback(url); });
+  const result = await f.manager.connect(f.id, undefined, changes);
+  return { asked, result };
+};
+it('asks a service with separate reading rights for those only, or for all when the owner wants changes too', async () => {
+  const f = await fixture(undefined, { offered: ALL, read: ['read', 'offline_access', 'gone'] });
+  expect(await askedOf(f)).toEqual({ asked: 'read offline_access', result: { status: 'authorized' } });
+  expect(await askedOf(f, true)).toEqual({ asked: ALL.join(' '), result: { status: 'authorized', changes: true } });
+  const other = await fixture(undefined, { offered: ALL });
+  expect((await askedOf(other)).asked).toBe(ALL.join(' '));
+});
+it('starts no sign-in when the service offers none of the reading rights any more', async () => {
+  const f = await fixture(undefined, { offered: ['write', 'offline_access'], read: ['read', 'offline_access'] });
+  expect(await askedOf(f)).toEqual({ asked: null, result: { status: 'failed' } });
+});
+it('says which rights the service gave beyond the ones asked for, also after a refresh', async () => {
+  const f = await fixture(undefined, { offered: ALL, read: ['read'], granted: 'read write openid' });
+  expect((await askedOf(f)).result).toEqual({ status: 'authorized', wider: ['write'] });
+  const saved = f.store.read(f.id, `${f.origin}/mcp`)!;
+  f.store.write(f.id, { ...saved, expiresAt: 0 });
+  expect(await f.manager.accessToken(f.id)).toBe('access-token-1');
+  expect(f.manager.status(f.id)).toEqual({ status: 'authorized', wider: ['write'] });
+});
+it.each([
+  ['exactly the known addresses', {}, false],
+  ['another issuer', { issuer: 'https://issuer.example' }, true],
+  ['another sign-in page', { authorizationOrigin: 'https://login.example' }, true],
+  ['another token address', { tokenOrigin: 'https://tokens.example' }, true],
+])('with %s: asks about the addresses first = %s', async (_what, known, asks) => {
+  const f = await fixture(undefined, { known });
+  f.setApprove(false);
+  const pending = f.manager.connect(f.id);
+  if (asks) {
+    await vi.waitFor(() => expect(f.manager.status(f.id).status).toBe('confirm'), { timeout: 5_000 });
+    f.manager.cancel(f.id);
+  }
+  expect(await pending).toEqual({ status: asks ? 'failed' : 'authorized' });
 });
