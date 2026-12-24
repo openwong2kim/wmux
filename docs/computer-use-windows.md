@@ -572,7 +572,28 @@ action that needs more answers `front_not_allowed`):
 | All of them | | shortcuts with Alt or the Windows key (elsewhere than above, any modifier), clicks with a modifier, the middle button, sideways scroll, text with a Tab, a window that is minimized, hidden or on another virtual desktop |
 
 A target that is itself the front window also takes `setValue` and the whole
-click ladder. Office was not measured.
+click ladder.
+
+### Office
+
+Office windows were not measured. For these programs there is a better way than
+clicks, and `getAppState` names it in `hint` (`src/mcp/computer/officeHint.ts`).
+It is a hint, never a block, and comes only after the user let the agent see
+the app.
+
+| Program | Way without its window |
+| --- | --- |
+| Classic Outlook (`OUTLOOK.EXE`) | object model, `New-Object -ComObject Outlook.Application` |
+| Excel, Word, PowerPoint | object model of the open program, `Marshal.GetActiveObject` |
+| New Outlook (`olk.exe`) | none; its website in the wmux browser |
+
+- `New-Object` starts a second, hidden Excel or Word without the user's files.
+  `GetActiveObject` attaches to the open one (the one started first, if there
+  are several). It is part of .NET Framework only, so it needs
+  `powershell.exe`; PowerShell 7 (`pwsh`) does not have it.
+- Outlook's programmatic access setting, or a company policy, can ask the user
+  or refuse. A program that runs as administrator cannot be reached from a
+  wmux that does not.
 
 ## Input
 
