@@ -3,7 +3,7 @@ import type { RoomCard } from '../../../shared/room';
 import type { WakeItem } from '../../../shared/wake';
 import { __resetConversationMarksForTesting, startConversation } from '../conversationMarks';
 import { ownerWordsOf } from '../ownerAsked';
-import { __resetWebAddressesForTesting, cardWakes, mayFollow, mayOpen, noteOwnerAddresses, noteOwnerCards, notePageAddresses, noteSeenAddresses, ownerAddresses, parseOwnerAddresses, routineAddresses } from '../webAddresses';
+import { __resetWebAddressesForTesting, cardWakes, mayFollow, mayOpen, noteOwnerAddresses, noteOwnerCards, notePageAddresses, noteSeenAddresses, ownerAddresses, parseOwnerAddresses, routineAddresses, type OwnerAddresses } from '../webAddresses';
 
 const BOT = 'bot-1';
 const CLEAN = { tainted: false, signedIn: false };
@@ -97,7 +97,7 @@ describe('what a routine keeps', () => {
   it('the owner\'s addresses its text names or its message holds, and keeps them when it changes', () => {
     noteOwnerAddresses(BOT, 'https://site.example/pricing and other.example and shop.example');
     noteSeenAddresses(BOT, ['https://found.example/a']);
-    const set = routineAddresses(BOT, 'Read https://site.example/pricing and https://found.example/a and evil.example and https://shop.example/new', '9 am');
+    const set = routineAddresses(BOT, 'Read https://site.example/pricing and https://found.example/a and evil.example and https://shop.example/new', '9 am') as OwnerAddresses;
     expect(set).toEqual({ hosts: ['shop.example'], urls: ['https://site.example/pricing'] });
     expect(routineAddresses(BOT, 'The same page at 8', 'make it 8, and look at new.example too', set)).toMatchObject({ hosts: ['shop.example', 'new.example'] });
     // Over the limit it is refused whole: nothing the routine had is dropped.
