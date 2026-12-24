@@ -61,7 +61,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
   'src/main/factory/botCreate.ts#refusal':{ kind: 'one-workspace', why: 'names in the workspace a team is added to; BotStore.create holds the rules' },
   'src/main/factory/botCreate.ts#otherBotsRepo': { kind: 'one-workspace', why: 'the repository of the other bots in one bot\'s workspace' },
   'src/main/factory/botCreate.ts#workspaceBotsRepo': { kind: 'one-workspace', why: 'the repository of one workspace' },
-  'src/main/factory/botEngines.ts#everyConnectedFolder': { kind: 'owner', why: 'the folders the owner connected to any bot, a guest workspace\'s too: paths only, to keep every bot\'s commands out of them' },
+  'src/main/factory/botStore.ts#everyConnectedFolder': { kind: 'owner', why: 'the folders the owner connected to any bot, a guest workspace\'s too: paths only, to keep the commands of every bot and of workers with a signed-in connection out of them' },
   'src/main/factory/botStore.ts#enabledBotsIncludingGuest': { kind: 'including-guest', why: 'the helper itself' },
   'src/main/factory/botWorkItemsModule.ts#start': { kind: 'one-workspace', why: 'listEnabled leaves out guest workspaces; each bot\'s check-back reads only its own work items' },
   'src/main/factory/botWorkflowModule.ts#registerWorkflowRpc': { kind: 'not-bots', why: 'the workflow store, by the bot and its workspace' },
