@@ -1,3 +1,5 @@
+// @wmux-lane integration
+// It moves real files in a real folder.
 // folder.move: only a bot, only in its own folder, not where its file tools
 // are off or in a turn without a folder, and one call at a time.
 
