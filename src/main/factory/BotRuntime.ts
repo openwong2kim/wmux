@@ -411,6 +411,13 @@ export interface BotRuntimePorts {
   /** The reports of the tasks behind these facts, on cards for the owner: the
    *  bot is kept from them (webApart.ts postApartResults). */
   postApartResults?: (profile: BotProfile, item: WakeItem, factIds: readonly string[], files: ReadonlyMap<string, WakeTaskFiles>) => void;
+  /** The routine run of the task an owner's answer is about (handoffRouter.ts
+   *  answerTask); null for any other handoff. */
+  runOfAnswer?: (handoffId: string) => RoutineRun | null;
+  /** The owner or the bot paused the routine, or it is gone. */
+  routineStopped?: (routineId: string) => boolean;
+  /** Tell the owner that its waiting workers were not started. */
+  noteRoutineStopped?: (profile: BotProfile, item: Pick<WakeItem, 'id' | 'threadId'>) => void;
   /** Such a bot was not sent a wake: say why in its thread, once for each
    *  wake, and for a routine once for each conversation; a bot that asked is
    *  sent a refusal. */
@@ -1509,6 +1516,8 @@ export class BotRuntime {
     const r = item.reason;
     if (r.kind === 'routine') return { routineId: r.routineId, wakeId: item.id };
     if (r.kind === 'held_fanout') return r.routineRun ?? null;
+    // The owner's answer to a question about a worker of such a run.
+    if (r.kind === 'handoff') return ports.runOfAnswer?.(r.handoffId) ?? null;
     return r.kind === 'facts' && this.deps.runOfFact ? runOfFacts(r.factIds, this.deps.runOfFact) : null;
   }
 
@@ -1617,7 +1626,7 @@ export class BotRuntime {
       }
     }
     const runTasks = this.otherRunTasks(profile.id, item);
-    return buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    return buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), ...(runTasks && this.wakeSignedIn(item) !== false ? { runSignedIn: true as const } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
   }
 
   private async runTurn(profile: BotProfile, item: WakeItem): Promise<void> {
@@ -1691,8 +1700,16 @@ export class BotRuntime {
       if (!this.heldAtStart.has(item.id)) this.heldAtStart.set(item.id, heldBack(botId));
       const maybeBefore = maybeSignedInNoted(botId);
       let signedIn = this.wakeSignedIn(item);
+      const giveBack = (): void => { if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); }); };
+      // Workers that waited for a slot, of a routine paused or removed since.
+      if (item.reason.kind === 'held_fanout' && item.reason.routineRun && ports.routineStopped?.(item.reason.routineRun.routineId)) {
+        ports.noteRoutineStopped?.(profile, item);
+        giveBack();
+        unread = true;
+        outcome = 'done';
+        return;
+      }
       if (botWebApart(profile)) {
-        const giveBack = (): void => { if (run && this.deps.store.get(botId)) this.deps.store.mutateUsage(botId, (u) => { unrecordTurn(u, run.startedAt); }); };
         // Its engine goes to the web without asking, so what a signed-in
         // task's worker read stays out of it (webApart.ts): the owner gets it,
         // and the bot what else this wake carries.
@@ -1780,8 +1797,8 @@ export class BotRuntime {
         ownPrompt = ownHermesPrompt(item.reason.kind === 'human' ? item.reason.text : routine?.prompt ?? '');
       }
       if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
-      // Its prompt tells what the run's other workers reported as well.
-      if (this.otherRunTasks(botId, item)?.some((t) => t.summary && t.tainted)) markConversation(botId, 'tainted');
+      // Its prompt tells of the run's other workers as well.
+      if (this.otherRunTasks(botId, item)?.some((t) => t.tainted)) markConversation(botId, 'tainted');
       // What a signed-in task's worker read reaches this conversation now,
       // a guest's conversation of its own included (a wake of unknown
       // provenance runs there; its marks are never saved). A wake that

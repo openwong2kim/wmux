@@ -2387,6 +2387,7 @@ export const ko = {
   'room.notice.task.apartWaiting': "\"{title}\" 워커가 답을 기다리고 있어요. 이 봇은 스스로 웹에 접속해서 알리지 않았어요. 워커 판에서 직접 답해 주세요.",
   'room.notice.task.apartUnknown': "이 봇에게 일부 작업 소식을 전하지 않았어요. 로그인된 연결을 썼는지 wmux가 확인하지 못했어요. 워커를 직접 확인해 주세요.",
   'room.notice.wake.apart': "{bot}에게 보내지 않았어요. 이 대화에 로그인된 데이터가 있을 수 있는데, 이 봇은 스스로 웹에 접속해요. 새 대화를 시작해 주세요.",
+  'room.notice.routine.workersDropped': "{bot}이(가) 자리를 기다리던 워커를 시작하지 않았어요. 그 루틴이 일시 중지되었거나 삭제되었어요.",
   'room.notice.task.failed': "작업 실패: {title}",
   'room.notice.task.cancelled': "작업 취소됨: {title}",
   'room.notice.task.stoppedByOwner': "작업 취소됨 · 직접 중지함: {title}",

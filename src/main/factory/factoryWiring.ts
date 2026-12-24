@@ -108,6 +108,7 @@ import { liveNoChangesCheck } from './noChangesCheck';
 import { TaskBranchCache, setBotTaskSources } from './botTasks';
 import { WORKSPACES_LOADING, installLateStopSweep, setFactoryStopPorts, type FactoryStopPorts } from './factoryStop';
 import { getRoutineStore } from './routines';
+import { noteRoutineStopped, routineStopped } from './routineRuns';
 import { getGroupStore } from './groupStore';
 import { getAgentSlots } from './agentSlots';
 import { getWorkerResumePorts, isTaskOwnWorkerPane, isWslWorkerPane, reclaimedWorkerState, stopResumedWorker, stopResumedWorkers, workerWorkspaceOf, type WorkerSessionInfo, type WorkerSessionRecordOf } from './workerReclaim';
@@ -892,6 +893,12 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     postApartResults: (profile, item, factIds, files) => postApartResults({
       writer: getRoomWriter, task: (id) => getTaskLedger().get(id), factTask: (id) => resolveFactsFrom(getFactLog(), [id])[0]?.ref?.taskId ?? null, fileStore: getRoomFileStore, taskRoot: (id) => botResearchRoot(deps.wmuxDir(), id),
     }, profile, item, factIds, files),
+    runOfAnswer: (handoffId) => {
+      const taskId = getHandoffRouter()?.answerTask(handoffId);
+      return (taskId && getTaskLedger().get(taskId)?.dispatch?.routineRun) || null;
+    },
+    routineStopped,
+    noteRoutineStopped: (profile, item) => noteRoutineStopped(getRoomWriter(), profile, item),
     noteWebApart: (profile, item, conversation, facts) => {
       noteWebApart(getRoomWriter(), profile, item, conversation, facts);
       if (item.reason.kind === 'handoff' || item.reason.kind === 'mention') getHandoffRouter()?.sendBackApart({ workspaceId: profile.workspaceId, botId: profile.id, role: profile.role }, item.reason.handoffId);

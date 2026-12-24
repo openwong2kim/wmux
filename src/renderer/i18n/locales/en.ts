@@ -3000,6 +3000,7 @@ export const en = {
   'room.notice.task.apartWaiting': "\"{title}\": its worker is waiting for an answer. This bot goes to the web by itself, so it was not told. Answer in the worker's pane.",
   'room.notice.task.apartUnknown': "This bot was not told of some of its work: wmux could not check whether it used a signed-in connection. Look at its workers.",
   'room.notice.wake.apart': "{bot} was not sent this: its conversation may hold signed-in data, and it goes to the web by itself. Start a new conversation with it.",
+  'room.notice.routine.workersDropped': "{bot} did not start the workers that were waiting for a free slot: their routine was paused or removed.",
   'room.notice.task.failed': "Task failed: {title}",
   'room.notice.task.cancelled': "Task cancelled: {title}",
   'room.notice.task.stoppedByOwner': "Task cancelled · stopped by owner: {title}",

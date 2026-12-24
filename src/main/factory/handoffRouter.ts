@@ -222,6 +222,8 @@ export interface HandoffWakeSummary {
   fromWorkspaceId?: string;
   /** It already has its result. */
   answered?: true;
+  /** WakeHandoffSummary.about. */
+  about?: { taskId: string; question?: string };
   /** A dispatch wmux sent on for a coordinator's relay: whose relay, and
    *  the bots that follow (labels). */
   relay?: { lead: string; next: string[] };
@@ -689,6 +691,12 @@ export class HandoffRouter {
       .map((h) => structuredClone(h));
   }
 
+  /** The task the owner's answer is about, or null. */
+  answerTask(id: string): string | null {
+    const h = this.records.get(id);
+    return h?.kind === 'answer' && h.from.kind === 'human' ? h.payload.refs?.taskId ?? null : null;
+  }
+
   /** The handoff as a bot's wake shows it, or null. */
   summarize(id: string): HandoffWakeSummary | null {
     const h = this.records.get(id);
@@ -696,12 +704,15 @@ export class HandoffRouter {
     if (h.to.kind === 'bot') noteWordsShown(h.to.botId, h.marks);
     // A signed-in task's data goes to no conversation without its mark.
     const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? (h.kind === 'answer' ? withoutSignedIn(h) : keptBack(h)) : h.payload;
+    const taskId = this.answerTask(id);
+    const question = words === h.payload && h.replyTo ? this.records.get(h.replyTo)?.payload.body : undefined;
     return {
       handoffId: h.id, kind: h.kind, from: this.partyLabel(h.from), title: words.title, body: words.body,
       ...(h.kind === 'answer' ? { ownerWords: true } : {}),
       ...(h.kind === 'answer' && h.from.kind === 'human' && h.payload.body === DISMISSED_ANSWER ? { dismissed: true as const } : {}),
       ...(h.from.kind === 'bot' ? { fromWorkspaceId: h.from.workspaceId } : {}),
       ...(this.answered(h.id) ? { answered: true as const } : {}),
+      ...(taskId ? { about: { taskId, ...(question ? { question } : {}) } } : {}),
       ...(h.relay && h.from.kind === 'bot' ? { relay: { lead: this.partyLabel(h.from), next: (h.next ?? []).map((id) => this.botLabel(id)) } } : {}),
       ...(h.relayStopped ? { relayStopped: h.relayStopped } : {}),
       ...(this.relayTrail(h)),

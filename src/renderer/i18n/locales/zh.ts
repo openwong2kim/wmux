@@ -3134,6 +3134,7 @@ export const zh = {
   'room.notice.task.apartWaiting': "“{title}”：工作者正在等待回答。此机器人会自行访问网页，因此没有通知它。请在工作者的窗格中回答。",
   'room.notice.task.apartUnknown': "有些工作没有告诉此机器人：wmux 无法确认它们是否使用了已登录的连接。请查看它的工作者。",
   'room.notice.wake.apart': "未发送给 {bot}：它的对话可能含有登录后的数据，而它会自行访问网页。请与它开始新对话。",
+  'room.notice.routine.workersDropped': "{bot} 没有启动正在等待空位的 worker：它们所属的例程已暂停或删除。",
   'room.notice.task.failed': "任务失败：{title}",
   'room.notice.task.cancelled': "任务已取消：{title}",
   'room.notice.task.stoppedByOwner': "任务已取消 · 由你停止：{title}",

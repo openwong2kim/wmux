@@ -30,7 +30,7 @@ vi.mock('../../../deck/taskLedgerHost', () => ({ getTaskLedger: () => ledgerMock
 
 import type { RpcContext } from '../../../../shared/rpc';
 import type { BrainAdapter, BrainEvent } from '../../../deck/BrainAdapter';
-import { registerBotRpcHandlers, botRuntimeModule, statusFor, tasksOfRun, wakeOnOwnerAnswer, wakeTaskFiles, type SetJobPorts } from '../bot.rpc';
+import { registerBotRpcHandlers, botRuntimeModule, statusFor, wakeOnOwnerAnswer, wakeTaskFiles, type SetJobPorts } from '../bot.rpc';
 import { BOT_EVENT } from '../../../../shared/bot';
 import { DISMISSED_ANSWER } from '../../../factory/handoffRouter';
 import { WakeTaint } from '../../../factory/wakeTaint';
@@ -739,20 +739,6 @@ describe('statusFor', () => {
     expect(statusFor(bot, { ...status, quota: { accountName: 'Work' } })).not.toHaveProperty('quota');
     expect(statusFor({ kind: 'operator' }, status)?.lastError?.account).toBe('Work');
     expect(status.lastError.account).toBe('Work');
-  });
-});
-
-describe('tasksOfRun', () => {
-  it('lists what the bot\'s run started, a signed-in task without its report', () => {
-    const run = { routineId: 'rt-1', wakeId: 'w-1' };
-    const row = (id: string, dispatch: Record<string, unknown>, botId = 'bot-1111aaaa') => ledgerMock.rows.set(id, { id, title: id, status: 'completed', summary: `${id} report`, dispatch: { origin: { kind: 'bot', botId, tainted: false }, routineRun: run, ...dispatch } });
-    row('plain', {});
-    row('mail', { gatewayConnectors: ['mail'] });
-    row('yesterday', { routineRun: { ...run, wakeId: 'w-0' } });
-    row('none', { routineRun: undefined });
-    row('foreign', {}, 'bot-2222bbbb');
-    expect(tasksOfRun('bot-1111aaaa', run)).toEqual([{ taskId: 'plain', title: 'plain', status: 'completed', summary: 'plain report' }, { taskId: 'mail', title: 'mail', status: 'completed' }]);
-    ledgerMock.rows.clear();
   });
 });
 

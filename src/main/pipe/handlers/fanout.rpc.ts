@@ -171,6 +171,7 @@ import { parseRemoteKey } from '../../github/PrProvider';
 import { originUrlRepoKey, readRawOriginUrl } from '../../worktask/workerGit';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { getBotFanoutReceipts } from '../../factory/botFanoutReceipts';
+import { routineRunRefusal } from '../../factory/routineRuns';
 import { noticeWorkerStarts, plainStartFailure, type BotWorkerStartOutcome } from '../../factory/botNotices';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, runningWakeTainted } from '../../factory/wakeTaint';
 import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/roomWriter';
@@ -826,6 +827,8 @@ export interface FanOutBotPort {
   /** The routine run whose own conversation the bot's turn is, or null: what
    *  it starts reports back into such a one (LedgerDispatch.routineRun). */
   currentRoutineRun?(botId: string): RoutineRun | null;
+  /** Why wake `wakeId` of such a run starts `n` more tasks not at all, or null. */
+  routineRunRefusal?(botId: string, run: RoutineRun, wakeId: string, n: number): string | null;
   /** Whether wake `wakeId` is guest-sourced or of unknown provenance
    *  (factory/wakeTaint.ts guestOfWake). Such a wake starts no workers. */
   wakeGuestSourced(botId: string, wakeId: string): boolean;
@@ -1002,6 +1005,7 @@ function defaultBotPort(): FanOutBotPort | null {
       return item.reason.kind === 'held_fanout' ? item.reason.wakeKind ?? null : item.reason.kind;
     },
     currentRoutineRun: (botId) => runtime.currentRoutineRun(botId),
+    routineRunRefusal: (botId, run, wakeId, n) => routineRunRefusal(botId, run, wakeId, n, openBotWorkers(botId).botStarting ?? 0),
     wakeGuestSourced: (_botId, wakeId) => guestOfWake(wakeId) !== false,
     // The same wake as the turn's: a wake that ended between the two reads has no handoff.
     currentWakeHandoff: (botId) => {
@@ -2090,6 +2094,8 @@ export function registerFanOutRpc(
     const requested = bot ? heldFanoutFingerprint(heldFanoutArgs(params)) : undefined;
     const before = bot && requested ? botPort?.fanoutBefore?.(bot.botId, requested) ?? null : null;
     if (before) return deny('FAILED_PRECONDITION', `task.fanout.start: ${before}`);
+    const runRefusal = bot && botRoutineRun && !workflow ? botPort?.routineRunRefusal?.(bot.botId, botRoutineRun, botWakeId, parsed.titles.length) ?? null : null;
+    if (runRefusal) return deny('FAILED_PRECONDITION', `task.fanout.start: ${runRefusal}`);
 
     // ── Global caps (live + rolling hour), reserved in this same tick ────
     // Over a cap is a refusal, never a queued prompt: with approval off by

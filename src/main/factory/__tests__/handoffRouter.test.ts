@@ -552,6 +552,20 @@ describe('crash and write-failure boundaries', () => {
 });
 
 describe('ask_person', () => {
+  it('an answer about a worker\'s task names the task and brings the question back', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    const ask = await h.router.askPerson(binding(lead), { title: 'Which one?', body: 'A or B, says the page', refs: { taskId: 'wtask-1' }, threadId: 'pr:github.com/acme/app#7' });
+    if (!ask.ok) throw new Error(ask.message);
+    expect(h.router.answerTask(ask.handoffId)).toBeNull();
+    const d = loadThreadDecision('ws1', 'pr:github.com/acme/app#7', dir)!;
+    await resolveThreadDecision('ws1', d.id, 'A', {}, dir);
+    await h.router.reconcile();
+    const reason = h.wakes[0].reason as { handoffId: string };
+    expect(h.router.answerTask(reason.handoffId)).toBe('wtask-1');
+    expect(h.router.summarize(reason.handoffId)).toMatchObject({ kind: 'answer', body: 'A', about: { taskId: 'wtask-1', question: 'A or B, says the page' } });
+  });
+
   it('raises a decision in the thread, then the owner\'s answer wakes the bot that asked', async () => {
     const lead = bot('ws1', 'lead');
     const h = await harness([lead]);

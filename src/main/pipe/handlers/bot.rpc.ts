@@ -35,7 +35,7 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } fr
 import { BotStore, botsFilePath, setBotStore } from '../../factory/botStore';
 import { GuestWorkspaceStore, crossesGuestBoundary, expectGuestWorkspaces, guestWorkspacesPath, setGuestWorkspaceStore } from '../../factory/guestWorkspaces';
 import type { RoutineRun } from '../../../shared/wake';
-import type { RunTask } from '../../factory/wakePrompt';
+import { tasksOfRun } from '../../factory/routineRuns';
 import { WakeQueue, wakeQueuePath, setWakeQueue } from '../../factory/wakeQueue';
 import { FactorySettingsStore, factorySettingsPath, onFactorySettingsChanged, setFactorySettingsStore } from '../../factory/factorySettings';
 import { BotRuntime, BotSessionStore, botSessionsPath, setBotRuntime } from '../../factory/BotRuntime';
@@ -53,7 +53,7 @@ import { isVerifyReport } from '../../factory/verifyPreset';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { taskIdOfFactId, type WakeTaskFiles, type WakeTaskSummary } from '../../factory/wakePrompt';
 import { getTaskFolderPorts, reportFiles, taskFolderKind, type TaskMission } from '../../factory/taskFolderCleanup';
-import { taskSignedIn, type LedgerEntry } from '../../../shared/ledger';
+import type { LedgerEntry } from '../../../shared/ledger';
 import { ROOM_FILE_LIMITS } from '../../../shared/roomFiles';
 import { botRepoFromFolder, greetNewBot, otherBotsRepo, recordWorkspaceRepo, withWorkspaceRepoLock, workspaceBotsRepo } from '../../factory/botCreate';
 import { normalizeRepoKey } from '../../../shared/repoKey';
@@ -558,18 +558,6 @@ export function registerBotRpcHandlers(
 function runOfTaskFact(factId: string): RoutineRun | null {
   const taskId = taskIdOfFactId(factId);
   return (taskId && getTaskLedger().get(taskId)?.dispatch?.routineRun) || null;
-}
-
-/** What a routine run started, as a wake of it is told (exported for tests):
- *  a signed-in task's report stays with the wake that brings it. */
-export function tasksOfRun(botId: string, run: RoutineRun): RunTask[] {
-  const rows = getTaskLedger().list({}).filter((e) => e.dispatch?.origin.kind === 'bot' && e.dispatch.origin.botId === botId
-    && e.dispatch.routineRun?.routineId === run.routineId && e.dispatch.routineRun.wakeId === run.wakeId);
-  return rows.map((e) => ({
-    taskId: e.id, title: e.title, status: e.status,
-    ...(e.summary && !taskSignedIn(e) ? { summary: e.summary } : {}),
-    ...(e.dispatch?.origin.tainted !== false ? { tainted: true as const } : {}),
-  }));
 }
 
 /** A task's ledger row as a wake reports it (exported for tests). */

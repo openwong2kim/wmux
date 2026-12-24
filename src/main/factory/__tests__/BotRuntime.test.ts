@@ -432,10 +432,13 @@ describe('BotRuntime', () => {
     const tasks: Record<string, RoutineRun> = { news: { routineId: 'r-1', wakeId: 'w-a' }, other: { routineId: 'r-1', wakeId: 'w-b' } };
     const runOfFact = (id: string) => tasks[/^task\.done:(.+)@/.exec(id)?.[1] ?? ''] ?? null;
     let paused = false;
+    const noteStopped = vi.fn();
     const runTasks = vi.fn(() => [{ taskId: 'news', title: 'Task news', status: 'completed' }, { taskId: 'two', title: 'The second one', status: 'working' }, { taskId: 'three', title: 'The third one', status: 'completed', summary: 'found by the third', tainted: true as const }]);
     setBotRuntimePorts({
       wakeTainted: (item) => item.reason.kind === 'facts' && !item.reason.factIds[0].startsWith('task.done:other'), wakeSignedIn: () => false,
       resolveRoutine: (routineId) => ({ routineId, title: 'Morning news', prompt: 'Post three lines.', schedule: 'daily at 09:00', ...(paused ? { paused: true } : {}) }) as never,
+      runOfAnswer: (h) => (h === 'h-answer' ? tasks.news : null), routineStopped: () => paused, noteRoutineStopped: noteStopped,
+      resolveHandoff: (h) => ({ handoffId: h, kind: 'answer', from: 'the owner', title: 'Which one?', body: 'The first', about: { taskId: 'two', question: 'Which of the two?' } }),
     });
     const r = rig({ runOfFact, runTasks, resolveTasks: (ids) => ids.map((taskId) => ({ taskId, title: `Task ${taskId}`, status: 'completed', summary: 'words from a page' })) });
     const id = createBot(r);
@@ -495,17 +498,38 @@ describe('BotRuntime', () => {
     expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.other);
     // Clean itself, but told what a tainted one reported.
     expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
-    paused = true;
+    await end();
+    // The owner's answer about a worker of the run comes to the run, with the question, not to the bot's own.
+    const answer = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'handoff', handoffId: 'h-answer' }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect(r.queue.running(id)?.id).toBe(answer.id);
+    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    const told = must(r.adapters.at(-1)!.prompts.at(-1));
+    expect(told).toContain('your worker\'s task two');
+    expect(told).toContain('Which of the two?');
+    expect(told).toContain('What else that run started (3)');
+    expect(conversationMarks(id)?.tainted).toBe(true);
     await end();
     // Workers that waited for a slot start in a conversation of the run's too; a paused routine goes no further.
     const held = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'h', heldAt: 1, titles: ['x'], tainted: false, guest: false, routineRun: tasks.news }, priority: 1, threadId: 'general' }));
     await settle(10);
     expect(r.queue.running(id)?.id).toBe(held.id);
     expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    await end();
+    // A paused routine: its result is posted, nothing more is started, and workers that waited run no turn.
+    paused = true;
+    facts('task.done:news@9');
+    await settle(10);
     const last = must(r.adapters.at(-1)!.prompts.at(-1));
     expect(last).toContain('which is paused now');
     expect(last).not.toContain('Post three lines.');
     await end();
+    const turns = r.adapters.reduce((n, a) => n + a.prompts.length, 0);
+    const dropped = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'h2', heldAt: 1, titles: ['x'], tainted: false, guest: false, routineRun: tasks.news }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect(r.queue.get(dropped.id)?.state).toBe('done');
+    expect(r.adapters.reduce((n, a) => n + a.prompts.length, 0)).toBe(turns);
+    expect(noteStopped).toHaveBeenCalledTimes(1);
   });
 
   it('a routine\'s card that holds a signed-in worker\'s report is left out of the bot\'s own prompt and marks it when read', () => {

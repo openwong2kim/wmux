@@ -444,3 +444,13 @@ describe('buildWakePrompt — an external guest agent', () => {
     expect(text).toContain('only the owner can merge it');
   });
 });
+
+it('a signed-in result of a routine\'s run is posted now, since the later wakes are not shown it', () => {
+  const facts: WakeItem = { id: 'w-1', botId: profile.id, workspaceId: profile.workspaceId, reason: { kind: 'facts', factIds: ['task.done:a@1'], trigger: { kind: 'task.done' } }, priority: 1, enqueuedAt: 1, attempts: 1, state: 'running' };
+  const runTasks = [{ taskId: 'b', title: 'Read the page', status: 'working' }];
+  const plain = buildWakePrompt({ item: facts, profile, runTasks });
+  expect(plain).toContain('end this turn without posting');
+  const signed = buildWakePrompt({ item: facts, profile, runTasks, runSignedIn: true });
+  expect(signed).toContain('Post what this one brought now');
+  expect(signed).not.toContain('without posting');
+});

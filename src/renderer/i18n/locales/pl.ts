@@ -2945,6 +2945,7 @@ export const pl = {
   'room.notice.task.apartWaiting': "„{title}”: worker czeka na odpowiedź. Ten bot sam wchodzi do internetu, więc nie dostał o tym wiadomości. Odpowiedz w panelu workera.",
   'room.notice.task.apartUnknown': "Ten bot nie dowiedział się o części swojej pracy: wmux nie mógł sprawdzić, czy użyto w niej zalogowanego połączenia. Zajrzyj do jego workerów.",
   'room.notice.wake.apart': "Nie wysłano tego do {bot}: jego rozmowa może zawierać dane z zalogowanego konta, a sam wchodzi do internetu. Zacznij z nim nową rozmowę.",
+  'room.notice.routine.workersDropped': "{bot} nie uruchomił workerów czekających na wolne miejsce: ich rutyna została wstrzymana lub usunięta.",
   'room.notice.task.failed': "Zadanie nieudane: {title}",
   'room.notice.task.cancelled': "Zadanie anulowane: {title}",
   'room.notice.task.stoppedByOwner': "Zadanie anulowane · zatrzymane przez ciebie: {title}",

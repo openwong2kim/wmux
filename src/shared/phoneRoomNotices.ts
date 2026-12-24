@@ -133,6 +133,8 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'task.apartWaiting': titled('task.apartWaiting', { title: 'string' }),
   'task.apartUnknown': titled('task.apartUnknown'),
   'wake.apart': titled('wake.apart', { bot: 'string' }),
+  // Workers that waited for a slot, of a routine paused or removed since (routineRuns.ts).
+  'routine.workersDropped': titled('routine.workersDropped', { bot: 'string' }),
   'task.failed': titled('task.failed', { title: 'string' }),
   'task.cancelled': titled('task.cancelled', { title: 'string' }),
   'task.stoppedByOwner': titled('task.stoppedByOwner', { title: 'string' }),
