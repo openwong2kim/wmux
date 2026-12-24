@@ -177,7 +177,7 @@ export default function BrowserToolbar({
     let url = raw;
     if (!/^https?:\/\//i.test(url) && !/^about:/i.test(url)) {
       // If it looks like a domain, add https://; otherwise treat as search
-      if (/^[\w-]+(\.[\w-]+)+([\/?#].*)?$/.test(url)) {
+      if (/^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(url)) {
         url = `https://${url}`;
       } else {
         url = `https://www.google.com/search?q=${encodeURIComponent(url)}`;
