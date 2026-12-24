@@ -33,7 +33,12 @@ export interface BotUsage {
   /** The engine's cost estimate (USD at API prices) of each turn inside the
    *  last day, and of every turn ever. Absent until a turn reports one. */
   cost?: { day: { at: number; usd: number }[]; total: number };
+  /** Times of its own web searches inside the last day (botWeb.ts). */
+  searches?: number[];
 }
+
+/** Web searches a bot may make in any 24 hours. */
+export const BOT_SEARCHES_PER_DAY = 100;
 
 export type BudgetRefusalReason = 'turns_hour' | 'turns_day' | 'concurrent_workers' | 'worker_hours_day';
 
@@ -48,7 +53,18 @@ export function pruneUsage(usage: BotUsage, now: number): BotUsage {
   usage.turns = usage.turns.filter((t) => t > now - DAY_MS && t <= now);
   usage.workers = usage.workers.filter((w) => w.endedAt === undefined || w.endedAt > now - DAY_MS);
   if (usage.cost) usage.cost.day = usage.cost.day.filter((c) => c.at > now - DAY_MS && c.at <= now);
+  if (usage.searches) usage.searches = usage.searches.filter((t) => t > now - DAY_MS && t <= now);
   return usage;
+}
+
+/** Take one of the day's web searches, or false when they are used up.
+ *  Mutates `usage`. */
+export function takeSearch(usage: BotUsage, now: number): boolean {
+  pruneUsage(usage, now);
+  const day = usage.searches ?? [];
+  if (day.length >= BOT_SEARCHES_PER_DAY) return false;
+  usage.searches = [...day, now];
+  return true;
 }
 
 /** Add one turn's cost estimate. Ignores a value that is not a finite,
@@ -301,6 +317,7 @@ export function sanitizeUsage(raw: unknown): BotUsage {
     }
     out.cost = { day, total: cost.total as number };
   }
+  if (Array.isArray(r.searches)) out.searches = r.searches.filter((t): t is number => Number.isSafeInteger(t) && (t as number) > 0).slice(-BOT_SEARCHES_PER_DAY);
   return out;
 }
 

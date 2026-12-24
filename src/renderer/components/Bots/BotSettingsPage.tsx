@@ -38,6 +38,7 @@ import { BotConnections } from './BotConnections';
 import { BotRecipeChecklist } from './BotRecipes';
 import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
+import { BotWebHint } from './BotWebHint';
 import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
@@ -425,7 +426,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                 </Row>
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
                 {form.web !== null && (
-                  <Row label={t('bots.web.label')} hint={<>{bot.web !== true && <span data-bot-web-offer className="block">{t('bots.web.offer')}</span>}{t('bots.web.hint')}</>} testId="web">
+                  <Row label={t('bots.web.label')} hint={<BotWebHint offer={bot.web !== true} t={t} />} testId="web">
                     <div className="flex items-center gap-2 text-[12px]">
                       <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.web.switch')}</span>
                       <Switch checked={form.web} aria-label={t('bots.web.switch')} data-testid="bot-web-switch" onChange={(v) => edit({ web: v })} />

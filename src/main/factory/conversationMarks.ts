@@ -53,7 +53,8 @@ const heldForWake = new Set<string>();
 const ids = new Map<string, string>();
 const ofWake = new Set<string>();
 /** Of those, a routine's own: it starts clean, with a hand-read record of its
- *  own. Its cards stay in the bot's prompts as a mail's do (cardMarkNews). */
+ *  own. Its cards stay in the prompts of the bot's own conversation as a
+ *  mail's do (cardMarkNews). */
 const routineOwn = new Set<string>();
 /** maybeSignedIn of a wake's own conversation, gone with it. */
 const maybeOfWake = new Set<string>();
@@ -139,12 +140,15 @@ export function answerWithoutQuestion(body: string, marks: CardMarks | undefined
  *  conversation count even when this one is marked by now, but for outside
  *  text in a wake's own conversation, which is marked from its start. What
  *  the bot wrote in a wake's own conversation counts for nothing here: its
- *  owner answers those cards ("answer that mail"). */
+ *  owner answers those cards ("answer that mail"). Not so in a routine's own
+ *  conversation, which nobody answers in: yesterday's run would come back
+ *  into today's as if it were clean. */
 export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
   const m = marks.get(botId);
   if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
-  if (s.ofWake || s.conversation === ids.get(botId)) return null;
+  if (s.conversation === ids.get(botId)) return null;
+  if (s.ofWake) return routineOwn.has(botId) && s.tainted && !m?.tainted ? 'tainted' : null;
   if (s.signedIn) return 'signedIn';
   return s.tainted && !(ofWake.has(botId) && m?.tainted) ? 'tainted' : null;
 }

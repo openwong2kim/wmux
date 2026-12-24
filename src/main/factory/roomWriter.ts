@@ -55,6 +55,7 @@ import {
   type ThreadSummary,
   type CardMarks,
   sanitizeRoomSources,
+  type RoomSource,
 } from '../../shared/room';
 import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
@@ -1012,6 +1013,23 @@ export class RoomWriter {
     if (!state || !cur || cur.state === next) return null;
     const { state: _was, ...rest } = cur;
     const card: RoomCard = next ? { ...rest, state: next } : rest;
+    if (!this.writeLine(workspaceId, state, card)) return null;
+    state.byId.set(id, card);
+    const idx = state.cards.findIndex((c) => c.id === id);
+    if (idx >= 0) state.cards[idx] = card;
+    this.afterWrite(workspaceId, state);
+    this.push(workspaceId, card);
+    return card;
+  }
+
+  /** Put a bot card's web sources on it once its turn is done (same id and
+   *  seq; botWeb.ts placeSources). */
+  setSources(workspaceId: string, id: string, raw: RoomSource[]): RoomCard | null {
+    const state = this.room(workspaceId);
+    const cur = state?.byId.get(id);
+    const sources = sanitizeRoomSources(raw);
+    if (!state || !cur || cur.actor.kind !== 'bot' || !sources) return null;
+    const card: RoomCard = { ...cur, sources };
     if (!this.writeLine(workspaceId, state, card)) return null;
     state.byId.set(id, card);
     const idx = state.cards.findIndex((c) => c.id === id);

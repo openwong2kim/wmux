@@ -391,6 +391,8 @@ export interface BotDeps {
   /** The owner's switch for the bot's own web searches (factory/botWeb.ts):
    *  read when a turn starts, and again on every call. Absent: off. */
   web?: () => boolean;
+  /** Take one of the bot's web searches of the day; false when used up. */
+  takeSearch?: () => boolean;
 }
 
 // ─── Permission defaults (D2) ────────────────────────────────────────────────
@@ -1097,7 +1099,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     }
     if (!bot || !on) return;
     const stops = this._stops;
-    const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops });
+    const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops, ...(bot.takeSearch ? { take: bot.takeSearch } : {}) });
     this._webGate = gate;
     options.tools = [...(options.tools as string[]), BOT_WEB_SEARCH_TOOL];
     options.disallowedTools = botDisallowedTools(options.tools as string[]);
