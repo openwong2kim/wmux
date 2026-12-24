@@ -142,8 +142,7 @@ function clearState(): void {
  * was still on its way. The case timeout is the bound, and it names the case.
  */
 async function waitFor(cond: () => boolean, signal = caseSignal): Promise<void> {
-  // Taken on entry: a case that timed out stops here, never polls on into the next one.
-  const signal = signal;
+  // `signal` is taken on entry: a case that timed out stops here, never polls on into the next one.
   while (!cond()) {
     signal?.throwIfAborted();
     await new Promise((r) => setTimeout(r, 20));
