@@ -10,9 +10,10 @@ vi.mock('electron', () => ({
   ipcMain: { removeHandler: vi.fn(), handle: vi.fn(), on: vi.fn(), removeAllListeners: vi.fn() },
   BrowserWindow: {},
 }));
-const { gitBranch, prGet, syncGet, ciNote, reviewNote } = vi.hoisted(() => ({
+const { lookupFailed, gitBranch, prGet, syncGet, ciNote, reviewNote } = vi.hoisted(() => ({
   gitBranch: vi.fn(async () => null),
   prGet: vi.fn(),
+  lookupFailed: vi.fn(() => false),
   syncGet: vi.fn(async () => null),
   ciNote: vi.fn(async () => undefined),
   reviewNote: vi.fn(async () => undefined),
@@ -22,7 +23,7 @@ vi.mock('../../../metadata/MetadataCollector', () => ({
     getGitBranch = gitBranch;
   },
 }));
-vi.mock('../../../metadata/PrStatusCache', () => ({ prStatusCache: { get: (...a: unknown[]) => prGet(...a) } }));
+vi.mock('../../../metadata/PrStatusCache', () => ({ prStatusCache: { get: (...a: unknown[]) => prGet(...a), lookupFailed } }));
 vi.mock('../../../metadata/GitSyncStatusCache', () => ({ gitSyncStatusCache: { get: () => syncGet() } }));
 vi.mock('../../../metadata/PrCiRouter', () => ({
   PrCiRouter: class {
@@ -101,6 +102,20 @@ describe('hidden-window PR routers', () => {
     expect(syncGet).toHaveBeenCalledTimes(1);
     expect(ciNote).toHaveBeenCalledTimes(1);
     expect(reviewNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('visible: a failed lookup tells the routers nothing; a branch without a PR does', async () => {
+    updateCwd('pty-h1', '/repo');
+    updateBranch('pty-h1', 'feat/b');
+    prGet.mockResolvedValue(null);
+    lookupFailed.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(prGet).toHaveBeenCalled();
+    expect(ciNote).not.toHaveBeenCalled();
+    expect(reviewNote).not.toHaveBeenCalled();
+    lookupFailed.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(ciNote).toHaveBeenCalledWith('pty-h1', null);
   });
 
   it('hidden: a PR that changed since the last visible poll is left alone', async () => {

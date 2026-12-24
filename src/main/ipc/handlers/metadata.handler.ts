@@ -393,12 +393,11 @@ export async function runMetadataPollTick(
     // metadata broadcast below.
     // With "Show pull request status" off no PR was looked up: a null here is
     // not "the PR is gone", so the routers keep what they last knew.
-    if (prStatusEnabled()) {
+    // Nor is a null from a failed lookup (network, auth, gh missing).
+    const lookupFailed = !payload.pr && !!payload.cwd && !!payload.gitBranch && prStatusCache.lookupFailed(payload.cwd, payload.gitBranch);
+    if (prStatusEnabled() && !lookupFailed) {
       notePrCiObservation(ptyId, payload.pr ?? null);
-      // A null from a failed lookup is not "no PR": the to-do stays as it was.
-      if (prCiTodos && (payload.pr || !(payload.cwd && payload.gitBranch && prStatusCache.lookupFailed(payload.cwd, payload.gitBranch)))) {
-        prCiTodos.note(ptyId, payload.pr ?? null);
-      }
+      prCiTodos?.note(ptyId, payload.pr ?? null);
       if (payload.cwd) void prReviewRouter?.note(ptyId, payload.cwd, payload.pr ?? null);
     }
     const serialized = JSON.stringify(payload);

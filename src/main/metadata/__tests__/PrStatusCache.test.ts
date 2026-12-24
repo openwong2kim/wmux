@@ -55,7 +55,10 @@ describe('mapGhPrView', () => {
     expect(read('SUCCESS', 'CANCELLED')).toEqual(['failing', 'settled']);
     expect(read('CANCELLED', '')).toEqual(['failing', 'running']);
     expect(read('CANCELLED', 'FAILURE')).toEqual(['failing', undefined]);
-    expect(read('CANCELLED', 'STARTUP_FAILURE')).toEqual(['failing', undefined]);
+    for (const c of ['STARTUP_FAILURE', 'ACTION_REQUIRED', 'STALE']) {
+      expect(read('SUCCESS', c), c).toEqual(['failing', undefined]);
+      expect(read('CANCELLED', c), c).toEqual(['failing', undefined]);
+    }
     expect(read('SUCCESS')).toEqual(['passing', undefined]);
     // A deploy that waits for a person's approval does not run.
     expect(mapGhPrView({
