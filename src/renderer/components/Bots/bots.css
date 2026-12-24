@@ -963,6 +963,17 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   min-width: 0;
   margin-top: 4px;
 }
+/* A card's web sources: one muted line of links under the bubble. */
+.wmux-bots-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  max-width: 100%;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.wmux-bots-sources a { color: var(--text-sub); }
 .wmux-bots-file-chip {
   display: inline-flex;
   align-items: center;

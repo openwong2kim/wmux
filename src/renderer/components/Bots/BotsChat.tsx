@@ -66,6 +66,7 @@ import { DictationButton, dictationAvailable } from '../Dictation/DictationButto
 import { getBotWorkFolderPort, putDrop, putSaid } from './BotWorkFolder';
 import { CardPhotos, ROOM_PHOTO_LIMIT, isRoomPhotoPath, photoOnlyCard, registerBotsDropTarget } from './BotsPhotos';
 import BotsFilePanel, { CardFiles, type OpenRoomFile } from './BotsFiles';
+import { CardSources } from './CardSources';
 import { renderBrainMarkdown, type MarkdownOptions } from '../shared/BrainMarkdown';
 import { getLocale } from '../../i18n';
 import { normalizeRepoKey } from '../../../shared/repoKey';
@@ -602,6 +603,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
         {/* Its files sit under the bubble, outside it (a chip's fill never
             sits on the bubble's). */}
         {ctx.onOpenFile && <CardFiles card={card} t={t} shownId={ctx.shownFileId} onOpen={ctx.onOpenFile} />}
+        <CardSources card={card} t={t} />
         <CardReactions card={card} ctx={ctx} />
         {chips}
         {thread && thread.replies > 0 && <ThreadSummaryLine thread={thread} ctx={ctx} />}

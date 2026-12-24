@@ -720,6 +720,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
       </div>
       {!teamMode && <AddBotEngineRow value={engine} onPick={setEngine} t={t} port={props.hermesPort} disabled={busy} />}
       {teamMode && teamLine && <p data-testid="factory-add-team-plan" className="text-[12px] leading-snug text-[var(--text-sub)]">{teamLine}</p>}
+      <p data-bots-web-note className="text-[11px] leading-snug text-[var(--text-muted)]">{t('bots.web.newBots')}</p>
       {shownError && <SettingNote tone="danger" role="alert" data-testid="factory-add-bot-error">{shownError}</SettingNote>}
       {confirmOn ? (
         <InlineConfirm

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { clearSources, noteSearchResults, placeSources } from '../botWeb';
 import { ROOM_FILE_RETAIN_MS, RoomFileStore, isWin32UnsafeName, namesWin32Stream, parseRoomFiles, roomFileMediaType, roomFileName, strictlyInside } from '../roomFiles';
 import { RoomWriter, setGuestTurnProbe } from '../roomWriter';
 import { botFileRoots, handleRoomPost, type BotFileRoots, type RoomHandlerDeps } from '../../pipe/handlers/room.rpc';
@@ -375,6 +376,29 @@ describe('room_post files', () => {
     fs.rmSync(task, { recursive: true });
     fs.symlinkSync(outside(), task);
     expect(await handleRoomPost({ kind: 'status', title: 'B', files: [path.join(task, 'x.md')] }, AS_BOT, s.deps)).toMatchObject({ ok: false, code: 'file' });
+  });
+
+  it('a post still copying its files when the next turn starts takes none of that turn\'s pages', async () => {
+    const s = postSetup();
+    write(path.join(repo(), 'late.md'));
+    const page = { url: 'https://next.example.com/a', title: 'Next' };
+    clearSources(BOT_ID);
+    const deps: RoomHandlerDeps = { ...s.deps, fileRoots: async () => {
+      clearSources(BOT_ID);
+      noteSearchResults(BOT_ID, { results: [{ content: [page] }] });
+      return { roots: [repo()], base: repo() };
+    } };
+    const late = await handleRoomPost({ kind: 'status', title: `See ${page.url}`, clientPostId: 'late', files: ['late.md'] }, AS_BOT, deps) as { ok: true; card: RoomCard };
+    expect(late.ok).toBe(true);
+    const setSources = vi.fn(() => null);
+    placeSources(BOT_ID, { setSources });
+    expect(setSources).not.toHaveBeenCalled();
+    expect(s.writer.get(WS, late.card.id)?.sources).toBeUndefined();
+    // The next turn's own card gets them.
+    noteSearchResults(BOT_ID, { results: [{ content: [page] }] });
+    const own = await handleRoomPost({ kind: 'status', title: 'Answer', clientPostId: 'own' }, AS_BOT, s.deps) as { ok: true; card: RoomCard };
+    placeSources(BOT_ID, { setSources });
+    expect(setSources).toHaveBeenCalledWith(WS, own.card.id, [page]);
   });
 
   it('one file that cannot be taken refuses the whole post, naming it, and leaves no copy', async () => {

@@ -20,6 +20,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
+import Switch from '../ui/Switch';
 import { FOCUS_RING } from '../focusRing';
 import { useStore } from '../../stores';
 import { BOT_JOB_MAX, BOT_NAME_MAX, isHermesEngine, isOwnHermesEngine, botTemplate } from '../../../shared/bot';
@@ -38,6 +39,7 @@ import { BotRecipeChecklist } from './BotRecipes';
 import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
 import { BotWorkFolder } from './BotWorkFolder';
+import { BotWebHint } from './BotWebHint';
 import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
@@ -425,6 +427,14 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                   <WorkerModelFields agent={form.workerAgent} model={form.workerModel} effort={form.workerEffort} onModel={(m) => edit({ workerModel: m })} onEffort={(e) => edit({ workerEffort: e })} t={t} />
                 </Row>
                 <BotCommands row={row} t={t} {...(form.commands !== null ? { enabled: form.commands } : {})} onEnabledChange={(v) => edit({ commands: v })} />
+                {form.web !== null && (
+                  <Row label={t('bots.web.label')} hint={<BotWebHint offer={bot.web !== true} t={t} />} testId="web">
+                    <div className="flex items-center gap-2 text-[12px]">
+                      <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.web.switch')}</span>
+                      <Switch checked={form.web} aria-label={t('bots.web.switch')} data-testid="bot-web-switch" onCheckedChange={(v) => edit({ web: v })} />
+                    </div>
+                  </Row>
+                )}
                 <LookRows botId={bot.id} t={t} />
                 <Row label={t('botsPage.askers.title')} testId="askers">
                   <BotAskers bot={bot} value={form.askers} onChange={(next) => edit({ askers: next })} trusted={trusted} t={t} handle={botHandles(allBots.map((r) => r.bot)).get(bot.id)} />

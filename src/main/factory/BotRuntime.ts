@@ -86,7 +86,8 @@ import { redactStoredSecrets } from './secretRedaction';
 import { ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
+import { clearSources } from './botWeb';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -288,7 +289,8 @@ interface LiveSession {
   engineKey: string;
   /** A turn completed on it in this app run. */
   attached: boolean;
-  /** Spawned fresh for one external guest's wake: never resumed, never
+  /** Spawned fresh for one wake (an external guest's, a mail, a look around,
+   *  a routine of a bot that may search the web): never resumed, never
    *  saved, ended after that turn, so a guest's words never enter the
    *  conversation the bot's other (clean) turns continue. */
   ephemeral?: boolean;
@@ -1413,7 +1415,7 @@ export class BotRuntime {
     }
   }
 
-  private session(profile: BotProfile, opts: { ephemeral?: boolean; renew?: boolean } = {}): { ok: true; live: LiveSession } | { ok: false; message: string } {
+  private session(profile: BotProfile, opts: { ephemeral?: boolean; renew?: boolean; routine?: boolean } = {}): { ok: true; live: LiveSession } | { ok: false; message: string } {
     const engineKey = sessionKey(profile);
     const cur = this.live.get(profile.id);
     if (cur && cur.engineKey === engineKey && !opts.ephemeral && !cur.ephemeral && !opts.renew) return { ok: true, live: cur };
@@ -1444,9 +1446,10 @@ export class BotRuntime {
     this.live.set(profile.id, live);
     // A guest's conversation of its own counts as tainted; a resumed one
     // carries its record's marks (none recorded: unknown).
-    startConversation(profile.id, opts.ephemeral ? GUEST_MARKS : saved ? savedMarks(saved) : CLEAN_MARKS, {
+    startConversation(profile.id, opts.ephemeral ? (opts.routine ? CLEAN_MARKS : GUEST_MARKS) : saved ? savedMarks(saved) : CLEAN_MARKS, {
       fresh: !opts.ephemeral && !saved,
       ofWake: opts.ephemeral === true,
+      routine: opts.routine === true,
       ...(saved?.conversation ? { id: saved.conversation } : {}),
       ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
@@ -1488,12 +1491,14 @@ export class BotRuntime {
         const renewedAt = this.deps.sessions.renewedAt(profile.id);
         const bringsBack = (c: RoomCard): boolean => maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
           && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake));
-        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c) ? [c]
+        // What a routine wrote after it went to the web: its title alone.
+        const isBare = (c: RoomCard): boolean => c.actor.kind === 'bot' && routineWords(profile.id, c.marks) && !inRoutineOwn(profile.id);
+        const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (isBare(c) || (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c)) ? [c]
           : c.actor.kind === 'human' ? [{ ...c, title: 'Resolved (what it answers is left out)' }]
           : c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer' ? [{ ...c, title: 'The owner answered (the question is left out)', body: answerWithoutQuestion(c.body ?? '', c.marks?.signedIn || c.marks?.maybeSignedIn ? c.marks : undefined) }] : []));
         for (const c of shown) noteWordsShown(profile.id, c.marks);
         const leftOut = Math.min(tail?.cards.length ?? 0, WAKE_THREAD_TAIL_CARDS) - shown.length;
-        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
+        if (tail) thread = { threadId: item.threadId, cards: shown, truncated: tail.truncated, ...(leftOut > 0 ? { leftOut } : {}), ...(shown.some(isBare) ? { titleOnly: shown.filter(isBare).map((c) => c.seq) } : {}), ...(tail.hiddenGuestCards ? { hiddenGuestCards: tail.hiddenGuestCards } : {}) };
       }
       if (r.kind === 'facts') {
         // What the owner said in another bot's 1:1 reaches no other bot's
@@ -1559,7 +1564,11 @@ export class BotRuntime {
     // So does a wake that carries someone's mail or meeting (googleWake),
     // and a look around: what it reads never marks the bot's conversation.
     const look = item.reason.kind === 'look';
-    const ownConversation = guestWake || this.googleWake(item) || look;
+    // And a routine of a bot that may search the web: what it finds stays out
+    // of the bot's own conversation. It starts clean, and is judged as the
+    // bot's own would be.
+    const cleanOwn = item.reason.kind === 'routine' && profile.web === true && profile.engine.kind === 'claude-sdk' && !guestWake;
+    const ownConversation = guestWake || this.googleWake(item) || look || cleanOwn;
     const own = isOwnHermesEngine(profile.engine);
     let ephemeral: LiveSession | null = null;
     // A look that reached the model (its end is recorded; one dropped
@@ -1594,7 +1603,8 @@ export class BotRuntime {
       // Once: by a retry the bot is in the new one.
       const renew = item.reason.kind === 'human' && !!item.reason.fresh && !ownConversation
         && item.reason.fresh === (conversationId(botId) ?? this.deps.sessions.get(botId)?.conversation);
-      const s = this.session(profile, { ephemeral: ownConversation, renew });
+      clearSources(botId);
+      const s = this.session(profile, { ephemeral: ownConversation, renew, ...(cleanOwn ? { routine: true } : {}) });
       if (s.ok && renew) this.renewedFor.add(item.id);
       if (s.ok && s.live.ephemeral) ephemeral = s.live;
       if (!s.ok) {
@@ -1659,7 +1669,7 @@ export class BotRuntime {
         }
         ownPrompt = ownHermesPrompt(item.reason.kind === 'human' ? item.reason.text : routine?.prompt ?? '');
       }
-      if (!s.live.ephemeral && this.wakeTainted(item)) markConversation(botId, 'tainted');
+      if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
       // What a signed-in task's worker read reaches this conversation now,
       // a guest's conversation of its own included (a wake of unknown
       // provenance runs there; its marks are never saved). A wake that
