@@ -591,8 +591,8 @@ if (process.platform === 'win32') {
 
       // #2971: the Start Menu entry and the toast activator classes Electron's
       // toast setup wrote are not Update.exe's, so --removeShortcut leaves
-      // them. Done while Update.exe works, so it never delays --removeShortcut.
-      try { shortcutHygiene.removeToastEntries(process.execPath); } catch { /* best-effort */ }
+      // them.
+      try { shortcutHygiene.removeToastEntries(process.execPath, undefined, Math.max(1_000, hookTimeLeft())); } catch { /* best-effort */ }
 
       // X4: remove the CLI shim + strip <root>\bin from the user PATH. The
       // WM_SETTINGCHANGE broadcast runs detached: it alone can outlast the hook.
@@ -609,6 +609,8 @@ if (process.platform === 'win32') {
         if (stagedDaemons === null) {
           // Not knowing whether a daemon runs from a copy is not "none": keep them.
           console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
+        } else if (hookTimeLeft() <= 0) {
+          console.warn(`[Squirrel] out of time before deleting ${stageRoot}; it stays`);
         } else {
           const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft()));
           const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, stagedDaemons, { liveness: checkProcessLiveness, waitMs });

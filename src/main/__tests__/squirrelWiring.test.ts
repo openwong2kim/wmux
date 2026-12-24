@@ -155,7 +155,7 @@ describe('Squirrel firstrun fix — index.ts wiring invariants', () => {
     const branch = indexSrc.slice(uninstallPos, obsoletePos);
     const spawnPos = branch.indexOf("'--removeShortcut'");
     expect(spawnPos).toBeGreaterThan(0);
-    expect(branch.indexOf('shortcutHygiene.removeToastEntries(process.execPath)')).toBeGreaterThan(spawnPos);
+    expect(branch.indexOf('shortcutHygiene.removeToastEntries(process.execPath, undefined, Math.max(1_000, hookTimeLeft()))')).toBeGreaterThan(spawnPos);
   });
 
   it('#2971: the app keeps its one Start Menu entry at startup, behind the installed-app gate', () => {
@@ -192,7 +192,9 @@ describe('Squirrel firstrun fix — index.ts wiring invariants', () => {
     // The daemon's exit wait is cut to what the budget leaves, and the delete of
     // its copies, the one step without a limit, comes after all the others.
     expect(branch).toMatch(/removeDaemonRuntimeStagesAfterExit\([^)]*waitMs/);
-    expect(branch.indexOf('removeDaemonRuntimeStagesAfterExit(')).toBeGreaterThan(pathEdit);
+    const remove = branch.indexOf('removeDaemonRuntimeStagesAfterExit(');
+    expect(remove).toBeGreaterThan(pathEdit);
+    expect(branch.slice(pathEdit, remove)).toContain('} else if (hookTimeLeft() <= 0) {');
     expect(branch).toContain('hookTimeLeft()');
     // In whole ms: with a fractional timeout Node starts none of these steps.
     expect(branch).toContain('const hookTimeLeft = (): number => hookTimeLeftMs(UNINSTALL_HOOK_BUDGET_MS, process.uptime());');
