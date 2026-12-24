@@ -1,3 +1,5 @@
+// @wmux-lane integration
+// Links, hard links, renames and file names are the system's own.
 // A bot's file tools in its work folder: what may be written from which
 // conversation, and that a file with outside text marks the conversation that
 // takes it in, on disk, before it does.

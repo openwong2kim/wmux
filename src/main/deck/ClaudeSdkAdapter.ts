@@ -1038,7 +1038,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       if (callId !== undefined && !known) calls.set(callId, call);
       const d = await call;
       // A decision may take a while (a review, a save): nothing starts late.
-      if (d.ok && (this._disposed || this._stops !== stops)) {
+      if (d.ok && files && (this._disposed || this._stops !== stops)) {
         d.ended?.('failed');
         return { ok: false, reason: 'this turn is over' };
       }
@@ -1051,7 +1051,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     };
     const logDenied = (toolName: string, reason: string) => {
       if ((exec && BOT_EXEC_TOOLS.includes(toolName)) || (files && (toolName === 'Write' || toolName === 'Edit'))) return; // logged by the decision
-      const what = BOT_REPO_READ_TOOLS.includes(toolName) ? 'bot read denied:' : 'bot tool denied:';
+      const what = BOT_REPO_READ_TOOLS.includes(toolName) ? 'bot repository read denied:' : 'bot tool denied:';
       console.warn(`[factory] ${what}`, JSON.stringify({ botId, tool: toolName, reason }));
     };
     options.tools = granted;
