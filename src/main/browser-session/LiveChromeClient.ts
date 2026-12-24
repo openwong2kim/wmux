@@ -8,6 +8,7 @@ import type {
   ChromeTargetInfo,
   LiveWriteScopeApi,
 } from './ChromeLauncher';
+import { CdpReplyError } from './CdpReplyError';
 import { CdpSocket, type CdpConnectFailure } from './CdpSocket';
 import type { LiveTabOwner } from '../../shared/liveWriteScope';
 import type { WindowBehind, WindowPlacer } from './windowBehind.win32';
@@ -236,10 +237,7 @@ export class LiveChromeClient implements ChromeBackendClient {
     // A Chrome that quit (or moved its endpoint) took every window with it, so
     // the tab a user lent is gone. Keeping the grant would hand the agent write
     // access to whatever target id Chrome reuses next.
-    onDisconnect: () => {
-      this.clearBorrows();
-      this.windowsBehind.clear();
-    },
+    onDisconnect: () => this.clearBorrows(),
   });
 
   /**
@@ -284,6 +282,10 @@ export class LiveChromeClient implements ChromeBackendClient {
   /** Tabs whose window was put behind the person's: targetId → that window. */
   private readonly windowsBehind = new Map<string, { hwnd: bigint; placer: WindowPlacer; openedAt: number }>();
 
+  /** The tab behind that an agent last wanted shown; Show in Chrome shows this one first. */
+  private asked: string | undefined;
+
+  /** One openBehind at a time. */
   private opening: Promise<unknown> = Promise.resolve();
 
   /** One key for the ownership maps — an unbound caller (shadow mode) is its
@@ -396,6 +398,7 @@ export class LiveChromeClient implements ChromeBackendClient {
       const t = liveById.get(targetId);
       if (!t) {
         this.tabOwners.delete(targetId);
+        this.windowsBehind.delete(targetId);
         continue;
       }
       if (workspaceId !== undefined && owner !== undefined && owner !== workspaceId) continue;
@@ -456,6 +459,7 @@ export class LiveChromeClient implements ChromeBackendClient {
       const opened = await turn;
       if (opened) return opened;
     }
+    // Not one of the windows behind: it would come to the front, and its tab sleep.
     const anchor = this.newestOwnTab(workspaceId);
     if (anchor) {
       try {
@@ -472,9 +476,10 @@ export class LiveChromeClient implements ChromeBackendClient {
   }
 
   /**
-   * A window of its own for every tab, behind the person's: a background tab
-   * sleeps, a covered window works while an agent is attached. Null when it
-   * did not work out; the window is closed then, and the usual way is left.
+   * A window of its own for every tab, behind all others: a background tab
+   * sleeps, a covered window works while an agent is attached. Null when
+   * Chrome does not know how, and nothing was opened. A window that could not
+   * be put behind is kept where it is; it was not activated.
    */
   private async openBehind(
     url: string,
@@ -482,47 +487,55 @@ export class LiveChromeClient implements ChromeBackendClient {
     placer: WindowPlacer,
   ): Promise<{ surfaceId: string; targetId: string; url: string } | null> {
     let behind: WindowBehind;
-    try {
-      const res = (await this.send('SystemInfo.getProcessInfo', {})) as { processInfo?: Array<{ type?: string; id?: number }> };
-      const pid = res?.processInfo?.find((p) => p.type === 'browser')?.id;
-      if (!pid) return null;
-      behind = placer.behind(pid);
-    } catch (err) {
-      console.warn('[LiveChromeClient] no place behind the windows:', err);
-      return null;
-    }
-    // Looks for the window while Chrome is still opening it, not only after the reply.
-    const placed = behind.place().catch(() => null);
+    let placed: Promise<bigint | null> | undefined;
     let targetId: string | undefined;
     try {
+      const info = (await this.send('SystemInfo.getProcessInfo', {})) as { processInfo?: Array<{ type?: string; id?: number }> };
+      const pid = info?.processInfo?.find((p) => p.type === 'browser')?.id;
+      if (!pid) return null;
+      behind = placer.behind(pid);
+      // Looks for the window while Chrome is still opening it, not only after the reply.
+      placed = behind.place().catch(() => null);
       const res = (await this.send('Target.createTarget', { url, newWindow: true, background: true, ...behind.spot })) as { targetId?: string };
       targetId = res?.targetId;
-    } catch {
-      /* a Chrome that does not take these parameters */
+    } catch (err) {
+      // Only an answer of Chrome's means "not like this". After a refused or
+      // lost connection another try would ask the person for permission again.
+      if (err instanceof CdpReplyError) return null;
+      // Chrome may have opened the window all the same, and nobody would know it.
+      void placed?.then((hwnd) => { if (hwnd !== null) placer.close(hwnd); });
+      throw err;
     }
-    if (!targetId) {
-      behind.cancel();
-      return null;
-    }
+    if (!targetId) throw new Error('LiveChromeClient: Target.createTarget returned no targetId');
+    this.tabOwners.set(targetId, workspaceId);
     behind.opened();
     const hwnd = await placed;
-    if (hwnd === null) {
-      console.warn('[LiveChromeClient] the window did not go behind; opening the tab the usual way');
-      await this.send('Target.closeTarget', { targetId }).catch(() => undefined);
-      return null;
-    }
-    this.tabOwners.set(targetId, workspaceId);
-    this.windowsBehind.set(targetId, { hwnd, placer, openedAt: Date.now() });
+    if (hwnd !== null) this.windowsBehind.set(targetId, { hwnd, placer, openedAt: Date.now() });
+    else await this.bringInside(targetId, behind);
     await this.recordAgentWindow(targetId, workspaceId);
     return { surfaceId: targetId, targetId, url };
   }
 
-  /** The most recent live-tab id this workspace owns, or undefined when it owns
-   *  none. Insertion order makes the last match the newest. */
+  /** Chrome would remember a place outside the screens for the person's next window. */
+  private async bringInside(targetId: string, { spot, inside }: WindowBehind): Promise<void> {
+    console.warn('[LiveChromeClient] an agent window did not go behind the others');
+    try {
+      const window = await this.windowOf(targetId);
+      if (!window || (window.bounds?.left ?? 0) > spot.left + spot.width) return;
+      const { windowId } = window;
+      await this.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+      await this.send('Browser.setWindowBounds', { windowId, bounds: inside });
+    } catch (err) {
+      console.warn('[LiveChromeClient] and could not be brought onto the screen:', err);
+    }
+  }
+
+  /** The most recent live-tab id this workspace owns in an ordinary window, or
+   *  undefined when it owns none. Insertion order makes the last match the newest. */
   private newestOwnTab(workspaceId: string | undefined): string | undefined {
     let found: string | undefined;
     for (const [targetId, owner] of this.tabOwners) {
-      if (owner === workspaceId) found = targetId;
+      if (owner === workspaceId && !this.windowsBehind.has(targetId)) found = targetId;
     }
     return found;
   }
@@ -579,7 +592,10 @@ export class LiveChromeClient implements ChromeBackendClient {
 
   async selectSurface(surfaceId: string): Promise<boolean> {
     // Its window stays behind the person's; it works there as it is.
-    if (this.tabOwners.has(surfaceId) && this.behind?.()) return true;
+    if (this.windowsBehind.has(surfaceId) && this.behind?.()) {
+      this.asked = surfaceId;
+      return true;
+    }
     try {
       await this.send('Target.activateTarget', { targetId: surfaceId });
       return true;
@@ -589,25 +605,32 @@ export class LiveChromeClient implements ChromeBackendClient {
   }
 
   /**
-   * "Show in Chrome": the newest tab wmux opened for this workspace, with its
-   * window. Never one of the person's own, nor one they lent.
+   * "Show in Chrome": the newest tab wmux opened for this workspace, or the one
+   * an agent asked the person to look at, with its window. Never one of the
+   * person's own, nor one they lent.
    */
   async revealNewest(workspaceId: string): Promise<{ ok: boolean; error?: string }> {
     const own = new Set([...this.tabOwners].filter(([, owner]) => owner === workspaceId).map(([id]) => id));
     // Asked only when there is something to show: a new connection makes Chrome ask the person.
-    const open = own.size === 0 ? [] : (await this.cdpInfoTargets(workspaceId)).filter((t) => own.has(t.targetId));
-    const newest = [...own].filter((id) => open.some((t) => t.targetId === id)).pop();
-    if (!newest) return { ok: false, error: 'no open wmux tab for this workspace in your Chrome' };
-    await this.send('Target.activateTarget', { targetId: newest });
-    const behind = this.windowsBehind.get(newest);
+    const open = own.size === 0 ? [] : (await this.cdpInfoTargets(workspaceId)).filter((t) => own.has(t.targetId)).map((t) => t.targetId);
+    const shown = open.find((id) => id === this.asked) ?? open.at(-1);
+    if (!shown) return { ok: false, error: 'no open wmux tab for this workspace in your Chrome' };
+    this.asked = undefined;
+    await this.send('Target.activateTarget', { targetId: shown });
+    // Activating does not bring back a minimized window.
+    const window = await this.windowOf(shown);
+    if (window?.bounds?.windowState === 'minimized') {
+      await this.send('Browser.setWindowBounds', { windowId: window.windowId, bounds: { windowState: 'normal' } }).catch(() => undefined);
+    }
+    const behind = this.windowsBehind.get(shown);
     behind?.placer.toFront(behind.hwnd);
     return { ok: true };
   }
 
   /**
-   * Close the windows put behind the person's for workspaces that are gone:
-   * nobody would see them and close them. One that was in front stays, the
-   * person may be using it. Every other tab is left alone, as in dispose().
+   * Close the windows put behind for workspaces that are gone: nobody would see
+   * them and close them. One the person had in front stays, they may be using
+   * it. Every other tab is left alone, as in dispose().
    */
   async closeBehindOf(isGone: (workspaceId: string) => boolean): Promise<void> {
     // Never connect for this: Chrome would ask the person for permission.
@@ -616,8 +639,22 @@ export class LiveChromeClient implements ChromeBackendClient {
       const owner = this.tabOwners.get(targetId);
       // The list of workspaces can be a moment older than the window.
       if (owner === undefined || Date.now() - openedAt < CLOSE_GRACE_MS || !isGone(owner)) continue;
-      if (placer.wasInFront(hwnd)) continue;
+      if (placer.isTheirs(hwnd)) continue;
+      // Not only its tab: a link can have opened more of them there.
+      const window = await this.windowOf(targetId);
+      for (const other of window ? await this.listTargets().catch(() => []) : []) {
+        if (other.targetId !== targetId && (await this.windowOf(other.targetId))?.windowId === window?.windowId) await this.closeSurface(other.targetId);
+      }
       await this.closeSurface(targetId);
+    }
+  }
+
+  private async windowOf(targetId: string): Promise<{ windowId: number; bounds?: { left?: number; windowState?: string } } | undefined> {
+    try {
+      const res = (await this.send('Browser.getWindowForTarget', { targetId })) as { windowId?: number };
+      return typeof res?.windowId === 'number' ? (res as { windowId: number }) : undefined;
+    } catch {
+      return undefined;
     }
   }
 

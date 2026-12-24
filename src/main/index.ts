@@ -1517,10 +1517,12 @@ const chromeRegistry = new ChromeLauncherRegistry({
   liveWindowBehind: windowPlacerWhen(
     () => process.platform === 'win32' && readComputerUseBringToFront() !== 'always',
     () => {
-      const area = screen.dipToScreenRect(null, screen.getPrimaryDisplay().workArea);
+      const { workArea } = screen.getPrimaryDisplay();
+      const px = screen.dipToScreenRect(null, workArea);
       return {
         left: Math.min(...screen.getAllDisplays().map((d) => d.bounds.x)),
-        area: { left: area.x, top: area.y, right: area.x + area.width, bottom: area.y + area.height },
+        main: { left: workArea.x, top: workArea.y, width: workArea.width, height: workArea.height },
+        mainPixels: { left: px.x, top: px.y, right: px.x + px.width, bottom: px.y + px.height },
       };
     },
   ),

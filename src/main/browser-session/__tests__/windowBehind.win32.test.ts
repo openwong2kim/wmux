@@ -1,117 +1,119 @@
 // @wmux-lane unit — every user32 call goes through a fake; nothing here reaches the OS.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { APPEARS_MS, createWindowPlacer, FRONT_LOOK_MS, windowPlacerWhen, type Rect, type WindowCalls } from '../windowBehind.win32';
+import { createWindowPlacer, FRONT_LOOK_MS, MISSED_MS, windowPlacerWhen, type Rect, type WindowCalls } from '../windowBehind.win32';
 
 const CHROME = 10;
-const rect = (left: number, top = 0, right = left + 800, bottom = top + 600): Rect => ({ left, top, right, bottom });
-interface FakeWindow { hwnd: bigint; pid: number; rect: Rect; open?: boolean }
+const rect = (left: number, width = 800): Rect => ({ left, top: 0, right: left + width, bottom: 600 });
+interface FakeWindow { hwnd: bigint; pid: number; rect: Rect; open?: boolean; ordinary?: boolean }
 
 /** `windows` is the Z order, topmost first. */
 function fake(windows: FakeWindow[], front = 0n) {
   const get = (h: bigint) => windows.find((w) => w.hwnd === h);
-  const state = { front, moves: [] as Array<{ hwnd: bigint; after: bigint | null; rect: Rect }>, refuse: false };
+  const state = { front, moves: [] as Array<{ hwnd: bigint; rect: Rect }>, onMove: (w: FakeWindow, to: Rect) => { w.rect = to; } };
   const calls: WindowCalls = {
     chromeWindows: () => windows.map((w) => w.hwnd),
     pidOf: (h) => get(h)?.pid ?? 0,
     isOpen: (h) => get(h)?.open !== false,
+    isOrdinary: (h) => get(h)?.ordinary !== false,
     rectOf: (h) => get(h)?.rect ?? null,
     screensLeft: () => -1920,
-    move: async (hwnd, after, to) => {
-      state.moves.push({ hwnd, after, rect: to });
+    toBottom: (hwnd, to) => {
+      state.moves.push({ hwnd, rect: to });
       const w = get(hwnd);
-      if (state.refuse || !w) return false;
-      w.rect = to;
-      return true;
+      if (w) state.onMove(w, to);
     },
     frontWindow: () => state.front,
     toFront: (h) => { state.front = h; },
+    close: () => undefined,
   };
   return { calls, state };
 }
-const area = rect(0, 0, 1920, 1040);
-const screens = () => ({ left: -1920, area });
+const mainPixels: Rect = { left: 0, top: 0, right: 1920, bottom: 1040 };
+const screens = () => ({ left: -1920, main: { left: 0, top: 0, width: 1920, height: 1040 }, mainPixels });
+const OUTSIDE = rect(-5920);
 
 describe('createWindowPlacer', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('asks for a place left of every screen and moves the window behind the person\'s topmost Chrome window', async () => {
+  it('asks for a place left of every screen and brings the window in as large as the person\'s Chrome', async () => {
     const windows: FakeWindow[] = [
-      { hwnd: 9n, pid: 77, rect: rect(0) }, // another Chrome
+      { hwnd: 9n, pid: 77, rect: rect(1) }, // another Chrome
+      { hwnd: 8n, pid: CHROME, rect: rect(2, 200), ordinary: false }, // picture-in-picture
       { hwnd: 1n, pid: CHROME, rect: rect(5), open: false }, // minimized
       { hwnd: 2n, pid: CHROME, rect: rect(50) },
-      { hwnd: 3n, pid: CHROME, rect: rect(90) },
     ];
     const { calls, state } = fake(windows, 2n);
     const behind = createWindowPlacer(calls, screens).behind(CHROME);
     expect(behind.spot.left + behind.spot.width).toBeLessThan(-1920);
     const placed = behind.place();
-    // The person opens a window in the same moment: it is on a screen, and in front.
-    windows.unshift({ hwnd: 4n, pid: CHROME, rect: rect(20) });
-    windows.push({ hwnd: 5n, pid: CHROME, rect: rect(-5920) });
-    await vi.advanceTimersByTimeAsync(10);
+    // The person opens a window in the same moment, on a screen.
+    windows.push({ hwnd: 4n, pid: CHROME, rect: rect(20) }, { hwnd: 5n, pid: CHROME, rect: OUTSIDE });
+    await vi.advanceTimersByTimeAsync(300);
     expect(await placed).toBe(5n);
-    expect(state.moves).toEqual([{ hwnd: 5n, after: 4n, rect: rect(20) }]);
+    expect(state.moves).toEqual([{ hwnd: 5n, rect: rect(50) }]);
     expect(state.front).toBe(2n);
   });
 
-  it('goes behind the person\'s window, not behind one it placed itself, and behind all without one', async () => {
+  it('fills the main screen without a Chrome window of the person\'s, also when agents have some', async () => {
     const windows: FakeWindow[] = [];
     const { calls, state } = fake(windows);
     const placer = createWindowPlacer(calls, screens);
     for (const hwnd of [5n, 6n]) {
       const placed = placer.behind(CHROME).place();
-      windows.push({ hwnd, pid: CHROME, rect: rect(-5920) });
-      await vi.advanceTimersByTimeAsync(10);
+      windows.push({ hwnd, pid: CHROME, rect: OUTSIDE });
+      await vi.advanceTimersByTimeAsync(300);
       expect(await placed).toBe(hwnd);
     }
-    expect(state.moves.map((m) => [m.after, m.rect])).toEqual([[null, area], [null, area]]);
+    expect(state.moves.map((m) => m.rect)).toEqual([mainPixels, mainPixels]);
   });
 
-  it('takes a new window that moved onto the screen by itself, but never the front window', async () => {
+  it('sets the size once more when a screen with another scale changed it', async () => {
     const windows: FakeWindow[] = [{ hwnd: 2n, pid: CHROME, rect: rect(50) }];
     const { calls, state } = fake(windows, 2n);
+    state.onMove = (w, to) => { w.rect = state.moves.length === 1 ? rect(50, 1200) : to; };
+    const placed = createWindowPlacer(calls, screens).behind(CHROME).place();
+    windows.push({ hwnd: 5n, pid: CHROME, rect: OUTSIDE });
+    await vi.advanceTimersByTimeAsync(300);
+    await placed;
+    expect(windows[1].rect).toEqual(rect(50));
+  });
+
+  it('never takes a window that is on a screen, and gives up when it cannot move its own', async () => {
+    const windows: FakeWindow[] = [];
+    const { calls, state } = fake(windows);
     const placer = createWindowPlacer(calls, screens);
     const first = placer.behind(CHROME);
-    const placed = first.place();
-    windows.unshift({ hwnd: 5n, pid: CHROME, rect: rect(0) });
+    const missed = first.place();
+    windows.push({ hwnd: 5n, pid: CHROME, rect: rect(0) });
     first.opened();
-    await vi.advanceTimersByTimeAsync(400);
-    expect(await placed).toBe(5n);
+    await vi.advanceTimersByTimeAsync(MISSED_MS + 10);
+    expect(await missed).toBeNull();
+    expect(state.moves).toEqual([]);
 
-    const second = placer.behind(CHROME);
-    const never = second.place();
-    windows.unshift({ hwnd: 6n, pid: CHROME, rect: rect(0) });
-    state.front = 6n;
-    second.opened();
-    await vi.advanceTimersByTimeAsync(APPEARS_MS + 10);
-    expect(await never).toBeNull();
-    expect(state.moves).toHaveLength(1);
+    state.onMove = () => undefined;
+    const stuck = placer.behind(CHROME).place();
+    windows.push({ hwnd: 6n, pid: CHROME, rect: OUTSIDE });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await stuck).toBeNull();
   });
 
-  it('says so when Windows does not move the window', async () => {
-    const windows: FakeWindow[] = [];
-    const { calls, state } = fake(windows);
-    state.refuse = true;
-    const placed = createWindowPlacer(calls, screens).behind(CHROME).place();
-    windows.push({ hwnd: 5n, pid: CHROME, rect: rect(-5920) });
-    await vi.advanceTimersByTimeAsync(10);
-    expect(await placed).toBeNull();
-  });
-
-  it('remembers that a window was in front', async () => {
+  it('a window is the person\'s once it was in front, or when it is gone', async () => {
     const windows: FakeWindow[] = [];
     const { calls, state } = fake(windows);
     const placer = createWindowPlacer(calls, screens);
-    const placed = placer.behind(CHROME).place();
-    windows.push({ hwnd: 5n, pid: CHROME, rect: rect(-5920) });
-    await vi.advanceTimersByTimeAsync(10);
-    await placed;
-    expect(placer.wasInFront(5n)).toBe(false);
+    for (const hwnd of [5n, 6n]) {
+      const placed = placer.behind(CHROME).place();
+      windows.push({ hwnd, pid: CHROME, rect: OUTSIDE });
+      await vi.advanceTimersByTimeAsync(300);
+      await placed;
+    }
+    expect([placer.isTheirs(5n), placer.isTheirs(6n)]).toEqual([false, false]);
     state.front = 5n;
     await vi.advanceTimersByTimeAsync(FRONT_LOOK_MS);
     state.front = 2n;
-    expect(placer.wasInFront(5n)).toBe(true);
+    windows.pop();
+    expect([placer.isTheirs(5n), placer.isTheirs(6n)]).toEqual([true, true]);
   });
 });
 
