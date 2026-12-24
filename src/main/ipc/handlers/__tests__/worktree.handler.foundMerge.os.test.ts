@@ -16,8 +16,8 @@ vi.mock('electron', () => ({
 }));
 
 // Before the imports: the environment of a started program is kept from its first use on.
-const { root, npmLog, hold } = await vi.hoisted(async () => {
-  const [fs, os, path] = [await import('node:fs'), await import('node:os'), await import('node:path')];
+const { root, npmLog, hold } = vi.hoisted(() => {
+  const [fs, os, path] = [process.getBuiltinModule('node:fs'), process.getBuiltinModule('node:os'), process.getBuiltinModule('node:path')];
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-found-merge-')));
   const bin = path.join(root, 'bin');
   const [npmLog, hold] = [path.join(root, 'npm.log'), path.join(root, 'hold')];
