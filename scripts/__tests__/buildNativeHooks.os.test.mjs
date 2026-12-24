@@ -88,6 +88,12 @@ describe('build-native-hooks', () => {
     // Every step runs unless `changes` said no, and one says why when it did.
     const { jobs } = parseYaml(workflow);
     expect(jobs['native-hooks'].needs).toBe('changes');
+    // A no-op does not wait for a macOS or Windows runner; no answer is not a no-op.
+    expect(jobs['native-hooks']['runs-on']).toBe("${{ needs.changes.outputs.relevant == 'false' && 'ubuntu-latest' || matrix.os }}");
+    const notDraft = "github.event_name != 'pull_request' || github.event.pull_request.draft == false";
+    expect(jobs.changes.if).toBe(notDraft);
+    expect(jobs['native-hooks'].if).toBe(`\${{ !cancelled() && (${notDraft}) }}`);
+    expect(parseYaml(workflow).on.pull_request.types).toContain('ready_for_review');
     const matrixNames = jobs['native-hooks'].strategy.matrix.include.map((leg) => leg.name);
     for (const step of jobs['native-hooks'].steps) {
       const gate = step.name === 'Nothing the native bridge depends on changed'

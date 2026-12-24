@@ -151,7 +151,7 @@ describe('the workflow', () => {
     const ci = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
     expect(YAML.parse(ci).jobs['first-run-e2e-macos']).toMatchObject({
       name: 'first-run e2e (${{ matrix.os }})',
-      'runs-on': 'macos-15',
+      'runs-on': "${{ needs.changes.outputs.app == 'false' && 'ubuntu-latest' || matrix.os }}",
       strategy: { matrix: { include: [{ os: 'macos-15' }] } },
     });
     expect(ci).toMatch(/^name: CI$/m);

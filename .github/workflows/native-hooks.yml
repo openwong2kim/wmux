@@ -12,13 +12,17 @@ name: Native hooks
 #
 # It runs on every pull request so it can be a required check: the `changes`
 # job decides whether the pull request touches anything the native bridge
-# depends on (RELEVANT), and the platform jobs' steps run or no-op on that.
+# depends on (RELEVANT), and the platform jobs' steps run or no-op on that. A
+# no-op takes a Linux runner under the same name: hosted macOS and Windows
+# runners are few. Drafts do not run; marking one ready does (see ci.yml).
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
-  group: native-hooks-${{ github.ref }}
+  # A draft's run has a group of its own, see ci.yml.
+  group: native-hooks-${{ github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -26,6 +30,7 @@ permissions:
 
 jobs:
   changes:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -49,7 +54,7 @@ jobs:
   native-hooks:
     needs: changes
     # Runs even when `changes` failed: without its answer, everything runs.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +64,7 @@ jobs:
           - { os: ubuntu-22.04, name: linux-x64 }
           - { os: ubuntu-22.04-arm, name: linux-arm64 }
     name: native-hooks (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ needs.changes.outputs.relevant == 'false' && 'ubuntu-latest' || matrix.os }}
     timeout-minutes: 30
     # No test here starts a terminal, so the suite's setup does not ask for
     # the Rust terminal core (src/test-utils/requireRustEngine.ts).
