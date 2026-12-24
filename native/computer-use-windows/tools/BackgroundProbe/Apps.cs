@@ -93,8 +93,8 @@ internal static class Apps
         Application.Run(form);
     }
 
-    /// <summary>Types into its own window with real input until `stop` exists.</summary>
-    public static void Person(string report, string stop, bool beside)
+    /// <summary>Types into its own window with real input until `stop` exists; `ctrl`: also presses Ctrl now and then.</summary>
+    public static void Person(string report, string stop, bool beside, bool ctrl)
     {
         var form = new Form { Text = "PERSON", StartPosition = FormStartPosition.Manual };
         if (beside) form.Bounds = new(730, 60, 280, 500);
@@ -113,6 +113,7 @@ internal static class Apps
                 Wait.Until(() => Native.GetForegroundWindow() == me, 10_000);
                 while (!File.Exists(stop))
                 {
+                    if (ctrl && typed.Length % 10 == 9) Native.PressCtrl();
                     char c = (char)('a' + typed.Length % 26);
                     Native.Type(c);
                     typed.Append(c);

@@ -407,6 +407,13 @@ internal static unsafe class BackgroundInput
     /// queue, checked by SharesQueue). The state is put back and the threads
     /// are detached whatever happens. A target that stops answering midway
     /// may take the key without the modifiers, so that is an error.
+    ///
+    /// Windows brings that key state up to date only when the target handles a
+    /// key: a Ctrl the person pressed elsewhere before (Ctrl+C) undoes the hold
+    /// then, and the key would type its letter (one shortcut in five). An empty
+    /// message does not do it. So the target gets the modifiers first, which do
+    /// nothing alone, and the hold is made again until it lasts; while the
+    /// person has a modifier down it cannot.
     /// </summary>
     private static int PostChord(Target to, string key, IReadOnlyList<ModifierKey> modifiers)
     {
@@ -428,16 +435,43 @@ internal static unsafe class BackgroundInput
             }
             messages.AddRange(KeyMessages(key));
             for (int i = modifiers.Count - 1; i >= 0; i--) messages.Add(ModifierMessages(modifiers[i])[1]);
-            if (!PInvoke.SetKeyboardState(held)) return 0;
-            bool taken = false;
-            int posted;
+            // The modifiers alone, down (0) or up (1). Not counted as input: they do nothing.
+            bool Try(int upOrDown)
+            {
+                foreach (var m in modifiers)
+                {
+                    var message = ModifierMessages(m)[upOrDown];
+                    if (!PInvoke.PostMessage(to.Hwnd, message.Msg, new WPARAM(message.WParam), new LPARAM(message.LParam))) return false;
+                }
+                return true;
+            }
+            bool taken = false, undone = false;
+            int posted = 0;
             try
             {
+                bool lasts = false;
+                for (long until = Environment.TickCount64 + ChordAnswerMs; !lasts && Environment.TickCount64 < until;)
+                {
+                    if (PersonHoldsModifier())
+                    {
+                        Thread.Sleep(5);
+                        continue;
+                    }
+                    if (!PInvoke.SetKeyboardState(held)) return 0;
+                    if (!Try(0) || !Taken(to, modifiers.Count, null)) break;
+                    lasts = Held(modifiers) && !PersonHoldsModifier();
+                }
+                if (!lasts)
+                {
+                    Try(1);
+                    return 0;
+                }
                 posted = Post(to, messages);
                 // The person coming to this app ends the hold at once.
                 bool theirs = false;
                 taken = posted > 0 && Taken(to, messages.Count, () => theirs = PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow()) == to.Tid);
                 if (!theirs) Thread.Sleep(ChordHoldMs);
+                undone = !Held(modifiers);
             }
             finally
             {
@@ -450,6 +484,10 @@ internal static unsafe class BackgroundInput
                 }
                 PInvoke.SetKeyboardState(now);
             }
+            if (posted > 0 && undone)
+            {
+                throw new HelperError("internal", "the user pressed a modifier key at the same moment, so the app may have typed the letter instead of the shortcut. Check the app state before retrying");
+            }
             if (posted > 0 && !taken)
             {
                 throw new HelperError("internal", "the app stopped answering while it got the shortcut, so it may have typed the letter instead. Check the app state before retrying");
@@ -461,6 +499,18 @@ internal static unsafe class BackgroundInput
             PInvoke.AttachThreadInput(me, to.Tid, false);
         }
     }
+
+    /// <summary>The modifiers are still down in the key state this thread shares with the target.</summary>
+    private static bool Held(IReadOnlyList<ModifierKey> modifiers)
+    {
+        byte* state = stackalloc byte[256];
+        if (!PInvoke.GetKeyboardState(state)) return false;
+        foreach (var m in modifiers) if ((state[ModifierVk(m)] & state[LeftVk(m)] & 0x80) == 0) return false;
+        return true;
+    }
+
+    /// <summary>A Ctrl or Shift of the real keyboard is down: its release would undo the hold.</summary>
+    private static bool PersonHoldsModifier() => PInvoke.GetAsyncKeyState(0x10) < 0 || PInvoke.GetAsyncKeyState(0x11) < 0;
 
     private static ushort LeftVk(ModifierKey m) => m.Name == "ctrl" ? (ushort)0xA2 : (ushort)0xA0;
 
