@@ -2764,7 +2764,8 @@ always neutral (the fill ladder).
   each workspace `name, status` for assistive tech.
 - **Resume chip.** A pane whose agent has ended offers "↩ Resume Claude" in its
   tab strip's flow, beside the other chips, never over the tabs; a narrow pane
-  shows the arrow only. Its panel opens under the header.
+  shows the arrow only. Its panel opens under it like the usage-limit card, and
+  closes on Escape, an outside click or a resize.
 - **Usage-limit chip and card** (owner handoff 2026-10-22).
   - **The chip.** A pane held at its provider's usage limit shows one chip in its tab strip's flow, never a new row, so the terminal does not shrink: a muted clock, "Limit" and "resets 3:16 PM · 2h 4m", then Resume once the reset has passed, and ×. The clock wears `--accent` only while the pane will resume on its own, since that is when the system acts. Clicking the chip opens the usage-limit card.
   - **The card.** It is a padded popover anchored to the chip and placed with `placePopover`, and it closes on Escape, an outside click or a resize. It opens by itself once per limit, and only for the pane in front. It holds:
