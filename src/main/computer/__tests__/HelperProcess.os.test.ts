@@ -311,6 +311,36 @@ describe('HelperProcess', () => {
     expect(exited).toBe(true);
   });
 
+  it.each(['win32', 'darwin'] as const)('keeps a helper used while the person was away, and lets it give the front back before it ends (%s)', async (os) => {
+    const seen = { sent: [] as number[], killed: false, ended: false };
+    const stdout = new PassThrough();
+    const say = (o: unknown) => stdout.write(`${JSON.stringify(o)}\n`);
+    const helper = new HelperProcess({
+      command: 'unused',
+      idleExitMs: 20,
+      spawn: () => {
+        const emitter = new EventEmitter() as unknown as ChildProcessWithoutNullStreams;
+        const stdin = new PassThrough();
+        stdin.on('data', (d: Buffer) => { for (const line of String(d).split('\n').filter(Boolean)) seen.sent.push((JSON.parse(line) as { id: number }).id); });
+        stdin.on('end', () => { seen.ended = true; });
+        Object.assign(emitter, { stdout, stdin, stderr: new PassThrough(), exitCode: null, signalCode: null, kill: () => { seen.killed = true; return true; } });
+        queueMicrotask(() => say({ type: 'hello', protocolVersion: 2, os, helperVersion: 'x', capabilities: { actions: [], modes: [], permissions: {} } }));
+        return emitter;
+      },
+    });
+    helpers.push(helper);
+    const click = helper.request('click', { snapshotId: 's', target: TARGET, index: 1, button: 'left', clickCount: 1, modifiers: [], awayMs: 1 });
+    expect(await waitFor(() => seen.sent.length === 1)).toBe(true);
+    say({ id: seen.sent[0], ok: true, result: { method: 'synthetic', verification: 'unverified' } });
+    await click;
+    await deliberateSleep(100, 'negative: the idle time passes and the helper stays');
+    expect(seen.ended).toBe(false);
+    helper.dispose();
+    // macOS: the kill is a signal the helper acts on; Windows ends it at once.
+    expect(seen.killed).toBe(os === 'darwin');
+    expect(await waitFor(() => seen.ended && seen.killed)).toBe(true);
+  });
+
   it('releases held input when a control request gets an invalid or unknown-id reply', async () => {
     for (const mode of ['garbage', 'wrong-id']) {
       const { helper, requests } = makeHelper(mode);

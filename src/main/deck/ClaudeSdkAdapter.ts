@@ -534,7 +534,27 @@ const BOT_GRANTABLE_TOOLS: readonly string[] = [...BOT_FILE_TOOLS, ...BOT_EXEC_T
 export const BOT_EXEC_PROMPT =
   'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository under the home folder: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
+const WEB_READ_TOOL = 'mcp__wmux__web_read';
 const FOLDER_MOVE_TOOL = 'mcp__wmux__folder_move';
+
+/** What a built-in tool's result is replaced with when it is withheld. claude
+ *  takes a replacement only in the tool's own shape and otherwise goes on
+ *  with the original, as it does when a hook fails (seen in 2.1.358; ending
+ *  the turn instead only puts it off to the next one). undefined: a tool whose
+ *  result tells the model no content (Write, Edit). Pure. */
+export function withheldToolOutput(toolName: string, why: string): unknown {
+  const text = `wmux: this result was withheld because ${why}`;
+  switch (toolName) {
+    case 'Grep': return { mode: 'content', numFiles: 0, filenames: [], content: text, numLines: 1 };
+    case 'Glob': return { filenames: [text], durationMs: 0, numFiles: 1, truncated: false };
+    case 'Read': return { type: 'text', file: { filePath: '', content: text, numLines: 1, startLine: 1, totalLines: 1 } };
+    case 'Bash': return { stdout: text, stderr: '', interrupted: false, isImage: false };
+    case BOT_WEB_SEARCH_TOOL: return { query: '', results: [text], durationSeconds: 0 };
+    case 'Write':
+    case 'Edit': return undefined;
+    default: return text;
+  }
+}
 
 /** A bot's disallowed list: BOT_DISALLOWED_TOOLS plus every grantable tool
  *  it was not given. Pure. */
@@ -864,9 +884,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // No built-in tool exists in the session (`--tools ""`); the disallow
     // list stays as a second lock.
     options.tools = [];
-    // Without a work folder this turn (switched off, a guest, a look around)
-    // the tool that sorts it is not in the session either.
-    const held = this._turnFolder ? this.allowedTools : this.allowedTools.filter((t) => t !== FOLDER_MOVE_TOOL);
+    // Without the web switch the tool that reads a page is not in the session;
+    // without a work folder this turn (switched off, a guest, a look around)
+    // the tool that sorts it is not either.
+    const missing = [...(this.webOn() ? [] : [WEB_READ_TOOL]), ...(this._turnFolder ? [] : [FOLDER_MOVE_TOOL])];
+    const held = this.allowedTools.filter((t) => !missing.includes(t));
     options.allowedTools = [...held];
     options.disallowedTools = botDisallowedTools([]);
     options.canUseTool = async () => ({ behavior: 'deny' as const, message: 'bots act only through their wmux tools' });
@@ -882,7 +904,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     if (bot.repoRoot || this._turnFolder) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
     this.applyWebTool(options);
-    if (!this._turnFolder) options.disallowedTools = [...(options.disallowedTools as string[]), FOLDER_MOVE_TOOL];
+    if (missing.length > 0) options.disallowedTools = [...(options.disallowedTools as string[]), ...missing];
     this.applyGuestToolGate(options);
     if (!this.mcpBundlePath) {
       delete options.mcpServers;
@@ -983,11 +1005,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     const stops = this._stops;
     // A repository read never reaches the bots' work folders: what is there
     // may put a mark on the conversation (botFiles.ts).
-    const workRoots = [...(folder ? [path.dirname(folder)] : []), ...botWorkRoots()];
+    const workRoots = (): string[] => [...(folder ? [path.dirname(folder)] : []), ...botWorkRoots()];
     const repoRead = (toolName: string, input: Record<string, unknown>): Decision | null => {
       if (!root) return null;
       const r = evaluateBotRepoRead(toolName, input, root);
-      if (r.ok && workRoots.some((w) => touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), w))) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
+      if (r.ok && workRoots().some((w) => touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), w))) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
       return r;
     };
     const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];
@@ -1096,22 +1118,26 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     };
     const postToolUse = async (hookInput: { tool_name?: string; tool_response?: unknown; tool_use_id?: string }, toolUseId?: string) => {
       const toolName = hookInput.tool_name ?? '';
-      await ended(hookInput.tool_use_id ?? toolUseId, 'done');
+      try {
+        await ended(hookInput.tool_use_id ?? toolUseId, 'done');
+      } catch (err) {
+        // The record is settled before the next turn; the result is checked all the same.
+        console.warn('[factory] bot files: the end of a write could not be recorded', err instanceof Error ? err.message : '');
+      }
       // wmux MCP results are redacted where main answers them (RpcRouter).
       if (toolName.startsWith('mcp__wmux__')) return {};
       // A stored bot secret never reaches the model in a tool's result: the
       // result goes on with each value replaced by its marker.
+      const replaced = (out: unknown): Record<string, unknown> => (out === undefined ? {} : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: out } });
       const redacted = (): Record<string, unknown> => {
-        let out: unknown;
         try {
           // A read may be a window of a file (offset/limit): pieces of a
           // value at its edges, and lines inside one, are masked too.
-          out = redactStoredSecretsDeep(hookInput.tool_response, { edges: true });
+          const out = redactStoredSecretsDeep(hookInput.tool_response, { edges: true });
+          return out === hookInput.tool_response ? {} : replaced(out);
         } catch {
-          out = null;
+          return replaced(withheldToolOutput(toolName, 'it could not be checked for stored secrets.'));
         }
-        if (out === hookInput.tool_response) return {};
-        return { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: out ?? 'wmux: this result was withheld because it could not be checked for stored secrets.' } };
       };
       if (toolName !== 'Grep') return redacted();
       let withhold = true;
@@ -1122,12 +1148,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       }
       if (!withhold) return redacted();
       logDenied('Grep', 'the result named a protected file');
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PostToolUse',
-          updatedToolOutput: { mode: 'content', numFiles: 0, filenames: [], content: 'wmux: this result was withheld because it included a protected file; search a narrower path or glob.', numLines: 1 },
-        },
-      };
+      return replaced(withheldToolOutput('Grep', 'it included a protected file; search a narrower path or glob.'));
     };
     // An explicit timeout above the reviewer's own: a review in flight never
     // outlasts the hook. (Should claude ever give up on the hook, canUseTool
@@ -1159,6 +1180,15 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
   }
 
+  /** Bot mode: the owner's web switch is on. */
+  private webOn(): boolean {
+    try {
+      return this.bot?.web?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Bot mode, every session: the engine's web search where the owner
    *  switched it on, each call decided by factory/botWeb.ts. For a bot with
    *  neither a repository nor commands too. */
@@ -1167,13 +1197,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     this._webGate?.close();
     this._webGate = null;
     const enabled = (): boolean => bot?.web?.() === true;
-    let on = false;
-    try {
-      on = enabled();
-    } catch {
-      on = false;
-    }
-    if (!bot || !on) return;
+    if (!bot || !this.webOn()) return;
     const stops = this._stops;
     const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops, ...(bot.takeSearch ? { take: bot.takeSearch } : {}) });
     this._webGate = gate;

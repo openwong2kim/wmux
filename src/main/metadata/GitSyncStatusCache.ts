@@ -1,11 +1,8 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { GitSyncStatus } from '../../shared/types';
 import { normalizeWorktreePath } from '../../shared/workTask';
 import { getExecEnv } from '../../shared/execEnv';
 import { BoundedRevalidatingStore } from '../cache/boundedRevalidatingStore';
-
-const execFileAsync = promisify(execFile);
+import { execInPaneFolder } from './paneFolderExec';
 
 /**
  * Sidebar git sync status — dirty count + ahead/behind vs upstream, from one
@@ -89,7 +86,7 @@ export class GitSyncStatusCache {
       cmd: string,
       args: string[],
       opts: { cwd: string; timeout: number; env: NodeJS.ProcessEnv; windowsHide: boolean; maxBuffer: number },
-    ) => Promise<{ stdout: string }> = execFileAsync,
+    ) => Promise<{ stdout: string }> = execInPaneFolder,
   ) {}
 
   /**

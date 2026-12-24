@@ -16,7 +16,7 @@ internal static unsafe class FrontKeeper
     public enum Outcome { Nothing, Returned, Refused, Followed }
 
     /// <summary>`App`: the program inside, where the window belongs to a frame host.</summary>
-    private readonly record struct Seen(HWND Handle, uint Pid, uint App, string Class);
+    public readonly record struct Seen(HWND Handle, uint Pid, uint App, string Class);
 
     /// <summary>A window an agent works in. `Until`: 0 before its first action sent anything.</summary>
     private sealed class Worked(HWND window, uint pid)
@@ -188,7 +188,7 @@ internal static unsafe class FrontKeeper
     }
 
     /// <summary>The window is in front, or gets there within a few clock ticks.</summary>
-    private static bool Arrived(HWND window)
+    public static bool Arrived(HWND window)
     {
         for (int i = 0; ; i++)
         {
@@ -224,6 +224,26 @@ internal static unsafe class FrontKeeper
             agentsProcess: process != null);
     }
 
+    private const int LeftAlt = 0xA4, LeftWindows = 0x5B, RightWindows = 0x5C, Control = 0x11;
+    private static int switchKeySeen, modifierUses;
+
+    /// <summary>Goes up whenever a read finds a modifier of the real keyboard down, or pressed since the read before.</summary>
+    public static int ModifierUses => Volatile.Read(ref modifierUses);
+
+    /// <summary>
+    /// Whether a modifier of the real keyboard is down, for other parts of the
+    /// helper: a read clears "pressed since the last read", which Pressed
+    /// needs as well, so what each of them finds is kept for the other.
+    /// </summary>
+    public static bool ModifierDown(int vk)
+    {
+        int state = PInvoke.GetAsyncKeyState(vk);
+        if (state != 0) Interlocked.Increment(ref modifierUses);
+        if (state != 0 && vk == Control) Volatile.Write(ref openedAt, Environment.TickCount64);
+        if (state != 0 && vk is (LeftAlt or LeftWindows or RightWindows)) Volatile.Write(ref switchKeySeen, 1);
+        return (state & 0x8000) != 0;
+    }
+
     /// <summary>
     /// The person pressed something that can switch windows since the last
     /// look. Not the right Alt: it types characters on many layouts. A mouse
@@ -232,10 +252,14 @@ internal static unsafe class FrontKeeper
     /// </summary>
     private static bool Pressed()
     {
-        static bool Down(int vk) => PInvoke.GetAsyncKeyState(vk) != 0;
-        const int leftAlt = 0xA4, leftWindows = 0x5B, rightWindows = 0x5C, control = 0x11;
+        static bool Down(int vk)
+        {
+            if (PInvoke.GetAsyncKeyState(vk) == 0) return false;
+            Interlocked.Increment(ref modifierUses);
+            return true;
+        }
         // No short circuit: each read clears its key.
-        bool keys = Down(leftAlt) | Down(leftWindows) | Down(rightWindows);
+        bool keys = Down(LeftAlt) | Down(LeftWindows) | Down(RightWindows) | (Interlocked.Exchange(ref switchKeySeen, 0) != 0);
         bool mouse = false;
         for (int i = 0; i < Buttons.Length; i++)
         {
@@ -246,22 +270,25 @@ internal static unsafe class FrontKeeper
             held[i] = down;
         }
         // Ctrl+N, or a click on "New window" in their own program.
-        if (Down(control) || mouse) openedAt = Environment.TickCount64;
+        if (Down(Control) || mouse) openedAt = Environment.TickCount64;
         if (keys || !mouse || !PInvoke.GetCursorPos(out var at)) return keys;
         return Classify(Win.Root(PInvoke.WindowFromPoint(at)), out _) != FrontKind.Persons;
     }
 
-    private static Seen? See(HWND window) => window == HWND.Null ? null : new Seen(window, Win.OwnerPid(window), Win.EffectivePid(window), Win.ClassName(window));
+    public static Seen? See(HWND window) => window == HWND.Null ? null : new Seen(window, Win.OwnerPid(window), Win.EffectivePid(window), Win.ClassName(window));
 
     /// <summary>The window to give the front back to, if it can take it.</summary>
     private static HWND? Theirs()
     {
         foreach (var seen in new[] { other, person })
         {
-            // The class and the process too: a handle can name another window by now.
-            if (seen is { } s && PInvoke.IsWindow(s.Handle) && Win.OwnerPid(s.Handle) == s.Pid && Win.ClassName(s.Handle) == s.Class && Win.IsShown(s.Handle)
-                && !PInvoke.IsIconic(s.Handle) && !Integrity.IsAboveSelf(s.Pid)) return s.Handle;
+            if (seen is { } s && CanTake(s)) return s.Handle;
         }
         return null;
     }
+
+    /// <summary>It is still that window (a handle can name another one by now), and it can have the front.</summary>
+    public static bool CanTake(Seen s) =>
+        PInvoke.IsWindow(s.Handle) && Win.OwnerPid(s.Handle) == s.Pid && Win.ClassName(s.Handle) == s.Class && Win.IsShown(s.Handle)
+        && !PInvoke.IsIconic(s.Handle) && !Integrity.IsAboveSelf(s.Pid);
 }

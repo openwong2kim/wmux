@@ -1,12 +1,9 @@
 import { prStatusEnabled } from './prStatusSetting';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { PrStatus } from '../../shared/types';
 import { normalizeWorktreePath } from '../../shared/workTask';
 import { getExecEnv } from '../../shared/execEnv';
 import { BoundedRevalidatingStore } from '../cache/boundedRevalidatingStore';
-
-const execFileAsync = promisify(execFile);
+import { execInPaneFolder } from './paneFolderExec';
 
 /**
  * X1 — PR status for the current branch via the GitHub CLI.
@@ -108,7 +105,7 @@ export class PrStatusCache {
       cmd: string,
       args: string[],
       opts: { cwd: string; timeout: number; env: NodeJS.ProcessEnv; windowsHide: boolean },
-    ) => Promise<{ stdout: string }> = execFileAsync,
+    ) => Promise<{ stdout: string }> = execInPaneFolder,
     private enabled: () => boolean = prStatusEnabled,
   ) {}
 

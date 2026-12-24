@@ -8,7 +8,9 @@
 // not archived has Archive. Approving and denying happen on the card, where
 // the change is shown; the profile lists, shows a skill's text (its name
 // opens it) and archives. Teach a skill opens the bot's chat with a starting
-// sentence in the composer, for the owner to finish and send. An approved
+// sentence in the composer, for the owner to finish and send. Ready-made
+// skills lists the ones that come with wmux (shared/botEverydaySkills.ts):
+// Offer puts one on an approval card in the bot's chat. An approved
 // skill also says when the bot last read it; a stale one (unused for 30
 // days) carries a Stale tag and sorts first, so the owner can archive it.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,11 +18,13 @@ import { FOCUS_RING } from '../focusRing';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import { useStore } from '../../stores';
+import { getLocale } from '../../i18n';
 import { isOwnHermesEngine } from '../../../shared/bot';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { timeAgo } from '../../utils/timeAgo';
-import type { BotSkillView, SkillArchiveRequest, SkillArchiveResult, SkillListResult, SkillText, SkillViewRequest, SkillViewResult } from '../../../shared/botSkill';
+import { BOT_EVERYDAY_SKILL_NAMES, type BotEverydaySkillName } from '../../../shared/botEverydaySkills';
+import type { BotSkillView, SkillArchiveRequest, SkillArchiveResult, SkillListResult, SkillOfferRequest, SkillOfferResult, SkillText, SkillViewRequest, SkillViewResult } from '../../../shared/botSkill';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -29,6 +33,7 @@ export interface BotSkillPort {
   list(botId: string): Promise<SkillListResult>;
   view(req: SkillViewRequest): Promise<SkillViewResult>;
   archive(req: SkillArchiveRequest): Promise<SkillArchiveResult>;
+  offer?(req: SkillOfferRequest): Promise<SkillOfferResult>;
 }
 
 const UNAVAILABLE = { ok: false as const, error: 'Skills are not available in this build.' };
@@ -41,6 +46,7 @@ function bridgePort(): BotSkillPort {
     list: (botId) => b?.list?.(botId) ?? Promise.resolve(UNAVAILABLE),
     view: (req) => b?.view?.(req) ?? Promise.resolve(UNAVAILABLE),
     archive: (req) => b?.archive?.(req) ?? Promise.resolve(UNAVAILABLE),
+    ...(b?.offer ? { offer: (req: SkillOfferRequest) => b.offer?.(req) ?? Promise.resolve(UNAVAILABLE) } : {}),
   };
 }
 
@@ -156,6 +162,64 @@ function BotSkillDialog({ botId, name, port: p, t, onClose }: { botId: string; n
   );
 }
 
+/** The skills that come with wmux: what each does, what it works best with,
+ *  and Offer, which puts it on an approval card in the bot's chat. One the
+ *  bot has offers its example sentence for the chat box instead. */
+function EverydaySkillsDialog({ row, skills, port: p, t, onClose }: { row: FactoryBotRow; skills: readonly BotSkillView[]; port: BotSkillPort; t: T; onClose: () => void }): React.ReactElement {
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const [busy, setBusy] = useState<BotEverydaySkillName | null>(null);
+  const inFlight = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const botId = row.bot.id;
+  const offer = (name: BotEverydaySkillName) => {
+    if (inFlight.current || !p.offer) return;
+    inFlight.current = true;
+    setError(null);
+    setBusy(name);
+    p.offer({ botId, name, locale: getLocale() }).then((r) => {
+      if (!r.ok) setError(r.error);
+    }, () => setError(t('bots.skills.offerFailed'))).finally(() => {
+      inFlight.current = false;
+      setBusy(null);
+    });
+  };
+  const openChat = (draft?: string) => {
+    onClose();
+    useStore.getState().openBotFromInbox({ botId, ...(draft !== undefined ? { draft } : {}) });
+  };
+  const waiting = BOT_EVERYDAY_SKILL_NAMES.some((name) => skills.some((s) => s.name === name && s.proposed));
+  return (
+    <Dialog width={640} onClose={onClose} initialFocusRef={doneRef} data-testid="bot-everyday-skills">
+      <DialogHeader title={t('bots.skills.readyMade')} description={t('bots.skills.readyMadeHint', { name: row.bot.name })} />
+      <DialogBody>
+        <ul className="m-0 flex list-none flex-col gap-3 p-0">
+          {BOT_EVERYDAY_SKILL_NAMES.map((name) => {
+            const s = skills.find((x) => x.name === name);
+            // One whose files changed on disk does not load: it is offered again.
+            const approved = s?.state === 'approved' && !s.changed;
+            return (
+              <li key={name} data-everyday-skill={name} className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-[13px] text-[var(--text-main)]">{t(`bots.everyday.${name}.title`)}</p>
+                  <p className="m-0 text-[12px] text-[var(--text-sub)]">{t(`bots.everyday.${name}.line`)}</p>
+                </div>
+                {s?.proposed && <span className="shrink-0 py-1 text-[12px] text-[var(--text-muted)]">{t('bots.skills.offered')}</span>}
+                {!s?.proposed && approved && <Button size="sm" variant="ghost" data-testid={`everyday-try-${name}`} title={t('bots.skills.tryHint')} onClick={() => openChat(t(`bots.everyday.${name}.try`))}>{t('bots.skills.try')}</Button>}
+                {!s?.proposed && !approved && <Button size="sm" variant="secondary" data-testid={`everyday-offer-${name}`} disabled={busy !== null} aria-label={t('bots.skills.offerNamed', { skill: t(`bots.everyday.${name}.title`) })} onClick={() => offer(name)}>{t('bots.skills.offer')}</Button>}
+              </li>
+            );
+          })}
+        </ul>
+        {error && <p role="alert" className="m-0 mt-3 text-[12px] text-[var(--accent-red)]">{error}</p>}
+      </DialogBody>
+      <DialogFooter>
+        {waiting && <Button size="md" variant="secondary" data-testid="everyday-open-chat" onClick={() => openChat()}>{t('bots.skills.openChat')}</Button>}
+        <Button ref={doneRef} size="md" variant="primary" data-testid="everyday-done" onClick={onClose}>{t('bots.memoryHistory.done')}</Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
 export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: FactoryBotRow; t: T; port?: BotSkillPort }): React.ReactElement | null {
   const botId = row.bot.id;
   const skills = useBotSkills(botId, p);
@@ -165,6 +229,7 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
   const [busy, setBusy] = useState<string | null>(null);
   const inFlight = useRef(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [readyMade, setReadyMade] = useState(false);
   if (!p.available) return null;
   const archive = (name: string) => {
     if (inFlight.current) return;
@@ -222,16 +287,24 @@ export function BotSkills({ row, t, port: p = getBotSkillPort() }: { row: Factor
         {error && <p className="mt-1 text-[var(--accent-red)]">{error}</p>}
         {/* A bot on the owner's own Hermes has no wmux skills to propose. */}
         {!isOwnHermesEngine(row.bot.engine) && (
+          <div className="mt-1 flex flex-wrap gap-3">
           <button
             type="button"
             data-testid="bot-skill-teach"
             title={t('bots.skills.teachHint')}
             onClick={() => useStore.getState().openBotFromInbox({ botId, draft: t('bots.skills.teachStart') })}
-            className={`mt-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}
+            className={`text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}
           >
             {t('bots.skills.teach')}
           </button>
+          {p.offer && (
+            <button type="button" data-testid="bot-skill-ready-made" aria-haspopup="dialog" onClick={() => setReadyMade(true)} className={`text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+              {t('bots.skills.readyMade')}
+            </button>
+          )}
+          </div>
         )}
+        {readyMade && <EverydaySkillsDialog row={row} skills={skills} port={p} t={t} onClose={() => setReadyMade(false)} />}
         {open && <BotSkillDialog key={open} botId={botId} name={open} port={p} t={t} onClose={() => setOpen(null)} />}
       </div>
     </div>

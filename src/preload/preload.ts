@@ -38,6 +38,7 @@ import { CONNECTOR_IPC } from '../shared/botConnector';
 import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
+import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
 import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
@@ -248,6 +249,7 @@ const chat: ChatBridgeApi = {
   },
   status: (id) => ipcRenderer.invoke(CHAT_IPC.status, id),
   snapshot: (id, before) => ipcRenderer.invoke(CHAT_IPC.snapshot, id, before),
+  steps: (id) => ipcRenderer.invoke(CHAT_IPC.steps, id),
   subscribe: (id) => ipcRenderer.invoke(CHAT_IPC.subscribe, id),
   unsubscribe: (id) => ipcRenderer.invoke(CHAT_IPC.unsubscribe, id),
   codeBlock: (args) => ipcRenderer.invoke(CHAT_IPC.codeBlock, args),
@@ -690,7 +692,7 @@ const electronAPI = {
   // whether this build has the native helper for this OS.
   computerUse: {
     get: () => ipcRenderer.invoke(IPC.COMPUTER_USE_GET) as Promise<ComputerUseSettingsPayload>,
-    set: (patch: { enabled?: boolean; askPerApp?: boolean; overlay?: boolean; allowOtherWmux?: boolean; bringToFront?: 'always' | 'never' }) =>
+    set: (patch: { enabled?: boolean; askPerApp?: boolean; overlay?: boolean; allowOtherWmux?: boolean; bringToFront?: 'always' | 'away' | 'never' }) =>
       ipcRenderer.invoke(IPC.COMPUTER_USE_SET, patch) as Promise<ComputerUseSettingsPayload>,
     // macOS: Request access, Reset access, Show helper in Finder.
     permissions: (op: 'request' | 'reset' | 'reveal') =>
@@ -1754,6 +1756,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_BOT_SET_AVATAR, { botId, avatar }) as Promise<import('../shared/botCreate').FactoryBotAvatarSetResult>,
     suggestBotRepo: (workspaceId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_SUGGEST_REPO, { workspaceId }) as Promise<import('../shared/botCreate').FactoryBotRepoSuggestion>,
+    checkBotRepo: (folder: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_CHECK_REPO, { folder }) as Promise<import('../shared/botCreate').FactoryBotRepoSuggestion>,
     clearRemovedBot: (botId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_CLEAR_REMOVED, { botId }) as Promise<import('../shared/botCreate').FactoryBotClearRemovedResult>,
     getSettings: () => ipcRenderer.invoke(IPC.FACTORY_SETTINGS_GET) as Promise<import('../shared/factorySettings').FactorySettings>,
@@ -1923,6 +1927,8 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.view, req) as Promise<import('../shared/botSkill').SkillViewResult>,
       archive: (req: import('../shared/botSkill').SkillArchiveRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.archive, req) as Promise<import('../shared/botSkill').SkillArchiveResult>,
+      offer: (req: import('../shared/botSkill').SkillOfferRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.offer, req) as Promise<import('../shared/botSkill').SkillOfferResult>,
     },
     // A bot's notes and the owner's profile (renderer/components/Bots/
     // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive
@@ -1957,6 +1963,19 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_COMMAND_IPC.allow, req) as Promise<import('../shared/botCommand').BotCommandSimpleResult>,
       removeRule: (req: import('../shared/botCommand').BotCommandRemoveRuleRequest) =>
         ipcRenderer.invoke(BOT_COMMAND_IPC.removeRule, req) as Promise<import('../shared/botCommand').BotCommandSimpleResult>,
+    },
+    // A bot's work folder (renderer/components/Bots/BotWorkFolder.tsx): main
+    // knows where it is; a drop is named by its token, never by a path.
+    workFolder: {
+      read: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.read, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderView>,
+      open: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.open, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+      put: (req: import('../shared/botWorkFolder').BotWorkFolderPutRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.put, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
+      putPhotos: (req: import('../shared/botWorkFolder').BotWorkFolderPhotosRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.putPhotos, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
+      restore: (req: { botId: string; id: string }) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.restore, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+      preview: (name: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.preview, { name }) as Promise<import('../shared/botWorkFolder').BotWorkPreview>,
+      root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
     },
     // Guest bots (renderer/components/Bots/guestBots.ts): an outside agent's
     // token comes back once, from create; nothing reads one back.
@@ -2138,9 +2157,10 @@ const electronAPI = {
         import('../shared/diffParse').DiffStatusResult | import('../shared/diffParse').DiffReadError
       >,
     // 워크스페이스 diff — 임의 cwd를 자기 worktree toplevel로 정규화(비-git이면 ok:false).
-    resolveRepo: (cwd: string) =>
-      ipcRenderer.invoke(IPC.DIFF_RESOLVE_REPO, cwd) as Promise<
-        { ok: true; repoPath: string } | { ok: false }
+    // `requested`: the person asked for it, so its repository is read wherever it is.
+    resolveRepo: (cwd: string, requested = false) =>
+      ipcRenderer.invoke(IPC.DIFF_RESOLVE_REPO, cwd, requested) as Promise<
+        { ok: true; repoPath: string } | { ok: false; unread?: true }
       >,
     // Git page — the repos in a non-repo folder's subfolders (#2438).
     scanRepos: (cwd: string) =>

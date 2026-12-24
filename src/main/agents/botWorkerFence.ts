@@ -55,6 +55,7 @@ import { splitModelEnvMarker } from '../../shared/workerLaunch';
 import { contentFileName } from '../../shared/botWorkerMcp';
 import { WORKER_TEMP_NAME, isClaudeLauncher, isFencedMode, linePermissionMode, namesClaude, readJsonObject, settingsDefaultMode, workerFenceFolderRefusal, workerTempRoot } from '../../shared/botWorkerGuard';
 import { claudeProjectFolder } from '../../shared/claudeProjectFolder';
+import { mayReadGitDirSync } from '../../shared/networkServers';
 import { agentExecEnv } from '../../shared/execEnv';
 import { shellQuote } from '../../shared/resumeShell';
 import { getWmuxDir } from '../../daemon/config';
@@ -109,7 +110,7 @@ export function carriedUserSettings(configDir: string, fenceEnv: Readonly<Record
 }
 
 /** Every account's Claude config folder (accountStore), [] when unknown. */
-function accountConfigDirsDefault(): string[] {
+export function accountConfigDirsDefault(): string[] {
   try {
     return getAccountStore().listAccounts().map((a) => a.configDir).filter((d): d is string => typeof d === 'string' && path.isAbsolute(d));
   } catch {
@@ -686,12 +687,16 @@ export function readWorktreeGitFacts(worktree: string, expected: { gitCommonDir?
   } else if (st.isFile()) {
     const m = /^gitdir:\s*(.+?)\s*$/m.exec(readText(dotGit) ?? '');
     if (!m) throw fenceError('the worktree\'s .git file does not name its git folder');
-    gitDir = fs.realpathSync(path.resolve(wt, m[1]));
+    const named = path.resolve(wt, m[1]);
+    if (!mayReadGitDirSync(named, wt, { wait: true })) throw fenceError('the worktree\'s git folder is at a network address no drive is known for');
+    gitDir = fs.realpathSync(named);
   } else {
     throw fenceError('the worktree\'s .git is neither a file nor a folder');
   }
   const commondir = readText(path.join(gitDir, 'commondir'));
-  const common = commondir ? fs.realpathSync(path.resolve(gitDir, commondir.trim())) : gitDir;
+  const namedCommon = commondir ? path.resolve(gitDir, commondir.trim()) : gitDir;
+  if (!mayReadGitDirSync(namedCommon, gitDir, { wait: true })) throw fenceError('the worktree\'s repository is at a network address no drive is known for');
+  const common = commondir ? fs.realpathSync(namedCommon) : gitDir;
   const same = (a: string, b: string) => {
     try {
       return fs.realpathSync(a) === fs.realpathSync(b);

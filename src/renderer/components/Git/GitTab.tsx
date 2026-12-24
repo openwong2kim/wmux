@@ -363,7 +363,7 @@ export function GitTab({
       if (!live()) return; // superseded by a newer load, or unmounted
       if (resolved !== null) { current = resolved; break; }
     }
-    if (current === null) {
+    if (!current) {
       setRepoPath(null);
       setWorktrees([]);
       setOnRepoWorkspaces([]);

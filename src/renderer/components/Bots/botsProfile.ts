@@ -44,9 +44,10 @@ export const CAN_DO_FILES_HERMES = 'botsPage.canDo.filesSort';
 export const CAN_DO_COORDINATOR = 'botsPage.canDo.coordinator';
 
 /** Surface tools with no owner phrase: event feeds the bot reads to follow
- *  the factory, not powers the owner grants, and look_suggest, which works
- *  only in a look around the owner turns on per bot. */
-export const CAN_DO_UNLISTED: ReadonlySet<BotToolName> = new Set<BotToolName>(['fact_poll', 'look_suggest']);
+ *  the factory, not powers the owner grants, look_suggest, which works only in
+ *  a look around the owner turns on per bot, and web_read, which has a switch
+ *  of its own in the bot's settings. */
+export const CAN_DO_UNLISTED: ReadonlySet<BotToolName> = new Set<BotToolName>(['fact_poll', 'look_suggest', 'web_read']);
 
 /** A My Hermes bot's phrases: the wmux tools it holds (room_post), then its
  *  Hermes's own tools (no wmux tool stands for them). */

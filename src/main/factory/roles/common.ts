@@ -170,7 +170,8 @@ function bullet(lines: readonly string[]): string {
  *  after the repository's folder). */
 export function renderBotPrompt(def: TemplateDefinition, profile: Pick<BotProfile, 'name' | 'job' | 'workspaceId' | 'repo' | 'engine'>, workspaceName?: string | null): string {
   const texts = templateTextsFor(def, profile);
-  const powers = SHARED_SURFACE_TOOLS.map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
+  // web_read is told with the web switch on only (botWeb.ts BOT_WEB_PROMPT).
+  const powers = SHARED_SURFACE_TOOLS.filter((tool) => tool !== 'web_read').map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
   // The same predicate decides whether the bot's session holds the read tools.
   const readRoot = botRepoReadRoot(profile);
   if (readRoot) {
