@@ -532,6 +532,25 @@ const BOT_GRANTABLE_TOOLS: readonly string[] = [...BOT_FILE_TOOLS, ...BOT_EXEC_T
 export const BOT_EXEC_PROMPT =
   'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository under the home folder: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
 
+/** What a built-in tool's result is replaced with when it is withheld. claude
+ *  takes a replacement only in the tool's own shape and otherwise goes on
+ *  with the original, as it does when a hook fails (seen in 2.1.358; ending
+ *  the turn instead only puts it off to the next one). undefined: a tool whose
+ *  result tells the model no content (Write, Edit). Pure. */
+export function withheldToolOutput(toolName: string, why: string): unknown {
+  const text = `wmux: this result was withheld because ${why}`;
+  switch (toolName) {
+    case 'Grep': return { mode: 'content', numFiles: 0, filenames: [], content: text, numLines: 1 };
+    case 'Glob': return { filenames: [text], durationMs: 0, numFiles: 1, truncated: false };
+    case 'Read': return { type: 'text', file: { filePath: '', content: text, numLines: 1, startLine: 1, totalLines: 1 } };
+    case 'Bash': return { stdout: text, stderr: '', interrupted: false, isImage: false };
+    case BOT_WEB_SEARCH_TOOL: return { query: '', results: [text], durationSeconds: 0 };
+    case 'Write':
+    case 'Edit': return undefined;
+    default: return text;
+  }
+}
+
 /** A bot's disallowed list: BOT_DISALLOWED_TOOLS plus every grantable tool
  *  it was not given. Pure. */
 export function botDisallowedTools(granted: readonly string[]): string[] {
@@ -1088,22 +1107,26 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     };
     const postToolUse = async (hookInput: { tool_name?: string; tool_response?: unknown; tool_use_id?: string }, toolUseId?: string) => {
       const toolName = hookInput.tool_name ?? '';
-      await ended(hookInput.tool_use_id ?? toolUseId, 'done');
+      try {
+        await ended(hookInput.tool_use_id ?? toolUseId, 'done');
+      } catch (err) {
+        // The record is settled before the next turn; the result is checked all the same.
+        console.warn('[factory] bot files: the end of a write could not be recorded', err instanceof Error ? err.message : '');
+      }
       // wmux MCP results are redacted where main answers them (RpcRouter).
       if (toolName.startsWith('mcp__wmux__')) return {};
       // A stored bot secret never reaches the model in a tool's result: the
       // result goes on with each value replaced by its marker.
+      const replaced = (out: unknown): Record<string, unknown> => (out === undefined ? {} : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: out } });
       const redacted = (): Record<string, unknown> => {
-        let out: unknown;
         try {
           // A read may be a window of a file (offset/limit): pieces of a
           // value at its edges, and lines inside one, are masked too.
-          out = redactStoredSecretsDeep(hookInput.tool_response, { edges: true });
+          const out = redactStoredSecretsDeep(hookInput.tool_response, { edges: true });
+          return out === hookInput.tool_response ? {} : replaced(out);
         } catch {
-          out = null;
+          return replaced(withheldToolOutput(toolName, 'it could not be checked for stored secrets.'));
         }
-        if (out === hookInput.tool_response) return {};
-        return { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: out ?? 'wmux: this result was withheld because it could not be checked for stored secrets.' } };
       };
       if (toolName !== 'Grep') return redacted();
       let withhold = true;
@@ -1114,12 +1137,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       }
       if (!withhold) return redacted();
       logDenied('Grep', 'the result named a protected file');
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PostToolUse',
-          updatedToolOutput: { mode: 'content', numFiles: 0, filenames: [], content: 'wmux: this result was withheld because it included a protected file; search a narrower path or glob.', numLines: 1 },
-        },
-      };
+      return replaced(withheldToolOutput('Grep', 'it included a protected file; search a narrower path or glob.'));
     };
     // An explicit timeout above the reviewer's own: a review in flight never
     // outlasts the hook. (Should claude ever give up on the hook, canUseTool

@@ -411,6 +411,25 @@ describe('ClaudeSdkAdapter bot mode with a repository', () => {
     vi.restoreAllMocks();
   });
 
+  it('a result that could not be checked is withheld, in the shape claude takes from that tool', async () => {
+    const redaction = await import('../../factory/secretRedaction');
+    const post = postHook(await optionsFor(repo));
+    vi.spyOn(redaction, 'redactStoredSecretsDeep').mockImplementation(() => { throw new Error('x'); });
+    const withheld = expect.stringContaining('withheld');
+    try {
+      const said = async (tool_name: string) => ((await post({ tool_name, tool_response: { any: 'dummy' } })) as { hookSpecificOutput?: { updatedToolOutput: unknown } }).hookSpecificOutput?.updatedToolOutput;
+      expect(await said('Read')).toMatchObject({ type: 'text', file: { content: withheld } });
+      expect(await said('Grep')).toMatchObject({ mode: 'content', filenames: [], content: withheld });
+      expect(await said('Glob')).toMatchObject({ filenames: [withheld], numFiles: 1 });
+      expect(await said('Bash')).toMatchObject({ stdout: withheld, stderr: '', interrupted: false });
+      expect(await said('mcp__wmux_repo__git_show')).toEqual(withheld);
+      // Of a write the model is told no content.
+      expect(await said('Write')).toBeUndefined();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('a stored bot secret in a Read or Grep result reaches the model as its marker', async () => {
     const { setRedactedSecrets, __resetRedactedSecretsForTesting } = await import('../../factory/secretRedaction');
     setRedactedSecrets([{ name: 'NPM_TOKEN', value: 'npm_AbCdEf123456789xyz' }]);
