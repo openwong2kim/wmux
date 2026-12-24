@@ -6,7 +6,7 @@ import { FrameWorlds, type CdpSend } from '../frameAccess';
 import { insertPageText, pressPageKey } from '../pageTyping';
 
 /** A page whose focus sits in `path`: frame ids from the top down. */
-function page(focus: string[] = ['top'], otherProcess: string[] = []) {
+function page(focus: string[] = ['top'], otherProcess: string[] = [], { drawn = true, seen = true } = {}) {
   const order: string[] = [];
   const at = new Map<number, string>();
   const send = vi.fn(async (method: string, params?: Record<string, unknown>) => {
@@ -24,8 +24,11 @@ function page(focus: string[] = ['top'], otherProcess: string[] = []) {
       const id = at.get(params!.contextId as number)!;
       return { result: focus.indexOf(id) + 1 < focus.length ? { objectId: id } : { subtype: 'null' } };
     }
-    if (method === 'Runtime.evaluate') order.push(params!.awaitPromise ? 'wait' : `listen in ${at.get(params!.contextId as number)}`);
-    return {};
+    if (method === 'Page.captureScreenshot') { order.push('picture'); return new Promise(() => undefined); }
+    if (method !== 'Runtime.evaluate') return {};
+    if (String(params!.expression).includes("'paint'")) return { result: { value: !drawn } };
+    order.push(params!.awaitPromise ? 'wait' : `listen in ${at.get(params!.contextId as number)}`);
+    return params!.awaitPromise ? { result: { value: seen } } : {};
   }) as unknown as CdpSend & ReturnType<typeof vi.fn>;
   const contents = {
     insertText: vi.fn(async (text: string) => { order.push(`text ${text}`); }),
@@ -48,6 +51,17 @@ describe('typing into an in-app tab', () => {
     const p = page();
     await pressPageKey(p.page, { keyCode: 'Tab', modifiers: [] });
     expect(p.order).toEqual(['listen in top', 'keyDown Tab', 'keyUp Tab', 'wait']);
+  });
+
+  it('a page that was never drawn is asked for a picture before the key, and is not waited for', async () => {
+    const p = page(['top'], [], { drawn: false });
+    await pressPageKey(p.page, { keyCode: 'Tab', modifiers: [] });
+    expect(p.order).toEqual(['picture', 'listen in top', 'keyDown Tab', 'keyUp Tab', 'wait']);
+  });
+
+  it('a key the page gave no sign of is an error, not a success', async () => {
+    const p = page(['top'], [], { seen: false });
+    await expect(pressPageKey(p.page, { keyCode: 'Tab', modifiers: [] })).rejects.toThrow('BROWSER_KEY_NOT_SEEN');
   });
 
   it('Cmd+A selects the page\'s text on macOS only, where the key alone does not', async () => {

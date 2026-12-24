@@ -66,23 +66,43 @@ export interface PageKey {
 // start: done here once the page has had the key and did not take it.
 const SELECT_ALL_JS = `addEventListener('keydown', (e) => { if (!e.defaultPrevented) document.execCommand('selectAll'); }, { once: true });`;
 
+// Chromium drops the keys of a document that was never drawn (a tab opened in a
+// workspace nobody has looked at), until something asks for a picture of it.
+const UNDRAWN_JS = `(() => {
+  if (globalThis.wmuxDrawn || performance.getEntriesByType('paint').length > 0) return false;
+  return (globalThis.wmuxDrawn = true);
+})()`;
+/** The picture itself may never come; asking is what counts (30 ms measured). */
+const DRAW_MS = 100;
+
+// Answers once the key is up: whether the page had it.
+const KEY_SEEN_JS = `void (globalThis.wmuxKeySeen = new Promise((done) => {
+  let had = false;
+  addEventListener('keydown', () => { had = true; }, { once: true, capture: true });
+  addEventListener('keyup', () => done(true), { once: true, capture: true });
+  setTimeout(() => done(had), ${KEY_SEEN_MS});
+}))`;
+
 /** Presses and releases one key in the page. */
 export async function pressPageKey(page: TypingPage, key: PageKey): Promise<void> {
   const contextId = await focusedWorld(page);
-  // In place before the key goes, so that its arrival is not missed.
-  const selectAll = process.platform === 'darwin' && key.keyCode.toLowerCase() === 'a' && key.modifiers.join() === 'meta';
-  await page.send('Runtime.evaluate', {
-    expression: `${selectAll ? SELECT_ALL_JS : ''}void (globalThis.wmuxKeySeen = new Promise((done) => { const end = () => done(true); addEventListener('keyup', end, { once: true, capture: true }); setTimeout(end, ${KEY_SEEN_MS}); }))`,
-    contextId,
-  });
   const { keyCode, modifiers, text } = key;
+  const undrawn = (await page.send('Runtime.evaluate', { expression: UNDRAWN_JS, contextId, returnByValue: true })) as { result?: { value?: unknown } };
+  if (undrawn.result?.value === true) {
+    void page.send('Page.captureScreenshot', { clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, DRAW_MS));
+  }
+  // In place before the key goes, so that its arrival is not missed.
+  const selectAll = process.platform === 'darwin' && keyCode.toLowerCase() === 'a' && modifiers.join() === 'meta';
+  await page.send('Runtime.evaluate', { expression: `${selectAll ? SELECT_ALL_JS : ''}${KEY_SEEN_JS}`, contextId });
   page.contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
   if (text !== undefined) page.contents.sendInputEvent({ type: 'char', keyCode: text, modifiers });
   page.contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
-  const seen = page.send('Runtime.evaluate', { expression: 'globalThis.wmuxKeySeen', contextId, awaitPromise: true })
-    .catch(() => undefined); // The key took the page elsewhere.
+  const seen = page.send('Runtime.evaluate', { expression: 'globalThis.wmuxKeySeen', contextId, awaitPromise: true, returnByValue: true })
+    .then((reply) => (reply as { result?: { value?: unknown } } | null)?.result?.value, () => undefined); // The key took the page elsewhere.
   // A page that stopped on its own dialog does not answer until that closes.
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([seen, new Promise((resolve) => { timer = setTimeout(resolve, KEY_SEEN_MS + 500); })]);
+  const had = await Promise.race([seen, new Promise((resolve) => { timer = setTimeout(resolve, KEY_SEEN_MS + 500); })]);
   clearTimeout(timer);
+  if (had === false) throw new Error('BROWSER_KEY_NOT_SEEN: the page gave no sign of the key. Look at the page (browser_snapshot) before pressing it again.');
 }
