@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import { summarizeActivity } from '../activitySummary';
+import { WORKER_TARGET_MAX, joinSteps, workerStep } from '../workerNow';
+
+const ran = (command: string) => workerStep(summarizeActivity('Bash', { command }));
+
+describe('what a worker does, in words', () => {
+  it('names the program of a command and none of its arguments', () => {
+    expect(ran('npm test')).toEqual({ verb: 'ran', target: 'npm' });
+    expect(ran('/usr/local/bin/gh pr list')).toEqual({ verb: 'ran', target: 'gh' });
+    const secret = 'q7Zk2LmX9vB4';
+    for (const command of [`curl -H "Authorization: Bearer ${secret}"`, `API_TOKEN=${secret} npm publish`, `mysql -p${secret}`, `API_TOKEN="${secret} ${secret}" run`, `"${secret}`]) {
+      expect(JSON.stringify(ran(command)), command).not.toContain(secret);
+    }
+    expect(ran('$(echo x) y')).toEqual({ verb: 'ran', target: '' });
+  });
+
+  it('shows a file as one plain, short line', () => {
+    const edit = (name: string) => workerStep(summarizeActivity('Edit', { file_path: `/a/${name}` }));
+    expect(edit('foo.ts')).toEqual({ verb: 'edited', target: 'foo.ts' });
+    expect(edit('a\u202Egnp.exe\u061C\u200B\nb.ts')?.target).toBe('agnp.exe b.ts');
+    expect([...(edit('x'.repeat(70))?.target ?? '')]).toHaveLength(WORKER_TARGET_MAX);
+    expect(workerStep('')).toBeNull();
+    expect(workerStep(undefined)).toBeNull();
+  });
+
+  it('joins the same verb in a row', () => {
+    const read = (target: string) => ({ verb: 'read' as const, target });
+    expect(joinSteps([read('a'), read('b'), { verb: 'ran', target: 'npm' }, read('c')])).toEqual([
+      { verb: 'read', target: 'b', count: 2 }, { verb: 'ran', target: 'npm', count: 1 }, { verb: 'read', target: 'c', count: 1 },
+    ]);
+  });
+});

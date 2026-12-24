@@ -1,0 +1,60 @@
+// What a bot's worker does, for the owner's eyes: the line on its row and the
+// steps in its panel. Commands, file names and hosts can come from outside
+// text, so this never goes into the bot's conversation, a card or the ledger.
+
+import { parseActivity, type ActivityVerb } from './activityVerb';
+import { flattenAgentText } from './assistantPreview';
+import { redactSecrets } from './redactSecrets';
+
+/** Longest target shown, in characters. */
+export const WORKER_TARGET_MAX = 48;
+
+export interface WorkerStep {
+  verb: ActivityVerb;
+  /** What it acted on, as plain text; '' when that is not shown. */
+  target: string;
+}
+
+/** The program a command line starts, without its arguments: they can hold a
+ *  credential, and the line was cut, so half of one is not recognised. A
+ *  leading `NAME=value` is skipped, value and all. '' when it is not plain. */
+function programOf(command: string): string {
+  const word = command.split(' ').find((part) => !/^[A-Za-z_]\w*=/.test(part)) ?? '';
+  const name = word.split('/').pop() ?? '';
+  return /^[A-Za-z][\w.+-]{0,23}$/.test(name) ? name : '';
+}
+
+/** An activity line (shared/activitySummary.ts) as a step; null for none. */
+export function workerStep(summary: string | undefined | null): WorkerStep | null {
+  const parsed = parseActivity(flattenAgentText(summary ?? '').replace(/\p{Cf}/gu, ''));
+  if (!parsed) return null;
+  const target = redactSecrets(parsed.verb === 'ran' ? programOf(parsed.target) : parsed.target);
+  const chars = [...target];
+  return { verb: parsed.verb, target: chars.length > WORKER_TARGET_MAX ? `${chars.slice(0, WORKER_TARGET_MAX - 1).join('')}…` : target };
+}
+
+/** One line of the steps: the same verb in a row is one line with a count. */
+export interface WorkerStepLine extends WorkerStep { count: number }
+
+/** `steps` with the same verb in a row joined. Pure. */
+export function joinSteps(steps: readonly WorkerStep[]): WorkerStepLine[] {
+  const out: WorkerStepLine[] = [];
+  for (const step of steps) {
+    const last = out[out.length - 1];
+    if (last && last.verb === step.verb) { last.count += 1; last.target = step.target; } else out.push({ ...step, count: 1 });
+  }
+  return out;
+}
+
+/** A worker's steps so far, read from its own transcript. */
+export interface WorkerSteps {
+  /** Tool calls since its conversation began. */
+  count: number;
+  /** Its first and its newest entry, epoch ms. */
+  startedAt?: number;
+  lastAt?: number;
+  /** The newest steps, oldest first. */
+  recent: WorkerStep[];
+}
+
+export const WORKER_STEPS_SHOWN = 30;
