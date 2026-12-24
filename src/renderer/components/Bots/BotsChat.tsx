@@ -592,7 +592,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
           </div>
         )}
         {question ? (
-          <RoomCard card={card} workspaceId={card.workspaceId} t={t} bots={ctx.bots} roomsBridge={ctx.api} now={ctx.now} />
+          <RoomCard card={card} workspaceId={card.workspaceId} t={t} bots={ctx.bots} roomsBridge={ctx.api} now={ctx.now} readOnly={ctx.readOnly} />
         ) : (
           <div className={waiting ? 'wmux-bots-waiting' : 'wmux-bots-bubble wmux-bots-bubble-bot'} title={fullTime(card.at)}>
             {/* The author for assistive tech where no name is shown. */}

@@ -5367,7 +5367,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `bot.usageLimit` | `bot` string, `until` number | `{bot} hit its usage limit; it picks up again at {time}` | `{time}` is `until`. |
 | `bot.error` | `bot` string | `{bot} hit an error` | — |
 | `conversation.refused` | `bot` string | `{bot} could not do all of this here` | The bot was held back because its conversation has read outside text or signed-in data. On the computer the card sends the owner's message again to a new conversation, once; the card then turns `resolved`. |
-| `folder.change` | `bot` string, `puts` number, `moves` number | `{bot} proposes changes in your folders: {puts} new, {moves} moved` | Card kind `folder_change`: a bot proposes new files and moves in folders the owner connected. `open` while it waits for the owner. It is answered on the computer only, which shows every step. |
+| `folder.change` | `bot` string, `puts` number, `moves` number | `{bot}, changes in your folders: {puts} new, {moves} moved` | Card kind `folder_change`: a bot proposes new files and moves in folders the owner connected. `open` while it waits for the owner. It is answered on the computer only, which shows every step. |
 | `bot.signedOut` | `bot` string | `{bot} is signed out of Claude` | Its sign-in ran out; signing in again fixes it (on the computer). |
 | `task.done` | `title` string | `Task done: {title}` | — |
 | `task.reported` | `title` string | `Task reported · in review: {title}` | — |

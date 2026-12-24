@@ -50,8 +50,11 @@ export interface FolderChangeStepView {
   outside: boolean;
   /** A double click on it runs a program or opens a page. */
   runs: boolean;
-  /** A file in that folder whose name looks like the new one. */
+  /** What is there already with a name that looks like the new one: like the
+   *  file's, or, for a new folder, like that folder's. */
   alike?: string;
+  /** There are more names there than were compared. */
+  moreNames?: true;
   done: boolean;
   /** Why it is not as it should be, after an Undo or a stop. */
   why?: string;
@@ -102,7 +105,8 @@ export const BOT_FOLDER_CHANGE_IPC = {
   dismiss: 'factory:folder-change:dismiss',
 } as const;
 
-export type FolderChangeAnswer = { ok: true; change: FolderChangeView } | { ok: false; error: string };
+/** `gone`: there is no such change (any more). */
+export type FolderChangeAnswer = { ok: true; change: FolderChangeView } | { ok: false; error: string; gone?: true };
 export type FolderChangeOpen = { ok: true; changes: Array<FolderChangeView & { bot: string | null }>; unreadable: Array<{ id: string; path: string }> } | { ok: false; error: string };
 
 

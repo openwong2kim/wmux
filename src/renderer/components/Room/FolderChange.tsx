@@ -35,9 +35,14 @@ export function folderChangePort(): FolderChangePort | null {
 }
 
 /** A name or path with what does not show written out. Pure. */
+// eslint-disable-next-line no-misleading-character-class
 export function plainName(s: string): string {
-  return s.replace(/[\p{C}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]|(?! )\p{Zs}| (?= |$|[\\/])|(?<=^|[\\/]) /gu, (c) => `[U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`);
+  return s.replace(/[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|(?! )\p{Zs}| (?= |$|[\\/])|(?<=^|[\\/]) /gu, (c) => `[U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}]`);
 }
+
+/** plainName inside a sentence: what it holds does not turn the words around it
+ *  (as <bdi> does for a name alone). */
+const inWords = (s: string): string => `\u2068${plainName(s)}\u2069`;
 
 const nameOf = (p: string): string => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1);
 
@@ -69,8 +74,8 @@ function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow
   const name = nameOf(step.to);
   const was = nameOf(step.from);
   const facts = [
-    step.op === 'put' ? t('room.folderChange.new') : t('room.folderChange.movedFrom', { folder: plainName(step.fromFolder) }),
-    ...(was !== name ? [t(step.op === 'put' ? 'room.folderChange.copyOf' : 'room.folderChange.was', { name: plainName(step.op === 'put' ? step.from : was) })] : []),
+    step.op === 'put' ? t('room.folderChange.new') : t('room.folderChange.movedFrom', { folder: inWords(step.fromFolder) }),
+    ...(was !== name ? [t(step.op === 'put' ? 'room.folderChange.copyOf' : 'room.folderChange.was', { name: inWords(step.op === 'put' ? step.from : was) })] : []),
     endingOf(name) ?? t('room.folderChange.noEnding'),
     sizeText(step.size),
   ];
@@ -79,12 +84,13 @@ function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow
   return (
     <li data-folder-step={step.op} className="flex items-start gap-3 py-1">
       <div className="min-w-0 flex-1">
-        <div data-folder-step-name className="break-all font-mono text-[12px] text-[var(--text-main)]">{plainName(name)}</div>
+        <div data-folder-step-name className="break-all font-mono text-[12px] text-[var(--text-main)]"><bdi>{plainName(name)}</bdi></div>
         <div className={line}>{facts.join(' · ')}</div>
         {step.runs && <div data-folder-step-runs className={flag}>{t('room.folderChange.runs')}</div>}
-        {step.alike && <div data-folder-step-alike className={flag}>{t('room.folderChange.alike', { name: plainName(step.alike) })}</div>}
+        {step.alike && <div data-folder-step-alike className={flag}>{t(step.newFolder ? 'room.folderChange.alikeFolder' : 'room.folderChange.alike', { name: inWords(step.alike) })}</div>}
+        {step.moreNames && !step.alike && <div className={line}>{t('room.folderChange.moreNames')}</div>}
         {step.outside && <div data-folder-step-outside className={line}>{t('room.folderChange.stepOutside')}</div>}
-        {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]">{plainName(step.why)}</div>}
+        {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]"><bdi>{plainName(step.why)}</bdi></div>}
       </div>
       {onShow && (
         <button type="button" data-testid="folder-step-show" aria-label={t('room.folderChange.showOf', { name: plainName(name) })} onClick={onShow} className={`shrink-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] ${FOCUS_RING}`}>
@@ -124,15 +130,23 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
   const button = (key: string, variant: 'primary' | 'secondary', ask: () => Promise<FolderChangeAnswer>): React.ReactElement => (
     <Button size="sm" variant={variant} disabled={busy} data-testid={`folder-change-${key}`} onClick={() => void run(ask)}>{t(`room.folderChange.${key}`)}</Button>
   );
+  // Said above the list: a step far down in it is not on the screen.
+  const runs = v.steps.filter((s) => s.runs).length;
+  const alike = v.steps.filter((s) => s.alike).length;
   const settled = v.state === 'denied' || v.state === 'expired' || v.state === 'replaced' || v.state === 'refused' || v.state === 'undone';
   return (
     <div data-folder-change={v.id} data-folder-change-state={v.state} className="mt-1.5 flex min-w-0 flex-col gap-1.5">
       {v.outside && <p data-folder-change-outside className="text-[12px] text-[var(--text-main)]">{t(`room.folderChange.outside.${v.why ?? 'both'}`)}</p>}
+      {(runs > 0 || alike > 0) && (
+        <p data-folder-change-counts className="text-[12px] text-[var(--text-main)]">
+          {[...(runs > 0 ? [t('room.folderChange.countRuns', { count: runs })] : []), ...(alike > 0 ? [t('room.folderChange.countAlike', { count: alike })] : [])].join(' · ')}
+        </p>
+      )}
       <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
         {stepGroups(v.steps).map((g) => (
           <section key={g.folder} data-folder-change-group className="mb-1.5">
             <div className="break-all font-mono text-[11px] text-[var(--text-sub)]">
-              {plainName(g.folder)}
+              <bdi>{plainName(g.folder)}</bdi>
               {g.isNew && <span className="font-sans text-[var(--text-muted)]">{` · ${t('room.folderChange.newFolder')}`}</span>}
             </div>
             <ul className="m-0 list-none divide-y divide-[var(--line)] p-0">
@@ -175,7 +189,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           )}
         </>
       )}
-      {settled && <p data-folder-change-message className="break-words text-[12px] text-[var(--text-muted)]">{t(`room.folderChange.state.${v.state}`)}{v.state === 'refused' && v.message ? ` ${plainName(v.message)}` : ''}</p>}
+      {settled && <p data-folder-change-message className="break-words text-[12px] text-[var(--text-muted)]">{t(`room.folderChange.state.${v.state}`)}{(v.state === 'refused' || v.state === 'expired') && v.message ? ` ${plainName(v.message)}` : ''}</p>}
       {error && <p role="alert" className="break-words text-[11px] text-[var(--accent-red)]">{plainName(error)}</p>}
     </div>
   );
@@ -191,6 +205,8 @@ export function FolderChangeAnswers({ card, t, readOnly = false, port = folderCh
   const id = card.refs?.folderChangeId;
   const [change, setChange] = useState<FolderChangeView | null>(null);
   const [gone, setGone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
   const asked = useRef(0);
   // Read again whenever main changes the card.
   const mark = `${card.state ?? ''}:${card.changedSeq ?? card.seq}`;
@@ -200,12 +216,22 @@ export function FolderChangeAnswers({ card, t, readOnly = false, port = folderCh
     port.get(id).then((r) => {
       if (n !== asked.current) return;
       if (r.ok) setChange(r.change);
-      setGone(!r.ok);
-    }, () => { if (n === asked.current) setGone(true); });
-  }, [port, id, mark]);
+      setGone(!r.ok && r.gone === true);
+      setError(!r.ok && !r.gone ? r.error : null);
+    }, () => { if (n === asked.current) setError(t('room.folderChange.failed')); });
+    // `t` words a failure only.
+  }, [port, id, mark, again]);
   const took = useCallback((v: FolderChangeView) => { asked.current += 1; setChange(v); }, []);
   if (!id) return null;
   if (gone) return <p data-folder-change-gone className="mt-1 text-[12px] text-[var(--text-muted)]">{t('room.folderChange.gone')}</p>;
+  if (error) {
+    return (
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        <p role="alert" className="min-w-0 break-words text-[12px] text-[var(--accent-red)]">{error}</p>
+        <Button size="sm" variant="secondary" data-testid="folder-change-again" onClick={() => setAgain((n) => n + 1)}>{t('room.folderChange.again')}</Button>
+      </div>
+    );
+  }
   return change ? <FolderChangeBody change={change} t={t} port={port} readOnly={readOnly} onChange={took} /> : null;
 }
 

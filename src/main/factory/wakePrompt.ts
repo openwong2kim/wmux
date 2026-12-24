@@ -204,6 +204,8 @@ export interface WakePromptInput {
   /** Keys the owner deleted that the bot asked for or last used
    *  (wakeContext.ts); `connector`: a connection's key. */
   deletedKeys?: ReadonlyArray<{ name: string; connector?: true }>;
+  /** What became of the folder changes it proposed (BotRuntimePorts.folderOutcomes). */
+  folderOutcomes?: readonly string[];
   /** The group chat the wake's thread is (wakeContext.ts): its roster is
    *  the group's members only. */
   group?: WakeGroup | null;
@@ -471,6 +473,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
       fenceData(archived.join('\n'), 'archived-skills'),
     );
   }
+  lines.push(...(input.folderOutcomes ?? []));
   for (const key of input.deletedKeys ?? []) {
     lines.push(key.connector
       ? `The owner deleted the key ${key.name} of a connection; the connection cannot use it until the owner enters it again in Settings › Bots › Connections (secret_request cannot replace a connection's key). Tell the owner if you still need it.`

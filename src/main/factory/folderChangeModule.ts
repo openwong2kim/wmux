@@ -8,8 +8,8 @@
 //     card. It is open while the change waits for the owner, or stopped;
 //   - the owner's handlers. Only the main window approves; it names a change by
 //     its id and sends back the hash of what it showed;
-//   - the bot is told what became of it with its next wake, not with one of its
-//     own.
+//   - the bot is told what became of it in the prompt of its next turn the owner
+//     starts, not with a wake of its own.
 //
 // There is one store per process, read once before anything is answered.
 
@@ -18,7 +18,7 @@ import { BOT_FOLDER_CHANGE_IPC, FOLDER_CHANGE_RPC, type FolderChangeAnswer, type
 import { dmThreadId, type CardKind } from '../../shared/room';
 import type { RpcContext } from '../../shared/rpc';
 import { isMainWindowSender } from '../ipc/mainWindowSender';
-import { botCwd, onBotRemoved } from './BotRuntime';
+import { botCwd, onBotRemoved, setBotRuntimePorts } from './BotRuntime';
 import { botCommandsEnabled } from './botCommandRules';
 import { getBotFileRecords } from './botFileRecords';
 import { noticeBot } from './botNotices';
@@ -52,7 +52,7 @@ export function showChange(writer: Rooms | null, bot: Bot | null, v: FolderChang
     threadId: dmThreadId(bot.id),
     kind: 'folder_change',
     actor: { kind: 'system' },
-    title: `${bot.name} proposes changes in your folders: ${puts} new, ${moves} moved`,
+    title: `${bot.name}, changes in your folders: ${puts} new, ${moves} moved`,
     body: 'Nothing happens before you approve it. See every step and answer it on your computer.',
     refs: { folderChangeId: v.id },
     notice: { code: 'folder.change', args: { bot: bot.name, puts, moves } },
@@ -84,7 +84,7 @@ const TOLD: Partial<Record<FolderChangeState, string>> = {
   undone: 'The owner took your folder change back',
 };
 
-/** What the bot reads of it with its next wake: no name of a file. */
+/** What the bot reads of it: wmux's words, no name of a file. */
 export function changeNotice(v: FolderChangeView): string | null {
   // Taken back in part, it is `applied` again.
   const words = v.state === 'applied' && v.message ? 'The owner took your folder change back in part' : TOLD[v.state];
@@ -95,6 +95,8 @@ export interface FolderChangeHandlerDeps {
   /** The store, once it is read. */
   changes: () => Promise<FolderChanges>;
   botName: (botId: string) => string | null;
+  /** Whether its card is in the chat still. */
+  hasCard: (v: FolderChangeView) => boolean;
   showInFolder: (abs: string) => void;
 }
 
@@ -117,7 +119,7 @@ export function folderChangeHandlers(getWindow: () => BrowserWindow | null, deps
   return {
     get: with_<FolderChangeAnswer>((all, id) => {
       const change = all.get(id);
-      return change ? { ok: true, change } : fail('gone');
+      return change ? { ok: true, change } : { ok: false, error: 'This change is no longer kept.', gone: true };
     }),
     approve: with_<FolderChangeAnswer>((all, id, req) => all.approve(id, typeof req.hash === 'string' ? req.hash : '')),
     deny: with_<FolderChangeAnswer>((all, id) => all.deny(id)),
@@ -133,8 +135,9 @@ export function folderChangeHandlers(getWindow: () => BrowserWindow | null, deps
     }),
     open: with_<FolderChangeOpen>((all) => ({
       ok: true,
-      // A done one of a removed bot has no chat to undo it in.
-      changes: all.list().filter((c) => c.state === 'stopped' || (c.state === 'applied' && (!!c.message || deps.botName(c.botId) === null))).map((c) => ({ ...c, bot: deps.botName(c.botId) })),
+      // A done one without a card (its bot was removed, or an older wmux let the
+      // card go) has no other place to undo it in.
+      changes: all.list().filter((c) => c.state === 'stopped' || (c.state === 'applied' && (!!c.message || !deps.hasCard(c)))).map((c) => ({ ...c, bot: deps.botName(c.botId) })),
       unreadable: all.unreadableRecords(),
     })),
     dismiss: with_<{ ok: true } | { ok: false; error: string }>(async (all, id) => (await all.dismissUnreadable(id) ? { ok: true } : fail('That did not work. Try again.'))),
@@ -152,6 +155,11 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
     const b = getBotStore()?.get(botId);
     return b?.engine.kind === 'claude-sdk' ? b.connected ?? [] : [];
   };
+  const hasCard = (v: FolderChangeView): boolean => {
+    const b = bot(v.botId);
+    return !!b && (getRoomWriter()?.ownerCards(b.workspaceId, (c) => KIND.has(c.kind) && c.refs?.folderChangeId === v.id).cards.length ?? 0) > 0;
+  };
+  let read = false;
   const changed = (v: FolderChangeView): void => {
     const b = bot(v.botId);
     showChange(getRoomWriter(), b, v);
@@ -176,6 +184,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
     });
     const all = store;
     reading ??= all.load().then(() => {
+      read = true;
       const writer = getRoomWriter();
       if (writer) reconcileCards(writer, getBotStore()?.list() ?? [], all.list());
       return all;
@@ -203,7 +212,7 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
     const r = await all.propose(raw, { botId, wmuxDir: deps.wmuxDir(), folder: folder.path, hidden: botCwd(deps.wmuxDir(), botId), records: getBotFileRecords(deps.wmuxDir()) });
     if (!r.ok) return refuse('invalid', r.error);
     if (!showChange(getRoomWriter(), bot(botId), r.change)) {
-      await all.deny(r.change.id);
+      await all.withdraw(r.change.id, 'its card could not be shown to you').catch(() => undefined);
       return refuse('not_started', 'the owner\'s card could not be written, so nothing waits; try again later');
     }
     return { ok: true, id: r.change.id, steps: r.change.steps.length, message: 'It waits for the owner on a card in your chat. Nothing is done yet.' };
@@ -211,12 +220,13 @@ registerFactoryRpcModule('folder-changes', (router, deps) => {
 
   return {
     start() {
-      const h = folderChangeHandlers(deps.getMainWindow, { changes, botName: (id) => bot(id)?.name ?? null, showInFolder: (abs) => shell.showItemInFolder(abs) });
+      const h = folderChangeHandlers(deps.getMainWindow, { changes, botName: (id) => bot(id)?.name ?? null, hasCard, showInFolder: (abs) => shell.showItemInFolder(abs) });
       for (const name of Object.keys(h) as Array<keyof typeof h>) {
         ipcMain.removeHandler(BOT_FOLDER_CHANGE_IPC[name]);
         ipcMain.handle(BOT_FOLDER_CHANGE_IPC[name], h[name]);
         off.push(() => ipcMain.removeHandler(BOT_FOLDER_CHANGE_IPC[name]));
       }
+      setBotRuntimePorts({ folderOutcomes: (botId, wakeId) => (read && store ? store.outcomes(botId, wakeId).flatMap((v) => changeNotice(v) ?? []) : []) });
       const log = (err: unknown): void => console.warn(`[factory] folder changes: ${String(err)}`);
       off.push(onBotRemoved((botId) => { void changes().then((all) => all.forget(botId)).catch(log); }));
       off.push(onFolderClosed((botId) => { void changes().then((all) => all.folderClosed(botId)).catch(log); }));

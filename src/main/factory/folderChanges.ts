@@ -63,6 +63,7 @@ interface Step extends ApplierStep {
   outside?: true;
   /** A file there whose name looks like the new one, when it was proposed. */
   alike?: string;
+  moreNames?: true;
   /** 'doing' and 'undoing' are written before the step begins. 'left': an Undo
    *  could not take it back. */
   status: 'todo' | 'doing' | 'done' | 'undoing' | 'undone' | 'left';
@@ -88,6 +89,8 @@ interface Change {
   pid?: number;
   /** When it came to its state. */
   since: number;
+  /** The wake whose prompt told the bot of that. */
+  toldIn?: string;
 }
 
 export interface FolderChangeDeps {
@@ -474,6 +477,8 @@ export class FolderChanges {
       s.dirs = r.dirs as number;
       if (r.alike) s.alike = r.alike;
       else delete s.alike;
+      if (r.more) s.moreNames = true;
+      else delete s.moreNames;
     }
     return null;
   }
@@ -484,6 +489,24 @@ export class FolderChanges {
     const c = this.all.get(id);
     if (c?.state !== 'pending') return no('it is not waiting any more');
     return this.settle(() => this.end(c, 'denied'), c);
+  }
+
+  /** The owner never saw it: it ends, and says why. */
+  async withdraw(id: string, why: string): Promise<void> {
+    const c = this.all.get(id);
+    if (c?.state === 'pending') await this.end(c, 'expired', why);
+  }
+
+  /** What was decided since the bot was last told, for the prompt of `wakeId`
+   *  (asked again for the same wake, the same). */
+  outcomes(botId: string, wakeId: string): FolderChangeView[] {
+    const told = [...this.all.values()].filter((c) => c.botId === botId && (c.state === 'applied' || FINAL.has(c.state)) && (c.toldIn === undefined || c.toldIn === wakeId));
+    for (const c of told) {
+      if (c.toldIn === wakeId) continue;
+      c.toldIn = wakeId;
+      void this.save(c).catch(() => undefined);
+    }
+    return told.sort((a, b) => a.since - b.since).map(view);
   }
 
   /** `hash`: what the owner saw. */
@@ -729,6 +752,7 @@ export class FolderChanges {
   private async to(c: Change, state: FolderChangeState, message?: string): Promise<void> {
     c.state = state;
     c.since = this.now();
+    delete c.toldIn;
     if (message) c.message = message;
     else delete c.message;
     await this.save(c);
@@ -772,7 +796,7 @@ function view(c: Change): FolderChangeView {
   const folder = (p: string): string => homeShortPath(path.dirname(p), os.homedir());
   return {
     id: c.id, botId: c.botId, at: c.at, state: c.state, outside: c.outside, hash: c.hash,
-    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: runsOnOpen(relOf(s.to)), ...(s.alike ? { alike: s.alike } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: runsOnOpen(relOf(s.to)), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
     ...(c.why ? { why: c.why } : {}),
     ...(c.reason ? { reason: c.reason } : {}),
     ...(c.message ? { message: c.message } : {}),

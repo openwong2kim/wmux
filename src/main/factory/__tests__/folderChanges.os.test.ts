@@ -156,6 +156,42 @@ describe('a proposal', () => {
     expect(v.steps.map((s) => [s.alike, s.runs, s.outside, s.newFolder])).toEqual([['invoice 1.pdf', false, true, false], [undefined, true, true, true], [undefined, false, false, false]]);
   });
 
+  it('finds a look-alike past the moved file itself, with a capital I, and for a new folder; says when not all names were compared', async () => {
+    const c = make();
+    const real = put(path.join(docs, 'invoice.pdf'));
+    const cyr = 'inv\u043eice.pdf';
+    const alike = async (step: object) => (await proposed(c, [step])).steps[0].alike;
+    // The real one there has the name the moved one had.
+    expect(await alike({ move: put(path.join(down, 'invoice.pdf')), to: path.join(docs, cyr) })).toBe('invoice.pdf');
+    // Renamed where it is, it is not like itself, but like the next one.
+    expect(await alike({ move: real, to: path.join(docs, cyr) })).toBeUndefined();
+    put(path.join(docs, 'Invoice .pdf'));
+    expect(await alike({ move: real, to: path.join(docs, cyr) })).toBe('Invoice .pdf');
+    put(path.join(docs, 'Italy.txt'));
+    const from = put(path.join(work, 'n.txt'));
+    expect(await alike({ put: from, to: path.join(docs, 'ltaly.txt') })).toBe('Italy.txt');
+    fs.mkdirSync(path.join(docs, 'Taxes'));
+    expect(await alike({ put: from, to: path.join(docs, 'T\u0430xes', 'deep', 'n.txt') })).toBe('Taxes');
+    (c as unknown as { deps: FolderChangeDeps }).deps.open = ((id: string) => openApplier(id, APPLIER_SCRIPT.replace('NAMES=5000', 'NAMES=2'))) as typeof openApplier;
+    expect((await proposed(c, [{ put: from, to: path.join(docs, 'other.txt') }])).steps[0].moreNames).toBe(true);
+  });
+
+  it('tells the bot once what became of it, the same wake again the same, and says of one nobody saw that it ended', async () => {
+    const c = make();
+    const steps = [{ put: put(path.join(work, 'a.txt')), to: path.join(docs, 'a.txt') }];
+    const v = await proposed(c, steps);
+    expect(c.outcomes(BOT, 'w1')).toEqual([]);
+    await c.approve(v.id, v.hash);
+    await free(c);
+    for (const wake of ['w1', 'w1']) expect(c.outcomes(BOT, wake).map((o) => o.state)).toEqual(['applied']);
+    expect([c.outcomes(BOT, 'w2'), c.outcomes('bot-0000000b', 'w2')]).toEqual([[], []]);
+    await c.putBack(v.id);
+    expect(c.outcomes(BOT, 'w3').map((o) => o.state)).toEqual(['undone']);
+    const w = await proposed(c, steps);
+    await c.withdraw(w.id, 'its card could not be shown to you');
+    expect(c.get(w.id)).toMatchObject({ state: 'expired', message: 'its card could not be shown to you' });
+  });
+
   it('in a conversation with outside text makes nothing that runs, but sorts installers as they are', async () => {
     may = { wake: 'w', outside: true };
     const c = make();

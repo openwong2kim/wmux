@@ -100,9 +100,11 @@ export interface RoomCardProps {
    *  bordered question row, which draws its own). */
   divider?: boolean;
   now?: number;
+  /** The bots are paused. */
+  readOnly?: boolean;
 }
 
-export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi, roomsBridge, divider = false, now }: RoomCardProps): React.ReactElement {
+export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi, roomsBridge, divider = false, now, readOnly = false }: RoomCardProps): React.ReactElement {
   const [expanded, setExpanded] = useState(false);
   // Whether the decision card has a pending decision to answer.
   const [answerable, setAnswerable] = useState(false);
@@ -251,7 +253,7 @@ export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi,
           <RoutineRunAgain card={card} t={t} />
           <RunInNewConversation card={card} t={t} />
           {card.kind === 'access_request' && <AccessRequestAnswers card={card} t={t} />}
-          {card.kind === 'folder_change' && <FolderChangeAnswers card={card} t={t} />}
+          {card.kind === 'folder_change' && <FolderChangeAnswers card={card} t={t} readOnly={readOnly} />}
           <OwnerRequestAnswers card={card} t={t} />
           {openQuestion && loaded && (
             <p data-card-question-waiting className="mt-1 text-[11px] text-[var(--text-muted)]">{t('room.question.waiting')}</p>

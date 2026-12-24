@@ -75,7 +75,7 @@ describe('the owner\'s handlers', () => {
     dismissUnreadable: vi.fn(async () => false),
   };
   const showInFolder = vi.fn();
-  const make = (over: Partial<FolderChangeHandlerDeps> = {}) => folderChangeHandlers(() => null, { changes: async () => all as unknown as FolderChanges, botName: (id) => (id === BOT.id ? 'Desk' : null), showInFolder, ...over });
+  const make = (over: Partial<FolderChangeHandlerDeps> = {}) => folderChangeHandlers(() => null, { changes: async () => all as unknown as FolderChanges, botName: (id) => (id === BOT.id ? 'Desk' : null), hasCard: (v) => v.botId === BOT.id, showInFolder, ...over });
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(guard, 'isMainWindowSender').mockImplementation((e) => e === window);
@@ -96,13 +96,17 @@ describe('the owner\'s handlers', () => {
     expect(showInFolder.mock.calls).toEqual([['/h/Documents/b.pdf']]);
     // Not made yet; not a step; not a change.
     for (const req of [{ id: ID, step: 1 }, { id: ID, step: 9 }, { id: 'x', step: 0 }, undefined]) expect(await h.show(window, req)).toMatchObject({ ok: false });
-    expect(await h.get(window, { id: 'x' })).toEqual({ ok: false, error: 'gone' });
+    expect(await h.get(window, { id: 'x' })).toMatchObject({ ok: false, gone: true });
   });
 
   it('list what has no other place: stopped, taken back in part, done by a removed bot, not readable', async () => {
     const r = await make().open(window);
     expect(r).toMatchObject({ ok: true, unreadable: [{ path: '/d' }] });
     expect(r.ok && r.changes.map((c) => [c.state, c.message, c.bot])).toEqual([['stopped', undefined, 'Desk'], ['applied', 'x', 'Desk'], ['applied', undefined, null]]);
+    // Its card was let go, by an older wmux say.
+    const r2 = await make({ hasCard: () => false }).open(window);
+    expect(r2.ok && r2.changes).toHaveLength(4);
     expect(await make({ changes: async () => { throw new Error('disk'); } }).approve(window, { id: ID, hash: 'h' })).toMatchObject({ ok: false });
+    expect(await make({ changes: async () => { throw new Error('disk'); } }).get(window, { id: ID })).not.toHaveProperty('gone');
   });
 });

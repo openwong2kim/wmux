@@ -28,6 +28,8 @@ export const APPLIER_LIMITS = Object.freeze({
   STEP_MS: 120_000,
   /** Files up to this size are compared by content. */
   HASH_BYTES: 200 * 1024 * 1024,
+  /** Names in a folder that are compared with a new one. */
+  NAMES: 5_000,
 });
 
 /** A place in a connected folder: `rel` below `root`, by names. */
@@ -51,7 +53,7 @@ export interface ApplierStep {
 export type StepState = 'before' | 'after' | 'other';
 
 export type ApplierAnswer =
-  | { ok: true; state?: StepState; id?: string; size?: number; from?: string[]; to?: string[]; dirs?: number; alike?: string }
+  | { ok: true; state?: StepState; id?: string; size?: number; from?: string[]; to?: string[]; dirs?: number; alike?: string; more?: boolean }
   | { ok: false; code: string; what?: string };
 
 export type ApplierCommand =
@@ -73,7 +75,7 @@ export type ApplierCommand =
 export const APPLIER_SCRIPT = `
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
 const at=()=>{};
-const BIG=${APPLIER_LIMITS.HASH_BYTES}n,parent=process.ppid;
+const BIG=${APPLIER_LIMITS.HASH_BYTES}n,NAMES=${APPLIER_LIMITS.NAMES},parent=process.ppid;
 // Windows keeps a small file in its index and says it has no blocks.
 const EMPTY=process.platform==='win32'?4096n:0n;
 const PACKAGE=/[.](app|bundle|framework|plugin|kext|pkg|mpkg|rtfd|pages|numbers|key|photoslibrary|photolibrary|aplibrary|musiclibrary|tvlibrary|imovielibrary|fcpbundle|band|logicx|lrdata|lrlibrary|sparsebundle|xcodeproj|xcworkspace|playground|scptd|download)$/i;
@@ -87,8 +89,11 @@ function hash(p){const h=crypto.createHash('sha256'),fd=fs.openSync(p,'r'),b=Buf
 const idOf=(p,s)=>s.size<=BIG?hash(p):'stat:'+s.size+':'+s.mtimeMs;
 // Names that look the same: other letters of the same shape, case, spaces, signs.
 const SHAPES={'\u0430':'a','\u0435':'e','\u043e':'o','\u0440':'p','\u0441':'c','\u0443':'y','\u0445':'x','\u0456':'i','\u0455':'s','\u0458':'j','\u04cf':'l','\u0501':'d','\u03b1':'a','\u03bf':'o','\u03c1':'p','\u03bd':'v','\u0131':'i','0':'o','1':'l'};
-const shape=n=>[...n.normalize('NFKC').toLowerCase()].map(c=>SHAPES[c]||c).join('').replace(/[\\p{Cf}\\p{Cc}\\p{Z}_.-]/gu,'');
-function alike(dir,name){const want=shape(name),d=fs.opendirSync(dir);try{for(let k=0;k<5000;k++){const e=d.readSync();if(!e)return;if(e.name!==name&&shape(e.name)===want)return e.name}}finally{d.closeSync()}}
+const one=n=>[...n.normalize('NFKC').toLowerCase()].map(c=>SHAPES[c]||c).join('').replace(/[\\p{Cf}\\p{Cc}\\p{Z}_.-]/gu,'');
+// A capital I looks like a small l too, whatever its own small letter is.
+const shapes=n=>[one(n),one(n.replace(/I/g,'l'))];
+// self: the file that is moved, which is not another one.
+function alike(dir,name,self){const want=shapes(name),d=fs.opendirSync(dir);try{for(let k=0;k<NAMES;k++){const e=d.readSync();if(!e)return{};if(e.name!==name&&path.join(dir,e.name)!==self&&shapes(e.name).some(s=>want.includes(s)))return{alike:e.name}}return d.readSync()?{more:true}:{}}finally{d.closeSync()}}
 function rootsStand(){for(const [r,d] of roots){let ok=false;try{ok=fs.realpathSync.native(r)===r&&fs.statSync(r,{bigint:true}).dev===d}catch{}if(!ok)throw new No('gone',r)}}
 function parentOf(p){let dir=p.root,missing=0;for(const n of p.rel.slice(0,-1)){dir=path.join(dir,n);if(missing){missing++;continue}const s=stat(dir);if(!s){missing=1;continue}if(s.isSymbolicLink())throw new No('link',n);if(!s.isDirectory())throw new No('not-folder',n);if(s.dev!==dev)throw new No('volume',n);if(PACKAGE.test(n))throw new No('package',n)}return{dir,missing}}
 const abs=p=>path.join(p.root,...p.rel);
@@ -137,7 +142,7 @@ const COMMANDS={
  open(m){roots=new Map();dev=null;for(const r of m.roots){let s;try{if(fs.realpathSync.native(r)!==r)throw new No('gone',r);s=fs.statSync(r,{bigint:true})}catch(e){if(e.no||e.code==='ENOENT')throw new No('gone',r);throw e}if(!s.isDirectory())throw new No('gone',r);if(dev!==null&&s.dev!==dev)throw new No('volume');dev=s.dev;roots.set(r,s.dev)}return{ok:true}},
  check(m){const q=m.step,out={ok:true};if(q.from){const s=source(q.from);out.id=idOf(abs(q.from),s);out.size=Number(s.size);out.from=real(q.from)}
   const p=parentOf(q.to);out.dirs=p.missing;if(stat(abs(q.to)))throw new No('taken',path.basename(abs(q.to)));
-  const have=q.to.rel.slice(0,-1-p.missing),rest=q.to.rel.slice(have.length),up=fs.realpathSync.native(path.join(q.to.root,...have));out.to=[...path.relative(q.to.root,up).split(path.sep).filter(Boolean),...rest];if(!p.missing){const a=alike(up,rest[0]);if(a&&!(q.from&&a===path.basename(abs(q.from))))out.alike=a}return out},
+  const have=q.to.rel.slice(0,-1-p.missing),rest=q.to.rel.slice(have.length),up=fs.realpathSync.native(path.join(q.to.root,...have));out.to=[...path.relative(q.to.root,up).split(path.sep).filter(Boolean),...rest];return Object.assign(out,alike(up,rest[0],out.from&&path.join(q.from.root,...out.from)))},
  do(m){const q=m.step,n=names(q),w=where(q);
   if(w==='after'){if(q.op==='put')drop('clean',n.tmp);return{ok:true,state:'after'}}
   if(w==='linked'){away(q,n.from);return{ok:true,state:'after'}}

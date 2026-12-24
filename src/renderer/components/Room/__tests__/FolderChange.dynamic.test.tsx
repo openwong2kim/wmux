@@ -36,6 +36,7 @@ it('writes out what does not show in a name, and leaves plain names and other sc
   expect(plainName('bill\u202Efdp.exe')).toBe('bill[U+202E]fdp.exe');
   expect(plainName('a\u00a0b\u200b.txt')).toBe('a[U+00A0]b[U+200B].txt');
   expect(plainName('a    .pdf ')).toBe('a[U+0020][U+0020][U+0020] .pdf[U+0020]');
+  expect(plainName('a\u2800b\u034fc\ufe0f')).toBe('a[U+2800]b[U+034F]c[U+FE0F]');
   for (const n of ['/h/Meine Rechnungen/über.pdf', '한글 자료.xlsx', '見積 (2).pdf']) expect(plainName(n)).toBe(n);
   expect([sizeText(12), sizeText(2_400), sizeText(24_000), sizeText(999_900), sizeText(100_000_000)]).toEqual(['12 B', '2.4 KB', '24 KB', '1 MB', '100 MB']);
   expect(stepGroups([step(), step({ to: 'C:\\Docs\\x.txt', toFolder: 'C:\\Docs' }), step({ to: '/h/Documents/Bills/b.pdf' })]).map((g) => [g.folder, g.rows.map((r) => r.index)])).toEqual([['~/Documents/Bills', [0, 2]], ['C:\\Docs', [1]]]);
@@ -45,7 +46,7 @@ it('shows outside text first, whole paths, the flags, and the bot\'s words last;
   const port = make(change({ outside: true, why: 'routine', reason: 'to tidy up', steps: [step({ from: '/h/Downloads/x.dmg', to: '/h/Documents/Bills/tool.dmg', runs: true, alike: 'too1.dmg', outside: true })] }));
   await show(port);
   const text = host.textContent ?? '';
-  const order = ['room.folderChange.outside.routine', '~/Documents/Bills', 'room.folderChange.newFolder', 'tool.dmg', '~/Downloads', 'x.dmg', 'DMG', 'room.folderChange.runs', 'too1.dmg', 'room.folderChange.stepOutside', 'to tidy up', 'room.folderChange.deny', 'room.folderChange.approve'].map((w) => text.indexOf(w));
+  const order = ['room.folderChange.outside.routine', 'room.folderChange.countRuns{"count":1} · room.folderChange.countAlike{"count":1}', '~/Documents/Bills', 'room.folderChange.newFolder', 'tool.dmg', '~/Downloads', 'x.dmg', 'DMG', 'room.folderChange.runs', 'too1.dmg', 'room.folderChange.stepOutside', 'to tidy up', 'room.folderChange.deny', 'room.folderChange.approve'].map((w) => text.indexOf(w));
   expect(order.every((n) => n >= 0)).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expect(host.querySelector('a')).toBeNull();
@@ -74,11 +75,18 @@ it('reads the change again when its card changes, says a refusal, and that an ol
   await show(port);
   await click('folder-change-deny');
   expect($('[role="alert"]')?.textContent).toBe('it is not waiting any more');
-  port.get.mockResolvedValue({ ok: true, change: change({ state: 'replaced' }) });
+  vi.mocked(port.get).mockResolvedValue({ ok: true, change: change({ state: 'replaced' }) });
   await show(port, { card: card({ changedSeq: 9, state: 'resolved' }) });
   expect($('[data-folder-change-message]')?.textContent).toBe('room.folderChange.state.replaced');
-  port.get.mockResolvedValue({ ok: false, error: 'gone' } as never);
-  await show(port, { card: card({ changedSeq: 10, state: 'resolved' }) });
+  // Not read now is not gone.
+  vi.mocked(port.get).mockResolvedValueOnce({ ok: false, error: 'could not be read' } as never);
+  await show(port, { card: card({ changedSeq: 10 }) });
+  expect($('[data-folder-change-gone]')).toBeNull();
+  expect($('[role="alert"]')?.textContent).toBe('could not be read');
+  await click('folder-change-again');
+  expect($('[data-folder-change-message]')?.textContent).toBe('room.folderChange.state.replaced');
+  vi.mocked(port.get).mockResolvedValue({ ok: false, error: 'x', gone: true } as never);
+  await show(port, { card: card({ changedSeq: 11, state: 'resolved' }) });
   expect($('[data-folder-change-gone]')).not.toBeNull();
 });
 
