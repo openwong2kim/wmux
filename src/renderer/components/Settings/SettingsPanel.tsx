@@ -1,3 +1,4 @@
+import type { FinishedPaneMode } from '../../../shared/finishedPane';
 import { TerminalEngineSetting } from './TerminalEngineSetting';
 import { PR_FIX_CYCLE_CAP_MAX, PR_FIX_CYCLE_CAP_MIN } from '../../../shared/prFixCycleCap';
 import { REVIEW_NUDGE_HOLD_MINUTES_MAX, REVIEW_NUDGE_HOLD_MINUTES_MIN } from '../../../shared/reviewNudgeHold';
@@ -4576,6 +4577,8 @@ export interface NotificationsViewProps {
   onChangePaneGlowOpacity: (v: number) => void;
   paneFlashEnabled: boolean;
   onChangePaneFlashEnabled: (v: boolean) => void;
+  finishedPaneMode: FinishedPaneMode;
+  onChangeFinishedPaneMode: (mode: FinishedPaneMode) => void;
   taskbarFlashEnabled: boolean;
   onChangeTaskbarFlashEnabled: (v: boolean) => void;
   /** Windows taskbar overlay count + running progress; the row shows on win32 only. */
@@ -4640,6 +4643,7 @@ export function NotificationsView(props: NotificationsViewProps) {
     paneRingEnabled, onChangePaneRingEnabled,
     paneGlowOpacity, onChangePaneGlowOpacity,
     paneFlashEnabled, onChangePaneFlashEnabled,
+    finishedPaneMode, onChangeFinishedPaneMode,
     taskbarFlashEnabled, onChangeTaskbarFlashEnabled,
     taskbarBadgeEnabled, onChangeTaskbarBadgeEnabled,
     inboxOnLaunch, onChangeInboxOnLaunch,
@@ -4714,6 +4718,19 @@ export function NotificationsView(props: NotificationsViewProps) {
             onChange={onChangePaneFlashEnabled}
             label={t('settings.paneFlash')}
             disabled={!paneRingEnabled}
+          />
+        </SettingRow>
+
+        {/* Not part of the ring above: a finished pane blinks with it off, too. */}
+        <SettingRow id="finishedpane" label={t('settings.finishedPane')} description={t('settings.finishedPaneDesc')}>
+          <SegmentedControl
+            value={finishedPaneMode}
+            onValueChange={onChangeFinishedPaneMode}
+            options={[
+              { value: 'border', label: t('settings.finishedPaneBorder') },
+              { value: 'pane-three', label: t('settings.finishedPaneThree') },
+              { value: 'pane', label: t('settings.finishedPaneWhole') },
+            ]}
           />
         </SettingRow>
 
@@ -4890,6 +4907,8 @@ function TabNotifications() {
   const setPaneGlowOpacity       = useStore((s) => s.setPaneGlowOpacity);
   const paneFlashEnabled         = useStore((s) => s.paneFlashEnabled);
   const setPaneFlashEnabled      = useStore((s) => s.setPaneFlashEnabled);
+  const finishedPaneMode         = useStore((s) => s.finishedPaneMode);
+  const setFinishedPaneMode      = useStore((s) => s.setFinishedPaneMode);
   const taskbarFlashEnabled      = useStore((s) => s.taskbarFlashEnabled);
   const setTaskbarFlashEnabled   = useStore((s) => s.setTaskbarFlashEnabled);
   const taskbarBadgeEnabled      = useStore((s) => s.taskbarBadgeEnabled);
@@ -4934,6 +4953,8 @@ function TabNotifications() {
       onChangePaneGlowOpacity={setPaneGlowOpacity}
       paneFlashEnabled={paneFlashEnabled}
       onChangePaneFlashEnabled={setPaneFlashEnabled}
+      finishedPaneMode={finishedPaneMode}
+      onChangeFinishedPaneMode={setFinishedPaneMode}
       taskbarFlashEnabled={taskbarFlashEnabled}
       onChangeTaskbarFlashEnabled={setTaskbarFlashEnabled}
       taskbarBadgeEnabled={taskbarBadgeEnabled}
