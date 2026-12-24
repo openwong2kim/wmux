@@ -25,7 +25,9 @@ jobs:
   verify:
     name: verify (${{ inputs.os }})
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 45
+    # A change to package.json or a test config runs every test, on half the
+    # cores like everywhere else.
+    timeout-minutes: 75
     env:
       WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/dist/wmux-native/index.cjs
     steps:
@@ -65,6 +67,13 @@ jobs:
       - name: Build the terminal core
         uses: ./.github/actions/terminal-core
 
+      # Two runtime suites drive the bundled daemon and skip without it; see
+      # runtime.yml.
+      - name: Build the daemon bundle
+        run: npm run build:daemon
+
       - name: Verify
         shell: bash
+        env:
+          WMUX_REQUIRE_DAEMON_BUNDLE: '1'
         run: bash scripts/verify.sh

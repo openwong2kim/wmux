@@ -27,7 +27,7 @@ describe('the gate workflow', () => {
     expect(doc.permissions).toEqual({ contents: 'read' });
     expect(Object.values(doc.jobs).some((j) => j.permissions)).toBe(false);
     expect(text).not.toMatch(/secrets\./);
-    expect(job['timeout-minutes']).toBeLessThanOrEqual(45);
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(75);
   });
 
   it('keeps one run per branch and runner', () => {
@@ -40,7 +40,12 @@ describe('the gate workflow', () => {
     const last = job.steps.at(-1);
     expect(last.run).toBe('bash scripts/verify.sh');
     expect(last['continue-on-error']).toBeUndefined();
-    expect(job.steps.at(-2).uses).toBe('./.github/actions/terminal-core');
+    expect(job.steps.at(-3).uses).toBe('./.github/actions/terminal-core');
+  });
+
+  it('builds the daemon bundle, and says so: without it two runtime suites skip and read as passed', () => {
+    expect(job.steps.at(-2).run).toBe('npm run build:daemon');
+    expect(job.steps.at(-1).env).toEqual({ WMUX_REQUIRE_DAEMON_BUNDLE: '1' });
   });
 
   it("looks for node_modules under ci.yml's cache key, with the same Node", () => {
