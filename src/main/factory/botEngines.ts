@@ -27,7 +27,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { takeSearch } from './budget';
-import { oldResearchKnownUnsigned } from './taskFolderCleanup';
+import { ensureBotWorkFolder, type WorkFolder } from './botWorkFolder';
 import { app } from 'electron';
 import { isHermesEngine, isOwnHermesEngine, ownHermesProfile, type BotBinding, type BotEngine, type BotProfile } from '../../shared/bot';
 import { CLAUDE_EFFORT_LEVELS, type ClaudeEffort } from '../../shared/claudeModels';
@@ -165,6 +165,15 @@ function defaultAcpStubPath(): string | null {
   return !app.isPackaged && fs.existsSync(p) ? p : null;
 }
 
+/** The bot's work folder for a turn, made and kept in its profile when it has
+ *  none (botWorkFolder.ts). */
+function workFolderOf(botId: string): WorkFolder {
+  const store = getBotStore();
+  const bot = store?.get(botId);
+  if (!store || !bot) return { ok: false, reason: 'the bot is gone' };
+  return ensureBotWorkFolder(bot, (folder) => store.setFolder(botId, folder).ok);
+}
+
 export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): BotEngineFactory {
   const bundlePath = deps.bundlePath ?? resolveBotMcpBundlePath;
   const claudeExecutable = deps.claudeExecutable ?? resolveClaudeExecutable;
@@ -210,9 +219,10 @@ export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): 
           ok: true,
           adapter: new ClaudeSdkAdapter({
             // A bot with a repository reads it (Read / Grep / Glob, decided by
-            // main); where the OS sandbox runs, it also runs commands in its
-            // own folder (botExec.ts), checked again on every turn.
-            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), oldResearchOpen: () => oldResearchKnownUnsigned(input.profile.id, input.wmuxDir), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true, takeSearch: () => {
+            // main), and keeps files in its work folder (botFiles.ts); where the
+            // OS sandbox runs, it also runs commands there (botExec.ts). Both are
+            // checked again on every turn.
+            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true, takeSearch: () => {
               let ok = false;
               getBotStore()?.mutateUsage(input.profile.id, (u) => { ok = takeSearch(u, Date.now()); });
               return ok;

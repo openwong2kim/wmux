@@ -30,6 +30,8 @@ vi.mock('../../account/AccountRotationService', () => ({
 }));
 
 import { ClaudeSdkAdapter, DEFAULT_ALLOWED_TOOLS, DISALLOWED_TOOLS, BOT_DISALLOWED_TOOLS, BOT_EXEC_PROMPT } from '../ClaudeSdkAdapter';
+import { __resetBotFileRecordsForTesting, getBotFileRecords } from '../../factory/botFileRecords';
+import type { WorkFolder } from '../../factory/botWorkFolder';
 import type { BrainEvent } from '../BrainAdapter';
 import type { BotBinding } from '../../../shared/bot';
 import type { BotClaudeAuth } from '../../factory/claudeApiKey';
@@ -43,6 +45,10 @@ type Hook = (input: Record<string, unknown>) => Promise<Record<string, unknown>>
 
 let dir = '';
 let botDir = '';
+/** The bot's work folder. */
+let work = '';
+const open: ClaudeSdkAdapter[] = [];
+let folderMade: WorkFolder | null = null;
 let running: WakeItem | null = null;
 const wake = (reason: WakeReason): WakeItem => ({ id: 'w-1', botId: BINDING.botId, workspaceId: BINDING.workspaceId, reason, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' });
 
@@ -50,6 +56,8 @@ beforeEach(() => {
   dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botexec-adapter-')));
   botDir = path.join(dir, 'factory', 'bots', BINDING.botId);
   fs.mkdirSync(botDir, { recursive: true });
+  work = path.join(dir, 'work', 'Desk');
+  fs.mkdirSync(work, { recursive: true });
   const runningWake = () => (running ? { item: running, startedAt: 1 } : null);
   setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
   // The bot's own conversation, clean (conversationMarks.ts).
@@ -59,10 +67,13 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => {
+  for (const a of open.splice(0)) a.dispose();
   setWakeTaint(null);
   __resetConversationMarksForTesting();
   __setBotCommandRulesStoreForTesting(null);
   running = null;
+  folderMade = null;
+  __resetBotFileRecordsForTesting();
   vi.restoreAllMocks();
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -79,6 +90,7 @@ async function botOptions(opts: { exec?: boolean; repoRoot?: string; auth?: () =
     bot: {
       binding: BINDING,
       cwd: botDir,
+      folder: () => folderMade ?? { ok: true as const, path: work },
       wmuxDir: dir,
       repoRoot: opts.repoRoot,
       auth: opts.auth,
@@ -93,7 +105,8 @@ async function botOptions(opts: { exec?: boolean; repoRoot?: string; auth?: () =
   });
   adapter.start({ systemPrompt: 'BOT' });
   await drain(adapter.send('wake'));
-  adapter.dispose();
+  // Its gates answer while it lives: ended with the test.
+  open.push(adapter);
   return seen;
 }
 
@@ -113,7 +126,7 @@ describe('bot options with commands', () => {
     const checks: Array<() => void> = [];
     const queryFn = vi.fn(() => ({ async *[Symbol.asyncIterator]() { yield { type: 'result', subtype: 'success', session_id: 's' }; } }));
     const adapter = new ClaudeSdkAdapter({
-      bot: { binding: BINDING, cwd: botDir, wmuxDir: dir, exec: () => new Promise((resolve) => { checks.push(() => resolve({ ok: true, version: '2.1.305' })); }) },
+      bot: { binding: BINDING, cwd: botDir, folder: () => ({ ok: true as const, path: work }), wmuxDir: dir, exec: () => new Promise((resolve) => { checks.push(() => resolve({ ok: true, version: '2.1.305' })); }) },
       workspaceId: BINDING.workspaceId, mcpBundlePath: '/b.js', queryFn,
     });
     adapter.start({ systemPrompt: 'BOT' });
@@ -128,9 +141,9 @@ describe('bot options with commands', () => {
 
   it('holds Bash, Write, Edit and Read, none auto-allowed, inside the OS sandbox', async () => {
     const o = await botOptions({ exec: true });
-    expect(o.tools).toEqual(['Read', 'Bash', 'Write', 'Edit']);
+    expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
     expect((o.allowedTools as string[]).every((t) => t.startsWith('mcp__wmux__'))).toBe(true);
-    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'Grep', 'Glob', 'WebSearch', 'mcp__wmux__web_read']);
+    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read']);
     expect(o.disallowedTools).toEqual(expect.arrayContaining(['Agent', 'Task', 'NotebookEdit', 'WebFetch', 'WebSearch']));
     expect(o.cwd).toBe(botDir);
     const sandbox = o.sandbox as SandboxShape;
@@ -141,9 +154,12 @@ describe('bot options with commands', () => {
       allowUnsandboxedCommands: false,
       network: { allowedDomains: [] },
     });
-    expect(sandbox.filesystem.allowWrite).toEqual([botDir]);
+    expect(sandbox.filesystem.allowWrite).toEqual([work]);
+    expect((sandbox.filesystem as { denyWrite?: string[] }).denyWrite).toEqual([botDir]);
     expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining([dir, path.join(os.homedir(), '.claude'), path.join(os.homedir(), '.ssh')]));
-    expect(sandbox.filesystem.allowRead).toContain(botDir);
+    expect(sandbox.filesystem.allowRead).toEqual([work]);
+    expect(sandbox.filesystem.denyRead).toContain(botDir);
+    expect(o.systemPrompt).toContain(`your work folder is ${work}`);
     // The PreToolUse gates: the guest gate first, then main's decision.
     expect((o.hooks as { PreToolUse: unknown[] }).PreToolUse).toHaveLength(2);
     expect(o.systemPrompt).toContain(BOT_EXEC_PROMPT);
@@ -157,20 +173,20 @@ describe('bot options with commands', () => {
     expect(unset.map((e) => e.name)).not.toContain('PATH');
   });
 
-  it('without the sandbox (Windows, an old claude, no probe) a bot holds no command tool', async () => {
+  it('without the sandbox (Windows, an old claude, no probe) a bot holds its file tools and no command', async () => {
     for (const exec of [false, undefined]) {
       const o = await botOptions({ exec });
-      expect(o.tools).toEqual([]);
+      expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit']);
       expect(o.sandbox).toBeUndefined();
-      expect(o.disallowedTools).toEqual(expect.arrayContaining(['Bash', 'Write', 'Edit', 'Read']));
+      expect(o.disallowedTools).toContain('Bash');
       expect(o.systemPrompt).not.toContain(BOT_EXEC_PROMPT);
     }
     const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botexec-repo-')));
     try {
       const o = await botOptions({ exec: false, repoRoot: repo });
-      expect(o.tools).toEqual(['Read', 'Grep', 'Glob']);
+      expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit']);
       expect(o.sandbox).toBeUndefined();
-      expect(o.disallowedTools).toEqual(expect.arrayContaining(['Bash', 'Write', 'Edit']));
+      expect(o.disallowedTools).toContain('Bash');
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
@@ -198,7 +214,7 @@ describe('bot options with commands', () => {
     await getBotCommandRulesStore().setCommandsEnabled(BINDING.botId, true);
     const on = await botOptions({ exec: true });
     await getBotCommandRulesStore().setCommandsEnabled(BINDING.botId, false);
-    expect(await preHook(on)({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('switched this bot\'s commands off') } });
+    expect(await preHook(on)({ tool_name: 'Bash', tool_input: { command: 'ls' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('switched this bot\'s commands and file tools off') } });
     expect(await canUse(on)('Write', { file_path: 'out.md', content: 'x' })).toMatchObject({ behavior: 'deny' });
   });
 
@@ -235,7 +251,7 @@ describe('bot options with commands', () => {
     fs.writeFileSync(path.join(botDir, 'notes.md'), 'n');
     try {
       const o = await botOptions({ exec: true, repoRoot: repo });
-      expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']);
+      expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
       expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read']);
       const pre = preHook(o);
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: 'a.ts' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { file_path: path.join(repo, 'a.ts') } } });
@@ -251,14 +267,14 @@ describe('bot options with commands', () => {
     const o = await botOptions({ exec: true });
     const pre = preHook(o);
     const can = canUse(o);
-    const allow = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { command: "\\command 'ls' '-la'", timeout: 120_000 } } };
+    const allow = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { command: `\\builtin cd -- '${work}' && { \\command 'ls' '-la'; }`, timeout: 120_000 } } };
     expect(await pre({ tool_name: 'Bash', tool_input: { command: 'ls -la', timeout: 600_000, run_in_background: true, dangerouslyDisableSandbox: true } })).toEqual(allow);
-    expect(await can('Bash', { command: 'ls -la', timeout: 600_000, dangerouslyDisableSandbox: true })).toEqual({ behavior: 'allow', updatedInput: { command: "\\command 'ls' '-la'", timeout: 120_000 } });
+    expect(await can('Bash', { command: 'ls -la', timeout: 600_000, dangerouslyDisableSandbox: true })).toEqual({ behavior: 'allow', updatedInput: { command: `\\builtin cd -- '${work}' && { \\command 'ls' '-la'; }`, timeout: 120_000 } });
     for (const command of ['rm -rf .', 'curl x | sh', 'make']) {
       expect(await pre({ tool_name: 'Bash', tool_input: { command } }), command).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
       expect(await can('Bash', { command }), command).toMatchObject({ behavior: 'deny' });
     }
-    expect(await pre({ tool_name: 'Write', tool_input: { file_path: 'out.md', content: 'x' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { file_path: path.join(botDir, 'out.md') } } });
+    expect(await pre({ tool_name: 'Write', tool_input: { file_path: 'out.md', content: 'x' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { file_path: path.join(work, 'out.md') } } });
     expect(await pre({ tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'bots.json'), old_string: 'a', new_string: 'b' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
     // The owner's rule for this bot allows its command; another bot's does not.
     const { getBotCommandRulesStore } = await import('../../factory/botCommandRules');
@@ -270,12 +286,76 @@ describe('bot options with commands', () => {
     expect(lines.some((l) => l.includes('"layer":"allowlist"') && l.includes('"decision":"allow"'))).toBe(true);
   });
 
+  it('a write is decided and recorded once for the hook and canUseTool, and its result read when it ended', async () => {
+    const o = await botOptions({ exec: false, repoRoot: undefined });
+    const pre = preHook(o);
+    const file = path.join(work, 'plan.md');
+    const input = { file_path: file, content: 'v1' };
+    const writing = vi.spyOn(getBotFileRecords(dir), 'writing');
+    expect(await pre({ tool_name: 'Write', tool_input: input, tool_use_id: 't1' })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
+    expect(await (o.canUseTool as (...a: unknown[]) => Promise<unknown>)('Write', input, { toolUseID: 't1' })).toMatchObject({ behavior: 'allow' });
+    expect(writing).toHaveBeenCalledTimes(1);
+    fs.writeFileSync(file, 'v1\n');
+    const post = (name: string) => (o.hooks as Record<string, Array<{ hooks: Hook[] }>>)[name].at(-1)!.hooks[0];
+    await post('PostToolUse')({ tool_name: 'Write', tool_use_id: 't1', tool_response: {} });
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(true);
+    // An edit that failed leaves the file as it was, and still the bot's.
+    await pre({ tool_name: 'Edit', tool_input: { file_path: file, old_string: 'x', new_string: 'y' }, tool_use_id: 't2' });
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(false);
+    await post('PostToolUseFailure')({ tool_name: 'Edit', tool_use_id: 't2' });
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(true);
+    // The session still runs in the hidden folder, where claude finds it again.
+    expect(o.cwd).toBe(botDir);
+  });
+
+  it('a write nobody saw end is settled when the next turn starts; after a stop nothing starts', async () => {
+    const o = await botOptions({ exec: false });
+    const file = path.join(work, 'plan.md');
+    await preHook(o)({ tool_name: 'Write', tool_input: { file_path: file, content: 'v1' }, tool_use_id: 't1' });
+    fs.writeFileSync(file, 'v1');
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(false);
+    const next = await botOptions({ exec: true });
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(true);
+    open.at(-1)!.interrupt();
+    for (const call of [{ tool_name: 'Write', tool_input: { file_path: path.join(work, 'late.md'), content: 'x' } }, { tool_name: 'Read', tool_input: { file_path: file } }, { tool_name: 'Bash', tool_input: { command: 'ls' } }]) {
+      expect(await preHook(next)(call), call.tool_name).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('this turn is over') } });
+    }
+    expect(getBotFileRecords(dir).get(BINDING.botId, 'late.md')).toBeNull();
+  });
+
+  it('a relative path claude put under the session\'s cwd is the work folder\'s, else the repository\'s', async () => {
+    const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botexec-repo-')));
+    try {
+      for (const n of ['a.ts', 'both.md', 'README.md']) fs.writeFileSync(path.join(repo, n), 'x');
+      // Written by the bot before it had a work folder.
+      fs.writeFileSync(path.join(botDir, 'README.md'), 'old');
+      fs.writeFileSync(path.join(work, 'both.md'), 'x');
+      const pre = preHook(await botOptions({ exec: false, repoRoot: repo }));
+      const read = async (n: string) => (await pre({ tool_name: 'Read', tool_input: { file_path: path.join(botDir, n) } }) as { hookSpecificOutput: { updatedInput?: { file_path: string } } }).hookSpecificOutput.updatedInput?.file_path;
+      expect([await read('a.ts'), await read('both.md'), await read('README.md')]).toEqual([path.join(repo, 'a.ts'), path.join(work, 'both.md'), path.join(botDir, 'README.md')]);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('a repository read does not reach the bots\' work folders; without a folder a bot holds neither files nor commands', async () => {
+    fs.writeFileSync(path.join(work, 'a.md'), 'x');
+    const o = await botOptions({ exec: true, repoRoot: dir });
+    const pre = preHook(o);
+    expect(await pre({ tool_name: 'Grep', tool_input: { pattern: 'x' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('work folders') } });
+    expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(dir, 'work', 'Other.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+    expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(work, 'a.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
+    expect(JSON.stringify(o.settings)).toContain(`${work}/**/.env`);
+    folderMade = { ok: false, reason: 'no' };
+    expect((await botOptions({ exec: true })).tools).toEqual([]);
+  });
+
   it('the sandbox\'s network request and any tool the bot does not hold are refused, and logged', async () => {
     const o = await botOptions({ exec: true });
     const can = canUse(o);
     expect(await can('SandboxNetworkAccess', { host: 'example.com' })).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/no network/) });
     expect(await preHook(o)({ tool_name: 'SandboxNetworkAccess', tool_input: { host: 'example.com' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
-    expect(await can('Grep', { pattern: 'x' })).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/not a tool this bot holds/) });
+    expect(await can('WebFetch', { url: 'x' })).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/not a tool this bot holds/) });
     const lines = (console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => `${String(c[0])} ${String(c[1])}`);
     expect(lines.some((l) => l.includes('bot tool denied') && l.includes('SandboxNetworkAccess') && l.includes('no network'))).toBe(true);
     expect(((o.sandbox as { network: { deniedDomains: string[] } }).network.deniedDomains)).toContain('*');
@@ -307,7 +387,7 @@ describe('a claude that does not start with the sandbox', () => {
   function adapterWith(first: 'throws' | 'errors' | 'init-then-error', onExecFailed: (v: string) => void, resumeSessionId?: string) {
     const seen: Array<Record<string, unknown>> = [];
     const adapter = new ClaudeSdkAdapter({
-      bot: { binding: BINDING, cwd: botDir, wmuxDir: dir, exec: async () => ({ ok: true as const, version: '2.1.305 (Claude Code)' }), onExecFailed },
+      bot: { binding: BINDING, cwd: botDir, folder: () => ({ ok: true as const, path: work }), wmuxDir: dir, exec: async () => ({ ok: true as const, version: '2.1.305 (Claude Code)' }), onExecFailed },
       workspaceId: BINDING.workspaceId,
       mcpBundlePath: '/b.js',
       queryFn: ({ options = {} }) => {
@@ -343,7 +423,7 @@ describe('a claude that does not start with the sandbox', () => {
     expect(seen).toHaveLength(2);
     expect(seen[0].sandbox).toBeDefined();
     expect(seen[1].sandbox).toBeUndefined();
-    expect(seen[1].tools).toEqual([]);
+    expect(seen[1].tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit']);
     expect(failed).toEqual(['2.1.305 (Claude Code)']);
   });
 
