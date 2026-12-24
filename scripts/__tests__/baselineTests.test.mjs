@@ -33,6 +33,10 @@ describe('the unit files of the ubuntu-22.04 job', () => {
     }
   });
 
+  it('keeps a desktop test that imports the CLI itself', () => {
+    expect(selected.has('src/main/ipc/handlers/__tests__/hooksBridge.accounts.test.ts')).toBe(true);
+  });
+
   it('follows imports only by relative path, so a loaded file must not use another way', () => {
     const other = [...userNodeFiles()].flatMap((file) => {
       const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -59,6 +63,11 @@ describe('the unit files of the ubuntu-22.04 job', () => {
     try {
       expect(baselineUnitTests({ root, loadsTheCore: () => false })).toEqual(['src/main/__tests__/a.test.ts', 'src/main/__tests__/b.test.ts', 'src/shared/__tests__/s.test.ts']);
       expect(baselineUnitTests({ root, loadsTheCore: (file) => file.includes('window') })).toContain('src/main/__tests__/window.test.ts');
+      // A desktop test of a shared module stays only while it is that module's one test.
+      write('src/main/__tests__/usesShared.test.ts', "import { s } from '../../shared/s';\n");
+      expect(baselineUnitTests({ root, loadsTheCore: () => false })).not.toContain('src/main/__tests__/usesShared.test.ts');
+      fs.unlinkSync(path.join(root, 'src/shared/__tests__/s.test.ts'));
+      expect(baselineUnitTests({ root, loadsTheCore: () => false })).toContain('src/main/__tests__/usesShared.test.ts');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

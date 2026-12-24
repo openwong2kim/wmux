@@ -7,10 +7,11 @@
 // starts (by the bundle's path, so no import shows it).
 //
 // So a file is left out only when it tests code that runs inside Electron and
-// nowhere else: it is in src/main, src/renderer or src/preload, imports nothing
-// from there that one of those four loads, and does not load the core
-// (src/test-utils/coreTests.ts). Computed from the imports on every run, so a
-// new file needs no entry.
+// nowhere else: it is in src/main, src/renderer or src/preload, does not load
+// the core (src/test-utils/coreTests.ts), and imports nothing that one of those
+// four is made of or loads from there. Many of these tests also touch
+// src/shared; one stays for that only while no other test here imports the same
+// module. Computed from the imports on every run, so a new file needs no entry.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, RELATIVE_IMPORT, isTypeOnlyImport, laneOfName, listTestFiles, resolveRelative } from './test-lanes.mjs';
@@ -19,6 +20,7 @@ import { ROOT, RELATIVE_IMPORT, isTypeOnlyImport, laneOfName, listTestFiles, res
 export const ELECTRON = /^src\/(?:main|renderer|preload)\//;
 /** What the user's own Node starts. */
 export const USER_NODE = ['src/cli', 'src/mcp', 'src/daemon', 'integrations'];
+const SHARED = /^src\/shared\//;
 const SOURCE = /\.(?:[cm]?[jt]s|tsx)$/;
 
 /** The files a source imports at runtime by a relative path; `read` is cached by the caller. */
@@ -60,6 +62,10 @@ export function userNodeFiles({ root = ROOT, read = (file) => fs.readFileSync(pa
 export function baselineUnitTests({ loadsTheCore, root = ROOT } = {}) {
   const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
   const loaded = userNodeFiles({ root, read });
-  return listTestFiles(root).filter((file) => laneOfName(file) === 'unit' && (
-    !ELECTRON.test(file) || loadsTheCore(file) || importsOf(file, root, read).some((target) => ELECTRON.test(target) && loaded.has(target))));
+  const imports = new Map(listTestFiles(root).map((file) => [file, importsOf(file, root, read)]));
+  const stays = (file) => laneOfName(file) !== 'unit' || !ELECTRON.test(file) || loadsTheCore(file)
+    || imports.get(file).some((target) => loaded.has(target) && !SHARED.test(target));
+  const tested = new Set([...imports.keys()].filter(stays).flatMap((file) => imports.get(file)));
+  return [...imports.keys()].filter((file) => laneOfName(file) === 'unit'
+    && (stays(file) || imports.get(file).some((target) => loaded.has(target) && !tested.has(target))));
 }
