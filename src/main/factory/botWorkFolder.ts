@@ -19,9 +19,24 @@ import { isWin32UnsafeName, strictlyInside } from './roomFiles';
 const NAME_MAX = 60;
 const TRIES = 200;
 
-/** `~/wmux/bots`; another instance (WMUX_DATA_SUFFIX) has a root of its own. */
+/** `~/wmux/bots`, or `~/wmux-bots` where `~/wmux` is in a git checkout (a
+ *  clone of a project by that name): the bots' files are none of it. Another
+ *  instance (WMUX_DATA_SUFFIX) has a root of its own. */
 export function botWorkRoot(home: string = os.homedir(), suffix: string = dataSuffix()): string {
-  return path.join(home, `wmux${suffix}`, 'bots');
+  const [first, second] = botWorkRoots(home, suffix);
+  try {
+    for (let at = path.dirname(first); ; at = path.dirname(at)) {
+      if (fs.existsSync(path.join(at, '.git'))) return second;
+      if (path.dirname(at) === at) return first;
+    }
+  } catch {
+    return first;
+  }
+}
+
+/** Both of them: a bot keeps the folder it has when the other is used now. */
+export function botWorkRoots(home: string = os.homedir(), suffix: string = dataSuffix()): readonly [string, string] {
+  return [path.join(home, `wmux${suffix}`, 'bots'), path.join(home, `wmux-bots${suffix}`)];
 }
 
 /** A bot's name as a folder name on macOS, Windows and Linux. Pure. */
@@ -57,12 +72,14 @@ function plainFolderIn(root: string, folder: string): boolean {
 export function ensureBotWorkFolder(
   bot: { name: string; folder?: { path: string } },
   save: (folder: { path: string }) => boolean,
-  root: string = botWorkRoot(),
+  newRoot: string = botWorkRoot(),
+  roots: readonly string[] = botWorkRoots(),
 ): WorkFolder {
   try {
+    const kept = bot.folder?.path;
+    const root = kept ? [newRoot, ...roots].find((r) => path.dirname(path.resolve(kept)) === path.resolve(r)) ?? newRoot : newRoot;
     fs.mkdirSync(root, { recursive: true });
     if (fs.lstatSync(root).isSymbolicLink()) return { ok: false, reason: 'the folder that holds the bots\' work folders is a link' };
-    const kept = bot.folder?.path;
     if (kept) {
       if (path.dirname(path.resolve(kept)) !== path.resolve(root)) return { ok: false, reason: 'the bot\'s work folder is outside the bots\' folder' };
       let made = false;
