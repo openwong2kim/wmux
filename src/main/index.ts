@@ -771,7 +771,7 @@ if (cdpEnabled) {
 } else if (cdpOffForUnusableConfig) {
   console.log('[WinMux] CDP off — config.json could not be used (see the warning above); fix it and restart wmux');
 } else {
-  console.log('[WinMux] CDP disabled — browser automation will be unavailable (enable via ~/.wmux/config.json browser.cdp.enabled)');
+  console.log('[WinMux] CDP disabled — in-app browser tools go through wmux; those that need the port are unavailable (enable via ~/.wmux/config.json browser.cdp.enabled)');
 }
 
 let isQuitting = false;
