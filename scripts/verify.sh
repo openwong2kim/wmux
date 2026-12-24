@@ -13,7 +13,8 @@
 #      main lane and the runtime lane, plus the tests that read a changed
 #      source file as text (a regex over its source): they import nothing they
 #      check, so `--changed` never picks them (scripts/verify-source-readers.mjs),
-#   4. the guard tests in scripts/verify-guards.txt, whatever changed: they
+#   4. the guard tests (`*.guard.test.*`, `*.driftguard.test.*`, and those in
+#      scripts/verify-guards.txt), whatever changed: they
 #      check rules of the repository (a directory scan, a doc, a generated
 #      file), so `--changed`, which follows imports, rarely picks them.
 # Any change at all (a deletion, a config file) runs 2, 3 and 4; only eslint
@@ -168,7 +169,8 @@ if [ $((${#readers[@]} + ${#runtime_readers[@]})) -gt 0 ]; then
   fi
 fi
 
-# The base's list plus the lines this change adds (scripts/lib/verify-guards.mjs).
+# The guards by name, and the base's list plus the lines this change adds
+# (scripts/lib/verify-guards.mjs).
 # Read into a variable first so a failing helper stops the gate (set -e)
 # instead of reading as an empty list.
 guard_list="$(node scripts/verify-guards.mjs "$base")"
