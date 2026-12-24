@@ -194,7 +194,7 @@ jobs:
     # integration job below, on Windows). Linux spawns and reads files several
     # times faster than Windows, and over the 21 PR commits that had run on
     # both OSes before the lanes none failed on Windows alone. windows.yml
-    # still runs every lane on Windows nightly and on each push to main.
+    # still runs it on Windows nightly and on each push to main.
     runs-on: ubuntu-latest
     # The heavier shard took ~8 min of tests on Windows; a hung step must not
     # hold a runner for the 6 h default.

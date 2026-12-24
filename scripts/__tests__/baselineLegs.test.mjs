@@ -1,6 +1,6 @@
 // The Cross-Platform Baseline's legs (.github/workflows/ci-cross-platform-baseline.yml):
-// the Linux parts together run what `npm test` runs, once, and both jobs share
-// one list of steps.
+// what each runs, and that both jobs share one list of steps. That no lane runs
+// twice is ciLanesOnce.test.mjs's.
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,23 +9,22 @@ import YAML from 'yaml';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { jobs } = YAML.parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci-cross-platform-baseline.yml'), 'utf8'));
-const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const linux = jobs['baseline-linux'];
 const macos = jobs['baseline-macos'];
 
 describe('Cross-Platform Baseline legs', () => {
-  it('runs every shard of test:parallel and test:runtime once on Linux, which is what npm test runs', () => {
-    expect(scripts.test).toBe('npm run test:parallel && npm run test:runtime');
-    const commands = linux.strategy.matrix.include.map((leg) => leg.command);
-    const shards = commands.flatMap((c) => /^npm run test:parallel -- --shard=(\d+)\/(\d+)$/.exec(c)?.slice(1).map(Number) ?? []);
-    const count = shards[1];
-    // Without this, a matrix with no shard at all would leave count undefined and pass.
-    expect(count).toBe(2);
-    expect(commands.slice().sort()).toEqual([
-      ...Array.from({ length: count }, (_, i) => `npm run test:parallel -- --shard=${i + 1}/${count}`),
-      'npm run test:runtime',
-    ]);
+  it('runs on Linux what no other Linux job does, on the Node of ci.yml', () => {
+    expect(linux.strategy.matrix.include.map((leg) => leg.command)).toEqual(['npm run test:linux', 'npm run test:runtime']);
     expect(linux.env.TEST_COMMAND).toBe('${{ matrix.command }}');
+    const ci = YAML.parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')).jobs.validate;
+    expect(linux.env.NODE_VERSION).toBe(ci.steps.find((s) => s.id === 'node').with['node-version']);
+    expect(macos.env.NODE_VERSION).toBe('22');
+    expect(linux.steps.find((s) => s.uses?.startsWith('actions/setup-node@')).with['node-version']).toBe('${{ env.NODE_VERSION }}');
+  });
+
+  it('fails on Linux when the terminal core is missing, instead of skipping its tests', () => {
+    expect(linux.env.WMUX_REQUIRE_RUST_CORE).toBe('1');
+    expect(linux.env.WMUX_TERMINAL_CORE_MODULE).toBe('${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs');
   });
 
   it('runs all of npm test on macOS, with the same steps', () => {

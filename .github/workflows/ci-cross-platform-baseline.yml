@@ -37,12 +37,13 @@ concurrency:
 # Two jobs with one list of steps (`&baseline-steps`), told apart by their env:
 # TEST_COMMAND is what the leg tests, REPORT names its artifacts.
 jobs:
-  # Linux, in three parts that together run what `npm test` runs, each file
-  # once: the parallel lanes in two shards (cut by recorded duration,
-  # scripts/lib/duration-sequencer.mjs) and the serial runtime suite on its
-  # own. On one runner they took 24-30 min against a 30 min limit (test:parallel
-  # 1355 s and test:runtime 364 s on 2026-12-22), and a run whose tests had all
-  # passed was cut off there.
+  # Linux, in two parts: what only this job runs on Linux, and the serial
+  # runtime suite. The first is the integration lane (ci.yml runs it on
+  # Windows) and the unit files that load the terminal core, which must load on
+  # this older glibc (src/test-utils/coreTests.ts). The rest of the unit lane
+  # runs on Linux once, in ci.yml's validate.
+  # scripts/__tests__/ciLanesOnce.test.mjs holds that each lane runs once per
+  # system.
   baseline-linux:
     name: Baseline (ubuntu-22.04, ${{ matrix.part }})
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -55,12 +56,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: tests 1/2
-            report: ubuntu-22.04-tests-1
-            command: npm run test:parallel -- --shard=1/2
-          - part: tests 2/2
-            report: ubuntu-22.04-tests-2
-            command: npm run test:parallel -- --shard=2/2
+          - part: tests
+            report: ubuntu-22.04-tests
+            command: npm run test:linux
           - part: runtime
             report: ubuntu-22.04-runtime
             command: npm run test:runtime
@@ -68,6 +66,11 @@ jobs:
       WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
       TEST_COMMAND: ${{ matrix.command }}
       REPORT: ${{ matrix.report }}
+      # ci.yml's range, and the Node the server package ships.
+      NODE_VERSION: '>=24.21.0 <25'
+      # A missing core, or one that does not load here, fails the tests that
+      # would otherwise skip.
+      WMUX_REQUIRE_RUST_CORE: '1'
     steps: &baseline-steps
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,12 +78,7 @@ jobs:
       - name: Setup Node.js + npm 11
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # Node 22, not ci.yml's 24 floor (#984, a Windows-only libuv bug): on
-          # Node 24 macOS rejects the >104-byte unix socket paths the
-          # SessionPipe and DaemonClient tests build under its long $TMPDIR
-          # (EINVAL), where Node 22 truncated them silently. That is its own
-          # follow-up.
-          node-version: '22'
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - name: Use npm 11
@@ -249,4 +247,9 @@ jobs:
       WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
       TEST_COMMAND: npm test
       REPORT: macos-15
+      # Node 22, not ci.yml's 24 floor (#984, a Windows-only libuv bug): on
+      # Node 24 macOS rejects the >104-byte unix socket paths the SessionPipe
+      # and DaemonClient tests build under its long $TMPDIR (EINVAL), where
+      # Node 22 truncated them silently. That is its own follow-up.
+      NODE_VERSION: '22'
     steps: *baseline-steps
