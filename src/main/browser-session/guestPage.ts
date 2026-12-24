@@ -10,6 +10,7 @@ import { BrowserWindow, type WebContents, type WebPreferences } from 'electron';
 import { pageZoomKey, stepPageZoom } from '../../shared/browserZoom';
 import { spellcheckEnabled } from '../spellcheckSetting';
 import { guardBotBrowserPartition } from './botBrowserSession';
+import { isPageKey } from './pageTyping';
 
 /** The preferences a page in `partition` must have, or null: it must not be made. */
 export function guestPreferences(partition: unknown): WebPreferences | null {
@@ -37,7 +38,9 @@ export function applyGuestRules(contents: WebContents): void {
     return { action: 'deny' };
   });
   // Cmd/Ctrl + = / - / 0 inside the page zoom the page (browserZoom.ts).
+  // A key wmux itself gives the page is the page's (pageTyping.ts).
   contents.on('before-input-event', (event, input) => {
+    if (isPageKey(contents)) return;
     const step = pageZoomKey(input, process.platform);
     if (!step) return;
     event.preventDefault();

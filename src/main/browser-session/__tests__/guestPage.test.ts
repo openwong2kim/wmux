@@ -12,6 +12,9 @@ vi.mock('electron', () => ({
 }));
 vi.mock('../../spellcheckSetting', () => ({ spellcheckEnabled: () => true }));
 
+const ours = vi.hoisted(() => ({ key: false }));
+vi.mock('../pageTyping', () => ({ isPageKey: () => ours.key }));
+
 import type { WebContents } from 'electron';
 import { setBotBrowserClearer } from '../botBrowserSession';
 import { applyGuestRules, guestPreferences, hostWindowOf } from '../guestPage';
@@ -70,6 +73,11 @@ describe('applyGuestRules', () => {
     expect(p.contents.setZoomFactor).not.toHaveBeenCalled();
     expect(p.press(input('=', 'Equal'))).toBe(1);
     expect(p.contents.setZoomFactor.mock.calls[0][0]).toBeGreaterThan(1);
+    // One wmux gives the page itself is the page's.
+    ours.key = true;
+    expect(p.press(input('=', 'Equal'))).toBe(0);
+    ours.key = false;
+    expect(p.contents.setZoomFactor).toHaveBeenCalledOnce();
   });
 });
 

@@ -452,6 +452,11 @@ export class PendingDeliveries {
     return 'skip';
   }
 
+  /** The task of the pane's message that sits in its input box. */
+  taskInBox(ptyId: string): string | undefined {
+    return this.entries.find((e) => e.ptyId === ptyId && e.inBox)?.taskId;
+  }
+
   /** How many deliveries wait, per pane and task. */
   counts(): HeldDeliveryCount[] {
     const by = new Map<string, HeldDeliveryCount>();

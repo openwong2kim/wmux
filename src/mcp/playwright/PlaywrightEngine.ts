@@ -36,6 +36,7 @@ import {
 } from './surfaceRouting';
 // Cycle-safe: automationLease reaches this module only inside function bodies.
 import { currentBrowserOpSignal } from './automationLease';
+import { typeThroughMain } from './tabKeyboard';
 import {
   decodeRelayProofBytes,
   newRelayProofNonce,
@@ -1189,6 +1190,7 @@ export class PlaywrightEngine {
   ): Promise<Page | null> {
     assertBrowserTargetScope(scope);
     const page = await this.getPage(scope.surfaceId, scope.workspaceId, scope.noSurface === true);
+    if (page && this.workspaceBackend !== 'chrome') typeThroughMain(page, scope);
     if (page && opts.intent === 'write') {
       await this.assertLiveWriteAllowed(page, scope);
       // Records dialogs for the [modal] note. Behaviour-neutral: each one is

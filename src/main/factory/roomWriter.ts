@@ -54,6 +54,8 @@ import {
   type ThreadId,
   type ThreadSummary,
   type CardMarks,
+  sanitizeRoomSources,
+  type RoomSource,
 } from '../../shared/room';
 import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
@@ -550,6 +552,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   const attachments = c.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(c.attachments) : undefined;
   const routed = c.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(c.routed) : undefined;
   const files = actor.kind === 'bot' ? parseRoomFiles(c.files) : undefined;
+  const sources = actor.kind === 'bot' ? sanitizeRoomSources(c.sources) : undefined;
   const guest = c.kind === 'guest' && actor.kind === 'system' ? sanitizeGuestRef(c.guest) : undefined;
   // A guest card that does not say whose it is is not a card of this room.
   if (c.kind === 'guest' && !guest) return null;
@@ -577,6 +580,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(attachments ? { attachments } : {}),
     ...(routed ? { routed } : {}),
     ...(files ? { files } : {}),
+    ...(sources ? { sources } : {}),
     ...(guest ? { guest } : {}),
     ...(c.origin === 'guest' ? { origin: 'guest' as const } : {}),
     ...(reactions ? { reactions } : {}),
@@ -590,7 +594,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
 export function sanitizeCardMarks(value: unknown): CardMarks | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<CardMarks>) : {};
   if (typeof v.botId !== 'string' || !v.botId || typeof v.conversation !== 'string' || !v.conversation || (v.tainted !== true && v.signedIn !== true && v.maybeSignedIn !== true)) return undefined;
-  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
+  return { botId: v.botId, conversation: v.conversation, ...(v.tainted === true ? { tainted: true as const } : {}), ...(v.signedIn === true ? { signedIn: true as const } : {}), ...(v.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}), ...(v.ofWake === true ? { ofWake: true as const } : {}), ...(v.routine === true ? { routine: true as const } : {}), ...(Number.isSafeInteger(v.option) && (v.option as number) > 0 ? { option: v.option } : {}) };
 }
 
 /** A `guest` card's author (RoomCard.guest), or undefined. */
@@ -642,6 +646,8 @@ export interface RoomCardInput {
   /** Bot cards only (RoomCard.files): files already in the room's file
    *  store (roomFiles.ts). */
   files?: RoomCard['files'];
+  /** Bot cards only (RoomCard.sources). */
+  sources?: RoomCard['sources'];
   /** `guest` cards only, actor system (RoomCard.guest). */
   guest?: RoomCard['guest'];
   /** RoomCard.origin, from the item the card comes from: a bot card the
@@ -895,6 +901,7 @@ export class RoomWriter {
     const attachments = input.kind === 'human' && actor.kind === 'human' ? parseRoomAttachments(input.attachments) : undefined;
     const routed = input.kind === 'human' && actor.kind === 'human' ? sanitizeRouted(input.routed) : undefined;
     const files = actor.kind === 'bot' ? parseRoomFiles(input.files) : undefined;
+    const sources = actor.kind === 'bot' ? sanitizeRoomSources(input.sources) : undefined;
     const guest = input.kind === 'guest' && actor.kind === 'system' ? sanitizeGuestRef(input.guest) : undefined;
     if (input.kind === 'guest' && !guest) return null;
     // A system card derived from a guest-sourced item passes its origin too.
@@ -923,6 +930,7 @@ export class RoomWriter {
       ...(attachments ? { attachments } : {}),
       ...(routed ? { routed } : {}),
       ...(files ? { files } : {}),
+      ...(sources ? { sources } : {}),
       ...(guest ? { guest } : {}),
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
@@ -1005,6 +1013,23 @@ export class RoomWriter {
     if (!state || !cur || cur.state === next) return null;
     const { state: _was, ...rest } = cur;
     const card: RoomCard = next ? { ...rest, state: next } : rest;
+    if (!this.writeLine(workspaceId, state, card)) return null;
+    state.byId.set(id, card);
+    const idx = state.cards.findIndex((c) => c.id === id);
+    if (idx >= 0) state.cards[idx] = card;
+    this.afterWrite(workspaceId, state);
+    this.push(workspaceId, card);
+    return card;
+  }
+
+  /** Put a bot card's web sources on it once its turn is done (same id and
+   *  seq; botWeb.ts placeSources). */
+  setSources(workspaceId: string, id: string, raw: RoomSource[]): RoomCard | null {
+    const state = this.room(workspaceId);
+    const cur = state?.byId.get(id);
+    const sources = sanitizeRoomSources(raw);
+    if (!state || !cur || cur.actor.kind !== 'bot' || !sources) return null;
+    const card: RoomCard = { ...cur, sources };
     if (!this.writeLine(workspaceId, state, card)) return null;
     state.byId.set(id, card);
     const idx = state.cards.findIndex((c) => c.id === id);

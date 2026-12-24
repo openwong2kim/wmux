@@ -14,7 +14,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 import { clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
@@ -935,6 +935,32 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       markConversation(a.id, 'tainted');
       expect(mentioned(plain)?.marks).toBeUndefined();
     } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a card a routine wrote after it went to the web is handed over only once the mark is saved', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    const saved: string[] = [];
+    try {
+      startConversation(a.id, clean, { ofWake: true, routine: true });
+      markConversation(a.id, 'tainted');
+      await handleRoomPost({ kind: 'status', title: 'Three releases', body: 'words from a page', threadId: 'general' }, asBot(a), s.deps);
+      const reads = [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'releases' }, asBot(a), s.deps)];
+      for (const read of reads) {
+        startConversation(a.id, clean, { fresh: true });
+        setConversationMarkSaver(async () => { throw new Error('disk full'); });
+        // Not even when it is asked again.
+        for (let i = 0; i < 2; i += 1) expect(await read()).toMatchObject({ ok: false, code: 'not_now' });
+        setConversationMarkSaver(async (id) => { saved.push(id); });
+        expect(JSON.stringify(await read())).toContain('Three releases');
+        expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: false });
+      }
+      expect(saved).toEqual([a.id, a.id]);
+    } finally {
+      setConversationMarkSaver(null);
       __resetConversationMarksForTesting();
     }
   });

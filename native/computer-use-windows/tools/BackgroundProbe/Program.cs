@@ -26,6 +26,7 @@ internal static class Program
         {
             case ["app-winforms-own", var log]: Apps.WinFormsOwn(log); return 0;
             case ["app-winforms-text", var log]: Apps.WinFormsText(log); return 0;
+            case ["app-winforms-front", var log]: Apps.WinFormsFront(log); return 0;
             case ["person", var report, var stop, var place]: Apps.Person(report, stop, place == "beside"); return 0;
             case [var helper, var limited, var apps, var work]: return new Probe(helper, limited, apps, work).Run();
             default: Console.Error.WriteLine("usage: BackgroundProbe <helper.exe> <RunLimited.exe> <C++ apps folder> <work folder>"); return 2;
@@ -41,6 +42,10 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
     private const int AnswerMs = 30_000, WindowMs = 30_000, ReactMs = 5_000;
     /// <summary>How long an app gets to show that it understood something it must not have been sent, or got twice.</summary>
     private const int SilenceMs = 300;
+    /// <summary>The front must be back this soon after a program took it, and stay.</summary>
+    private const int BackMs = 1_000, StayMs = 600;
+    /// <summary>The round in which the app takes the front by itself, so that it moves and characters get lost.</summary>
+    private const string Taken = "taken";
 
     private readonly List<string> failures = [];
     private readonly StringBuilder table = new("| | App | Step | Result | ms |\n| --- | --- | --- | --- | --- |\n");
@@ -54,6 +59,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         helper = Process.Start(new ProcessStartInfo(limited, Quote(helperExe)) { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false })!;
         Round("covered", ["mfc", "mfc-dialog", "winforms-own", "winforms-text", "win32-message", "win32-cursor"]);
         Round("beside", ["winforms-own"]);
+        Round(Taken, ["winforms-own", "winforms-front"]);
         helper.StandardInput.Close();
         if (!helper.WaitForExit(10_000)) Fail("the helper did not end when its input closed");
         var verdict = failures.Count == 0 ? "Background input: every step as expected." : $"Background input: {failures.Count} FAILED\n\n" + string.Join("\n", failures.Select(f => $"- {f}"));
@@ -76,7 +82,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         {
             var command = name switch
             {
-                "winforms-own" or "winforms-text" => $"{Quote(Environment.ProcessPath!)} app-{name} {Quote(Log(name))}",
+                "winforms-own" or "winforms-text" or "winforms-front" => $"{Quote(Environment.ProcessPath!)} app-{name} {Quote(Log(name))}",
                 "win32-message" or "win32-cursor" => $"{Quote(Path.Combine(cppApps, "win32.exe"))} {Quote(Log(name))} {name["win32-".Length..]}",
                 _ => $"{Quote(Path.Combine(cppApps, name + ".exe"))} {Quote(Log(name))}",
             };
@@ -98,8 +104,9 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             {
                 foreach (var (name, window) in windows) Try($"{place}, {name}", () => Steps(new App(this, place, name, window, person, Log(name)), place, name));
             }
+            if (place == Taken) watch.Seen.RemoveAll(s => s.Contains("the front went to"));
             foreach (var seen in watch.Seen) Fail($"{place}: {seen}");
-            table.Append($"| {place} | front and pointer | looked at every millisecond | {(watch.Seen.Count == 0 ? "never moved" : $"**moved {watch.Seen.Count} times**")} | |\n");
+            table.Append($"| {place} | front and pointer | looked at every millisecond | {(watch.Seen.Count == 0 ? place == Taken ? "the pointer never moved" : "never moved" : $"**moved {watch.Seen.Count} times**")} | |\n");
         }
 
         File.WriteAllText(stop, "");
@@ -109,7 +116,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             var saw = JsonSerializer.Deserialize<Apps.Report>(File.ReadAllText(report))!;
             table.Append($"| {place} | person | typed the whole time | {saw.Typed.Length} characters, {(saw.Arrived == saw.Typed ? "all arrived in order" : $"**{saw.Arrived.Length} arrived, or not in order**")} | |\n");
             if (saw.Typed.Length < 50) Fail($"{place}: the person typed only {saw.Typed.Length} characters, too few to prove anything");
-            if (saw.Arrived != saw.Typed) Fail($"{place}: the person typed {saw.Typed.Length} characters and got {saw.Arrived.Length}, or in another order");
+            if (saw.Arrived != saw.Typed && place != Taken) Fail($"{place}: the person typed {saw.Typed.Length} characters and got {saw.Arrived.Length}, or in another order");
         }
         foreach (var window in windows.Values) Native.PostMessageW(window, 0x10 /* WM_CLOSE */, 0, 0);
         if (!Wait.Until(() => windows.Values.All(w => !Native.Windows().Contains(w)) && Native.Find("PERSON") == 0, WindowMs)) Fail($"{place}: the test apps did not close");
@@ -151,6 +158,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
                 app.Reacts("owner-drawn button by index", app.ClickIndex("button Own"), ["O"], Way.Pressed);
                 app.Reacts("clickable Static by index", app.ClickIndex(@"\S.* Label"), ["B"], Way.Posted);
                 break;
+            case "winforms-own" when place == Taken: break; // the other window the person works in
             case "winforms-own" when place == "covered":
                 app.UnderAnyTime();
                 app.Refused("click", app.Click(), "nothing covers it");
@@ -166,6 +174,19 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
                 app.Reacts("double click", app.Click(count: 2), [$"L {app.At}", $"K {app.At}", $"L {app.At}", $"D {app.At}"], Way.Posted);
                 app.Refused("right click", app.Click("right"), ask);
                 app.KeysWheelAndShortcut();
+                break;
+            case "winforms-front":
+                app.Takes("raises itself", "Raise", back: true);
+                app.Takes("opens a dialog after a second", "Dialog", back: true);
+                app.Takes("opens a dialog after 2.5 seconds of typing", "Late", back: true);
+                app.Takes("opens a window it does not own", "Loose", back: true);
+                app.Takes("takes the front twice, 1.2 seconds apart", "Twice", back: true, times: 2);
+                app.TakesAfterRefusal("opens a dialog after a refused action", "Late");
+                app.Takes("opens a menu", "Menu", back: true);
+                app.TakesAfterAltTab("opens a dialog in the same second as the person's Alt+Tab to another window", "Late", 1600, Native.Find("PROBE winforms-own"));
+                app.TakesFromItsOtherWindow(Native.Find("PROBE second"));
+                app.Takes("raises itself while the person switches windows", "Raise", back: false);
+                app.StaysAfterTheNextAction("is where the person went, and the agent goes on");
                 break;
             case "winforms-text":
                 var full = string.Concat(Enumerable.Repeat("0123456789", 5));
@@ -217,7 +238,7 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
         private const int X = 200, Y = 200;
         private readonly Probe probe;
         private readonly string place, name, log, windowId, selector;
-        private readonly nint window;
+        private readonly nint window, person;
         private readonly uint pid;
 
         /// <summary>The clicked point in the client coordinates of the child window there, as the app logs it.</summary>
@@ -225,14 +246,14 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
 
         public App(Probe probe, string place, string name, nint window, nint person, string log)
         {
-            (this.probe, this.place, this.name, this.window, this.log) = (probe, place, name, window, log);
+            (this.probe, this.place, this.name, this.window, this.person, this.log) = (probe, place, name, window, person, log);
             Native.GetWindowThreadProcessId(window, out pid);
             selector = $"pid:{pid}";
             var listed = Result(probe.Call("listWindows", new() { ["app"] = selector }))["windows"]!.AsArray();
             windowId = listed.First(w => w!["title"]!.GetValue<string>() == $"PROBE {name}")!["id"]!.GetValue<string>();
             var screen = Screen(X, Y);
             var hit = Native.GetAncestor(Native.WindowFromPoint(screen), 2 /* GA_ROOT */);
-            if ((hit == person) != (place == "covered")) throw new InvalidOperationException($"the app is not {place}: the window at the point is \"{Native.Title(hit)}\"");
+            if ((hit == person) != (place != "beside")) throw new InvalidOperationException($"the app is not {place}: the window at the point is \"{Native.Title(hit)}\"");
             var child = Native.ChildWindowFromPointEx(window, new(X, Y), 0);
             if (child == 0) child = window;
             Native.ScreenToClient(child, ref screen);
@@ -347,6 +368,99 @@ internal sealed class Probe(string helperExe, string limited, string cppApps, st
             var (answer, ms) = Send(step, request);
             bool fine = answer["result"] is { } r && r["verification"]!.GetValue<string>() == "unverified" && r["note"]?.GetValue<string>().Contains(about) == true;
             Report(step, fine ? null : $"no warning about \"{about}\": {Answered(answer)}", "unverified, with a warning", ms);
+        }
+
+        /// <summary>
+        /// The pressed button makes the app take the front a moment later.
+        /// `back`: the person's window has it again soon and keeps it.
+        /// Otherwise the person pressed Alt just then, and it stays.
+        /// </summary>
+        public void Takes(string step, string button, bool back, int times = 1) => Takes(step, button, back, person, () => { if (!back) Native.PressAlt(); return true; }, times);
+
+        /// <summary>An action that sends nothing must not end the watch over the one before.</summary>
+        public void TakesAfterRefusal(string step, string button) =>
+            Takes(step, button, true, person, () => Send(step, Click("right")).Answer["error"] != null);
+
+        /// <summary>The person is in the app now; another action must not pull them out.</summary>
+        public void StaysAfterTheNextAction(string step)
+        {
+            bool before = Native.GetForegroundWindow() == window;
+            var (answer, ms) = Send(step, ClickIndex("button Raise"));
+            Thread.Sleep(StayMs);
+            string? wrong = !before ? "the person was not in the app, so nothing was tested"
+                : answer["result"] == null ? $"refused: {Answered(answer)}"
+                : Native.GetForegroundWindow() != window ? "the person was taken out of the window they went to"
+                : null;
+            Report(step, wrong, "left in front", ms);
+        }
+
+        /// <summary>The person goes to `other` with Alt+Tab before the app takes the front: `other` gets it back, not their first window.</summary>
+        public void TakesAfterAltTab(string step, string button, int afterMs, nint other)
+        {
+            // Alt+Tab goes to the window that was in front before this one.
+            PutInFront(other);
+            PutInFront(person);
+            Takes(step, button, true, other, () =>
+            {
+                Thread.Sleep(afterMs);
+                Native.AltTab();
+                return Wait.Until(() => Native.GetForegroundWindow() == other, 700);
+            });
+            PutInFront(person);
+        }
+
+        /// <summary>The person works in another window of the agent's program, as with two browser windows.</summary>
+        public void TakesFromItsOtherWindow(nint second)
+        {
+            PutInFront(second);
+            Takes("opens a window while the person is in another one of this program", "Loose", true, second, () => true);
+            Takes("the same, but the person pressed Ctrl just then, as in Ctrl+N", "Loose", false, second, () => { Native.PressCtrl(); return true; });
+            PutInFront(person);
+        }
+
+        /// <summary>
+        /// As a switch of the person's, with a press before it. Windows lets
+        /// only the program that sent the last input do this, and the person
+        /// types all the time: hence again until it works.
+        /// </summary>
+        private static void PutInFront(nint window)
+        {
+            bool there = Wait.Until(() =>
+            {
+                if (Native.GetForegroundWindow() == window) return true;
+                Native.PressAlt();
+                Native.TakeFront(window);
+                return Native.GetForegroundWindow() == window;
+            }, 3_000);
+            if (!there) throw new InvalidOperationException($"\"{Native.Title(window)}\" did not come to the front");
+        }
+
+        private void Takes(string step, string button, bool back, nint owner, Func<bool> meanwhile, int times = 1)
+        {
+            int had = Lines().Length;
+            var (answer, _) = Send(step, ClickIndex($"button {button}"));
+            string? wrong = meanwhile() ? null : $"the step before it did not work, in front is \"{Native.Title(Native.GetForegroundWindow())}\", so nothing was tested";
+            long ms = 0;
+            if (answer["result"] == null) wrong = $"refused: {Answered(answer)}";
+            if (wrong != null)
+            {
+                Report(step, wrong, "", 0);
+                return;
+            }
+            if (!Wait.Until(() => Lines().Length >= had + times, ReactMs) || Lines()[had..].Count(l => l == "T") != times) wrong = "the app did not get the front, so nothing was tested";
+            else
+            {
+                var clock = Stopwatch.StartNew();
+                bool returned = Wait.Until(() => Native.GetForegroundWindow() == owner, BackMs);
+                ms = clock.ElapsedMilliseconds;
+                if (returned != back) wrong = back ? $"the front did not go back; it is with \"{Native.Title(Native.GetForegroundWindow())}\"" : "the front was taken from the window the person went to or opened";
+                else if (back)
+                {
+                    Thread.Sleep(StayMs);
+                    if (Native.GetForegroundWindow() != owner) wrong = "the front went back, but did not stay";
+                }
+            }
+            Report(step, wrong, back ? "the window the person was in got the front back" : "left in front", ms);
         }
 
         /// <summary>With "Any time" main sends no `neverFront`, and nothing new may happen in the background.</summary>

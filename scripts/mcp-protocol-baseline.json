@@ -3,7 +3,7 @@
   "profiles": {
     "full": {
       "maxListBytes": 86000,
-      "wireResultSha256": "707d60ca0fe23d63b46f6f2e2a54afadacd3a30e6c0a335799bf915dc07f4e27",
+      "wireResultSha256": "f1a361c997d77460112026855680da01c77059e5b9a4dda8418eeddadb846401",
       "instructionSha256": "6e09a08a7038bb08f49484e3a98020ef6a35efebbebc39d33f9a514b71e7c7c1",
       "toolNames": [
         "browser_open",
@@ -219,9 +219,9 @@
   },
   "botProfiles": {
     "lead": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "cc97e0a3d125b43ec06ec5553de7d470ce83afa27539b9d837fecc6b2443f4ef",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 43200,
+      "wireResultSha256": "961e92b13ad7cd8479ca7db85609416edfb8e6230fac7e8a9dc0afb74e8906c5",
+      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -252,6 +252,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -266,9 +267,9 @@
       ]
     },
     "triage": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "cc97e0a3d125b43ec06ec5553de7d470ce83afa27539b9d837fecc6b2443f4ef",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 43200,
+      "wireResultSha256": "961e92b13ad7cd8479ca7db85609416edfb8e6230fac7e8a9dc0afb74e8906c5",
+      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -299,6 +300,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -313,9 +315,9 @@
       ]
     },
     "verifier": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "cc97e0a3d125b43ec06ec5553de7d470ce83afa27539b9d837fecc6b2443f4ef",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 43200,
+      "wireResultSha256": "961e92b13ad7cd8479ca7db85609416edfb8e6230fac7e8a9dc0afb74e8906c5",
+      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -346,6 +348,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -360,9 +363,9 @@
       ]
     },
     "maintainer": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "cc97e0a3d125b43ec06ec5553de7d470ce83afa27539b9d837fecc6b2443f4ef",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 43200,
+      "wireResultSha256": "961e92b13ad7cd8479ca7db85609416edfb8e6230fac7e8a9dc0afb74e8906c5",
+      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -393,6 +396,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -407,9 +411,9 @@
       ]
     },
     "moa": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "cc97e0a3d125b43ec06ec5553de7d470ce83afa27539b9d837fecc6b2443f4ef",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 43200,
+      "wireResultSha256": "961e92b13ad7cd8479ca7db85609416edfb8e6230fac7e8a9dc0afb74e8906c5",
+      "instructionSha256": "96cb344b8bb345155294294ee1733c56fec1e1e8a2490237b7e5438093ce2bf7",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -440,6 +444,7 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
         "look_suggest",
         "worker_resume",
         "worker_message",

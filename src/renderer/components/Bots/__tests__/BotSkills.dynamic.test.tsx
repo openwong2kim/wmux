@@ -72,6 +72,7 @@ describe('BotSkills', () => {
           { name: 'report', state: 'approved', version: '1.0.0', updatedAt: 1 },
           { name: 'triage', state: 'approved', version: '1.0.0', changed: true, updatedAt: 1 },
           { name: 'login', state: 'approved', version: '1.0.0', holdsKey: true, updatedAt: 1 },
+          { name: 'state', state: 'approved', version: '1.0.0', notForWorkers: true, updatedAt: 1 },
           { name: 'denied', state: 'archived', updatedAt: 1 },
         ],
       }),
@@ -85,6 +86,8 @@ describe('BotSkills', () => {
     expect(host.querySelector('[data-testid="bot-skill-open-denied"]')).toBeNull();
     // One that holds a stored key says so, on its own row only.
     expect([...host.querySelectorAll('[data-testid^="bot-skill-holds-key-"]')].map((e) => [e.getAttribute('data-testid'), e.getAttribute('title')])).toEqual([['bot-skill-holds-key-login', 'bots.skills.holdsKeyHint']]);
+    // So does one its workers get no copy of.
+    expect([...host.querySelectorAll('[data-testid^="bot-skill-not-for-workers-"]')].map((e) => [e.getAttribute('data-testid'), e.getAttribute('title')])).toEqual([['bot-skill-not-for-workers-state', 'bots.skills.notForWorkersHint']]);
     await click('bot-skill-open-report');
     expect(document.querySelector('[data-skill-file="SKILL.md"]')?.textContent).toBe(text);
     expect(document.querySelector('[data-skill-file="notes.md"]')?.textContent).toBe('n');

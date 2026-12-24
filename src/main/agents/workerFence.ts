@@ -27,7 +27,7 @@ import { WORKER_FENCE_FILE_ALLOW_RULE, WORKER_FENCE_REFUSED_PERMISSION_KEYS, WOR
 import { splitModelEnvMarker } from '../../shared/workerLaunch';
 import { WRAPPER_STEMS } from '../../shared/paneFence';
 import { botSandboxDenyRead, type BotSandboxInput } from '../factory/botExecSandbox';
-import { botWorkRoot } from '../factory/botWorkFolder';
+import { botWorkRoots } from '../factory/botWorkFolder';
 import { WORKER_GATE_TIMEOUT_S } from './workerToolGate';
 
 // ── The credential set ───────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ export function workerFenceCredentialPaths(input: BotSandboxInput): string[] {
     if (p !== path.join(home, '.claude')) out.add(path.join(p, '.claude.json'));
   }
   // What bots keep for the owner is theirs and the owner's.
-  out.add(botWorkRoot(home));
+  for (const root of botWorkRoots(home)) out.add(root);
   return [...out];
 }
 
