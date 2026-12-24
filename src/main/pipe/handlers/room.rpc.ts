@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
-import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal } from '../../factory/conversationMarks';
+import { cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -743,7 +743,10 @@ async function onceMarked<T>(botId: string, result: T): Promise<T | FactoryRefus
 
 /** Set the marks reading these cards brings on the bot's conversation, before
  *  they are returned to it. */
-function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, cards: T[]): T[] {
+function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]): T[] {
+  // A bot whose engine searches the web by itself reads none that hold a
+  // signed-in task's data (webApart.ts).
+  const cards = signedInStaysOut(botId) ? all.filter((c) => cardMarkNews(botId, c.marks) !== 'signedIn') : all;
   for (const c of cards) {
     const news = cardMarkNews(botId, c.marks);
     if (news) markConversation(botId, news);

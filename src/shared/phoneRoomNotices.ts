@@ -126,6 +126,15 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // A task's end (roomWriter.ts).
   'task.done': titled('task.done', { title: 'string' }),
   'task.reported': titled('task.reported', { title: 'string' }),
+  // What a bot that goes to the web by itself is not given (webApart.ts): the
+  // report of a task that used a signed-in connection is the card's body.
+  'task.apart': titled('task.apart', { title: 'string' }),
+  'task.apartEmpty': titled('task.apartEmpty', { title: 'string' }),
+  'task.apartWaiting': titled('task.apartWaiting', { title: 'string' }),
+  'task.apartUnknown': titled('task.apartUnknown'),
+  'wake.apart': titled('wake.apart', { bot: 'string' }),
+  // Workers that waited for a slot, of a routine paused or removed since (routineRuns.ts).
+  'routine.workersDropped': titled('routine.workersDropped', { bot: 'string' }),
   'task.failed': titled('task.failed', { title: 'string' }),
   'task.cancelled': titled('task.cancelled', { title: 'string' }),
   'task.stoppedByOwner': titled('task.stoppedByOwner', { title: 'string' }),

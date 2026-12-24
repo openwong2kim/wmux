@@ -80,7 +80,8 @@ export function factFromBusEvent(
       workspaceId: task.ownerWorkspaceId,
       ref: { ptyId: ev.ptyId, taskId: task.id, botId },
       actor: { kind: 'system' },
-      payload: { taskWorkspaceId: ev.workspaceId, agent: ev.agent, source: ev.source, ...originThread(task), ...(stoppedAfter ? { stoppedAfter: cap(stoppedAfter, TEXT_CAP) } : {}) },
+      // What a signed-in task's worker was doing is no fact's to tell.
+      payload: { taskWorkspaceId: ev.workspaceId, agent: ev.agent, source: ev.source, ...originThread(task), ...(stoppedAfter && !taskSignedIn(task) ? { stoppedAfter: cap(stoppedAfter, TEXT_CAP) } : {}) },
     };
   }
   return null;

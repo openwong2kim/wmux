@@ -158,6 +158,7 @@ import { getBotRuntime } from '../../factory/BotRuntime';
 import { botResearchRoot } from '../../factory/botFolderPath';
 import { getWmuxDir } from '../../../daemon/config';
 import { RESEARCH_PRESET } from '../../../shared/ledger';
+import type { RoutineRun } from '../../../shared/wake';
 import type { BaseGate } from '../../worktask/TaskGateRunner';
 import { repoBaseGate } from '../../factory/verifyPreset';
 
@@ -170,6 +171,7 @@ import { parseRemoteKey } from '../../github/PrProvider';
 import { originUrlRepoKey, readRawOriginUrl } from '../../worktask/workerGit';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { getBotFanoutReceipts } from '../../factory/botFanoutReceipts';
+import { routineRunRefusal } from '../../factory/routineRuns';
 import { noticeWorkerStarts, plainStartFailure, type BotWorkerStartOutcome } from '../../factory/botNotices';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, runningWakeTainted } from '../../factory/wakeTaint';
 import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/roomWriter';
@@ -822,6 +824,11 @@ export interface FanOutBotPort {
    *  fan-out's wake names the one that asked for it (when it was kept).
    *  Absent: not known. */
   currentWakeKind?(botId: string): HeldWakeKind | null;
+  /** The routine run whose own conversation the bot's turn is, or null: what
+   *  it starts reports back into such a one (LedgerDispatch.routineRun). */
+  currentRoutineRun?(botId: string): RoutineRun | null;
+  /** Why wake `wakeId` of such a run starts `n` more tasks not at all, or null. */
+  routineRunRefusal?(botId: string, run: RoutineRun, wakeId: string, n: number): string | null;
   /** Whether wake `wakeId` is guest-sourced or of unknown provenance
    *  (factory/wakeTaint.ts guestOfWake). Such a wake starts no workers. */
   wakeGuestSourced(botId: string, wakeId: string): boolean;
@@ -997,6 +1004,8 @@ function defaultBotPort(): FanOutBotPort | null {
       if (!item || item.id !== runtime.currentTurn(botId)?.wakeId) return null;
       return item.reason.kind === 'held_fanout' ? item.reason.wakeKind ?? null : item.reason.kind;
     },
+    currentRoutineRun: (botId) => runtime.currentRoutineRun(botId),
+    routineRunRefusal: (botId, run, wakeId, n) => routineRunRefusal(botId, run, wakeId, n, openBotWorkers(botId).botStarting ?? 0),
     wakeGuestSourced: (_botId, wakeId) => guestOfWake(wakeId) !== false,
     // The same wake as the turn's: a wake that ended between the two reads has no handoff.
     currentWakeHandoff: (botId) => {
@@ -1702,6 +1711,7 @@ export function registerFanOutRpc(
     let botWakeOwnTainted = false;
     // The reason kind of that wake (a held fan-out's: the asking one's).
     let botWakeKind: HeldWakeKind | null = null;
+    let botRoutineRun: RoutineRun | undefined;
     // The handoff that wake delivers: its tasks' wakes answer it.
     let botWakeHandoff: string | undefined;
     // Where the bot was talking when it asked (general included): how its
@@ -1764,6 +1774,7 @@ export function registerFanOutRpc(
       botWakeTainted = botWakeOwnTainted || (deps.conversationTainted ?? conversationTainted)(bot.botId) !== false;
       botWakeKind = botPort.currentWakeKind?.(bot.botId) ?? null;
       botWakeHandoff = botPort.currentWakeHandoff?.(bot.botId) ?? undefined;
+      botRoutineRun = botPort.currentRoutineRun?.(bot.botId) ?? undefined;
       const ordinal = /^wake:.+:([1-9][0-9]*)$/.exec(callerKey)?.[1];
       if (!ordinal || Number(ordinal) > BOT_FANOUTS_PER_WAKE_MAX || callerKey !== botFanoutIdempotencyKey(wakeId, Number(ordinal))) {
         return deny(
@@ -2078,10 +2089,13 @@ export function registerFanOutRpc(
       ...(botWakeHandoff ? { handoffId: botWakeHandoff } : {}),
       ...(gatewayConnectors.length > 0 && botWakeKind ? { wakeKind: botWakeKind } : {}),
       askedBy: botWakeId,
+      ...(botRoutineRun ? { routineRun: botRoutineRun } : {}),
     } : undefined;
     const requested = bot ? heldFanoutFingerprint(heldFanoutArgs(params)) : undefined;
     const before = bot && requested ? botPort?.fanoutBefore?.(bot.botId, requested) ?? null : null;
     if (before) return deny('FAILED_PRECONDITION', `task.fanout.start: ${before}`);
+    const runRefusal = bot && botRoutineRun && !workflow ? botPort?.routineRunRefusal?.(bot.botId, botRoutineRun, botWakeId, parsed.titles.length) ?? null : null;
+    if (runRefusal) return deny('FAILED_PRECONDITION', `task.fanout.start: ${runRefusal}`);
 
     // ── Global caps (live + rolling hour), reserved in this same tick ────
     // Over a cap is a refusal, never a queued prompt: with approval off by
@@ -2376,6 +2390,8 @@ export function registerFanOutRpc(
       ...(checkout ? { checkout } : {}),
       ...(bot && botWakeThread ? { threadId: botWakeThread } : {}),
       ...(bot && botWakeHandoff ? { handoffId: botWakeHandoff } : {}),
+      // A workflow goes on in the bot's own conversation, step after step.
+      ...(bot && botRoutineRun && !workflow ? { routineRun: botRoutineRun } : {}),
       ...(bot && workflow ? { workflow: { id: workflow.id, step: workflow.step }, ...(workflow.baseSha ? { workflowBaseSha: workflow.baseSha } : {}) } : {}),
       // The repository a bot's code task runs in: a merged PR ends only a task
       // of its own repository (factory/taskGate.ts), whatever the bot's

@@ -813,7 +813,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the commands switch with its log and rules, Search the web (a switch, on a
   bot on Claude only, on for a new bot; off, its hint starts with one line
   that offers it; its hint says that queries leave this computer and the
-  limits, the rest behind Show more), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
+  limits, the rest behind Show more; a bot on Hermes goes online by itself,
+  so words stand where the switch would, and one from before its web use was
+  marked gets one button for that, confirmed in place, with no way back), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,

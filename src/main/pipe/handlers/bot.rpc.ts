@@ -28,12 +28,14 @@
 import { poolReserveHeldForWorkspace } from '../../worktask/fanoutAccountPool';
 import path from 'node:path';
 import type { RpcContext, RpcMethod } from '../../../shared/rpc';
-import { BOT_EVENT, BOT_ID_RE, BOT_IDENTITY_SLOTS, BOT_JOB_MAX, BOT_RPC, type BotProfile, type BotStatus } from '../../../shared/bot';
+import { botWebApart, BOT_EVENT, BOT_ID_RE, BOT_IDENTITY_SLOTS, BOT_JOB_MAX, BOT_RPC, type BotProfile, type BotStatus } from '../../../shared/bot';
 import type { FactoryRefusal } from '../../../shared/botSurface';
 import { parseThreadId, type ThreadId } from '../../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
 import { BotStore, botsFilePath, setBotStore } from '../../factory/botStore';
 import { GuestWorkspaceStore, crossesGuestBoundary, expectGuestWorkspaces, guestWorkspacesPath, setGuestWorkspaceStore } from '../../factory/guestWorkspaces';
+import type { RoutineRun } from '../../../shared/wake';
+import { tasksOfRun } from '../../factory/routineRuns';
 import { WakeQueue, wakeQueuePath, setWakeQueue } from '../../factory/wakeQueue';
 import { FactorySettingsStore, factorySettingsPath, onFactorySettingsChanged, setFactorySettingsStore } from '../../factory/factorySettings';
 import { BotRuntime, BotSessionStore, botSessionsPath, setBotRuntime } from '../../factory/BotRuntime';
@@ -70,7 +72,7 @@ import { noteBotSetChanged } from '../../phone/BotPromptPushFeed';
 import { usageReserveHoldForWorkspace } from '../../usage/usageReserve';
 import { agentRow } from '../../../shared/agentIdentity';
 
-type Refusal = FactoryRefusal<'not_authorized' | 'not_started' | 'invalid_argument' | 'not_found' | 'not_running' | 'too_many_bots' | 'dropped' | 'not_owner_words' | 'not_a_repo' | 'repo_untrusted' | 'no_remote' | 'repo_mismatch' | 'stop_failed'>;
+type Refusal = FactoryRefusal<'not_authorized' | 'not_started' | 'invalid_argument' | 'not_found' | 'not_running' | 'too_many_bots' | 'dropped' | 'not_owner_words' | 'not_a_repo' | 'repo_untrusted' | 'no_remote' | 'repo_mismatch' | 'stop_failed' | 'not_saved'>;
 
 function refuse(code: Refusal['code'], message: string): Refusal {
   return { ok: false, code, message };
@@ -442,6 +444,17 @@ export function registerBotRpcHandlers(
       // A repository a bot of the workspace already held is not newly chosen:
       // the bots without one were left so by the owner and stay so.
       const heldBefore = workspaceBotsRepo(l.store, l.store.get(botId)?.workspaceId) !== null;
+      // From now on a Hermes bot's web use is marked (webApart.ts): what its
+      // conversation read before is not known, so that is marked first.
+      const cur = l.store.get(botId);
+      if (patch.web === true && cur && cur.web !== true && botWebApart({ engine: cur.engine, web: true })) {
+        try {
+          await l.runtime.markOwnConversation(botId);
+        } catch (err) {
+          console.warn(`[factory] ${botId}: its conversation could not be marked: ${String(err)}`);
+          return refuse('not_saved', 'wmux could not save this bot\'s conversation, so nothing changed; try again');
+        }
+      }
       const r = l.store.update(botId, patch);
       if (!r.ok) return refuse(r.code, r.message);
       l.runtime.profileChanged(botId);
@@ -550,6 +563,12 @@ export function registerBotRpcHandlers(
   });
 }
 
+/** The routine run a task fact's task was started in, or null. */
+function runOfTaskFact(factId: string): RoutineRun | null {
+  const taskId = taskIdOfFactId(factId);
+  return (taskId && getTaskLedger().get(taskId)?.dispatch?.routineRun) || null;
+}
+
 /** A task's ledger row as a wake reports it (exported for tests). */
 export function taskSummaries(taskIds: readonly string[]): WakeTaskSummary[] {
   const ledger = getTaskLedger();
@@ -582,22 +601,25 @@ export function taskSummaries(taskIds: readonly string[]): WakeTaskSummary[] {
  * a task the bot started whose row still reads done (review_requested or
  * completed) and was last written by its worker or the system, not by the
  * bot settling it. The files are read from the task's own folder, as its
- * mission names it (reportFiles).
+ * mission names it (reportFiles). `forOwner`: for the owner's own card
+ * (webApart.ts): whatever fact tells of the task and whoever settled it, and
+ * every file.
  */
 export async function wakeTaskFiles(
   botId: string,
   factIds: readonly string[],
   folders: ReturnType<typeof getTaskFolderPorts> = getTaskFolderPorts(),
+  forOwner = false,
 ): Promise<Map<string, WakeTaskFiles>> {
   const out = new Map<string, WakeTaskFiles>();
   if (!folders) return out;
   const ledger = getTaskLedger();
   const rows: LedgerEntry[] = [];
   for (const id of factIds) {
-    const taskId = id.startsWith('task.done:') ? taskIdOfFactId(id) : null;
+    const taskId = forOwner || id.startsWith('task.done:') ? taskIdOfFactId(id) : null;
     const row = taskId ? ledger.get(taskId) : undefined;
     if (!row || row.dispatch?.origin.kind !== 'bot' || row.dispatch.origin.botId !== botId) continue;
-    if ((row.status !== 'review_requested' && row.status !== 'completed') || row.updatedBy?.kind === 'brain') continue;
+    if ((row.status !== 'review_requested' && row.status !== 'completed') || (!forOwner && row.updatedBy?.kind === 'brain')) continue;
     if (!rows.includes(row)) rows.push(row);
   }
   const byOwner = new Map<string, Map<string, TaskMission> | null>();
@@ -605,7 +627,7 @@ export async function wakeTaskFiles(
     if (!byOwner.has(row.ownerWorkspaceId)) byOwner.set(row.ownerWorkspaceId, await folders.missions(row.ownerWorkspaceId).catch(() => null));
     const mission = byOwner.get(row.ownerWorkspaceId)?.get(row.id);
     if (!mission || mission.detached === true || !taskFolderKind(mission.folder, mission.branch, botId, folders.roots)) continue;
-    const { files, leftOut } = reportFiles(row, mission.folder, ROOM_FILE_LIMITS.PER_CARD);
+    const { files, leftOut } = reportFiles(row, mission.folder, forOwner ? Infinity : ROOM_FILE_LIMITS.PER_CARD);
     if (files.length === 0) continue;
     out.set(row.id, { files, ...(leftOut > 0 ? { filesLeftOut: leftOut } : {}), ...(row.dispatch?.threadId ? { threadId: row.dispatch.threadId } : {}) });
   }
@@ -661,6 +683,7 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
       const queue = new WakeQueue(wakeQueuePath(wmuxDir), {
         isBotEnabled: (botId) => store.get(botId)?.enabled === true,
         botWorkspace: (botId) => store.get(botId)?.workspaceId ?? null,
+        runOfFact: runOfTaskFact,
         // A held fan-out's wake that ends, unbooked, hands its slot back.
         onChange: () => {
           runtime?.kick();
@@ -709,7 +732,9 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
         engines: opts.engines ?? createDefaultBotEngineFactory(),
         wmuxDir,
         resolveTasks: taskSummaries,
-        resolveTaskFiles: (botId, factIds) => wakeTaskFiles(botId, factIds),
+        runTasks: tasksOfRun,
+        runOfFact: runOfTaskFact,
+        resolveTaskFiles: (botId, factIds, forOwner) => wakeTaskFiles(botId, factIds, undefined, forOwner),
         onStatus: (status: BotStatus) => send({ type: 'bot.status', status }),
         workerLoad: (botId) => {
           const open = openBotWorkers(botId);

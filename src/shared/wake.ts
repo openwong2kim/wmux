@@ -9,6 +9,19 @@
 import type { BotTrigger } from './bot';
 import type { ThreadId } from './room';
 
+/** One run of a routine that has a conversation of its own: the routine and
+ *  the wake that ran it. What such a run starts carries it, so that its
+ *  results come back into a conversation of their own too (BotRuntime.ts). */
+export interface RoutineRun { routineId: string; wakeId: string }
+
+const RUN_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
+
+export function sanitizeRoutineRun(raw: unknown): RoutineRun | undefined {
+  const r = raw as Partial<RoutineRun> | null | undefined;
+  return typeof r?.routineId === 'string' && RUN_ID.test(r.routineId) && typeof r.wakeId === 'string' && RUN_ID.test(r.wakeId)
+    ? { routineId: r.routineId, wakeId: r.wakeId } : undefined;
+}
+
 export type WakeReason =
   | { kind: 'facts'; factIds: string[]; trigger: BotTrigger }
   | { kind: 'handoff'; handoffId: string }
@@ -56,7 +69,7 @@ export type WakeReason =
    *  guest provenance (wakeTaint.ts); absent reads as unknown unless clean.
    *  `wakeKind`: a signed-in request's (fanout.rpc.ts), the reason kind of
    *  the wake that asked for it. */
-  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedBy?: string }
+  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedBy?: string; routineRun?: RoutineRun }
   /** An outside agent's message named this bot (shared/guestBots.ts):
    *  `cardId` is its `guest` card, `text` what it said (redacted). Always
    *  tainted (wakeTaint.ts): nothing this wake starts merges without the

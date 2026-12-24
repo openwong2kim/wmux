@@ -172,6 +172,14 @@ export function isHermesEngine(engine: BotEngine | undefined): boolean {
   return engine?.kind === 'acp' && engine.preset === 'hermes';
 }
 
+/** A bot on wmux's Hermes whose web use marks its conversation (BotProfile.web
+ *  set: every new one, and one whose owner asked for it). Its engine goes to
+ *  the web without asking wmux, so a signed-in task's data stays out of it
+ *  (main/factory/webApart.ts). Pure. */
+export function botWebApart(bot: { engine: BotEngine; web?: boolean } | null | undefined): boolean {
+  return !!bot && bot.web === true && isHermesEngine(bot.engine) && !isOwnHermesEngine(bot.engine);
+}
+
 /** The agent CLI the default engine runs (claude-sdk spawns Claude Code): a
  *  new bot's turns need this agent ready. */
 export const DEFAULT_BOT_ENGINE_AGENT: AgentId = 'claude';
