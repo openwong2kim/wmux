@@ -16,10 +16,6 @@
 import { memo, useEffect, useRef } from 'react';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
-import { botOfBrowserPartition } from '../../../shared/botBrowser';
-import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
-import { UNSEEN_LIVE_STYLE } from '../../utils/unseenLive';
-import { useBrowserTaskOpen, useOpenBrowserTasks } from '../../hooks/useOpenBrowserTasks';
 import PaneContainer from '../Pane/PaneContainer';
 import { ALL_PANE_CORNERS } from '../Pane/paneCorners';
 import { multiviewGridStyle, type MultiviewArrangement } from '../../utils/multiviewGrid';
@@ -54,19 +50,12 @@ export const WorkspaceSlot = memo(function WorkspaceSlot({
   /** A rail page covers this (active) slot. See `selectRailCovered`. */
   railCovered?: boolean;
 }) {
-  const shown = isActive && !railCovered;
-  // A bot's worker clicks and types in its tab while nobody looks at this
-  // workspace (UNSEEN_LIVE_STYLE).
-  const taskOpen = useBrowserTaskOpen(workspace.id);
-  const keepsLayout = !shown && taskOpen && holdsBotTab(workspace);
   return (
     <div
-      inert={keepsLayout || undefined}
       style={{
         position: 'absolute',
         inset: 0,
-        display: shown || keepsLayout ? 'flex' : 'none',
-        ...(keepsLayout ? UNSEEN_LIVE_STYLE : {}),
+        display: isActive && !railCovered ? 'flex' : 'none',
         flexDirection: 'column',
       }}
     >
@@ -80,11 +69,6 @@ export const WorkspaceSlot = memo(function WorkspaceSlot({
     </div>
   );
 });
-
-/** Whether a workspace holds a tab of a bot's own browser profile. */
-function holdsBotTab(ws: Workspace): boolean {
-  return getWorkspaceLeafPanes(ws).some((leaf) => leaf.surfaces.some((s) => botOfBrowserPartition(s.browserPartition) !== null));
-}
 
 /** One multiview grid tile. Memoized on the SAME terms as WorkspaceSlot so
  *  metadata churn re-renders only the changed tile (eng review — the multiview
@@ -220,7 +204,6 @@ export function WorkspaceViewport() {
   const workspaces = useStore((s) => s.workspaces);
   const activeWorkspaceId = useStore((s) => s.activeWorkspaceId);
   const multiviewIds = useStore((s) => s.multiviewIds);
-  const openBrowserTasks = useOpenBrowserTasks();
   const multiviewArrangement = useStore((s) => s.multiviewArrangement);
   // Cold-park (TASK-9): parked ids render a placeholder instead of PaneContainer.
   const parkedWorkspaceIds = useStore((s) => s.parkedWorkspaceIds);
@@ -263,8 +246,6 @@ export function WorkspaceViewport() {
         className="flex-1 min-h-0"
         style={{
           display: 'grid',
-          // Holds the hidden slots below, which are out of the grid's flow.
-          position: 'relative',
           // Track count comes from `tiles`, not `multiviewIds` — an id whose
           // workspace is gone is filtered out above, and counting it would
           // leave an empty column in the grid.
@@ -285,10 +266,6 @@ export function WorkspaceViewport() {
             hostedElsewhere={ws.id === hostedId}
             railCovered={railCovered}
           />
-        ))}
-        {/* No other workspace is mounted here, but a bot's worker goes on in its tab. */}
-        {workspaces.filter((ws) => !multiviewIds.includes(ws.id) && openBrowserTasks.has(ws.id) && holdsBotTab(ws)).map((ws) => (
-          <WorkspaceSlot key={ws.id} workspace={ws} isActive={false} parked={parkedWorkspaceIds[ws.id] === true} />
         ))}
       </div>
     );

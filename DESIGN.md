@@ -776,7 +776,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   While the bots are paused nothing waits (nothing can be answered).
   A worker whose browser help request is open (a payment, a sign-in) is one of
   these rows, in the request's words, not cut, with one primary button, Open
-  the page: it goes to that browser tab on Workspaces. The same row sits above
+  the page: it opens the page in its window. The same row sits above
   the message box in the bot's 1:1.
 - **Chat:** a centred name pill (avatar, name, presence; a group's bot
   count) in the chat's 44px header row, the messages under it with no rule
@@ -1179,6 +1179,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   again" line, so the card reads as done and takes no second use; a refusal
   shows main's reason in red under the button. A Bots conversation shown
   read-only (the bots are off) does not draw the button.
+- **A bot held back in its conversation:** after a turn in which a bot was
+  refused something because its conversation has read outside text or
+  signed-in data, one system card says so and takes one secondary **Run it in
+  a new conversation** under the text. It sends the owner's message again,
+  photos with it, to a new conversation; the card then reads "Sent again" and
+  takes no second press. No card when a new conversation would be held back
+  the same way. Refusals and read-only as for Run again above.
 - **Working rail (owner decision 2026-10-14):** what is happening now sits
   in one rail right above the composer, never at the end of the history.
   Each bot whose turn runs, on one line: a steady 6px muted dot, "<name>
@@ -2500,6 +2507,18 @@ A pane is a terminal column plus, when it needs one, a work area.
   strip and draw in the left column. Browser, editor, preview, diff and board
   tabs are work surfaces and draw in the work area on the right. A pane holding only one
   kind draws it across the whole pane under one strip, as before.
+- **A bot's browser tab holds no page.** Its area shows one line (who has
+  the page now: the bot, or the person), the address and Open the page
+  (secondary); its row shows the address and Stop / Take
+  over, nothing that acts on a page. Open the page brings the page up in a
+  window of its own, under a 44px bar on `--bg-mantle`: the address with its
+  host in the main text colour and never the page's title, "You have this
+  page. The bot waits." and Hand back (secondary). An open request of the
+  bot's adds a second 44px row: the red dot, its words, Cancel and Done
+  (primary). While it is open, the page's own alert or confirm is a native box
+  on that window: "<host> asks:", the page's words quoted as plain text, OK and
+  Cancel, Cancel the default. The bot is held as long as the window is open; closing it hides
+  the page, then the bot goes on.
 - **One header line.** The work strip sits on the pane header's line, split
   where the body is split: the body's separator continues up through the
   header as the seam between the two strips. Dragging the separator moves

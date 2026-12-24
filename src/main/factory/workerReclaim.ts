@@ -72,7 +72,7 @@ import { fanoutTaskShortId } from '../../shared/fanoutCallerNudge';
 import type { WorkerSlots } from './workerSlots';
 import { getAgentSlots, type AgentSlots } from './agentSlots';
 import type { BotNoticeInput } from './botNotices';
-import { signedInRefusal } from './conversationMarks';
+import { noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import { OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../shared/botBrowser';
 
 export const RECLAIMED_WORKERS_FILENAME = 'reclaimed-workers.json';
@@ -1866,6 +1866,7 @@ async function resumeOnce(
     // a wake, and a conversation, that took in no outside text.
     if (ports.gatewayTask?.(taskId) === true
       && ((ports.senderTainted?.(by.botId) ?? true) !== false || (ports.senderConversationTainted?.(by.botId) ?? true) !== false)) {
+      if (ports.senderTainted?.(by.botId) === false) noteMarkRefusal(by.botId, 'tainted');
       return refuse('not_now', 'a task with a signed-in connection resumes only from a wake and conversation that took in no outside text; the owner can resume it');
     }
     if (ports.signedInBrowserTask?.(taskId, by.botId) === true && (ports.senderTainted?.(by.botId) ?? true) !== false) {
@@ -1878,6 +1879,7 @@ async function resumeOnce(
     }
     if (text && (ports.taskTainted?.(taskId) ?? true) === false
       && ((ports.senderTainted?.(by.botId) ?? true) !== false || (ports.senderConversationTainted?.(by.botId) ?? true) !== false)) {
+      if (ports.senderTainted?.(by.botId) === false) noteMarkRefusal(by.botId, 'tainted');
       return refuse('not_now', 'a message from a wake or conversation that carried outside text goes only to a task started from outside text; resume without a message, or write it from a clean wake and conversation');
     }
     let budget: string | null = null;

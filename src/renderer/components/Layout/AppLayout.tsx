@@ -82,6 +82,7 @@ import { usePrivateBrowserCleanup } from '../../hooks/usePrivateBrowserCleanup';
 import { useResizeGuard } from '../../hooks/useResizeGuard';
 import { useApprovalInboxBridge } from '../../hooks/useApprovalInboxBridge';
 import { useBrowserHelpBridge } from '../../hooks/useBrowserHelpBridge';
+import { useBotPages } from '../../hooks/useBotPages';
 import { useUsageLimitBridge } from '../../hooks/useUsageLimitBridge';
 import { useProviderWaitBridge } from '../../hooks/useProviderWaitBridge';
 import { usePaneTreePauseBridge } from '../../hooks/usePaneTreePauseBridge';
@@ -1137,6 +1138,7 @@ export default function AppLayout() {
   // New agent sessions counted by main, toward the sidebar's star row. Taken
   // only once the saved session is restored, so loadSession cannot drop them.
   useStarPromptSessionBridge(sessionLoaded);
+  useBotPages(sessionLoaded);
   // Company seat worktrees nothing uses any more: swept once the saved
   // session is in the store (its folders are kept), and after a workspace goes.
   useCompanySeatSweep(sessionLoaded);

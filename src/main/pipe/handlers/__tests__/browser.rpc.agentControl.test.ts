@@ -294,6 +294,182 @@ describe('browser RPC — the user paused or took over the tab', () => {
   });
 });
 
+describe('an action the user stops while it runs', () => {
+  const TAB = { surfaceId: SURFACE.surfaceId, workspaceId: 'ws-a' };
+  const ENDS = ['mouseReleased', 'keyUp', 'touchEnd', 'touchCancel'];
+
+  /** Runs one action, the user acting during its `at`-th step on the page. */
+  async function run(method: string, params: Record<string, unknown>, at: number, user: (control: BrowserAgentControl) => void) {
+    const { router, control } = setup();
+    Object.assign(mockWebContents, { once: vi.fn(), off: vi.fn(), removeListener: vi.fn(), getUserAgent: () => 'UA', setUserAgent: vi.fn(), getZoomFactor: () => 1 });
+    mockWebContents.debugger.sendCommand.mockImplementation(async () => ({ result: { value: 2 } }));
+    Object.assign(mockWebContents.debugger, { on: vi.fn() });
+    await router.dispatch({ id: 'r', method: 'browser.emulate', params: { ...TAB, deviceReset: true } });
+    if (params['touch']) {
+      const preset = await router.dispatch({ id: 'p', method: 'browser.emulate', params: { ...TAB, deviceMetrics: { width: 390, height: 844, deviceScaleFactor: 3, mobile: true, hasTouch: true } } });
+      expect(preset.ok, JSON.stringify(preset)).toBe(true);
+    }
+    const inputs: string[] = [];
+    let step = 0;
+    let stoppedAt = Infinity;
+    const next = (input?: string) => {
+      if (input) inputs.push(input);
+      if (step++ === at) { stoppedAt = inputs.length; user(control); }
+    };
+    const answer = (js: string): unknown => {
+      if (js.includes('const selectors = [')) return { from: { x: 10, y: 10 }, to: { x: 200, y: 200 } };
+      if (js.includes('isContentEditable')) return 'yes';
+      if (js.includes("'paint'")) return false;
+      return true;
+    };
+    mockWebContents.debugger.sendCommand.mockImplementation((async (name: string, p: Record<string, unknown> = {}) => {
+      next(name.startsWith('Input.') ? String(p['type'] ?? name) : undefined);
+      if (name === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } };
+      if (name === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+      const js = String(p['expression'] ?? '');
+      return js.includes("'IFRAME'") ? { result: {} } : { result: { value: answer(js) } };
+    }) as never);
+    Object.assign(mockWebContents, {
+      insertText: vi.fn(async () => { next('text'); }),
+      sendInputEvent: vi.fn((e: { type: string }) => { inputs.push(e.type); }),
+      setIgnoreMenuShortcuts: vi.fn(),
+      loadURL: vi.fn(async () => { next('load'); }),
+    });
+    const { touch: _touch, ...sent } = params;
+    const res = await router.dispatch({ id: 'x', method: method as never, params: { ...TAB, ...sent } });
+    return { res, inputs, steps: step, after: inputs.slice(stoppedAt) };
+  }
+
+  it.each([
+    ['browser.click.cdp', { x: 300, y: 200 }, 'mousePressed'],
+    ['browser.click.cdp', { x: 300, y: 200, clickCount: 2 }, 'mousePressed'],
+    ['browser.click.cdp', { x: 300, y: 200, touch: true }, 'touchStart'],
+    ['browser.drag.cdp', { sourceSelector: '#a', targetSelector: '#b' }, 'mousePressed'],
+    ['browser.drag.cdp', { sourceSelector: '#a', targetSelector: '#b', touch: true }, 'touchStart'],
+    ['browser.type.cdp', { text: 'x' }, 'text'],
+    ['browser.press.cdp', { key: 'a' }, 'keyDown'],
+  ] as Array<[string, Record<string, unknown>, string]>)('%s %o: starts nothing more, whenever that is, and leaves nothing pressed', async (method, params, starts) => {
+    const whole = await run(method, params, -1, () => undefined);
+    expect(whole.res.ok, JSON.stringify(whole.res)).toBe(true);
+    expect(whole.inputs).toContain(starts);
+    for (const user of [
+      (c: BrowserAgentControl) => { c.apply(TAB.surfaceId, 'takeOver'); },
+      // Handed back at once: the action was stopped all the same.
+      (c: BrowserAgentControl) => { c.apply(TAB.surfaceId, 'stop'); c.apply(TAB.surfaceId, 'resume'); },
+    ]) {
+      for (let at = 0; at < whole.steps; at++) {
+        const { res, inputs, after } = await run(method, params, at, user);
+        // The one move a stopped drag still makes is back to where it began, right before the release.
+        const undo = method === 'browser.drag.cdp' && after.join() === 'mouseMoved,mouseReleased';
+        expect(undo ? [] : after.filter((type) => !ENDS.includes(type)), `step ${at}: ${inputs.join(' ')}`).toEqual([]);
+        const count = (type: string) => inputs.filter((i) => i === type).length;
+        expect(count('mousePressed') - count('mouseReleased'), `step ${at}: ${inputs.join(' ')}`).toBe(0);
+        expect(count('touchStart') - count('touchEnd') - count('touchCancel'), `step ${at}: ${inputs.join(' ')}`).toBe(0);
+        expect(count('keyDown') - count('keyUp')).toBe(0);
+        if (!inputs.includes(starts)) {
+          expect(res.ok, `step ${at}`).toBe(false);
+          if (!res.ok) expect(res.error).toMatch(/BROWSER_(?:USER_IN_CONTROL|AGENT_PAUSED): .*Part of/);
+        }
+      }
+    }
+  });
+
+  it('takes a stopped drag back to where it was picked up and lets go there, without a click', async () => {
+    const drag = { sourceSelector: '#a', targetSelector: '#b' };
+    const whole = await run('browser.drag.cdp', drag, -1, () => undefined);
+    const last = whole.steps - 2; // the last move, before the drop
+    await run('browser.drag.cdp', drag, last, (c) => { c.apply(TAB.surfaceId, 'takeOver'); });
+    const calls = mockWebContents.debugger.sendCommand.mock.calls as unknown as Array<[string, Record<string, unknown>]>;
+    expect(calls.slice(-4).map(([m, p]) => (m === 'Runtime.evaluate' ? String(p['expression']).slice(0, 30) : `${String(p['type'])} ${String(p['x'])},${String(p['y'])}`))).toEqual([
+      "void addEventListener('click',", 'mouseMoved 10,10', 'mouseReleased 10,10', "removeEventListener('click', w",
+    ]);
+  });
+
+  it('leaves a script that failed alone once the user has stopped the action', async () => {
+    const { router, control } = setup();
+    const executeJavaScript = vi.fn(async () => 1);
+    Object.assign(mockWebContents, { executeJavaScript });
+    mockWebContents.debugger.sendCommand.mockImplementation((async () => { control.apply(TAB.surfaceId, 'takeOver'); throw new Error('Inspected target navigated'); }) as never);
+    const res = await router.dispatch({ id: 'e', method: 'browser.evaluate', params: { ...TAB, expression: 'send()' } });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain('BROWSER_USER_IN_CONTROL');
+    expect(executeJavaScript).not.toHaveBeenCalled();
+  });
+
+  it('does not reload the page for a device reset the user stopped', async () => {
+    const reload = vi.fn();
+    Object.assign(mockWebContents, { reload });
+    const whole = await run('browser.emulate', { deviceReset: true, touch: true }, -1, () => undefined);
+    expect([whole.res.ok, reload.mock.calls.length > 0]).toEqual([true, true]);
+    reload.mockClear();
+    const { res } = await run('browser.emulate', { deviceReset: true, touch: true }, 0, (c) => { reload.mockClear(); c.apply(TAB.surfaceId, 'takeOver'); });
+    expect(res.ok).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('holds agents back, not the person: their phone still taps, types and opens pages in a tab they took over', async () => {
+    const { router, control } = setup();
+    const sent: string[] = [];
+    Object.assign(mockWebContents, { insertText: vi.fn(async () => { sent.push('text'); }), loadURL: vi.fn(async () => { sent.push('load'); }), once: vi.fn(), off: vi.fn(), removeListener: vi.fn() });
+    Object.assign(mockWebContents.debugger, { on: vi.fn() });
+    mockWebContents.debugger.sendCommand.mockImplementation((async (name: string, p: Record<string, unknown> = {}) => {
+      if (p['type'] === 'mousePressed') { sent.push('press'); control.apply(TAB.surfaceId, 'stop'); } // also during a tap
+      if (name === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } };
+      if (name === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+      return String(p['expression']).includes("'IFRAME'") ? { result: {} } : { result: { value: 'yes' } };
+    }) as never);
+    control.apply(TAB.surfaceId, 'takeOver');
+    const calls = [['browser.click.cdp', { x: 5, y: 5 }], ['browser.type.cdp', { text: 'x' }], ['browser.navigate', { url: 'https://example.com/' }]] as const;
+    for (const [method, params] of calls) {
+      const res = await router.dispatch({ id: 'p', method, params: { ...TAB, ...params } }, { operator: true, person: true });
+      expect(res.ok, `${method} ${JSON.stringify(res)}`).toBe(true);
+    }
+    expect(sent).toEqual(['press', 'text', 'load']);
+    // Any other call of the app's own, and every agent's, is held.
+    for (const [method, params] of calls) expect((await router.dispatch({ id: 'o', method, params: { ...TAB, ...params } }, { operator: true })).ok, method).toBe(false);
+  });
+
+  it('does not start a load again that the user stopped', async () => {
+    const { router, control } = setup();
+    const loadURL = vi.fn(async () => { control.apply(TAB.surfaceId, 'takeOver'); throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED' }); });
+    Object.assign(mockWebContents, { loadURL, once: vi.fn(), off: vi.fn(), removeListener: vi.fn() });
+    const res = await router.dispatch({ id: 'n', method: 'browser.navigate', params: { ...TAB, url: 'https://example.com/' } });
+    expect(loadURL).toHaveBeenCalledOnce();
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain('BROWSER_USER_IN_CONTROL');
+    expect(sendToRendererMock).not.toHaveBeenCalledWith(expect.anything(), 'browser.navigate', expect.anything());
+  });
+
+  it('a tab that registers and is taken over during the address check is not navigated', async () => {
+    const { validateResolvedNavigationUrl } = await import('../../../security/navigationPolicy');
+    const { router, control, cdp } = setup();
+    const loadURL = vi.fn(async () => undefined);
+    Object.assign(mockWebContents, { loadURL });
+    cdp.getTarget.mockReturnValue(null);
+    vi.mocked(validateResolvedNavigationUrl).mockImplementationOnce(async () => {
+      cdp.getTarget.mockReturnValue(SURFACE);
+      control.apply(TAB.surfaceId, 'takeOver');
+      return { valid: true } as never;
+    });
+    const res = await router.dispatch({ id: 'n', method: 'browser.navigate', params: { ...TAB, url: 'https://example.com/' } });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain('BROWSER_USER_IN_CONTROL');
+    expect(loadURL).not.toHaveBeenCalled();
+  });
+
+  it('loads no page over the one the user took', async () => {
+    const { validateResolvedNavigationUrl } = await import('../../../security/navigationPolicy');
+    const { router, control } = setup();
+    Object.assign(mockWebContents, { loadURL: vi.fn(async () => undefined) });
+    vi.mocked(validateResolvedNavigationUrl).mockImplementationOnce(async () => { control.apply(TAB.surfaceId, 'takeOver'); return { valid: true } as never; });
+    const res = await router.dispatch({ id: 'n', method: 'browser.navigate', params: { ...TAB, url: 'https://example.com/' } });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain('BROWSER_USER_IN_CONTROL');
+    expect((mockWebContents as unknown as { loadURL: ReturnType<typeof vi.fn> }).loadURL).not.toHaveBeenCalled();
+    expect(sendToRendererMock).not.toHaveBeenCalledWith(expect.anything(), 'browser.navigate', expect.anything());
+  });
+});
+
 describe('untilAborted', () => {
   it('removes its abort listener whichever side wins', async () => {
     const controller = new AbortController();

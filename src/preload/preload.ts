@@ -51,6 +51,7 @@ import {
   type BrowserAgentControlState,
   type LentLiveTab,
 } from '../shared/browserAgentControl';
+import { BOT_PAGES_IPC, type BotPageLook, type BotPageState, type BotTab } from '../shared/botPages';
 import {
   BROWSER_POLICY_IPC,
   type BrowserPolicyReadResult,
@@ -1404,15 +1405,6 @@ const electronAPI = {
     // Private tabs: wipe the shared in-memory session once the last one closes.
     clearPrivateSession: (): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('browser:clear-private-session'),
-    // A bot's own tab waits for main's bot list before its page is made.
-    botTabsReady: (): Promise<void> => ipcRenderer.invoke('browser:bot-tabs-ready'),
-    // The workspaces whose bot browser task is open.
-    openBotTasks: (): Promise<string[]> => ipcRenderer.invoke('browser:open-bot-tasks'),
-    onOpenBotTasks: (callback: (workspaceIds: string[]) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, ids: string[]) => callback(ids);
-      ipcRenderer.on('browser:open-bot-tasks', listener);
-      return () => { ipcRenderer.removeListener('browser:open-bot-tasks', listener); };
-    },
     // A bot's own browser profile: close its tabs and remove what it holds.
     clearBotData: (botId: string): Promise<{ ok: true } | { ok: false; error: string }> =>
       ipcRenderer.invoke('browser:clear-bot-data', botId),
@@ -1485,6 +1477,17 @@ const electronAPI = {
       const listener = (_e: Electron.IpcRendererEvent, surfaceId: string) => callback(surfaceId);
       ipcRenderer.on('browser:wake', listener);
       return () => { ipcRenderer.removeListener('browser:wake', listener); };
+    },
+    // Bots' tabs: main makes their pages (src/shared/botPages.ts).
+    botPages: {
+      sync: (tabs: BotTab[]): Promise<unknown> => ipcRenderer.invoke(BOT_PAGES_IPC.sync, tabs),
+      navigate: (surfaceId: string, url: string): Promise<unknown> => ipcRenderer.invoke(BOT_PAGES_IPC.navigate, surfaceId, url),
+      open: (surfaceId: string, look: BotPageLook): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(BOT_PAGES_IPC.open, surfaceId, look),
+      onChanged: (callback: (state: BotPageState) => void) => {
+        const listener = (_e: Electron.IpcRendererEvent, state: BotPageState) => callback(state);
+        ipcRenderer.on(BOT_PAGES_IPC.changed, listener);
+        return () => { ipcRenderer.removeListener(BOT_PAGES_IPC.changed, listener); };
+      },
     },
     // "Agent is driving" marker + Stop / Take over (src/shared/browserAgentControl.ts).
     // Main owns the state; the renderer reads it and sends the user's intents.
@@ -1788,6 +1791,9 @@ const electronAPI = {
     // The owner's New conversation for a bot: its next wake starts clean.
     newConversation: (botId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_NEW_CONVERSATION, { botId }) as Promise<{ ok: boolean; code?: string; message?: string }>,
+    // The owner's message again in a new conversation, from its card.
+    rerun: (card: { workspaceId: string; cardId: string }) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_RERUN, card) as Promise<{ ok: true } | { ok: false; code: string; message: string }>,
     // The owner's stop of one bot task's worker (its task cancelled).
     stopTask: (taskId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_STOP_TASK, { taskId }) as Promise<import('../main/factory/factoryStop').FactoryStopResult>,

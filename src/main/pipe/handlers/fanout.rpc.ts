@@ -146,7 +146,7 @@ import { parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
-import { conversationMarks, conversationSignedIn, conversationTainted, signedInRefusal } from '../../factory/conversationMarks';
+import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { checkConnector } from '../../connectors/checkConnector';
 import type { ConnectorCheckResult } from '../../../shared/connectorCheck';
@@ -178,7 +178,8 @@ import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/r
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { emitBotHook } from '../../factory/botHooks';
 import { checkWorkerHours, recordWorkerStart, workerSlotsFull, type BotUsage, type WorkerSlotsFull } from '../../factory/budget';
-import { getHeldFanouts, heldFanoutReserved, heldFanoutStarted, heldWakeIsFor } from '../../factory/heldFanouts';
+import { sameFanoutBefore } from '../../factory/earlierRuns';
+import { getHeldFanouts, heldFanoutFingerprint, heldFanoutReserved, heldFanoutStarted, heldWakeIsFor } from '../../factory/heldFanouts';
 import { botFanoutPreset, botFanoutPresetList, botPresetCheckoutRefusal, botReviewHost, composeBotWorkerPrompt } from '../../worktask/botFanoutPresets';
 import { getFactLog } from '../../factory/factLog';
 import { currentWakeItem, dropQueuedHeldFanoutWakes, getWakeQueue } from '../../factory/wakeQueue';
@@ -857,7 +858,12 @@ export interface FanOutBotPort {
   heldByUsageReserve?(bot: BotBinding, request: HeldFanoutRequest): boolean;
   /** Whether this fan-out key was accepted before (durable across restarts). */
   fanoutKeySeen(key: string): boolean;
-  recordFanoutKey(key: string): void;
+  recordFanoutKey(key: string, request?: string): void;
+  /** The tasks of an accepted key that started, once its start settled. */
+  fanoutSettled?(key: string, taskIds: readonly string[]): void;
+  /** Why this very fan-out does not start again in a message sent again
+   *  (factory/earlierRuns.ts), or null. */
+  fanoutBefore?(botId: string, request: string): string | null;
   /** Why a bot's fan-out may not launch now (the factory is off, the bot
    *  was disabled, removed or parked, or its wake was interrupted), or null.
    *  Asked at the call, after approval, and before each deferred task. */
@@ -883,6 +889,8 @@ export interface HeldFanoutRequest {
   wakeKind?: HeldWakeKind;
   /** A browser request's: no outside text started the asking turn. */
   askedClean?: true;
+  /** The asking wake. */
+  askedBy?: string;
 }
 
 /** The fanout_start arguments a bot sent, as its tool names them (the RPC
@@ -984,7 +992,9 @@ function defaultBotPort(): FanOutBotPort | null {
   if (!store || !runtime || !receipts) return null;
   return {
     fanoutKeySeen: (key) => receipts.has(key),
-    recordFanoutKey: (key) => receipts.add(key),
+    recordFanoutKey: (key, request) => receipts.add(key, request),
+    fanoutSettled: (key, taskIds) => receipts.settled(key, taskIds),
+    fanoutBefore: sameFanoutBefore,
     // Asked again right before each launch: a wake whose record no longer
     // says it is clean (gone, or unknown) launches nothing more.
     launchRefusal: (botId, wakeId) => (isWakeStoppedByOwner(wakeId)
@@ -2094,16 +2104,22 @@ export function registerFanOutRpc(
     // A task with signed-in connections: macOS and Linux, only signed-in
     // connections, a clean wake and conversation, the research preset, the
     // owner's picked tools (workerGateway.ts).
-    const gatewayRefusal = gatewayShapeRefusal({
+    const gatewayConversationTainted = gatewayConnectors.length > 0 && !!bot
+      && (deps.conversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(bot.botId);
+    const gatewayShape = {
       connectors: gatewayConnectors,
       all: connectors ?? [],
       platform: deps.workerPlatform ?? process.platform,
       preset: botPresetName,
       wakeTainted: gatewayWakeTainted,
-      conversationTainted: gatewayConnectors.length > 0 && !!bot
-        && (deps.conversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(bot.botId),
-    });
-    if (gatewayRefusal) return deny('FAILED_PRECONDITION', gatewayRefusal);
+      conversationTainted: gatewayConversationTainted,
+    };
+    const gatewayRefusal = gatewayShapeRefusal(gatewayShape);
+    if (gatewayRefusal) {
+      // Only when the conversation is all that refuses it.
+      if (bot && gatewayShapeRefusal({ ...gatewayShape, conversationTainted: false }) === null) noteMarkRefusal(bot.botId, 'tainted');
+      return deny('FAILED_PRECONDITION', gatewayRefusal);
+    }
 
     // A bot's request as a hold keeps it, for a worker slot or the usage
     // reserve. A workflow's durable intent owns its dispatch: a plain held
@@ -2120,7 +2136,11 @@ export function registerFanOutRpc(
       ...(gatewayConnectors.length > 0 && botWakeKind ? { wakeKind: botWakeKind } : {}),
       // The request stays marked; its retry is still the owner's own.
       ...(botBrowser && !botTurnFromOutside ? { askedClean: true as const } : {}),
+      askedBy: botWakeId,
     } : undefined;
+    const requested = bot ? heldFanoutFingerprint(heldFanoutArgs(params)) : undefined;
+    const before = bot && requested ? botPort?.fanoutBefore?.(bot.botId, requested) ?? null : null;
+    if (before) return deny('FAILED_PRECONDITION', `task.fanout.start: ${before}`);
 
     // ── Global caps (live + rolling hour), reserved in this same tick ────
     // Over a cap is a refusal, never a queued prompt: with approval off by
@@ -2238,7 +2258,7 @@ export function registerFanOutRpc(
     // A task's own fan-out is also booked against its tree's live budget.
     const reservation = guards.reserve(key, parsed.titles.length, { ownerWorkspaceId: callerWorkspaceId, ...(bot ? { botId: bot.botId } : {}), ...(nested ? { root: nested.root } : {}) });
     if (!reservation.ok) return deny('RESOURCE_EXHAUSTED', reservation.message);
-    if (bot) botPort?.recordFanoutKey(key);
+    if (bot) botPort?.recordFanoutKey(key, requested);
     // A held fan-out's wake booked its workers: the slot it was handed is
     // this booking's now (factory/heldFanouts.ts).
     const bookingWake = bot ? currentWakeItem(bot.botId) : null;
@@ -2316,6 +2336,7 @@ export function registerFanOutRpc(
       // Nothing was started and nothing was asked, so the key must go back —
       // otherwise a transient renderer miss would brick it until eviction.
       pending.delete(key);
+      if (bot) botPort?.fanoutSettled?.(key, []);
       guards.release(key);
       return deny(preflight.code, preflight.message);
     }
@@ -2329,6 +2350,7 @@ export function registerFanOutRpc(
       const refusal = defaultBranchRefusal(note);
       if (refusal) {
         pending.delete(key);
+        if (bot) botPort?.fanoutSettled?.(key, []);
         guards.release(key);
         return deny('FAILED_PRECONDITION', refusal);
       }
@@ -2345,6 +2367,7 @@ export function registerFanOutRpc(
       });
       if (notReady) {
         pending.delete(key);
+        if (bot) botPort?.fanoutSettled?.(key, []);
         guards.release(key);
         return deny('FAILED_PRECONDITION', notReady);
       }
@@ -2448,6 +2471,7 @@ export function registerFanOutRpc(
       if (workflow && tasks.length > 0 && tasks.every((task) => !task.started)) {
         workflow.onStartFailed('The existing fan-out executor did not start the workflow worker.');
       }
+      if (bot && tasks.length > 0) botPort?.fanoutSettled?.(key, tasks.flatMap((t) => (t.started && t.taskId ? [t.taskId] : [])));
       if (!bot || !botPort?.workerStartOutcome || tasks.length === 0) return;
       try {
         if (botPort.launchRefusal(bot.botId, botWakeId)) return;

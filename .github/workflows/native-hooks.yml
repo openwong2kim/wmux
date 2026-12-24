@@ -12,13 +12,17 @@ name: Native hooks
 #
 # It runs on every pull request so it can be a required check: the `changes`
 # job decides whether the pull request touches anything the native bridge
-# depends on (RELEVANT), and the platform jobs' steps run or no-op on that.
+# depends on (RELEVANT), and the platform jobs' steps run or no-op on that. A
+# no-op takes a Linux runner under the same name: hosted macOS and Windows
+# runners are few. Drafts do not run; marking one ready does (see ci.yml).
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
-  group: native-hooks-${{ github.ref }}
+  # A draft's run has a group of its own, see ci.yml.
+  group: native-hooks-${{ github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -26,6 +30,7 @@ permissions:
 
 jobs:
   changes:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -43,13 +48,13 @@ jobs:
           RELEVANT: '^(core/wmux-term/src/(pane_reaper_win|pane_reaper_protocol|pane_stop_win|pane_stop_plan|native_transport)\.rs$|core/wmux-term/vendor/portable-pty/src/win/psuedocon\.rs$|src/main/pty/((shareReader|gitContextWatch)\.ts$|__tests__/(shareReader|pathReaderNative\.parity)\.os\.test\.ts$)|src/shared/nativeHelper\.ts$|src/daemon/(nativePaneStop\.ts$|__tests__/crashKeep\.os\.test\.ts$)|src/test-utils/(windowsCrashRig\.ts|fakePaneDaemon\.cjs)$|core/wmux-native/|integrations/shared/|integrations/codex/(bin/|__tests__/)|src/shared/(configIO|mcpRegistration)\.ts$|integrations/claude/(bin/wmux-(bridge|statusline)\.mjs$|__tests__/)|src/shared/hooks/|src/main/pipe/|src/shared/lifecycleIntegrations\.ts$|src/shared/rpc\.ts$|src/cli/commands/(setupHooks|setupStatusline|doctor)\.ts$|src/shared/probedNative\.ts$|src/main/ipc/handlers/hooksBridge\.handler\.ts$|src/cli/commands/__tests__/setupHooks\.(native|downgrade)\.os\.test\.ts$|scripts/fetch-last-release-cli\.mjs$|scripts/__tests__/fetchLastReleaseCli\.test\.mjs$|scripts/lib/last-release\.mjs$|src/daemon/DaemonPipeServer\.ts$|src/main/mcp/hookBridge\.ts$|src/main/mcp/__tests__/hookBridge\.lockstep\.test\.ts$|src/mcp/(shim|broker|brokerPeer|nativePipe)\.ts$|core/wmux-term/src/native_pipe_listener|src/shared/peerPid\.ts$|src/mcp/__tests__/identityMatrix\.os\.test\.ts$|src/main/mcp/(nativeLauncher\.ts|__tests__/nativeLauncher\.os\.test\.ts)$|src/shared/(mcpLauncher\.ts|__tests__/mcpLauncher\.os\.test\.ts)$|src/mcp/__tests__/nativeShim\.parity\.os\.test\.ts$|src/shared/(constants|roleSurfaces|commanderSurface|coreSurface)\.ts$|scripts/build-mcp\.js$|scripts/build-native-hooks\.mjs$|scripts/__tests__/(buildNativeHooks\.os\.test|nativeHooksRelease\.test)\.mjs$|forge\.config\.ts$|package(-lock)?\.json$|\.github/workflows/(native-hooks|release)\.yml$)'
         run: |
           if [ "$EVENT" != "pull_request" ]; then echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')"
+          files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
           if grep -Eq "$RELEVANT" <<<"$files"; then echo "relevant=true"; else echo "relevant=false"; fi >> "$GITHUB_OUTPUT"
 
   native-hooks:
     needs: changes
     # Runs even when `changes` failed: without its answer, everything runs.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +64,7 @@ jobs:
           - { os: ubuntu-22.04, name: linux-x64 }
           - { os: ubuntu-22.04-arm, name: linux-arm64 }
     name: native-hooks (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ needs.changes.outputs.relevant == 'false' && 'ubuntu-latest' || matrix.os }}
     timeout-minutes: 30
     # No test here starts a terminal, so the suite's setup does not ask for
     # the Rust terminal core (src/test-utils/requireRustEngine.ts).

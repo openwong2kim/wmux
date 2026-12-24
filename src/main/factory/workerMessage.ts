@@ -28,7 +28,7 @@ import { BOT_WORKER_MESSAGE_LIMITS, type BotWorkerMessageResult } from '../../sh
 import { isRemoteTask, type LedgerEntry } from '../../shared/ledger';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
 import { currentWakeId } from './wakeQueue';
-import { conversationMarks, conversationSignedIn, signedInRefusal } from './conversationMarks';
+import { conversationMarks, conversationSignedIn, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import { botBrowserSignedIn } from '../browser-session/BotBrowserState';
 import { BROWSER_PRESET, OUTSIDE_TURN_SIGNED_IN_BROWSER } from '../../shared/botBrowser';
 
@@ -144,12 +144,14 @@ export async function deliverWorkerMessage(
   // from a wake, and a conversation, that took in no outside text.
   if ((row.dispatch?.gatewayConnectors?.length ?? 0) > 0) {
     let clean = false;
+    let wakeClean = false;
     try {
-      clean = (ports.senderTainted ?? runningWakeTainted)(botId) === false
-        && (ports.senderConversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(botId) === false;
+      wakeClean = (ports.senderTainted ?? runningWakeTainted)(botId) === false;
+      clean = wakeClean && (ports.senderConversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(botId) === false;
     } catch {
       clean = false;
     }
+    if (!clean && wakeClean) noteMarkRefusal(botId, 'tainted');
     if (!clean) return refuse('not_now', 'a task with a signed-in connection takes messages only from a wake and conversation that took in no outside text');
   } else {
     // What a signed-in task read stays in this conversation: no other
@@ -175,13 +177,15 @@ export async function deliverWorkerMessage(
   }
   if (origin.tainted === false) {
     let tainted = true;
+    let wakeClean = false;
     try {
-      tainted = (ports.senderTainted ?? runningWakeTainted)(botId) !== false
-        || (ports.senderConversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(botId) !== false;
+      wakeClean = (ports.senderTainted ?? runningWakeTainted)(botId) === false;
+      tainted = !wakeClean || (ports.senderConversationTainted ?? ((id: string) => conversationMarks(id)?.tainted !== false))(botId) !== false;
     } catch {
       tainted = true;
     }
     if (tainted) {
+      if (wakeClean) noteMarkRefusal(botId, 'tainted');
       return refuse('not_now', 'this task was started from clean input, and this wake or its conversation carried outside text: it takes messages only from a clean wake and conversation');
     }
   }

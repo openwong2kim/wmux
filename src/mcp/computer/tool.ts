@@ -25,6 +25,7 @@ import {
   type AppState,
   type ObservationMode,
 } from '../../shared/computer/protocol';
+import { officeHint } from './officeHint';
 import { defineWmuxTool, registerWmuxTools, type RegisterWmuxToolsOptions } from '../toolCatalog';
 
 /**
@@ -114,6 +115,9 @@ type ObservedAppState = AppState & { mode?: ObservationMode; screenshotAdded?: s
  * the snapshotId to act at all.
  */
 export function renderAppState(state: ObservedAppState): CallToolResult {
+  // Not in a window another agent works in: the object model would go past
+  // window_in_use. As of this read only; work through it claims no window.
+  const hint = state.usedBy ? undefined : officeHint(state.app.id);
   const head = {
     snapshotId: state.snapshotId,
     ...(state.mode && { mode: state.mode }),
@@ -121,6 +125,7 @@ export function renderAppState(state: ObservedAppState): CallToolResult {
     app: { id: state.app.id, name: state.app.name },
     window: { id: state.window.id, title: state.window.title },
     ...(state.usedBy && { usedBy: state.usedBy, note: 'another agent works in this window: look, do not act' }),
+    ...(hint && { hint }),
     ...(state.screenshot && {
       screenshot: { width: state.screenshot.width, height: state.screenshot.height, note: 'x/y are pixels of this image' },
     }),

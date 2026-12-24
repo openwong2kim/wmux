@@ -38,7 +38,8 @@ export type GuestDialogAnswer =
   | 'dismissed'
   | 'accepted (pre-armed)'
   | 'dismissed (pre-armed)'
-  | 'left open for a person (too many in a row)';
+  | 'left open for a person (too many in a row)'
+  | 'refused: a bot\'s page cannot do this. Ask the user to do this step (browser_request_help)';
 
 export interface GuestDialogNote {
   type: string;
@@ -68,6 +69,8 @@ interface SurfaceDialogs {
   armed?: { accept: boolean; text?: string; expires: number };
   /** Input dispatches in flight. Only a dialog raised during one may use an armed answer. */
   dispatches: Set<{ expires: number }>;
+  /** Questions reported by `decide` since the last input began. */
+  told: number;
 }
 
 export class GuestDialogs {
@@ -84,7 +87,7 @@ export class GuestDialogs {
   private surface(surfaceId: string): SurfaceDialogs {
     let state = this.surfaces.get(surfaceId);
     if (!state) {
-      state = { dispatches: new Set() };
+      state = { dispatches: new Set(), told: 0 };
       this.surfaces.set(surfaceId, state);
     }
     return state;
@@ -147,6 +150,42 @@ export class GuestDialogs {
     };
   }
 
+  disarm(surfaceId: string): void {
+    const state = this.surfaces.get(surfaceId);
+    if (state) state.armed = undefined;
+  }
+
+  /**
+   * A question of a page that main answers itself, at once and without a box
+   * (BotPages.ts). Yes only as armed, for the agent's own input; else no.
+   * `held`: the tab is the person's now, and an answer armed before is void.
+   */
+  decide(surfaceId: string, type: string, message: string, held: boolean): { accept: boolean; text?: string; flood?: boolean } {
+    const state = this.surface(surfaceId);
+    const now = this.now();
+    const raisedByInput = [...state.dispatches].some((dispatch) => dispatch.expires > now);
+    const armed = !held && raisedByInput && state.armed && state.armed.expires > now ? state.armed : undefined;
+    if (armed || held) state.armed = undefined;
+    // A page that asks without end is answered each time, and reported a few
+    // times for each of the agent's inputs.
+    const flood = !armed && state.told >= MAX_ANSWERS_PER_WINDOW;
+    if (!flood) {
+      state.told++;
+      this.deps.note(surfaceId, {
+        type,
+        message: message.length > MAX_MESSAGE_CHARS ? `${message.slice(0, MAX_MESSAGE_CHARS)}…` : message,
+        answer: armed ? (armed.accept ? 'accepted (pre-armed)' : 'dismissed (pre-armed)') : 'dismissed',
+        at: now,
+      });
+    }
+    return { accept: armed?.accept ?? false, ...(armed?.text !== undefined && { text: armed.text }), ...(flood && { flood }) };
+  }
+
+  /** Something a bot's page asked for that it does not get. */
+  refused(surfaceId: string, type: string, message: string): void {
+    this.deps.note(surfaceId, { type, message, answer: 'refused: a bot\'s page cannot do this. Ask the user to do this step (browser_request_help)', at: this.now() });
+  }
+
   /** Mark an input dispatch in flight. Returns the closer; safe to call twice. */
   beginDispatch(surfaceId: string): () => void {
     const state = this.surface(surfaceId);
@@ -154,6 +193,7 @@ export class GuestDialogs {
     for (const old of state.dispatches) if (old.expires <= now) state.dispatches.delete(old);
     const dispatch = { expires: now + DISPATCH_TTL_MS };
     state.dispatches.add(dispatch);
+    state.told = 0;
     return () => {
       dispatch.expires = Math.min(dispatch.expires, this.now() + DISPATCH_TAIL_MS);
     };

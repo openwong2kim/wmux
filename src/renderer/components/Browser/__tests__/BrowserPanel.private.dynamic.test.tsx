@@ -11,10 +11,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import BrowserPanel from '../BrowserPanel';
 import BrowserToolbar, { privateBadgeCompact } from '../BrowserToolbar';
 import { useStore } from '../../../stores';
-import { __setOpenBrowserTasksForTesting } from '../../../hooks/useOpenBrowserTasks';
 import { PRIVATE_BROWSER_PARTITION } from '../../../../shared/privateBrowser';
 import { beginPrivateSessionClear, isPrivateSessionReady } from '../../../utils/privateSessionGate';
-import { __resetBotTabsGateForTesting } from '../../../utils/botTabsGate';
 
 const act = React.act;
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -54,21 +52,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('a browser tab behind another one', () => {
-  it('leaves the layout, a bot\'s own tab only the view: its worker goes on in it', () => {
-    const styleOf = (partition: string, isActive: boolean) => {
-      render(panel(partition, isActive));
-      const { display, opacity } = (container.firstElementChild as HTMLElement).style;
-      act(() => { root.unmount(); });
-      return [display, opacity];
-    };
-    expect(styleOf('persist:wmux-default', false)).toEqual(['none', '']);
-    expect(styleOf('persist:wmux-bot-0000beef', false)).toEqual(['none', '']); // its task ended
-    act(() => __setOpenBrowserTasksForTesting(['ws-test']));
-    expect(styleOf('persist:wmux-bot-0000beef', false)).toEqual(['flex', '0.001']);
-    expect(styleOf('persist:wmux-bot-0000beef', true)).toEqual(['flex', '']);
-    act(() => __setOpenBrowserTasksForTesting([]));
-    render(panel('persist:wmux-default'));
+describe('a bot\'s tab', () => {
+  it('has no page in the window, only its address: main makes the page', () => {
+    render(panel('persist:wmux-bot-0000beef'));
+    expect(document.querySelector('webview')).toBeNull();
+    expect(document.querySelector('[data-bot-page]')?.textContent).toContain('https://example.com');
+    // Nothing in the row that would act on a page.
+    expect(document.querySelector<HTMLInputElement>('form input')?.readOnly).toBe(true);
+    expect(document.querySelector('[title="Reload"], [aria-label*="nspect"]')).toBeNull();
+    const open = vi.fn(async () => ({ ok: true }));
+    const before = window.electronAPI;
+    (window as unknown as { electronAPI: unknown }).electronAPI = { browser: { botPages: { open } } };
+    act(() => document.querySelector<HTMLButtonElement>('[data-bot-page-open]')?.click());
+    window.electronAPI = before;
+    expect(open).toHaveBeenCalledWith('surf-p', expect.objectContaining({ words: { held: 'You have this page. The bot waits.', handBack: 'Hand back', done: 'Done', cancel: 'Cancel', asks: '{host} asks:', ok: 'OK', payment: expect.any(String) } }));
   });
 });
 
@@ -155,38 +152,5 @@ describe('private badge in a narrow toolbar', () => {
     expect(privateBadgeCompact(0)).toBe(false);
     expect(privateBadgeCompact(519)).toBe(true);
     expect(privateBadgeCompact(520)).toBe(false);
-  });
-});
-
-describe('a bot\'s own tab waits for the bot list', () => {
-  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  const withApi = (botTabsReady: () => Promise<void>) => { (window as unknown as { electronAPI: unknown }).electronAPI = { browser: { botTabsReady } }; };
-  beforeEach(() => { __resetBotTabsGateForTesting(); });
-  afterEach(() => { delete (window as unknown as { electronAPI?: unknown }).electronAPI; });
-
-  it('mounts once main answers, and later ones at once', async () => {
-    let finish!: () => void;
-    withApi(() => new Promise<void>((resolve) => { finish = resolve; }));
-    render(panel('persist:wmux-bot-0000beef'));
-    await settle();
-    expect(webview()).toBeNull();
-    finish();
-    await settle();
-    expect(webview()?.getAttribute('partition')).toBe('persist:wmux-bot-0000beef');
-    act(() => { root.unmount(); });
-    render(panel('persist:wmux-bot-0000cafe'));
-    expect(webview()).not.toBeNull();
-  });
-
-  it('comes back also when main cannot answer; another tab never asks', async () => {
-    const ask = vi.fn(async () => { throw new Error('no handler'); });
-    withApi(ask);
-    render(panel('persist:wmux-default'));
-    expect(webview()).not.toBeNull();
-    expect(ask).not.toHaveBeenCalled();
-    act(() => { root.unmount(); });
-    render(panel('persist:wmux-bot-0000beef'));
-    await settle();
-    expect(webview()).not.toBeNull();
   });
 });

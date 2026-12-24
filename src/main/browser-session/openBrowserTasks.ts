@@ -1,5 +1,5 @@
-// The workspaces whose bot browser task is open, for the window: it keeps a
-// bot's unseen tab drawn only for those (renderer/utils/unseenLive.ts).
+// The workspaces whose bot browser task is open: a bot's page is kept only for
+// those (BotPages.keepOnly).
 import { BROWSER_PRESET } from '../../shared/botBrowser';
 import type { LedgerEntry } from '../../shared/ledger';
 
@@ -9,7 +9,7 @@ export function openBrowserTaskWorkspaces(open: readonly Pick<LedgerEntry, 'task
 
 let changed: () => void = () => undefined;
 
-/** main/index.ts sends the window the list. */
+/** main/index.ts lets the other pages go. */
 export function onBrowserTasksChanged(fn: () => void): void {
   changed = fn;
 }

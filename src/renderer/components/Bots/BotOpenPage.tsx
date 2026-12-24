@@ -1,18 +1,17 @@
 // ─── A bot's worker asks the owner for a step on a web page ────────────────
 //
 // Its open browser help request (a payment, a sign-in), as one row: what it
-// asks, and Open the page, which goes straight to the worker's browser tab on
-// Workspaces, where Done and Take over are. In the bot's chat above the
+// asks, and Open the page, which opens the worker's page in its window, where
+// Done and Hand back are. In the bot's chat above the
 // message box, and on Needs you.
-import { useStore } from '../../stores';
-import { focusNotificationTarget } from '../../hooks/useNotificationListener';
+import { openBotPage } from '../../utils/openBotPage';
 import Button from '../ui/Button';
 import type { BotWorker } from './botsModel';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
-export function BotOpenPageRow({ worker, t, className }: { worker: Pick<BotWorker, 'workspaceId' | 'name' | 'summary' | 'pageSurfaceId'>; t: T; className: string }): React.ReactElement | null {
-  const { workspaceId, pageSurfaceId } = worker;
+export function BotOpenPageRow({ worker, t, className }: { worker: Pick<BotWorker, 'name' | 'summary' | 'pageSurfaceId'>; t: T; className: string }): React.ReactElement | null {
+  const { pageSurfaceId } = worker;
   if (!pageSurfaceId) return null;
   return (
     <div className={className} data-bots-open-page={pageSurfaceId} role="status">
@@ -26,7 +25,7 @@ export function BotOpenPageRow({ worker, t, className }: { worker: Pick<BotWorke
         variant="primary"
         className="shrink-0"
         data-testid="bots-open-page"
-        onClick={() => { focusNotificationTarget(() => useStore.getState(), { workspaceId, surfaceId: pageSurfaceId }, { reveal: true }); }}
+        onClick={() => openBotPage(pageSurfaceId, t)}
       >
         {t('botsPage.needsYou.openPage')}
       </Button>

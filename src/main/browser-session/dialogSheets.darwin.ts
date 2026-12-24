@@ -1,7 +1,7 @@
 // macOS: a window's sheets, through the Objective-C runtime (koffi → libobjc).
 // The only file that touches the FFI. dialogSheets.ts holds the rules.
 
-import { BrowserWindow, type WebContents } from 'electron';
+import type { BrowserWindow } from 'electron';
 import type { SheetPort, SheetShape } from './dialogSheets';
 
 /** The few Objective-C messages the port sends. A fake stands in for it in tests. */
@@ -111,11 +111,4 @@ export function loadObjc(): ObjcCall {
       sendLater(target, sel('performSelector:withObject:afterDelay:'), sel(selector), argument, delay);
     },
   };
-}
-
-/** The window a guest's <webview> lives in. */
-export function hostWindowOf(guest: WebContents): BrowserWindow | null {
-  const host = guest.hostWebContents;
-  if (!host || host.isDestroyed()) return null;
-  return BrowserWindow.fromWebContents(host);
 }

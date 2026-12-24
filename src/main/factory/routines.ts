@@ -389,6 +389,14 @@ export class RoutineStore {
     return this.routines.filter((r) => botId === undefined || r.botId === botId).map(publicCopy);
   }
 
+  /** The bot's routines made in these wakes, or by approving these requests. */
+  madeIn(botId: string, wakeIds: ReadonlySet<string>, requestIds: ReadonlySet<string>): BotRoutine[] {
+    return this.routines.filter((r) => {
+      const m = /^(?:wake:(.+):r[0-9]+|approval:(.+))$/.exec(r.clientRoutineId ?? '');
+      return r.botId === botId && !!m && (m[1] ? wakeIds.has(m[1]) : requestIds.has(m[2]));
+    }).map(publicCopy);
+  }
+
   get(routineId: string): BotRoutine | null {
     const r = this.routines.find((x) => x.id === routineId);
     return r ? publicCopy(r) : null;

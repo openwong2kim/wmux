@@ -1,4 +1,5 @@
 import type { ElementHandle, Page } from 'playwright-core';
+import { fillElement } from '../playwright/tabKeyboard';
 import { generateSnapshot, listRefEntries, resolveRef, StaleRefError } from '../playwright/snapshot';
 import { dragEnds } from '../playwright/dragEnds';
 import { waitForIsolated } from '../playwright/isolated-eval';
@@ -494,10 +495,10 @@ async function runStep(
       const newlineKey =
         args.newline === 'enter' ? 'Enter' : args.newline === 'shift-enter' ? 'Shift+Enter' : null;
       if (newlineKey === null) {
-        await element.fill(typed);
+        await fillElement(page, element, typed);
       } else {
         const segments = typed.split('\n');
-        await element.fill(segments[0]);
+        await fillElement(page, element, segments[0]);
         for (const segment of segments.slice(1)) {
           await page.keyboard.press(newlineKey);
           if (segment.length > 0) await page.keyboard.insertText(segment);
@@ -507,7 +508,7 @@ async function runStep(
       return { detail: `typed into ${describeAxis(step.axis)}` };
     }
     case 'browser_fill':
-      await element.fill(String(args.value ?? ''));
+      await fillElement(page, element, String(args.value ?? ''));
       return { detail: `filled ${describeAxis(step.axis)}` };
     case 'browser_hover':
       await element.hover();

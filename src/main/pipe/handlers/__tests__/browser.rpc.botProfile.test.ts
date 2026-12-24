@@ -2,6 +2,11 @@
 // and nobody's profile switch moves such a tab.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Which systems bots browse on: the same answer here on every one.
+const pages = vi.hoisted(() => ({ supported: true }));
+vi.mock('../../../browser-session/BotPages', () => ({ botPagesSupported: () => pages.supported }));
+
 import type { BrowserWindow } from 'electron';
 import { RpcRouter } from '../../RpcRouter';
 import { registerBrowserRpc } from '../browser.rpc';
@@ -20,7 +25,7 @@ const { sessions, contents, sendToRendererMock } = vi.hoisted(() => {
         return made.get(partition);
       },
     },
-    contents: new Map<number, { session: unknown; isDestroyed: () => boolean; once: () => void; debugger: { sendCommand: ReturnType<typeof vi.fn>; isAttached: () => boolean }; getURL: () => string; mainFrame: { framesInSubtree: Array<{ url: string }> } }>(),
+    contents: new Map<number, { session: unknown; isDestroyed: () => boolean; once: () => void; debugger: { sendCommand: ReturnType<typeof vi.fn>; isAttached: () => boolean; on: () => void }; insertText: ReturnType<typeof vi.fn>; sendInputEvent: ReturnType<typeof vi.fn>; getURL: () => string; mainFrame: { framesInSubtree: Array<{ url: string }> } }>(),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each case stubs its own argument shape
     sendToRendererMock: vi.fn(async (..._args: any[]): Promise<unknown> => ({ ok: true })),
   };
@@ -57,9 +62,12 @@ function tab(surfaceId: string, id: number, partition: string): Tab {
     mainFrame: { framesInSubtree: [{ url: `https://${surfaceId}.example/` }] },
     debugger: {
       sendCommand: vi.fn(async (method: string, p?: { expression?: string }) => (method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
-        : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 } : { result: { value: p?.expression?.includes('cardFieldsIn') ? { card: 'none', frames: [], ageMs: 9_000 } : surfaceId } })),
+        : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 } : { result: { value: p?.expression?.includes('isContentEditable') ? 'yes' : p?.expression?.includes('cardFieldsIn') ? { card: 'none', frames: [], ageMs: 9_000 } : surfaceId } })),
       isAttached: () => true,
+      on: () => undefined,
     },
+    insertText: vi.fn(async () => undefined),
+    sendInputEvent: vi.fn(),
   });
   const botId = /(bot-[0-9a-f]{8})$/.exec(partition)?.[1];
   return { surfaceId, webContentsId: id, targetId: `t-${surfaceId}`, workspaceId: WS, ...(botId && { botId }) };
@@ -70,6 +78,7 @@ beforeEach(() => {
   sendToRendererMock.mockReset();
   sendToRendererMock.mockImplementation(async () => ({ ok: true }));
   backend = 'builtin';
+  pages.supported = true;
   asleep = [];
   held = [];
   tabs = [tab('own', 1, own), tab('owners', 2, 'persist:wmux-default'), tab('others', 3, `persist:wmux-${OTHER}`)];
@@ -99,6 +108,8 @@ beforeEach(() => {
   help = registerBrowserRpc(router, () => null as unknown as BrowserWindow, cdp as never, { get: () => backend } as never,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
       refusal: (id: string) => (held.includes(id) ? new Error(`${id} is held`) : null),
+      watch: () => () => null,
+      get: (id: string) => ({ surfaceId: id, active: false, mode: held.includes(id) ? 'user' : 'agent' }),
       forget: vi.fn(),
       list: () => held.map((surfaceId) => ({ surfaceId, mode: 'user' })),
     } as never);
@@ -110,6 +121,23 @@ const result = (res: unknown) => (res as { result: Record<string, unknown> }).re
 const error = (res: unknown) => (res as { error?: string }).error ?? '';
 
 describe('a browser worker\'s tabs', () => {
+  it('lists where a person is in the tab they have, not with what', async () => {
+    sendToRendererMock.mockImplementation(async () => ({ ok: true, action: 'list', tabs: [{ surfaceId: 'own', url: 'https://a.test/pay?card=4242#x', botId: BOT }] }));
+    const url = async () => (result(await send(WORKER, 'browser.tabs', { action: 'list' })).tabs as Array<{ url: string }>)[0].url;
+    expect(await url()).toBe('https://a.test/pay?card=4242#x');
+    held = ['own'];
+    expect(await url()).toBe('https://a.test/pay');
+  });
+
+  it('opens, reads and wakes nothing on a system bots do not browse on yet', async () => {
+    pages.supported = false;
+    for (const [method, params] of [['browser.open', { url: 'https://example.com/' }], ['browser.evaluate', { expression: '1' }], ['browser.tabs', { action: 'list' }]] as const) {
+      expect(JSON.stringify(await send(WORKER, method, params)), method).toContain('only on macOS for now');
+    }
+    expect(sendToRendererMock).not.toHaveBeenCalled();
+    expect(cdp.ensureAwake).not.toHaveBeenCalled();
+  });
+
   it('acts on its own bot\'s tab, named or not, and on no other', async () => {
     expect(result(await send(WORKER, 'browser.evaluate', { expression: '1', surfaceId: 'own' }))).toMatchObject({ value: 'own' });
     expect(result(await send(WORKER, 'browser.evaluate', { expression: '1' }))).toMatchObject({ value: 'own' });
@@ -201,7 +229,7 @@ describe('a browser worker\'s tabs', () => {
     const cardFields = (id: number, found: string) => contents.get(id)!.debugger.sendCommand.mockImplementation(async (method: string, p?: { expression?: string }) => (
       method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
         : method === 'Page.createIsolatedWorld' ? { executionContextId: 7 }
-          : { result: { value: p?.expression?.includes('cardFieldsIn') ? { card: found, frames: [], ageMs: 9_000 } : 'the page' } }));
+          : { result: { value: p?.expression?.includes('isContentEditable') ? 'yes' : p?.expression?.includes('cardFieldsIn') ? { card: found, frames: [], ageMs: 9_000 } : 'the page' } }));
     const INPUTS: Array<[string, Record<string, unknown>]> = [
       ['browser.click.cdp', { selector: '#pay' }], ['browser.type.cdp', { text: '\n' }], ['browser.press.cdp', { key: 'Enter' }],
       ['browser.hover.cdp', { selector: '#pay' }], ['browser.drag.cdp', { source: '#a', target: '#b' }], ['browser.evaluate', { expression: '1', input: true }],
@@ -209,7 +237,8 @@ describe('a browser worker\'s tabs', () => {
     const takesPayment = (yes: boolean) => {
       contents.get(1)!.mainFrame.framesInSubtree = [{ url: 'https://own.example/' }, ...(yes ? [{ url: 'https://checkout.stripe.com/c/pay/1' }] : [])];
     };
-    const sentInput = () => contents.get(1)!.debugger.sendCommand.mock.calls.filter(([m]) => String(m).startsWith('Input.'));
+    // Pointer input is a debugger command; text and keys are given to the page itself.
+    const sentInput = () => { const c = contents.get(1)!; return [...c.debugger.sendCommand.mock.calls.filter(([m]) => String(m).startsWith('Input.')), ...c.insertText.mock.calls, ...c.sendInputEvent.mock.calls]; };
 
     it('gets no input through, one card is opened, and it waits on that card', async () => {
       takesPayment(true);
@@ -227,6 +256,7 @@ describe('a browser worker\'s tabs', () => {
       takesPayment(false);
       expect(result(await send(WORKER, 'browser.help.status', { requestId: asked.requestId })).state).toBe('continued');
       expect(error(await send(WORKER, 'browser.type.cdp', { text: 'thanks', surfaceId: 'own' }))).toBe('');
+      expect(sentInput()).toEqual([['thanks']]);
     });
 
     it('looks at it as at any page until it tries to act there; another agent is not asked at all', async () => {

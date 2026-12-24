@@ -19,7 +19,7 @@ export type CdpSend = (method: string, params?: Record<string, unknown>) => Prom
 export const MAX_FRAME_DEPTH = 5;
 
 /** The isolated world wmux reads frames in; Chrome reuses it per document. */
-const FRAME_WORLD_NAME = 'wmux-rpc-frames';
+export const FRAME_WORLD_NAME = 'wmux-rpc-frames';
 
 /** Worlds kept per page before the least recently used is dropped. */
 const MAX_CACHED_WORLDS = 64;
@@ -174,7 +174,7 @@ function evalError(reply: EvalReply): Error {
 }
 
 /** Run `fn` in the frame's world, once more on a fresh world if the cached one has gone. */
-async function inWorld<T>(
+export async function inWorld<T>(
   worlds: FrameWorlds,
   frameId: string,
   expectLoaderId: string | undefined,

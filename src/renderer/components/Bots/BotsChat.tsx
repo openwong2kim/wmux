@@ -55,7 +55,7 @@
 // in a group suggests its bots.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { TidyReviewFromChat } from './BotMemoryTidy';
-import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
+import { dmThreadBot, dmThreadId, groupThreadGroup, isRerunCard, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
 import Popover from '../ui/Popover';
@@ -75,6 +75,7 @@ import { getFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../R
 import { RoomCard, useIdLabels } from '../Room/RoomCard';
 import { CardAnswers, useWorkspaceNames } from '../Room/CardAnswers';
 import { RoutineRunAgain } from '../Room/RoutineRunAgain';
+import { RunInNewConversation } from '../Room/RunInNewConversation';
 import { isNotStartedCard } from '../../../shared/botRoutine';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
@@ -738,8 +739,8 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
     const id = apply ? cardApplyTaskId(c, apply.applicable) : null;
     return id && !apply?.folded?.has(id) ? id : null;
   };
-  // A run holding a card with a Resume, an Apply or a Run again shows its lines, so the button shows.
-  const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && isNotStartedCard(c) && c.state !== 'resolved';
+  // A run holding a card with a Resume, an Apply, a Run again or a Run it in a new conversation shows its lines, so the button shows.
+  const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
   if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
@@ -1319,7 +1320,8 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const signInBot = card.actor.kind === 'system' && card.notice?.code === 'bot.signedOut' && !readOnly && typeof card.refs?.botId === 'string' ? card.refs.botId : null;
   const [reviewing, setReviewing] = useState(false);
   const { title, body } = ownerCardText(card, botNames, undefined, t);
-  const foldable = body.length > SYSTEM_FOLD_CHARS || body.includes('\n');
+  // What the button of a held-back bot's card does shows whole.
+  const foldable = !isRerunCard(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
   const chip = !isConversationThread(card.threadId) && card.threadId !== hideThread;
   // One alignment per line: a bare line is centred; one with evidence under
@@ -1375,6 +1377,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
         )}
         {applied && <ApplyResultLine result={applied} t={t} />}
         <RoutineRunAgain card={card} t={t} readOnly={readOnly} />
+        <RunInNewConversation card={card} t={t} readOnly={readOnly} />
         {reviewing && tidyBot && <TidyReviewFromChat botId={tidyBot} t={t} onClose={() => setReviewing(false)} />}
       </div>
     </div>

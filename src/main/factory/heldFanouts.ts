@@ -81,6 +81,8 @@ export interface HeldFanout {
   /** A browser request's: no outside text started the turn that asked for
    *  it, though the request itself is marked (fanout.rpc.ts). */
   askedClean?: true;
+  /** The wake that asked for it (earlierRuns.ts). */
+  askedBy?: string;
 }
 
 export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args'> & {
@@ -224,6 +226,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
     ...(typeof r.handoffId === 'string' ? { handoffId: r.handoffId } : {}),
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
     ...(r.askedClean === true ? { askedClean: true as const } : {}),
+    ...(ok(r.askedBy) ? { askedBy: r.askedBy } : {}),
   };
 }
 
@@ -240,6 +243,11 @@ export class HeldFanouts {
   private readonly booked = new Set<string>();
   /** The held wakes queued or running at the last wake-queue change. */
   private liveHeldWakes = new Set<string>();
+
+  /** The bot's requests held now. */
+  heldOf(botId: string): HeldFanout[] {
+    return this.held.filter((h) => h.botId === botId).map((h) => ({ ...h }));
+  }
 
   constructor(private readonly ports: HeldFanoutPorts, private readonly file?: string) {
     this.persister = file ? createFilePersister(file, () => ({ version: HELD_FANOUTS_VERSION, held: this.held })) : null;
@@ -291,6 +299,7 @@ export class HeldFanouts {
       ...(input.handoffId ? { handoffId: input.handoffId } : {}),
       ...(input.wakeKind ? { wakeKind: input.wakeKind } : {}),
       ...(input.askedClean ? { askedClean: true as const } : {}),
+      ...(input.askedBy ? { askedBy: input.askedBy } : {}),
     };
     // The same request refused again (a retry from the same thread and
     // handoff) is held once, as the latest.
@@ -492,6 +501,7 @@ export class HeldFanouts {
           ...(typeof h.guest === 'boolean' ? { guest: h.guest } : {}), ...(h.handoffId ? { handoffId: h.handoffId } : {}),
           ...(h.wakeKind ? { wakeKind: h.wakeKind } : {}),
           ...(h.askedClean ? { askedClean: true as const } : {}),
+          ...(h.askedBy ? { askedBy: h.askedBy } : {}),
         },
         priority: 1,
         ...(h.threadId ? { threadId: h.threadId } : {}),

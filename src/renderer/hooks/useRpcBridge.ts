@@ -1,4 +1,5 @@
 import { neutralName, TYPED_TITLE_MAX } from '../../shared/typedLineName';
+import { botTabsOf } from './useBotPages';
 import { pluginAgentSnapshot, pluginAllAgentSnapshot } from '../plugins/pluginAgentSnapshot';
 import { activatePaneTarget } from './useNotificationListener';
 import { isPhoneWorkspaceId, PHONE_WORKSPACE_REQUEST_LIMIT } from '../../shared/phoneWorkspaceRequests';
@@ -4800,6 +4801,12 @@ async function handleBrowserNavigate(
   url: string,
   surfaceId?: string,
 ): Promise<unknown> {
+  // A bot's tab has no <webview>: main opens the address in its page.
+  if (surfaceId && botTabsOf(store.workspaces).some((t) => t.surfaceId === surfaceId)) {
+    store.updateBrowserUrl(surfaceId, url);
+    await window.electronAPI.browser.botPages.navigate(surfaceId, url);
+    return { ok: true, url };
+  }
   const webview = findBrowserWebviewBySurfaceId(store, surfaceId);
   if ('error' in webview) return webview;
 

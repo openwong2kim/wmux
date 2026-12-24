@@ -44,6 +44,9 @@ const mockWebContents = {
   off: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
     wcListeners.get(event)?.delete(fn);
   }),
+  setIgnoreMenuShortcuts: vi.fn(),
+  insertText: vi.fn(async (_text: string) => undefined),
+  sendInputEvent: vi.fn((_e: { type: string; keyCode: string; modifiers: string[] }) => undefined),
   debugger: {
     sendCommand: vi.fn(async () => ({})),
     // EventEmitter-ish surface used by BrowserCaptureManager (#106).
@@ -1797,51 +1800,45 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
     }
   });
 
-  // browser.press.cdp regression coverage (#353). The old handler dispatched
-  // non-named keys as CDP type:'char', which inserts text but fires NO keydown.
-  // Assert the handler now dispatches real keyDown/keyUp descriptors.
-  function keyEventCalls(): unknown[][] {
-    return (mockWebContents.debugger.sendCommand.mock.calls as unknown[][]).filter(
-      (c) => c[0] === 'Input.dispatchKeyEvent',
-    );
-  }
+  // browser.press.cdp regression coverage (#353): real keydown/keyup, given to
+  // the page itself, never the debugger's own key command (pageTyping.ts).
+  const debuggerInput = () => (mockWebContents.debugger.sendCommand.mock.calls as unknown[][]).filter((c) => String(c[0]).startsWith('Input.'));
 
-  it("browser.press.cdp {key:'z'} synthesizes keyDown (with text) + keyUp", async () => {
-    const router = register();
-    const response = await router.dispatch({
-      id: '12',
-      method: 'browser.press.cdp',
-      params: { key: 'z' },
-    });
+  /** One document with the focus in it. */
+  const oneFrame = (seen = true) => mockWebContents.debugger.sendCommand.mockImplementation((async (method: string, params?: { expression?: string }) => (
+    method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } }
+      : method === 'Page.createIsolatedWorld' ? { executionContextId: 1 } : { result: params?.expression?.includes('isContentEditable') ? { value: 'yes' } : params?.expression === 'globalThis.wmuxKeySeen' ? { value: seen } : {} })) as never);
+  afterEach(() => { mockWebContents.debugger.sendCommand.mockImplementation(async () => ({})); });
 
+  it("browser.press.cdp {key:'z'} presses, types and releases it in the page", async () => {
+    oneFrame();
+    const response = await register().dispatch({ id: '12', method: 'browser.press.cdp', params: { key: 'z' } });
     expect(response.ok).toBe(true);
-    const calls = keyEventCalls();
-    expect(calls).toHaveLength(2);
-    expect(calls[0][1]).toMatchObject({
-      type: 'keyDown',
-      key: 'z',
-      code: 'KeyZ',
-      text: 'z',
-      windowsVirtualKeyCode: 90,
-    });
-    expect(calls[1][1]).toMatchObject({ type: 'keyUp', key: 'z' });
-    // keyUp must not re-insert the character.
-    expect(calls[1][1]).not.toHaveProperty('text');
+    expect(mockWebContents.sendInputEvent.mock.calls.map(([e]) => e)).toEqual([
+      { type: 'keyDown', keyCode: 'z', modifiers: [] }, { type: 'char', keyCode: 'z', modifiers: [] }, { type: 'keyUp', keyCode: 'z', modifiers: [] },
+    ]);
+    expect(debuggerInput()).toEqual([]);
   });
 
-  it("browser.press.cdp {key:'Control+a'} sets the modifier bitmask and suppresses text", async () => {
-    const router = register();
-    const response = await router.dispatch({
-      id: '13',
-      method: 'browser.press.cdp',
-      params: { key: 'Control+a' },
-    });
-
+  it("browser.press.cdp {key:'Control+a'} holds the modifier and types nothing", async () => {
+    oneFrame();
+    const response = await register().dispatch({ id: '13', method: 'browser.press.cdp', params: { key: 'Control+a' } });
     expect(response.ok).toBe(true);
-    const calls = keyEventCalls();
-    expect(calls[0][1]).toMatchObject({ type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2 });
-    // Shortcut semantics: no text insertion (Control+a selects all, not types "a").
-    expect(calls[0][1]).not.toHaveProperty('text');
+    expect(mockWebContents.sendInputEvent.mock.calls.map(([e]) => [e.type, e.modifiers])).toEqual([['keyDown', ['control']], ['keyUp', ['control']]]);
+  });
+
+  it('browser.press.cdp: a key the page gave no sign of is a success that says so', async () => {
+    oneFrame(false);
+    const response = await register().dispatch({ id: '16', method: 'browser.press.cdp', params: { key: 'Enter' } });
+    expect(response).toMatchObject({ ok: true, result: { ok: true, note: expect.stringContaining('look before pressing it again') } });
+  });
+
+  it('browser.type.cdp puts the text into the page', async () => {
+    oneFrame();
+    const response = await register().dispatch({ id: '15', method: 'browser.type.cdp', params: { text: '한글 a' } });
+    expect(response.ok).toBe(true);
+    expect(mockWebContents.insertText).toHaveBeenCalledExactlyOnceWith('한글 a');
+    expect(debuggerInput()).toEqual([]);
   });
 
   it("browser.press.cdp rejects multi-character text with a pointer to browser.type.cdp", async () => {
@@ -1856,7 +1853,7 @@ describe('registerBrowserRpc — browser.open / browser.close scoping (#922 PR-C
     if (!response.ok) {
       expect(response.error).toContain('browser.type.cdp');
     }
-    expect(keyEventCalls()).toHaveLength(0);
+    expect(mockWebContents.sendInputEvent).not.toHaveBeenCalled();
   });
 });
 

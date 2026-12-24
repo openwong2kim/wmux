@@ -101,7 +101,7 @@ async function rig(bots: BotProfile[], members: BotProfile[], opts: { signedIn?:
     running.wake = {
       wakeId: item.id, attempt: 1, reasonKind: r.kind,
       ...(r.kind === 'mention' ? { handoffId: r.handoffId } : {}),
-      ...(r.kind === 'human' ? { runId: r.runId, ...(r.clientMessageId ? { ownerCardId: r.clientMessageId } : {}) } : {}),
+      ...(r.kind === 'human' ? { runId: r.runId, ...(r.clientMessageId ? { ownerCardId: r.clientMessageId } : {}), ...(r.fresh ? { sentAgainAt: item.enqueuedAt } : {}) } : {}),
     };
     try {
       return await act();
@@ -351,6 +351,24 @@ describe('the round caps end a bot-to-bot mention loop', () => {
     expect(await r.turn(late, () => handleRoomPost({ kind: 'opinion', title: 'one more' }, asBot(members[0]), r.deps))).toMatchObject({ ok: false, code: 'not_now' });
     const mention = { id: 'w-lead', botId: lead.id, workspaceId: 'ws1', reason: { kind: 'mention', cardId: 'c-x', handoffId: 'h-x', fromBotId: members[0].id } as WakeReason, priority: 1 } as WakeItem;
     expect(await r.turn(mention, () => handleRoomPost({ kind: 'status', title: 'Summing up' }, asBot(lead), r.deps))).toMatchObject({ ok: true });
+  });
+
+  it('the owner\'s message sent again opens a round of its own', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const a = bot('triage');
+      const r = await rig([a, bot('verifier')], [a, bot('verifier')]);
+      await r.owner('Check PR 12');
+      const w = r.wakes.find((x) => x.botId === a.id)!;
+      const say = (item: WakeItem, n: number) => r.turn(item, () => handleRoomPost({ kind: 'opinion', title: `line ${n}`, clientPostId: `l-${n}` }, asBot(a), r.deps));
+      for (let i = 0; i < GROUP_ROUND_LIMITS.LINES_PER_BOT; i += 1) expect(await say(w, i)).toMatchObject({ ok: true });
+      expect(await say(w, 8)).toMatchObject({ ok: false, code: 'not_now' });
+      vi.setSystemTime(Date.now() + 1000);
+      const again = { ...w, id: 'w-again', enqueuedAt: Date.now(), reason: { ...w.reason, fresh: 'conv-1' } } as WakeItem;
+      expect(await say(again, 9)).toMatchObject({ ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('work a bot reports back on is no line of the round', async () => {

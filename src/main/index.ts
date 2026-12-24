@@ -165,7 +165,10 @@ import { setPrFixCycleCap } from './metadata/prFixCycleSetting';
 import { setReviewNudgeHoldMinutes } from './deck/reviewNudgeHold';
 import { registerPreviewProtocol } from './preview/previewProtocol';
 import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtml';
-import { pageZoomKey, stepPageZoom } from '../shared/browserZoom';
+import { applyGuestRules } from './browser-session/guestPage';
+import { BotPages } from './browser-session/BotPages';
+import { BotPageWindow } from './browser-session/BotPageWindow';
+import { BOT_PAGES_IPC, readBotPageLook, readBotTabs } from '../shared/botPages';
 import { registerPluginHostHandlers } from './ipc/handlers/pluginHost.handler';
 import { registerProjectConfigHandlers } from './ipc/handlers/projectConfig.handler';
 import { getWorkspacePrepCards } from './worktask/workspacePrepCards';
@@ -252,7 +255,7 @@ import { browserWorkerAnswer } from './browser-session/botBrowserAccess';
 import { browserTasksChanged, onBrowserTasksChanged, openBrowserTaskWorkspaces } from './browser-session/openBrowserTasks';
 import { BotBrowserState, noteOwnerActedInTab, setBotBrowserState } from './browser-session/BotBrowserState';
 import { BROWSER_PRESET } from '../shared/botBrowser';
-import { clearBotBrowserData, clearDeletedBotBrowsers, getBotBrowserClearer, setBotBrowserClearer } from './browser-session/botBrowserSession';
+import { guardBotBrowserPartition, clearBotBrowserData, clearDeletedBotBrowsers, getBotBrowserClearer, setBotBrowserClearer } from './browser-session/botBrowserSession';
 import { BrowserBackendStore } from './browser-session/BrowserBackendStore';
 import { registerBrowserPrivateNetworkIpc } from './ipc/handlers/browserPrivateNetwork.handler';
 import { ChromeLauncherRegistry, closeRelayClients, setRelayAdmission } from './browser-session/ChromeLauncher';
@@ -314,7 +317,7 @@ import { FirstRunOrchestrator } from './firstRun/FirstRunOrchestrator';
 import { registerFirstRunHandlers } from './firstRun';
 import { isSquirrelInstallerEvent } from './squirrel';
 import { FIRSTRUN_RELAUNCH_ENV, hookShouldRelaunch, relaunchWaitMs, relaunchWithoutInheritance } from './squirrelRelaunch';
-import { terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
+import { hookTimeLeftMs, terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
 import { STOPPED_DAEMON_EXIT_WAIT_MS, daemonStageRootIn, removeDaemonRuntimeStagesAfterExit } from './daemon/daemonRuntimeStage';
 // Static imports (NOT require('./...')) so rollup inlines these into the
 // single .vite/build/index.js bundle. A dynamic require left literal in the
@@ -392,7 +395,7 @@ let isSquirrelEvent = false;
 /** The uninstall hook's time, counted from process start: Squirrel cancels it
  *  at 10 s, and this leaves room for Electron's boot and a slow machine. */
 const UNINSTALL_HOOK_BUDGET_MS = 8_000;
-/** Kept back from the staged daemon's exit wait for the PATH edit after it. */
+/** Kept back from the staged daemon's stop for the shortcut and PATH steps after it. */
 const UNINSTALL_PATH_EDIT_RESERVE_MS = 2_000;
 /**
  * #3280: the install and updated hooks' last step. Relaunch the app through
@@ -542,7 +545,7 @@ if (process.platform === 'win32') {
       // Menu link and a running daemon behind. So every step fits inside
       // UNINSTALL_HOOK_BUDGET_MS of process start, and one that doesn't is
       // logged as skipped instead of running into the cancel.
-      const hookTimeLeft = (): number => UNINSTALL_HOOK_BUDGET_MS - process.uptime() * 1000;
+      const hookTimeLeft = (): number => hookTimeLeftMs(UNINSTALL_HOOK_BUDGET_MS, process.uptime());
 
       // Remove startup registry entry
       try { autostart.disableAutostart(); } catch { /* best-effort */ }
@@ -570,23 +573,14 @@ if (process.platform === 'win32') {
       } catch { /* best-effort */ }
 
       // The daemon runs from a copy outside the install (daemonRuntimeStage.ts),
-      // which Squirrel's uninstall neither stops nor deletes: stop its daemon,
-      // then remove the copies. Its exit wait leaves time for the PATH edit.
+      // which Squirrel's uninstall neither stops nor deletes: stop its daemon
+      // here, and remove the copies last. Each step of the stop is bounded, so
+      // a slow one cannot eat the time the shortcut and PATH steps need.
+      let stagedDaemons: number[] | null = null;
       try {
         const stageRoot = daemonStageRootIn(getWmuxDir());
-        // Listing and kills are bounded too, so a slow query cannot eat the
-        // time the shortcut and PATH steps need.
-        const found = terminateStagedDaemons(stageRoot, Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-        if (found === null) {
-          // Not knowing whether a daemon runs from a copy is not "none": keep them.
-          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
-        } else {
-          if (found.length > 0) console.log(`[Squirrel] stopping the staged daemon(s) before uninstall: ${found.join(', ')}`);
-          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, found, { liveness: checkProcessLiveness, waitMs });
-          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
-          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
-        }
+        stagedDaemons = terminateStagedDaemons(stageRoot, { liveness: checkProcessLiveness }, () => Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
+        if (stagedDaemons && stagedDaemons.length > 0) console.log(`[Squirrel] stopped the staged daemon(s) before uninstall: ${stagedDaemons.join(', ')}`);
       } catch { /* best-effort */ }
 
       // Update.exe removes its own shortcuts. The hook waits for it here and
@@ -603,8 +597,8 @@ if (process.platform === 'win32') {
 
       // #2971: the Start Menu entry and the toast activator classes Electron's
       // toast setup wrote are not Update.exe's, so --removeShortcut leaves
-      // them. Done while Update.exe works, so it never delays --removeShortcut.
-      try { shortcutHygiene.removeToastEntries(process.execPath); } catch { /* best-effort */ }
+      // them.
+      try { shortcutHygiene.removeToastEntries(process.execPath, undefined, Math.max(1_000, hookTimeLeft())); } catch { /* best-effort */ }
 
       // X4: remove the CLI shim + strip <root>\bin from the user PATH. The
       // WM_SETTINGCHANGE broadcast runs detached: it alone can outlast the hook.
@@ -613,6 +607,23 @@ if (process.platform === 'win32') {
       } else {
         console.warn('[Squirrel] out of time before the PATH edit; <root>\\bin stays on the user PATH');
       }
+
+      // Last: how long some 450 MB take to delete is the disk's to say, so
+      // every other step is done by then.
+      try {
+        const stageRoot = daemonStageRootIn(getWmuxDir());
+        if (stagedDaemons === null) {
+          // Not knowing whether a daemon runs from a copy is not "none": keep them.
+          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
+        } else if (hookTimeLeft() <= 0) {
+          console.warn(`[Squirrel] out of time before deleting ${stageRoot}; it stays`);
+        } else {
+          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft()));
+          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, stagedDaemons, { liveness: checkProcessLiveness, waitMs });
+          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
+          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
+        }
+      } catch { /* best-effort */ }
       console.log(`[Squirrel] uninstall hook done at ${Math.round(process.uptime() * 1000)} ms`);
       // Ends the process at once. In this hook process neither process.exit()
       // nor app.exit() returns or emits 'exit': runner probes of both stayed
@@ -1003,6 +1014,8 @@ webviewCdpManager.setCdpDisabled(!cdpEnabled);
 // is the surface's automation lease count; Stop and Take over end the leases in
 // flight (their holders learn why on the next renew) and stop a navigation.
 const botBrowserState = new BotBrowserState(app.getPath('userData'));
+const botWaitsForPerson = (surfaceId: string): boolean => botPages.has(surfaceId)
+  && browserHelpRequests.listPending().some((r) => r.surfaceId === surfaceId);
 const browserAgentControl = new BrowserAgentControl({
   // A bot's tab the owner paused or took over stays so over a restart.
   saved: botBrowserState.holds(),
@@ -1020,8 +1033,11 @@ const browserAgentControl = new BrowserAgentControl({
     }
   },
   cancelInFlight: (surfaceId, error) => {
-    webviewCdpManager.revokeRpcLeases(surfaceId, error);
+    // A bot that asked the person for a step waits, it does not act: ending its
+    // call would lose the answer. Whatever else it tries is refused by the hold.
+    if (!botWaitsForPerson(surfaceId)) webviewCdpManager.revokeRpcLeases(surfaceId, error);
     webviewCdpManager.stopLoading(surfaceId);
+    webviewCdpManager.disarmDialog(surfaceId);
     relayClientTriggers.userHold(surfaceId);
   },
 });
@@ -1578,12 +1594,33 @@ const browserHelpRequests = registerBrowserRpc(
   browserAgentControl,
 );
 // browser_request_help — the renderer's Done / Cancel (see browserHelp.handler).
-registerBrowserHelpIpc(ipcMain, { getWindow: () => mainWindow, requests: browserHelpRequests });
+/** A bot told to go on must find its page free: one a person has open is handed back first. */
+const handBackPageOf = (requestId: string): void => {
+  const surfaceId = browserHelpRequests.listPending().find((r) => r.requestId === requestId)?.surfaceId;
+  if (surfaceId) botPageWindow.handBack(surfaceId);
+};
+registerBrowserHelpIpc(ipcMain, {
+  getWindow: () => mainWindow,
+  requests: {
+    resolveFromRenderer: (requestId, outcome) => {
+      handBackPageOf(requestId);
+      return browserHelpRequests.resolveFromRenderer(requestId, outcome);
+    },
+  },
+});
 // The same requests on the phone (phone/PhoneBrowserHelp.ts): the open table
 // goes to the daemon on every change and, once the phone bridge is
 // registered, on every daemon connect; a phone's Done / Cancel comes back as
 // `workspaces.browserHelpDecide`.
-setPhoneBrowserHelpStore(browserHelpRequests);
+setPhoneBrowserHelpStore({
+  resolveFromPhone: async (workspaceId, requestId, outcome) => {
+    const surfaceId = browserHelpRequests.listPending().find((r) => r.requestId === requestId)?.surfaceId;
+    const result = await browserHelpRequests.resolveFromPhone(workspaceId, requestId, outcome);
+    // Only once it is settled: the phone may be refused.
+    if (surfaceId && !browserHelpRequests.listPending().some((r) => r.requestId === requestId)) botPageWindow.handBack(surfaceId);
+    return result;
+  },
+});
 // The phone preview's dedicated Chrome tabs (phone/PhoneBrowserChrome.ts):
 // the workspace's own profile, strict workspace equality, never Live Chrome,
 // never a launch; and a profile bound to one of its panes alone, with no
@@ -2298,7 +2335,15 @@ registerBrowserConsentRpc(rpcRouter, {
 });
 registerBrowserAgentControlIpc(ipcMain, {
   getWindow: () => mainWindow,
-  control: browserAgentControl,
+  control: {
+    list: () => browserAgentControl.list(),
+    apply: (surfaceId, intent) => {
+      // A bot's page a person has open is hidden before the bot goes on.
+      if (intent !== 'handBack' || !botPageWindow.isOpen(surfaceId)) return browserAgentControl.apply(surfaceId, intent);
+      botPageWindow.handBack(surfaceId);
+      return { changed: true, state: browserAgentControl.get(surfaceId) };
+    },
+  },
   live: {
     list: (workspaceId) => chromeRegistry.listLiveBorrows(workspaceId),
     returnTab: (workspaceId, surfaceId) => chromeRegistry.returnLiveBorrow(workspaceId, surfaceId),
@@ -2337,8 +2382,60 @@ console.log(
   `[Main] Phase 2.2 enforcement mode: ${enforcementMode} (dev=${isDevEnvironment})`,
 );
 
+// The pages of bots' browser tabs, which main makes itself. Only the app's own
+// window says which tabs there are.
+const botPages: BotPages = new BotPages({
+  asleep: (surfaceId, botId, workspaceId) => webviewCdpManager.noteAsleep(surfaceId, botId, workspaceId),
+  register: (surfaceId, webContentsId, workspaceId) => webviewCdpManager.register(surfaceId, webContentsId, workspaceId),
+  forget: (surfaceId) => webviewCdpManager.forget(surfaceId),
+  changed: (state) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(BOT_PAGES_IPC.changed, state);
+    if (state.url !== undefined) botPageWindow.update(state.surfaceId);
+  },
+  seen: (surfaceId, visible) => {
+    webviewCdpManager.setVisibility(surfaceId, visible);
+    // Its task may have ended while the person had it.
+    if (!visible) setImmediate(browserTasksChanged);
+  },
+  gone: (surfaceId) => botPageWindow.gone(surfaceId),
+  // A tab the person took over accepts nothing an agent armed before.
+  answer: (surfaceId, type, message) => webviewCdpManager.answerDialog(surfaceId, type, message, !!browserAgentControl.refusal(surfaceId, 'browser_dialog')),
+  ask: (surfaceId, type, message, url) => botPageWindow.ask(surfaceId, type, message, url),
+  refused: (surfaceId, type, message) => webviewCdpManager.noteRefused(surfaceId, type, message),
+});
+const botPageWindow: BotPageWindow = new BotPageWindow({
+  pages: botPages,
+  control: browserAgentControl,
+  awake: async (surfaceId) => !!(await webviewCdpManager.ensureAwake(surfaceId)),
+  busy: (surfaceId) => webviewCdpManager.isBusy(surfaceId) && !botWaitsForPerson(surfaceId),
+  help: (surfaceId) => browserHelpRequests.listPending().find((r) => r.surfaceId === surfaceId),
+  answerHelp: (requestId, outcome) => browserHelpRequests.resolveFromRenderer(requestId, outcome),
+});
+botPageWindow.registerIpc(ipcMain);
+browserHelpRequests.onChange(() => botPageWindow.update());
+ipcMain.handle(BOT_PAGES_IPC.open, async (event, surfaceId: unknown, look: unknown) => {
+  if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
+  const read = readBotPageLook(look);
+  if (typeof surfaceId !== 'string' || !botPages.has(surfaceId) || !read) return { ok: false, error: 'not a bot tab' };
+  return { ok: await botPageWindow.open(surfaceId, read) };
+});
+ipcMain.handle(BOT_PAGES_IPC.sync, async (event, tabs: unknown) => {
+  if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
+  // A restored tab of a bot that was deleted is closed here, and wakes never.
+  await botTabsReady;
+  botPages.sync(readBotTabs(tabs).filter((t) => guardBotBrowserPartition(t.partition)));
+  return { ok: true };
+});
+ipcMain.handle(BOT_PAGES_IPC.navigate, (event, surfaceId: unknown, url: unknown) => {
+  if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
+  if (typeof surfaceId === 'string' && typeof url === 'string') botPages.navigate(surfaceId, url);
+  return { ok: true };
+});
+
 // IPC: webview CDP registration
 ipcMain.handle('browser:register-webview', async (_event, surfaceId: string, webContentsId: number, workspaceId?: string) => {
+  // Main registers the page of a bot's tab itself.
+  if (botPages.has(surfaceId)) return { ok: false };
   await webviewCdpManager.register(surfaceId, webContentsId, typeof workspaceId === 'string' ? workspaceId : undefined);
   return { ok: true };
 });
@@ -2388,13 +2485,9 @@ if (sessionManager.readPrStatusEnabled() === false) setPrStatusEnabled(false);
 /** Settled once the bot list is read and what deleted bots left is gone. */
 let settleBotTabs: () => void = () => undefined;
 const botTabsReady = new Promise<void>((resolve) => { settleBotTabs = resolve; });
-ipcMain.handle('browser:bot-tabs-ready', () => botTabsReady);
-const openBrowserTasks = (): string[] => openBrowserTaskWorkspaces(getTaskLedger().list({ openOnly: true }));
-onBrowserTasksChanged(() => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('browser:open-bot-tasks', openBrowserTasks());
-});
+// A bot's page goes with the task it was for.
+onBrowserTasksChanged(() => botPages.keepOnly(openBrowserTaskWorkspaces(getTaskLedger().list({ openOnly: true }))));
 getTaskLedger().onTransition((t) => { if (t.entry.dispatch?.preset === BROWSER_PRESET) browserTasksChanged(); });
-ipcMain.handle('browser:open-bot-tasks', (event) => (isTrustedMainFrameSender(event, () => mainWindow) ? openBrowserTasks() : []));
 ipcMain.handle('browser:clear-bot-data', async (event, botId: unknown): Promise<{ ok: true } | { ok: false; error: string }> => {
   if (!isTrustedMainFrameSender(event, () => mainWindow)) return { ok: false, error: UNTRUSTED_SENDER_ERROR };
   if (typeof botId !== 'string' || !getBotStore()?.get(botId)) return { ok: false, error: 'no such bot' };
@@ -2556,11 +2649,16 @@ registerBrowserPolicyIpc(ipcMain, {
 // element, so main can only ask it to unmount (discard) or remount (wake).
 webviewCdpManager.setDiscardHooks({
   onDiscard: (surfaceId) => {
+    if (botPages.has(surfaceId)) { botPages.sleep(surfaceId); return; }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('browser:discarded', surfaceId);
     }
   },
   onWake: (surfaceId) => {
+    if (botPages.has(surfaceId)) {
+      if (!botPages.wake(surfaceId)) throw new Error('this bot tab gets no page');
+      return;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('browser:wake', surfaceId);
     }
@@ -3210,7 +3308,7 @@ app.on('ready', async () => {
               return wc && !wc.isDestroyed() ? readFocus((method, params) => wc.debugger.sendCommand(method, params)) : undefined;
             },
             page: id => { const wc = phoneWebContents.fromId(id); return wc && !wc.isDestroyed() ? {title:wc.getTitle(),url:wc.getURL()} : null; },
-            invoke: (method,params) => rpcRouter.dispatch({id: `phone-browser-${phoneBrowserRequestId()}`,method:method as RpcMethod,params},{operator:true}),
+            invoke: (method,params) => rpcRouter.dispatch({id: `phone-browser-${phoneBrowserRequestId()}`,method:method as RpcMethod,params},{operator:true,person:true}),
           };
           disposePhoneBridge = installPhoneBridge(client,(command,payload) => command === AGENT_ENV_COMMAND
             // A paired PC comparing agent environments: names, versions and hashes.
@@ -3876,19 +3974,7 @@ app.on('ready', async () => {
 // browser panes and keep their own policy (main/preview/previewHtml.ts).
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview' || isHtmlPreviewContents(contents)) return;
-  contents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
-      void contents.loadURL(url);
-    }
-    return { action: 'deny' };
-  });
-  // Cmd/Ctrl + = / - / 0 inside the page zoom the page (browserZoom.ts).
-  contents.on('before-input-event', (event, input) => {
-    const step = pageZoomKey(input, process.platform);
-    if (!step) return;
-    event.preventDefault();
-    contents.setZoomFactor(stepPageZoom(contents.getZoomFactor(), step));
-  });
+  applyGuestRules(contents);
 });
 
 app.on('window-all-closed', () => {
@@ -4065,6 +4151,7 @@ function adoptMainWindow(win: BrowserWindow): void {
 
 async function prepareInstallQuit(): Promise<void> {
   isQuitting = true;
+  botPages.closeAll();
   mcpBrokerSupervisor.stop();
   // The full before-quit teardown is skipped on this path — the agent Chrome
   // must not outlive the app across an update install. It quits through
@@ -4107,6 +4194,7 @@ async function abortInstallQuit(): Promise<void> {
   isQuitting = false;
   // prepareInstallQuit stopped every agent Chrome and closed the registry.
   chromeRegistry.reopen();
+  botPages.reopen();
   // stop() latches, so start() alone would be a no-op — without resume() one
   // aborted install leaves MCP down for the rest of the session, silently.
   mcpBrokerSupervisor.resume();
@@ -4153,6 +4241,7 @@ app.on('before-quit', async (e) => {
   if (isQuitting) return; // second pass — let quit proceed
   e.preventDefault();
   isQuitting = true;
+  botPages.closeAll();
 
   // #980 — everything below is a sequence of awaits, and the force-exit
   // fallback at the BOTTOM is only armed once they have all resolved. Anything

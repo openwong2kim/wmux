@@ -28,7 +28,7 @@ import { keepOwnersVersion } from './botFileCopies';
 import type { BotFileRecords, WriteEnd } from './botFileRecords';
 import { checkBotFolderPath, type BotFolderCheck, type BotFolderDeps } from './botFolderPath';
 import { evaluateBotRepoRead } from './botRepoRead';
-import { conversationMaybeSignedIn, markConversationSaved, signedInRefusal } from './conversationMarks';
+import { conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal } from './conversationMarks';
 import { runningWakeWrites } from './wakeTaint';
 
 export const BOT_FILE_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', 'Write', 'Edit'];
@@ -203,7 +203,7 @@ export async function decideBotFileTool(toolName: string, input: Record<string, 
   } catch {
     may = 'no';
   }
-  if (may === 'no') return { ok: false, reason: conversationMaybeSignedIn(ctx.botId) ? signedInRefusal('write files', ctx.botId) : 'files are written only in a turn the owner started (their message or the run button)' };
+  if (may === 'no') return { ok: false, reason: conversationMaybeSignedIn(ctx.botId) ? signedInRefusal('write files', ctx.botId, at.ok) : 'files are written only in a turn the owner started (their message or the run button)' };
   if (!at.ok) return { ok: false, reason: `${String(input.file_path)}: ${at.reason}` };
   const rel = below(ctx.folder, at.real) as string;
   const content = toolName === 'Write' ? input.content : undefined;
@@ -211,9 +211,14 @@ export async function decideBotFileTool(toolName: string, input: Record<string, 
   const there = fs.existsSync(at.real);
   if (toolName === 'Edit' && !there) return { ok: false, reason: `${rel}: there is no such file in your work folder; to change a file from before you had it, Read it and save it with Write as a new file` };
   if (may === 'outside') {
+    // Refused by what the conversation holds: a new one may do it (freshRun.ts).
     const why = outsideNameRefusal(rel, !there);
-    if (why) return { ok: false, reason: `${rel}: this conversation has taken in outside text, so ${why}` };
+    if (why) {
+      noteMarkRefusal(ctx.botId, 'tainted');
+      return { ok: false, reason: `${rel}: this conversation has taken in outside text, so ${why}` };
+    }
     if (there && !ctx.records.ownUnchanged(ctx.botId, rel, at.real)) {
+      noteMarkRefusal(ctx.botId, 'tainted');
       return { ok: false, reason: `${rel}: this conversation has taken in outside text, so it changes only files you made that nobody changed since; write a new file instead` };
     }
   }
