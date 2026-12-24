@@ -20,7 +20,7 @@ import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettin
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetConversationMarksForTesting, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, signedInRefusal } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, setSignedInStaysOut, signedInRefusal } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -2360,6 +2360,7 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
     const taken: Array<{ ids: readonly string[]; files: number }> = [];
     const notes: string[] = [];
     const offers: string[] = [];
+    const ended: string[] = [];
     const prompted: string[][] = [];
     const r = rig({ resolveTasks: (ids) => { prompted.push([...ids]); return []; }, resolveTaskFiles: async (_b, ids) => new Map(ids.map((i) => [i, { files: ['/f'] }])) });
     const res = r.store.create({ workspaceId: 'ws-1', name: 'Hermes', engine: HERMES });
@@ -2373,9 +2374,10 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
       postApartResults: (_p, _i, ids, files) => { taken.push({ ids, files: files.size }); },
       noteWebApart: (_p, _i, conversation) => { notes.push(conversation); },
       offerFreshRun: (_p, item) => { offers.push(item.id); },
+      onTurnDone: (_p, item) => { ended.push(item.id); },
     });
     const facts = (...factIds: string[]) => must(r.queue.enqueue({ botId: res.bot.id, workspaceId: 'ws-1', reason: { kind: 'facts', factIds, trigger: { kind: 'task.done' } }, priority: 1, threadId: `dm:${res.bot.id}` }));
-    return { ...r, id: res.bot.id, taken, notes, offers, facts, prompted };
+    return { ...r, id: res.bot.id, taken, notes, offers, ended, facts, prompted };
   }
 
   it('is not told what a signed-in task reported: the owner is, and the bot gets the rest of the wake', async () => {
@@ -2393,6 +2395,9 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
     await settle(10);
     expect(r.taken[1].ids).toEqual(['task.done:mail@3', 'gone']);
     expect(r.prompted).toEqual([['code']]);
+    // Everything that asks what the turn is about gets the same answer.
+    expect(r.queue.running(r.id)?.reason).toMatchObject({ factIds: ['task.done:code@1'] });
+    expect(r.queue.list({ botId: r.id, states: ['running'] })[0].reason).toMatchObject({ factIds: ['task.done:mail@3', 'gone', 'task.done:code@1'] });
     expect(conversationMarks(r.id)).toEqual({ tainted: false, signedIn: false });
     r.adapters.at(-1)!.end();
     await settle(10);
@@ -2411,8 +2416,26 @@ describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
     expect(r.adapters.flatMap((a) => a.prompts)).toHaveLength(1);
     expect(r.notes).toEqual([conversationId(r.id)]);
     expect(r.offers).toEqual([again.id]);
+    // Words it never read settle none of its questions.
+    expect(r.ended).not.toContain(again.id);
+    expect(r.ended).toHaveLength(1);
     expect(r.queue.get(again.id)?.state).toBe('done');
     expect(r.store.get(r.id)?.parked).toBeUndefined();
+  });
+
+  it('is not shown even the title of its own routine\'s card that may hold signed-in data', async () => {
+    const r = apartRig();
+    const card = (title: string, more: Record<string, true>) => ({ version: 1, id: `c-${title}`, seq: title.length, workspaceId: 'ws-1', threadId: 'general', kind: 'status', at: clock, title, actor: { kind: 'bot', workspaceId: 'ws-1', botId: r.id }, marks: { botId: r.id, conversation: 'r', tainted: true, ofWake: true, routine: true, ...more } });
+    setSignedInStaysOut((id) => id === r.id);
+    setBotRuntimePorts({ readThreadTail: () => ({ cards: [card('Release news', {}), card('Invoice 4411', { signedIn: true }), card('Maybe a mail', { maybeSignedIn: true })] as never[], truncated: false }) });
+    r.runtime.wake(r.id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    const prompt = must(r.adapters.at(-1)!.prompts.at(-1));
+    setSignedInStaysOut(null);
+    expect(prompt).toContain('Release news');
+    expect(prompt).not.toMatch(/Invoice 4411|Maybe a mail/);
+    r.adapters.at(-1)!.end();
+    await settle(10);
   });
 
   it('one from before is told as it always was, until its owner has it marked: then its saved conversation is', async () => {

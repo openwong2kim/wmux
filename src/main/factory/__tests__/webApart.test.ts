@@ -103,6 +103,18 @@ describe('postApartResults', () => {
     }
   });
 
+  it('a worker that waits for an answer is said to wait, with its question', () => {
+    const { cards, ports } = rig();
+    postApartResults({ ...ports, task: () => ({ id: 'q', title: 'Pay it', status: 'input_required', summary: 'Which invoice?' }) as LedgerEntry }, profile, item, ['task.input_required:q@2'], new Map());
+    expect(cards).toEqual([expect.objectContaining({ body: 'Which invoice?', notice: { code: 'task.apartWaiting', args: { title: 'Pay it' } } })]);
+  });
+
+  it('more files than one card carries go on the next', () => {
+    const { cards, ports } = rig();
+    postApartResults(ports, profile, item, ['task.gated:mail@2'], new Map([['mail', { files: Array.from({ length: 10 }, (_, i) => `/research/${i}`) }]]));
+    expect(cards.map((c) => c.files?.length ?? 0)).toEqual([0, 8, 2]);
+  });
+
   it('says so when there is no report or no task to name, and fails when a card is not written', () => {
     const { cards, ports } = rig();
     postApartResults(ports, profile, item, ['task.failed:none@1', 'gone'], new Map());
@@ -110,11 +122,12 @@ describe('postApartResults', () => {
     expect(() => postApartResults({ ...ports, writer: () => null }, profile, item, ['gone'], new Map())).toThrow();
   });
 
-  it('the note of a refused wake is one for each owner message, else one for each conversation', () => {
+  it('the note of a refused wake is one for each, but for facts one for each conversation', () => {
     const { cards, post } = rig();
     const human = (id: string) => ({ id, threadId: 'general', reason: { kind: 'human', text: 'x', source: 'desktop' } }) as unknown as WakeItem;
-    for (const w of [human('a'), human('b'), item, { ...item, id: 'w-9' }]) noteWebApart({ post }, profile, w, 'c-1');
-    expect(cards).toHaveLength(3);
+    const answer = { ...human('h'), reason: { kind: 'handoff', handoffId: 'h-1' } } as unknown as WakeItem;
+    for (const w of [human('a'), human('b'), answer, item, { ...item, id: 'w-9' }]) noteWebApart({ post }, profile, w, 'c-1');
+    expect(cards).toHaveLength(4);
     expect(cards[0].notice).toEqual({ code: 'wake.apart', args: { bot: 'Hermes' } });
   });
 });

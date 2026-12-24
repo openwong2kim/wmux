@@ -584,22 +584,25 @@ export function taskSummaries(taskIds: readonly string[]): WakeTaskSummary[] {
  * a task the bot started whose row still reads done (review_requested or
  * completed) and was last written by its worker or the system, not by the
  * bot settling it. The files are read from the task's own folder, as its
- * mission names it (reportFiles).
+ * mission names it (reportFiles). `forOwner`: for the owner's own card
+ * (webApart.ts): whatever fact tells of the task and whoever settled it, and
+ * every file.
  */
 export async function wakeTaskFiles(
   botId: string,
   factIds: readonly string[],
   folders: ReturnType<typeof getTaskFolderPorts> = getTaskFolderPorts(),
+  forOwner = false,
 ): Promise<Map<string, WakeTaskFiles>> {
   const out = new Map<string, WakeTaskFiles>();
   if (!folders) return out;
   const ledger = getTaskLedger();
   const rows: LedgerEntry[] = [];
   for (const id of factIds) {
-    const taskId = id.startsWith('task.done:') ? taskIdOfFactId(id) : null;
+    const taskId = forOwner || id.startsWith('task.done:') ? taskIdOfFactId(id) : null;
     const row = taskId ? ledger.get(taskId) : undefined;
     if (!row || row.dispatch?.origin.kind !== 'bot' || row.dispatch.origin.botId !== botId) continue;
-    if ((row.status !== 'review_requested' && row.status !== 'completed') || row.updatedBy?.kind === 'brain') continue;
+    if ((row.status !== 'review_requested' && row.status !== 'completed') || (!forOwner && row.updatedBy?.kind === 'brain')) continue;
     if (!rows.includes(row)) rows.push(row);
   }
   const byOwner = new Map<string, Map<string, TaskMission> | null>();
@@ -607,7 +610,7 @@ export async function wakeTaskFiles(
     if (!byOwner.has(row.ownerWorkspaceId)) byOwner.set(row.ownerWorkspaceId, await folders.missions(row.ownerWorkspaceId).catch(() => null));
     const mission = byOwner.get(row.ownerWorkspaceId)?.get(row.id);
     if (!mission || mission.detached === true || !taskFolderKind(mission.folder, mission.branch, botId, folders.roots)) continue;
-    const { files, leftOut } = reportFiles(row, mission.folder, ROOM_FILE_LIMITS.PER_CARD);
+    const { files, leftOut } = reportFiles(row, mission.folder, forOwner ? Infinity : ROOM_FILE_LIMITS.PER_CARD);
     if (files.length === 0) continue;
     out.set(row.id, { files, ...(leftOut > 0 ? { filesLeftOut: leftOut } : {}), ...(row.dispatch?.threadId ? { threadId: row.dispatch.threadId } : {}) });
   }
@@ -711,7 +714,7 @@ export function botRuntimeModule(router: FactoryRouter, deps: FactoryHostDeps, o
         engines: opts.engines ?? createDefaultBotEngineFactory(),
         wmuxDir,
         resolveTasks: taskSummaries,
-        resolveTaskFiles: (botId, factIds) => wakeTaskFiles(botId, factIds),
+        resolveTaskFiles: (botId, factIds, forOwner) => wakeTaskFiles(botId, factIds, undefined, forOwner),
         onStatus: (status: BotStatus) => send({ type: 'bot.status', status }),
         workerLoad: (botId) => {
           const open = openBotWorkers(botId);

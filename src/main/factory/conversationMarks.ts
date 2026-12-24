@@ -158,8 +158,10 @@ export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof Con
 
 /** Whether these are the bot's own words from a routine's conversation that
  *  had read the web, and this is not that one: a prompt shows only their
- *  title, and reading them (room_read, room_search) marks. */
+ *  title, and reading them (room_read, room_search) marks. Not for a bot kept
+ *  from signed-in data when they may hold some: it gets not even the title. */
 export function routineWords(botId: string, s: CardMarks | undefined): boolean {
+  if ((s?.signedIn || s?.maybeSignedIn) && signedInStaysOut(botId)) return false;
   return s?.routine === true && s.tainted === true && s.botId === botId && s.conversation !== ids.get(botId);
 }
 

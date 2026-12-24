@@ -72,6 +72,7 @@ import {
   HERMES_BOT_ENGINE,
   MY_HERMES_DEFAULT_PROFILE,
   identityHueIndexes,
+  isHermesEngine,
   isHermesProfileName,
   isIdentitySlot,
   myHermesEngine,
@@ -858,6 +859,13 @@ export class BotStore implements BotDirectoryApi {
       const inUse = this.ownHermesRefusal(engine, botId);
       if (inUse) return refuse('invalid_argument', inUse);
       next.engine = engine;
+      // `web` says two things: on Claude the owner's search switch, on wmux's
+      // Hermes that its web use is marked. A bot that moves to Hermes is
+      // marked as a new one is; one that leaves it has search off until its
+      // owner turns it on.
+      const onHermes = (e: BotEngine): boolean => isHermesEngine(e) && !isOwnHermesEngine(e);
+      if (!onHermes(cur.engine) && onHermes(engine)) next.web = true;
+      else if (onHermes(cur.engine) && !onHermes(engine)) delete next.web;
     }
     if (patch.workerAgent !== undefined) {
       if (patch.workerAgent === null) {

@@ -80,7 +80,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown, signedInStaysOut } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -695,7 +695,7 @@ export class HandoffRouter {
     if (!h) return null;
     if (h.to.kind === 'bot') noteWordsShown(h.to.botId, h.marks);
     // A signed-in task's data goes to no conversation without its mark.
-    const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? withoutSignedIn(h) : h.payload;
+    const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? (h.kind === 'answer' ? withoutSignedIn(h) : KEPT_BACK) : h.payload;
     return {
       handoffId: h.id, kind: h.kind, from: this.partyLabel(h.from), title: words.title, body: words.body,
       ...(h.kind === 'answer' ? { ownerWords: true } : {}),
@@ -755,7 +755,7 @@ export class HandoffRouter {
       .map((id) => this.records.get(id))
       .filter((x): x is Handoff => !!x && (x.kind === 'dispatch' || x.kind === 'result'))
       .slice(-10)
-      .map((x) => `${this.partyLabel(x.from)} → ${this.partyLabel(x.to)}: ${x.relay ? 'dispatch (sent on by wmux)' : x.kind} "${x.payload.title}"`);
+      .map((x) => `${this.partyLabel(x.from)} → ${this.partyLabel(x.to)}: ${x.relay ? 'dispatch (sent on by wmux)' : x.kind} "${h.to.kind === 'bot' && cardMarkNews(h.to.botId, x.marks) === 'signedIn' ? '(left out)' : x.payload.title}"`);
     return trail.length > 0 ? { trail } : {};
   }
 
@@ -1463,7 +1463,9 @@ export class HandoffRouter {
     // A delivery belongs to the addressee's workspace, a refusal to the sender's.
     const workspaceId = kind === 'handoff.received' ? toWs : fromWs ?? toWs;
     // Any bot may read the fact later; the card has the words (writeFactCards).
-    const words = h.marks?.signedIn ? withoutSignedIn(h) : h.payload;
+    // Nor does a bot kept from signed-in data get what may hold some.
+    const held = !!h.marks?.maybeSignedIn && !!directed && signedInStaysOut(directed);
+    const words = h.marks?.signedIn || held ? (h.kind === 'answer' || !held ? withoutSignedIn(h) : KEPT_BACK) : h.payload;
     const draft: FactDraft = {
       kind,
       at: this.now(),
@@ -2031,6 +2033,13 @@ export class HandoffRouter {
     };
   }
 }
+
+/** What a bot kept from signed-in data (webApart.ts) gets for another bot's
+ *  words that may hold some. */
+const KEPT_BACK = {
+  title: 'words wmux kept from you',
+  body: 'The bot that sent this may hold data from a signed-in connection, and you search the web by yourself, so you are not given its words. Tell it so with a refusal: the owner can give you the work directly.',
+};
 
 /** A handoff's words without what its signed-in conversation wrote: the
  *  owner's own answer stays. */

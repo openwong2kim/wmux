@@ -179,7 +179,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['research.completed', true], ['research.unverified', true], ['research.notCompleted', false], ['task.merged', true],
   ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
-  ['task.apart', false], ['task.apartEmpty', false], ['task.apartUnknown', false], ['wake.apart', false],
+  ['task.apart', false], ['task.apartEmpty', false], ['task.apartWaiting', false], ['task.apartUnknown', false], ['wake.apart', false],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
   ['verify.passed', false], ['verify.killed', false], ['verify.failed', false], ['verify.skipped', false],
   ['verify.busy', true], ['verify.refused', false],

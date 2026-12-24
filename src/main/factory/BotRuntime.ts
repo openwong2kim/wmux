@@ -242,7 +242,7 @@ export interface BotRuntimeDeps {
   /** The files of the bot's done tasks it has not settled, by task id
    *  (bot.rpc.ts wakeTaskFiles). Read before the prompt is built: a task's
    *  folder is named by the daemon. */
-  resolveTaskFiles?: (botId: string, factIds: readonly string[]) => Promise<ReadonlyMap<string, WakeTaskFiles>>;
+  resolveTaskFiles?: (botId: string, factIds: readonly string[], forOwner?: boolean) => Promise<ReadonlyMap<string, WakeTaskFiles>>;
   /** Resolve a handoff (the handoff router), when wired. */
   resolveHandoff?: (handoffId: string) => WakeHandoffSummary | null;
   /** A bot's status changed. */
@@ -406,7 +406,7 @@ export interface BotRuntimePorts {
    *  bot is kept from them (webApart.ts postApartResults). */
   postApartResults?: (profile: BotProfile, item: WakeItem, factIds: readonly string[], files: ReadonlyMap<string, WakeTaskFiles>) => void;
   /** Such a bot was not sent a wake: say why in its thread, once for each
-   *  owner's message and else once for each conversation. */
+   *  wake, and for facts once for each conversation. */
   noteWebApart?: (profile: BotProfile, item: WakeItem, conversation: string) => void;
   /** Whether a routine wake of `botId` and its conversation are clean; null
    *  when that cannot be told now (wakeTaint.ts ownerRoutineWakeClean, the
@@ -1475,10 +1475,10 @@ export class BotRuntime {
     return { ok: true, live };
   }
 
-  private async wakeTaskFiles(botId: string, item: WakeItem): Promise<ReadonlyMap<string, WakeTaskFiles>> {
+  private async wakeTaskFiles(botId: string, item: WakeItem, forOwner = false): Promise<ReadonlyMap<string, WakeTaskFiles>> {
     if (item.reason.kind !== 'facts' || !this.deps.resolveTaskFiles) return new Map();
     try {
-      return await this.deps.resolveTaskFiles(botId, item.reason.factIds);
+      return await this.deps.resolveTaskFiles(botId, item.reason.factIds, forOwner);
     } catch (err) {
       console.warn(`[factory] the files of ${item.id}'s tasks could not be read: ${String(err)}`);
       return new Map();
@@ -1590,6 +1590,8 @@ export class BotRuntime {
     // A look that reached the model (its end is recorded; one dropped
     // before, by the engine re-check, is not).
     let lookRan = false;
+    // The bot was never shown the wake (webApart.ts).
+    let unread = false;
     try {
       // An engine that cannot hold its tools back takes no such wake (the
       // guest post and the handoff router refuse it before it is queued).
@@ -1640,14 +1642,18 @@ export class BotRuntime {
         if (signedIn !== false && item.reason.kind === 'facts') {
           const reason = item.reason;
           const apart = reason.factIds.filter((id) => this.wakeSignedIn({ ...item, reason: { ...reason, factIds: [id] } }) !== false);
-          ports.postApartResults?.(profile, item, apart, await this.wakeTaskFiles(botId, { ...item, reason: { ...reason, factIds: apart } }));
+          ports.postApartResults?.(profile, item, apart, await this.wakeTaskFiles(botId, { ...item, reason: { ...reason, factIds: apart } }, true));
           const rest = reason.factIds.filter((id) => !apart.includes(id));
           if (rest.length === 0) {
             giveBack();
+            unread = true;
             outcome = 'done';
             return;
           }
           item = { ...item, reason: { ...reason, factIds: rest } };
+          // What the turn does belongs to the work it was told of.
+          if (run) run.item = item;
+          this.deps.queue.tellOnly(item.id, rest);
           signedIn = this.wakeSignedIn(item);
         }
         // A conversation that may hold such data from before gets nothing more.
@@ -1655,6 +1661,7 @@ export class BotRuntime {
           for (const by of heldBack(botId)) if (by === 'signedIn' || by === 'maybeSignedIn') noteMarkRefusal(botId, by);
           ports.noteWebApart?.(profile, item, conversationId(botId) ?? item.id);
           giveBack();
+          unread = true;
           outcome = 'done';
           return;
         }
@@ -1818,7 +1825,7 @@ export class BotRuntime {
           console.warn(`[factory] the end of look ${item.id} was not recorded: ${String(err)}`);
         }
       }
-      this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true);
+      this.settle(profile, item, outcome, errorMessage, run?.offSwitch === true, unread);
       if (this.deps.queue.get(item.id)?.state !== 'queued') {
         this.heldAtStart.delete(item.id);
         this.renewedFor.delete(item.id);
@@ -1915,7 +1922,7 @@ export class BotRuntime {
     };
   }
 
-  private settle(profile: BotProfile, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', message: string, offSwitch = false): void {
+  private settle(profile: BotProfile, item: WakeItem, outcome: 'done' | 'failed' | 'interrupted' | 'engine', message: string, offSwitch = false, unread = false): void {
     const botId = profile.id;
     const at = this.now();
     const startedAt = this.running.get(botId)?.startedAt;
@@ -1963,7 +1970,8 @@ export class BotRuntime {
       this.deps.queue.finish(item.id);
       this.lastError.delete(botId);
       try {
-        ports.onTurnDone?.(profile, item);
+        // Words it never read answer none of its questions.
+        if (!unread) ports.onTurnDone?.(profile, item);
       } catch (err) {
         console.warn(`[factory] after the turn of ${item.id}: ${String(err)}`);
       }

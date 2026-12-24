@@ -260,6 +260,8 @@ export class AcpBrainAdapter implements BrainAdapter {
   private drift: string | null = null;
   /** Whether what this turn's tools did to the conversation is saved (AcpHermesPolicy.toolStarted). */
   private toolSaves: Promise<boolean> = Promise.resolve(true);
+  /** The tool whose save failed last, saved again before the next prompt. */
+  private unsavedTool: string | null = null;
   /** Hermes: sessions whose tools were checked after their first turn. */
   private toolsChecked = new Set<string>();
   private shutdownPromise: Promise<void> | null = null;
@@ -571,7 +573,11 @@ export class AcpBrainAdapter implements BrainAdapter {
     if (!saved) return;
     const all = Promise.all([this.toolSaves, saved]).then(([a, b]) => a && b, () => false);
     this.toolSaves = all;
-    void all.then((ok) => { if (!ok && this.toolSaves === all && this.turnSink) this.interrupt(); });
+    void all.then((ok) => {
+      if (ok) return;
+      this.unsavedTool = name;
+      if (this.toolSaves === all && this.turnSink) this.interrupt();
+    });
   }
 
   private onSessionUpdate(params: Record<string, unknown>): void {
@@ -976,7 +982,18 @@ export class AcpBrainAdapter implements BrainAdapter {
       let session = await this.ensureSession();
       const stopped = (): boolean => !!this.deps.hermes && !own && (this._disposed || this.stops !== stops);
       if (typeof session === 'string' && !stopped()) session = await this.hermesFirstPromptCheck(session, stopped);
+      // What an earlier turn, or the history just loaded, left unsaved: saved
+      // before anything is sent, so a turn that runs is never failed for it.
+      const unsaved = !(await this.toolSaves) && this.unsavedTool !== null && (await this.deps.hermes?.toolStarted?.(this.unsavedTool)) === false;
+      if (!unsaved) {
+        this.toolSaves = Promise.resolve(true);
+        this.unsavedTool = null;
+      }
       if (stopped()) return;
+      if (unsaved) {
+        yield { type: 'error', message: HERMES_WEB_UNSAVED_LEAD };
+        return;
+      }
       if (typeof session !== 'string') {
         if (this.deps.hermes && !own) this.killChildTree();
         yield { type: 'error', message: session.error };
@@ -1064,7 +1081,6 @@ export class AcpBrainAdapter implements BrainAdapter {
           return;
         }
         if (!(await this.toolSaves)) {
-          this.toolSaves = Promise.resolve(true);
           yield { type: 'error', message: HERMES_WEB_UNSAVED_LEAD };
           return;
         }

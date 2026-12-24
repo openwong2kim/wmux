@@ -130,6 +130,7 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // report of a task that used a signed-in connection is the card's body.
   'task.apart': titled('task.apart', { title: 'string' }),
   'task.apartEmpty': titled('task.apartEmpty', { title: 'string' }),
+  'task.apartWaiting': titled('task.apartWaiting', { title: 'string' }),
   'task.apartUnknown': titled('task.apartUnknown'),
   'wake.apart': titled('wake.apart', { bot: 'string' }),
   'task.failed': titled('task.failed', { title: 'string' }),

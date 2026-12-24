@@ -86,6 +86,13 @@ describe('BotStore', () => {
     expect(s.update(hermes.bot.id, { web: false })).toMatchObject({ ok: false, code: 'invalid_argument' });
     expect(s.update(hermes.bot.id, { web: false, engine: { kind: 'claude-sdk' } }).ok).toBe(true);
     expect(s.get(hermes.bot.id)?.web).toBeUndefined();
+    // Moved to Hermes it is marked, whatever its search switch said; moved back, search is its owner's to turn on.
+    expect(s.update(hermes.bot.id, { engine: hermes.bot.engine })).toMatchObject({ ok: true, bot: { web: true } });
+    s.update(hermes.bot.id, { engine: { kind: 'claude-sdk' } });
+    expect(s.get(hermes.bot.id)?.web).toBeUndefined();
+    s.update(hermes.bot.id, { web: true });
+    s.update(hermes.bot.id, { engine: { kind: 'claude-sdk', model: 'haiku' } });
+    expect(s.get(hermes.bot.id)?.web).toBe(true);
     const file = s.create({ workspaceId: 'ws-1', role: 'lead', name: 'F', enabled: false, fromFile: true });
     expect(file.ok && file.bot.web).toBeUndefined();
     s.update(r.bot.id, { web: false });

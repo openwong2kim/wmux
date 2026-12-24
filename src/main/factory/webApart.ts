@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { botWebApart, type BotProfile } from '../../shared/bot';
 import type { LedgerEntry } from '../../shared/ledger';
 import { dmThreadId, type CardMarks } from '../../shared/room';
+import { ROOM_FILE_LIMITS } from '../../shared/roomFiles';
 import type { WakeItem } from '../../shared/wake';
 import { getBotStore } from './botStore';
 import { markConversationSaved } from './conversationMarks';
@@ -67,7 +68,7 @@ export function noteWebApart(writer: Pick<RoomWriter, 'post'> | null, profile: P
     title: `${profile.name} was not sent this: its conversation may hold signed-in data, and it goes to the web by itself. Start a new conversation with it.`,
     notice: { code: 'wake.apart', args: { bot: profile.name } },
     refs: { botId: profile.id },
-    clientPostId: `web-apart:${item.reason.kind === 'human' ? item.id : `${profile.id}:${conversation}`}`,
+    clientPostId: `web-apart:${item.reason.kind !== 'facts' ? item.id : `${profile.id}:${conversation}`}`,
   });
 }
 
@@ -112,15 +113,17 @@ export function postApartResults(ports: ApartResultPorts, profile: Pick<BotProfi
     const key = `apart:${row.id}:${createHash('sha256').update(words || row.status).digest('hex').slice(0, 16)}`;
     post({
       kind: 'status', actor: { kind: 'system' }, marks, clientPostId: key,
-      ...(words
-        ? { title: `"${title}": its worker's report is on this card. This bot goes to the web by itself, so it was not given it.`, body: words, notice: { code: 'task.apart', args: { title } } }
+      ...(row.status === 'input_required'
+        ? { title: `"${title}": its worker is waiting for an answer. This bot goes to the web by itself, so it was not told. Answer in the worker's pane.`, ...(words ? { body: words } : {}), notice: { code: 'task.apartWaiting', args: { title } } }
+        : words ? { title: `"${title}": its worker's report is on this card. This bot goes to the web by itself, so it was not given it.`, body: words, notice: { code: 'task.apart', args: { title } } }
         : { title: `"${title}": its worker wrote no report. This bot goes to the web by itself, so it was not told.`, notice: { code: 'task.apartEmpty', args: { title } } }),
       refs: { taskId: row.id },
     });
-    if (copied.length > 0) {
-      // Files ride on a bot's card (RoomCard.files), on the phone too.
-      const r = writer.post({ workspaceId: profile.workspaceId, threadId, kind: 'status', actor: { kind: 'bot', workspaceId: profile.workspaceId, botId: profile.id }, title, files: copied, marks, clientPostId: `${key}:files` });
-      if (!r.ok || r.duplicate) store?.remove(profile.workspaceId, copied.map((f) => f.id));
+    // Files ride on a bot's card (RoomCard.files), on the phone too.
+    for (let at = 0; at < copied.length; at += ROOM_FILE_LIMITS.PER_CARD) {
+      const some = copied.slice(at, at + ROOM_FILE_LIMITS.PER_CARD);
+      const r = writer.post({ workspaceId: profile.workspaceId, threadId, kind: 'status', actor: { kind: 'bot', workspaceId: profile.workspaceId, botId: profile.id }, title, files: some, marks, clientPostId: `${key}:files:${at}` });
+      if (!r.ok || r.duplicate) store?.remove(profile.workspaceId, some.map((f) => f.id));
       if (!r.ok) throw new Error(`the files of "${title}" were not posted: ${r.message}`);
     }
   }

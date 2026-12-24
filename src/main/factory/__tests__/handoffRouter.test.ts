@@ -26,6 +26,7 @@ import { RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter
 import { TriggerEngine, botSeesFact } from '../triggerEngine';
 import { handleRoomPost } from '../../pipe/handlers/room.rpc';
 import type { RpcContext } from '../../../shared/rpc';
+import { __resetConversationMarksForTesting, setSignedInStaysOut, startConversation } from '../conversationMarks';
 import { defaultTriggers } from '../roleDefaults';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../guestWorkspaces';
 
@@ -148,6 +149,31 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     // A bot is named by its name alone: its internal role never shows.
     expect(h.rooms.read('ws1').cards[0].title).toBe('dispatch → Ada: Fix the login bug');
     expect(h.router.summarize(r.handoffId)).toEqual({ handoffId: r.handoffId, kind: 'dispatch', from: 'Boss', title: 'Fix the login bug', body: 'details', fromWorkspaceId: 'hq' });
+  });
+
+  it('a bot kept from signed-in data gets no words of another bot\'s that may hold some, and is told so; the owner sees them', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead');
+    const h = await harness([a, b]);
+    try {
+      startConversation(b.id, { tainted: false, signedIn: false }, { fresh: true, maybeSignedIn: true });
+      setSignedInStaysOut((id) => id === a.id);
+      const r = h.router.send(binding(b), { kind: 'dispatch', toBotId: a.id, title: 'Chase Acme about invoice 4411', body: 'It is overdue.' });
+      if (!r.ok) throw new Error(r.message);
+      await settle();
+      const woken = h.router.summarize(r.handoffId);
+      expect(woken).toMatchObject({ kind: 'dispatch', title: 'words wmux kept from you', body: expect.stringContaining('refusal') });
+      const fact = h.facts.find((f) => f.kind === 'handoff.received');
+      if (!fact) throw new Error('no fact');
+      expect(JSON.stringify(fact)).not.toContain('4411');
+      const room = new RoomWriter({ dir: path.join(dir, 'owner-room'), now: () => now, log: () => undefined });
+      expect(writeFactCards(room, fact, undefined, (id) => h.router.get(id)).some((c) => c.title.includes('4411'))).toBe(true);
+      // Any other bot gets them as before.
+      setSignedInStaysOut(null);
+      expect(h.router.summarize(r.handoffId)?.title).toBe('Chase Acme about invoice 4411');
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('any bot may dispatch into another workspace (messaging is every bot\'s); its chain starts at depth 1', async () => {

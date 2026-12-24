@@ -2997,6 +2997,7 @@ export const en = {
   'room.notice.task.reported': "Task reported · in review: {title}",
   'room.notice.task.apart': "\"{title}\": its worker's report is on this card. This bot goes to the web by itself, so it was not given it.",
   'room.notice.task.apartEmpty': "\"{title}\": its worker wrote no report. This bot goes to the web by itself, so it was not told.",
+  'room.notice.task.apartWaiting': "\"{title}\": its worker is waiting for an answer. This bot goes to the web by itself, so it was not told. Answer in the worker's pane.",
   'room.notice.task.apartUnknown': "This bot was not told of some of its work: wmux could not check whether it used a signed-in connection. Look at its workers.",
   'room.notice.wake.apart': "{bot} was not sent this: its conversation may hold signed-in data, and it goes to the web by itself. Start a new conversation with it.",
   'room.notice.task.failed': "Task failed: {title}",

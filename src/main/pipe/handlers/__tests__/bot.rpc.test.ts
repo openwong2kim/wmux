@@ -778,6 +778,8 @@ describe('wakeTaskFiles', () => {
         ['wtask-review', { files: [path.join(folder('wtask-review'), 'wtask-review.png')] }],
       ]);
       expect([...await wakeTaskFiles(BOT, ['task.input_required:wtask-mine@4'], folders)]).toEqual([]);
+      // For the owner's own card: a research task main completed, told by its gate; still not another bot's.
+      expect([...(await wakeTaskFiles(BOT, ['task.gated:wtask-settled@5', 'task.gated:wtask-foreign@2'], folders, true)).keys()]).toEqual(['wtask-settled']);
     } finally {
       for (const id of [...ledgerMock.rows.keys()]) if (id.startsWith('wtask-')) ledgerMock.rows.delete(id);
       fs.rmSync(wmux, { recursive: true, force: true });

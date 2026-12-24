@@ -2942,6 +2942,7 @@ export const pl = {
   'room.notice.task.reported': "Zadanie zgłoszone · czeka na przegląd: {title}",
   'room.notice.task.apart': "„{title}”: raport workera jest na tej karcie. Ten bot sam wchodzi do internetu, więc go nie dostał.",
   'room.notice.task.apartEmpty': "„{title}”: worker nie napisał raportu. Ten bot sam wchodzi do internetu, więc nie dostał o tym wiadomości.",
+  'room.notice.task.apartWaiting': "„{title}”: worker czeka na odpowiedź. Ten bot sam wchodzi do internetu, więc nie dostał o tym wiadomości. Odpowiedz w panelu workera.",
   'room.notice.task.apartUnknown': "Ten bot nie dowiedział się o części swojej pracy: wmux nie mógł sprawdzić, czy użyto w niej zalogowanego połączenia. Zajrzyj do jego workerów.",
   'room.notice.wake.apart': "Nie wysłano tego do {bot}: jego rozmowa może zawierać dane z zalogowanego konta, a sam wchodzi do internetu. Zacznij z nim nową rozmowę.",
   'room.notice.task.failed': "Zadanie nieudane: {title}",

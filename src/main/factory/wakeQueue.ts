@@ -500,13 +500,28 @@ export class WakeQueue implements WakeSinkApi {
   /** The item the bot is running now, or null. */
   running(botId: string): WakeItem | null {
     const i = this.items.find((x) => x.botId === botId && x.state === 'running');
-    return i ? copyItem(i) : null;
+    if (!i) return null;
+    const item = copyItem(i);
+    const told = this.toldOf.get(botId);
+    if (told?.id === i.id && told.attempt === i.attempts && item.reason.kind === 'facts') item.reason.factIds = [...told.factIds];
+    return item;
+  }
+
+  /** The facts of a running wake its bot is told of, when not all are
+   *  (webApart.ts): what its turn does belongs to those. The wake itself keeps
+   *  them all, so none is queued again. In memory, for that attempt. */
+  tellOnly(id: string, factIds: readonly string[]): void {
+    const i = this.items.find((x) => x.id === id && x.state === 'running');
+    if (i) this.toldOf.set(i.botId, { id, attempt: i.attempts, factIds: [...factIds] });
   }
 
   /** Bots that have at least one queued item. */
   botsWithQueued(): string[] {
     return [...new Set(this.items.filter((i) => i.state === 'queued').map((i) => i.botId))];
   }
+
+  /** tellOnly, by bot. */
+  private readonly toldOf = new Map<string, { id: string; attempt: number; factIds: string[] }>();
 
   /** Running wakes that run no attempt more (endRunningGuestWakes): a retry
    *  or park drops them. In memory: a running wake is interrupted on restart. */

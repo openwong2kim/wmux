@@ -589,6 +589,11 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     expect(agent.children[0].sent.some((s) => s.msg.method === 'session/cancel')).toBe(true);
     // Not the way a tool it may not have ends one: the agent lives on, and so does the next turn.
     expect(agent.children[0].killed).toBe(false);
+    // Still not saved: nothing is sent.
+    const sent = agent.prompts();
+    expect((await collect(adapter.send('still full'))).at(-1)).toEqual({ type: 'error', message: HERMES_WEB_UNSAVED_LEAD });
+    expect(agent.prompts()).toBe(sent);
+    // Saved again first, then the turn runs and is not failed for it.
     saved = true;
     expect((await collect(adapter.send('third'))).some((e) => e.type === 'error')).toBe(false);
     // Outside a turn (a session loaded with its history) it is told as well.
