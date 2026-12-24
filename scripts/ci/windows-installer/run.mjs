@@ -18,6 +18,8 @@
 //   c  the rehearsal runs; the 4.20.0 Setup on top, then a full shutdown and start
 //   c-shutdown-first  the rehearsal is shut down first, then the 4.20.0 Setup
 //   d, d-released  the rehearsal (4.20.0) runs; its uninstall from the registry
+//   d-waiting  the same with seven panes, a waiting agent and hidden and silent
+//      jobs among them
 //   d-branch-few, d-branch-many, d-branch-no-helper  the same with an installer
 //      built from a branch: two panes; seven; seven and no native helper
 //   e-keep-off, e-keep-on  the rehearsal's daemon process alone is killed, with
@@ -469,6 +471,7 @@ const CASES = {
   },
   d: () => uninstalled('rehearsal'),
   'd-released': () => uninstalled('4.20.0'),
+  'd-waiting': () => uninstalled('rehearsal', waiting()),
   'd-branch-few': () => uninstalled('branch', ['notepad', WHO]),
   'd-branch-many': () => uninstalled('branch', waiting()),
   'd-branch-no-helper': () => uninstalled('branch', waiting(), { helper: false }),
