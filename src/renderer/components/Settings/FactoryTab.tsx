@@ -46,6 +46,7 @@ import { botKindLabel, templateLabel } from '../Room/roomFormat';
 import { SettingsSection, SettingRow, SettingNote } from './SettingsLayout';
 import { ApprovalRules } from './ApprovalRules';
 import { getBotWorkFolderPort } from '../Bots/BotWorkFolder';
+import { NewBotFolders, useNewBotFolders } from '../Bots/BotConnectedFolders';
 import { WorksIn } from '../Bots/WorksIn';
 import { BotRootSetting } from './BotRootSetting';
 import Button from '../ui/Button';
@@ -363,6 +364,13 @@ function RepoNoRemoteNote({ reason, originSet, onRecheck, t }: { reason: string;
   );
 }
 
+/** Connect the form's folders to the bot it made. The bot stays whatever comes
+ *  of it: one that was not connected is said in a toast. */
+export async function attachFolders(folders: Pick<ReturnType<typeof useNewBotFolders>, 'attach'>, bot: { id: string } | undefined, reads: boolean, t: T): Promise<void> {
+  const why = bot && reads ? await folders.attach(bot.id) : null;
+  if (why) useStore.getState().pushToast({ message: t('bots.connected.notConnected', { reason: why }), level: 'error' });
+}
+
 /** How long the form waits for main's suggestion before it lets the owner
  *  add without one. */
 export const REPO_SUGGEST_TIMEOUT_MS = 10_000;
@@ -523,6 +531,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
   // The engine: Claude unless the owner picks a Hermes.
   const [engine, setEngine] = useState<EnginePick>({ engine: 'claude-sdk' });
   const repo = useAddBotRepo(port, rows, workspaceId, pickFolder);
+  const folders = useNewBotFolders(t);
   // A name is required; a job is optional but, when written, one the store keeps.
   const typedName = normalizeBotName(name);
   const typedJob = normalizeBotJob(job);
@@ -576,7 +585,10 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
         ...(engine.engine !== 'claude-sdk' ? { engine: engine.engine } : {}),
         ...(engine.engine === 'my-hermes' && engine.profile ? { hermesProfile: engine.profile } : {}),
       });
-      if (r.ok) onDone(r.bot);
+      if (r.ok) {
+        await attachFolders(folders, r.bot, engine.engine === 'claude-sdk', t);
+        onDone(r.bot);
+      }
       // Declined in main's My Hermes confirm: the form stays as it was.
       else if (r.code !== 'cancelled') setError(r.message || t('settings.factory.addBotFailed'));
     } catch (err) {
@@ -709,6 +721,12 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
         <div className="flex items-baseline gap-2 text-[12px] text-[var(--text-sub)]">
           <span className="w-[120px] shrink-0">{t('bots.folder.worksIn')}</span>
           <WorksIn name={teamMode ? null : name} t={t} labelled />
+        </div>
+      )}
+      {!teamMode && engine.engine === 'claude-sdk' && folders.available && (
+        <div className="flex items-start gap-2 text-[12px] text-[var(--text-sub)]">
+          <span className="w-[120px] shrink-0 pt-[3px]">{t('bots.connected.formLabel')}</span>
+          <NewBotFolders state={folders} t={t} disabled={busy} />
         </div>
       )}
       <div className="flex items-center gap-2 text-[12px] text-[var(--text-sub)]">

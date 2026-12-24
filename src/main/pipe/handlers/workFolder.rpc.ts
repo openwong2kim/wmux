@@ -221,6 +221,8 @@ function registerConnectedIpc(getWindow: () => BrowserWindow | null, deps: Conne
   ipcMain.handle(BOT_CONNECTED_IPC.connect, h.connect);
   ipcMain.handle(BOT_CONNECTED_IPC.set, h.set);
   ipcMain.handle(BOT_CONNECTED_IPC.disconnect, h.disconnect);
+  ipcMain.handle(BOT_CONNECTED_IPC.pick, h.pick);
+  ipcMain.handle(BOT_CONNECTED_IPC.attach, h.attach);
   return off;
 }
 

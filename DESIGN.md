@@ -1034,7 +1034,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   muted Disconnect that acts at once), then a secondary "Connect a folder…".
   Rules opens the folder's two switches under its line, each with a muted
   hint; one that came on by itself (Downloads) is shown open, with one muted
-  line that says why. A folder that is not taken is one red line.
+  line that says why. A folder that is not taken is one red line. Add bot and
+  the first screen have the same button under where the bot works, with a mono
+  line and a muted Remove per picked folder; the rules stay on the bot's page.
 - **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
   "Let this bot run commands and keep files" with a
   Switch (on by default; off, the bot holds neither the command nor the file

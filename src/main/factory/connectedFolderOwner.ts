@@ -6,9 +6,10 @@
 // dialog and keeps its real path; the window only names one that is connected
 // already. What may be connected is placeRefusal's (connectedFolders.ts).
 
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import type { BrowserWindow } from 'electron';
-import { CONNECTED_FOLDERS_MAX, type BotConnectedView, type ConnectedFolder } from '../../shared/botConnectedFolder';
+import { CONNECTED_FOLDERS_MAX, type BotConnectedPick, type BotConnectedView, type ConnectedFolder } from '../../shared/botConnectedFolder';
 import { BOT_ID_RE, type BotProfile } from '../../shared/bot';
 import { isMainWindowSender } from '../ipc/mainWindowSender';
 import { homeShortPath } from './botCreate';
@@ -26,6 +27,9 @@ export interface ConnectedOwnerDeps {
 }
 
 type Sender = Parameters<typeof isMainWindowSender>[0];
+const TOO_MANY = `A bot has at most ${CONNECTED_FOLDERS_MAX} connected folders.`;
+/** Folders picked in a form that was left stay this many picks. */
+const PICKS_MAX = 40;
 const fail = (error: string): BotConnectedView => ({ ok: false, error });
 
 export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, deps: ConnectedOwnerDeps) {
@@ -47,6 +51,49 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
     return bot ? { bot, req: r } : { ok: false, error: 'no such bot' };
   };
   const keep = (botId: string, folders: readonly ConnectedFolder[], note?: 'downloads' | 'repository'): BotConnectedView => (deps.save(botId, folders) ? view(botId, note) : fail('It could not be saved.'));
+  type Picked = { ok: true; real: string; git: boolean };
+  /** Picked for a bot that is not made yet: until used, or crowded out. */
+  const picks = new Map<string, Picked>();
+  const tokensOf = (req: unknown): string[] => {
+    const t = req && typeof req === 'object' ? (req as { tokens?: unknown }).tokens : undefined;
+    return Array.isArray(t) ? [...new Set(t.filter((k): k is string => typeof k === 'string'))].slice(0, CONNECTED_FOLDERS_MAX) : [];
+  };
+  const noteOf = (at: Picked): 'downloads' | 'repository' | undefined => (isDownloads(at.real, home) ? 'downloads' : at.git ? 'repository' : undefined);
+  /** A picked folder, looked at. */
+  const look = async (picked: string): Promise<Picked | { ok: false; error: string }> => {
+    const no = (error: string) => ({ ok: false as const, error });
+    const at = await (deps.probe ?? probeFolder)({ op: 'place', path: picked });
+    if (!at.ok) return no(at.code === 'timeout' ? 'That folder does not answer. Is its drive on? Try again.' : 'That folder cannot be read. Pick another one.');
+    if (!at.dir) return no('That is not a folder.');
+    if (at.network !== false) return no(at.network ? 'That is on a network drive, which a bot does not read yet. Pick a folder on this computer.' : 'wmux could not tell what drive that is on. Pick another folder.');
+    return { ok: true, real: at.real, git: at.git };
+  };
+  const refusal = (real: string, had: readonly ConnectedFolder[], repo: string | undefined): string | null => {
+    try {
+      return placeRefusal(real, { ...deps.places(), connected: had, home, ...(repo ? { repo } : {}) });
+    } catch {
+      return 'wmux could not check that folder. Try again.';
+    }
+  };
+  /** Connect each that may be, as the bot is now; the first refusal is said. */
+  const add = (botId: string, found: readonly Picked[]): BotConnectedView => {
+    const bot = deps.bot(botId);
+    if (!bot) return fail('no such bot');
+    const next = [...(bot.connected ?? [])];
+    let why: string | null = null;
+    let note: 'downloads' | 'repository' | undefined;
+    for (const at of found) {
+      const no = next.length >= CONNECTED_FOLDERS_MAX ? TOO_MANY : refusal(at.real, next, bot.repo?.repoPath);
+      if (no) {
+        why ??= found.length > 1 ? `${homeShortPath(at.real, home)}: ${no}` : no;
+        continue;
+      }
+      note = noteOf(at);
+      next.push({ path: at.real, access: 'ask', ...(note === 'downloads' ? { outside: true as const } : {}) });
+    }
+    const saved = next.length > (bot.connected ?? []).length ? keep(botId, next, note) : null;
+    return saved && !saved.ok ? saved : why ? fail(why) : saved ?? view(botId);
+  };
   return {
     list: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
       const n = named(e, req);
@@ -58,24 +105,38 @@ export function connectedFolderHandlers(getWindow: () => BrowserWindow | null, d
       if (n.bot.engine.kind !== 'claude-sdk') return fail('This bot reads no folders.');
       const picked = await deps.pick();
       if (!picked) return view(n.bot.id);
-      const at = await (deps.probe ?? probeFolder)({ op: 'place', path: picked });
-      if (!at.ok) return fail(at.code === 'timeout' ? 'That folder does not answer. Is its drive on? Try again.' : 'That folder cannot be read. Pick another one.');
-      if (!at.dir) return fail('That is not a folder.');
-      if (at.network !== false) return fail(at.network ? 'That is on a network drive, which a bot does not read yet. Pick a folder on this computer.' : 'wmux could not tell what drive that is on. Pick another folder.');
+      const at = await look(picked);
       // Read again: the dialog and the look took a while.
-      const bot = deps.bot(n.bot.id);
-      if (!bot) return fail('no such bot');
-      const had = bot.connected ?? [];
-      if (had.length >= CONNECTED_FOLDERS_MAX) return fail(`A bot has at most ${CONNECTED_FOLDERS_MAX} connected folders.`);
-      let why: string | null;
-      try {
-        why = placeRefusal(at.real, { ...deps.places(), connected: had, home, ...(bot.repo ? { repo: bot.repo.repoPath } : {}) });
-      } catch {
-        why = 'wmux could not check that folder. Try again.';
+      return at.ok ? add(n.bot.id, [at]) : at;
+    },
+    pick: async (e: Sender, req: unknown): Promise<BotConnectedPick> => {
+      if (!isMainWindowSender(e, getWindow())) return { ok: false, error: 'only the wmux window may do this' };
+      const had = tokensOf(req).flatMap((k) => picks.get(k) ?? []);
+      const picked = await deps.pick();
+      if (!picked) return { ok: true, folder: null };
+      const at = await look(picked);
+      if (!at.ok) return at;
+      const why = had.length >= CONNECTED_FOLDERS_MAX ? TOO_MANY : refusal(at.real, had.map((p) => ({ path: p.real, access: 'ask' })), undefined);
+      if (why) return { ok: false, error: why };
+      const token = randomUUID();
+      picks.set(token, at);
+      for (const k of picks.keys()) {
+        if (picks.size <= PICKS_MAX) break;
+        picks.delete(k);
       }
-      if (why) return fail(why);
-      const downloads = isDownloads(at.real, home);
-      return keep(bot.id, [...had, { path: at.real, access: 'ask', ...(downloads ? { outside: true as const } : {}) }], downloads ? 'downloads' : at.git ? 'repository' : undefined);
+      const note = noteOf(at);
+      return { ok: true, folder: { token, path: at.real, shown: homeShortPath(at.real, home), ...(note ? { note } : {}) } };
+    },
+    attach: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
+      const n = named(e, req);
+      if ('error' in n) return n;
+      if (n.bot.engine.kind !== 'claude-sdk') return fail('This bot reads no folders.');
+      const found = tokensOf(n.req).flatMap((k) => {
+        const p = picks.get(k);
+        picks.delete(k);
+        return p ? [p] : [];
+      });
+      return found.length > 0 ? add(n.bot.id, found) : fail('Pick the folder again on the bot\'s page.');
     },
     set: async (e: Sender, req: unknown): Promise<BotConnectedView> => {
       const n = named(e, req);

@@ -879,13 +879,15 @@ export function runningWakeWrites(botId: string): WakeWrites | null {
 
 /** Whether the wake `botId` is running now reads in the folders the owner
  *  connected (connectedFolders.ts): one the owner started, or their routine's,
- *  and known clean. What the conversation holds does not matter: reading
- *  brings in, it lets nothing out. Null: no, or it cannot be told. */
+ *  and known clean; or a look around, which only reads and answers nobody but
+ *  the owner. What the conversation holds does not matter: reading brings in,
+ *  it lets nothing out. Null: no, or it cannot be told. */
 export function runningWakeReads(botId: string): { wake: string } | null {
   const c = current;
   if (!c) return null;
   try {
     const item = c.runningWake(botId)?.item;
+    if (item?.reason.kind === 'look') return { wake: item.id };
     if (!item || (!ATTENDED_WAKE_KINDS.has(item.reason.kind) && item.reason.kind !== 'routine')) return null;
     return c.taint.wakeTainted(item) === false ? { wake: item.id } : null;
   } catch {

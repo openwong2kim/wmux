@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BotConnectedView } from '../../../../shared/botConnectedFolder';
-import { BotConnectedFolders, type BotConnectedPort } from '../BotConnectedFolders';
+import { BotConnectedFolders, NewBotFolders, useNewBotFolders, type BotConnectedPort } from '../BotConnectedFolders';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const BOT = 'bot-0000000a';
@@ -58,4 +58,21 @@ it('sets a switch of one folder and lets it go', async () => {
   await click('[data-testid="bot-connected-disconnect"]');
   expect(disconnect).toHaveBeenCalledWith({ botId: BOT, path: '/h/Documents' });
   expect($('[data-bot-connected-folder]')).toBeNull();
+});
+
+it('a new-bot form keeps what was picked, and connects it to the bot once it is made', async () => {
+  const pick = vi.fn(async (req: { tokens: string[] }) => ({ ok: true as const, folder: { token: `t${req.tokens.length}`, path: `/h/f${req.tokens.length}`, shown: `~/f${req.tokens.length}` } }));
+  const attach = vi.fn(async (_req: { botId: string; tokens: string[] }): Promise<BotConnectedView> => ({ ok: false, error: '~/f1: no' }));
+  let state: ReturnType<typeof useNewBotFolders> | null = null;
+  const port = { pick, attach } as unknown as BotConnectedPort;
+  const Form = () => { state = useNewBotFolders(t, port); return <NewBotFolders state={state} t={t} />; };
+  await act(async () => root.render(<Form />));
+  expect(await state!.attach(BOT)).toBeNull();
+  await click('[data-testid="new-bot-folder-add"]');
+  await click('[data-testid="new-bot-folder-add"]');
+  expect(pick).toHaveBeenLastCalledWith({ tokens: ['t0'] });
+  await click('[data-new-bot-folder="/h/f0"] [data-testid="new-bot-folder-remove"]');
+  expect(host.textContent).not.toContain('~/f0');
+  expect(await state!.attach(BOT)).toBe('~/f1: no');
+  expect(attach).toHaveBeenCalledWith({ botId: BOT, tokens: ['t1'] });
 });

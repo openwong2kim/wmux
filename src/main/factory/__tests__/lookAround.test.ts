@@ -264,6 +264,7 @@ describe('the module', () => {
     expect(lookUnavailable(bot(), () => false)).toBeNull();
     expect(lookUnavailable(bot({ engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' } }), () => false)).toBe('engine');
     expect(lookUnavailable(bot({ repo: undefined }), () => false)).toBe('no_repo');
+    expect(lookUnavailable(bot({ repo: undefined, connected: [{ path: '/d', access: 'ask' }] }), () => false)).toBeNull();
     expect(lookUnavailable(bot(), () => true)).toBe('guest');
   });
 

@@ -287,6 +287,29 @@ describe('the owner\'s handlers', () => {
     expect(await h.connect(sender, { botId: BOT })).toMatchObject({ ok: false, error: expect.stringContaining('already') });
   });
 
+  it('keep what a form picked until its bot is made, then connect it as the bot is by then', async () => {
+    let pick = path.join(dir, 'docs');
+    fs.mkdirSync(path.join(dir, 'Downloads'));
+    fs.mkdirSync(path.join(dir, 'app', 'in'), { recursive: true });
+    const h = make({ pick: async () => pick });
+    const tokens: string[] = [];
+    const take = async (p: string) => { pick = p; const r = await h.pick(sender, { tokens }); if (r.ok && r.folder) tokens.push(r.folder.token); return r; };
+    expect(await take(path.join(dir, 'docs'))).toMatchObject({ ok: true, folder: { path: folder.path, shown: '~/docs' } });
+    expect(await take(path.join(dir, 'docs'))).toMatchObject({ ok: false, error: expect.stringContaining('already') });
+    expect(await take(dir)).toMatchObject({ ok: false });
+    expect(await take(path.join(dir, 'Downloads'))).toMatchObject({ ok: true, folder: { note: 'downloads' } });
+    expect(await take(path.join(dir, 'app', 'in'))).toMatchObject({ ok: true });
+    expect(await h.pick({ other: true } as never, {})).toMatchObject({ ok: false });
+    // The bot got a repository that holds the last one: that one is not connected, and it is said.
+    bot = { ...bot, repo: { repoKey: 'github.com/a/b', repoPath: path.join(dir, 'app') } };
+    expect(await h.attach(sender, { botId: BOT, tokens })).toMatchObject({ ok: false, error: expect.stringContaining('~/app/in') });
+    expect(bot.connected).toEqual([{ path: folder.path, access: 'ask' }, { path: path.join(dir, 'Downloads'), access: 'ask', outside: true }]);
+    // A token is used once, and none is made up.
+    expect(await h.attach(sender, { botId: BOT, tokens })).toMatchObject({ ok: false });
+    expect(await h.attach(sender, { botId: BOT, tokens: ['/etc'] })).toMatchObject({ ok: false });
+    expect(bot.connected).toHaveLength(2);
+  });
+
   it('take a switch only for a folder that is connected, and nothing from another window', async () => {
     const h = make();
     bot = { ...bot, connected: [folder] };

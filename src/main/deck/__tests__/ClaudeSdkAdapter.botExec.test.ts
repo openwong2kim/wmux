@@ -39,7 +39,7 @@ import type { BotBinding } from '../../../shared/bot';
 import type { BotClaudeAuth } from '../../factory/claudeApiKey';
 import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
 import { __resetConversationMarksForTesting, conversationNoted, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
-import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath } from '../../factory/botCommandRules';
+import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath, getBotCommandRulesStore } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
 const BINDING: BotBinding = { workspaceId: 'ws-1', botId: 'bot-0a1b2c3d', role: 'lead' };
@@ -198,6 +198,27 @@ describe('connected folders', () => {
         expect(conversationNoted(BINDING.botId, 'noSearch'), tool_name).toBe(true);
       }
     }
+  });
+
+  it('are read in a look around, which has no work folder, no command and no repository of need', async () => {
+    running = wake({ kind: 'look', slot: 1 });
+    const outside = [{ path: docs, access: 'ask' as const, outside: true as const }];
+    const o = await botOptions({ exec: true, connected: () => outside });
+    expect(o.tools).toEqual(['Read', 'Grep', 'Glob']);
+    expect(o.systemPrompt).toContain(docs);
+    expect(o.systemPrompt).not.toContain('commands do not reach it');
+    const pre = preHook(o);
+    const ask = async (tool_name: string, tool_input: Record<string, unknown>) => decision(await pre({ tool_name, tool_input }));
+    expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'allow' });
+    expect(await ask('Grep', { pattern: 'x' })).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('whole path') });
+    expect(await ask('Read', { file_path: path.join(work, 'a.md') })).toMatchObject({ permissionDecision: 'deny' });
+    expect(await ask('Write', { file_path: path.join(docs, 'n.md'), content: 'x' })).toMatchObject({ permissionDecision: 'deny' });
+    // The switch that takes the files away takes them away here too, and a mention reads none.
+    await getBotCommandRulesStore().setCommandsEnabled(BINDING.botId, false);
+    expect((await botOptions({ connected: () => outside })).tools).toEqual([]);
+    await getBotCommandRulesStore().setCommandsEnabled(BINDING.botId, true);
+    running = wake({ kind: 'mention', handoffId: 'h' } as unknown as WakeReason);
+    expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'deny' });
   });
 
   it('are none in a turn without a work folder', async () => {

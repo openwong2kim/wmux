@@ -16,8 +16,8 @@
 //   offset by 0–10 min of its own, weekdays only unless the owner says
 //   otherwise; a slot missed while the app was closed is caught up once,
 //   the same day; none from before the look was turned on;
-// - only a Claude bot with a repository, in a workspace that is not a
-//   guest's, can look; a look queued for one that no longer is never runs
+// - only a Claude bot with a repository or a connected folder, in a workspace
+//   that is not a guest's, can look; a look queued for one that no longer is never runs
 //   (BotRuntime drops it on an engine that does not gate tools);
 // - a suggestion's link must be a pull request, issue or CI run of the
 //   bot's own repository, written exactly; its text is cleaned of hidden

@@ -30,6 +30,12 @@ export const BOT_CONNECTED_IPC = {
   /** Set a switch of one ({ botId, path, outside?, noSearch? }). */
   set: 'factory:connected:set',
   disconnect: 'factory:connected:disconnect',
+  /** The new-bot forms, where there is no bot yet: ask the owner for a folder
+   *  (→ BotConnectedPick), kept by main under a token, */
+  pick: 'factory:connected:pick',
+  /** and connect what was picked to the bot once it is made
+   *  ({ botId, tokens } → BotConnectedView). */
+  attach: 'factory:connected:attach',
 } as const;
 
 export interface ConnectedFolderView {
@@ -50,6 +56,11 @@ export type BotConnectedView =
        *  on; it is a git repository, which has a place of its own. */
       note?: 'downloads' | 'repository';
     }
+  | { ok: false; error: string };
+
+/** A folder picked for a bot that is not made yet. Null: none was picked. */
+export type BotConnectedPick =
+  | { ok: true; folder: null | { token: string; path: string; shown: string; note?: 'downloads' | 'repository' } }
   | { ok: false; error: string };
 
 export interface BotConnectedSetRequest {

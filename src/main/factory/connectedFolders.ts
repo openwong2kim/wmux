@@ -3,7 +3,7 @@
 // shared/botConnectedFolder.ts. Read, Grep and Glob only; ClaudeSdkAdapter
 // asks here for every call whose path lies in one. Rules:
 //   - who: a turn the owner started, or their routine (wakeTaint.ts
-//     runningWakeReads). Not a guest's, a mail's, a mention's: those can
+//     runningWakeReads), or a look around. Not a guest's, a mail's, a mention's: those can
 //     answer in public;
 //   - what: nothing whose name starts with a dot, nor the names a key, a
 //     wallet or a password list usually has. Names cannot catch everything;
@@ -77,8 +77,8 @@ export function deepest<T extends { root: string }>(p: string, roots: readonly T
 }
 
 /** What a bot with connected folders is told. */
-export function connectedPrompt(folders: readonly ConnectedFolder[]): string {
-  return `Connected folders: the owner lets you read in ${folders.map((f) => `"${f.path}"`).join(', ')}. Read, Grep and Glob work there with the whole path, in a turn the owner started and in their routines. You change nothing there and commands do not reach it: what you make goes into your work folder. `
+export function connectedPrompt(folders: readonly ConnectedFolder[], workFolder = true): string {
+  return `Connected folders: the owner lets you read in ${folders.map((f) => `"${f.path}"`).join(', ')}. Read, Grep and Glob work there with the whole path${workFolder ? ', in a turn the owner started and in their routines' : ''}. You change nothing there${workFolder ? ' and commands do not reach it: what you make goes into your work folder' : ''}. `
     + 'Files with hidden names, keys and password lists stay closed. When a search there runs out of time the folder is too big for one search: say so, and search in a subfolder.';
 }
 

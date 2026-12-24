@@ -4,8 +4,8 @@
 //   look.suggest  a bot, in a look turn only (wakeTaint.ts lookGate): one
 //                 suggestion, kept for the look's end;
 //   the schedule  once a minute, a `look` wake for each bot whose slot is
-//                 due and that can look (a Claude bot with a repository,
-//                 not in a guest workspace, on and not parked);
+//                 due and that can look (a Claude bot with a repository
+//                 or a connected folder, not in a guest workspace, on and not parked);
 //   the runtime   a look's prompt context and its end (BotRuntime ports).
 // The owner's settings, Look now, Dismiss and Start reach the store through
 // getLookAround() (the renderer's IPC, a separate change).
@@ -46,9 +46,9 @@ export function lookAroundLoaded(): boolean {
 }
 
 /** Why `bot` cannot look around, or null. Pure. */
-export function lookUnavailable(bot: Pick<BotProfile, 'engine' | 'repo' | 'workspaceId'>, guestWorkspace: (id: string) => unknown = isGuestWorkspace): LookView['unavailable'] {
+export function lookUnavailable(bot: Pick<BotProfile, 'engine' | 'repo' | 'connected' | 'workspaceId'>, guestWorkspace: (id: string) => unknown = isGuestWorkspace): LookView['unavailable'] {
   if (!botEngineGatesTools(bot.engine)) return 'engine';
-  if (!bot.repo?.repoKey) return 'no_repo';
+  if (!bot.repo?.repoKey && !bot.connected?.length) return 'no_repo';
   if (guestWorkspace(bot.workspaceId) !== false) return 'guest';
   return null;
 }

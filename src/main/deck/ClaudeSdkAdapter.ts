@@ -387,7 +387,8 @@ export interface BotDeps {
    *  Absent, or not ok: no file tools there and no commands. */
   folder?: () => WorkFolder;
   /** The folders the owner connected to the bot (factory/connectedFolders.ts),
-   *  read when a turn with a work folder starts and again on every call. */
+   *  read when a turn with a work folder, or a look around, starts and again
+   *  on every call. */
   connected?: () => readonly ConnectedFolder[];
   /** Every bot's connected folders: closed to commands. */
   closedToCommands?: () => readonly string[];
@@ -667,7 +668,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   private _turnExec = false;
   /** Bot mode: this turn's work folder, or null (no file tools there). */
   private _turnFolder: { path: string; again: boolean } | null = null;
-  /** Bot mode: this turn's connected folders (none without a work folder). */
+  /** Bot mode: this turn's connected folders (none without a work folder, but
+   *  in a look around). */
   private _turnConnected: readonly ConnectedFolder[] = [];
   /** The claude version `exec` reported for this turn. */
   private _turnExecVersion = '';
@@ -903,10 +905,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     const naming = botToolNamingRule(held);
     if (naming && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${naming}`;
     if (this._turnFolder && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${botFilesPrompt(this._turnFolder.path, this._turnFolder.again)}`;
-    if (this._turnConnected.length > 0 && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${connectedPrompt(this._turnConnected)}`;
+    if (this._turnConnected.length > 0 && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${connectedPrompt(this._turnConnected, this._turnFolder !== null)}`;
     if (this._turnExec && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_EXEC_PROMPT}`;
     if (bot.repoRoot && this.mcpBundlePath && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_REPO_GIT_PROMPT}`;
-    if (bot.repoRoot || this._turnFolder) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
+    if (bot.repoRoot || this._turnFolder || this._turnConnected.length > 0) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
     this.applyWebTool(options);
     if (!this._turnFolder) options.disallowedTools = [...(options.disallowedTools as string[]), FOLDER_MOVE_TOOL];
@@ -1018,10 +1020,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       return r;
     };
     // The folders the owner connected: the turn's, as long as they still are.
-    const connected = files ? this._turnConnected : [];
+    const connected = this._turnConnected;
     const botPlaces = (): string[] => [...new Set(workRoots())];
-    const connectedCtx: ConnectedContext | null = files && connected.length > 0
-      ? { botId, records: files.records, now: () => bot.connected?.() ?? [], closed: botPlaces, enabled: execEnabled }
+    const connectedCtx: ConnectedContext | null = connected.length > 0
+      ? { botId, records: files?.records ?? getBotFileRecords(bot.wmuxDir), now: () => bot.connected?.() ?? [], closed: botPlaces, enabled: execEnabled }
       : null;
     /** The connected folder a call's path lies in: the deepest place wins, the
      *  repository on a tie. */
@@ -1041,7 +1043,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     };
     /** Searches in a connected folder, whose results are checked. */
     const searches = new Map<string, { folder: ConnectedFolder; path: string; file: boolean }>();
-    const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];
+    const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(connected.length > 0 ? BOT_REPO_READ_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];
     const first = async (toolName: string, raw: unknown): Promise<Decision> => {
       const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
       // The sandbox's own request to let a command reach a host. Its deny
@@ -1069,7 +1071,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       }
       const inConnected = connectedCtx && BOT_REPO_READ_TOOLS.includes(toolName) ? connectedOf(toolName, input) : null;
       if (connectedCtx && inConnected) return decideConnectedRead(toolName, input, inConnected, connectedCtx);
-      if (!files) return (await noted(toolName, repoRead(toolName, input))) ?? { ok: false, reason: `${toolName} is not available to bots` };
+      if (!files) return (await noted(toolName, repoRead(toolName, input))) ?? { ok: false, reason: connected.length > 0 ? 'give the whole path of a file or folder in a connected folder' : `${toolName} is not available to bots` };
       if (toolName === 'Write' || toolName === 'Edit') {
         const d: BotFilesDecision = execEnabled() ? await decideBotFileTool(toolName, input, files) : { ok: false, reason: BOT_SWITCHED_OFF };
         logBotExecDecision(botId, toolName, d.ok ? { ok: true, layer: 'path', input: d.input } : { ok: false, layer: 'path', reason: d.reason });
@@ -1099,7 +1101,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       if (callId !== undefined && !known) calls.set(callId, call);
       const d = await call;
       // A decision may take a while (a review, a save): nothing starts late.
-      if (d.ok && files && (this._disposed || this._stops !== stops)) {
+      if (d.ok && (files || connected.length > 0) && (this._disposed || this._stops !== stops)) {
         d.ended?.('failed');
         return { ok: false, reason: 'this turn is over' };
       }
@@ -1392,6 +1394,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
             console.warn('[factory] bot work folder:', JSON.stringify({ botId, reason: f.reason }));
             sayRoutineRefusal(botId, f.reason);
           }
+        } else if (botCommandsEnabled(botId) && lookGate(botId) && guestGateProvenance(botId) === false) {
+          // A look around reads them, and nothing of the work folder.
+          this._turnConnected = this.bot.connected?.() ?? [];
         }
       } catch {
         this._turnFolder = null;

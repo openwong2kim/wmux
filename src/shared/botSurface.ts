@@ -216,7 +216,8 @@ export const LOOK_SAFE_RPC: ReadonlySet<string> = new Set<string>([
 ]);
 
 /** The engine's built-in tools a look may use (ClaudeSdkAdapter's per-call
- *  gate), inside the bot's repository only (botRepoRead.ts); the repository
+ *  gate), inside the bot's repository (botRepoRead.ts) and its connected
+ *  folders (connectedFolders.ts) only; the repository
  *  git server's git_show and git_diff pass by name (isBotRepoGitTool). */
 export const LOOK_SAFE_BUILTIN_TOOLS: ReadonlySet<string> = new Set<string>(['Read', 'Grep', 'Glob']);
 

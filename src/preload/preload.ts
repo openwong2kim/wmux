@@ -1980,6 +1980,8 @@ const electronAPI = {
       connect: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.connect, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
       set: (req: import('../shared/botConnectedFolder').BotConnectedSetRequest) => ipcRenderer.invoke(BOT_CONNECTED_IPC.set, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
       disconnect: (req: { botId: string; path: string }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.disconnect, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      pick: (req: { tokens: string[] }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.pick, req) as Promise<import('../shared/botConnectedFolder').BotConnectedPick>,
+      attach: (req: { botId: string; tokens: string[] }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.attach, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
     },
     // Guest bots (renderer/components/Bots/guestBots.ts): an outside agent's
     // token comes back once, from create; nothing reads one back.
