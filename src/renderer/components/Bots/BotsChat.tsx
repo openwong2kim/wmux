@@ -169,7 +169,11 @@ export function pausedHint(row: FactoryBotRow, t: T): string | null {
 /** The composer's placeholder: a Lead's empty 1:1 says what to ask it for
  *  (the first task after adding it), any other "Message <name>". Pure. */
 export function composerHint(conversation: Conversation, shown: number, title: string, t: T): string {
-  if (conversation.kind === 'bot' && conversation.row.bot.role === 'lead' && shown === 0) return t('botsPage.leadHint', { name: title });
+  if (conversation.kind === 'bot' && conversation.row.bot.role === 'lead' && shown === 0) {
+    // Without a repository an issue is no example: its files are.
+    if (conversation.row.bot.repo) return t('botsPage.leadHint', { name: title });
+    if (conversation.row.bot.engine.kind === 'claude-sdk') return t('botsPage.leadHintFiles', { name: title });
+  }
   return t('botsPage.messageTo', { name: title });
 }
 
@@ -1086,7 +1090,10 @@ function WorkingRail({ turns, tasks, t, now, readOnly, resumePort, shownId, onOp
 }
 
 /** Suggested first messages for an empty 1:1. */
-const SUGGESTION_KEYS = ['botsPage.chat.suggestDo', 'botsPage.chat.suggestStart', 'botsPage.chat.suggestStatus'] as const;
+function suggestionKeys(bot: Pick<BotProfileData, 'repo' | 'engine'> | null): readonly string[] {
+  const middle = !bot || bot.repo ? ['botsPage.chat.suggestStart'] : bot.engine.kind === 'claude-sdk' ? ['botsPage.chat.suggestFiles'] : [];
+  return ['botsPage.chat.suggestDo', ...middle, 'botsPage.chat.suggestStatus'];
+}
 
 /** An empty 1:1's start: the bot's face and name, its job in one line, and
  *  a few first messages to pick from (each fills the composer). */
@@ -1099,7 +1106,7 @@ function ChatIntro({ row, t, onPick, readOnly }: { row: FactoryBotRow; t: T; onP
       {job && <p className="mt-0.5 line-clamp-2 text-[13px] text-[var(--text-muted)]">{job}</p>}
       {!readOnly && (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {SUGGESTION_KEYS.map((key) => (
+          {suggestionKeys(row.bot).map((key) => (
             <button key={key} type="button" data-bots-suggestion={key} onClick={() => onPick(t(key))} className={`wmux-bots-suggestion ${FOCUS_RING}`}>
               {t(key)}
             </button>
@@ -1903,7 +1910,7 @@ function BotsComposer({ conversation, threadId, workspaceId: workspaceOverride, 
       )}
       {menuOpen && (
         <Popover ref={menuRef} role="menu" data-bots-composer-menu aria-label={t('botsPage.chat.add')} className="wmux-bots-composer-menu">
-          {SUGGESTION_KEYS.map((key) => (
+          {suggestionKeys(conversation.kind === 'bot' ? conversation.row.bot : null).map((key) => (
             <button key={key} type="button" role="menuitem" data-bots-composer-suggestion={key} className="ui-section-row w-full text-left text-[13px]" onClick={() => putText(t(key))}>{t(key)}</button>
           ))}
           {roomCandidates.map((row) => (

@@ -765,6 +765,10 @@ describe('Bots page', () => {
       kind: 'bot', id: 'bot:x', workspaceId: 'w1', row: botRow(LEAD, role, 'w1', 1, 'Lead'), last: null, lastAt: 0, needsYou: 0, openQuestions: 0, openApprovals: 0, workers: [], tree: [], lone: false,
     });
     expect(composerHint(conv('lead'), 0, 'Lead', tt)).toBe('botsPage.leadHint{"name":"Lead"}');
+    const bare = conv('lead');
+    const without = (engine?: BotProfile['engine']): Conversation => (bare.kind === 'bot' ? { ...bare, row: { ...bare.row, bot: { ...bare.row.bot, repo: undefined, ...(engine ? { engine } : {}) } } } : bare);
+    expect(composerHint(without(), 0, 'Lead', tt)).toBe('botsPage.leadHintFiles{"name":"Lead"}');
+    expect(composerHint(without({ kind: 'hermes' } as BotProfile['engine']), 0, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
     expect(composerHint(conv('lead'), 2, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
     expect(composerHint(conv('verifier'), 0, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
   });

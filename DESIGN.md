@@ -1348,7 +1348,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   counts in the "N new" pill. A group chat shows none.
 - **Empty 1:1:** the bot's 48px face, "Start your chat with <name>", its
   job in one muted line, and three first messages as chips (the composer's
-  chip style) that fill the composer (they never send by themselves).
+  chip style; without a repository they and the placeholder speak of its
+  files, not of issues) that fill the composer (they never send by themselves).
 - **Composer:** one rounded pill at the foot (22px radius, a `--line`
   hairline, `--line-strong` while focused): "+" on the left — a menu of
   first messages to put in the box and, in a group, the bots to address —
@@ -1410,7 +1411,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   in These people, a ghost "Copy the trusted authors". One muted 11px
   notes line closes the group: Save asks first when it lets someone new in;
   guests are set in their own conversations; bots it hands work to wake
-  even when set to Only me. A bot whose engine cannot hold its tools back
+  even when set to Only me. Without a repository only the control stays,
+  over one line: issues and pull requests can ask it once one is
+  connected. A bot whose engine cannot hold its tools back
   (or the owner's own Hermes) shows one muted line saying so, keeps Trusted
   authors and Only me, and offers no add field. Part of the page's draft:
   the footer's Save sends it. A Save that lets anyone new ask opens the
