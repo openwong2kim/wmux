@@ -92,7 +92,7 @@ function harness() {
         inputQuiet: true, inputRevision: 1, hasDraft: draft[id] ?? false, keyInputIdleMs: idleMs,
         ...(noCount ? {} : { keyInputRevision: count }),
         ...(daemonHold ? { unsentPasteHeld: daemonHold.held[id] ?? false } : {}),
-        ...(daemonHold?.ids ? { unsentPasteIds: { erased: [], ...daemonHold.ids[id] } } : {}),
+        ...(daemonHold?.ids ? { unsentPasteIds: daemonHold.ids[id] ?? { erased: [] } } : {}),
       };
     },
     ...(daemonHold ? {
