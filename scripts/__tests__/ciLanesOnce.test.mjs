@@ -14,14 +14,18 @@ const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
 const load = (name) => YAML.parse(fs.readFileSync(path.join(DIR, name), 'utf8'));
 const ALL = fs.readdirSync(DIR).filter((name) => name.endsWith('.yml'));
 
-/** What each way to run a whole lane covers. `core`: the unit files that load the terminal core. */
+/**
+ * What each way to run a whole lane covers. `node22`: the unit files that an
+ * older glibc or Node can break (scripts/lib/baseline-tests.mjs). `daemon`: the
+ * daemon's files of both lanes, on Node 24.
+ */
 const LANES = {
-  'npm run test:unit': ['unit', 'core'],
+  'npm run test:unit': ['unit', 'node22'],
   'npm run test:integration': ['integration'],
-  'npm run test:parallel': ['unit', 'core', 'integration'],
-  'npm run test:linux': ['core', 'integration'],
+  'npm run test:parallel': ['unit', 'node22', 'integration'],
+  'npm run test:linux': ['node22', 'integration'],
   'npm run test:runtime': ['runtime'],
-  'npm test': ['unit', 'core', 'integration', 'runtime'],
+  'npm test': ['unit', 'node22', 'integration', 'runtime'],
   'npx vitest run --config vitest.rust-engine.config.ts': ['daemon'],
 };
 
@@ -108,19 +112,20 @@ function table(runs) {
   return out;
 }
 
-const pullRequest = (base = 'main') => ({ event_name: 'pull_request', ref: 'refs/pull/1/merge', base_ref: base, event: { pull_request: { draft: false, number: 1 } } });
+const PULL_REQUEST = { event_name: 'pull_request', ref: 'refs/pull/1/merge', base_ref: 'main', event: { pull_request: { draft: false, number: 1 } } };
 const PUSH = { event_name: 'push', ref: 'refs/heads/main', ref_name: 'main', base_ref: '', event: {} };
 const CI = 'ci.yml';
 const BASELINE = 'ci-cross-platform-baseline.yml';
 
 describe('each lane runs once per system', () => {
   it('on a pull request onto main', () => {
-    expect(table(laneRuns(pullRequest()))).toEqual({
+    expect(table(laneRuns(PULL_REQUEST))).toEqual({
       // Windows only when a pull request touches what every suite loads (windows.yml's paths).
       unit: { 'ubuntu-latest': `${CI}/validate`, 'windows-latest': 'windows.yml/windows' },
-      core: { 'ubuntu-latest': `${CI}/validate`, 'ubuntu-22.04': `${BASELINE}/baseline-linux`, 'windows-latest': 'windows.yml/windows' },
+      node22: { 'ubuntu-latest': `${CI}/validate`, 'ubuntu-22.04': `${BASELINE}/baseline-linux`, 'windows-latest': 'windows.yml/windows' },
       integration: { 'windows-latest': `${CI}/integration`, 'ubuntu-22.04': `${BASELINE}/baseline-linux` },
       runtime: { 'ubuntu-22.04': `${BASELINE}/baseline-linux` },
+      daemon: { 'ubuntu-22.04': 'native-terminal-core.yml/rust-engine-daemon.yml/linux-rust-daemon' },
     });
   });
 
@@ -128,21 +133,15 @@ describe('each lane runs once per system', () => {
     const macos = { 'macos-15': `${BASELINE}/baseline-macos` };
     expect(table(laneRuns(PUSH))).toEqual({
       unit: { 'ubuntu-latest': `${CI}/validate`, 'windows-latest': 'windows.yml/windows', ...macos },
-      core: { 'ubuntu-latest': `${CI}/validate`, 'ubuntu-22.04': `${BASELINE}/baseline-linux`, 'windows-latest': 'windows.yml/windows', ...macos },
+      node22: { 'ubuntu-latest': `${CI}/validate`, 'ubuntu-22.04': `${BASELINE}/baseline-linux`, 'windows-latest': 'windows.yml/windows', ...macos },
       integration: { 'windows-latest': `${CI}/integration`, 'ubuntu-22.04': `${BASELINE}/baseline-linux`, ...macos },
       runtime: { 'windows-latest': 'runtime.yml/validate-runtime', 'ubuntu-22.04': `${BASELINE}/baseline-linux`, ...macos },
     });
   });
 
-  it('on a stacked pull request the daemon tests keep their Linux run: the Baseline does not run there', () => {
-    const got = table(laneRuns(pullRequest('feat/below')));
-    expect(got.daemon).toEqual({ 'ubuntu-22.04': 'native-terminal-core.yml/rust-engine-daemon.yml/linux-rust-daemon' });
-    expect(got.integration).toEqual({ 'windows-latest': `${CI}/integration` });
-  });
-
   it('every night, all of it on Windows, and the daemon tests on Linux', () => {
     const got = table(laneRuns({ event_name: 'schedule', ref: 'refs/heads/main', base_ref: '', event: {} }));
-    for (const lane of ['unit', 'core', 'integration']) expect(got[lane]['windows-latest']).toBe('windows.yml/windows');
+    for (const lane of ['unit', 'node22', 'integration']) expect(got[lane]['windows-latest']).toBe('windows.yml/windows');
     expect(got.runtime['windows-latest']).toBe('runtime.yml/validate-runtime');
     expect(got.daemon).toEqual({ 'ubuntu-22.04': 'rust-engine-nightly.yml/rust-engine-daemon.yml/linux-rust-daemon' });
   });

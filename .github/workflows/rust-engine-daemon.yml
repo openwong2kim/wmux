@@ -6,8 +6,8 @@ name: Rust engine daemon tests
 # DaemonSessionManager and SessionPipe: attach, reattach, the attach snapshot,
 # a restart that restores the dumped ring, resize and exit.
 #
-# Called by native-terminal-core.yml on stacked pull requests that touch the
-# engine (on one onto main the Baseline runs the same files), and by rust-engine-nightly.yml every night on main.
+# Called by native-terminal-core.yml on pull requests that touch the engine,
+# and by rust-engine-nightly.yml every night on main.
 on:
   workflow_call:
 

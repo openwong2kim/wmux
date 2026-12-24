@@ -88,10 +88,7 @@ jobs:
       - name: Electron main load and PTY (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a npx electron --no-sandbox core/wmux-term/spike/native-transport-electron.cjs
-      # Not on Linux for a pull request onto main: "Baseline (ubuntu-22.04,
-      # tests)" runs these files there. It does not run for a stacked one.
       - name: Backend, snapshot, input and lifecycle contracts
-        if: runner.os != 'Linux' || github.base_ref != 'main'
         run: npx vitest run src/shared/__tests__/terminalPty.os.test.ts src/shared/__tests__/terminalCoreSettings.test.ts src/daemon/__tests__/RingBuffer.test.ts src/daemon/__tests__/BufferHibernation.os.test.ts src/daemon/__tests__/DaemonPTYBridge.nativeOutput.test.ts src/daemon/__tests__/SessionPipe.inputBackpressure.os.test.ts src/main/pty/__tests__/PTYManager.wsl.test.ts src/main/ipc/handlers/__tests__/terminalCore.handler.test.ts src/renderer/components/Settings/__tests__/TerminalEngineSetting.test.tsx src/daemon/__tests__/sessionReattach.engines.os.test.ts src/daemon/__tests__/paneHangup.engines.os.test.ts src/daemon/__tests__/nativeProcessTable.parity.os.test.ts src/main/perf/__tests__/paneResources.parity.os.test.ts
         env:
           # The module is built above, so on macOS and Linux its rust cases
@@ -141,8 +138,8 @@ jobs:
       # ci.yml's unit lane runs these suites with the built module on Linux.
       # Here they run on macOS and Windows: name the module and require it, so
       # a missing module fails instead of skipping. Every Rust*Parity suite in the tree runs, so a new
-      # or renamed one cannot drop out. Linux is left out: "Baseline (ubuntu-22.04, tests)" or the
-      # linux-rust-daemon job below runs them with the built module required.
+      # or renamed one cannot drop out. Linux is left out: the linux-rust-daemon
+      # job below already runs them with the built module required.
       - name: Rust snapshot parity with xterm (built module required)
         if: runner.os != 'Linux'
         shell: bash
@@ -168,10 +165,8 @@ jobs:
   # Daemon tests on the rust engine, on Linux. The job lives in its own
   # workflow so its nightly runs (and their red-run issue) stay apart from
   # these pull request runs.
-  # Not for a pull request onto main, where "Baseline (ubuntu-22.04, tests)" runs
-  # the same files on the same system and Node. It does not run for a stacked one.
   linux-rust-daemon:
-    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.base_ref != 'main'
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/rust-engine-daemon.yml
   soak:
     if: github.event_name == 'workflow_dispatch' && inputs.soak

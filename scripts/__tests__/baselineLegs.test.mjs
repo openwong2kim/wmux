@@ -13,13 +13,10 @@ const linux = jobs['baseline-linux'];
 const macos = jobs['baseline-macos'];
 
 describe('Cross-Platform Baseline legs', () => {
-  it('runs on Linux what no other Linux job does, on the Node of ci.yml', () => {
+  it('runs its part of the lanes and the runtime suite on Linux, on the Node 22 no other job has', () => {
     expect(linux.strategy.matrix.include.map((leg) => leg.command)).toEqual(['npm run test:linux', 'npm run test:runtime']);
     expect(linux.env.TEST_COMMAND).toBe('${{ matrix.command }}');
-    const ci = YAML.parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')).jobs.validate;
-    expect(linux.env.NODE_VERSION).toBe(ci.steps.find((s) => s.id === 'node').with['node-version']);
-    expect(macos.env.NODE_VERSION).toBe('22');
-    expect(linux.steps.find((s) => s.uses?.startsWith('actions/setup-node@')).with['node-version']).toBe('${{ env.NODE_VERSION }}');
+    expect(linux.steps.find((s) => s.uses?.startsWith('actions/setup-node@')).with['node-version']).toBe('22');
   });
 
   it('fails on Linux when the terminal core is missing, instead of skipping its tests', () => {

@@ -55,9 +55,10 @@ test:parallel` runs both lanes, `npm run test:unit` and `npm run
 test:integration` one each. CI runs the unit lane in `validate (1/2)` and
 `validate (2/2)` (Linux) and the integration lane in jobs of its own,
 `integration (1/2)` and `integration (2/2)` (Windows). `Baseline (ubuntu-22.04,
-tests)` runs the integration lane on Linux, with the unit files that load the
-terminal core (`npm run test:linux`). A unit test that loads the core and is not
-in `src/test-utils/coreTests.ts` fails and says so.
+tests)` runs `npm run test:linux` on Node 22: the integration lane, and the unit
+files except those of code that runs inside Electron and nowhere else
+(`scripts/lib/baseline-tests.mjs`). One of those that loads the terminal core and
+is not in `src/test-utils/coreTests.ts` fails and says so.
 
 `--shard` splits each lane by recorded file duration, not by file count
 (`scripts/lib/duration-sequencer.mjs`, reading `vitest.durations.json`). A new

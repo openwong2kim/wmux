@@ -37,11 +37,12 @@ concurrency:
 # Two jobs with one list of steps (`&baseline-steps`), told apart by their env:
 # TEST_COMMAND is what the leg tests, REPORT names its artifacts.
 jobs:
-  # Linux, in two parts: what only this job runs on Linux, and the serial
-  # runtime suite. The first is the integration lane (ci.yml runs it on
-  # Windows) and the unit files that load the terminal core, which must load on
-  # this older glibc (src/test-utils/coreTests.ts). The rest of the unit lane
-  # runs on Linux once, in ci.yml's validate.
+  # Linux, in two parts: the parallel lanes, and the serial runtime suite. The
+  # first is the integration lane, which ci.yml runs on Windows, and the unit
+  # files that this older glibc or Node 22 can break
+  # (scripts/lib/baseline-tests.mjs). The rest of the unit lane, tests of code
+  # that runs inside Electron and nowhere else, runs on Linux once, in ci.yml's
+  # validate.
   # scripts/__tests__/ciLanesOnce.test.mjs holds that each lane runs once per
   # system.
   baseline-linux:
@@ -66,8 +67,6 @@ jobs:
       WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
       TEST_COMMAND: ${{ matrix.command }}
       REPORT: ${{ matrix.report }}
-      # ci.yml's range, and the Node the server package ships.
-      NODE_VERSION: '>=24.21.0 <25'
       # A missing core, or one that does not load here, fails the tests that
       # would otherwise skip.
       WMUX_REQUIRE_RUST_CORE: '1'
@@ -78,7 +77,14 @@ jobs:
       - name: Setup Node.js + npm 11
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          # Node 22, not ci.yml's 24 floor (#984, a Windows-only libuv bug): on
+          # Node 24 macOS rejects the >104-byte unix socket paths the
+          # SessionPipe and DaemonClient tests build under its long $TMPDIR
+          # (EINVAL), where Node 22 truncated them silently. That is its own
+          # follow-up. On Linux, 22 stands for the user's own Node: the CLI, the
+          # MCP server and the hook scripts run on it, and every other job is on
+          # Node 24.
+          node-version: '22'
           cache: npm
 
       - name: Use npm 11
@@ -247,9 +253,4 @@ jobs:
       WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
       TEST_COMMAND: npm test
       REPORT: macos-15
-      # Node 22, not ci.yml's 24 floor (#984, a Windows-only libuv bug): on
-      # Node 24 macOS rejects the >104-byte unix socket paths the SessionPipe
-      # and DaemonClient tests build under its long $TMPDIR (EINVAL), where
-      # Node 22 truncated them silently. That is its own follow-up.
-      NODE_VERSION: '22'
     steps: *baseline-steps
