@@ -13,6 +13,11 @@
 // flips it to pending/passing) so a later regression fires again. Without this
 // the brain would be re-woken every 5 s for the same red PR.
 //
+// A cancelled check is not a failure: a job that never got a machine ends
+// cancelled, is started again and may be cancelled again, all on one commit.
+// With nothing failing and nothing running it has a notice of its own, once per
+// pane and head commit. A merged or closed PR tells nobody anything.
+//
 // Pure of Electron: the workspace resolver and the emit sink are injected so the
 // transition logic unit-tests with fakes. Production wiring lives in
 // metadata.handler (resolver = findWorkspaceIdForPty over a cached workspace.list;
@@ -22,7 +27,14 @@
 
 import type { PrStatus } from '../../shared/types';
 
-type Checks = NonNullable<PrStatus['checks']> | 'none';
+type Checks = NonNullable<PrStatus['checks']> | 'cancelled' | 'none';
+
+/** What a reading means here. A merged or closed PR reads as none. */
+function checksOf(pr: PrStatus | null): Checks {
+  if (!pr || (pr.state !== 'open' && pr.state !== 'draft')) return 'none';
+  if (pr.cancelled) return pr.cancelled === 'settled' ? 'cancelled' : 'pending';
+  return pr.checks ?? 'none';
+}
 
 /** Resolve the owning workspace for a pty. Null = unresolved → event dropped
  *  (workspace isolation: a scope-less pr.ci must never leak across workspaces). */
@@ -46,6 +58,9 @@ export class PrCiRouter {
    *  straight from failing PR A to failing PR B is a NEW red PR and must fire,
    *  even though the checks state never left 'failing'. */
   private last = new Map<string, { checks: Checks; prNumber: number | null; headSha?: string }>();
+  /** The PR heads each pane was told a cancelled check of. Kept when the PR is
+   *  not read for a while, unlike `last`. */
+  private toldCancelled = new Map<string, Set<string>>();
   private transitions = 0;
 
   constructor(
@@ -55,6 +70,8 @@ export class PrCiRouter {
      *  Fires once when the SAME open PR moves from pending/failing to passing
      *  — never on first sight, or every green PR would ring at startup. */
     private readonly emitPassed?: (e: PrCiEmit) => void,
+    /** Optional sink for a check that was cancelled while none failed or runs. */
+    private readonly emitCancelled?: (e: PrCiEmit) => void,
   ) {}
 
   /**
@@ -67,7 +84,7 @@ export class PrCiRouter {
    * (a transient renderer-resolution hiccup must not permanently eat the red).
    */
   async note(ptyId: string, pr: PrStatus | null): Promise<void> {
-    const next: Checks = pr?.checks ?? 'none';
+    const next = checksOf(pr);
     const nextNumber = typeof pr?.number === 'number' ? pr.number : null;
     const prevEntry = this.last.get(ptyId);
     const prev = prevEntry?.checks ?? 'none';
@@ -80,8 +97,8 @@ export class PrCiRouter {
     // a different known head is a new failure.
     const sameHead = !pr?.headSha || !prevEntry?.headSha || prevEntry.headSha === pr.headSha;
     if (
-      next === 'passing' && samePr && (prev === 'pending' || prev === 'failing')
-      && this.emitPassed && pr && pr.url && (pr.state === 'open' || pr.state === 'draft')
+      next === 'passing' && samePr && (prev === 'pending' || prev === 'failing' || prev === 'cancelled')
+      && this.emitPassed && pr && pr.url
     ) {
       // Best effort and not retried: a lost "checks passed" costs nothing.
       const emitPassed = this.emitPassed;
@@ -96,6 +113,7 @@ export class PrCiRouter {
       } catch { /* never disrupt the poll */ }
       return;
     }
+    if (next === 'cancelled') return this.noteCancelled(ptyId, pr);
     if (next !== 'failing' || (prev === 'failing' && samePr && sameHead)) return;
     // A red PR needs a number + url to be actionable; the poll only ever yields
     // checks alongside a real PR, but guard anyway.
@@ -117,8 +135,26 @@ export class PrCiRouter {
     }
   }
 
+  /** Tell a pane once per head commit that a check was cancelled. A workspace
+   *  that did not resolve leaves the head untold, so the next tick tries again. */
+  private async noteCancelled(ptyId: string, pr: PrStatus | null): Promise<void> {
+    if (!this.emitCancelled || !pr || typeof pr.number !== 'number' || !pr.url) return;
+    const head = `${pr.url}@${pr.headSha ?? ''}`;
+    const told = this.toldCancelled.get(ptyId) ?? new Set<string>();
+    if (told.has(head)) return;
+    this.toldCancelled.set(ptyId, told.add(head));
+    try {
+      const workspaceId = await this.resolveWorkspaceId(ptyId);
+      if (!workspaceId) throw new Error('unresolved');
+      this.emitCancelled({ workspaceId, ptyId, prNumber: pr.number, url: pr.url, ...(pr.headSha ? { headSha: pr.headSha } : {}) });
+    } catch {
+      told.delete(head);
+    }
+  }
+
   /** Drop a pane's memory when it closes (poll prune parity). */
   forget(ptyId: string): void {
+    this.toldCancelled.delete(ptyId);
     this.last.delete(ptyId);
   }
 

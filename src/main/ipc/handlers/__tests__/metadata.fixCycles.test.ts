@@ -14,7 +14,7 @@ import type { PrStatus } from '../../../../shared/types';
 const { handle, routers, emit, ownerEvent, toast, prGet } = vi.hoisted(() => ({
   prGet: vi.fn(),
   handle: vi.fn(),
-  routers: [] as Array<{ failing: (e: PrCiEmit) => void }>,
+  routers: [] as Array<{ failing: (e: PrCiEmit) => void; cancelled: (e: PrCiEmit) => void }>,
   emit: vi.fn(),
   ownerEvent: vi.fn(),
   toast: vi.fn(),
@@ -27,8 +27,8 @@ vi.mock('../../../metadata/PrCiRouter', () => ({
   PrCiRouter: class {
     note = vi.fn(async () => undefined);
     forget = vi.fn();
-    constructor(_resolve: unknown, failing: (e: PrCiEmit) => void) {
-      routers.push({ failing });
+    constructor(_resolve: unknown, failing: (e: PrCiEmit) => void, _passed: unknown, cancelled: (e: PrCiEmit) => void) {
+      routers.push({ failing, cancelled });
     }
   },
 }));
@@ -99,6 +99,33 @@ describe('the fix-cycle cap in the failing sink', () => {
     expect(ownerEvent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'pr.ci_failed', headSha: 'b' }));
     failing(red('c'));
     expect(ownerEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it('a cancelled check counts no cycle, says so in its own words, and stays quiet once nudges are paused', () => {
+    const { failing, cancelled } = routers[0];
+    cancelled(red('a'));
+    cancelled(red('b'));
+    cancelled(red('c'));
+    expect(ownerEvent.mock.calls.map(([e]) => (e as { kind: string }).kind)).toEqual(Array(3).fill('pr.checks_cancelled'));
+    expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'pr.ci', checks: 'failing', cancelled: true }));
+    failing(red('d')); // the first cycle: still a nudge
+    expect(ownerEvent).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'pr.ci_failed' }));
+    failing(red('e')); // the cap: paused
+    vi.clearAllMocks();
+    cancelled(red('f'));
+    expect(ownerEvent).not.toHaveBeenCalled();
+    expect(prCiEmits()).toBe(0);
+  });
+
+  it('Resume tells nobody about a PR that merged meanwhile', async () => {
+    routers[0].failing(red('a'));
+    routers[0].failing(red('b'));
+    notePrCiObservation('p1', { number: 7, state: 'merged', checks: 'failing', url: URL, headSha: 'b' });
+    const resume = handler(IPC.PR_CI_TODO_RESUME);
+    vi.clearAllMocks();
+    expect(await resume({}, URL)).toBe(true);
+    expect(ownerEvent).not.toHaveBeenCalled();
+    expect(prCiEmits()).toBe(0);
   });
 
   it('a router reply that lands after a re-registration touches neither store nor nudges', () => {

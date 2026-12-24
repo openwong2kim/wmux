@@ -219,6 +219,23 @@ describe('startPrGrading', () => {
     expect(listener).toBeNull();
   });
 
+  it('a merged PR keeps its red grade and gets no to-do', async () => {
+    let listener: ((t: { entry: LedgerEntry; to: LedgerEntry['status']; report?: { summary?: string } }) => void) | null = null;
+    const red = vi.fn();
+    const notRed = vi.fn();
+    const recordPrGrade = vi.fn(async () => ({ entry: row(), changed: true }));
+    const laneFacts = vi.fn(async () => ({ ok: true as const, value: { ...facts([check('lint', 'fail')], { state: 'MERGED' }), number: 42 } as never }));
+    const stop = startPrGrading({
+      onTransition: (fn) => { listener = fn; return () => undefined; },
+      recordPrGrade, laneFacts, enabled: () => true, red, botTaskChanged: vi.fn(), notRed, rows: () => [],
+    });
+    listener!({ entry: row(), to: 'completed', report: { summary: URL1 } });
+    await vi.waitFor(() => expect(notRed).toHaveBeenCalledWith(URL1), { timeout: 5_000 });
+    expect(recordPrGrade).toHaveBeenCalledWith('wtask-1', URL1, expect.objectContaining({ grade: 'red' }));
+    expect(red).not.toHaveBeenCalled();
+    stop();
+  });
+
   it('a later grade that is not red takes the red to-do off; a start re-arms pending grades within 2 h only', async () => {
     const notRed = vi.fn();
     const laneFacts = vi.fn(async () => ({ ok: true as const, value: { ...facts([check('unit', 'pass')]), number: 42 } as never }));

@@ -68,22 +68,28 @@ export function mapGhPrView(json: GhPrViewJson): PrStatus | null {
     : 'open';
 
   let checks: PrStatus['checks'] = null;
+  let cancelledAlone: PrStatus['cancelled'];
   const rollup = json.statusCheckRollup;
   if (Array.isArray(rollup) && rollup.length > 0) {
     let failing = false;
+    let cancelled = false;
     let pending = false;
     for (const c of rollup) {
       const conclusion = (c.conclusion ?? c.state ?? '').toUpperCase();
       const status = (c.status ?? '').toUpperCase();
-      if (conclusion === 'FAILURE' || conclusion === 'TIMED_OUT' || conclusion === 'CANCELLED' || conclusion === 'ERROR') {
+      if (conclusion === 'FAILURE' || conclusion === 'TIMED_OUT' || conclusion === 'ERROR') {
         failing = true;
+      } else if (conclusion === 'CANCELLED') {
+        cancelled = true;
       } else if (conclusion === 'PENDING' || (status && status !== 'COMPLETED')) {
         pending = true;
       }
     }
-    checks = failing ? 'failing' : pending ? 'pending' : 'passing';
+    checks = failing || cancelled ? 'failing' : pending ? 'pending' : 'passing';
+    if (cancelled && !failing) cancelledAlone = pending ? 'running' : 'settled';
   }
   const status: PrStatus = { number: json.number, state, checks, url: json.url };
+  if (cancelledAlone) status.cancelled = cancelledAlone;
   if ((json.mergeable ?? '').toUpperCase() === 'CONFLICTING') status.conflicting = true;
   if (typeof json.headRefOid === 'string' && /^[0-9a-f]{7,64}$/i.test(json.headRefOid)) status.headSha = json.headRefOid;
   return status;

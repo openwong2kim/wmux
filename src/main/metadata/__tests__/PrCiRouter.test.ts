@@ -158,3 +158,60 @@ describe('PrCiRouter — checks passed (the PR owner nudge pointer)', () => {
     expect(passed).toHaveLength(0);
   });
 });
+
+describe('PrCiRouter — merged, closed and cancelled', () => {
+  const HEAD = 'aaa1111';
+  function rig(resolve: () => string | null = () => 'ws-1') {
+    const said: string[] = [];
+    const log = (what: string) => (e: PrCiEmit) => { said.push(`${what} ${e.headSha}`); };
+    const router = new PrCiRouter(resolve, log('failed'), log('passed'), log('cancelled'));
+    const see = (checks: PrStatus['checks'], over: Partial<PrStatus> = {}) => router.note('ptyA', pr(checks, { headSha: HEAD, ...over }));
+    return { router, said, see };
+  }
+  const cancelled = (how: PrStatus['cancelled']) => ({ cancelled: how });
+
+  it.each(['merged', 'closed'] as const)('a %s PR tells nobody anything, however its checks go', async (state) => {
+    const { said, see } = rig();
+    for (const checks of ['failing', 'pending', 'failing', 'passing'] as const) await see(checks, { state });
+    await see('failing', { state, ...cancelled('settled') });
+    expect(said).toEqual([]);
+  });
+
+  it('tells about a cancelled check once per head commit, however often it is started and cancelled again', async () => {
+    const { router, said, see } = rig();
+    for (let i = 0; i < 4; i++) {
+      await see('pending');
+      await see('failing', cancelled('running'));
+      await see('failing', cancelled('settled'));
+      await router.note('ptyA', null);
+    }
+    expect(said).toEqual([`cancelled ${HEAD}`]);
+    await see('failing', { headSha: 'bbb2222', ...cancelled('settled') });
+    expect(said).toEqual([`cancelled ${HEAD}`, 'cancelled bbb2222']);
+  });
+
+  it('says nothing about it while another check still runs', async () => {
+    const { said, see } = rig();
+    await see('failing', cancelled('running'));
+    expect(said).toEqual([]);
+  });
+
+  it('a real failure after it is told, and fail, pass, fail on one commit is told twice', async () => {
+    const { said, see } = rig();
+    await see('failing', cancelled('settled'));
+    await see('failing');
+    await see('passing');
+    await see('failing');
+    expect(said).toEqual([`cancelled ${HEAD}`, `failed ${HEAD}`, `passed ${HEAD}`, `failed ${HEAD}`]);
+  });
+
+  it('tries again when the workspace did not resolve', async () => {
+    let ws: string | null = null;
+    const { said, see } = rig(() => ws);
+    await see('failing', cancelled('settled'));
+    expect(said).toEqual([]);
+    ws = 'ws-1';
+    await see('failing', cancelled('settled'));
+    expect(said).toEqual([`cancelled ${HEAD}`]);
+  });
+});
