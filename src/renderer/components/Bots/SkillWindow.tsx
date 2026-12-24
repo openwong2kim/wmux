@@ -117,7 +117,7 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
               {win.diff !== undefined && tab(CHANGES, t('bots.skillWindow.changes'), '')}
               {win.files.map((f) => tab(f.name, f.name, opened.has(f.name) ? size(f.bytes, t) : `${size(f.bytes, t)} · ${t('bots.skillWindow.notOpened')}`))}
             </div>
-            <pre ref={textRef} tabIndex={0} aria-label={file?.name ?? t('bots.skillWindow.changes')} data-testid="skill-window-text" className={`m-0 max-h-[46vh] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] bg-[var(--selection-subtle)] px-3 py-2 font-mono text-[12px] leading-normal text-[var(--text-main)] ${FOCUS_RING}`}>{file ? file.content : win.diff}</pre>
+            <pre ref={textRef} tabIndex={0} aria-label={file?.name ?? t('bots.skillWindow.changes')} data-testid="skill-window-text" className={`m-0 max-h-[38vh] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] bg-[var(--selection-subtle)] px-3 py-2 font-mono text-[12px] leading-normal text-[var(--text-main)] ${FOCUS_RING}`}>{file ? file.content : win.diff}</pre>
             {win.kind === 'back' && win.bots[0]?.waits && <p data-testid="skill-window-waits" className={note}>{t('bots.skillWindow.dropsWaitingBack', { version: win.bots[0].waits })}</p>}
             {win.kind !== 'back' && (
               <section className="flex flex-col gap-1.5">
