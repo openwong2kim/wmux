@@ -53,7 +53,8 @@ internal static class AwayFront
             lock (Lock)
             {
                 if (timer == null) return;
-                if (!acting && !GiveBack.PersonAway(awayMs)) Back();
+                // Behind the lock screen no window can be put in front yet.
+                if (!acting && InputDesktop.IsDefault() && !GiveBack.PersonAway(awayMs)) Back();
                 timer?.Change(PollMs, Timeout.Infinite);
             }
         }

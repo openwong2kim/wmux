@@ -83,7 +83,8 @@ final class AwayFront: @unchecked Sendable {
         let idle = timer == nil || acting
         let wanted = seconds
         lock.unlock()
-        if !idle, !Input.shared.personAway(for: wanted) { back() }
+        // Behind the lock screen no window can be put in front yet.
+        if !idle, !Session.isLocked, !Input.shared.personAway(for: wanted) { back() }
     }
 
     /// The person is back, or agents stop working like this: ends the watch
