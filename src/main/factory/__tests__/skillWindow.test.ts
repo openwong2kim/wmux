@@ -231,6 +231,29 @@ describe('a proposal too long for a card', () => {
     expect(await propose()).toMatchObject({ ok: false });
     expect(r.reviews.list(A)).toEqual([]);
   });
+
+  it('a short card from a conversation with outside text does not end a long proposal of that name', async () => {
+    const r = rig();
+    const handlers = new Map<string, (raw: unknown, ctx: unknown) => Promise<unknown>>();
+    let tainted = false;
+    const cards = vi.fn(() => ({ ok: true, request: { requestId: 'apr-9' } }));
+    registerSkillHandlers({ register: (m: string, h: never) => { handlers.set(m, h); } } as never, {
+      store: () => r.store, emit: () => undefined, reviews: () => r.reviews, conversationTainted: () => tainted, conversationSignedIn: () => false, guestWake: () => false, wakeTainted: () => false,
+      ownerCard: () => ({ cardId: 'c-own', excerpt: 'Learn this.', wakeId: 'w-2' }) as never,
+      approvals: () => ({ longSkillAsk: () => ({ ok: true, reason: 'r', threadId: dmThreadId(A), wakeId: 'w-1' }), proposeOwnerAsked: cards, get: () => null, withdraw: () => true }) as never,
+      noteLong: async () => 'c-1',
+    });
+    const propose = (name: string, body: string) => handlers.get(BOT_SKILL_RPC.propose)?.({ name, content: md(name, '1.0.0', body), reason: 'r' }, { bot: { workspaceId: WS, botId: A, role: 'lead' } });
+    expect(await propose('guide', LONG)).toMatchObject({ ok: true, pending: true });
+    const waits = r.reviews.list(A);
+    tainted = true;
+    expect(await propose('guide', 'Short.')).toMatchObject({ ok: false, message: expect.stringContaining('already waits for the owner') });
+    expect(cards).not.toHaveBeenCalled();
+    expect(r.reviews.list(A)).toEqual(waits);
+    // Another name goes to its card as before.
+    expect(await propose('other', 'Short.')).toMatchObject({ ok: true, pending: true });
+    expect(r.reviews.list(A)).toEqual(waits);
+  });
 });
 
 describe('giving a skill to other bots', () => {

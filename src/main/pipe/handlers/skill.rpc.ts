@@ -260,6 +260,8 @@ function proposeOwnerAskedSkill(
     const waiting = prep.skill.proposed?.approvalId ? approvals.get(prep.skill.proposed.approvalId) : null;
     if (waiting?.state === 'pending' && waiting.ownerCardId !== proof.cardId) return refuse('not_authorized', SKILL_NAME_WAITS);
     const name = prep.prepared.name;
+    // Nor one that waits in the window (skillReviews.ts), which has no card.
+    if (deps.reviews?.()?.waits(bot.botId, name)) return refuse('not_authorized', SKILL_NAME_WAITS);
     const asked = approvals.proposeOwnerAsked(bot, { action: 'skill', skill: { name, hash: prep.hash, version: prep.version }, files }, proof);
     if (!asked.ok) return asked;
     const approvalId = asked.request.requestId;
