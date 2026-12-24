@@ -44,7 +44,7 @@ import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { botRecipe } from '../../../shared/botRecipes';
 import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
 import { everydaySkillText, isEverydaySkill } from '../../../shared/botEverydaySkills';
-import { readUiLocale } from '../../quit/quitAndStopCopy';
+import { isUiLocale, readUiLocale } from '../../quit/quitAndStopCopy';
 
 type Refusal = { ok: false; code: 'not_bot' | 'not_started' | 'invalid' | 'not_authorized' | 'write_failed'; message: string };
 
@@ -66,7 +66,7 @@ export interface SkillHandlerDeps {
    *  Best effort. */
   noteArchived?: (botId: string, name: string) => void;
   /** The owner offers an everyday skill to a bot (offerEverydaySkill). */
-  offer?: (p: { botId?: unknown; name?: unknown }) => Promise<SkillOfferResult>;
+  offer?: (p: { botId?: unknown; name?: unknown; locale?: unknown }) => Promise<SkillOfferResult>;
   /** Whether the bot's live conversation took in outside text (none: yes).
    *  Missing: conversationMarks.ts. */
   conversationTainted?: (botId: string) => boolean;
@@ -346,7 +346,7 @@ function offerBundledSkill(
  *  is offered again, as is one whose files changed on disk (it does not load). */
 export function offerEverydaySkill(
   deps: { store: () => BotSkillStore | null; approvals: () => Pick<ApprovalService, 'proposeTemplateSkill' | 'withdraw'> | null; bot: (botId: string) => BotProfile | null; locale: () => string; emit: (payload: BotEventPayload) => void },
-  p: { botId?: unknown; name?: unknown },
+  p: { botId?: unknown; name?: unknown; locale?: unknown },
 ): SkillOfferResult {
   const store = deps.store();
   const approvals = deps.approvals();
@@ -359,7 +359,7 @@ export function offerEverydaySkill(
   const has = store.list(bot.id).find((s) => s.name === name);
   if (has?.proposed) return { ok: false, error: `${name} already waits for your approval` };
   if (has?.state === 'approved' && !has.changed) return { ok: false, error: `the bot already has ${name}` };
-  const res = offerBundledSkill(store, approvals, { botId: bot.id, workspaceId: bot.workspaceId }, { name, content: everydaySkillText(name, deps.locale()), reason: 'The owner picked it from the skills that come with wmux.' });
+  const res = offerBundledSkill(store, approvals, { botId: bot.id, workspaceId: bot.workspaceId }, { name, content: everydaySkillText(name, isUiLocale(p.locale) ? p.locale : deps.locale()), reason: 'The owner picked it from the skills that come with wmux.' });
   if (!res.ok) return { ok: false, error: res.message };
   try {
     deps.emit({ type: 'skills-changed', botId: bot.id });
@@ -585,7 +585,7 @@ export function createSkillModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
       if (left > 0) console.log(`[factory] skills: ${left} proposal folder(s) left behind shelved`);
       const shelved = reconcileSkillProposals(getBotSkillStore(), getApprovalService(), emit);
       if (shelved > 0) console.log(`[factory] skills: ${shelved} proposal(s) whose card closed while skills were off shelved`);
-      const offer = async (p: { botId?: unknown; name?: unknown }): Promise<SkillOfferResult> => {
+      const offer = async (p: { botId?: unknown; name?: unknown; locale?: unknown }): Promise<SkillOfferResult> => {
         const { getBotDirectory } = await import('../../factory/botStore');
         return offerEverydaySkill({
           store: getBotSkillStore, approvals: getApprovalService, emit,

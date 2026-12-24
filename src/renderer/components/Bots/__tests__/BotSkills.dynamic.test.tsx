@@ -81,7 +81,7 @@ describe('BotSkills', () => {
     expect(q('everyday-try-meeting-prep')).toBeNull();
     expect(q('everyday-open-chat')).toBeNull();
     act(() => { q('everyday-offer-inbox-summary')?.click(); q('everyday-offer-reply-draft')?.click(); });
-    expect(offer.mock.calls).toEqual([[{ botId: 'bot-0000000a', name: 'inbox-summary' }]]);
+    expect(offer.mock.calls).toEqual([[{ botId: 'bot-0000000a', name: 'inbox-summary', locale: 'en' }]]);
     expect(q('everyday-offer-reply-draft')?.disabled).toBe(true);
     await act(async () => answer({ ok: false, error: 'too many wait' }));
     expect(document.querySelector('[data-testid="bot-everyday-skills"] [role="alert"]')?.textContent).toBe('too many wait');
