@@ -302,7 +302,7 @@ describe('room_post files', () => {
     const work = path.join(dir, 'work', 'Desk');
     write(path.join(work, 'own.md'), 'mine');
     write(path.join(work, 'news.md'), 'from the web');
-    getBotFileRecords(dir).writing(BOT_ID, 'news.md', { outside: true, content: 'from the web' });
+    getBotFileRecords(dir).writing(BOT_ID, 'news.md', path.join(work, 'news.md'), { outside: true, content: 'from the web' });
     const s = postSetup({ roots: [], owned: [{ dir: work, parent: path.dirname(work) }], base: work, work });
     const saved = vi.fn(async () => undefined);
     startConversation(BOT_ID, { tainted: false, signedIn: false }, { fresh: true });

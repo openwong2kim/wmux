@@ -298,14 +298,42 @@ describe('bot options with commands', () => {
     fs.writeFileSync(file, 'v1\n');
     const post = (name: string) => (o.hooks as Record<string, Array<{ hooks: Hook[] }>>)[name].at(-1)!.hooks[0];
     await post('PostToolUse')({ tool_name: 'Write', tool_use_id: 't1', tool_response: {} });
-    expect(getBotFileRecords(dir).unchanged(BINDING.botId, 'plan.md', file)).toBe(true);
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(true);
     // An edit that failed leaves the file as it was, and still the bot's.
     await pre({ tool_name: 'Edit', tool_input: { file_path: file, old_string: 'x', new_string: 'y' }, tool_use_id: 't2' });
-    expect(getBotFileRecords(dir).unchanged(BINDING.botId, 'plan.md', file)).toBe(false);
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(false);
     await post('PostToolUseFailure')({ tool_name: 'Edit', tool_use_id: 't2' });
-    expect(getBotFileRecords(dir).unchanged(BINDING.botId, 'plan.md', file)).toBe(true);
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(true);
     // The session still runs in the hidden folder, where claude finds it again.
     expect(o.cwd).toBe(botDir);
+  });
+
+  it('a write nobody saw end is settled when the next turn starts; after a stop nothing starts', async () => {
+    const o = await botOptions({ exec: false });
+    const file = path.join(work, 'plan.md');
+    await preHook(o)({ tool_name: 'Write', tool_input: { file_path: file, content: 'v1' }, tool_use_id: 't1' });
+    fs.writeFileSync(file, 'v1');
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(false);
+    const next = await botOptions({ exec: true });
+    expect(getBotFileRecords(dir).ownUnchanged(BINDING.botId, 'plan.md', file)).toBe(true);
+    open.at(-1)!.interrupt();
+    for (const call of [{ tool_name: 'Write', tool_input: { file_path: path.join(work, 'late.md'), content: 'x' } }, { tool_name: 'Read', tool_input: { file_path: file } }, { tool_name: 'Bash', tool_input: { command: 'ls' } }]) {
+      expect(await preHook(next)(call), call.tool_name).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('this turn is over') } });
+    }
+    expect(getBotFileRecords(dir).get(BINDING.botId, 'late.md')).toBeNull();
+  });
+
+  it('a relative path claude put under the session\'s cwd is the work folder\'s, else the repository\'s', async () => {
+    const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botexec-repo-')));
+    try {
+      for (const n of ['a.ts', 'both.md']) fs.writeFileSync(path.join(repo, n), 'x');
+      fs.writeFileSync(path.join(work, 'both.md'), 'x');
+      const pre = preHook(await botOptions({ exec: false, repoRoot: repo }));
+      const read = async (n: string) => (await pre({ tool_name: 'Read', tool_input: { file_path: path.join(botDir, n) } }) as { hookSpecificOutput: { updatedInput?: { file_path: string } } }).hookSpecificOutput.updatedInput?.file_path;
+      expect([await read('a.ts'), await read('both.md')]).toEqual([path.join(repo, 'a.ts'), path.join(work, 'both.md')]);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it('a repository read does not reach the bots\' work folders; without a folder a bot holds neither files nor commands', async () => {

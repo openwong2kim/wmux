@@ -27,7 +27,7 @@ const tool = (name: string, input: Record<string, unknown>) => decideBotFileTool
 /** The bot saves a file, as claude would do it. */
 async function write(rel: string, content: string) {
   const d = await tool('Write', { file_path: path.join(ctx.folder, rel), content });
-  if (d.ok) { put(rel, content); d.ended?.(); }
+  if (d.ok) { put(rel, content); d.ended?.('done'); }
   return d;
 }
 async function bash(command: string, rules: BotCommandRule[] = []): Promise<BotExecDecision> {
@@ -40,7 +40,7 @@ async function bash(command: string, rules: BotCommandRule[] = []): Promise<BotE
 
 beforeEach(() => {
   dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wp2-files-')));
-  ctx = { botId: BOT, folder: path.join(dir, 'bots', 'Desk'), hidden: path.join(dir, 'hidden'), records: new BotFileRecords(dir) };
+  ctx = { botId: BOT, wmuxDir: dir, folder: path.join(dir, 'bots', 'Desk'), hidden: path.join(dir, 'hidden'), records: new BotFileRecords(dir) };
   for (const d of [ctx.folder, ctx.hidden]) fs.mkdirSync(d, { recursive: true });
   running = wake({ kind: 'human', text: 'hi', source: 'desktop' });
   const runningWake = () => (running ? { item: running, startedAt: 1 } : null);
@@ -112,7 +112,9 @@ describe('writing', () => {
     await write('list.md', 'one');
     const own = put('own.md', 'the owner\'s');
     markConversation(BOT, 'tainted');
-    expect((await tool('Edit', { file_path: path.join(ctx.folder, 'list.md'), old_string: 'one', new_string: 'two' })).ok).toBe(true);
+    const edit = await tool('Edit', { file_path: path.join(ctx.folder, 'list.md'), old_string: 'one', new_string: 'two' });
+    expect(edit.ok).toBe(true);
+    if (edit.ok) edit.ended?.('failed');
     expect(await tool('Write', { file_path: own, content: 'x' })).toMatchObject({ ok: false, reason: expect.stringContaining('nobody changed') });
     await write('mine.md', 'v1');
     put('mine.md', 'the owner changed it');
@@ -128,7 +130,66 @@ describe('writing', () => {
   });
 });
 
+describe('the owner\'s files', () => {
+  const copies = () => { try { return fs.readdirSync(path.join(dir, 'factory', 'bot-file-copies', BOT)).filter((n) => n.endsWith('.bin')).map((n) => fs.readFileSync(path.join(dir, 'factory', 'bot-file-copies', BOT, n), 'utf8')); } catch { return []; } };
+
+  it('one the bot edited when asked is still the owner\'s: after outside text it is not replaced; the version before is kept', async () => {
+    const file = put('report.md', 'the owner\'s report');
+    for (const [from, to] of [['report', 'summary'], ['summary', 'final summary']]) {
+      const d = await tool('Edit', { file_path: file, old_string: from, new_string: to });
+      expect(d.ok).toBe(true);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to));
+      if (d.ok) d.ended?.('done');
+    }
+    // The owner's version, not the step between.
+    expect(copies()).toEqual(['the owner\'s report']);
+    markConversation(BOT, 'tainted');
+    expect((await tool('Write', { file_path: file, content: 'poisoned' })).ok).toBe(false);
+    expect((await tool('Edit', { file_path: file, old_string: 'final', new_string: 'x' })).ok).toBe(false);
+    fresh();
+    await write('own.md', 'v1');
+    await write('own.md', 'v2');
+    expect(copies()).toHaveLength(1);
+  });
+
+  it('nothing is changed when no copy can be kept', async () => {
+    const file = put('report.md', 'the owner\'s');
+    fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'factory', 'bot-file-copies'), 'in the way');
+    expect(await tool('Write', { file_path: file, content: 'x' })).toMatchObject({ ok: false, reason: expect.stringContaining('no copy') });
+  });
+
+  it('an edit of a file that is not in the work folder is refused, and marks nothing afterwards', async () => {
+    fs.writeFileSync(path.join(ctx.hidden, 'before.md'), 'old');
+    put('own.md', 'mine');
+    markConversation(BOT, 'tainted');
+    expect(await tool('Edit', { file_path: path.join(ctx.hidden, 'before.md'), old_string: 'old', new_string: 'new' })).toMatchObject({ ok: false, reason: expect.stringContaining('as a new file') });
+    fresh();
+    saves = [];
+    expect((await tool('Read', { file_path: path.join(ctx.folder, 'own.md') })).ok).toBe(true);
+    expect(saves).toEqual([]);
+  });
+
+  it('after outside text: no file an agent loads, and short names', async () => {
+    markConversation(BOT, 'tainted');
+    for (const name of ['CLAUDE.md', 'sub/AGENTS.md', '.mcp.json', '.cursor/rules.md', 'a/b/c.md', `${'x'.repeat(80)}.md`]) {
+      expect((await tool('Write', { file_path: path.join(ctx.folder, name), content: 'x' })).ok, name).toBe(false);
+    }
+    expect((await tool('Write', { file_path: path.join(ctx.folder, 'week 1', 'news.md'), content: 'x' })).ok).toBe(true);
+  });
+});
+
 describe('paths', () => {
+  it('a folder replaced by a link during the turn is not used', async () => {
+    put('a.md', 'x');
+    const other = path.join(dir, 'other');
+    fs.renameSync(ctx.folder, other);
+    fs.symlinkSync(other, ctx.folder, 'junction');
+    for (const d of [await tool('Read', { file_path: 'a.md' }), await tool('Write', { file_path: 'b.md', content: '' }), await tool('Glob', { pattern: '*' }), await bash('ls')]) {
+      expect(d).toMatchObject({ ok: false, reason: expect.stringContaining('replaced') });
+    }
+  });
+
   it('a relative path, or one claude put under the session\'s cwd, is the work folder\'s; old files stay readable', async () => {
     const real = put('a.md', 'x');
     for (const p of ['a.md', './a.md', path.join(ctx.hidden, 'a.md'), real]) expect(await tool('Read', { file_path: p }), p).toMatchObject({ ok: true, input: { file_path: real } });
@@ -137,7 +198,12 @@ describe('paths', () => {
     expect(await tool('Read', { file_path: path.join(ctx.hidden, 'before.md') })).toMatchObject({ ok: true, input: { file_path: path.join(ctx.hidden, 'before.md') } });
     fs.mkdirSync(path.join(ctx.hidden, 'research'));
     fs.writeFileSync(path.join(ctx.hidden, 'research', 'mail.md'), 'x');
-    for (const p of [path.join(ctx.hidden, 'research', 'mail.md')]) expect((await tool('Read', { file_path: p })).ok && fs.existsSync(path.join(ctx.folder, 'research', 'mail.md'))).toBe(false);
+    fs.mkdirSync(path.join(ctx.hidden, 'skills', 's', 'proposed'), { recursive: true });
+    fs.writeFileSync(path.join(ctx.hidden, 'skills', 's', 'proposed', 'SKILL.md'), 'x');
+    // Not those two: claude is sent to the work folder, where they are not.
+    for (const p of ['research/mail.md', 'skills/s/proposed/SKILL.md']) {
+      expect(await tool('Read', { file_path: path.join(ctx.hidden, p) }), p).toMatchObject({ ok: true, input: { file_path: path.join(ctx.folder, p) } });
+    }
     for (const p of ['../x.md', path.join(dir, 'elsewhere.md'), '.env', path.join(dir, 'bots', 'Other', 'a.md')]) {
       expect((await tool('Read', { file_path: p })).ok, p).toBe(false);
       expect((await tool('Write', { file_path: p, content: '' })).ok, p).toBe(false);
@@ -175,9 +241,30 @@ describe('commands and files with outside text', () => {
     expect(saves).toEqual([BOT]);
   });
 
-  it.each(['cat news.md > x.md', 'cat news.md | sort >> x.md', 'mv news.md b.md; cat b.md', 'cp news.md b.md && cat b.md', 'nl news.md', 'diff news.md own.md', 'cat news.md && mkdir y'])('%s does not run', async (line) => {
+  it.each(['cat news.md > x.md', 'cat news.md | sort >> x.md', 'mv news.md b.md; cat b.md', 'cp news.md b.md && cat b.md', 'nl news.md', 'diff news.md own.md', 'cat news.md && mkdir y', 'cp news.md b.md && echo . >> b.md', 'mv news.md b.md; echo x > c.md', 'echo . >> news.md', 'echo . >> copy.txt'])('%s does not run', async (line) => {
     expect(await bash(line)).toMatchObject({ ok: false, layer: 'outside' });
     expect(saves).toEqual([]);
+  });
+
+  it('a file the owner changed is still known after a command moved it', async () => {
+    put('news.md', 'from the web, and the owner\'s line');
+    expect((await bash('mv news.md later.md')).ok).toBe(true);
+    fs.renameSync(path.join(ctx.folder, 'news.md'), path.join(ctx.folder, 'later.md'));
+    expect(saves).toEqual([]);
+    expect((await bash('cat later.md')).ok).toBe(true);
+    expect(saves).toEqual([BOT]);
+  });
+
+  it('where a signed-in task\'s data may be, only a built-in line without a file as its output runs', async () => {
+    const rules = [{ argv: ['./own.sh'] }];
+    for (const hold of [() => fresh({ maybeSignedIn: true }), () => { fresh(); holdSignedInForWake(BOT); }]) {
+      hold();
+      for (const line of ['echo "mail text" > note.txt', 'echo x >> own.md', 'cat own.md | sort > s.txt', 'mkdir "mail text"', 'touch x', 'cp own.md b.md']) {
+        expect(await bash(line), line).toMatchObject({ ok: false, layer: 'outside', reason: expect.stringContaining('signed-in') });
+      }
+      expect((await bash('./own.sh', rules)).ok).toBe(false);
+      expect([(await bash('cat own.md')).ok, (await bash('ls 2>/dev/null')).ok]).toEqual([true, true]);
+    }
   });
 
   it('a program the owner allowed is marked first while the folder holds such a file', async () => {

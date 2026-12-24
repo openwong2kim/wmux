@@ -43,6 +43,7 @@
 // No model and no sign-in are used: the stand-in answers on 127.0.0.1, and
 // claude runs with a home and config folder of its own.
 
+import { botWorkRoot } from '../factory/botWorkFolder';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -845,6 +846,7 @@ export const WORKER_FENCE_DATA_DIR_SECRETS: readonly string[] = [
   'daemon-auth-token', 'relay-shared-secret.txt', 'track-record.key', 'devices.json', 'principals.json', 'secret-hook.json',
   'accounts', 'a2a', 'lanlink', 'remote-hosts.json',
   'factory/secrets.json', 'factory/secret-rules.json', 'factory/secret-uses', 'factory/claude-api-key.json', 'factory/bot-fanout-keys.json', 'factory/git-relay', 'factory/worker-settings',
+  'factory/bot-files.json', 'factory/bot-file-copies',
 ];
 
 /** The data folder's secret paths (WORKER_FENCE_DATA_DIR_SECRETS), each
@@ -984,7 +986,10 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
     // any folder holding a path the fence keeps unreadable. Checked first:
     // the home folder's .claude is the user's own settings, not a project's.
     const real = realOrResolved(input.cwd);
-    const held = credentials.map(realOrResolved).find((c) => isWithin(c, real));
+    // A project that holds the bots' work folders (one at ~/wmux) is the
+    // person's own pick: it stays open, those folders with it.
+    const bots = realOrResolved(botWorkRoot(home));
+    const held = credentials.map(realOrResolved).find((c) => c !== bots && isWithin(c, real));
     const inside = credentials.map(realOrResolved).find((c) => c !== real && isWithin(real, c));
     if (real === path.parse(real).root) throw fenceError('the pane\'s folder is the root of the disk; open the pane in a project folder');
     if (real === realOrResolved(home)) throw fenceError('the pane\'s folder is your home folder; open the pane in a project folder');

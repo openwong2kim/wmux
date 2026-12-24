@@ -36,7 +36,7 @@ import type { BrainEvent } from '../BrainAdapter';
 import type { BotBinding } from '../../../shared/bot';
 import type { BotClaudeAuth } from '../../factory/claudeApiKey';
 import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
-import { __resetConversationMarksForTesting, startConversation } from '../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, markConversation, startConversation } from '../../factory/conversationMarks';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath } from '../../factory/botCommandRules';
 import { BOT_COMMAND_REVIEWER_LIMITS, BOT_COMMAND_REVIEWER_SYSTEM_PROMPT, __resetBotCommandReviewerBudgetForTesting, reviewerUserMessage } from '../../factory/botCommandReviewer';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
@@ -143,6 +143,17 @@ describe('the command reviewer at the unlisted seam', () => {
     expect(logLines().some((l) => l.includes('[factory] bot command') && l.includes('"layer":"off"'))).toBe(true);
     await saving;
     r.adapter.dispose();
+  });
+
+  it('a conversation that took in outside text, or a signed-in task\'s data, while the reviewer decided does not run the command', async () => {
+    for (const mark of ['tainted', 'signedIn'] as const) {
+      startConversation(BINDING.botId, { tainted: false, signedIn: false }, { fresh: true });
+      const r = rig({ reviewer: true, onReview: () => markConversation(BINDING.botId, mark) });
+      const out = await preHook(await r.turn())({ tool_name: 'Bash', tool_input: { command: 'tree -L 2' } });
+      expect(r.reviews, mark).toHaveLength(1);
+      expect(out, mark).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('while the command was reviewed') } });
+      r.adapter.dispose();
+    }
   });
 
   it('an allowed unlisted line runs as main rebuilt it, and the decision is logged with its layer', async () => {

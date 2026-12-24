@@ -4,8 +4,13 @@
 // in outside text brings that text into the conversation that reads it, so
 // the reader takes the same mark (conversationMarks.ts). Main records every
 // file a bot's tool writes, before the write runs: path, content hash, and
-// whether the conversation was marked. An Edit's result is known only after
-// it ran; until then the record is `pending`.
+// whether the conversation was marked. Until the tool has ended the record is
+// `pending`: it holds what was there before, so a write that failed or never
+// ran leaves the record as it was.
+//
+// `made` says the file is the bot's own: it was not there before a write of
+// the bot that succeeded, and nobody else changed it since. A recorded file
+// is not that by itself: the owner's file is recorded too once a bot edits it.
 //
 // A file is looked up by path, whatever is in it now, then by content. The
 // hashes of marked content are kept apart from the paths and never dropped,
@@ -39,15 +44,30 @@ export const BOT_FILE_RECORDS_LIMITS = Object.freeze({
 export interface BotFileRecord {
   /** Below the work folder, with `/`. */
   path: string;
-  /** Of what main last knew the file to hold; null: only an Edit that has
-   *  not been seen to end. */
+  /** Of what main last knew the file to hold; null: not known. */
   hash: string | null;
-  /** An Edit whose result is not known yet. */
-  pending?: true;
+  /** The bot made the file, and every later content of it. */
+  made?: true;
   /** Written in a conversation that had taken in outside text. */
   outside: boolean;
   at: number;
+  /** A write that has not been seen to end. */
+  pending?: PendingWrite;
 }
+
+export interface PendingWrite {
+  /** The content's hash before it; null: there was no file. */
+  was: string | null;
+  /** The content's hash after it, as far as main can tell. */
+  next: string | null;
+  /** `next` is the whole content, from a conversation without outside text. */
+  clean?: true;
+  /** The record before it; null: none. */
+  prior: BotFileRecord | null;
+}
+
+/** How a write ended: the tool said so, or nobody saw it. */
+export type WriteEnd = 'done' | 'failed' | 'unknown';
 
 interface Data {
   /** Per bot, by keyOf(path). */
@@ -65,11 +85,27 @@ export function contentHash(data: string | Buffer): string {
 }
 
 const HASH_RE = /^[0-9a-f]{64}$/;
+const isHash = (v: unknown): v is string | null => v === null || (typeof v === 'string' && HASH_RE.test(v));
+
+/** What a file holds now; null: nothing is there, or it cannot be read. */
+export function readContent(abs: string): { hash: string; size: number } | null {
+  try {
+    const data = fs.readFileSync(abs);
+    return { hash: contentHash(data), size: data.length };
+  } catch {
+    return null;
+  }
+}
+
+function isPending(raw: unknown): raw is PendingWrite {
+  const p = raw as Partial<PendingWrite> | null;
+  return !!p && typeof p === 'object' && isHash(p.was) && isHash(p.next) && (p.clean === undefined || p.clean === true) && (p.prior === null || (isRecord(p.prior) && p.prior.pending === undefined));
+}
 
 function isRecord(raw: unknown): raw is BotFileRecord {
   const r = raw as Partial<BotFileRecord> | null;
   return !!r && typeof r === 'object' && typeof r.path === 'string' && r.path.length > 0 && typeof r.outside === 'boolean' && Number.isSafeInteger(r.at)
-    && (r.hash === null || (typeof r.hash === 'string' && HASH_RE.test(r.hash))) && (r.pending === undefined || r.pending === true);
+    && isHash(r.hash) && (r.made === undefined || r.made === true) && (r.pending === undefined || isPending(r.pending));
 }
 
 /** null: not a file this build can read. */
@@ -148,60 +184,101 @@ export class BotFileRecords {
     return this.load()?.bots.get(botId)?.get(keyOf(rel)) ?? null;
   }
 
-  /** Record a write that is about to run, with its content when that is
-   *  known (Write). False: it may not run. The mark only goes on here. */
-  writing(botId: string, rel: string, w: { outside: boolean; content?: string }): boolean {
+  /** Record a write that is about to run. `content`: the file's whole content
+   *  after it, as far as main can tell (an Edit's is worked out); `clean`:
+   *  that is what the bot wrote whole, from a conversation without outside
+   *  text. Null: it may not run. The mark only goes on here. */
+  writing(botId: string, rel: string, abs: string, w: { outside: boolean; content?: string; clean?: boolean }): PendingWrite | null {
     const d = this.load();
-    if (!d || !BOT_ID_RE.test(botId)) return false;
+    if (!d || !BOT_ID_RE.test(botId)) return null;
     const before = this.get(botId, rel);
+    // One write may start while another of the same file runs: what was before
+    // both is not known then.
+    const { pending: unfinished, ...rest } = before ?? ({} as BotFileRecord);
+    const prior: BotFileRecord | null = !before ? null : unfinished ? { path: rest.path, hash: null, outside: rest.outside, at: rest.at } : before;
+    const next = w.content === undefined ? null : { hash: contentHash(w.content), size: Buffer.byteLength(w.content) };
+    const pending: PendingWrite = { was: readContent(abs)?.hash ?? null, next: next?.hash ?? null, ...(w.clean && next ? { clean: true as const } : {}), prior };
     const outside = w.outside || before?.outside === true;
-    const content = w.content === undefined ? undefined : { hash: contentHash(w.content), size: Buffer.byteLength(w.content) };
-    const next = this.put(d, botId, {
-      path: rel.split(path.sep).join('/'),
-      // The old hash stays with an Edit under way: nothing is known of the new one.
-      hash: content?.hash ?? before?.hash ?? null,
-      ...(content ? {} : { pending: true as const }),
-      outside,
-      at: this.now(),
-    }, w.outside ? content : undefined);
-    return next !== null && this.save(next);
+    const data = this.put(d, botId, { path: rel.split(path.sep).join('/'), hash: null, outside, at: this.now(), pending }, !w.clean && outside && next ? next : undefined);
+    return data !== null && this.save(data) ? pending : null;
   }
 
-  /** The write ended, done or not: what the file `abs` holds now. `clean`:
-   *  the whole of `content` came from a conversation without outside text,
-   *  so when the file holds just that, a mark it had comes off. */
-  written(botId: string, rel: string, abs: string, clean?: { content: string }): void {
+  /** The write `call` ended: the record follows what the file holds now. */
+  ended(botId: string, rel: string, abs: string, call: PendingWrite, how: WriteEnd): void {
     const d = this.load();
     const r = this.get(botId, rel);
-    if (!d || !r) return;
-    let data: Buffer;
-    try {
-      data = fs.readFileSync(abs);
-    } catch {
-      // Not there to look at: the record stays, and marks by its path.
+    // A later write of the same file runs: its end decides.
+    if (!d || !r || r.pending !== call) return;
+    const now = readContent(abs);
+    const landed = how === 'done' || (now !== null && now.hash === call.next && now.hash !== call.was);
+    if (!landed && (now?.hash ?? null) === call.was) {
+      const bots = new Map(d.bots);
+      const files = new Map(bots.get(botId));
+      if (call.prior) files.set(keyOf(rel), call.prior);
+      else files.delete(keyOf(rel));
+      this.save({ ...d, bots: bots.set(botId, files) });
       return;
     }
-    const content = { hash: contentHash(data), size: data.length };
-    const wholeClean = clean !== undefined && content.hash === contentHash(clean.content);
-    const next = this.put(d, botId, { path: r.path, hash: content.hash, outside: r.outside && !wholeClean, at: r.at }, content);
+    // Gone, or changed by somebody else meanwhile: nothing here is the bot's.
+    if (!now) {
+      this.settleAs(d, botId, { path: r.path, hash: call.next, outside: r.outside, at: r.at });
+      return;
+    }
+    const outside = r.outside && !(landed && call.clean && now.hash === call.next);
+    const made = landed && (call.was === null || (call.prior?.made === true && call.prior.hash === call.was));
+    this.settleAs(d, botId, { path: r.path, hash: now.hash, ...(made ? { made: true as const } : {}), outside, at: r.at }, now);
+  }
+
+  private settleAs(d: Data, botId: string, r: BotFileRecord, content?: { hash: string; size: number }): void {
+    const next = this.put(d, botId, r, content);
     if (next) this.save(next);
   }
 
-  /** Before a turn, when none of the bot's writes runs: an Edit whose end was
-   *  never seen is taken as the file is now. */
+  /** Before a turn, when none of the bot's writes runs: every write whose end
+   *  was not seen is taken as the file is now. */
   settle(botId: string, root: string): void {
-    for (const r of this.load()?.bots.get(botId)?.values() ?? []) if (r.pending) this.written(botId, r.path, path.join(root, r.path));
+    for (const r of this.load()?.bots.get(botId)?.values() ?? []) if (r.pending) this.ended(botId, r.path, path.join(root, r.path), r.pending, 'unknown');
   }
 
-  /** Whether the file is the bot's own and nobody changed it since. */
-  unchanged(botId: string, rel: string, abs: string): boolean {
+  /** Whether the file is one the bot made, as the bot left it. */
+  ownUnchanged(botId: string, rel: string, abs: string): boolean {
     const r = this.get(botId, rel);
-    if (!r?.hash || r.pending) return false;
+    return r?.made === true && !r.pending && r.hash !== null && readContent(abs)?.hash === r.hash;
+  }
+
+  /** Whether the file is as the bot left it, whoever made it. */
+  leftSo(botId: string, rel: string, abs: string): boolean {
+    const r = this.get(botId, rel);
+    return !!r && !r.pending && r.hash !== null && readContent(abs)?.hash === r.hash;
+  }
+
+  /** Before a command moves or copies `abs`: what it holds of files known by
+   *  their path alone (the owner changed them since) is known by content from
+   *  now on. False: it could not be saved, or there is too much to look at. */
+  remember(botId: string, root: string, abs: string): boolean {
+    const d = this.load();
+    if (!d) return false;
+    if (d.marked.size === 0 && ![...(d.bots.get(botId)?.values() ?? [])].some((r) => r.outside)) return true;
+    const marked = new Map(d.marked);
+    let left: number = BOT_FILE_RECORDS_LIMITS.WALK;
+    const queue = [abs];
     try {
-      return contentHash(fs.readFileSync(abs)) === r.hash;
+      for (let at = queue.pop(); at !== undefined; at = queue.pop()) {
+        left -= 1;
+        if (left < 0) return false;
+        const st = fs.lstatSync(at);
+        if (st.isDirectory()) queue.push(...fs.readdirSync(at).map((n) => path.join(at as string, n)));
+        else if (st.isFile() && this.fileMarks(botId, root, path.relative(root, at), at)) {
+          const c = readContent(at);
+          if (!c) return false;
+          if (c.size > 0) marked.set(c.hash, c.size);
+        }
+      }
     } catch {
       return false;
     }
+    if (marked.size === d.marked.size) return true;
+    return marked.size <= BOT_FILE_RECORDS_LIMITS.MARKED && this.save({ ...d, marked });
   }
 
   /** Whether reading the file `abs` (`rel` below the bot's folder `root`)
@@ -211,12 +288,13 @@ export class BotFileRecords {
     if (!d) return true;
     const files = d.bots.get(botId);
     if (files?.get(keyOf(rel))?.outside) return true;
-    // An Edit that never ended, of a file that is not there any more: any
-    // file may be it.
-    if (files) for (const r of files.values()) if (r.outside && r.pending && !fs.existsSync(path.join(root, r.path))) return true;
+    // A change under way of a file that is not where it was: any file may be
+    // it, until the next turn (settle).
+    if (files) for (const r of files.values()) if (r.outside && r.pending && r.pending.was !== null && !fs.existsSync(path.join(root, r.path))) return true;
     if (d.marked.size === 0) return false;
     try {
       const size = fs.statSync(abs).size;
+      if (size === 0) return false;
       if (![...d.marked.values()].includes(size)) return false;
       return d.marked.has(contentHash(fs.readFileSync(abs)));
     } catch {

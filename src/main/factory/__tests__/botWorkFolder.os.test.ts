@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BOT_FILE_COPY_LIMITS, keepOwnersVersion, sweepOwnersVersions } from '../botFileCopies';
 import { BotFileRecords, contentHash } from '../botFileRecords';
 import { botWorkRoot, ensureBotWorkFolder, workFolderName } from '../botWorkFolder';
 
@@ -45,77 +46,119 @@ describe('a bot\'s work folder', () => {
 describe('the record of the bots\' files', () => {
   const put = (rel: string, text: string) => { const p = path.join(dir, 'w', rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return p; };
   const root = () => path.join(dir, 'w');
-  const marks = (r: BotFileRecords, rel: string, bot = BOT) => r.fileMarks(bot, root(), rel, path.join(root(), rel));
+  const at = (rel: string) => path.join(root(), rel);
+  const marks = (r: BotFileRecords, rel: string, bot = BOT) => r.fileMarks(bot, root(), rel, at(rel));
+  const web = { outside: true };
+  /** A write as claude does it: recorded, done, ended. */
+  function write(r: BotFileRecords, rel: string, content: string, outside: boolean) {
+    const call = r.writing(BOT, rel, at(rel), { outside, content, clean: !outside });
+    if (!call) throw new Error('not recorded');
+    put(rel, content);
+    r.ended(BOT, rel, at(rel), call, 'done');
+  }
 
-  it('is on disk with the content before the write, and marks by path whatever the file holds', () => {
+  it('is on disk before the write, and marks by path whatever the file holds', () => {
     const r = new BotFileRecords(dir);
-    expect(r.writing(BOT, 'news.md', { outside: true, content: 'from the web' })).toBe(true);
-    expect(new BotFileRecords(dir).get(BOT, 'news.md')).toMatchObject({ outside: true, hash: contentHash('from the web') });
-    const p = put('news.md', 'from the web');
+    expect(r.writing(BOT, 'news.md', at('news.md'), { ...web, content: 'from the web' })).not.toBeNull();
+    expect(new BotFileRecords(dir).get(BOT, 'news.md')).toMatchObject({ outside: true, pending: { next: contentHash('from the web') } });
+    put('news.md', 'from the web');
     put('mine.md', 'the owner\'s');
-    r.written(BOT, 'news.md', p);
     const again = new BotFileRecords(dir);
+    again.settle(BOT, root());
     expect([marks(again, 'News.md'), marks(again, 'mine.md')]).toEqual([true, false]);
-    expect(again.unchanged(BOT, 'news.md', p)).toBe(true);
-    fs.appendFileSync(p, ' and more');
-    expect([again.unchanged(BOT, 'news.md', p), marks(again, 'news.md')]).toEqual([false, true]);
+    fs.appendFileSync(at('news.md'), ' and more');
+    expect([again.leftSo(BOT, 'news.md', at('news.md')), marks(again, 'news.md')]).toEqual([false, true]);
   });
 
   it('knows a moved or copied file by its content, for another bot too, after something else took its name', () => {
     const r = new BotFileRecords(dir);
-    r.writing(BOT, 'news.md', { outside: true, content: 'from the web' });
+    write(r, 'news.md', 'from the web', true);
     put('sub/old.md', 'from the web');
-    r.writing(BOT, 'news.md', { outside: false, content: 'clean' });
-    r.written(BOT, 'news.md', put('news.md', 'clean'), { content: 'clean' });
+    write(r, 'news.md', 'clean', false);
     const again = new BotFileRecords(dir);
     expect([marks(again, 'news.md'), marks(again, 'sub/old.md'), marks(again, 'sub/old.md', 'bot-0000000b')]).toEqual([false, true, true]);
-    expect([root(), path.join(root(), 'sub')].map((d) => again.folderMarks(BOT, root(), d))).toEqual([true, true]);
+    expect([root(), at('sub')].map((d) => again.folderMarks(BOT, root(), d))).toEqual([true, true]);
     again.forget(BOT);
     expect(marks(new BotFileRecords(dir), 'sub/old.md')).toBe(true);
-    fs.rmSync(path.join(root(), 'sub', 'old.md'));
+    fs.rmSync(at('sub/old.md'));
     expect(again.folderMarks(BOT, root(), root())).toBe(false);
   });
 
-  it('the mark comes off only once a whole clean content is there; an edit keeps it', () => {
+  it('a file is the bot\'s own only when a write of its own made it and nobody changed it; a recorded one of the owner\'s never is', () => {
     const r = new BotFileRecords(dir);
-    r.writing(BOT, 'a.md', { outside: true, content: 'web' });
-    const p = put('a.md', 'web');
-    r.written(BOT, 'a.md', p);
-    // Allowed, but it never landed.
-    r.writing(BOT, 'a.md', { outside: false, content: 'clean' });
-    r.written(BOT, 'a.md', p, { content: 'clean' });
-    expect(r.get(BOT, 'a.md')?.outside).toBe(true);
-    r.writing(BOT, 'a.md', { outside: false });
-    fs.writeFileSync(p, 'web, edited');
-    r.written(BOT, 'a.md', p);
-    expect(r.get(BOT, 'a.md')).toMatchObject({ outside: true, hash: contentHash('web, edited') });
-    put('b.md', 'web, edited');
-    expect(marks(r, 'b.md')).toBe(true);
-    r.writing(BOT, 'a.md', { outside: false, content: 'clean' });
-    fs.writeFileSync(p, 'clean');
-    r.written(BOT, 'a.md', p, { content: 'clean' });
-    expect(marks(r, 'a.md')).toBe(false);
+    write(r, 'mine.md', 'v1', false);
+    write(r, 'mine.md', 'v2', true);
+    expect(r.ownUnchanged(BOT, 'mine.md', at('mine.md'))).toBe(true);
+    put('report.md', 'the owner\'s');
+    write(r, 'report.md', 'edited once', false);
+    expect([r.ownUnchanged(BOT, 'report.md', at('report.md')), r.leftSo(BOT, 'report.md', at('report.md'))]).toEqual([false, true]);
+    // The owner put another file in its place, and the bot edited that one.
+    put('mine.md', 'the owner\'s now');
+    expect(r.ownUnchanged(BOT, 'mine.md', at('mine.md'))).toBe(false);
+    write(r, 'mine.md', 'edited', false);
+    expect(r.ownUnchanged(BOT, 'mine.md', at('mine.md'))).toBe(false);
   });
 
-  it('an edit whose end was never seen is taken as the file is at the next turn; one whose file is gone makes any file count', () => {
+  it('a write that failed, or that nobody saw end and never landed, leaves the record as it was', () => {
     const r = new BotFileRecords(dir);
-    r.writing(BOT, 'a.md', { outside: true, content: 'web' });
-    r.writing(BOT, 'a.md', { outside: true });
-    put('other.md', 'x');
-    expect(marks(r, 'other.md')).toBe(true);
-    put('a.md', 'web 2');
+    put('report.md', 'the owner\'s');
+    for (const how of ['failed', 'unknown'] as const) {
+      const call = r.writing(BOT, 'report.md', at('report.md'), { ...web, content: 'x' })!;
+      r.ended(BOT, 'report.md', at('report.md'), call, how);
+      expect(r.get(BOT, 'report.md'), how).toBeNull();
+    }
+    write(r, 'news.md', 'web', true);
+    const before = r.get(BOT, 'news.md');
+    const call = r.writing(BOT, 'news.md', at('news.md'), { outside: false, content: 'clean', clean: true })!;
+    expect(marks(r, 'news.md')).toBe(true);
+    r.ended(BOT, 'news.md', at('news.md'), call, 'failed');
+    expect(r.get(BOT, 'news.md')).toEqual(before);
+    // A new file that never came: no record, and nothing else marks for it.
+    r.writing(BOT, 'gone.md', at('gone.md'), { ...web, content: 'never' });
+    put('other.md', 'something else');
     expect(marks(r, 'other.md')).toBe(false);
     const next = new BotFileRecords(dir);
     next.settle(BOT, root());
-    expect(next.get(BOT, 'a.md')).toEqual(expect.not.objectContaining({ pending: true }));
+    expect(next.get(BOT, 'gone.md')).toBeNull();
+  });
+
+  it('while a change runs and the file is not where it was, any file counts; not after the next turn began', () => {
+    const r = new BotFileRecords(dir);
+    write(r, 'a.md', 'web', true);
+    r.writing(BOT, 'a.md', at('a.md'), { ...web, content: 'web 2' });
+    fs.rmSync(at('a.md'));
     put('moved.md', 'web 2');
-    expect(marks(next, 'moved.md')).toBe(true);
+    put('other.md', 'x');
+    expect(marks(r, 'other.md')).toBe(true);
+    const next = new BotFileRecords(dir);
+    next.settle(BOT, root());
+    expect([marks(next, 'other.md'), marks(next, 'moved.md')]).toEqual([false, true]);
+  });
+
+  it('the end of an earlier write does not decide for a later one of the same file', () => {
+    const r = new BotFileRecords(dir);
+    const one = r.writing(BOT, 'a.md', at('a.md'), { ...web, content: '1' })!;
+    const two = r.writing(BOT, 'a.md', at('a.md'), { outside: false, content: '2', clean: true })!;
+    put('a.md', '1');
+    r.ended(BOT, 'a.md', at('a.md'), one, 'done');
+    expect(r.get(BOT, 'a.md')).toMatchObject({ outside: true, pending: {} });
+    put('a.md', '2');
+    r.ended(BOT, 'a.md', at('a.md'), two, 'done');
+    expect(marks(r, 'a.md')).toBe(false);
+  });
+
+  it('a marked file the owner changed is known by content once a command moves it', () => {
+    const r = new BotFileRecords(dir);
+    write(r, 'd/news.md', 'web', true);
+    put('d/news.md', 'web, changed');
+    expect(r.remember(BOT, root(), at('d'))).toBe(true);
+    fs.renameSync(at('d'), at('e'));
+    expect(marks(new BotFileRecords(dir), 'e/news.md')).toBe(true);
   });
 
   it('an empty file with a mark says nothing of the other empty ones', () => {
     const r = new BotFileRecords(dir);
-    r.writing(BOT, 'a.md', { outside: true, content: '' });
-    r.written(BOT, 'a.md', put('a.md', ''));
+    write(r, 'a.md', '', true);
     put('b.md', '');
     expect([marks(r, 'a.md'), marks(r, 'b.md')]).toEqual([true, false]);
   });
@@ -126,8 +169,29 @@ describe('the record of the bots\' files', () => {
     fs.writeFileSync(file, '{');
     const r = new BotFileRecords(dir);
     put('a.md', 'x');
-    expect([marks(r, 'a.md'), r.folderMarks(BOT, root(), root()), r.writing(BOT, 'b.md', { outside: false, content: '' })]).toEqual([true, true, false]);
+    expect([marks(r, 'a.md'), r.folderMarks(BOT, root(), root()), r.writing(BOT, 'b.md', at('b.md'), { outside: false, content: '' }), r.remember(BOT, root(), at('a.md'))]).toEqual([true, true, null, false]);
     r.forget(BOT);
     expect(fs.readFileSync(file, 'utf8')).toBe('{');
+  });
+});
+
+describe('the owner\'s version of a file a bot changes', () => {
+  it('is kept once per file, goes after 30 days, and a file too big is not changed', () => {
+    const file = path.join(dir, 'report.md');
+    fs.writeFileSync(file, 'v1');
+    expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toBeNull();
+    fs.writeFileSync(file, 'v2');
+    expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toBeNull();
+    const kept = path.join(dir, 'factory', 'bot-file-copies', BOT);
+    const names = fs.readdirSync(kept);
+    expect(names.filter((n) => n.endsWith('.bin'))).toHaveLength(1);
+    expect(fs.readFileSync(path.join(kept, names.find((n) => n.endsWith('.bin'))!), 'utf8')).toBe('v2');
+    expect(JSON.parse(fs.readFileSync(path.join(kept, names.find((n) => n.endsWith('.json'))!), 'utf8'))).toMatchObject({ path: 'report.md', hash: contentHash('v2') });
+    sweepOwnersVersions(dir, Date.now(), true);
+    expect(fs.readdirSync(kept)).toEqual(names);
+    sweepOwnersVersions(dir, Date.now() + BOT_FILE_COPY_LIMITS.KEEP_MS + 60_000, true);
+    expect(fs.readdirSync(kept)).toEqual([]);
+    fs.truncateSync(file, BOT_FILE_COPY_LIMITS.FILE_BYTES + 1);
+    expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toContain('too big');
   });
 });

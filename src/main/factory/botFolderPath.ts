@@ -81,9 +81,13 @@ function inside(root: string, target: string): string | null {
   return rel;
 }
 
-/** A path in the research tasks' old place (OLD_BOT_RESEARCH_NAME). */
-function inOldResearch(rel: string): boolean {
-  return rel.split(/[\\/]+/).find((s) => s && s !== '.')?.toLowerCase() === OLD_BOT_RESEARCH_NAME;
+/** Why a path in the bot's hidden folder is not the bot's to read, or null:
+ *  the research tasks' old place (OLD_BOT_RESEARCH_NAME), and its skills, of
+ *  which some are only proposed (botSkills.ts). */
+function hiddenRefusal(rel: string): string | null {
+  const top = rel.split(/[\\/]+/).find((s) => s && s !== '.')?.toLowerCase();
+  if (top === OLD_BOT_RESEARCH_NAME) return RESEARCH_REFUSED;
+  return top === 'skills' ? 'your skills are read with skill_read' : null;
 }
 
 const RESEARCH_REFUSED = 'it is a research task\'s folder; read the result in its task, and hand its files over by path in room_post';
@@ -110,7 +114,7 @@ export type BotFolderCheck = { ok: true; real: string } | { ok: false; reason: s
  * existing parent resolved, the rest appended). Fails closed: an unreadable
  * folder or an unexpected error is a refusal. With `directory`, an existing
  * folder (never a symlink) passes too. `hidden`: the folder is the bot's
- * hidden one, where `research` is not the bot's.
+ * hidden one, where `research` and `skills` are not the bot's.
  */
 export function checkBotFolderPath(requested: unknown, botDir: string, deps: BotFolderDeps = defaultDeps, opts: { directory?: boolean; hidden?: boolean } = {}): BotFolderCheck {
   if (typeof requested !== 'string' || requested.length === 0) return { ok: false, reason: 'a file path is required' };
@@ -131,7 +135,8 @@ export function checkBotFolderPath(requested: unknown, botDir: string, deps: Bot
   const lexical = path.resolve(botDir, requested);
   const rel = inside(botDir, lexical) ?? inside(realDir, lexical);
   if (rel === null || (rel === '' && !opts.directory)) return { ok: false, reason: 'it is outside the bot folder' };
-  if (opts.hidden && inOldResearch(rel)) return { ok: false, reason: RESEARCH_REFUSED };
+  const notYours = opts.hidden ? hiddenRefusal(rel) : null;
+  if (notYours) return { ok: false, reason: notYours };
   const hit = botFolderProtectedName(rel);
   if (hit) return { ok: false, reason: `it is a protected file (${hit})` };
   // The nearest existing parent, with symlinks followed, stays inside.
@@ -153,7 +158,8 @@ export function checkBotFolderPath(requested: unknown, botDir: string, deps: Bot
   const real = missing.length > 0 ? path.join(realParent, ...missing) : realParent;
   const realRel = inside(realDir, real);
   if (realRel === null || (realRel === '' && !opts.directory)) return { ok: false, reason: 'it resolves outside the bot folder' };
-  if (opts.hidden && inOldResearch(realRel)) return { ok: false, reason: RESEARCH_REFUSED };
+  const notYoursReal = opts.hidden ? hiddenRefusal(realRel) : null;
+  if (notYoursReal) return { ok: false, reason: notYoursReal };
   const realHit = botFolderProtectedName(realRel);
   if (realHit) return { ok: false, reason: `it is a protected file (${realHit})` };
   if (missing.length === 0) {

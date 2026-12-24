@@ -9,10 +9,11 @@
 //     work folder, and hands the tool the absolute one;
 //   - a write: only in a wake of the owner's own (runningWakeWrites), and
 //     never where a signed-in task's data may be. A conversation that has
-//     taken in outside text writes new files, and changes files it (or
-//     another conversation of the bot) made that nobody changed since; none
-//     that a double click runs. The record (botFileRecords.ts) is on disk
-//     before the write is allowed;
+//     taken in outside text writes new files, and changes files the bot made
+//     that nobody changed since; none that a double click runs or an agent
+//     loads. The record (botFileRecords.ts) is on disk before the write is
+//     allowed, and so is a copy of an owner's file it changes
+//     (botFileCopies.ts);
 //   - a read of a file recorded with outside text, or a search of a folder
 //     holding one: the conversation's mark is on disk before it is allowed.
 //
@@ -23,7 +24,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseCommandLine, type Pipeline, type SimpleCommand } from './botCommandFloor';
 import type { BotExecDecision } from './botExec';
-import type { BotFileRecords } from './botFileRecords';
+import { keepOwnersVersion } from './botFileCopies';
+import type { BotFileRecords, WriteEnd } from './botFileRecords';
 import { checkBotFolderPath, type BotFolderCheck, type BotFolderDeps } from './botFolderPath';
 import { evaluateBotRepoRead } from './botRepoRead';
 import { conversationMaybeSignedIn, markConversationSaved, signedInRefusal } from './conversationMarks';
@@ -48,8 +50,28 @@ export function runsOnOpen(rel: string): boolean {
   });
 }
 
+/** The longest path below the work folder, and the most names on it, that a
+ *  conversation with outside text gives a new file: `ls` and Glob show names,
+ *  and mark nothing. */
+export const OUTSIDE_NAME_LIMITS = Object.freeze({ PATH: 80, NAMES: 2 });
+
+/** Files an agent loads as its own instructions or settings, besides every
+ *  name that starts with a dot. */
+const AGENT_LOADS: ReadonlySet<string> = new Set(['claude.md', 'claude.local.md', 'agents.md', 'agents.override.md', 'agent.md', 'gemini.md', 'qwen.md', 'copilot-instructions.md', 'skill.md', 'memory.md']);
+
+/** Why a conversation with outside text makes no file of this name, or null. */
+export function outsideNameRefusal(rel: string, isNew: boolean): string | null {
+  if (runsOnOpen(rel)) return 'it writes no file that a double click runs or opens as a page; save it as text or Markdown';
+  const names = rel.split(/[\\/]+/);
+  if (names.some((n) => n.startsWith('.') || AGENT_LOADS.has(n.toLowerCase()))) return 'it writes no file that an agent loads as instructions or settings; use another name';
+  if (isNew && (rel.length > OUTSIDE_NAME_LIMITS.PATH || names.length > OUTSIDE_NAME_LIMITS.NAMES)) return `its new files have short names: at most ${OUTSIDE_NAME_LIMITS.PATH} characters, in the folder itself or one folder below`;
+  return null;
+}
+
 export interface BotFilesContext {
   botId: string;
+  /** wmux's data folder (the copies of the owner's files). */
+  wmuxDir: string;
   /** The work folder, as a real path. */
   folder: string;
   /** The session's cwd (the bot's hidden folder). */
@@ -63,8 +85,8 @@ export interface BotFilesContext {
 }
 
 export type BotFilesDecision =
-  /** `ended`: to be called once the tool is done, or failed. */
-  | { ok: true; input: Record<string, unknown>; ended?: () => void }
+  /** `ended`: to be called once the tool ended. */
+  | { ok: true; input: Record<string, unknown>; ended?: (how: WriteEnd) => void }
   | { ok: false; reason: string };
 
 const MARK_FAILED = 'the mark this puts on the conversation could not be saved, so it does not run; try again';
@@ -121,7 +143,7 @@ export function botFilesPrompt(folder: string, again: boolean): string {
   return `Files: your work folder is ${folder}${again ? ' (it had been removed, and is empty now)' : ''}. Read, Grep and Glob work there. In a turn the owner started (their message or the run button) you also write there with Write and Edit; always give the whole path. `
     + 'Put what you make for the owner there, tell them its name, and hand a file over with room_post when they want it in the chat. '
     + 'Files the owner put there are theirs: change one only when they ask. '
-    + 'Once this conversation has taken in outside text (a web search, say), you may still save new files there and change your own, but none that runs or opens as a page (save text, Markdown or CSV), and a conversation that later reads such a file has taken in that text too: then it runs no commands. '
+    + 'Once this conversation has taken in outside text (a web search, say), you may still save new files there and change your own, but none that runs or opens as a page (save text, Markdown or CSV), with a short name, in the folder itself or one folder below, and a conversation that later reads such a file has taken in that text too: then it runs no commands. '
     + 'With data from a signed-in task in the conversation you write no files.';
 }
 
@@ -133,7 +155,28 @@ export function touchesWorkFolders(real: string, workRoot: string): boolean {
   return below(root, real) !== null || below(real, root) !== null;
 }
 
+/** Whether the work folder is still the one the turn began with: a link in
+ *  its place leads to somebody else's files. */
+function folderInPlace(ctx: BotFilesContext): boolean {
+  try {
+    return fs.realpathSync.native(ctx.folder) === ctx.folder;
+  } catch {
+    return false;
+  }
+}
+
+const FOLDER_MOVED = 'the work folder was removed or replaced; it is looked at again in your next turn';
+
+/** The whole content an Edit leaves, as far as main can tell. */
+function editedContent(abs: string, input: Record<string, unknown>): string | undefined {
+  const { old_string: from, new_string: to } = input;
+  if (typeof from !== 'string' || typeof to !== 'string' || !from) return undefined;
+  const text = fs.readFileSync(abs, 'utf8');
+  return input.replace_all === true ? text.split(from).join(to) : text.replace(from, () => to);
+}
+
 export async function decideBotFileTool(toolName: string, input: Record<string, unknown>, ctx: BotFilesContext): Promise<BotFilesDecision> {
+  if (!folderInPlace(ctx)) return { ok: false, reason: FOLDER_MOVED };
   if (toolName === 'Grep' || toolName === 'Glob') {
     const given = input.path === undefined ? ctx.folder : workPath(input.path, ctx);
     const at = checkBotFolderPath(given, ctx.folder, ctx.fs, { directory: true });
@@ -165,20 +208,36 @@ export async function decideBotFileTool(toolName: string, input: Record<string, 
   const rel = below(ctx.folder, at.real) as string;
   const content = toolName === 'Write' ? input.content : undefined;
   if (toolName === 'Write' && typeof content !== 'string') return { ok: false, reason: 'Write needs its content' };
+  const there = fs.existsSync(at.real);
+  if (toolName === 'Edit' && !there) return { ok: false, reason: `${rel}: there is no such file in your work folder; to change a file from before you had it, Read it and save it with Write as a new file` };
   if (may === 'outside') {
-    if (runsOnOpen(rel)) return { ok: false, reason: `${rel}: this conversation has taken in outside text, so it writes no file that a double click runs or opens as a page; save it as text or Markdown` };
-    if (fs.existsSync(at.real) && !ctx.records.unchanged(ctx.botId, rel, at.real)) {
+    const why = outsideNameRefusal(rel, !there);
+    if (why) return { ok: false, reason: `${rel}: this conversation has taken in outside text, so ${why}` };
+    if (there && !ctx.records.ownUnchanged(ctx.botId, rel, at.real)) {
       return { ok: false, reason: `${rel}: this conversation has taken in outside text, so it changes only files you made that nobody changed since; write a new file instead` };
     }
   }
-  if (!ctx.records.writing(ctx.botId, rel, { outside: may === 'outside', ...(typeof content === 'string' ? { content } : {}) })) {
-    return { ok: false, reason: 'wmux could not record the file, so it is not written; try again' };
+  // Not as the bot left it: the owner's own version, kept before it changes.
+  if (there && !ctx.records.leftSo(ctx.botId, rel, at.real)) {
+    const failed = keepOwnersVersion(ctx.wmuxDir, ctx.botId, rel, at.real);
+    if (failed) return { ok: false, reason: `${rel} is not changed: ${failed}` };
   }
-  return {
-    ok: true,
-    input: { ...input, file_path: at.real },
-    ended: () => ctx.records.written(ctx.botId, rel, at.real, may === 'clean' && typeof content === 'string' ? { content } : undefined),
-  };
+  let after = typeof content === 'string' ? content : undefined;
+  if (toolName === 'Edit') {
+    try {
+      after = editedContent(at.real, input);
+    } catch {
+      return { ok: false, reason: `${rel}: it could not be read` };
+    }
+  }
+  const call = ctx.records.writing(ctx.botId, rel, at.real, {
+    // What an Edit leaves in place may be outside text that came by a copy.
+    outside: may === 'outside' || (toolName === 'Edit' && marksAt(at.real, ctx)),
+    ...(after !== undefined ? { content: after } : {}),
+    clean: may === 'clean' && toolName === 'Write',
+  });
+  if (!call) return { ok: false, reason: 'wmux could not record the file, so it is not written; try again' };
+  return { ok: true, input: { ...input, file_path: at.real }, ended: (how) => ctx.records.ended(ctx.botId, rel, at.real, call, how) };
 }
 
 function marksAt(real: string, ctx: Pick<BotFilesContext, 'botId' | 'folder' | 'records'>): boolean {
@@ -230,21 +289,28 @@ function lineReads(pipelines: readonly Pipeline[], ctx: BotFilesContext): boolea
     const moves = c.argv[0] === 'mv' || c.argv[0] === 'cp';
     if (!readsContent(c) && !moves) continue;
     if (!moves && readsWholeFolder(c) && wholeMarks(ctx)) return true;
-    for (const word of [...c.argv.slice(1), ...c.redirects.filter((r) => r.op === '<').map((r) => r.target)].flatMap(namedIn)) {
-      // `..` and a link lead elsewhere than the words say.
-      if (word.split(/[\\/]+/).includes('..')) {
-        if (wholeMarks(ctx)) return true;
-        continue;
-      }
-      const abs = path.resolve(ctx.folder, word);
-      let real: string;
-      try {
-        real = fs.realpathSync.native(abs);
-      } catch {
-        continue;
-      }
-      if (marksAt(real, ctx) || (real !== abs && below(ctx.folder, abs) !== null && ctx.records.fileMarks(ctx.botId, ctx.folder, path.relative(ctx.folder, abs), abs))) return true;
+    if (namesMarked(c, ctx)) return true;
+  }
+  return false;
+}
+
+/** Whether a command names, in any of its words or as its input, a file or a
+ *  folder with outside text. */
+function namesMarked(c: SimpleCommand, ctx: BotFilesContext): boolean {
+  for (const word of [...c.argv.slice(1), ...c.redirects.filter((r) => r.op === '<').map((r) => r.target)].flatMap(namedIn)) {
+    // `..` and a link lead elsewhere than the words say.
+    if (word.split(/[\\/]+/).includes('..')) {
+      if (wholeMarks(ctx)) return true;
+      continue;
     }
+    const abs = path.resolve(ctx.folder, word);
+    let real: string;
+    try {
+      real = fs.realpathSync.native(abs);
+    } catch {
+      continue;
+    }
+    if (marksAt(real, ctx) || (real !== abs && below(ctx.folder, abs) !== null && ctx.records.fileMarks(ctx.botId, ctx.folder, path.relative(ctx.folder, abs), abs))) return true;
   }
   return false;
 }
@@ -253,25 +319,56 @@ function wholeMarks(ctx: BotFilesContext): boolean {
   return ctx.records.folderMarks(ctx.botId, ctx.folder, ctx.folder);
 }
 
+/** Whether the redirect sends output to a file. */
+function toFile(r: SimpleCommand['redirects'][number]): boolean {
+  return r.op !== '<' && r.op !== '<&' && r.target !== '/dev/null' && !(r.op === '>&' && /^(\d|-)$/.test(r.target));
+}
+
 /**
- * The last step for an allowed Bash line: what it would take in. A line that
- * brings in outside text runs only when all of it is built-in read-only
- * commands and none of its output goes to a file (which would hold that text
- * with no record), and once the conversation's mark is on disk. A program the
- * owner allowed reads what it likes, so it counts as reading any such file in
- * the folder: it runs once the mark is on disk. It may also write that text
- * into a file nobody records; accepted, since a signed-in task's data is
- * never in the folder.
+ * The last step for an allowed Bash line, after any review: what it may write,
+ * and what it would take in. Where a signed-in task's data may be in the
+ * conversation, only built-in read-only commands run, and none of their output
+ * goes to a file: it would hold that data with no record. A line that brings
+ * in outside text runs under the same rule, and once the conversation's mark
+ * is on disk. A line that moves or copies such a file writes no other: the
+ * two may be one file. A program the owner allowed reads what it likes, so it
+ * counts as reading any such file in the folder: it runs once the mark is on
+ * disk. It may also write that text into a file nobody records; accepted,
+ * since a signed-in task's data is never in the folder.
  */
 export async function settleBotCommand(d: BotExecDecision, raw: unknown, ctx: BotFilesContext): Promise<BotExecDecision> {
   if (!d.ok) return d;
   const refuse = (reason: string): BotExecDecision => ({ ok: false, layer: 'outside', reason, command: d.command });
-  if (d.layer === 'rule') return !wholeMarks(ctx) || (await mark(ctx)) ? d : refuse(MARK_FAILED);
+  if (!folderInPlace(ctx)) return refuse(FOLDER_MOVED);
   const parsed = parseCommandLine(raw);
   if (!parsed.ok) return refuse('the command could not be read');
-  if (!lineReads(parsed.pipelines, ctx)) return d;
-  if (d.layer !== 'allowlist') return refuse('it reads a file with outside text; only the built-in read-only commands do that, alone on their line. Use Read');
-  const toFile = parsed.pipelines.flat().some((c) => c.redirects.some((r) => r.op !== '<' && r.target !== '/dev/null' && !((r.op === '>&' || r.op === '<&') && /^(\d|-)$/.test(r.target))));
-  if (toFile) return refuse('it reads a file with outside text, so its output does not go to a file; use Read, then Write');
-  return (await mark(ctx)) ? d : refuse(MARK_FAILED);
+  const commands = parsed.pipelines.flat();
+  const outputs = commands.flatMap((c) => c.redirects.filter(toFile));
+  if (conversationMaybeSignedIn(ctx.botId) && (d.layer !== 'allowlist' || outputs.length > 0)) {
+    return refuse(signedInRefusal('run a command that may write a file', ctx.botId));
+  }
+  if (d.layer === 'rule') return !wholeMarks(ctx) || (await mark(ctx)) ? d : refuse(MARK_FAILED);
+  if (outputs.length > 0 && commands.some((c) => (c.argv[0] === 'mv' || c.argv[0] === 'cp') && namesMarked(c, ctx))) {
+    return refuse('it moves or copies a file with outside text, so the same line writes no file; do that on its own');
+  }
+  if (lineReads(parsed.pipelines, ctx)) {
+    if (d.layer !== 'allowlist') return refuse('it reads a file with outside text; only the built-in read-only commands do that, alone on their line. Use Read');
+    if (outputs.length > 0) return refuse('it reads a file with outside text, so its output does not go to a file; use Read, then Write');
+    if (!(await mark(ctx))) return refuse(MARK_FAILED);
+  }
+  for (const r of outputs) {
+    // Text added to such a file leaves it one, with a content nobody knows.
+    if (!r.op.includes('>>')) continue;
+    const at = checkBotFolderPath(r.target, ctx.folder, ctx.fs);
+    if (!at.ok) return refuse(`output to ${r.target}: ${at.reason}`);
+    if (fs.existsSync(at.real) && marksAt(at.real, ctx)) return refuse(`${r.target} holds outside text, so a command does not add to it; use Read, then Edit`);
+  }
+  for (const c of commands) {
+    if (c.argv[0] !== 'mv' && c.argv[0] !== 'cp') continue;
+    for (const word of c.argv.slice(1)) {
+      const abs = path.resolve(ctx.folder, word);
+      if (fs.existsSync(abs) && !ctx.records.remember(ctx.botId, ctx.folder, abs)) return refuse('wmux could not look at what it moves or copies, so it does not run');
+    }
+  }
+  return d;
 }

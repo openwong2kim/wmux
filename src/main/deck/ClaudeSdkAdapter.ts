@@ -40,7 +40,8 @@ import { redactStoredSecretsDeep } from '../factory/secretRedaction';
 import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate } from '../factory/botWeb';
 import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
-import { getBotFileRecords } from '../factory/botFileRecords';
+import { getBotFileRecords, type WriteEnd } from '../factory/botFileRecords';
+import { sweepOwnersVersions } from '../factory/botFileCopies';
 import { botWorkRoot, type WorkFolder } from '../factory/botWorkFolder';
 import { commandInFolder } from '../factory/botCommandFloor';
 import { BOT_EXEC_TOOLS, BOT_SWITCHED_OFF, botExecSwitchedOff, evaluateBotExecTool, logBotExecDecision, reviewUnlistedCommand, type BotExecDecision } from '../factory/botExec';
@@ -966,8 +967,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       folder: { botDir: execCtx.botDir },
     };
     type Decision = BotFilesDecision;
-    const files: BotFilesContext | null = folder ? { botId, folder, hidden: bot.cwd, records: getBotFileRecords(bot.wmuxDir) } : null;
-    if (files) files.records.settle(botId, files.folder);
+    const files: BotFilesContext | null = folder ? { botId, wmuxDir: bot.wmuxDir ?? getWmuxDir(), folder, hidden: bot.cwd, records: getBotFileRecords(bot.wmuxDir) } : null;
+    if (files) {
+      files.records.settle(botId, files.folder);
+      sweepOwnersVersions(files.wmuxDir);
+    }
     const stops = this._stops;
     // A repository read never reaches the bots' work folders: what is there
     // may put a mark on the conversation (botFiles.ts).
@@ -993,7 +997,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           d = evaluateBotExecTool(toolName, input, execCtx);
           if (toolName === 'Bash') d = await reviewUnlistedCommand(d, input, reviewGate);
           // The review took a while: the conversation may be marked by now.
-          if (d.ok && d.layer === 'reviewer' && !execCtx.attended()) d = { ok: false, layer: 'attended', reason: 'the conversation took in outside text while the command was reviewed', command: d.command };
+          if (d.ok && d.layer === 'reviewer' && !execCtx.attended()) d = { ok: false, layer: 'attended', reason: 'the conversation took in outside text or a signed-in task\'s data while the command was reviewed', command: d.command };
           d = files ? await settleBotCommand(d, input.command, files) : { ok: false, layer: 'input', reason: 'there is no work folder to run it in' };
           // The owner may switch the bot off while the reviewer decides.
           if (d.ok && !execEnabled()) d = botExecSwitchedOff(d.command);
@@ -1014,7 +1018,13 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       // puts a relative one) is the work folder's; else the repository first.
       const given = toolName === 'Read' ? input.file_path : input.path;
       const inWork = typeof given === 'string' && path.isAbsolute(given) && isInFolder(files.folder, String(workPath(given, files)));
-      const repo = inWork ? null : repoRead(toolName, input);
+      const mapped = inWork ? String(workPath(given, files)) : '';
+      // A relative path claude put under the session's cwd: with nothing by
+      // that name in the work folder, the repository's.
+      const relative = inWork && mapped !== given && !fs.existsSync(mapped) ? path.relative(files.folder, mapped) : null;
+      const repo = inWork
+        ? relative === null ? null : repoRead(toolName, { ...input, [toolName === 'Read' ? 'file_path' : 'path']: relative || '.' })
+        : repoRead(toolName, input);
       if (repo?.ok || (repo && given === undefined)) return repo;
       const own: BotFilesDecision = execEnabled() ? await decideBotFileTool(toolName, input, files) : { ok: false, reason: BOT_SWITCHED_OFF };
       return own.ok || !repo ? own : { ok: false, reason: `${repo.reason}; ${own.reason}` };
@@ -1028,15 +1038,15 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const d = await call;
       // A decision may take a while (a review, a save): nothing starts late.
       if (d.ok && (this._disposed || this._stops !== stops)) {
-        d.ended?.();
+        d.ended?.('failed');
         return { ok: false, reason: 'this turn is over' };
       }
       return d;
     };
     /** A file tool ended, done or not: main looks at what it left. */
-    const ended = async (callId: string | undefined): Promise<void> => {
+    const ended = async (callId: string | undefined, how: WriteEnd): Promise<void> => {
       const d = await (callId === undefined ? undefined : calls.get(callId)?.catch(() => undefined));
-      if (d?.ok) d.ended?.();
+      if (d?.ok) d.ended?.(how);
     };
     const logDenied = (toolName: string, reason: string) => {
       if ((exec && BOT_EXEC_TOOLS.includes(toolName)) || (files && (toolName === 'Write' || toolName === 'Edit'))) return; // logged by the decision
@@ -1077,7 +1087,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     };
     const postToolUse = async (hookInput: { tool_name?: string; tool_response?: unknown; tool_use_id?: string }, toolUseId?: string) => {
       const toolName = hookInput.tool_name ?? '';
-      await ended(hookInput.tool_use_id ?? toolUseId);
+      await ended(hookInput.tool_use_id ?? toolUseId, 'done');
       // wmux MCP results are redacted where main answers them (RpcRouter).
       if (toolName.startsWith('mcp__wmux__')) return {};
       // A stored bot secret never reaches the model in a tool's result: the
@@ -1114,7 +1124,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // outlasts the hook. (Should claude ever give up on the hook, canUseTool
     // decides the call the same way, the review's answer included.)
     const postToolUseFailure = async (hookInput: { tool_use_id?: string }, toolUseId?: string) => {
-      await ended(hookInput.tool_use_id ?? toolUseId);
+      await ended(hookInput.tool_use_id ?? toolUseId, 'failed');
       return {};
     };
     options.hooks = {
