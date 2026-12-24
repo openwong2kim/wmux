@@ -83,6 +83,15 @@ enum Background {
     /// seen and every change counts as ours, as before input was read.
     private static let anyInput = CGEventType(rawValue: ~0)
 
+    /// Seconds since the last HID input of that kind.
+    static func hidIdle(_ kind: PersonInput.Kind) -> Double {
+        let types: [CGEventType] = kind == .keys
+            ? [.keyDown, .keyUp, .flagsChanged]
+            : [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+               .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel, .tabletPointer]
+        return types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
+    }
+
     static func userState() -> UserState {
         UserState(
             front: NSWorkspace.shared.frontmostApplication?.processIdentifier,

@@ -197,9 +197,11 @@ internal static unsafe class Focus
         catch (Exception e) when (e is not HelperError)
         {
         }
+        GiveBack.RequireAway();
         if (!PointerHitsTarget(target, x, y)) PInvoke.SetForegroundWindow(target.Window);
         for (int i = 0; i < 10; i++)
         {
+            GiveBack.RequireAway();
             if (PointerHitsTarget(target, x, y)) return preflight;
             Sta.Sleep(50);
         }
@@ -247,6 +249,7 @@ internal static unsafe class Focus
         // control that had it. UIA SetFocus on the window element would move
         // Chromium's focus to the document root, so it is only the fallback
         // (it carries the foreground right a background process lacks).
+        GiveBack.RequireAway();
         PInvoke.SetForegroundWindow(target.Window);
         if (!InFront(target))
         {
@@ -270,6 +273,7 @@ internal static unsafe class Focus
             catch (Exception e) when (e is not HelperError)
             {
             }
+            GiveBack.RequireAway();
             if (!InFront(target)) PInvoke.SetForegroundWindow(target.Window);
         }
         // Activation hands keyboard focus back to the control that had it a
@@ -280,6 +284,7 @@ internal static unsafe class Focus
         // (UIA), before the keys go out.
         for (int i = 0; i < 10; i++)
         {
+            GiveBack.RequireAway();
             if (KeyboardReady(target, out var first))
             {
                 var element = Uia.FocusedRuntimeId();

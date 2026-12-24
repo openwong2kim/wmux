@@ -50,6 +50,7 @@ final class Input: @unchecked Sendable {
     /// When each of those was sent, so a HID idle reset it caused is not
     /// taken for the user's input (Background.userState).
     private var posts = OwnPosts()
+    private var person = PersonInput()
 
     var sent: Int {
         lock.lock()
@@ -63,9 +64,32 @@ final class Input: @unchecked Sendable {
         return posts
     }
 
+    /// The person has not used the keyboard or the mouse for `seconds`; what
+    /// the helper posted does not count.
+    func personAway(for seconds: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        readPerson()
+        return person.away(for: seconds, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// Under the lock, before each post: it may hide what the person did.
+    private func readPerson() {
+        for kind in PersonInput.Kind.allCases {
+            person.read(kind, hid: ProcessInfo.processInfo.systemUptime - Background.hidIdle(kind))
+        }
+    }
+
+    private static func kind(_ event: CGEvent) -> PersonInput.Kind {
+        [.keyDown, .keyUp, .flagsChanged].contains(event.type) ? .keys : .pointer
+    }
+
     func noteSent() {
         lock.lock()
-        posts.note(ProcessInfo.processInfo.systemUptime)
+        readPerson()
+        let at = ProcessInfo.processInfo.systemUptime
+        posts.note(at)
+        for kind in PersonInput.Kind.allCases { person.note(kind, at) }
         sentCount += 1
         lock.unlock()
     }
@@ -88,7 +112,10 @@ final class Input: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if stopping && !releasing { return false }
-        posts.note(ProcessInfo.processInfo.systemUptime)
+        readPerson()
+        let at = ProcessInfo.processInfo.systemUptime
+        posts.note(at)
+        person.note(Self.kind(event), at)
         event.post(tap: .cghidEventTap)
         sentCount += 1
         return true
@@ -102,9 +129,11 @@ final class Input: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if stopping, event.type != .leftMouseUp, event.type != .keyUp { return false }
+        readPerson()
         let at = ProcessInfo.processInfo.systemUptime
         guard SkyLight.post(event, pid: pid, auth: auth) else { return false }
         posts.note(at)
+        person.note(Self.kind(event), at)
         sentCount += 1
         return true
     }

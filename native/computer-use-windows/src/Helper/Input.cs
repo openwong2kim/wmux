@@ -187,6 +187,7 @@ internal static unsafe class Input
     /// <summary>Counts a UIA pattern call, right before it is made (a call that throws may still have run).</summary>
     public static void CountSemantic()
     {
+        GiveBack.RequireAway();
         lock (Lock) sent++;
         // The call may inject a key pair (VK 0xB9) that moves GetLastInputInfo.
         GiveBack.NoteOwnInput(call: true);
@@ -258,6 +259,7 @@ internal static unsafe class Input
         lock (Lock)
         {
             if (stopping) throw new HelperError("internal", "the helper is shutting down; nothing was sent");
+            GiveBack.RequireAway();
             preflight();
             if (back != null)
             {

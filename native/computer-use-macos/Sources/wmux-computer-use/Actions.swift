@@ -111,6 +111,7 @@ enum Focus {
     /// The re-check right before input is posted: the window list must still
     /// put the target under the point.
     static func requireStillUnder(_ target: ControlTarget, at point: CGPoint) throws {
+        try AwayFront.shared.require()
         let now = verdict(target, at: point, useAX: false)
         guard now == .target else {
             throw HelperError("window_not_focused", "\(coverName(now)) covers that point; nothing was sent")
@@ -163,6 +164,7 @@ enum Focus {
     /// not locked, and no password field has focus (secure input or a secure
     /// focused element). Throws the error that stops the batch.
     static func requireStillSafe(_ target: ControlTarget) throws {
+        try AwayFront.shared.require()
         if Session.isLocked { throw HelperError("window_not_focused", "the screen locked; the rest was not sent") }
         try requireKeyboard(target)
         try refuseSecureInput(target.pid)
@@ -171,9 +173,11 @@ enum Focus {
     /// Brings the target forward, then requires the point to land on the
     /// target window. A refused point gets one more raise and 500 ms to clear.
     static func requirePointer(_ target: ControlTarget, window: AXUIElement, at point: CGPoint) async throws {
+        try AwayFront.shared.require()
         await bringForward(target, window: window)
         var last = acceptedVerdict(target, at: point)
         if last == .target { return }
+        try AwayFront.shared.require()
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         for _ in 0..<10 {
             try await Task.sleep(nanoseconds: 50_000_000)
@@ -305,6 +309,7 @@ private func checkTarget(_ snap: Snapshot, _ target: ControlTarget) throws {
 /// time enough for focus to move to another app or a password field, so the
 /// same checks run again after it: they are the last thing before the first key.
 private func requireKeyboardForward(_ snap: Snapshot, _ target: ControlTarget, _ marker: AgentMarker) async throws {
+    try AwayFront.shared.require()
     await Focus.bringForward(target, window: snap.window)
     try Focus.requireKeyboard(target)
     try Focus.refuseSecureInput(target.pid)
@@ -533,6 +538,7 @@ enum Actions {
         if let index = p.int("index") {
             let el = try snap.element(at: index)
             if Focus.isSecure(el) { throw HelperError("app_blocked", "that is a password field; wmux does not type into it") }
+            try AwayFront.shared.require()
             // Forward first: focusing an element of a background app often does not take.
             await Focus.bringForward(target, window: snap.window)
             AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -759,9 +765,10 @@ enum Actions {
         // mid-scroll must not receive the rest. The window list alone, no AX
         // round trip per notch, and it must put the target under the point.
         let sent = Input.shared.scroll(at: point, dx: dx, dy: dy, notches: amount) {
-            !Session.isLocked && Focus.verdict(target, at: point, useAX: false) == .target
+            !AwayFront.shared.personIsBack && !Session.isLocked && Focus.verdict(target, at: point, useAX: false) == .target
         }
         if sent < amount {
+            try AwayFront.shared.require()
             throw HelperError("window_not_focused", "another window covered the point after \(sent) of \(amount) notches; the rest was not sent")
         }
         return result("synthetic", verified: false, delivery: "foreground", note: realInputNote(why))

@@ -690,7 +690,7 @@ const electronAPI = {
   // whether this build has the native helper for this OS.
   computerUse: {
     get: () => ipcRenderer.invoke(IPC.COMPUTER_USE_GET) as Promise<ComputerUseSettingsPayload>,
-    set: (patch: { enabled?: boolean; askPerApp?: boolean; overlay?: boolean; allowOtherWmux?: boolean; bringToFront?: 'always' | 'never' }) =>
+    set: (patch: { enabled?: boolean; askPerApp?: boolean; overlay?: boolean; allowOtherWmux?: boolean; bringToFront?: 'always' | 'away' | 'never' }) =>
       ipcRenderer.invoke(IPC.COMPUTER_USE_SET, patch) as Promise<ComputerUseSettingsPayload>,
     // macOS: Request access, Reset access, Show helper in Finder.
     permissions: (op: 'request' | 'reset' | 'reveal') =>

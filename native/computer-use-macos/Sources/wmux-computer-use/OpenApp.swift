@@ -27,6 +27,7 @@ enum OpenApp {
             throw HelperError("app_blocked", "that is the computer-use helper itself")
         }
 
+        try AwayFront.shared.require()
         let app: NSRunningApplication
         if let url {
             app = try await launch(url, name: running?.name ?? url.deletingPathExtension().lastPathComponent)
@@ -36,12 +37,15 @@ enum OpenApp {
         } else {
             throw HelperError("app_not_found", "no app matches \"\(s.prefix(80))\"")
         }
+        AwayFront.shared.work(in: app.processIdentifier)
         let resolved = ResolvedApp(app: app)
         _ = await waitUntil(deadline) { app.isFinishedLaunching }
+        try AwayFront.shared.require()
         activate(app)
 
         var window = await waitForWindow(resolved, until: min(deadline, Date().addingTimeInterval(firstWindowWait)))
         if window == nil, let url {
+            try AwayFront.shared.require()
             // Opening a running app again makes LaunchServices send it a reopen event.
             _ = try? await launch(url, name: resolved.name)
             window = await waitForWindow(resolved, until: min(deadline, Date().addingTimeInterval(reopenWindowWait)))
@@ -50,6 +54,7 @@ enum OpenApp {
             return ["app": resolved.json, "window": NSNull()]
         }
         let target = ControlTarget(pid: resolved.pid, windowID: window.id)
+        try AwayFront.shared.require()
         await Focus.bringForward(target, window: window.element)
         let fresh = Apps.windows(of: resolved).first(where: { $0.id == window.id }) ?? window
         return ["app": resolved.json, "window": fresh.json(appId: resolved.id, pid: resolved.pid)]

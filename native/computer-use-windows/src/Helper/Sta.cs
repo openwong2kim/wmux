@@ -155,6 +155,7 @@ internal static class Shutdown
         Wire.Log($"{why}; exiting");
         try
         {
+            AwayFront.Back();
             Input.StopPosting();
             Input.ReleaseAll(releasing: true);
         }
