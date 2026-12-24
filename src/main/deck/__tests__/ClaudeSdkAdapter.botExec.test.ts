@@ -326,11 +326,13 @@ describe('bot options with commands', () => {
   it('a relative path claude put under the session\'s cwd is the work folder\'s, else the repository\'s', async () => {
     const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'botexec-repo-')));
     try {
-      for (const n of ['a.ts', 'both.md']) fs.writeFileSync(path.join(repo, n), 'x');
+      for (const n of ['a.ts', 'both.md', 'README.md']) fs.writeFileSync(path.join(repo, n), 'x');
+      // Written by the bot before it had a work folder.
+      fs.writeFileSync(path.join(botDir, 'README.md'), 'old');
       fs.writeFileSync(path.join(work, 'both.md'), 'x');
       const pre = preHook(await botOptions({ exec: false, repoRoot: repo }));
       const read = async (n: string) => (await pre({ tool_name: 'Read', tool_input: { file_path: path.join(botDir, n) } }) as { hookSpecificOutput: { updatedInput?: { file_path: string } } }).hookSpecificOutput.updatedInput?.file_path;
-      expect([await read('a.ts'), await read('both.md')]).toEqual([path.join(repo, 'a.ts'), path.join(work, 'both.md')]);
+      expect([await read('a.ts'), await read('both.md'), await read('README.md')]).toEqual([path.join(repo, 'a.ts'), path.join(work, 'both.md'), path.join(botDir, 'README.md')]);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }

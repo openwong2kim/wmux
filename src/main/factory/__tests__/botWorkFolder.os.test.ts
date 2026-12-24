@@ -176,22 +176,35 @@ describe('the record of the bots\' files', () => {
 });
 
 describe('the owner\'s version of a file a bot changes', () => {
-  it('is kept once per file, goes after 30 days, and a file too big is not changed', () => {
+  const kept = () => path.join(dir, 'factory', 'bot-file-copies', BOT);
+  const contents = () => fs.readdirSync(kept()).filter((n) => n.endsWith('.bin')).map((n) => fs.readFileSync(path.join(kept(), n), 'utf8')).sort();
+
+  it('no copy takes another\'s place; they go after 30 days, past anything else in the folder', () => {
     const file = path.join(dir, 'report.md');
-    fs.writeFileSync(file, 'v1');
-    expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toBeNull();
-    fs.writeFileSync(file, 'v2');
-    expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toBeNull();
-    const kept = path.join(dir, 'factory', 'bot-file-copies', BOT);
-    const names = fs.readdirSync(kept);
-    expect(names.filter((n) => n.endsWith('.bin'))).toHaveLength(1);
-    expect(fs.readFileSync(path.join(kept, names.find((n) => n.endsWith('.bin'))!), 'utf8')).toBe('v2');
-    expect(JSON.parse(fs.readFileSync(path.join(kept, names.find((n) => n.endsWith('.json'))!), 'utf8'))).toMatchObject({ path: 'report.md', hash: contentHash('v2') });
+    for (const v of ['the owner\'s', 'one a command left', 'the owner\'s']) {
+      fs.writeFileSync(file, v);
+      expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toBeNull();
+    }
+    expect(contents()).toEqual(['one a command left', 'the owner\'s']);
+    const notes = fs.readdirSync(kept()).filter((n) => n.endsWith('.json')).map((n) => JSON.parse(fs.readFileSync(path.join(kept(), n), 'utf8')));
+    expect(notes).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'report.md', hash: contentHash('the owner\'s') })]));
+    fs.writeFileSync(path.join(kept(), '..', '.DS_Store'), 'x');
     sweepOwnersVersions(dir, Date.now(), true);
-    expect(fs.readdirSync(kept)).toEqual(names);
+    expect(contents()).toHaveLength(2);
     sweepOwnersVersions(dir, Date.now() + BOT_FILE_COPY_LIMITS.KEEP_MS + 60_000, true);
-    expect(fs.readdirSync(kept)).toEqual([]);
+    expect(contents()).toEqual([]);
+  });
+
+  it('a file too big, or copies at their limit: the file is not changed', () => {
+    const file = path.join(dir, 'report.md');
+    fs.writeFileSync(file, 'x');
+    fs.mkdirSync(kept(), { recursive: true });
+    fs.writeFileSync(path.join(kept(), 'a.bin'), '');
+    fs.truncateSync(path.join(kept(), 'a.bin'), BOT_FILE_COPY_LIMITS.BOT_BYTES);
+    expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toContain('500 MB');
+    fs.rmSync(path.join(kept(), 'a.bin'));
     fs.truncateSync(file, BOT_FILE_COPY_LIMITS.FILE_BYTES + 1);
     expect(keepOwnersVersion(dir, BOT, 'report.md', file)).toContain('too big');
+    expect(contents()).toEqual([]);
   });
 });

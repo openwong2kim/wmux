@@ -1020,8 +1020,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const inWork = typeof given === 'string' && path.isAbsolute(given) && isInFolder(files.folder, String(workPath(given, files)));
       const mapped = inWork ? String(workPath(given, files)) : '';
       // A relative path claude put under the session's cwd: with nothing by
-      // that name in the work folder, the repository's.
-      const relative = inWork && mapped !== given && !fs.existsSync(mapped) ? path.relative(files.folder, mapped) : null;
+      // that name in the work folder, nor an old file of the bot's there, the
+      // repository's.
+      const relative = inWork && mapped !== given && !fs.existsSync(mapped) && !fs.existsSync(String(given)) ? path.relative(files.folder, mapped) : null;
       const repo = inWork
         ? relative === null ? null : repoRead(toolName, { ...input, [toolName === 'Read' ? 'file_path' : 'path']: relative || '.' })
         : repoRead(toolName, input);

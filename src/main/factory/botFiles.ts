@@ -361,7 +361,7 @@ export async function settleBotCommand(d: BotExecDecision, raw: unknown, ctx: Bo
     if (!r.op.includes('>>')) continue;
     const at = checkBotFolderPath(r.target, ctx.folder, ctx.fs);
     if (!at.ok) return refuse(`output to ${r.target}: ${at.reason}`);
-    if (fs.existsSync(at.real) && marksAt(at.real, ctx)) return refuse(`${r.target} holds outside text, so a command does not add to it; use Read, then Edit`);
+    if (fs.existsSync(at.real) && marksAt(at.real, ctx)) return refuse(`${r.target} holds outside text, so a command does not add to it; save what you have as a new file`);
   }
   for (const c of commands) {
     if (c.argv[0] !== 'mv' && c.argv[0] !== 'cp') continue;
