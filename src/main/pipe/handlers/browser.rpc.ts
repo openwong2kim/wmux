@@ -1184,6 +1184,7 @@ export async function resetDevicePreset(wc: WebContents): Promise<string[]> {
   // The page's media queries and `ontouchstart` checks already ran under the
   // preset, so their results cannot be trusted without a fresh evaluation.
   let reloaded = true;
+  stopIfHeld();
   try {
     wc.reload();
   } catch {
@@ -2597,6 +2598,7 @@ export function registerBrowserRpc(
     surfaceId: string | undefined,
     workspaceId: string | undefined,
     method: string,
+    control: typeof agentControl | null = agentControl,
   ): Promise<string | undefined> => {
     // Non-builtin backends never own builtin surfaces: without an explicit
     // surfaceId the default-target lookup must not grab another workspace's
@@ -2604,7 +2606,7 @@ export function registerBrowserRpc(
     if (backend() !== 'builtin' && !surfaceId) return undefined;
     // A named tab the user paused or took over is refused before the wake
     // below, so a discarded tab is not reloaded just to be refused.
-    const namedHold = surfaceId ? agentControl?.refusal(surfaceId, method) : null;
+    const namedHold = surfaceId ? control?.refusal(surfaceId, method) : null;
     if (namedHold) throw namedHold;
     let resolved = webviewCdpManager.getTarget(surfaceId, workspaceId)?.surfaceId;
     if (!resolved) {
@@ -2825,14 +2827,17 @@ export function registerBrowserRpc(
       // (codex P1 — otherwise the default MCP path fails once the only pane is
       // discarded). In EXTERNAL mode the default lookup is blocked entirely —
       // see resolveTargetSurface.
-      const resolved = await resolveTargetSurface(surfaceId, scope, method);
+      // The person on their phone is not an agent: a tab they paused or took
+      // over is theirs to use.
+      const control = ctx?.person ? undefined : agentControl;
+      const resolved = await resolveTargetSurface(surfaceId, scope, method, control ?? null);
       // The user paused or took over this tab: refuse before the lease, so the
       // refused call never lights the "agent is driving" marker either.
-      const userHold = resolved ? agentControl?.refusal(resolved, method) : null;
+      const userHold = resolved ? control?.refusal(resolved, method) : null;
       if (userHold) throw userHold;
       // A named tab that has not registered yet can be taken over all the same.
       const watched = resolved ?? surfaceId;
-      const stopped = watched ? agentControl?.watch(watched) : undefined;
+      const stopped = watched ? control?.watch(watched) : undefined;
       const run = () => (stopped ? stoppedInCall.run(stopped, () => handler(params, scope, ctx)) : handler(params, scope, ctx));
       if (!resolved) {
         if (backend() === 'external') {
@@ -4379,7 +4384,7 @@ export function registerBrowserRpc(
     const target = webviewCdpManager.getTarget(surfaceId, scope);
     // It may be another tab than the one the call came in for, or one that has
     // only just registered.
-    const held = target && agentControl?.refusal(target.surfaceId, 'browser.navigate');
+    const held = target && !ctx?.person && agentControl?.refusal(target.surfaceId, 'browser.navigate');
     if (held) throw held;
     if (target) {
       try {
@@ -5142,6 +5147,7 @@ export function registerBrowserRpc(
     } catch (err) {
       if (timeout !== undefined) throw new Error(`evaluate failed: ${err instanceof Error ? err.message : String(err)}`);
       // Fallback to executeJavaScript
+      stopIfHeld();
       try {
         const result = await wc.executeJavaScript(expression);
         return { value: result };

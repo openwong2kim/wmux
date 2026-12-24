@@ -302,6 +302,7 @@ describe('an action the user stops while it runs', () => {
   async function run(method: string, params: Record<string, unknown>, at: number, user: (control: BrowserAgentControl) => void) {
     const { router, control } = setup();
     Object.assign(mockWebContents, { once: vi.fn(), off: vi.fn(), removeListener: vi.fn(), getUserAgent: () => 'UA', setUserAgent: vi.fn(), getZoomFactor: () => 1 });
+    mockWebContents.debugger.sendCommand.mockImplementation(async () => ({ result: { value: 2 } }));
     Object.assign(mockWebContents.debugger, { on: vi.fn() });
     await router.dispatch({ id: 'r', method: 'browser.emulate', params: { ...TAB, deviceReset: true } });
     if (params['touch']) {
@@ -382,6 +383,50 @@ describe('an action the user stops while it runs', () => {
     expect(calls.slice(-4).map(([m, p]) => (m === 'Runtime.evaluate' ? String(p['expression']).slice(0, 30) : `${String(p['type'])} ${String(p['x'])},${String(p['y'])}`))).toEqual([
       "void addEventListener('click',", 'mouseMoved 10,10', 'mouseReleased 10,10', "removeEventListener('click', w",
     ]);
+  });
+
+  it('leaves a script that failed alone once the user has stopped the action', async () => {
+    const { router, control } = setup();
+    const executeJavaScript = vi.fn(async () => 1);
+    Object.assign(mockWebContents, { executeJavaScript });
+    mockWebContents.debugger.sendCommand.mockImplementation((async () => { control.apply(TAB.surfaceId, 'takeOver'); throw new Error('Inspected target navigated'); }) as never);
+    const res = await router.dispatch({ id: 'e', method: 'browser.evaluate', params: { ...TAB, expression: 'send()' } });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toContain('BROWSER_USER_IN_CONTROL');
+    expect(executeJavaScript).not.toHaveBeenCalled();
+  });
+
+  it('does not reload the page for a device reset the user stopped', async () => {
+    const reload = vi.fn();
+    Object.assign(mockWebContents, { reload });
+    const whole = await run('browser.emulate', { deviceReset: true, touch: true }, -1, () => undefined);
+    expect([whole.res.ok, reload.mock.calls.length > 0]).toEqual([true, true]);
+    reload.mockClear();
+    const { res } = await run('browser.emulate', { deviceReset: true, touch: true }, 0, (c) => { reload.mockClear(); c.apply(TAB.surfaceId, 'takeOver'); });
+    expect(res.ok).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('holds agents back, not the person: their phone still taps, types and opens pages in a tab they took over', async () => {
+    const { router, control } = setup();
+    const sent: string[] = [];
+    Object.assign(mockWebContents, { insertText: vi.fn(async () => { sent.push('text'); }), loadURL: vi.fn(async () => { sent.push('load'); }), once: vi.fn(), off: vi.fn(), removeListener: vi.fn() });
+    Object.assign(mockWebContents.debugger, { on: vi.fn() });
+    mockWebContents.debugger.sendCommand.mockImplementation((async (name: string, p: Record<string, unknown> = {}) => {
+      if (p['type'] === 'mousePressed') { sent.push('press'); control.apply(TAB.surfaceId, 'stop'); } // also during a tap
+      if (name === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top', loaderId: 'l', url: '' } } };
+      if (name === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+      return String(p['expression']).includes("'IFRAME'") ? { result: {} } : { result: { value: 'yes' } };
+    }) as never);
+    control.apply(TAB.surfaceId, 'takeOver');
+    const calls = [['browser.click.cdp', { x: 5, y: 5 }], ['browser.type.cdp', { text: 'x' }], ['browser.navigate', { url: 'https://example.com/' }]] as const;
+    for (const [method, params] of calls) {
+      const res = await router.dispatch({ id: 'p', method, params: { ...TAB, ...params } }, { operator: true, person: true });
+      expect(res.ok, `${method} ${JSON.stringify(res)}`).toBe(true);
+    }
+    expect(sent).toEqual(['press', 'text', 'load']);
+    // Any other call of the app's own, and every agent's, is held.
+    for (const [method, params] of calls) expect((await router.dispatch({ id: 'o', method, params: { ...TAB, ...params } }, { operator: true })).ok, method).toBe(false);
   });
 
   it('does not start a load again that the user stopped', async () => {
