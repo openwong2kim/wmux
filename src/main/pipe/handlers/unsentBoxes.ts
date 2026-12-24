@@ -2,12 +2,12 @@
 // stored message or notice, for the held chip. The daemon reads the boxes
 // (daemon/unsentBoxWatch.ts) and says when one changes; an older daemon says
 // nothing, and the set stays empty.
+import type { EventEmitter } from 'node:events';
 import type { HeldDeliveryCount } from '../../../shared/heldDelivery';
 
-export interface UnsentBoxClient {
+export interface UnsentBoxClient extends Pick<EventEmitter, 'on'> {
   isConnected: boolean;
   rpc(method: string, params: Record<string, unknown>): Promise<unknown>;
-  on(event: string, listener: (payload: never) => void): unknown;
 }
 
 export class UnsentBoxes {
