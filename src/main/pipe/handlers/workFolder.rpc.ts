@@ -9,7 +9,7 @@
 // The module also says a routine's refused write to the owner, one line per
 // run (botFiles.ts setRoutineWriteNotice).
 
-import { dialog, ipcMain, shell, type BrowserWindow, type OpenDialogOptions } from 'electron';
+import { dialog, ipcMain, shell, type BrowserWindow, type OpenDialogOptions, type WebContents } from 'electron';
 import { BOT_ID_RE, type BotProfile } from '../../../shared/bot';
 import { BOT_WORK_FOLDER_IPC, FOLDER_RPC, type BotWorkFolderPutResult, type BotWorkFolderSimpleResult, type BotWorkFolderView, type BotWorkRootView, type FolderMoveResult } from '../../../shared/botWorkFolder';
 import { dataSuffix } from '../../../shared/constants';
@@ -145,7 +145,7 @@ export function workFolderIpcHandlers(getWindow: () => BrowserWindow | null, dep
     put: async (e: Sender, req: unknown): Promise<BotWorkFolderPutResult> => {
       const n = withFolder(e, req);
       if ('error' in n) return n;
-      const paths = (deps.dropped ?? takeDroppedPaths)(n.req.token, e.sender.id);
+      const paths = (deps.dropped ?? takeDroppedPaths)(n.req.token, (e.sender as WebContents).id);
       if (!paths) return { ok: false, error: 'Drop the files again.' };
       return putFiles(n.folder, paths, { skipPhotos: n.req.skipPhotos === true });
     },
