@@ -145,6 +145,18 @@ describe('a file dropped on a pane', () => {
     expect(useStore.getState().toasts.at(-1)?.message).toContain('%PATH%.txt');
   });
 
+  it('knows the shell before the drop, so a key pressed right after it comes after the path', async () => {
+    show(workspace('w', [leaf('left', [surface('early')])]));
+    drag('dragover', pane('left'));
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+    drag('drop', pane('left'));
+    await Promise.resolve();
+    await Promise.resolve();
+    void write('pty-early', '\r');
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+    expect(typed()).toEqual([['pty-early', '"/tmp/a b.txt"'], ['pty-early', '\r']]);
+  });
+
   it('counts the header as part of the pane, and moves the mark with the pointer', () => {
     show(workspace('w', [leaf('left', [surface('l')]), leaf('right', [surface('r')])]));
     drag('dragenter', pane('right', '.head'));
