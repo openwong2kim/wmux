@@ -38,7 +38,8 @@ function snapshotLog(level: string, msg: string, ...args: unknown[]): void {
 export function createSnapshotRunner(
   sessionManager: DaemonSessionManager,
   stateWriter: StateWriter,
-  options: { getBootId: () => string },
+  /** `toRecord`: the record every other save writes for a pane; without it a snapshot takes back what only the record says. */
+  options: { getBootId: () => string; toRecord?: (session: DaemonSession) => DaemonSession },
 ): () => Promise<void> {
   let running = false;
   let pendingRerun = false;
@@ -168,7 +169,7 @@ export function createSnapshotRunner(
           // a cwd/lifecycle event that persisted DURING the read would
           // otherwise be overwritten by this merge's pre-event copies,
           // re-opening the reboot-loss window until the next tick.
-          const liveSessions = sessionManager.listSessions();
+          const liveSessions = sessionManager.listSessions().map((s) => options.toRecord?.(s) ?? s);
           const liveIds = new Set(liveSessions.map((s) => s.id));
           const preserved = (onDisk ?? []).filter(
             (s) => s && typeof s.id === 'string' && !liveIds.has(s.id),
