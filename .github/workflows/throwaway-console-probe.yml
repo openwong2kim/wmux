@@ -1,0 +1,80 @@
+name: Throwaway console probe
+
+# What a program in a pane gets, against Windows' own console. Never merged.
+
+on:
+  push:
+    branches: [ci/console-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: throwaway-console-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        place: [conhost, npty, app-4.20.0, app-main]
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 300
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        with:
+          node-version: '>=24.21.0 <25'
+          cache: npm
+      - run: npm install -g npm@11
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
+      - if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Helpers
+        run: |
+          New-Item -ItemType Directory -Force C:\p | Out-Null
+          rustc --edition 2021 -O -C target-feature=+crt-static -o C:\p\probe.exe scripts/throwaway-probe/probe.rs
+          rustc --edition 2021 -O -C target-feature=+crt-static -o C:\p\conctl.exe scripts/throwaway-probe/conctl.rs
+          (Get-CimInstance Win32_OperatingSystem).Version
+          Get-Process explorer -ErrorAction SilentlyContinue | Select-Object Id, SessionId
+          # Windows' own console host, not Windows Terminal, for what Explorer starts.
+          New-Item -Path 'HKCU:\Console\%%Startup' -Force | Out-Null
+          Set-ItemProperty 'HKCU:\Console\%%Startup' DelegationConsole '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
+          Set-ItemProperty 'HKCU:\Console\%%Startup' DelegationTerminal '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
+          foreach ($v in @{ WMUX_DATA_SUFFIX = '-probe'; WMUX_TEST_CDP_PORT = '1'; WMUX_NO_DIALOG = '1' }.GetEnumerator()) { [Environment]::SetEnvironmentVariable($v.Key, $v.Value, 'User') }
+          Start-Sleep 3
+      - name: Released app
+        if: matrix.place == 'app-4.20.0'
+        run: |
+          curl.exe -fsSL -o app.zip https://github.com/openwong2kim/wmux/releases/download/v4.20.0/wmux-4.20.0-full.nupkg
+          Expand-Archive app.zip C:\p\released
+          "APP=$((Get-ChildItem C:\p\released -Recurse -Filter wmux.exe | Sort-Object Length -Descending)[0].FullName)" >> $env:GITHUB_ENV
+      - if: matrix.place == 'app-main'
+        uses: ./.github/actions/terminal-core
+      - name: App from main with 4071
+        if: matrix.place == 'app-main'
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          node scripts/build-native-hooks.mjs
+          npm run package
+          "APP=$PWD\out\wmux-win32-x64\wmux.exe" >> $env:GITHUB_ENV
+      - name: Probe
+        run: node scripts/throwaway-probe/run.mjs ${{ matrix.place }} $env:APP
+      - name: Findings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-${{ matrix.place }}
+          path: C:\p\*\out\
+          retention-days: 5
