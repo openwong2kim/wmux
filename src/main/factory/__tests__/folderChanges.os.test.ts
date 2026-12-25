@@ -744,7 +744,25 @@ describe('at work', () => {
     expect([tree(), fs.readdirSync(work).map((n) => fs.readFileSync(path.join(work, n), 'utf8'))]).toEqual([{ 'Downloads/big.iso': 'big' }, ['new']]);
   });
 
-  it.each([['', () => closed], [', only its names seen', () => unopened]])('a Trash that may not be looked into%s: the card does not claim it is there, and Undo has a copy', async (_, how) => {
+  // Windows never says so: there it is another account's bin.
+  const shutIt = it.skipIf(process.platform === 'win32');
+
+  it('on Windows a bin that may not be looked into is another account\'s: what is in no other one is put back, and nothing is lost', async () => {
+    for (const how of [closed, unopened]) {
+      const { c, bin } = withTrash({}, 'const at=()=>{};', (script) => how(script).replaceAll("closed&&process.platform!=='win32'", 'false'));
+      const file = put(path.join(down, 'a.txt'), 'a');
+      const v = await proposed(c, [{ trash: file }]);
+      expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', steps: [{ done: false }], message: expect.stringContaining('nothing was deleted') } });
+      expect([tree(), copies(v.id)]).toEqual([{ 'Downloads/a.txt': 'a' }, []]);
+      await free(c);
+      await c.putBack(v.id);
+      await free(c);
+      fs.rmSync(bin, { recursive: true });
+      fs.rmSync(file);
+    }
+  });
+
+  shutIt.each([['', () => closed], [', only its names seen', () => unopened]])('a Trash that may not be looked into%s: the card does not claim it is there, and Undo has a copy', async (_, how) => {
     const { c } = withTrash({}, 'const at=()=>{};', how());
     const file = put(path.join(down, 'a.txt'), 'a');
     const v = await proposed(c, [{ trash: file }]);
@@ -755,7 +773,7 @@ describe('at work', () => {
     expect([tree(), copies(v.id)]).toEqual([{ 'Downloads/a.txt': 'a' }, []]);
   });
 
-  it('a read-only file goes too, and comes back from the copy with its rights and its date', async () => {
+  shutIt('a read-only file goes too, and comes back from the copy with its rights and its date', async () => {
     const { c } = withTrash({}, 'const at=()=>{};', closed);
     const file = put(path.join(down, 'manual.pdf'), 'm');
     const day = new Date('2019-05-01T10:00:00Z');
@@ -770,7 +788,7 @@ describe('at work', () => {
     fs.chmodSync(file, 0o644);
   });
 
-  it('the owner can have the copies deleted; then Undo says that the file is in the Trash', async () => {
+  shutIt('the owner can have the copies deleted; then Undo says that the file is in the Trash', async () => {
     const { c } = withTrash({}, 'const at=()=>{};', closed);
     const v = await proposed(c, [{ trash: put(path.join(down, 'a.txt'), 'a') }]);
     expect(await c.release(v.id)).toMatchObject({ ok: false });
@@ -839,7 +857,7 @@ describe('at work', () => {
     expect(fs.readdirSync(bin)).toEqual(['a.txt']);
   });
 
-  it('says it when a copy could not be deleted', async () => {
+  shutIt('says it when a copy could not be deleted', async () => {
     const { c } = withTrash({}, 'const at=()=>{};', closed);
     const v = await proposed(c, [{ trash: put(path.join(down, 'a.txt'), 'a') }]);
     await c.approve(v.id, v.hash);
@@ -892,7 +910,7 @@ describe('at work', () => {
     expect([tree(), fs.readFileSync(path.join(bin, 'a 2.txt'), 'utf8')]).toEqual([{}, 'newest']);
   });
 
-  it('where the owner has a new file by the name, the copy goes beside it at once, and the card names it', async () => {
+  shutIt('where the owner has a new file by the name, the copy goes beside it at once, and the card names it', async () => {
     // The system deletes the file, and a new one is there before wmux looks.
     const file = put(path.join(down, 'a.txt'), 'a');
     const { c } = withTrash({ trash: async (p, before) => { await before(); fs.unlinkSync(p); put(p, 'new'); } });
