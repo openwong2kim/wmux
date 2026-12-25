@@ -126,7 +126,9 @@ function reserve(q,to){change('reserve',()=>{let fd;try{fd=fs.openSync(to,'wx')}
  try{fs.writeFileSync(fd,q.tmp);fs.fsyncSync(fd)}catch(e){try{const a=fs.fstatSync(fd,{bigint:true}),b=stat(to);if(b&&a.ino===b.ino&&a.dev===b.dev&&b.size<=BigInt(q.tmp.length))fs.unlinkSync(to)}catch{}throw e}finally{fs.closeSync(fd)}})}
 // Where the systems keep what was put into the Trash from this volume.
 function trashes(p){let top=p.root;for(;;){const up=path.dirname(top);let s;try{s=fs.statSync(up,{bigint:true})}catch{break}if(up===top||s.dev!==dev)break;top=up}
- const home=process.env.HOME||'',uid=process.getuid?process.getuid():'';
+ const uid=process.getuid?process.getuid():'';
+ // macOS goes by the account's home, whatever HOME says; Linux by HOME.
+ let home=process.env.HOME||'';if(process.platform==='darwin')try{home=require('os').userInfo().homedir||home}catch{}
  if(process.platform==='win32'){const bin=path.join(path.parse(p.root).root,'$Recycle.Bin');try{return fs.readdirSync(bin).map(n=>path.join(bin,n))}catch{return[]}}
  if(process.platform==='darwin'){const cloud=/^(.*[/]Library[/]Mobile Documents)[/]/.exec(p.root+'/');return[...(cloud?[path.join(cloud[1],'.Trash')]:[]),...(home?[path.join(home,'.Trash')]:[]),path.join(top,'.Trashes',String(uid))]}
  return[path.join(process.env.XDG_DATA_HOME||path.join(home,'.local/share'),'Trash','files'),path.join(top,'.Trash',String(uid),'files'),path.join(top,'.Trash-'+uid,'files')]}
@@ -167,7 +169,7 @@ function carry(q){const n=names(q);
 function fill(q){const n=names(q),carried=n.from||n.tmp,s=stat(carried);if(!s||idOf(carried,s)!==q.id||!mine(q,n.to,stat(n.to)))throw new No('changed',path.basename(n.to));change('rename',()=>fs.renameSync(carried,n.to));return{ok:true,state:'after'}}
 const COMMANDS={
  open(m){roots=new Map();dev=null;for(const r of m.roots){let s;try{if(fs.realpathSync.native(r)!==r)throw new No('gone',r);s=fs.statSync(r,{bigint:true})}catch(e){if(e.no||e.code==='ENOENT')throw new No('gone',r);throw e}if(!s.isDirectory())throw new No('gone',r);if(dev!==null&&s.dev!==dev)throw new No('volume');dev=s.dev;roots.set(r,s.dev)}return{ok:true}},
- check(m){const q=m.step,out={ok:true};if(q.op==='trash'){const s=source(q.from);out.id=idOf(abs(q.from),s);out.ino=String(s.ino);out.size=Number(s.size);out.from=real(q.from);out.to=out.from;out.dirs=0;return out}
+ check(m){const q=m.step,out={ok:true};if(q.op==='trash'){const s=source(q.from);out.id=idOf(abs(q.from),s);out.ino=String(s.ino);out.size=Number(s.size);if(process.platform==='win32'&&s.size>BIG)throw new No('big-for-trash',path.basename(abs(q.from)));out.from=real(q.from);out.to=out.from;out.dirs=0;return out}
   if(q.from){const s=source(q.from);out.id=idOf(abs(q.from),s);out.size=Number(s.size);out.from=real(q.from)}
   const p=parentOf(q.to);out.dirs=p.missing;if(stat(abs(q.to)))throw new No('taken',path.basename(abs(q.to)));
   const have=q.to.rel.slice(0,-1-p.missing),rest=q.to.rel.slice(have.length),up=fs.realpathSync.native(path.join(q.to.root,...have));out.to=[...path.relative(q.to.root,up).split(path.sep).filter(Boolean),...rest];return Object.assign(out,alike(up,rest[0],out.from&&path.join(q.from.root,...out.from)))},

@@ -149,6 +149,8 @@ const DISK: Readonly<Record<string, string>> = {
   aside: 'a version of the file is kept under this name, as its own name was taken',
   records: 'wmux could not save its records',
   'no-trash': 'the system did not put it into the Trash (this drive may have none), so it stays where it is; nothing was deleted',
+  // Windows may delete a file its Recycle Bin has no room for.
+  'big-for-trash': `it is over ${APPLIER_LIMITS.HASH_BYTES / 1024 / 1024} MB, which may not fit in the Recycle Bin, so it stays`,
   'not-in-trash': 'it is not in the Trash any more',
   'trash-closed': 'the system does not let wmux look into the Trash; put it back from there yourself',
   ENOSPC: 'the drive is full',
