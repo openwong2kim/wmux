@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPasteKey, parseKeyPress, parsePageKey } from '../cdpKeys';
+import { heldKeyBits, isPasteKey, parseKeyPress, parsePageKey } from '../cdpKeys';
 
 // Pure parsing coverage for the browser.press.cdp key table (#353). The bug was
 // that ordinary keys never produced a DOM keydown; these assert the descriptors
@@ -152,6 +152,24 @@ describe('parsePageKey', () => {
 });
 
 describe('isPasteKey', () => {
+  it('knows Playwright\'s names for the other keys, and a held key pressed alone', () => {
+    const says = (key: string) => { const { keyCode, text, modifiers, cdp } = parsePageKey(key); return [keyCode, text, modifiers.join(), cdp.code]; };
+    expect(says('Minus')).toEqual(['-', '-', '', undefined]);
+    expect(says('Shift+Equal')).toEqual(['+', '+', 'shift', undefined]);
+    expect(says('Control+Backquote')).toEqual(['`', undefined, 'control', undefined]);
+    expect(says('NumpadEnter')).toEqual(['Enter', '\r', '', 'NumpadEnter']);
+    expect(says('Shift')).toEqual(['Shift', undefined, '', 'ShiftLeft']);
+    expect(says('Escape')[0]).toBe('Escape');
+    for (const none of ['Nonsense', 'constructor']) expect(() => parsePageKey(none)).toThrow('unsupported key');
+    expect(() => parsePageKey('toString+a')).toThrow('unknown modifier');
+  });
+
+  it('tells the keys held during a mouse gesture as one number', () => {
+    expect([heldKeyBits(undefined), heldKeyBits([]), heldKeyBits(['Shift']), heldKeyBits(['Meta', 'Alt', 'Meta'])]).toEqual([undefined, undefined, 8, 5]);
+    for (const none of ['Hyper', 'constructor', 'toString']) expect(() => heldKeyBits(['Shift', none])).toThrow(`unknown modifier "${none}"`);
+    expect(() => heldKeyBits('Shift')).toThrow('must be a list');
+  });
+
   it('knows a paste however it is spelled, and nothing else', () => {
     const pastes = ['Control+v', 'Ctrl+V', 'Meta+v', 'Control+KeyV', 'Meta+Shift+KeyV', 'Control+Shift+v', 'ControlOrMeta+Shift+V', 'Shift+Insert', 'Control+Shift+Insert'];
     expect(pastes.filter((k) => !isPasteKey(k))).toEqual([]);

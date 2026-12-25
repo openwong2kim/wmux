@@ -197,6 +197,8 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['wake.refused', false], ['turn.unsettled', false],
   // freshRun.ts.
   ['conversation.refused', true],
+  // folderChangeModule.ts.
+  ['folder.change', true],
 ]);
 
 /** The notice codes whose title names their subject by a `title` arg, with
@@ -369,7 +371,10 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   const titleKey = UNTITLED_NOTICE_CODES.has(notice.code) && args.title === undefined ? `${key}.untitled`
     // A no-changes skip names its task (a card written before it did does not).
     : notice.code === 'gate.skipped' && typeof args.title === 'string' ? `${key}.titled`
-      : key;
+      // Only what there is: no "0 new".
+      : notice.code === 'folder.change' && args.puts === 0 ? `${key}.moves`
+        : notice.code === 'folder.change' && args.moves === 0 ? `${key}.puts`
+          : key;
   const bodyKey = args.kind === 'research' && (RESUMABLE_NOTICE_CODES.has(notice.code) || notice.code === 'task.keptFolderCleaned') ? `${key}.body.research`
     // A research report with its graded evidence says how much was verified
     // (a card written before the grade has no counts).

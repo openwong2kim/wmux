@@ -57,7 +57,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { TidyReviewFromChat } from './BotMemoryTidy';
 import { skillToReadBot } from '../../../shared/botsWork';
 import { SkillWindow, skillWindowPort } from './SkillWindow';
-import { dmThreadBot, dmThreadId, groupThreadGroup, isRerunCard, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
+import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, isRerunCard, type RoomCard as RoomCardData, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
 import Popover from '../ui/Popover';
@@ -467,7 +467,7 @@ function BotProse({ card, answers, waiting, ctx }: { card: RoomCardData; answers
       {/* What it asks comes before the answers: the owner reads what a yes
           does, then answers (an edit replaces the body while it is open).
           An access request's body is the phone's line; here its rows say it. */}
-      {body && !editing && card.kind !== 'access_request' && (
+      {body && !editing && !isOwnerOnlyCard(card) && (
         <div data-card-body className="wmux-bots-prose mt-1 break-words">
           {renderBrainMarkdown(body, ctx.markdown)}
         </div>
@@ -518,7 +518,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
   // always marked external.
   const guest = card.kind === 'guest';
   // wmux's access request names its author (wmux), as a guest's card does.
-  const access = card.kind === 'access_request';
+  const access = isOwnerOnlyCard(card);
   const showName = guest || access || group || (!!ctx.selfBot && !!botId && botId !== ctx.selfBot);
   const name = human ? t('room.actor.you')
     : guest ? t('botsPage.guest.author', { name: card.guest?.name ?? t('botsPage.guest.unnamed') })
@@ -595,7 +595,7 @@ function MessageRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 
           </div>
         )}
         {question ? (
-          <RoomCard card={card} workspaceId={card.workspaceId} t={t} bots={ctx.bots} roomsBridge={ctx.api} now={ctx.now} />
+          <RoomCard card={card} workspaceId={card.workspaceId} t={t} bots={ctx.bots} roomsBridge={ctx.api} now={ctx.now} readOnly={ctx.readOnly} />
         ) : (
           <div className={waiting ? 'wmux-bots-waiting' : 'wmux-bots-bubble wmux-bots-bubble-bot'} title={fullTime(card.at)}>
             {/* The author for assistive tech where no name is shown. */}
@@ -3218,7 +3218,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                     <div key={card.id} data-bots-needs-card={card.id}>
                       {skillToReadBot(card)
                         ? <SystemLine card={card} t={t} onThread={(th) => ctx.onThread(card.workspaceId, th)} now={now} botNames={botNames} readOnly={readOnly} hideThread={card.threadId} />
-                        : <MessageRow item={{ kind: 'message', key: card.id, card, continuation: false, runEnd: true, waiting: card.kind !== 'access_request' }} ctx={ctx} group={false} />}
+                        : <MessageRow item={{ kind: 'message', key: card.id, card, continuation: false, runEnd: true, waiting: !isOwnerOnlyCard(card) }} ctx={ctx} group={false} />}
                       <button
                         type="button"
                         data-bots-needs-where={conversationId}
