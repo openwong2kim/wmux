@@ -126,7 +126,7 @@ interface FakeJob { pid: number | null; runs: number; lastExit: number | null; s
 function fakeLaunchd(opts: {
   onBootstrap?: (label: string, plist: string) => FakeJob | 'throw' | 'throw-but-loaded';
   alive?: (pid: number) => boolean;
-  printFails?: boolean;
+  printFails?: boolean | string;
 } = {}) {
   const jobs = new Map<string, FakeJob>();
   const calls: string[][] = [];
@@ -143,7 +143,7 @@ function fakeLaunchd(opts: {
         return [...jobs].map(([l, j]) => `${j.pid ?? '-'}\t${j.status}\t${l}\n`).join('');
       }
       if (args[0] === 'print') {
-        if (opts.printFails) throw new Error('launchctl print failed: Operation not permitted');
+        if (opts.printFails) throw new Error(`launchctl print failed: ${opts.printFails === true ? 'Operation not permitted' : opts.printFails}`);
         const label = args[1].split('/').pop() ?? '';
         const j = jobs.get(label);
         if (!j) throw new Error(`launchctl print failed: Bad request.\nCould not find service "${label}" in domain for user gui: 501`);
@@ -384,6 +384,17 @@ describe('startDaemonViaLaunchd / pruneStaleDaemonJobs', () => {
     const err = await startDaemonViaLaunchd(startOpts(), rt).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(LaunchdUnavailableError);
+  });
+
+  it.each([
+    'Bad request.\nCould not find domain for user gui: 502',
+    'Could not print domain: 125: Domain does not support specified action',
+  ])('says to log in at the Mac when there is no desktop session, and starts nothing outside it (%s)', async (printFails) => {
+    const { rt } = fakeLaunchd({ onBootstrap: () => 'throw', printFails });
+    const err = await startDaemonViaLaunchd(startOpts(), rt).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(LaunchdUnavailableError);
+    expect((err as Error).message).toMatch(/not logged in at the screen of this Mac.*Log in at the Mac/);
+    expect(fs.readdirSync(dir)).toEqual([]);
   });
 
   it('reports a loaded job launchd has not started as queued, not as a failure to fall back from', async () => {

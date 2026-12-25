@@ -334,7 +334,8 @@ export function sweepLeftoverDaemonPlists(baseLabel: string, plistDir: string): 
 
 export type DaemonJobState =
   | { kind: 'missing' }
-  | { kind: 'unknown' }
+  /** `noDesktop`: this user has no login at the Mac's screen, so no job of theirs is loaded there. */
+  | { kind: 'unknown'; noDesktop?: true }
   | { kind: 'loaded'; pid: number | null; runs: number; lastExit: number | null };
 
 /** Parse the job-level fields of `launchctl print gui/<uid>/<label>`. */
@@ -352,12 +353,19 @@ export function parseLaunchctlPrint(stdout: string): Extract<DaemonJobState, { k
   return { kind: 'loaded', pid: num(field('pid')), runs: num(field('runs')) ?? 0, lastExit: num(field('last exit code')) };
 }
 
+const NO_DESKTOP_SESSION = 'You are not logged in at the screen of this Mac. wmux starts its daemon in that login, where agents find their sign-ins. '
+  + 'Log in at the Mac, or through Screen Sharing, and try again.';
+
 /** Whether launchd has the job loaded; `unknown` when launchctl itself failed. */
 export async function queryDaemonJob(label: string, rt: LaunchdRuntime): Promise<DaemonJobState> {
   try {
     return parseLaunchctlPrint(await rt.runLaunchctl(['print', `gui/${rt.uid}/${label}`]));
   } catch (e) {
-    return /Could not find service/.test(e instanceof Error ? e.message : String(e)) ? { kind: 'missing' } : { kind: 'unknown' };
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/Could not find service/.test(msg)) return { kind: 'missing' };
+    // Measured on macOS 26 for users without a desktop session.
+    if (/Could not find domain for|Domain does not support specified action/.test(msg)) return { kind: 'unknown', noDesktop: true };
+    return { kind: 'unknown' };
   }
 }
 
@@ -492,6 +500,12 @@ export async function startDaemonViaLaunchd(
     // to a plain spawn only when launchd confirms it did not.
     const state = await queryDaemonJob(label, rt);
     if (state.kind === 'missing') throw new LaunchdUnavailableError(msg);
+    if (state.kind === 'unknown' && state.noDesktop) {
+      // Not a fallback to a plain spawn: that daemon would run outside the
+      // desktop session, where agents do not find their sign-ins, and the app
+      // would keep it.
+      throw new Error(NO_DESKTOP_SESSION);
+    }
     if (state.kind === 'unknown') {
       throw new Error(`launchd job ${label}: bootstrap failed (${msg}) and its load state is unknown`);
     }
