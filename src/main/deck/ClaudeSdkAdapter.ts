@@ -1593,12 +1593,21 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       let yielded = false;
       let retryFresh = false;
       let sawInit = false;
+      let sawResult = false;
       let retryWithoutExec = false;
       // A dead saved session is retried fresh first: only a fresh start that
       // still fails before init is put down to the sandbox.
       // A stopped turn is no failed start: it is not run again, and neither
       // the saved conversation nor the sandbox is given up for it.
       const stopped = (): boolean => this._disposed || this._stops !== stops;
+      // Stopped before its result: the next message goes on from what claude has
+      // saved of it, or on a new conversation when that cannot be read. The stream
+      // of one that was ended throws, and on Windows it just ends: both come here.
+      const keepStopped = (): void => {
+        if (!stopped() || !sawInit || !state.sessionId || state.sessionId === this._sessionId) return;
+        this._sessionId = state.sessionId;
+        this._resumeUnvalidated = true;
+      };
       const execStartFailed = (): boolean => !stopped() && this._turnExec && !execFellBack && !sawInit && !yielded && !(resumingUnvalidated && attempt === 0);
       // A bot turn that cannot reach its wmux tools ends in an error, never
       // a silent success (botToolGuard.ts).
@@ -1616,6 +1625,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           const taken = input?.observe(msg) ?? null;
           if (taken) yield { type: 'input-taken', id: taken };
           const result = (msg as RawSdkMessage).type === 'result';
+          if (result) sawResult = true;
           // Before anything of the result is told: see openInput.ts.
           if (input && result) await input.end();
           let events = normalizeSdkMessage(msg as RawSdkMessage, state);
@@ -1697,6 +1707,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         // Some SDK error paths end the stream without a `result` frame; make
         // sure the session id captured mid-stream survives for resume.
         // (A refused resume point may name a session claude never made.)
+        if (!sawResult) keepStopped();
         if (!retryFresh && !retryAtEnd && state.sessionId) this._sessionId = state.sessionId;
       } catch (err) {
         if (execStartFailed()) {
@@ -1705,12 +1716,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           retryFresh = true;
           this.dropSeededResume('stream threw', err);
         } else {
-          // Ended by force (STOP_GRACE_MS): the next message goes on from what
-          // claude has saved of it, or on a new one when that cannot be read.
-          if (stopped() && sawInit && state.sessionId && state.sessionId !== this._sessionId) {
-            this._sessionId = state.sessionId;
-            this._resumeUnvalidated = true;
-          }
+          keepStopped();
           yield { type: 'error', message: err instanceof Error ? err.message : String(err) };
         }
       } finally {

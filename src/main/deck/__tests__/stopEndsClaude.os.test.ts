@@ -4,7 +4,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ app: { isPackaged: false, getAppPath: () => '/repo', getPath: () => '/home' } }));
 vi.mock('../../account/accountStore', () => ({
@@ -22,12 +22,14 @@ vi.mock('../../account/AccountRotationService', () => ({
 
 import { ClaudeSdkAdapter, STOP_GRACE_MS, type SdkQueryFn } from '../ClaudeSdkAdapter';
 
-/** Hangs from the start; with SAYS, after its first words. Notes each start. */
+/** Hangs from the start; with SAYS, after its first words. Notes each start. With
+ *  UNSAVED it cannot resume. */
 const HANGS = `
 import fs from 'node:fs';
 process.stdin.on('data', () => {}).on('error', () => {});
 const at = process.argv.indexOf('--resume');
 fs.appendFileSync(process.env.PID_FILE + '.starts', JSON.stringify({ resume: at < 0 ? null : process.argv[at + 1] }) + '\\n');
+if (process.env.UNSAVED === '1' && at >= 0) { process.stderr.write('No conversation found'); process.exit(1); }
 if (process.env.SAYS === '1') {
   const write = (m) => process.stdout.write(JSON.stringify({ session_id: 'sess-new', ...m }) + '\\n');
   write({ type: 'system', subtype: 'init', tools: ['mcp__wmux__room_post'], mcp_servers: [{ name: 'wmux', status: 'connected' }], model: 'm', permissionMode: 'default', apiKeySource: 'none', uuid: 'u-0' });
@@ -46,15 +48,24 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
+type Handle = ReturnType<SdkQueryFn>;
+const same = (h: Handle, _end?: AbortController): Handle => h;
+/** The stream of a claude that was ended, as the SDK gives it on Windows: there it
+ *  kills first and signals after, so the stream ends without an error. */
+const quietly = (h: Handle, end?: AbortController): Handle => ({
+  interrupt: () => h.interrupt?.(),
+  async *[Symbol.asyncIterator]() { try { yield* h; } catch (err) { if (!end?.signal.aborted) throw err; } },
+}) as Handle;
+
 type Start = { resume: string | null };
 const starts = (): Start[] => fs.readFileSync(path.join(dir, 'pid.starts'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Start);
-async function bot(over: { says?: boolean; resume?: string; onExecFailed?: () => void } = {}): Promise<ClaudeSdkAdapter> {
+async function bot(over: { says?: boolean; quiet?: boolean; unsaved?: boolean; resume?: string } = {}): Promise<ClaudeSdkAdapter> {
   const cli = path.join(dir, 'claude.mjs');
   fs.writeFileSync(cli, HANGS);
   const { query } = (await import('@anthropic-ai/claude-agent-sdk')) as unknown as { query: SdkQueryFn };
   const a = new ClaudeSdkAdapter({
     bot: { binding: { workspaceId: 'ws-1', botId: 'bot-0a1b2c3d', role: 'lead' }, cwd: dir, wmuxDir: dir }, workspaceId: 'ws-1', mcpBundlePath: null,
-    queryFn: (p) => query({ ...p, options: { ...p.options, pathToClaudeCodeExecutable: cli, executable: 'node', env: { ...process.env, PID_FILE: path.join(dir, 'pid'), SAYS: over.says ? '1' : '0' } } }),
+    queryFn: (p) => (over.quiet ? quietly : same)(query({ ...p, options: { ...p.options, pathToClaudeCodeExecutable: cli, executable: 'node', env: { ...process.env, PID_FILE: path.join(dir, 'pid'), SAYS: over.says ? '1' : '0', UNSAVED: over.unsaved ? '1' : '0' } } }), p.options?.abortController as AbortController | undefined),
   });
   a.start({ systemPrompt: 'BOT', ...(over.resume ? { resumeSessionId: over.resume } : {}) });
   return a;
@@ -86,18 +97,34 @@ it.each([
   expect(Date.now() - at).toBeGreaterThanOrEqual(STOP_GRACE_MS - 100);
 }, 60_000);
 
-it('one stopped before its first word is not started again, and its saved conversation stays', async () => {
-  const a = await bot({ resume: 'sess-old' });
-  expect(await stopped(a, () => a.interrupt())).toEqual(['error']);
-  expect(starts()).toEqual([{ resume: 'sess-old' }]);
-  expect(a.sessionId).toBe('sess-old');
-  a.dispose();
-}, 60_000);
+/** A forced end tells an error, a quiet one tells nothing: both are the end of a
+ *  stopped turn, and nothing else may differ. */
+const besidesTheEnd = (events: string[]): string[] => (events.at(-1) === 'error' ? events.slice(0, -1) : events);
 
-it('the next message goes on with the conversation of a first turn that was ended', async () => {
-  const a = await bot({ says: true });
-  expect(await stopped(a, () => a.interrupt(), undefined, true)).toEqual(['text-delta', 'error']);
-  expect(a.sessionId).toBe('sess-new');
-  await stopped(a, () => a.dispose(), undefined, true);
-  expect(starts()).toEqual([{ resume: null }, { resume: 'sess-new' }]);
-}, 60_000);
+describe.each([['with an error', false], ['without one', true]])('a stream that ends %s', (_how, quiet) => {
+  it('one stopped before its first word is not started again, and its saved conversation stays', async () => {
+    const a = await bot({ resume: 'sess-old', quiet });
+    const events = await stopped(a, () => a.interrupt());
+    expect(besidesTheEnd(events)).toEqual([]);
+    // On Windows both are the quiet one.
+    if (process.platform !== 'win32') expect(events).toEqual(quiet ? [] : ['error']);
+    expect(starts()).toEqual([{ resume: 'sess-old' }]);
+    expect(a.sessionId).toBe('sess-old');
+    a.dispose();
+  }, 60_000);
+
+  it('the next message goes on with the conversation of a first turn', async () => {
+    const a = await bot({ says: true, quiet });
+    expect(besidesTheEnd(await stopped(a, () => a.interrupt(), undefined, true))).toEqual(['text-delta']);
+    expect(a.sessionId).toBe('sess-new');
+    await stopped(a, () => a.dispose(), undefined, true);
+    expect(starts()).toEqual([{ resume: null }, { resume: 'sess-new' }]);
+  }, 60_000);
+
+  it('the next message begins a new one when claude had not saved it', async () => {
+    const a = await bot({ says: true, quiet, unsaved: true });
+    await stopped(a, () => a.interrupt(), undefined, true);
+    expect(besidesTheEnd(await stopped(a, () => a.dispose(), undefined, true))).toEqual(['text-delta']);
+    expect(starts()).toEqual([{ resume: null }, { resume: 'sess-new' }, { resume: null }]);
+  }, 60_000);
+});
