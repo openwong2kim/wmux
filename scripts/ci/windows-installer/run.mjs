@@ -4,7 +4,7 @@
 //
 //   node scripts/ci/windows-installer/run.mjs --case <id> --installers <dir> --out <dir>
 //
-// <dir> holds one folder per build (4.13.0, 4.20.0, rehearsal, branch) with its
+// <dir> holds one folder per build (4.13.0, 4.20.0, rehearsal, branch, fixed) with its
 // Setup. The rehearsal is a signed build that is not released: its Setup's
 // SHA-256 comes in REHEARSAL_SHA256, everything else about it is read from it.
 // Each case installs a build as a person does, opens panes (a stand-in agent
@@ -35,8 +35,9 @@
 //   network-drive, network-drive-released, network-drive-branch  panes on C: and
 //      on two network drives, one of which goes silent: how late the branches of
 //      the others arrive, and whether the app still answers
-//   drive-agent-released, drive-agent-branch  an agent works on the drive that
-//      goes silent: does anything but its own pane notice?
+//   drive-agent-released, drive-agent-branch, drive-agent-fixed  an agent works
+//      on the drive that goes silent: does anything but its own pane notice?
+//      "fixed" is a second installer built from a branch, to compare
 //   drive-restart-released, drive-restart-branch  the same panes, but everything
 //      is started again beside the silent drive
 //   drive-looks-branch  a build with trace-calls.ts in it: each way the app and
@@ -62,9 +63,10 @@ const DIGESTS = {
   rehearsal: process.env.REHEARSAL_SHA256?.toLowerCase(),
   // Built in the same workflow run (unsigned), so there is no digest to pin.
   branch: null,
+  fixed: null,
 };
 /** The builds that ship the native helper: what tells one from a release with the same version number. */
-const SHIPS_HELPER = ['rehearsal', 'branch'];
+const SHIPS_HELPER = ['rehearsal', 'branch', 'fixed'];
 /** The helper of the build under test, by content, once it is installed. */
 let helperSha = null;
 let helperBuild = null;
@@ -512,6 +514,7 @@ const CASES = {
   'network-drive-branch': () => networkDrive('branch'),
   'drive-agent-released': () => agentOnDrive('4.20.0'),
   'drive-agent-branch': () => agentOnDrive('branch'),
+  'drive-agent-fixed': () => agentOnDrive('fixed'),
   'drive-restart-released': () => agentOnDrive('4.20.0', { restart: true }),
   'drive-restart-branch': () => agentOnDrive('branch', { restart: true }),
   'drive-looks-branch': () => driveLooks('branch'),
@@ -855,6 +858,9 @@ async function agentOnDrive(build, { restart = false } = {}) {
   const longest = await evaluate('Math.max(0, ...window.__check.app.map((r) => r.ms ?? Date.now() - r.t))').catch(() => null);
   expect('the app answered all the time', longest !== null && longest < 1000, `slowest ${longest} ms`);
   if (!restart) expect('the daemon is the same one', after.daemon?.pid === before.daemon.pid, `${before.daemon.pid} before, ${after.daemon?.pid} after`);
+  // At five the app replaces the daemon, and the programs in every pane end.
+  const failed = Math.max(0, ...logTail('main', 5000).map((l) => Number(/health ping failed \((\d+)\//.exec(l)?.[1] ?? 0)));
+  expect('no more than one health ping of the app failed in a row', failed <= 1, `${failed} in a row`);
   compare(before, after, { survive: !restart });
   drives.close();
 }

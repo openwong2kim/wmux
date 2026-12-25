@@ -20,8 +20,6 @@ env:
   # SHA-256 of its Setup. A new rehearsal changes these two lines only.
   REHEARSAL_RUN: '51475797069'
   REHEARSAL_SHA256: 86a0703affa0905f24542700c8c41f407b91c59c8fe45bd140db02354f43c6af
-  # What the "branch" cases install: the first branch with the others merged in.
-  BRANCHES_UNDER_TEST: rehearsal/signed-1225-0742
 
 jobs:
   # Released builds, and a signed rehearsal build from an earlier run.
@@ -34,8 +32,6 @@ jobs:
       matrix:
         include:
           - { case: drive-agent-released, released: 4.20.0 }
-          - { case: drive-restart-released, released: 4.20.0 }
-          - { case: drive-watch, released: 4.20.0 }
     steps: &case
       # Same pins as validate in ci.yml. Node built-ins only: no npm ci.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,8 +70,8 @@ jobs:
         if: ${{ matrix.branch }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: installer-under-test
-          path: ${{ runner.temp }}\installers\branch
+          name: installer-under-test-${{ matrix.branch }}
+          path: ${{ runner.temp }}\installers\${{ matrix.branch }}
 
       - name: Case ${{ matrix.case }}
         shell: pwsh
@@ -94,9 +90,17 @@ jobs:
   # An installer of the branches under test, made as release.yml makes it but
   # unsigned and with no secrets. The native helper is in it, as in a release.
   build:
-    name: build the branches under test
+    name: build ${{ matrix.build }}
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What the "branch" and the "fixed" cases install: the first branch with the others merged in.
+          - { build: fixed, branches: fix/pane-list-silent-drive }
+    env:
+      BRANCHES_UNDER_TEST: ${{ matrix.branches }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,7 +160,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: installer-under-test
+          name: installer-under-test-${{ matrix.build }}
           path: out/make/squirrel.windows/x64/*.Setup.exe
           if-no-files-found: error
           retention-days: 14
@@ -170,6 +174,5 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: drive-agent-branch, branch: true }
-          - { case: drive-restart-branch, branch: true }
+          - { case: drive-agent-fixed, branch: fixed }
     steps: *case
