@@ -228,6 +228,9 @@ export class DaemonRespawnController {
   private progress: DaemonProgressTracker;
   private uptimeResetTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  /** Set from the moment an older daemon is asked for its panes until the next one has them. A quit waits for
+   *  it (unless it ends the panes too), or they would end with nobody to come for them. Never rejects. */
+  movingPanes: Promise<void> | null = null;
   private exhausted = false;
   /** True between the moment a disconnect was observed and the respawn
    *  loop has either succeeded or exhausted its budget. Used to suppress
@@ -451,8 +454,13 @@ export class DaemonRespawnController {
       const movable = verdict.older && answered.pid !== null && rep.handOver !== undefined && (await rep.prepareHandOver?.() ?? true);
       // The app is quitting: nobody would take the panes.
       if (this.disposed) return client;
-      const handed = movable ? await rep.handOver?.(client, REPLACEMENT_SHUTDOWN_BUDGET_MS) : undefined;
-      if (handed?.acked) return await this.replaceStaleDaemon(client, answered, rep, verdict.reason, handed);
+      let moved = (): void => { /* set below */ };
+      if (movable) this.movingPanes = new Promise((resolve) => { moved = () => { this.movingPanes = null; resolve(); }; });
+      let handed: Awaited<ReturnType<NonNullable<DaemonReplacementHooks['handOver']>>> | undefined;
+      try {
+        handed = movable ? await rep.handOver?.(client, REPLACEMENT_SHUTDOWN_BUDGET_MS) : undefined;
+        if (handed?.acked) return await this.replaceStaleDaemon(client, answered, rep, verdict.reason, handed);
+      } finally { moved(); }
       if (handed) this.deps.logger.info(`the older daemon's panes do not move: ${handed.reason ?? 'no answer'}`);
       const kept = verdict.older && !verdict.epochOlder && !this.replaceKept ? keepOlderDaemon(pong) : null;
       if (kept?.keep) {
@@ -521,7 +529,8 @@ export class DaemonRespawnController {
       // Absent hook → always "not gone", i.e. exactly the pre-#545 behavior.
       isPipeGone: rep.isPipeGone ?? (async () => false),
       sleep,
-      isCancelled: () => this.disposed,
+      // Panes that were left wait for a daemon, also when the app quits without them.
+      isCancelled: () => this.disposed && !(handed && !(rep.isFullShutdown?.() ?? false)),
       log: (level, msg) => { this.deps.logger[level](msg); },
     });
 
