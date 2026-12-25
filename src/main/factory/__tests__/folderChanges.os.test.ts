@@ -889,6 +889,15 @@ describe('at work', () => {
     expect(tree()).toEqual({ 'Downloads/a.txt': 'newer', 'Downloads/a (before).txt': 'a', 'Downloads/a (before 2).txt': 'new' });
   });
 
+  it('a new file that was given the number of the one the system deleted is not taken for it', async () => {
+    const file = put(path.join(down, 'a.txt'), 'a');
+    // Written over in place: the same number, as some disks give it to the next file.
+    const { c } = withTrash({ trash: async (p, before) => { await before(); fs.writeFileSync(p, 'new'); } });
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('a (before).txt') } });
+    expect(tree()).toEqual({ 'Downloads/a.txt': 'new', 'Downloads/a (before).txt': 'a' });
+  });
+
   it.runIf(process.platform === 'darwin')('a locked file is refused', async () => {
     const { c } = withTrash();
     const file = put(path.join(down, 'a.txt'), 'a');
