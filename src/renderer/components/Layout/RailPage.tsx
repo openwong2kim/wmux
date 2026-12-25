@@ -1,17 +1,48 @@
 import PluginRailPage from '../../plugins/PluginRailPage';
-import PluginsPage from '../Plugins/PluginsPage';
 import { lazy, Suspense, useEffect } from 'react';
 import { useStore } from '../../stores';
 import { ErrorBoundary } from '../ErrorBoundary';
-import FleetView from '../FleetView/FleetView';
-import SchedulesView from '../Schedules/SchedulesView';
-import RemotePage from '../Remote/RemotePage';
-import GitPage from '../Git/GitPage';
-import BotsPage from '../Bots/BotsPage';
 import { useT } from '../../hooks/useT';
 import { selectSelectedRemotePcName } from '../Git/thisComputerOnly';
 
 const SettingsPanel = lazy(() => import('../Settings/SettingsPanel'));
+
+// The rail pages are over a third of the renderer's own code and none of them
+// shows at startup (a start always opens Workspaces), so each is a chunk of its
+// own that the first paint and the first pane do not wait for.
+const loadBots = () => import('../Bots/BotsPage');
+const loadFleet = () => import('../FleetView/FleetView');
+const loadSchedules = () => import('../Schedules/SchedulesView');
+const loadRemote = () => import('../Remote/RemotePage');
+const loadPlugins = () => import('../Plugins/PluginsPage');
+const loadGit = () => import('../Git/GitPage');
+const BotsPage = lazy(loadBots);
+const FleetView = lazy(loadFleet);
+const SchedulesView = lazy(loadSchedules);
+const RemotePage = lazy(loadRemote);
+const PluginsPage = lazy(loadPlugins);
+const GitPage = lazy(loadGit);
+
+/** Past the start on any machine, and before most people leave their panes. */
+const PRELOAD_DELAY_MS = 4_000;
+
+/**
+ * Loads the rail pages once the start is over, one per idle moment, so opening
+ * one is as quick as when they were in the main chunk. Returns the cancel.
+ */
+export function preloadRailPages(loaders: readonly (() => Promise<unknown>)[] = [loadFleet, loadBots, loadGit, loadRemote, loadSchedules, loadPlugins]): () => void {
+  let stopped = false;
+  const next = (i: number): void => {
+    if (stopped || i >= loaders.length) return;
+    globalThis.requestIdleCallback?.(() => {
+      if (stopped) return;
+      // A chunk that does not load is reported by its page's own boundary.
+      void loaders[i]().catch(() => undefined).then(() => next(i + 1));
+    }, { timeout: 2_000 });
+  };
+  const timer = setTimeout(() => next(0), PRELOAD_DELAY_MS);
+  return () => { stopped = true; clearTimeout(timer); };
+}
 
 /** Rail pages that show this computer only (Remote is about the others). */
 const THIS_COMPUTER_PAGES: ReadonlySet<string> = new Set(['bots', 'fleet', 'schedules', 'git', 'plugins']);
@@ -46,6 +77,7 @@ export default function RailPage() {
     if (!(active instanceof HTMLElement)) return;
     if (active.closest('[data-workspaces-page]')) active.blur();
   }, [route, inspectModeActive]);
+  useEffect(() => preloadRailPages(), []);
   if (route === 'settings' || inspectModeActive) {
     return (
       <ErrorBoundary name="SettingsPanel">
@@ -63,13 +95,15 @@ export default function RailPage() {
       )}
       {/* The page's own box: Schedules fills it absolutely, the others flex. */}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {route === 'bots' && <ErrorBoundary name="BotsPage"><BotsPage /></ErrorBoundary>}
-        {route === 'fleet' && <ErrorBoundary name="FleetView"><FleetView /></ErrorBoundary>}
-        {route === 'schedules' && <ErrorBoundary name="SchedulesView"><SchedulesView /></ErrorBoundary>}
-        {route === 'remote' && <ErrorBoundary name="RemotePage"><RemotePage /></ErrorBoundary>}
-        {route.startsWith('plugin:') && <ErrorBoundary key={route} name="PluginRailPage"><PluginRailPage name={route.slice(7)} /></ErrorBoundary>}
-        {route === 'plugins' && <ErrorBoundary name="PluginsPage"><PluginsPage /></ErrorBoundary>}
-        {route === 'git' && <ErrorBoundary name="GitPage"><GitPage /></ErrorBoundary>}
+        <Suspense fallback={null}>
+          {route === 'bots' && <ErrorBoundary name="BotsPage"><BotsPage /></ErrorBoundary>}
+          {route === 'fleet' && <ErrorBoundary name="FleetView"><FleetView /></ErrorBoundary>}
+          {route === 'schedules' && <ErrorBoundary name="SchedulesView"><SchedulesView /></ErrorBoundary>}
+          {route === 'remote' && <ErrorBoundary name="RemotePage"><RemotePage /></ErrorBoundary>}
+          {route.startsWith('plugin:') && <ErrorBoundary key={route} name="PluginRailPage"><PluginRailPage name={route.slice(7)} /></ErrorBoundary>}
+          {route === 'plugins' && <ErrorBoundary name="PluginsPage"><PluginsPage /></ErrorBoundary>}
+          {route === 'git' && <ErrorBoundary name="GitPage"><GitPage /></ErrorBoundary>}
+        </Suspense>
       </div>
     </div>
   );
