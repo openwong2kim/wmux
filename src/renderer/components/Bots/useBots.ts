@@ -73,6 +73,7 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
   const previews = useStore((s) => s.roomPreviewCards);
   const threads = useStore((s) => s.roomThreads);
   const botTaskOf = useStore(selectBotTaskOwners);
+  const taskIdOf = useStore((s) => s.fanoutTaskId);
   const workerClass = useStore(useShallow(selectBotWorkerClasses));
   const names = useStore(useShallow(selectWorkspaceIdName));
   const on = !!status?.enabled;
@@ -92,13 +93,14 @@ export function useBots(port?: FactoryBotPort, groupPort?: BotGroupPort, folderP
       cards: roomCardsByWorkspace(withPreviews(previews, timelines)),
       threads,
       botTaskOf,
+      taskIdOf,
       workerClass,
       workspaceName: (id) => byId.get(id) ?? null,
       readOnly: !on,
       removed,
       workflows,
     });
-  }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, workerClass, names, removed, workflows]);
+  }, [status, on, bots, groups, timelines, previews, threads, botTaskOf, taskIdOf, workerClass, names, removed, workflows]);
   return { status, bots, model, on, listed, groups, groupsListed, folders, reloadFolders };
 }
 

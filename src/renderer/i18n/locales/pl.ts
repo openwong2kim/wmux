@@ -2496,6 +2496,8 @@ export const pl = {
   'botsPage.showThread': "Pokaż tylko {thread}",
   'botsPage.botCount': "Boty: {count}",
   'botsPage.botCountOne': "1 bot",
+  'botsPage.worker.starting': "Uruchamianie…",
+  'botsPage.worker.notRunning': "Nie działa teraz",
   'botsPage.worker.running': "Worker działa",
   'botsPage.worker.waiting': "Worker czeka na ciebie",
   'botsPage.worker.needsInput': "Worker potrzebuje odpowiedzi",
