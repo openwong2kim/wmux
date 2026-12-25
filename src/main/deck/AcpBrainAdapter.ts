@@ -110,7 +110,7 @@ export interface AcpHermesPolicy {
   sessionStarted(): string | null;
   /** The owner's answer to the agent's permission request (an approval
    *  card); false on deny, expiry or `signal` aborting. */
-  askOwner(req: { title: string; command: string }, signal: AbortSignal): Promise<boolean>;
+  askOwner(req: HermesAsk, signal: AbortSignal): Promise<boolean>;
   /** Whether the bot may hold the tool `name`. */
   toolAllowed(name: string): boolean;
   /** A tool started, told before anything else of that update (and for one
@@ -199,6 +199,37 @@ function textOfContent(content: unknown): string {
     }
   }
   return out;
+}
+
+/** What the owner is asked about. */
+export interface HermesAsk {
+  /** What the agent calls it. */
+  title: string;
+  kind: 'command' | 'edit';
+  /** The command; or an edit's changes, as lines that go (-) and come (+)
+   *  under their file, or else what it was called with. '' : it said neither. */
+  text: string;
+  /** What else came with a command (its folder, a time limit), whole. */
+  also?: string;
+  /** The files of an edit, when it names them. */
+  files?: string[];
+}
+
+/** A permission request as the owner's card shows it. Pure. */
+export function hermesAsk(toolCall: Record<string, unknown>): HermesAsk {
+  const title = typeof toolCall.title === 'string' ? toolCall.title : '';
+  const { command, ...rest } = (toolCall.rawInput && typeof toolCall.rawInput === 'object' && !Array.isArray(toolCall.rawInput) ? toolCall.rawInput : {}) as Record<string, unknown>;
+  const given = Object.keys(rest).length > 0 ? JSON.stringify(rest, null, 2) : '';
+  if (typeof command === 'string' && command) return { title, kind: 'command', text: command, ...(given ? { also: given } : {}) };
+  const lines = (sign: string, v: unknown): string[] => (typeof v === 'string' && v ? v.split('\n').map((l) => `${sign} ${l}`) : []);
+  const diffs = (Array.isArray(toolCall.content) ? toolCall.content : []).filter((c): c is Record<string, unknown> => !!c && typeof c === 'object' && (c as { type?: unknown }).type === 'diff');
+  if (diffs.length > 0) {
+    return {
+      title, kind: 'edit', files: [...new Set(diffs.map((d) => String(d.path ?? '')))],
+      text: diffs.map((d) => [String(d.path ?? ''), ...lines('-', d.oldText), ...lines('+', d.newText)].join('\n')).join('\n\n'),
+    };
+  }
+  return { title, kind: toolCall.kind === 'edit' ? 'edit' : 'command', text: given };
 }
 
 export class AcpBrainAdapter implements BrainAdapter {
@@ -531,14 +562,11 @@ export class AcpBrainAdapter implements BrainAdapter {
       return;
     }
     const allowId = optionId('allow_once');
-    const raw = (tc.rawInput && typeof tc.rawInput === 'object' ? tc.rawInput : {}) as Record<string, unknown>;
-    const title = typeof tc.title === 'string' ? tc.title : '';
-    const command = typeof raw.command === 'string' && raw.command ? raw.command : title;
     const abort = new AbortController();
     const pending = { id, rejectId, abort };
     this.pendingPermission = pending;
     const hermes = this.deps.hermes as AcpHermesPolicy;
-    void hermes.askOwner({ title, command }, abort.signal).catch(() => false).then((approved) => {
+    void hermes.askOwner(hermesAsk(tc), abort.signal).catch(() => false).then((approved) => {
       if (this.pendingPermission !== pending) return; // answered (rejected) by a stop already
       this.pendingPermission = null;
       if (approved && allowId) this.writeMessage({ jsonrpc: '2.0', id, result: { outcome: { outcome: 'selected', optionId: allowId } } });

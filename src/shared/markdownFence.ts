@@ -19,6 +19,7 @@ export function closesFence(line: string, open: number): boolean {
 
 /** A fence that no backtick run inside `text` can close. Pure. */
 export function fenceFor(text: string): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((r) => r.length));
+  // One by one: as arguments, very many runs are more than a call takes.
+  const longest = (text.match(/`+/g) ?? []).reduce((n, r) => Math.max(n, r.length), 0);
   return '`'.repeat(Math.max(3, longest + 1));
 }

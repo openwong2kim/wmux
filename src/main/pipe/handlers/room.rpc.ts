@@ -29,6 +29,7 @@
 // Any other caller — no bot binding and not the operator — is refused.
 
 import fs from 'node:fs';
+import { hasHiddenText } from '../../../shared/botTextScan';
 import { getAppAsks } from '../../factory/appAsks';
 import { filesTurn, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
@@ -364,6 +365,8 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
   if (p.body !== undefined && (typeof p.body !== 'string' || p.body.length > ROOM_LIMITS.CARD_BODY_MAX)) {
     return refusal('invalid', `body must be text of at most ${ROOM_LIMITS.CARD_BODY_MAX} characters`);
   }
+  // The owner answers these on the card.
+  if ((p.kind === 'proposal' || p.kind === 'plan') && hasHiddenText(`${p.title}\n${p.body ?? ''}`)) return refusal('invalid', `a ${p.kind} holds no characters that do not show: write it again without them`);
   if (p.clientPostId !== undefined && !isClientId(p.clientPostId)) return refusal('invalid', 'clientPostId is not a valid key');
   if (p.replyTo !== undefined && (typeof p.replyTo !== 'string' || !p.replyTo)) return refusal('invalid', 'replyTo is not a card id');
   const ports = deps.ports();

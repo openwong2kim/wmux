@@ -1643,8 +1643,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   shows and GitHub does not. A text that would not fit the card is refused
   to the bot, never cut. When the bot's conversation holds a signed-in
   task's data, one more plain line asks the owner to check the text shares
-  none of it. The code blocks are the chat's own (Copy, the 320px cap);
-  nothing is tinted. A comment or a new issue has Approve / Deny only, and
+  none of it. The code blocks are the chat's own (Copy, the 320px cap), with
+  long lines wrapped; nothing is tinted. On the computer, the buttons of every approval
+  card (the chip too) are off for 1.5 s after it came or
+  changed, a click counts where they stood still for half a second, and
+  Approve waits, with one muted 11px line, until each part the owner can
+  scroll or open was seen to its end (`Room/steadyPress.ts`); the chip counts
+  only the requests whose card has nothing left to read. No button takes the focus. A comment or a new issue has Approve / Deny only, and
   only these card buttons (desktop or phone) approve it: typed words and
   the chip do not, and an approval carries the card's payload hash, so a
   phone that cannot show the text answers "Approve on the desktop". Once

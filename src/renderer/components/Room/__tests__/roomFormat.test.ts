@@ -420,6 +420,14 @@ describe('factory system cards in the reader\'s language (RoomCard.notice)', () 
       .toBe('Worker resumed: {who} {place}');
   });
 
+  it('says in the reader\'s language what the bot is told of a command that did not run', () => {
+    for (const code of ['command.long', 'command.hidden', 'command.key', 'edit.long', 'edit.key']) {
+      const said = noticeText(card({ body: 'English for the bot', notice: { code, args: {} } }), i18nT);
+      expect(said?.body, code).toBeTruthy();
+      expect(said?.body, code).not.toContain('English for the bot');
+    }
+  });
+
   it('a folder change says only what there is', () => {
     const title = (puts: number, moves: number) => noticeText(card({ notice: { code: 'folder.change', args: { bot: 'Desk', puts, moves } } }), i18nT)?.title;
     expect([title(1, 2), title(0, 3), title(2, 0)]).toEqual(['Desk, changes in your folders: 1 new, 2 moved', 'Desk, changes in your folders: 3 moved', 'Desk, changes in your folders: 2 new']);
