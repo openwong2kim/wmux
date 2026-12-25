@@ -27,6 +27,7 @@ type Shared = {
   STALE_REPLAY_INPUT_MODE_RESETS: string;
   gateUserInput: unknown;
   capSixelImageSize: (addon: object, pixelLimit: number) => boolean;
+  applyConptyMode: (term: Terminal, windowsPty: { backend: string; buildNumber?: number }) => void;
   installShellPromptModeReset: (term: Terminal) => { readonly appliedCount: number; readonly dropping: boolean };
   shellPromptModeResetFor: (term: Terminal) => { readonly appliedCount: number } | undefined;
 };
@@ -125,9 +126,20 @@ describe('shared terminal bundle (wmuxTerminalShared)', () => {
     expect(shared.capSixelImageSize({ _handlers: new Map() }, 100)).toBe(false);
   });
 
+  it('keeps a wrapped prompt and its cursor when a Windows pane changes its width', async () => {
+    const t = new Terminal({ cols: 60, rows: 6, allowProposedApi: true });
+    shared.applyConptyMode(t, { backend: 'conpty', buildNumber: 22621 });
+    t.write('PS C:\\Users\\someone\\a-long-folder-name> '); // 40 cells
+    await flush(t);
+    t.resize(23, 6);
+    const b = t.buffer.active;
+    expect([b.getLine(0)?.translateToString(true), b.getLine(1)?.translateToString(true)]).toEqual(['PS C:\\Users\\someone\\a-l', 'ong-folder-name> ']);
+    expect([b.cursorX, b.cursorY]).toEqual([17, 1]);
+  });
+
   it('the build refuses a bundle that drops one of these exports', () => {
     const build = readSource(join(repoRoot, 'scripts', 'build-daemon-web.mjs'));
-    expect(build).toContain("['staleReplayResetLevel', 'gateUserInput', 'capSixelImageSize', 'installShellPromptModeReset', 'shellPromptModeResetFor', 'holdNewXtermReplies']");
+    expect(build).toContain("['staleReplayResetLevel', 'gateUserInput', 'capSixelImageSize', 'installShellPromptModeReset', 'shellPromptModeResetFor', 'holdNewXtermReplies', 'applyConptyMode']");
   });
 });
 
