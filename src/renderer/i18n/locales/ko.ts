@@ -1939,6 +1939,7 @@ export const ko = {
   'botsPage.worker.running': "워커 실행 중",
   'botsPage.worker.waiting': "워커가 기다리는 중",
   'botsPage.worker.needsInput': "워커가 입력을 기다림",
+  'botsPage.worker.firstQuestion': "Claude가 묻지 않고 일해도 되는지 한 번 물어봅니다",
   'botsPage.worker.open': "열기",
   'botsPage.worker.openName': "{name} 열기",
   'botsPage.worker.resumable': "완료 · 이어서 가능",

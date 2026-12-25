@@ -67,6 +67,15 @@ const refusalOf = (fn: () => unknown): string => {
 };
 
 describe.skipIf(isWin)('an opted-in pane\'s launch', () => {
+  it('carries the owner\'s own yes to working without questions, and nothing where there is none', () => {
+    const key = 'skipDangerousModePermissionPrompt';
+    expect(settingsOf(paneFenceLaunch('claude --dangerously-skip-permissions', repo, {}, deps())!.line)).not.toHaveProperty(key);
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ [key]: true, hooks: { Stop: [] } }));
+    const s = settingsOf(paneFenceLaunch('claude --dangerously-skip-permissions', repo, {}, deps())!.line);
+    expect(s[key]).toBe(true);
+  });
+
   it('is fenced in every permission mode, loads only project settings, and carries wmux\'s status hooks', () => {
     for (const line of ['claude', 'claude --permission-mode acceptEdits', 'claude --dangerously-skip-permissions']) {
       const out = paneFenceLaunch(line, repo, {}, deps());

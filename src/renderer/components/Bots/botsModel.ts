@@ -78,6 +78,8 @@ export interface BotWorker {
   /** The task's ledger says its worker asked for input (a stopped agent's
    *  pane reads idle, so this is the stage, not the attention class). */
   needsInput?: boolean;
+  /** Its claude stands at its first question: may it work without asking. */
+  firstQuestion?: boolean;
   /** The bot's task, when the worker is known from its ledger row. */
   taskId?: string;
   /** The task's latest summary (for a worker waiting on input: what it
@@ -166,6 +168,8 @@ export interface BotTreeRow {
   folderKept?: boolean;
   /** The task's ledger says its worker asked for input. */
   needsInput?: boolean;
+  /** Its claude stands at its first question: may it work without asking. */
+  firstQuestion?: boolean;
   /** What a worker waiting on input waits for (its task's summary). */
   summary?: string;
   /** A reported non-code task's evidence grade (BotTaskView.verification). */
@@ -204,6 +208,8 @@ export interface BotsInput {
   botTaskOf: Readonly<Record<string, string>>;
   /** Task workspace id → its attention class; open workspaces only. */
   workerClass: Readonly<Record<string, FleetAttentionClass | undefined>>;
+  /** The workspaces where a claude stands at its first question. */
+  firstQuestion?: Readonly<Record<string, true>>;
   workspaceName: (workspaceId: string) => string | null;
   /** The bots are paused: the page is read-only, so nothing waits on it. */
   readOnly?: boolean;
@@ -542,6 +548,7 @@ export function botWorkerTree(
     resumable: false,
     ...(w.taskId && tasks.some((task) => task.taskId === w.taskId && WORKING_STAGE.has(task.stage)) ? { stoppable: true as const } : {}),
     ...(w.needsInput ? { needsInput: true } : {}),
+    ...(w.firstQuestion ? { firstQuestion: true } : {}),
     ...(w.needsInput && w.summary ? { summary: w.summary } : {}),
     ...(verificationOf(w.taskId) ? { verification: verificationOf(w.taskId) } : {}),
     ...(callsOf(w.taskId) ? { connectorCalls: callsOf(w.taskId) } : {}),
@@ -670,7 +677,8 @@ export function buildBots(input: BotsInput): BotsModel {
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
       ...inGroups.filter((g) => waitsHere(g.card)),
     ].sort((a, b) => b.card.at - a.card.at || b.card.seq - a.card.seq);
-    const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks);
+    const workers = botWorkers(row.bot.id, input.botTaskOf, input.workerClass, input.workspaceName, row.tasks)
+      .map((w) => (input.firstQuestion?.[w.workspaceId] ? { ...w, waiting: true, firstQuestion: true } : w));
     // A waiting worker whose question the bot already asked counts once.
     const askedTasks = openQuestionTasks(asked, row.bot.id, input.threads);
     const held = input.readOnly ? [] : waitingWorkers(workers, askedTasks);

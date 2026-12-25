@@ -10633,7 +10633,10 @@
    "looksLikeApproval": false,
    "folderTrust": null,
    "screenApproval": {
-    "claude": null,
+    "claude": {
+     "text": "WARNING: Bypass Permissions",
+     "message": "Claude asks once whether it may work without questions"
+    },
     "agy": null,
     "pi": null,
     "qwen": null,

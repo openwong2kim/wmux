@@ -1552,6 +1552,7 @@ function ApplyResultLine({ result, t }: { result: FactoryTaskApplyResult; t: T }
 }
 
 function workerState(worker: BotWorker): string {
+  if (worker.firstQuestion) return 'botsPage.worker.firstQuestion';
   if (worker.needsInput) return 'botsPage.worker.needsInput';
   return worker.waiting ? 'botsPage.worker.waiting' : 'botsPage.worker.running';
 }
@@ -3340,7 +3341,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] text-[var(--text-main)]">{r.name}</span>
                         <span className={`block truncate text-[12px] ${r.cls === 'error' ? 'text-[var(--accent-red)]' : 'text-[var(--attention-text)]'}`}>
-                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
+                          {r.cls === 'error' ? t('botsPage.needsYou.workerError') : r.firstQuestion ? t('botsPage.worker.firstQuestion') : (r.needsInput && r.summary) || t('botsPage.needsYou.workerWaits')}
                         </span>
                       </span>
                       <button type="button" data-bots-needs-worker-open={r.workspaceId} onClick={() => onOpenWorker(bot.id, r.workspaceId)} className={`wmux-bots-work-link ${FOCUS_RING}`}>

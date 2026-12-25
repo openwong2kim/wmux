@@ -91,7 +91,7 @@ const ROW_STATUS: Record<BotTreeRow['state'], AgentStatus> = {
 export function treeRowState(row: BotTreeRow, t: T): string {
   switch (row.state) {
     case 'running': return t('botsPage.worker.running');
-    case 'needsYou': return t(row.needsInput ? 'botsPage.worker.needsInput' : 'botsPage.worker.waiting');
+    case 'needsYou': return t(row.firstQuestion ? 'botsPage.worker.firstQuestion' : row.needsInput ? 'botsPage.worker.needsInput' : 'botsPage.worker.waiting');
     case 'error': return t('botsPage.worker.errored');
     case 'review': return t(row.workerPaused ? 'botsPage.worker.inReviewPaused' : 'botsPage.worker.inReview');
     case 'done': return t('botsPage.worker.done');

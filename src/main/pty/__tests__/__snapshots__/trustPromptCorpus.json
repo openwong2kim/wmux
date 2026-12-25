@@ -9417,8 +9417,14 @@
   },
   "quiet": {
    "claude": {
-    "recovered": false,
-    "events": []
+    "recovered": true,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Claude asks once whether it may work without questions"
+     }
+    ]
    },
    "codex": {
     "recovered": false,
@@ -9442,7 +9448,10 @@
    }
   },
   "screen": {
-   "claude": null,
+   "claude": {
+    "text": "WARNING: Bypass Permissions",
+    "message": "Claude asks once whether it may work without questions"
+   },
    "codex": null,
    "qwen": null,
    "agy": null,

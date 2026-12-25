@@ -2554,6 +2554,7 @@ export const en = {
   'botsPage.worker.running': "Worker running",
   'botsPage.worker.waiting': "Worker waiting on you",
   'botsPage.worker.needsInput': "Worker needs input",
+  'botsPage.worker.firstQuestion': "Claude asks once whether it may work without questions",
   'botsPage.worker.open': "Open",
   'botsPage.worker.openName': "Open {name}",
   'botsPage.worker.resumable': "Done · resumable",

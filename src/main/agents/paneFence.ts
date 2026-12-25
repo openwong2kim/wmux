@@ -22,7 +22,7 @@
 import path from 'node:path';
 import { splitModelEnvMarker } from '../../shared/workerLaunch';
 import { tokenize } from '../../shared/agentResume';
-import { isClaudeLauncher, isQuotable, workerProjectSettingsRefusal } from '../../shared/botWorkerGuard';
+import { UNATTENDED_ACCEPTED, ownerAcceptedUnattended, isClaudeLauncher, isQuotable, workerProjectSettingsRefusal } from '../../shared/botWorkerGuard';
 import { buildWorkerMcpConfig, workerWmuxLevel, type WorkerWmuxLevel } from '../../shared/botWorkerMcp';
 import { paneLineAgents } from '../../shared/paneFence';
 import { getWmuxDir } from '../../daemon/config';
@@ -133,7 +133,9 @@ export function paneFenceLaunch(line: string, cwd: string | undefined, launch: {
   if (unsafe) throw refusal(`the folder's Claude settings run programs outside the fence (${unsafe})`);
   const merged = mergeWorkerFenceSettings(attached.settings, [{ disableAllHooks: false, hooks: bridgeHookGroups(bridge) }]);
   if (!merged.ok) throw refusal(`wmux's hooks change the fence's ${merged.key}`);
-  const settingsFile = writeContentFile(paneFenceFilesDir(dir), `${JSON.stringify(merged.settings, null, 2)}\n`);
+  // Its launch loads no user settings, where the owner's acceptance is.
+  const settings = ownerAcceptedUnattended(deps.fence?.home, deps.fence?.env) ? { ...merged.settings, [UNATTENDED_ACCEPTED]: true } : merged.settings;
+  const settingsFile = writeContentFile(paneFenceFilesDir(dir), `${JSON.stringify(settings, null, 2)}\n`);
   // Only wmux's own server loads, as for a bot's worker (botWorkerMcp.ts).
   const mcpConfigFile = writeContentFile(paneFenceFilesDir(dir), `${JSON.stringify(buildWorkerMcpConfig({ entry: mcp.entry, level: mcp.level, connectors: [], runDir: () => dir, npmrc: () => dir }), null, 2)}\n`);
   const checked = workerFenceLaunch({ line, settingsPath: settingsFile, fence: merged.settings });
