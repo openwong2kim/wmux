@@ -361,6 +361,14 @@ public static class Background
     /// </summary>
     public static bool InvokeOpensItem(string listClassName) => listClassName.Equals("DirectUIHWND", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// How far into a list view's row the click goes: past the check box, if
+    /// there is one, onto the icon or the label. By the DPI of the screen, not
+    /// of the window: a program that knows nothing of scaling says 96, and
+    /// Windows stretches what it draws. 0 (could not be read) counts as 96.
+    /// </summary>
+    public static double RowStart(bool checkBoxes, uint screenDpi) => (checkBoxes ? 28 : 8) * (screenDpi == 0 ? 96 : screenDpi) / 96.0;
+
     public static bool IsListView(string className) => BaseClass(className).Equals("SysListView32", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

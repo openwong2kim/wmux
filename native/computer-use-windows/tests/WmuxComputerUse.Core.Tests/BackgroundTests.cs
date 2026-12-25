@@ -1133,6 +1133,16 @@ public class BackgroundTests
         // Main passes the text on by these words.
         Assert.Contains("only by a real click", Background.RowNeedsRealClick(listClassName, leftButton));
 
+    [Theory]
+    [InlineData(true, 96u, 28)]
+    [InlineData(true, 144u, 42)]
+    [InlineData(true, 192u, 56)]
+    [InlineData(false, 144u, 12)]
+    [InlineData(true, 0u, 28)]
+    public void TheClickOnARowFollowsTheScreensScaling(bool checkBoxes, uint screenDpi, double expected) =>
+        // Also for a window that says 96 there.
+        Assert.Equal(expected, Background.RowStart(checkBoxes, screenDpi));
+
     [Fact]
     public void AFileIsChosenNotOpened()
     {
