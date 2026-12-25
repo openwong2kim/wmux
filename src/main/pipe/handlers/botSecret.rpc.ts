@@ -53,6 +53,7 @@ import {
   type RoomWriter,
 } from '../../factory/roomWriter';
 import { SecretStore, electronSecretCrypto, getSecretStore, setSecretStore, type SecretCrypto } from '../../factory/secretStore';
+import { getKeyAsks } from '../../factory/keyAsk';
 import { setSecretGrantSource } from '../../factory/secretGrants';
 import { secretRefusalText } from '../../factory/vaultAccess';
 import { SECRET_USES_DIRNAME, SecretUseLog, setSecretUseLog } from '../../factory/vaultLog';
@@ -614,8 +615,9 @@ function settleRequestsNowAllowed(store: SecretStore, writer: RoomWriter, deps: 
   }
 }
 
-/** FACTORY secret rule: which bots may use a stored key, and until when. A
- *  connection's key takes an end date only: its connection says which bots. */
+/** FACTORY secret rule: which bots may use a stored key, until when, and
+ *  whether the owner is asked before each use. A connection's key takes no
+ *  list of bots: its connection says which. */
 export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSecretResult {
   const store = deps.store();
   if (!store) return { ok: false, code: 'not_started', message: 'The key store is not running yet.' };
@@ -623,13 +625,14 @@ export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSe
   if (typeof p.name !== 'string') return { ok: false, code: 'invalid', message: 'name is required' };
   if (p.bots !== undefined && p.bots !== null && !Array.isArray(p.bots)) return { ok: false, code: 'invalid', message: 'bots is a list, or null for every bot' };
   if (p.endsAt !== undefined && p.endsAt !== null && typeof p.endsAt !== 'number') return { ok: false, code: 'invalid', message: 'endsAt is a time, or null for none' };
+  if (p.ask !== undefined && typeof p.ask !== 'boolean') return { ok: false, code: 'invalid', message: 'ask is true or false' };
   const name = p.name;
   const connection = (deps.isConnectionKey ?? ((n: string) => isConnectionKey(n)))(name);
   if (Array.isArray(p.bots) && connection) {
     return { ok: false, code: 'connection_key', message: `${p.name} is a connection's key. Choose its bots on the connection.` };
   }
   const waiting = connection ? [] : (deps.bots?.() ?? []).filter((b) => !['missing', undefined].includes(store.accessRefusal({ botId: b.id, names: [name] })?.code));
-  const r = store.setRule(p.name, { ...(p.bots !== undefined ? { bots: p.bots as string[] | null } : {}), ...(p.endsAt !== undefined ? { endsAt: p.endsAt as number | null } : {}) });
+  const r = store.setRule(p.name, { ...(p.bots !== undefined ? { bots: p.bots as string[] | null } : {}), ...(p.endsAt !== undefined ? { endsAt: p.endsAt as number | null } : {}), ...(p.ask !== undefined ? { ask: p.ask } : {}) });
   if (!r.ok) return { ok: false, code: r.code, message: r.message };
   const writer = deps.writer();
   if (writer) {
@@ -799,6 +802,8 @@ export function createSecretModule(
         onChange: () => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'secrets-changed' });
+          // A question about a key that changed may have no answer any more.
+          getKeyAsks()?.sync();
         },
       });
       store.load();

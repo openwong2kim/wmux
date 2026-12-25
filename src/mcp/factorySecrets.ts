@@ -43,7 +43,7 @@ registerToolModule({
 
     host.tool(
       'login_request',
-      'Ask the owner to log in: github (GitHub CLI sign-in), claude (Claude Code sign-in), website (opens url, an https login page, for the owner; nothing is filled in for them) or app (notion, linear, ...: for your workers to read). A card appears in your room.',
+      'Ask the owner to log in: github (GitHub CLI), claude (Claude Code), website (opens url, an https login page; nothing is filled in) or app (notion, linear, ...: your workers read it). A card appears in your room.',
       {
         service: z.enum(['github', 'claude', 'website', 'app']),
         url: z.string().url().max(2048).optional().describe('website: the https login page.'),

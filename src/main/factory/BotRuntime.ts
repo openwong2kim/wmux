@@ -377,6 +377,9 @@ export interface BotRuntimePorts {
   lookRefused?: (profile: BotProfile) => string | null;
   /** A look around's prompt context (main/factory/lookAround.ts). */
   lookContext?: (botId: string) => WakeLookContext | null;
+  /** What became of the folder changes the bot proposed, since it was last told
+   *  (folderChangeModule.ts): wmux's own words. */
+  folderOutcomes?: (botId: string, wakeId: string) => string[];
   resolveFacts?: (ids: readonly string[]) => Fact[];
   resolveHandoff?: (handoffId: string) => WakeHandoffSummary | null;
   /** The newest `n` cards of a room thread, oldest first, and whether older
@@ -1793,6 +1796,14 @@ export class BotRuntime {
     // owner's own: any guest origin, or one that cannot be told, gets none.
     if (this.renewedFor.has(item.id)) extras = { ...extras, newConversation: true };
     if (extras.handedPanes?.length && this.wakeGuest(item) !== false) extras = { ...extras, handedPanes: [] };
+    // Only in a turn known to be the owner's own.
+    if (item.reason.kind === 'human' && this.wakeGuest(item) === false) {
+      try {
+        extras = { ...extras, folderOutcomes: ports.folderOutcomes?.(profile.id, item.id) ?? [] };
+      } catch (err) {
+        console.warn(`[factory] the folder changes of ${profile.id} could not be read: ${String(err)}`);
+      }
+    }
     let look: WakeLookContext | null | undefined;
     if (item.reason.kind === 'look') {
       try {

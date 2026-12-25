@@ -79,7 +79,9 @@ export function deepest<T extends { root: string }>(p: string, roots: readonly T
 
 /** What a bot with connected folders is told. */
 export function connectedPrompt(folders: readonly ConnectedFolder[], workFolder = true): string {
-  return `Connected folders: the owner lets you read in ${folders.map((f) => `"${f.path}"`).join(', ')}. Read, Grep and Glob work there with the whole path${workFolder ? ', in a turn the owner started and in their routines' : ''}. You change nothing there${workFolder ? ' and commands do not reach it: what you make goes into your work folder' : ''}. `
+  const ask = workFolder ? folders.filter((f) => f.access !== 'read') : [];
+  return `Connected folders: the owner lets you read in ${folders.map((f) => `"${f.path}"`).join(', ')}. Read, Grep and Glob work there with the whole path${workFolder ? ', in a turn the owner started and in their routines' : ''}. You change nothing there yourself${workFolder ? ' and commands do not reach it: what you make goes into your work folder' : ''}. `
+    + (ask.length > 0 ? `${ask.length < folders.length ? `In ${ask.map((f) => `"${f.path}"`).join(', ')} you` : 'You'} may propose new files and moves with folder_propose, in a turn that may write files; the owner approves each proposal on a card. ` : '')
     + 'Files with hidden names, keys and password lists stay closed. When a search there runs out of time the folder is too big for one search: say so, and search in a subfolder.';
 }
 
@@ -95,7 +97,7 @@ export function connectedDenyRules(folder: string, opts: { shared: boolean; out:
 
 export interface ConnectedContext {
   botId: string;
-  records: Pick<BotFileRecords, 'markedSizes' | 'isMarked'>;
+  records: Pick<BotFileRecords, 'markedSizes' | 'isMarked' | 'placedOutside'>;
   /** The bot's folders now, as the profile has them. */
   now: () => readonly ConnectedFolder[];
   /** What holds the bots' work folders (never read here). */
@@ -119,9 +121,9 @@ function pathRefusal(p: string, folder: ConnectedFolder, ctx: ConnectedContext):
   return ctx.closed().some((c) => within(c, p)) ? 'it is in the bots\' work folders; your own is read by its own path' : null;
 }
 
-/** Whether the content behind these facts counts as outside text: what cannot
- *  be compared does. */
-const marks = (f: Pick<FileFacts, 'hash'>, records: ConnectedContext['records']): boolean => f.hash !== undefined && (f.hash.length !== 64 || records.isMarked(f.hash));
+/** Whether the file behind these facts counts as outside text, by its content
+ *  or by its place: what cannot be compared does. */
+const marks = (f: Pick<FileFacts, 'hash' | 'real'>, records: ConnectedContext['records']): boolean => (f.hash !== undefined && (f.hash.length !== 64 || records.isMarked(f.hash))) || records.placedOutside(f.real);
 
 /** `searchedFile`: a Grep of one file, whose result names none. */
 export type ConnectedDecision = BotFilesDecision & { searchedFile?: boolean };
@@ -188,21 +190,22 @@ export async function decideConnectedRead(toolName: string, input: Record<string
 /** A read or search by the repository's way that lies in connected folders or
  *  takes them in: what a read there leaves on the conversation, saved before it
  *  runs. Why it does not run, or null. */
-export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext, 'botId' | 'now' | 'mark' | 'note'>): Promise<string | null> {
+export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext, 'botId' | 'now' | 'mark' | 'note'> & { records: Pick<BotFileRecords, 'placedOutside'> }): Promise<string | null> {
   try {
     const kept = { read: false, noSearch: false, outside: false };
     for (;;) {
       const covered = ctx.now().filter((f) => within(at, f.path) || within(f.path, at));
       const noSearch = covered.some((f) => f.noSearch);
-      const outside = covered.some((f) => f.outside);
+      // Known by its place, also once the folder is disconnected.
+      const outside = ctx.records.placedOutside(at, true) || covered.some((f) => f.outside);
       // The owner may connect one, or set a rule, while these are saved.
       if ((covered.length === 0 || kept.read) && (!noSearch || kept.noSearch) && (!outside || kept.outside)) {
         for (const f of covered) noteFolderRead(ctx.botId, f.path);
         return null;
       }
-      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(noSearch ? ['noSearch' as const] : [])]);
+      if (covered.length > 0) await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(noSearch ? ['noSearch' as const] : [])]);
       if (outside) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
-      kept.read = true;
+      kept.read ||= covered.length > 0;
       kept.noSearch ||= noSearch;
       kept.outside ||= outside;
     }

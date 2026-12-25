@@ -56,8 +56,9 @@ export const BOT_SECRET_IPC = {
   /** Let the bot of an open `secret_request` card use the stored key it
    *  asks for ({workspaceId, cardId}): nothing is typed, the card closes. */
   allow: 'factory:secret:allow',
-  /** Which bots may use a stored key, and until when ({name, bots?, endsAt?};
-   *  null takes that part of the rule away). */
+  /** Which bots may use a stored key, until when, and whether the owner is
+   *  asked before each use ({name, bots?, endsAt?, ask?}; null takes that
+   *  part of the rule away). */
   rule: 'factory:secret:rule',
   /** Lock all keys and connection sign-ins, or unlock them ({on}). */
   lock: 'factory:secret:lock',
@@ -156,6 +157,8 @@ export interface BotSecretEntry {
   bots?: string[];
   /** Not used from then on (ms). */
   endsAt?: number;
+  /** The owner is asked before each use by a bot. */
+  ask?: true;
 }
 
 /** `app`: an app of wmux's list (shared/connectApp.ts). */

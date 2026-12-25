@@ -50,7 +50,7 @@
 // (botsNeedsYou). While the bots are paused the page is read-only and
 // nothing on it is counted.
 
-import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard, type ThreadId, type ThreadSummary } from '../../../shared/room';
+import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, type RoomCard, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
 import { workflowsWaitingOnOwner, type WorkflowView } from '../../../shared/botWorkflow';
 import type { BotGroup } from '../../../shared/botGroup';
@@ -447,14 +447,15 @@ export function openQuestionsBy(
   return n;
 }
 
-/** The bot's live plan and open proposals, and the open access requests
- *  (people it did not let ask it) and skills to read main wrote. Pure. */
+/** The bot's live plan and open proposals, and what main asks for it in its
+ *  1:1 (people it did not let ask it, changes in connected folders, a skill
+ *  to read). Pure. */
 export function openApprovalsBy(cards: readonly RoomCard[], botId: string): number {
   const live = livePlanIds(cards);
   let n = 0;
   for (const c of cards) {
     if (c.actor.kind === 'bot' && c.actor.botId === botId && awaitsApproval(c, live)) n += 1;
-    else if ((c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === botId) || skillToReadBot(c) === botId) n += 1;
+    else if ((isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === botId) || skillToReadBot(c) === botId) n += 1;
   }
   return n;
 }
@@ -661,7 +662,7 @@ export function buildBots(input: BotsInput): BotsModel {
     const lastGroupPost = newestOf(inGroups.filter((g) => g.card.actor.kind === 'bot'));
     const ownId = botConversationId(row.bot.id);
     const waitsHere = (c: RoomCard): boolean => (c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
-      || (c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id)
+      || (isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id)
       || skillToReadBot(c) === row.bot.id;
     const waiting = input.readOnly ? [] : [
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),

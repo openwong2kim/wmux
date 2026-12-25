@@ -49,6 +49,7 @@ import { getBotWorkFolderPort } from '../Bots/BotWorkFolder';
 import { NewBotFolders, useNewBotFolders } from '../Bots/BotConnectedFolders';
 import { WorksIn } from '../Bots/WorksIn';
 import { BotRootSetting } from './BotRootSetting';
+import { FolderChangesOpen } from '../Room/FolderChange';
 import Button from '../ui/Button';
 import Switch from '../ui/Switch';
 import Select from '../ui/Select';
@@ -1088,6 +1089,7 @@ export function FactoryTab({ settingsPort, botPort, pickFolder, claudeAuthPort }
         <SettingRow id="factorybotroot" label={t('bots.root.label')} description={t('bots.root.desc')} layout="stacked">
           <BotRootSetting t={t} disabled={off} />
         </SettingRow>
+        <FolderChangesOpen t={t} wrap={(children) => <SettingRow id="factoryfolderchanges" label={t('room.folderChange.openLabel')} description={t('room.folderChange.openDesc')} layout="stacked">{children}</SettingRow>} />
         <SettingRow id="factorycommandreviewer" label={t('bots.commands.reviewerSetting')}>
           <Switch checked={settings?.botCommandReviewer !== false} disabled={off} onCheckedChange={(v) => void patch({ botCommandReviewer: v })} data-testid="factory-command-reviewer" aria-label={t('bots.commands.reviewerSetting')} />
         </SettingRow>

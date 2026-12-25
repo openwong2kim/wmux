@@ -153,6 +153,7 @@ import { appAccountVault } from './account/accountVault';
 import { IPC, getWmuxHomeDir, dataSuffix } from '../shared/constants';
 import { HookSignalRouter } from './hooks/HookSignalRouter';
 import { sampleDaemonProcess } from '../shared/daemon/daemonProgress';
+import { aDriveIsSilent } from './daemon/silentDrive';
 import { SignalLatencyMeter } from './hooks/SignalLatencyMeter';
 import { activeDevicePreset, registerBrowserRpc, resetDevicePreset, type CallerBrowserProtection } from './pipe/handlers/browser.rpc';
 import { registerA2aRpc } from './pipe/handlers/a2a.rpc';
@@ -357,7 +358,7 @@ import { metadataStore } from './metadata/MetadataStore';
 import { collectLegacyMetadata } from './metadata/legacyMigration';
 import { sessionManager, registerSessionHandlers } from './ipc/handlers/session.handler';
 import { eventBus } from './events/EventBus';
-import { broadcastMetadataUpdate, currentPrOfPty, getCwd, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
+import { broadcastMetadataUpdate, currentPrOfPty, getCwd, paneFolders, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
 import { broadcastSettledIdle } from './notification/turnSettle';
 import { readOrchRole } from '../shared/orchestratorRole';
 import { selfCheckPeerPid } from '../shared/peerPid';
@@ -3096,6 +3097,8 @@ app.on('ready', async () => {
     // A daemon that stops answering but still uses CPU is slow (a system short
     // of memory), not hung: it is not respawned, which would end every PTY it holds.
     sampleDaemon: sampleDaemonProcess,
+    // Nor is one that may be waiting for a drive: that ends when the drive is back.
+    silentDrive: () => aDriveIsSilent(paneFolders()),
     createClient: (pipeName, token) => new DaemonClient(pipeName, token),
     onInstall: async (client) => {
       daemonClient = client;
