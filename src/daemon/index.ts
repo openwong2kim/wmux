@@ -5860,7 +5860,7 @@ function registerRpcHandlers(
       launchAt: paneAgentLaunchAt,
       sharesFolder: (id) => {
         const cwd = realCwd(id);
-        return sessionManager.listManagedSessions().some((other) => other.meta.id !== id && realCwd(other.meta.id) === cwd && liveHermes(other.meta.id));
+        return sessionManager.listManagedSessions().some((other) => other.meta.id !== id && liveHermes(other.meta.id) && realCwd(other.meta.id) === cwd);
       },
       readScreen: async (id) => {
         // Undimmed, so a dim placeholder in the prompt never reads as typed text. A cell the

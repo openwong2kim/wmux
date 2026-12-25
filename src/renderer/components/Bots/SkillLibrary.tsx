@@ -48,7 +48,9 @@ export function draftNotes(d: SkillDraftView, t: T): string[] {
   ];
 }
 
-export function SkillLibraryDialog({ port, window: windowPort, t, onClose }: { port: SkillLibraryPort; window: SkillWindowPort; t: T; onClose: () => void }): React.ReactElement {
+/** `page`: the list stands in the Skills page instead of a dialog of its own,
+ *  and `holders` says which bots have a skill of that name. */
+export function SkillLibraryDialog({ port, window: windowPort, t, onClose, page }: { port: SkillLibraryPort; window: SkillWindowPort; t: T; onClose: () => void; page?: { holders: (name: string) => string | null } }): React.ReactElement {
   const doneRef = useRef<HTMLButtonElement>(null);
   const inFlight = useRef(false);
   const [skills, setSkills] = useState<LibrarySkillView[] | null>(null);
@@ -79,11 +81,12 @@ export function SkillLibraryDialog({ port, window: windowPort, t, onClose }: { p
     return kept.ok ? port.library() : kept;
   }, (r) => { setSkills(r.skills); setDraft(null); });
   const note = 'm-0 text-[12px] text-[var(--text-sub)]';
-  if (giving) return <SkillWindow req={{ kind: 'library', id: giving }} port={windowPort} t={t} onClose={() => setGiving(null)} />;
+  const giveWindow = giving && <SkillWindow req={{ kind: 'library', id: giving }} port={windowPort} t={t} onClose={() => setGiving(null)} />;
+  let draftDialog: React.ReactElement | null = null;
   if (draft) {
     const cut = draft.described.length > SKILL_LIMITS.DESCRIPTION_MAX;
     const fits = description.trim().length > 0 && description.length <= SKILL_LIMITS.DESCRIPTION_MAX;
-    return (
+    draftDialog = (
       <Dialog key="draft" width={640} onClose={() => setDraft(null)} closeOnEscape={!busy} data-testid="skill-draft">
         <DialogHeader title={t('bots.skillLibrary.keepTitle', { skill: draft.name, version: draft.version })} description={t('bots.skillWindow.says', { text: draft.described })} />
         <DialogBody>
@@ -111,35 +114,50 @@ export function SkillLibraryDialog({ port, window: windowPort, t, onClose }: { p
       </Dialog>
     );
   }
+  // While a dialog is open on the page, its error stands in the dialog.
+  const list = (
+    <>
+      {error && !draft && <p role="alert" className="m-0 mb-3 text-[12px] text-[var(--accent-red)]">{error}</p>}
+      {skills?.length === 0 && <p className="m-0 text-[12px] text-[var(--text-muted)]">{t('bots.skillLibrary.empty')}</p>}
+      {unread > 0 && <p data-testid="library-unread" className="m-0 mb-3 text-[12px] text-[var(--text-sub)]">{t('bots.skillLibrary.unread', { n: unread })}</p>}
+      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        {(skills ?? []).map((s) => (
+          <li key={s.id} data-library-skill={s.name} className="flex flex-col gap-1.5">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="m-0 text-[13px] text-[var(--text-main)]">{s.name}<span className="text-[12px] text-[var(--text-muted)]">{` · ${s.version} · ${t('bots.skillLibrary.from', { source: s.source })}`}</span></p>
+                <p className="m-0 line-clamp-2 text-[12px] text-[var(--text-sub)]">{s.description}</p>
+                {page?.holders(s.name) && <p className="m-0 text-[12px] text-[var(--text-muted)]">{page.holders(s.name)}</p>}
+              </div>
+              <Button size="sm" variant="secondary" data-testid={`library-give-${s.name}`} disabled={busy} aria-haspopup="dialog" onClick={() => setGiving(s.id)}>{t('bots.skillLibrary.give')}</Button>
+              <button type="button" data-testid={`library-remove-${s.name}`} disabled={busy} aria-label={t('bots.skillLibrary.removeNamed', { skill: s.name })} onClick={() => setRemoving(s.id)} className={`shrink-0 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-50 ${FOCUS_RING}`}>{t('bots.memory.remove')}</button>
+            </div>
+            {removing === s.id && (
+              <InlineConfirm text={t('bots.skillLibrary.removeText')} confirmLabel={t('bots.memory.remove')} cancelLabel={t('room.hq.cancel')} busy={busy} testId="library-remove"
+                onConfirm={() => run(() => port.libraryRemove(s.id), (r) => { setSkills(r.skills); setRemoving(null); })} onCancel={() => setRemoving(null)} />
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+  const add = (
+    <>
+      <Button size="md" variant="secondary" data-testid="library-add-folder" disabled={busy} onClick={() => pick('folder')}>{t('bots.skillLibrary.addFolder')}</Button>
+      <Button size="md" variant="secondary" data-testid="library-add-file" disabled={busy} onClick={() => pick('file')}>{t('bots.skillLibrary.addFile')}</Button>
+    </>
+  );
+  if (page) return <>{list}<div className="flex flex-wrap gap-2">{add}</div>{giveWindow}{draftDialog}</>;
+  if (giveWindow) return giveWindow;
+  if (draftDialog) return draftDialog;
   return (
     <Dialog key="list" width={640} onClose={onClose} initialFocusRef={doneRef} data-testid="skill-library">
       <DialogHeader title={t('bots.skillLibrary.title')} description={t('bots.skillLibrary.hint')} />
       <DialogBody>
-        {error && <p role="alert" className="m-0 mb-3 text-[12px] text-[var(--accent-red)]">{error}</p>}
-        {skills?.length === 0 && <p className="m-0 text-[12px] text-[var(--text-muted)]">{t('bots.skillLibrary.empty')}</p>}
-        {unread > 0 && <p data-testid="library-unread" className="m-0 mb-3 text-[12px] text-[var(--text-sub)]">{t('bots.skillLibrary.unread', { n: unread })}</p>}
-        <ul className="m-0 flex list-none flex-col gap-3 p-0">
-          {(skills ?? []).map((s) => (
-            <li key={s.id} data-library-skill={s.name} className="flex flex-col gap-1.5">
-              <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="m-0 text-[13px] text-[var(--text-main)]">{s.name}<span className="text-[12px] text-[var(--text-muted)]">{` · ${s.version} · ${t('bots.skillLibrary.from', { source: s.source })}`}</span></p>
-                  <p className="m-0 line-clamp-2 text-[12px] text-[var(--text-sub)]">{s.description}</p>
-                </div>
-                <Button size="sm" variant="secondary" data-testid={`library-give-${s.name}`} disabled={busy} aria-haspopup="dialog" onClick={() => setGiving(s.id)}>{t('bots.skillLibrary.give')}</Button>
-                <button type="button" data-testid={`library-remove-${s.name}`} disabled={busy} aria-label={t('bots.skillLibrary.removeNamed', { skill: s.name })} onClick={() => setRemoving(s.id)} className={`shrink-0 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-50 ${FOCUS_RING}`}>{t('bots.memory.remove')}</button>
-              </div>
-              {removing === s.id && (
-                <InlineConfirm text={t('bots.skillLibrary.removeText')} confirmLabel={t('bots.memory.remove')} cancelLabel={t('room.hq.cancel')} busy={busy} testId="library-remove"
-                  onConfirm={() => run(() => port.libraryRemove(s.id), (r) => { setSkills(r.skills); setRemoving(null); })} onCancel={() => setRemoving(null)} />
-              )}
-            </li>
-          ))}
-        </ul>
+        {list}
       </DialogBody>
       <DialogFooter>
-        <Button size="md" variant="secondary" data-testid="library-add-folder" disabled={busy} onClick={() => pick('folder')}>{t('bots.skillLibrary.addFolder')}</Button>
-        <Button size="md" variant="secondary" data-testid="library-add-file" disabled={busy} onClick={() => pick('file')}>{t('bots.skillLibrary.addFile')}</Button>
+        {add}
         <Button ref={doneRef} size="md" variant="primary" data-testid="library-done" onClick={onClose}>{t('bots.memoryHistory.done')}</Button>
       </DialogFooter>
     </Dialog>

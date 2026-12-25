@@ -44,6 +44,8 @@ export const HERMES_MCP_MISSING_LEAD = 'Hermes did not load the wmux tools:';
  *  refuses, so an ordinary failed turn. */
 export const HERMES_TOOLS_UNREAD_LEAD = 'wmux could not read the tools of this Hermes session';
 export const HERMES_TOOLS_CHANGED_LEAD = 'Hermes offered a tool wmux does not allow:';
+/** A turn ended because the mark of its web use was not saved (webApart.ts). */
+export const HERMES_WEB_UNSAVED_LEAD = 'wmux could not save that this bot went to the web';
 /** Why a bot set to My Hermes does not run here (botEngines.ts): v1 runs
  *  on macOS and Linux. */
 export const MY_HERMES_UNAVAILABLE_MESSAGE =

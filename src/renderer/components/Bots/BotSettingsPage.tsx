@@ -23,7 +23,7 @@ import Select from '../ui/Select';
 import Switch from '../ui/Switch';
 import { FOCUS_RING } from '../focusRing';
 import { useStore } from '../../stores';
-import { BOT_JOB_MAX, BOT_NAME_MAX, isHermesEngine, isOwnHermesEngine, botTemplate } from '../../../shared/bot';
+import { BOT_JOB_MAX, BOT_NAME_MAX, botWebApart, isHermesEngine, isOwnHermesEngine, botTemplate } from '../../../shared/bot';
 import { DEFAULT_BOT_WORKER_AGENT, botWorkerAgentLabel, type BotWorkerAgentOption } from '../../../shared/botWorkerAgent';
 import type { FactoryBotPort, FactoryBotRow } from '../Room/factoryPorts';
 import BotAvatar from '../Room/BotAvatar';
@@ -40,7 +40,7 @@ import { BotSkills } from './BotSkills';
 import { BotMemory } from './BotMemory';
 import { BotConnectedFolders } from './BotConnectedFolders';
 import { BotWorkFolder } from './BotWorkFolder';
-import { BotWebHint } from './BotWebHint';
+import { BotWebHint, HermesWeb } from './BotWebHint';
 import { BotToday, blockerText, parkedText, workerTimeText } from './BotToday';
 import { botBudgetView } from './botBudgetView';
 import { CANNOT_DO_MY_HERMES, botCanDo } from './botsProfile';
@@ -436,6 +436,11 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                       <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.web.switch')}</span>
                       <Switch checked={form.web} aria-label={t('bots.web.switch')} data-testid="bot-web-switch" onCheckedChange={(v) => edit({ web: v })} />
                     </div>
+                  </Row>
+                )}
+                {isHermesEngine(bot.engine) && !isOwnHermesEngine(bot.engine) && (
+                  <Row label={t('bots.web.label')} hint={botWebApart(bot) ? <BotWebHint offer={false} hermes t={t} /> : t('bots.web.hermes.hint')} testId="web">
+                    <HermesWeb botId={bot.id} apart={botWebApart(bot)} update={update} t={t} />
                   </Row>
                 )}
                 <LookRows botId={bot.id} t={t} />

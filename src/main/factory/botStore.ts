@@ -56,7 +56,7 @@ import {
   isBotRole,
   isBotTemplate,
   normalizeBotJob,
-  botEngineGatesTools,
+  botEngineGatesTools, botWebApart,
   isOwnHermesEngine,
   normalizeBotName,
   storedBotName,
@@ -73,6 +73,7 @@ import {
   HERMES_BOT_ENGINE,
   MY_HERMES_DEFAULT_PROFILE,
   identityHueIndexes,
+  isHermesEngine,
   isHermesProfileName,
   isIdentitySlot,
   myHermesEngine,
@@ -811,9 +812,10 @@ export class BotStore implements BotDirectoryApi {
       name,
       ...(job ? { job } : {}),
       engine,
-      // Search the web is on for a new bot on Claude (botWeb.ts), not for one
+      // Search the web is on for a new bot on Claude (botWeb.ts), and what a
+      // new one on Hermes reads there is kept apart (webApart.ts); not for one
       // added from a file or another app: its owner turns it on.
-      ...(engine.kind === 'claude-sdk' && input.fromFile !== true && input.importedFrom === undefined ? { web: true as const } : {}),
+      ...((engine.kind === 'claude-sdk' || botWebApart({ engine, web: true })) && input.fromFile !== true && input.importedFrom === undefined ? { web: true as const } : {}),
       ...(workerAgent ? { workerAgent: { ...workerAgent } } : {}),
       triggers,
       budget,
@@ -872,6 +874,13 @@ export class BotStore implements BotDirectoryApi {
       const inUse = this.ownHermesRefusal(engine, botId);
       if (inUse) return refuse('invalid_argument', inUse);
       next.engine = engine;
+      // `web` says two things: on Claude the owner's search switch, on wmux's
+      // Hermes that its web use is marked. A bot that moves to Hermes is
+      // marked as a new one is; one that leaves it has search off until its
+      // owner turns it on.
+      const onHermes = (e: BotEngine): boolean => isHermesEngine(e) && !isOwnHermesEngine(e);
+      if (!onHermes(cur.engine) && onHermes(engine)) next.web = true;
+      else if (onHermes(cur.engine) && !onHermes(engine)) delete next.web;
     }
     if (patch.workerAgent !== undefined) {
       if (patch.workerAgent === null) {
@@ -941,6 +950,8 @@ export class BotStore implements BotDirectoryApi {
     }
     if (patch.web !== undefined) {
       if (typeof patch.web !== 'boolean') return refuse('invalid_argument', 'web must be true or false');
+      // Hermes would search on all the same: only the mark would go.
+      if (!patch.web && botWebApart(next)) return refuse('invalid_argument', 'wmux cannot turn a Hermes bot\'s web search off, and goes on marking what it reads there');
       if (patch.web) next.web = true;
       else delete next.web;
     }

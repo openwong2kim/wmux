@@ -66,6 +66,7 @@ export const BOT_SKILL_IPC = {
   /** The owner's own skills (main/factory/skillLibrary.ts): the list, one
    *  read from a file or folder they pick (SkillPickRequest → SkillPickResult),
    *  kept (SkillKeepRequest), or removed ({id}). */
+  overview: 'factory:skill:overview',
   library: 'factory:skill:library',
   libraryPick: 'factory:skill:library-pick',
   libraryKeep: 'factory:skill:library-keep',
@@ -186,6 +187,7 @@ export const SKILL_CARD_LINES = {
   template: 'This skill comes with the recipe you picked. Nothing loads until you approve it.',
   everyday: 'You picked this skill for the bot. Nothing loads until you approve it.',
   ownerAsked: 'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
+  partly: 'The bot read only the first part of a page in this conversation: wmux gives it the start of a long page. If the skill is from that page, it may miss the rest.',
 } as const;
 
 /** The window a long skill is approved in (main/factory/skillReviews.ts). */
@@ -193,6 +195,11 @@ export const SKILL_WINDOW_LIMITS = {
   /** Long proposals one bot may have waiting. */
   WAITING_PER_BOT: 5,
   WAITING_TTL_MS: 24 * 3600_000,
+  /** Body and references together of a proposal that came from outside: what
+   *  the owner is to read to its end. */
+  OUTSIDE_BYTES_MAX: 32 * 1024,
+  /** Lines worth a look named in a window. */
+  LINES_MAX: 40,
   /** A decided one's record (no text). */
   RETAIN_MS: 30 * 24 * 3600_000,
   /** How long an open window may be decided. */
@@ -206,8 +213,9 @@ export const SKILL_WINDOW_LIMITS = {
 export interface SkillReviewView { id: string; name: string; version: string; description: string; at: number; }
 
 /** `review`: a waiting proposal. `give`: a skill the bot has, for other bots.
- *  `back`: the version it had before. `library`: one of the owner's own. */
-export type SkillWindowOpenRequest = { kind: 'review' | 'library'; id: string } | { kind: 'give' | 'back'; botId: string; name: string };
+ *  `back`: the version it had before. `library`: one of the owner's own.
+ *  `ready`: one that comes with wmux, in the app's language. */
+export type SkillWindowOpenRequest = { kind: 'review' | 'library'; id: string } | { kind: 'ready'; name: string; locale: string } | { kind: 'give' | 'back'; botId: string; name: string };
 /** A bot the skill can go to, and what it has of that name now. `waits`: the
  *  version of a proposal of its own that waits, which the press drops. */
 export interface SkillWindowBot { botId: string; name: string; has?: string; same?: true; changed?: true; waits?: string; }
@@ -225,9 +233,21 @@ export interface SkillWindowView {
   reason?: string;
   /** The file or folder it was read from: text from outside. */
   source?: string;
+  /** The text is one that comes with wmux: shown under its title. */
+  ready?: true;
   /** `outside`: it came with a file, from another app, or was asked for in a
    *  conversation that had read outside text. `unknown`: no record is left. */
   origin?: 'outside' | 'unknown';
+  /** The owner's message a proposal from outside was asked for in: it shows
+   *  that they wrote, not that they asked for this. */
+  asked?: string;
+  /** Pages the bot read only the start of before it wrote this. */
+  partly?: string[];
+  /** With origin `outside`, read to its end before the press: each file is
+   *  scrolled through, and these lines come first. */
+  lines?: SkillWindowLine[];
+  /** How many more such lines there are than `lines` names. */
+  moreLines?: number;
   /** `back`: the other bots that still have the version being left. */
   stillHave?: string[];
   /** Every file whole: SKILL.md first, then its references. */
@@ -236,6 +256,9 @@ export interface SkillWindowView {
   diff?: string;
   bots: SkillWindowBot[];
 }
+/** A line of a text from outside that is worth a look before the rest.
+ *  `steers`: it reads like an order to the bot itself (memoryGuard.ts). */
+export interface SkillWindowLine { file: string; line: number; kind: 'pipe-to-shell' | 'sudo' | 'sends-file' | 'steers'; }
 export type SkillWindowOpenResult = { ok: true; window: SkillWindowView } | { ok: false; error: string };
 /** `botIds`: every bot the owner ticked; none with `deny`, which turns a
  *  proposal down. */
@@ -348,3 +371,17 @@ export function skillVersionNewer(a: string, b: string): boolean {
   }
   return false;
 }
+
+/** Every bot's approved skills as recorded, for the Skills page: their files
+ *  are not read, so one changed on disk shows only in the bot's settings. */
+export interface BotSkillsOverview {
+  botId: string;
+  name: string;
+  /** `ready`: the text is one that comes with wmux. */
+  skills: Array<{ name: string; version: string; ready?: true }>;
+}
+
+export type SkillOverviewResult = { ok: true; bots: BotSkillsOverview[] } | { ok: false; error: string };
+
+/** Above this many the Skills page advises fewer. */
+export const SKILLS_PER_BOT_ADVISED = 15;

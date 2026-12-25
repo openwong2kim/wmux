@@ -5387,6 +5387,12 @@ worded (the values listed); a value not listed means the English `title`.
 | `bot.signedOut` | `bot` string | `{bot} is signed out of Claude` | Its sign-in ran out; signing in again fixes it (on the computer). |
 | `task.done` | `title` string | `Task done: {title}` | — |
 | `task.reported` | `title` string | `Task reported · in review: {title}` | — |
+| `task.apart` | `title` string | `"{title}": its worker's report is on this card. This bot goes to the web by itself, so it was not given it.` | A task that used a signed-in connection, of a bot whose own web use is marked. The card's body is the report; the bot never sees it. Files of the report follow on a card of the bot's in the same thread. |
+| `task.apartEmpty` | `title` string | `"{title}": its worker wrote no report. This bot goes to the web by itself, so it was not told.` | As `task.apart`, with no report to show. |
+| `task.apartWaiting` | `title` string | `"{title}": its worker is waiting for an answer. This bot goes to the web by itself, so it was not told. Answer in the worker's pane.` | As `task.apart`; the body is the worker's question. |
+| `task.apartUnknown` | — | `This bot was not told of some of its work: wmux could not check whether it used a signed-in connection. Look at its workers.` | — |
+| `wake.apart` | `bot` string | `{bot} was not sent this: its conversation may hold signed-in data, and it goes to the web by itself. Start a new conversation with it.` | The body, when there is one, is what it was not told. |
+| `routine.workersDropped` | `bot` string | `{bot} did not start the workers that were waiting for a free slot: their routine was paused or removed.` | — |
 | `task.failed` | `title` string | `Task failed: {title}` | — |
 | `task.cancelled` | `title` string | `Task cancelled: {title}` | — |
 | `task.stoppedByOwner` | `title` string | `Task cancelled · stopped by owner: {title}` | — |
