@@ -12,7 +12,6 @@ import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type Bot
 import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from '../engineError';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { appRequestTurn } from '../../pipe/handlers/botSecret.rpc';
-import { setWakeTaint } from '../wakeTaint';
 import { BotStore, botsFilePath } from '../botStore';
 import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
 import { WakeQueue, currentWakeItem, setWakeQueue, wakeQueuePath } from '../wakeQueue';
@@ -443,6 +442,8 @@ describe('BotRuntime', () => {
         expect(prompt).toContain('folder_propose');
         expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
         expect([conversationNoted(id, 'connectedRead'), conversationNoted(id, 'noSearch')]).toEqual([true, true]);
+        // By its name, so a card that asks says which.
+        expect(conversationFolders(id)).toEqual(['/d']);
         // The wake is clean, so it reads the folder and proposes ...
         expect(runningWakeReads(id)).not.toBeNull();
         expect(runningWakeWrites(id)).toMatchObject({ outside: true, routine: true });
