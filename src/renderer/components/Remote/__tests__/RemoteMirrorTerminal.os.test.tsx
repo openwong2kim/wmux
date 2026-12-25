@@ -254,6 +254,25 @@ describe('RemoteMirrorTerminal', () => {
     unmount();
   });
 
+  it('resizes by ConPTY\'s rules only for a pane that runs on it', () => {
+    const { unmount } = render(<RemoteMirrorTerminal attachId="a1" />);
+    const term = termInstances[0];
+    const before = { ...term.options };
+    act(() => {
+      metaHandlers.forEach((h) => h({ attachId: 'a1', cols: 80, rows: 24, snapshotB64: btoa('$ ') }));
+      resizeHandlers.forEach((h) => h({ attachId: 'a1', cols: 40, rows: 24 }));
+    });
+    // macOS, Linux, or a host too old to say: the terminal stays as it was built.
+    expect(term.options.windowsPty).toBeUndefined();
+    expect(term.options.reflowCursorLine).toBeUndefined();
+    expect(Object.keys(term.options)).toEqual(Object.keys(before));
+
+    const windowsPty = { backend: 'conpty', buildNumber: 22621 };
+    act(() => resizeHandlers.forEach((h) => h({ attachId: 'a1', cols: 60, rows: 24, windowsPty })));
+    expect(term.options).toMatchObject({ windowsPty, reflowCursorLine: true });
+    unmount();
+  });
+
   // #1271: without a linkHandler xterm falls back to window.open(about:blank),
   // which Electron denies, so a confirmed OSC 8 click did nothing.
   describe('OSC 8 link handler', () => {

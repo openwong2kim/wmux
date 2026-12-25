@@ -27,6 +27,7 @@ import { createOsc52Handler } from '../../utils/osc52Clipboard';
 import { gateUserInput, type UserInputTerminal } from '../../../shared/terminal/userInputGate';
 import { installShellPromptModeReset, shellPromptModeResetFor } from '../../../shared/terminal/shellPromptModeReset';
 import { holdNewXtermReplies } from '../../../shared/terminal/replyParity';
+import { applyConptyMode } from '../../../shared/terminal/conptyReflow';
 import { fitsHeld, onFitsReleased } from '../../utils/layoutTransitionGate';
 import type { RemoteSendSource } from '../../../shared/remoteUpload';
 import { toPlatformClipboardText } from '../../../shared/clipboardText';
@@ -1087,6 +1088,7 @@ export default function RemoteMirrorTerminal({ attachId, error, insecureTranspor
       term.reset();
       // #1794: a new stream starts here; the prompt-mode guard forgets the old one.
       shellPromptModeResetFor(term)?.reset();
+      applyConptyMode(term, e.windowsPty);
       term.resize(e.cols, e.rows);
       // A fresh attach or a reconnect: the grid is new information, so the box
       // gets one decision against it. (A grant arrives as onPaneResize, below,
@@ -1133,6 +1135,7 @@ export default function RemoteMirrorTerminal({ attachId, error, insecureTranspor
       if (e.attachId !== attachId) return;
       const term = termRef.current;
       const before = term ? `${term.cols}x${term.rows}` : '';
+      if (term) applyConptyMode(term, e.windowsPty);
       term?.resize(e.cols, e.rows);
       const grid = `${e.cols}x${e.rows}`;
       // A missed meta (a viewer that joined late) must not block requests

@@ -3242,13 +3242,13 @@ document.addEventListener('DOMContentLoaded', () => {
     ipcRenderer.invoke(IPC.REMOTE_PANE_RESIZE_REQUEST, attachId, cols, rows) as Promise<
       { ok: true; cols: number; rows: number } | { ok: false; reason: string }
     >,
-  onPaneMeta: (callback: (e: { attachId: string; cols: number; rows: number; snapshotB64: string; truncated?: boolean; omittedBytes?: number }) => void) => {
-    const listener = (_event: unknown, payload: { attachId: string; cols: number; rows: number; snapshotB64: string; truncated?: boolean; omittedBytes?: number }) => callback(payload);
+  onPaneMeta: (callback: (e: { attachId: string; cols: number; rows: number; snapshotB64: string; truncated?: boolean; omittedBytes?: number; windowsPty?: import('../shared/conptyWindows').XtermWindowsPty }) => void) => {
+    const listener = (_event: unknown, payload: { attachId: string; cols: number; rows: number; snapshotB64: string; truncated?: boolean; omittedBytes?: number; windowsPty?: import('../shared/conptyWindows').XtermWindowsPty }) => callback(payload);
     ipcRenderer.on(IPC.REMOTE_PANE_META, listener);
     return () => { ipcRenderer.removeListener(IPC.REMOTE_PANE_META, listener); };
   },
-  onPaneResize: (callback: (e: { attachId: string; cols: number; rows: number }) => void) => {
-    const listener = (_event: unknown, payload: { attachId: string; cols: number; rows: number }) => callback(payload);
+  onPaneResize: (callback: (e: { attachId: string; cols: number; rows: number; windowsPty?: import('../shared/conptyWindows').XtermWindowsPty }) => void) => {
+    const listener = (_event: unknown, payload: { attachId: string; cols: number; rows: number; windowsPty?: import('../shared/conptyWindows').XtermWindowsPty }) => callback(payload);
     ipcRenderer.on(IPC.REMOTE_PANE_RESIZE, listener);
     return () => { ipcRenderer.removeListener(IPC.REMOTE_PANE_RESIZE, listener); };
   },

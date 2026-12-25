@@ -3,7 +3,7 @@
  * port of ConPTY's own rewrap: Windows Terminal release-1.25,
  * src/buffer/out/textBuffer.cpp `TextBuffer::Reflow`.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Terminal } from '@xterm/headless';
 import { Terminal as WindowTerminal } from '@xterm/xterm';
 import { applyUnicodeWidthModel } from '../../terminalUnicode';
@@ -299,6 +299,34 @@ describe('a ConPTY pane that changes its width', () => {
     const before = screen(t);
     await write(t, '\x1b[6n');
     expect(screen(t)).toEqual(before);
+  });
+
+  it.each([['before', 1], ['after', 2]])('a throw inside the rule, %s xterm\'s own resize, still leaves a pane of the new width', async (when, nth) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const t = terminal(60, 6);
+      await write(t, `${'output\r\n'.repeat(12)}${PROMPT}`);
+      const buffer = (t as unknown as { _core: { buffers: { normal: { _cols: number; lines: { get(i: number): unknown } } } } })._core.buffers.normal;
+      const get = buffer.lines.get;
+      let thrown = 0;
+      Object.defineProperty(buffer.lines, 'get', { configurable: true, writable: true, value(this: unknown, i: number) {
+        // The rule's first look at the lines, or its first one at the new width.
+        if (!thrown && (nth === 1 || buffer._cols === 23)) { thrown++; throw new Error('inside the rule'); }
+        return get.call(buffer.lines, i);
+      } });
+      t.resize(23, 6);
+      expect(thrown, when).toBe(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const b = t.buffer.active;
+      expect([t.cols, t.rows, b.length - b.baseY]).toEqual([23, 6, 6]);
+      expect(b.getLine(b.baseY)?.length).toBe(23);
+      expect(b.cursorX).toBeLessThanOrEqual(23);
+      expect(b.cursorY).toBeLessThan(6);
+      await write(t, 'typed\r\nout');
+      t.resize(50, 9); // and the rule works again
+      expect(text(screen(t)).join('')).toContain('out');
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally { warn.mockRestore(); }
   });
 
   it('leaves the alternate screen and every other terminal alone', async () => {
