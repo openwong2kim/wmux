@@ -9,9 +9,10 @@
  * taking a new one, and a release is always allowed. The pipe counts a hold
  * only when the PTY took it.
  *
- * What this protects is the daemon: its socket queue to main and the reads
- * that fill it. main forwards what it reads to the renderer without waiting,
- * so a slow renderer is not held back by this.
+ * What it bounds directly is the daemon: its socket queue to main and the
+ * reads that fill it. main stops reading a pane whose renderer lags
+ * (main/ipc/handlers/rendererOutputFlow.ts), so a slow renderer fills that
+ * queue too and is held back by the same hold.
  */
 import crypto from 'node:crypto';
 import type { TerminalPty } from '../shared/terminalPty';

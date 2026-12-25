@@ -9191,11 +9191,11 @@ function wireEvents(
       log('warn', `session:died data-listener cleanup failed for ${payload.id}:`, err);
     }
 
-    // Clean up session pipe
+    // Clean up session pipe. What it still queues is the session's last output.
     try {
       const pipe = sessionPipes.get(payload.id);
       if (pipe) {
-        pipe.stop().catch(() => undefined);
+        pipe.stop({ flush: true }).catch(() => undefined);
         sessionPipes.delete(payload.id);
       }
     } catch (err) {

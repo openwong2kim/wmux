@@ -69,6 +69,7 @@ import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
 import { scheduleInitialCommand } from './scheduleInitialCommand';
 import { reconnectSessionPipe } from './reconnectSessionPipe';
+import { RendererOutputFlow } from './rendererOutputFlow';
 import { createReplayResetGate } from './replayResetGate';
 import { createResyncNeededHandler, createSessionResync, type SessionResync } from './sessionResync';
 import { verifyLaunchLine, type LaunchLineRead } from './verifyLaunchLine';
@@ -852,6 +853,9 @@ export function missingCwdResult(resolution: ResolvedPtyCwd): { missingCwd?: str
   return resolution.missingCwd && !resolution.safeCwd ? { missingCwd: resolution.missingCwd } : {};
 }
 
+/** How long an exit waits for the output a lagging renderer left in the session's pipe. */
+const EXIT_OUTPUT_DRAIN_MS = 1_000;
+
 // Per main process, across handler registrations (daemon generations): a
 // second ring flush of a session reaches the renderer reset-led, so it
 // repaints the pane instead of repeating it (replayResetGate.ts).
@@ -963,7 +967,25 @@ export function registerPTYHandlers(
     const win = getWindow?.();
     if (win && !win.isDestroyed()) {
       win.webContents.send(IPC.PTY_DATA, sessionId, text, replay);
+      if (!replay) outputFlow?.sent(sessionId, text.length);
     }
+  });
+
+  // Live output the renderer has not finished with: past a bound, main stops
+  // reading the session's pipe, and the daemon's own hold stops the PTY.
+  const outputFlow = useDaemon && daemonClient
+    ? new RendererOutputFlow({
+      setReadPaused: (sessionId, paused) => daemonClient.setSessionReadPaused(sessionId, paused),
+      log: (line) => console.warn(line),
+    })
+    : null;
+  const onSessionPipeOpen = (sessionId: string): void => outputFlow?.reset(sessionId);
+  daemonClient?.on('session-pipe:open', onSessionPipeOpen);
+  ipcMain.removeAllListeners(IPC.PTY_OUTPUT_ACK);
+  ipcMain.on(IPC.PTY_OUTPUT_ACK, (_event: Electron.IpcMainEvent, id: unknown, chars: unknown) => {
+    if (typeof id !== 'string' || typeof chars !== 'number') return;
+    if (id === '') outputFlow?.pageReady();
+    else outputFlow?.acked(id, chars);
   });
 
   // Forward daemon flush-complete events to the renderer so useTerminal can
@@ -2115,6 +2137,7 @@ export function registerPTYHandlers(
       // Drop the data forwarding listener for this session so a future
       // create or reconnect doesn't pile new listeners on top of dead ones.
       clearSessionDataListener(id);
+      outputFlow?.reset(id);
       // Prune this session's pid-map anchor. destroySession emits
       // session:destroyed (not session:died), so onDaemonSessionDied never
       // fires for an explicit close — without this, every pane/workspace
@@ -2650,7 +2673,7 @@ export function registerPTYHandlers(
   // Listen for daemon session:died events and forward to renderer
   let onDaemonSessionDied: ((payload: { sessionId: string; exitCode: number | null; signal?: number }) => void) | null = null;
   if (useDaemon && daemonClient) {
-    onDaemonSessionDied = (payload: { sessionId: string; exitCode: number | null; signal?: number }) => {
+    const finishSessionDied = (payload: { sessionId: string; exitCode: number | null; signal?: number }) => {
       // P1-3 ordering rule: drain buffered output before the exit marker so
       // the shell's final lines land ahead of "[Process exited...]" (same
       // drain-before-exit contract as local-mode PTYBridge).
@@ -2673,6 +2696,14 @@ export function registerPTYHandlers(
       forgetPaneFenceSession(payload.sessionId);
       // #3049 — nor is a dead one; a pane recreated in its place records itself.
       getUserShellRecord(app.getPath('userData')).remove(payload.sessionId);
+    };
+    onDaemonSessionDied = (payload) => {
+      // The renderer was behind when the program ended: its last output is
+      // still in the pipe, and goes ahead of the exit marker.
+      const lagging = outputFlow?.isLagging(payload.sessionId) === true;
+      outputFlow?.reset(payload.sessionId);
+      if (!lagging) { finishSessionDied(payload); return; }
+      void daemonClient.drainSessionPipe(payload.sessionId, EXIT_OUTPUT_DRAIN_MS).then(() => finishSessionDied(payload));
     };
     daemonClient.on('session:died', onDaemonSessionDied);
   }
@@ -2796,6 +2827,9 @@ export function registerPTYHandlers(
       // owns the window, then stop batching — a re-registered handler gets a
       // fresh batcher, so generations can never interleave.
       dataBatcher.dispose();
+      outputFlow?.dispose();
+      daemonClient.removeListener('session-pipe:open', onSessionPipeOpen);
+      ipcMain.removeAllListeners(IPC.PTY_OUTPUT_ACK);
       // Detach the single shared 'session:data' listener and drop the dispatch
       // map — the next generation installs its own onto the new DaemonClient.
       if (sessionDataDispatcher) {
