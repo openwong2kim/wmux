@@ -51,6 +51,7 @@ SetForegroundWindow
 GetGUIThreadInfo
 GetAncestor
 WindowFromPoint
+FindWindowEx
 GetWindowRect
 GetCursorPos
 SetCursorPos

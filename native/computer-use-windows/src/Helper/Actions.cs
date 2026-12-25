@@ -590,7 +590,7 @@ internal static unsafe class Actions
         {
             return pressed;
         }
-        if (type != 50002 /* CheckBox */)
+        if (type != 50002 /* CheckBox */ && !IsFileRow(el, type))
         {
             var invoke = (IUIAutomationInvokePattern*)Pattern(el, Uia.InvokePattern, IUIAutomationInvokePattern.IID_Guid);
             if (invoke != null)
@@ -687,6 +687,136 @@ internal static unsafe class Actions
             }
         }
         return null;
+    }
+
+    /// <summary>A file or folder that Invoke would open (Core Background.InvokeOpensItem).</summary>
+    private static bool IsFileRow(IUIAutomationElement* el, int type)
+    {
+        if (!Tree.IsRow(ControlTypes.Name(type))) return false;
+        try
+        {
+            var list = Uia.WindowOf(el);
+            return list != HWND.Null && Background.InvokeOpensItem(Win.ClassName(list));
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Invoke on a row; false when the row has none and nothing was sent.</summary>
+    private static bool OpenRow(ControlTarget target, IUIAutomationElement* el)
+    {
+        var invoke = (IUIAutomationInvokePattern*)Pattern(el, Uia.InvokePattern, IUIAutomationInvokePattern.IID_Guid);
+        if (invoke == null) return false;
+        try
+        {
+            Focus.RequireSemantic(target, el, refuseForeground: true);
+            Input.CountSemantic();
+            invoke->Invoke();
+            GiveBack.CallDone();
+            return true;
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            EndIfAmbiguous(e, "Invoke");
+            return false;
+        }
+        finally
+        {
+            invoke->Release();
+        }
+    }
+
+    private readonly record struct RowSpot(double X, double Y, HWND List)
+    {
+        /// <summary>Whether the list itself is at the point: not what covers it, nor what lies under a dropdown that closed.</summary>
+        public void Require()
+        {
+            var hit = PInvoke.WindowFromPoint(new System.Drawing.Point((int)Math.Round(X), (int)Math.Round(Y)));
+            if (hit != List) throw new HelperError("window_not_focused", "something else is at that row now; nothing was clicked. Call getAppState again");
+        }
+    }
+
+    /// <summary>
+    /// Where to click a row of a list whose rows take Invoke for a double
+    /// click (Core Background.InvokeIsDoubleClick): on what shows of it, and
+    /// where the list takes a click for the row. Null for anything else, also
+    /// when it cannot be told what it is.
+    /// </summary>
+    private static RowSpot? RowPoint(IUIAutomationElement* el)
+    {
+        const uint LvmGetExtendedStyle = 0x1037, LvsTypeMask = 3, LvsReport = 1, LvsExCheckBoxes = 4, LvsExFullRowSelect = 0x20;
+        Rect frame;
+        HWND list;
+        string className;
+        try
+        {
+            if (!Tree.IsRow(ControlTypes.Name((int)el->CurrentControlType))) return null;
+            list = Uia.WindowOf(el);
+            className = list == HWND.Null ? "" : Win.ClassName(list);
+            if (!Background.InvokeIsDoubleClick(className)) return null;
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return null;
+        }
+        try
+        {
+            frame = Uia.ToRect(el->CurrentBoundingRectangle);
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            // Known to be such a row: never on to Invoke.
+            throw new HelperError("element_stale", "that row could not be read any more; nothing was clicked. Call getAppState again");
+        }
+        if (!PInvoke.IsWindowVisible(list)) throw new HelperError("element_stale", "that list is closed now; nothing was clicked. Open it and call getAppState again");
+        var seen = frame.Intersection(RowsArea(list));
+        if (seen.IsEmpty) throw new HelperError("action_not_supported", "that row is out of view in its list now; scroll the list and call getAppState again");
+        double x = seen.X + seen.Width / 2;
+        if (Background.IsListView(className) && ((uint)PInvoke.GetWindowLongPtr(list, WINDOW_LONG_PTR_INDEX.GWL_STYLE) & LvsTypeMask) == LvsReport)
+        {
+            nuint styles = 0;
+            if (PInvoke.SendMessageTimeout(list, LvmGetExtendedStyle, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, 500, &styles) == 0)
+            {
+                throw new HelperError("timeout", "the list did not answer in time; nothing was clicked");
+            }
+            if ((styles & LvsExFullRowSelect) == 0)
+            {
+                // Only the icon and the label of the first column take the click; a check box before them would be ticked.
+                x = frame.X + ((styles & LvsExCheckBoxes) != 0 ? 28 : 8) * PInvoke.GetDpiForWindow(list) / 96.0;
+                if (x < seen.X || x >= seen.Right) throw new HelperError("action_not_supported", "the start of that row, which takes the click, is out of view; scroll the list sideways and call getAppState again");
+            }
+        }
+        double y = seen.Y + seen.Height / 2;
+        Wire.Log($"click: a row at {frame.X},{frame.Y} {frame.Width}x{frame.Height}, clicked at {x},{y}");
+        return new RowSpot(x, y, list);
+    }
+
+    /// <summary>Where a list shows its rows: inside its borders and scroll bars, below its column header, and not beyond the windows it is in.</summary>
+    private static Rect RowsArea(HWND list)
+    {
+        static Rect Client(HWND hwnd)
+        {
+            var origin = new System.Drawing.Point(0, 0);
+            if (!PInvoke.GetClientRect(hwnd, out var r) || !PInvoke.ClientToScreen(hwnd, &origin)) return new Rect(0, 0, 0, 0);
+            return new Rect(origin.X, origin.Y, r.right, r.bottom);
+        }
+        var area = Client(list);
+        var header = PInvoke.FindWindowEx(list, HWND.Null, "SysHeader32", null);
+        if (header != HWND.Null && PInvoke.IsWindowVisible(header))
+        {
+            double top = Math.Max(area.Y, Win.WindowRect(header).Bottom);
+            area = new Rect(area.X, top, area.Width, area.Bottom - top);
+        }
+        var root = Win.Root(list);
+        for (var at = list; at != root;)
+        {
+            at = PInvoke.GetAncestor(at, GET_ANCESTOR_FLAGS.GA_PARENT);
+            if (at == HWND.Null) break;
+            area = area.Intersection(Client(at));
+        }
+        return area;
     }
 
     /// <summary>
@@ -827,7 +957,24 @@ internal static unsafe class Actions
         // that way's own probe starts after the change, so it is said here.
         bool ladderRaised = false;
         bool postedForPattern = false;
-        if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
+        var row = element == 0 ? null : RowPoint((IUIAutomationElement*)element);
+        if (row is { } spot)
+        {
+            // Never Invoke for a single click: Background.InvokeIsDoubleClick.
+            (x, y) = (spot.X, spot.Y);
+            if (refuse)
+            {
+                // Without the front, opening is what is left, and only where the window has it already.
+                if (button == 0 && mods.Count == 0 && count == 2 && Allowance(p).Toolkits && Focus.InFront(target) && OpenRow(target, (IUIAutomationElement*)element))
+                {
+                    BackgroundInput.ForgetClick(target);
+                    Overlay.Press(marker.Id, x, y);
+                    return Result("accessibility", false, "background", "opened through accessibility (Invoke), which these lists take for a double click");
+                }
+                throw new HelperError("needs_foreground", $"this needs real input ({Background.RowNeedsRealClick(Win.ClassName(spot.List), button == 0)}); nothing was sent");
+            }
+        }
+        else if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
         {
             bool frontBefore = Focus.InFront(target);
             (string Note, bool Verified)? pressed;
@@ -866,8 +1013,8 @@ internal static unsafe class Actions
         {
             // Background first; RequirePointer (which may raise the window) only on the real-input path.
             Input.ThrowIfStopping();
-            var posted = BackgroundInput.Click(target, x, y, button, count, mods.Count, Allowance(p));
-            if (AfterBackground("click", posted, refuse, sentAtStart, target) is { } result)
+            // Never posted for a row: these lists take no posted click, and what lies over one might.
+            if (row == null && AfterBackground("click", BackgroundInput.Click(target, x, y, button, count, mods.Count, Allowance(p)), refuse, sentAtStart, target) is { } result)
             {
                 Overlay.Press(marker.Id, x, y);
                 if (postedForPattern && result["delivery"]?.GetValue<string>() == "background" && result["note"] is null)
@@ -881,10 +1028,11 @@ internal static unsafe class Actions
                 }
                 return result;
             }
+            if (row != null) BackgroundInput.ForgetClick(target);
             // Real input: a ring where the user's own pointer goes.
             var preflight = Focus.RequirePointer(target, x, y);
             Overlay.Show(marker, MarkerVerb.Clicking, target, (x, y), realInput: true);
-            Input.Click(x, y, button, count, mods, preflight);
+            Input.Click(x, y, button, count, mods, row is { } at ? () => { preflight(); at.Require(); } : preflight);
             Overlay.Press(marker.Id, x, y);
             return Result("synthetic", false, "foreground");
         }

@@ -378,6 +378,13 @@ internal static unsafe class Uia
     /// </summary>
     public static HWND TopWindowOf(IUIAutomationElement* el)
     {
+        var hwnd = WindowOf(el);
+        return hwnd == HWND.Null ? hwnd : Win.Root(hwnd);
+    }
+
+    /// <summary>The window the element is drawn in: its own, or that of the nearest parent that has one.</summary>
+    public static HWND WindowOf(IUIAutomationElement* el)
+    {
         el->AddRef();
         var current = el;
         try
@@ -385,7 +392,7 @@ internal static unsafe class Uia
             for (int depth = 0; depth < 64 && current != null; depth++)
             {
                 var hwnd = current->CurrentNativeWindowHandle;
-                if (hwnd != HWND.Null) return Win.Root(hwnd);
+                if (hwnd != HWND.Null) return hwnd;
                 var parent = RawWalker->GetParentElement(current);
                 current->Release();
                 current = parent;

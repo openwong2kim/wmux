@@ -652,6 +652,23 @@ the app. It is left out while another agent works in the window.
   modal dialog, say) ends the action saying it may have taken effect; the
   helper falls back to another pattern or a synthetic click only when the
   pattern is absent or certainly did not run.
+- A row of a list box or a list view (`ListBox`, `ComboLBox`,
+  `SysListView32`, also WinForms' ones) gets no accessibility call for a
+  click by index (Core `Background.InvokeIsDoubleClick`): Invoke is a double
+  click there. Measured on a Windows Server 2025 runner, December 2026, by
+  what the program was told: MFC list box "chosen, double click"; MFC list
+  view "chosen, click, double click, activate"; WinForms list box "click,
+  chosen, double click"; WinForms list view "chosen, activate".
+  SelectionItem changes a list box without telling its program. So the click
+  is real input on what shows of the row inside its list, and only if the
+  list itself is at that point. In a details view without full-row select
+  it goes to the start of the row, as only the icon and label there take it.
+  Without the front (`neverFront`) a single click is refused and the answer
+  says what works; `clickCount: 2` goes through Invoke while the list's
+  window is in front.
+- A file or folder in Explorer, and in the open and save dialogs
+  (`DirectUIHWND`), skips Invoke too, which opens it, and is chosen through
+  SelectionItem (Core `Background.InvokeOpensItem`).
 - Foreground: the helper never uses `AttachThreadInput` or Alt-key tricks to
   take the foreground. A covered pointer target gets one UIA focus request;
   if the window still is not in front, the answer is `window_not_focused`.
