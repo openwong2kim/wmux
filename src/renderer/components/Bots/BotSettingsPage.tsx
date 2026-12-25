@@ -13,6 +13,7 @@
 // New conversation, Stop, Delete bot) act at once, as they always have.
 // Leaving with unsaved changes asks first (BotsPage holds the ask).
 
+import { SavedFromLine } from './SavedFromLine';
 import BotHandedPanes from './BotHandedPanes';
 import { BotLookAroundRows, useLookAround } from './BotLookAround';
 import { BotExportRow, BotFirstOnConfirm } from './BotPackageDialogs';
@@ -200,7 +201,9 @@ function useTrustedAuthors(read: boolean): string[] | null {
   return list;
 }
 
-export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort, readOnly = false, onBack, onDirtyChange, leaveAsk, pickFolder = pickFolderDialog }: {
+export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, stopPort, readOnly = false, onBack, onDirtyChange, leaveAsk, pickFolder = pickFolderDialog }: {
+  /** The section to open at. */
+  openAt?: { section?: BotSettingsSection; nonce: number } | null;
   row: FactoryBotRow;
   /** Its live workers (the strip's count and the profile's Today). */
   workers: readonly BotWorker[];
@@ -300,6 +303,12 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
     }
   };
 
+  // A link may lead to one section (an approval card's "Open its memory").
+  useEffect(() => {
+    if (openAt?.section) goTo(openAt.section, 'auto');
+  // Once, for each time it is asked.
+  }, [openAt]);
+
   // The nav marks the section at the top of the scroll; a click scrolls to it.
   const onScroll = () => {
     const el = scrollRef.current;
@@ -314,9 +323,9 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
     }
     setActive(current);
   };
-  const goTo = (s: BotSettingsSection) => {
+  const goTo = (s: BotSettingsSection, behavior: ScrollBehavior = 'smooth') => {
     setActive(s);
-    scrollRef.current?.querySelector<HTMLElement>(`[data-bot-settings-section="${s}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    scrollRef.current?.querySelector<HTMLElement>(`[data-bot-settings-section="${s}"]`)?.scrollIntoView({ block: 'start', behavior });
   };
 
   const shownAvatar = form.picture === undefined ? bot.avatar : form.picture ?? undefined;
@@ -387,6 +396,7 @@ export function BotSettingsPage({ row, workers, workspaceName, t, port, stopPort
                   onKeyDown={(e) => e.stopPropagation()}
                   className={`w-full rounded-[6px] border border-[var(--line)] focus:border-[var(--line-strong)] bg-transparent px-2 py-1.5 text-[13px] text-[var(--text-main)] outline-none ${FOCUS_RING}`}
                 />
+                {bot.job && <SavedFromLine botId={id} texts={[bot.job]} t={t} disabled={readOnly || form.job !== bot.job} />}
               </Row>
               <Row label={t('botsPage.profile.workspace')}><span data-bot-settings-workspace className="wmux-bot-settings-value">{workspaceName}</span></Row>
               <BotWorkFolder botId={bot.id} name={bot.name} t={t} Row={Row} />

@@ -394,6 +394,7 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     ...(repo ? { repo } : {}),
     ...(sanitizeFolder(r.folder) ? { folder: sanitizeFolder(r.folder) } : {}),
     ...(sanitizeConnected(r.connected).length > 0 ? { connected: sanitizeConnected(r.connected) } : {}),
+    ...(r.keptFromSearch === true || sanitizeConnected(r.connected).some((f) => f.noSearch) ? { keptFromSearch: true as const } : {}),
     ...(avatar ? { avatar } : {}),
     ...(isIdentitySlot(r.hue) ? { hue: r.hue } : {}),
     enabled: r.enabled,
@@ -1007,6 +1008,7 @@ export class BotStore implements BotDirectoryApi {
     const next: BotProfile = { ...cur, updatedAt: this.now() };
     if (kept.length > 0) next.connected = kept;
     else delete next.connected;
+    if (kept.some((f) => f.noSearch)) next.keptFromSearch = true;
     this.bots.set(botId, next);
     this.changed();
     return { ok: true, bot: copyProfile(next) };
