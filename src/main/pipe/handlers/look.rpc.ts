@@ -4,8 +4,8 @@
 //   look.suggest  a bot, in a look turn only (wakeTaint.ts lookGate): one
 //                 suggestion, kept for the look's end;
 //   the schedule  once a minute, a `look` wake for each bot whose slot is
-//                 due and that can look (a Claude bot with a repository,
-//                 not in a guest workspace, on and not parked);
+//                 due and that can look (a Claude bot with a repository
+//                 or a connected folder, not in a guest workspace, on and not parked);
 //   the runtime   a look's prompt context and its end (BotRuntime ports).
 // The owner's settings, Look now, Dismiss and Start reach the store through
 // getLookAround() (the renderer's IPC, a separate change).
@@ -16,12 +16,15 @@ import { LOOK_LIMITS, LOOK_RPC, type LookSuggestResult, type LookView } from '..
 import type { RpcContext } from '../../../shared/rpc';
 import { dmThreadId } from '../../../shared/room';
 import type { WakeItem } from '../../../shared/wake';
+import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { getBotDirectory } from '../../factory/botStore';
 import { getBotRuntime, onBotRemoved, setBotRuntimePorts } from '../../factory/BotRuntime';
 import { getFactLog } from '../../factory/factLog';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { isGuestWorkspace } from '../../factory/guestWorkspaces';
+import { conversationNoted } from '../../factory/conversationMarks';
 import { LookAroundStore } from '../../factory/lookAround';
+import { foldersRead } from '../../factory/lookReads';
 import { noticeBot } from '../../factory/botNotices';
 import { currentWakeId, getWakeQueue } from '../../factory/wakeQueue';
 import { lookGate } from '../../factory/wakeTaint';
@@ -45,10 +48,11 @@ export function lookAroundLoaded(): boolean {
   return store !== null && !unreadable;
 }
 
-/** Why `bot` cannot look around, or null. Pure. */
-export function lookUnavailable(bot: Pick<BotProfile, 'engine' | 'repo' | 'workspaceId'>, guestWorkspace: (id: string) => unknown = isGuestWorkspace): LookView['unavailable'] {
+/** Why `bot` cannot look around, or null. Its connected folders count while
+ *  its file switch is on (`filesOn`): without it a look reads none of them. */
+export function lookUnavailable(bot: Pick<BotProfile, 'id' | 'engine' | 'repo' | 'connected' | 'workspaceId'>, guestWorkspace: (id: string) => unknown = isGuestWorkspace, filesOn: (botId: string) => boolean = botCommandsEnabled): LookView['unavailable'] {
   if (!botEngineGatesTools(bot.engine)) return 'engine';
-  if (!bot.repo?.repoKey) return 'no_repo';
+  if (!bot.repo?.repoKey && !(bot.connected?.length && filesOn(bot.id))) return 'no_repo';
   if (guestWorkspace(bot.workspaceId) !== false) return 'guest';
   return null;
 }
@@ -69,7 +73,10 @@ export function handleLookSuggest(raw: unknown, ctx: RpcContext | undefined, dep
   const s = deps.store();
   const bot = deps.bot(botId);
   if (!wakeId || !s || !bot) return { ok: false, code: 'not_a_look', message: 'look_suggest works only while you look around' };
-  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey);
+  const folders = foldersRead(botId, wakeId);
+  // forgetFolder cleared what this look had suggested; nothing is added to it.
+  if (folders.some((f) => !bot.connected?.some((c) => c.path === f))) return { ok: false, code: 'invalid', message: 'the owner disconnected a folder this look has read, so it suggests nothing more; finish' };
+  return s.suggest(botId, wakeId, raw, bot.repo?.repoKey, { ...(conversationNoted(botId, 'noSearch') ? { noSearch: true as const } : {}), folders });
 }
 
 export function registerLookHandlers(router: Pick<FactoryRouter, 'register'>, deps: LookDeps): void {

@@ -171,7 +171,7 @@ import { originUrlRepoKey, readRawOriginUrl } from '../../worktask/workerGit';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { getBotFanoutReceipts } from '../../factory/botFanoutReceipts';
 import { noticeWorkerStarts, plainStartFailure, type BotWorkerStartOutcome } from '../../factory/botNotices';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, runningWakeTainted } from '../../factory/wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, routineHoldsBoth, runningWakeTainted } from '../../factory/wakeTaint';
 import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/roomWriter';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { emitBotHook } from '../../factory/botHooks';
@@ -2038,6 +2038,8 @@ export function registerFanOutRpc(
       if (checkout && (params['files'] !== undefined || params['dependsOn'] !== undefined)) {
         return deny('INVALID_ARGUMENT', 'checkout cannot be combined with files or dependsOn');
       }
+      const both = bot ? routineHoldsBoth(bot.botId) : null;
+      if (both) return deny('FAILED_PRECONDITION', both);
       // Every preset that changes code needs the bot's repository; research
       // runs in a scratch folder and needs none.
       if (!botResearch && !botProfile?.repo) {

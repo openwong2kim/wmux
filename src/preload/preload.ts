@@ -39,6 +39,7 @@ import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
 import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
+import { BOT_CONNECTED_IPC } from '../shared/botConnectedFolder';
 import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
@@ -1986,6 +1987,14 @@ const electronAPI = {
       root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+    },
+    connected: {
+      list: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.list, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      connect: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.connect, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      set: (req: import('../shared/botConnectedFolder').BotConnectedSetRequest) => ipcRenderer.invoke(BOT_CONNECTED_IPC.set, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      disconnect: (req: { botId: string; path: string }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.disconnect, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      pick: (req: { tokens: string[] }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.pick, req) as Promise<import('../shared/botConnectedFolder').BotConnectedPick>,
+      attach: (req: { botId: string; tokens: string[] }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.attach, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
     },
     // Guest bots (renderer/components/Bots/guestBots.ts): an outside agent's
     // token comes back once, from create; nothing reads one back.

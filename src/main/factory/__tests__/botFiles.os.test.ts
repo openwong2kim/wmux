@@ -14,7 +14,7 @@ import { BotFileRecords } from '../botFileRecords';
 import { ROUTINE_WRITE_LIMITS, decideBotFileTool, runsOnOpen, setRoutineWriteNotice, settleBotCommand, touchesWorkFolders, type BotFilesContext } from '../botFiles';
 import { moveInFolder } from '../botFolderMove';
 import { __resetConversationMarksForTesting, holdSignedInForWake, markConversation, setConversationMarkSaver, startConversation, heldBack, takeMarkRefusals } from '../conversationMarks';
-import { WakeTaint, runningWakeAttended, runningWakeWrites, setWakeTaint } from '../wakeTaint';
+import { WakeTaint, runningWakeAttended, runningWakeReads, runningWakeWrites, setWakeTaint } from '../wakeTaint';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
 const BOT = 'bot-0000000a';
@@ -572,4 +572,19 @@ it('outside a tracker, or when it cannot be told, nothing is written', () => {
   running = null;
   setWakeTaint({ wakeTainted: vi.fn(() => { throw new Error('x'); }) } as unknown as WakeTaint, () => ({ item: wake({ kind: 'human', text: '', source: 'desktop' }), startedAt: 1 }));
   expect(runningWakeWrites(BOT)).toBeNull();
+});
+
+it('a message the owner sent from a suggestion reads connected folders and saves files as outside text, and runs no command', async () => {
+  const reason = { kind: 'human', text: 'Summarise the receipts', source: 'desktop', suggestion: 'sg-1' } as const;
+  running = wake(reason);
+  expect([runningWakeReads(BOT), runningWakeWrites(BOT), runningWakeAttended(BOT)]).toEqual([{ wake: 'w' }, { wake: 'w', outside: true }, false]);
+  expect((await write('sum.md', 'from the look')).ok).toBe(true);
+  // A guest's workspace, or one that cannot be told: nothing, as before.
+  const runningWake = () => (running ? { item: running, startedAt: 1 } : null);
+  for (const said of [true, 'throws']) {
+    const taint = new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake });
+    vi.spyOn(taint, 'wakeTainted').mockImplementation(() => { if (said === 'throws') throw new Error('x'); return true; });
+    setWakeTaint(taint, runningWake);
+    expect([runningWakeReads(BOT), runningWakeWrites(BOT)]).toEqual([null, null]);
+  }
 });

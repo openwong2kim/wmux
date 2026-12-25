@@ -385,6 +385,17 @@ export class BotFileRecords {
     return n + Math.min(dropped, Math.max(0, folderBytes(root) - n));
   }
 
+  /** The sizes of every content that counts as outside text; null: the
+   *  records cannot be read, so anything may. */
+  markedSizes(): number[] | null {
+    const d = this.load();
+    return d ? [...new Set(d.marked.values())] : null;
+  }
+
+  isMarked(hash: string): boolean {
+    return this.load()?.marked.has(hash) ?? true;
+  }
+
   /** Whether reading the file `abs` (`rel` below the bot's folder `root`)
    *  brings in outside text; true when it cannot be told. */
   fileMarks(botId: string, root: string, rel: string, abs: string): boolean {

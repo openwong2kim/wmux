@@ -1011,8 +1011,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   repository or keys); it opens a Dialog listing, under muted labels, what
   goes (main-text lines) and what stays here (muted lines), then main's
   save dialog. A key in the bot refuses the export in one red line and
-  disables Export. Add bot's footer has the muted text button "Add from a
-  file…", which opens main's open dialog and then a Dialog: muted group
+  disables Export. Add bot has the muted text button "Add from a
+  file…" on a line above its buttons, which opens main's open dialog and then a Dialog: muted group
   labels (Comes, Asks you first, Off until you turn it on, Set up yourself,
   Not included, Warnings) over plain-text lines, the job in full, a muted
   note that each skill is its own approval card, then Cancel (focus) and
@@ -1062,6 +1062,14 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   Photos alone, up to what a message takes, are staged on the message with
   a secondary "Put in its folder" beside them. Delete bot's confirm
   says the folder stays. No fills, no chips.
+- **Connected folders:** under the work folder, one line per folder the
+  owner connected (the path on a main-text mono line, a muted Rules and a
+  muted Disconnect that acts at once), then a secondary "Connect a folder…".
+  Rules opens the folder's two switches under its line, each with a muted
+  hint; one that came on by itself (Downloads) is shown open, with one muted
+  line that says why. A folder that is not taken is one red line. Add bot and
+  the first screen have the same button under where the bot works, with a mono
+  line and a muted Remove per picked folder; the rules stay on the bot's page.
 - **Commands (2026-10-21):** a Commands row for every Claude SDK bot: first
   "Let this bot run commands and keep files" with a
   Switch (on by default; off, the bot holds neither the command nor the file
