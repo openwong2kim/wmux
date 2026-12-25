@@ -826,8 +826,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   alert dialog: one grouped row per thing it reaches, and where it reaches
   far, a muted "This connection reaches far." and what to narrow, with Edit
   connection… (words only, no tone colour); an untick, or a connection with
-  no tool picked, acts at once; Add connection opens the dialog scoped to
-  this bot; the recipe's
+  no tool picked, acts at once; under an app the bot looks things up in
+  itself, one muted 11px line: "Reads when you ask", the routines that read it
+  (each a link to it in Schedules) and when it last did; an untick of one a
+  routine reads asks in place, with the primary; Add connection opens the
+  dialog scoped to this bot; the recipe's
   checklist), **Memory & skills** (Skills and Memory, below), **What it can
   do** (by engine, below) and **Stop or remove** (New conversation, Stop,
   Delete bot, below). A My Hermes bot shows no Work or
