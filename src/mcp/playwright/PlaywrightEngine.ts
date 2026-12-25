@@ -80,6 +80,8 @@ interface CdpInfoResponse {
    * Electron's CDP endpoint. Target metadata can still be returned without it.
    */
   cdpPort?: number;
+  /** Why there is no `cdpPort`, when the user turned the port off. */
+  portOff?: string;
   /**
    * The actual runtime URL of the main-window webContents (the app shell),
    * as reported by the main process. Optional: absent on older mains or when
@@ -217,8 +219,8 @@ interface TargetProbe {
  * main-process operation exists.
  */
 class CdpAttachInfoUnavailableError extends Error {
-  constructor() {
-    super(CDP_ATTACH_INFO_UNAVAILABLE_MESSAGE);
+  constructor(portOff?: string) {
+    super(portOff ? `[PlaywrightEngine] ${portOff}` : CDP_ATTACH_INFO_UNAVAILABLE_MESSAGE);
     this.name = 'CdpAttachInfoUnavailableError';
   }
 }
@@ -962,7 +964,7 @@ export class PlaywrightEngine {
           // Absence is an authorization/configuration decision, not a transient
           // connection failure. Retrying cannot make this response disclose the
           // endpoint and would hide the useful cause behind retry exhaustion.
-          throw new CdpAttachInfoUnavailableError();
+          throw new CdpAttachInfoUnavailableError(info.portOff);
         }
         await this.connect(info.cdpPort);
         this.connectedWorkspaceId = workspaceId;
@@ -1334,9 +1336,11 @@ export class PlaywrightEngine {
   }
 
   /** Backend marker for tool-side path choices; resolves via one cdp.info
-   *  call when not yet learned (no connect attempt, so cheap on builtin). */
+   *  call when not yet learned (no connect attempt, so cheap on builtin). With
+   *  no live connection (the port is off) it is asked every time: only a
+   *  dropped connection forgets the answer, and the user can switch backends. */
   async resolveWorkspaceBackend(workspaceId?: string): Promise<BrowserBackend | undefined> {
-    if (this.workspaceBackend) return this.workspaceBackend;
+    if (this.workspaceBackend && this.browser?.isConnected()) return this.workspaceBackend;
     try {
       const info = (await sendRpc(
         'browser.cdp.info',
@@ -1355,8 +1359,8 @@ export class PlaywrightEngine {
    * Chrome). Such a pane opens a tab on about:blank and loads the URL through
    * a handed-out Page, so the download guard is armed before the first
    * navigation. Throws when it cannot be told, so the caller refuses rather
-   * than opening the URL unguarded — except main's "CDP remote debugging is
-   * unavailable", which only its non-Chrome branch answers (Chrome is checked
+   * than opening the URL unguarded — except an older main's "CDP remote debugging
+   * is unavailable", which only its non-Chrome branch answers (Chrome is checked
    * first), so it is a confirmed non-Chrome pane.
    */
   async isUnprotectedChrome(workspaceId: string): Promise<boolean> {

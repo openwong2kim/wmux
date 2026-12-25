@@ -14,7 +14,7 @@
 // answer), and those name no owner card. A message to several bots or to the
 // whole room is no instruction to this bot alone, so it proves nothing.
 
-import type { RoomCard, ThreadId } from '../../shared/room';
+import { dmThreadId, type RoomCard, type ThreadId } from '../../shared/room';
 import type { Handoff } from '../../shared/handoff';
 import type { WakeItem } from '../../shared/wake';
 import { getBotRuntime } from './BotRuntime';
@@ -67,13 +67,20 @@ export function ownerCardProof(
   }
 }
 
+/** The message the running wake `item` works on now (BotRuntime.ts currentMessage). */
+function messageOf(botId: string, item: WakeItem): WakeItem {
+  return getBotRuntime()?.currentMessage(botId) ?? item;
+}
+
 /** ownerCardProof for the wake `botId` runs now, when the queue and the
- *  runtime agree on which wake that is. Never throws. */
+ *  runtime agree on which wake that is: of the message it took in last
+ *  (Add now), else its own. `wakeId` is the running wake's. Never throws. */
 export function runningOwnerCardProof(botId: string): OwnerCardProof | null {
   try {
     const item = currentWakeItem(botId);
     if (!item || getBotRuntime()?.currentTurn(botId)?.wakeId !== item.id) return null;
-    return ownerCardProof(item, getRoomWriter());
+    const proof = ownerCardProof(messageOf(botId, item), getRoomWriter());
+    return proof && { ...proof, wakeId: item.id };
   } catch {
     return null;
   }
@@ -111,7 +118,31 @@ export function ownerWordsOf(
   }
 }
 
-/** ownerWordsOf the wake `botId` runs now. */
+/** Whether `item` is the owner's own in `botId`'s 1:1, for Add now: a run
+ *  they started by hand, or a message of theirs to that bot alone, in their
+ *  words. `message`: its text, when it may be added to a turn: not one with
+ *  photos, nor one sent again for a new conversation or taken in before by a
+ *  turn that failed (its own turn is told what that one started). Never throws. */
+export function addNowOf(
+  item: Pick<WakeItem, 'id' | 'workspaceId' | 'threadId' | 'reason'>,
+  botId: string,
+  writer: Pick<RoomWriter, 'get'> | null,
+  wakes: readonly Pick<WakeItem, 'reason'>[] = [],
+): { message: string | null } | null {
+  const r = item.reason;
+  const dm = dmThreadId(botId);
+  if (r.kind === 'manual') return item.threadId === undefined || item.threadId === dm ? { message: null } : null;
+  if (r.kind !== 'human' || r.suggestion || item.threadId !== dm) return null;
+  const proof = ownerCardProof(item, writer);
+  if (!proof || cardWakes(proof.cardId, wakes) === 'suggestion') return null;
+  return { message: r.fresh || r.takenBy || writer?.get(item.workspaceId, proof.cardId)?.attachments?.length ? null : r.text };
+}
+
+/** ownerWordsOf the wake `botId` runs now and each message it took in (Add
+ *  now), one after another: all are the owner's. */
 export function runningOwnerWords(botId: string): string {
-  return ownerWordsOf(currentWakeItem(botId), getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []);
+  const item = currentWakeItem(botId);
+  const all = getBotRuntime()?.ownerMessagesOf(botId) ?? [];
+  const wakes = getWakeQueue()?.list?.() ?? [];
+  return (all.length > 0 ? all : [item]).map((i) => ownerWordsOf(i, getRoomWriter(), (id) => getHandoffRouter()?.get(id), wakes)).filter(Boolean).join('\n');
 }

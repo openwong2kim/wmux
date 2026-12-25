@@ -4,7 +4,7 @@
 // proposal too long for an approval card, a skill a bot has for other bots,
 // or a bot's version before. What main read is what is shown, one file at a
 // time with its size, as plain text; the button works once every file was
-// opened and a bot is ticked. The press names the text and the bots, and
+// opened (a text from outside: read to its end) and a bot is ticked. The press names the text and the bots, and
 // main checks both again.
 import { useEffect, useRef, useState } from 'react';
 import type { SkillWindowDecideRequest, SkillWindowDecideResult, SkillWindowOpenRequest, SkillWindowOpenResult, SkillWindowResult, SkillWindowView } from '../../../shared/botSkill';
@@ -35,19 +35,50 @@ function size(bytes: number, t: T): string {
 
 /** A skill's files, one at a time as plain text, each with its size and
  *  whether it was opened; `diff` first when there is one. `onLeft`: how many
- *  are not opened yet. */
-export function SkillFileReader({ files, diff, t, onLeft }: { files: SkillWindowView['files']; diff?: string; t: T; onLeft?: (n: number) => void }): React.ReactElement {
+ *  are not opened yet. `lines` (a text from outside): shown first, each leads
+ *  to its place, and a file counts once it was scrolled from its start to its
+ *  end: a jump to a line is not reading. */
+export function SkillFileReader({ files, diff, lines, moreLines, t, onLeft }: { files: SkillWindowView['files']; diff?: string; lines?: SkillWindowView['lines']; moreLines?: number; t: T; onLeft?: (n: number) => void }): React.ReactElement {
   const textRef = useRef<HTMLPreElement>(null);
   const first = diff !== undefined ? CHANGES : files[0].name;
   const [shown, setShown] = useState<string>(first);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set([first]));
+  const toEnd = lines !== undefined;
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set(toEnd ? [] : [first]));
+  const [at, setAt] = useState<{ line: number } | null>(null);
+  const jumped = useRef(false);
   const left = files.filter((f) => !opened.has(f.name)).length;
   useEffect(() => { onLeft?.(left); }, [left]);
+  const seen = (name: string) => setOpened((had) => (had.has(name) ? had : new Set([...had, name])));
   const show = (name: string) => {
     setShown(name);
-    setOpened((had) => new Set([...had, name]));
+    setAt(null);
+    if (!toEnd) seen(name);
     if (textRef.current) textRef.current.scrollTop = 0;
+    if (name === shown) atEnd();
   };
+  const atEnd = () => {
+    const el = textRef.current;
+    if (!toEnd || !el) return;
+    const whole = el.clientHeight >= el.scrollHeight - 4;
+    if (el.scrollTop <= 4) jumped.current = false;
+    if (whole || (!jumped.current && el.scrollTop + el.clientHeight >= el.scrollHeight - 4)) seen(shown);
+  };
+  // A file that fits is at its end as it opens.
+  useEffect(() => {
+    if (at) {
+      jumped.current = true;
+      textRef.current?.querySelector<HTMLElement>('[data-line-shown]')?.scrollIntoView({ block: 'center' });
+      // The keyboard goes on in the text, not through the rest of the list.
+      textRef.current?.focus({ preventScroll: true });
+    }
+    atEnd();
+    // Also when the text starts to fit as the window grows.
+    const el = textRef.current;
+    if (!toEnd || !el || typeof ResizeObserver === 'undefined') return;
+    const grown = new ResizeObserver(atEnd);
+    grown.observe(el);
+    return () => grown.disconnect();
+  }, [shown, at]);
   const file = files.find((f) => f.name === shown);
   const tab = (name: string, label: string, more: string) => (
     <button
@@ -61,13 +92,29 @@ export function SkillFileReader({ files, diff, t, onLeft }: { files: SkillWindow
       {label}{more && <span className="text-[var(--text-muted)]">{` · ${more}`}</span>}
     </button>
   );
+  const rows = file && at ? file.content.split('\n') : null;
   return (
     <>
+      {lines && lines.length > 0 && (
+        <section data-testid="skill-window-lines" className="flex flex-col gap-1">
+          <h3 className="m-0 text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">{t('bots.skillWindow.lines')}</h3>
+          <ul className="m-0 flex max-h-[16vh] list-none flex-col gap-0.5 overflow-y-auto p-0.5 text-[12px]">
+            {lines.map((l) => (
+              <li key={`${l.file}:${l.line}:${l.kind}`}>
+                <button type="button" data-skill-window-line={`${l.file}:${l.line}`} onClick={() => { setShown(l.file); setAt({ line: l.line }); }} className={`rounded-[4px] text-left text-[var(--text-sub)] underline-offset-2 hover:text-[var(--text-main)] hover:underline ${FOCUS_RING}`}>
+                  {t(`bots.skillWindow.line.${l.kind}`, { file: l.file, line: l.line })}
+                </button>
+              </li>
+            ))}
+            {moreLines !== undefined && <li data-testid="skill-window-more-lines" className="text-[var(--text-muted)]">{t('bots.skillWindow.moreLines', { n: moreLines })}</li>}
+          </ul>
+        </section>
+      )}
       <div role="group" aria-label={t('bots.skillWindow.files')} className="flex flex-wrap gap-1">
         {diff !== undefined && tab(CHANGES, t('bots.skillWindow.changes'), '')}
-        {files.map((f) => tab(f.name, f.name, !onLeft || opened.has(f.name) ? size(f.bytes, t) : `${size(f.bytes, t)} · ${t('bots.skillWindow.notOpened')}`))}
+        {files.map((f) => tab(f.name, f.name, !onLeft || opened.has(f.name) ? size(f.bytes, t) : `${size(f.bytes, t)} · ${t(toEnd ? 'bots.skillWindow.notRead' : 'bots.skillWindow.notOpened')}`))}
       </div>
-      <pre ref={textRef} tabIndex={0} aria-label={file?.name ?? t('bots.skillWindow.changes')} data-testid="skill-window-text" className={`m-0 max-h-[38vh] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] bg-[var(--selection-subtle)] px-3 py-2 font-mono text-[12px] leading-normal text-[var(--text-main)] ${FOCUS_RING}`}>{file ? file.content : diff}</pre>
+      <pre ref={textRef} tabIndex={0} onScroll={atEnd} aria-label={file?.name ?? t('bots.skillWindow.changes')} data-testid="skill-window-text" className={`m-0 max-h-[38vh] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[8px] bg-[var(--selection-subtle)] px-3 py-2 font-mono text-[12px] leading-normal text-[var(--text-main)] ${FOCUS_RING}`}>{rows ? rows.map((text, i) => <span key={i} {...(i + 1 === at?.line ? { 'data-line-shown': i + 1, className: 'bg-[var(--selection)]' } : {})}>{`${text}\n`}</span>) : file ? file.content : diff}</pre>
     </>
   );
 }
@@ -114,7 +161,7 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
   return (
     <Dialog width={640} onClose={onClose} closeOnEscape={!busy} initialFocusRef={cancelRef} data-testid="skill-window">
       <DialogHeader
-        title={win ? t(`bots.skillWindow.title.${win.kind}`, { skill: win.name, version: win.version }) : t('bots.skillWindow.title')}
+        title={win ? t(`bots.skillWindow.title.${win.kind}`, { skill: win.ready ? t(`bots.everyday.${win.name}.title`) : win.name, version: win.version }) : t('bots.skillWindow.title')}
         description={win?.reason ? t('bots.skillWindow.reason', { name: nameOf(win.botId), reason: win.reason }) : win?.description ? t('bots.skillWindow.says', { text: win.description }) : undefined}
       />
       <DialogBody>
@@ -131,9 +178,18 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
         {win && !results && (
           <div className="flex flex-col gap-3">
             {win.origin && <p data-testid="skill-window-origin" className={note}>{win.source ? t('bots.skillWindow.source', { source: win.source }) : t(`bots.skillWindow.origin.${win.origin}`)}</p>}
+            {win.asked !== undefined && <p data-testid="skill-window-asked" className={note}><span className="text-[var(--text-main)]">{t('bots.skillWindow.asked')}</span>{` ${t('bots.skillWindow.askedText', { text: win.asked })}`}</p>}
+            {win.partly && (
+              <div data-testid="skill-window-partly" className={note}>
+                <p className="m-0">{t('bots.skillWindow.partly')}</p>
+                <ul className="m-0 mt-1 max-h-[12vh] list-none overflow-y-auto p-0">
+                  {win.partly.map((url) => <li key={url} title={url} className="break-all">{url.length > 120 ? `${url.slice(0, 120)}…` : url}</li>)}
+                </ul>
+              </div>
+            )}
             <p className={note}>{t('bots.skillWindow.readFirst')}</p>
             {win.stillHave && <p data-testid="skill-window-still" className={note}>{t('bots.skillWindow.stillHave', { names: win.stillHave.join(', ') })}</p>}
-            <SkillFileReader files={win.files} {...(win.diff !== undefined ? { diff: win.diff } : {})} t={t} onLeft={setLeft} />
+            <SkillFileReader files={win.files} {...(win.diff !== undefined ? { diff: win.diff } : {})} {...(win.lines ? { lines: win.lines } : {})} {...(win.moreLines ? { moreLines: win.moreLines } : {})} t={t} onLeft={setLeft} />
             {win.kind === 'back' && win.bots[0]?.waits && <p data-testid="skill-window-waits" className={note}>{t('bots.skillWindow.dropsWaitingBack', { version: win.bots[0].waits })}</p>}
             {win.kind !== 'back' && (
               <section className="flex flex-col gap-1.5">
@@ -165,7 +221,7 @@ export function SkillWindow({ req, port, t, onClose }: { req: SkillWindowOpenReq
         )}
       </DialogBody>
       <DialogFooter>
-        {win && !results && left > 0 && <span data-testid="skill-window-left" className="mr-auto self-center text-[12px] text-[var(--text-muted)]">{t(left === 1 ? 'bots.skillWindow.leftOne' : 'bots.skillWindow.left', { n: left })}</span>}
+        {win && !results && left > 0 && <span data-testid="skill-window-left" className="mr-auto self-center text-[12px] text-[var(--text-muted)]">{t(win.lines ? 'bots.skillWindow.leftToRead' : left === 1 ? 'bots.skillWindow.leftOne' : 'bots.skillWindow.left', { n: left })}</span>}
         <Button ref={cancelRef} size="md" variant="ghost" data-testid="skill-window-close" disabled={busy} onClick={onClose}>{win && !results ? t('bots.skillWindow.later') : t('bots.memoryHistory.done')}</Button>
         {win && !results && win.kind === 'proposal' && <Button size="md" variant="secondary" data-testid="skill-window-deny" disabled={busy} onClick={() => decide([], true)}>{t('room.approval.deny')}</Button>}
         {win && !results && (

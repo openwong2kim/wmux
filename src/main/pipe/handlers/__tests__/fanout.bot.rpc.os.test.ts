@@ -100,6 +100,9 @@ function rig(role: BotRole, over: Partial<BotProfile> = {}, opts: {
   reserve?: (workspaceId: string) => { account: string; untilMs: number } | null;
   builtinPresets?: boolean; connectors?: () => ConnectorStore | null; platform?: NodeJS.Platform; presets?: FanoutPreset[];
   /** Signed-in connections: the OAuth service, the sandbox probe, the conversation's mark and the service's tool list. */
+  /** The routine run whose own conversation the turn is. */
+  routine?: { routineId: string; wakeId: string } | null;
+  runRefusal?: (...args: unknown[]) => string | null;
   gateway?: {
     oauth: () => GatewayOAuth | null; sandbox: () => Promise<{ ok: true } | { ok: false; reason: string }>; conversationTainted: (botId: string) => boolean;
     listTools?: (c: Connector, headers: Record<string, string>) => Promise<ConnectorCheckResult>;
@@ -172,6 +175,8 @@ function rig(role: BotRole, over: Partial<BotProfile> = {}, opts: {
     currentWakeThread: () => thread as ThreadId | null,
     currentWakeTainted: () => tainted,
     currentWakeKind: () => wakeKind,
+    currentRoutineRun: () => opts.routine ?? null,
+    ...(opts.runRefusal ? { routineRunRefusal: opts.runRefusal } : {}),
     wakeGuestSourced: () => guestSourced,
     currentWakeHandoff: () => (wake ? 'h-dispatch' : null),
     openWorkers: (botId) => ({ bot: open.bot + booked(botId), factory: open.factory + booked(), botStarting: booked(botId), live: liveTasks + guards.reservedTasks().length }),
@@ -455,6 +460,24 @@ describe('task.fanout.start — bot origin', () => {
     expect(await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['fix it'], prompt: 'fix', preset: 'repro' }, botCtx('lead'))).toMatchObject({ ok: true });
     await r.flush();
     expect((r.start.mock.calls[0][0] as FanOutRequest).handoffId).toBe('h-dispatch');
+  });
+
+  it('records the routine whose own conversation asked for its tasks, and none for any other', async () => {
+    for (const routine of [{ routineId: 'rt-1', wakeId: 'w-1' }, null]) {
+      const r = rig('lead', {}, { routine });
+      expect(await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['look it up'], prompt: 'x', preset: 'repro' }, botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect((r.start.mock.calls[0][0] as FanOutRequest).routineRun).toEqual(routine ?? undefined);
+    }
+  });
+
+  it('starts nothing the run of a routine may not start, and says why', async () => {
+    const refusal = vi.fn(() => 'the routine this work belongs to was paused');
+    const r = rig('lead', {}, { routine: { routineId: 'rt-1', wakeId: 'w-0' }, runRefusal: refusal });
+    const res = await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['a'], prompt: 'x', preset: 'repro' }, botCtx('lead'));
+    expect(errorOf(res).message).toContain('was paused');
+    expect(refusal).toHaveBeenCalledWith(BOT_ID, { routineId: 'rt-1', wakeId: 'w-0' }, 'w-1', 1);
+    expect(r.start).not.toHaveBeenCalled();
   });
 
   it('records the repository its code tasks run in, as the factory spells it', async () => {

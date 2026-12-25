@@ -2,7 +2,8 @@
 // (freshRun.ts): the turn on it knows nothing of the earlier one, so its
 // prompt lists the tasks, routines, requests and handoffs of the earlier
 // wakes by id and state (none of the bot's words), and the same fan-out or
-// request is not taken a second time.
+// request is not taken a second time. So does a message the owner added to a
+// turn that took it in and then failed: that turn's wake is the earlier one.
 
 import type { ApprovalAction } from '../../shared/botApproval';
 import type { WakeItem } from '../../shared/wake';
@@ -24,7 +25,7 @@ export interface StartedItem {
 
 type Again = Pick<WakeItem, 'id' | 'botId' | 'enqueuedAt' | 'reason'>;
 
-const sentAgain = (item: Again | null): item is Again => item?.reason.kind === 'human' && !!item.reason.fresh && !!item.reason.runId;
+const sentAgain = (item: Again | null): item is Again => item?.reason.kind === 'human' && (!!item.reason.fresh || !!item.reason.takenBy) && !!item.reason.runId;
 
 /** The bot's earlier wakes on the same owner message, with the wakes that
  *  carried a fan-out held in one of them. Pure. */
@@ -34,6 +35,7 @@ export function earlierWakes(wakes: readonly Pick<WakeItem, 'id' | 'botId' | 're
   if (!runId) return ids;
   const mine = wakes.filter((w) => w.botId === item.botId && w.id !== item.id);
   for (const w of mine) if (w.reason.kind === 'human' && w.reason.runId === runId) ids.add(w.id);
+  if (item.reason.kind === 'human' && item.reason.takenBy) ids.add(item.reason.takenBy);
   for (let size = -1; size !== ids.size;) {
     size = ids.size;
     for (const w of mine) if (w.reason.kind === 'held_fanout' && w.reason.askedBy && ids.has(w.reason.askedBy)) ids.add(w.id);
@@ -66,7 +68,12 @@ export function startedBefore(item: WakeItem): StartedItem[] | null | undefined 
     for (const r of asked) out.push({ kind: 'approval request', id: r.requestId, state: `${r.action}, ${r.state}` });
     for (const r of getSkillReviews()?.askedIn(item.botId, wakes) ?? []) out.push({ kind: 'approval request', id: r.id, state: `skill, ${r.state}` });
     for (const r of routines.madeIn(item.botId, wakes, new Set(asked.map((a) => a.requestId)))) out.push({ kind: 'routine', id: r.id, state: r.state });
-    for (const h of router.sentInRun(item.botId, runId ?? '', item.enqueuedAt)) {
+    // The turn it was added to sent them in its own message's run, after it
+    // was queued. A run started by hand names none: not known then.
+    const takenBy = item.reason.kind === 'human' ? item.reason.takenBy : undefined;
+    const by = takenBy ? queue.get?.(takenBy)?.reason : undefined;
+    if (takenBy && !(by?.kind === 'human' && by.runId)) return null;
+    for (const h of [...router.sentInRun(item.botId, runId ?? '', item.enqueuedAt), ...(by?.kind === 'human' ? router.sentInRun(item.botId, by.runId ?? '', Infinity) : [])]) {
       out.push({ kind: h.kind === 'ask_person' ? 'question' : 'handoff', id: h.id, state: h.status });
     }
     return out;

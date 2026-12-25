@@ -585,6 +585,50 @@ describe('Bots page', () => {
     expect(q<HTMLButtonElement>('[data-bots-first-start]')!.disabled).toBe(false);
   });
 
+  it('first screen: Start waits while a picked folder is looked at', async () => {
+    bots = [];
+    seedRooms();
+    let picked: (r: unknown) => void = () => undefined;
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { connected: { pick: () => new Promise((r) => { picked = r; }), attach: vi.fn() } } });
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    await render(<BotsPage engine={{ readiness: async () => ({ ready: true }), login: async () => undefined }} />);
+    await act(async () => { await Promise.resolve(); });
+    const input = q<HTMLInputElement>('[data-bots-first-name]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const go = () => document.querySelector<HTMLButtonElement>('[data-bots-first-start]')!;
+    expect(go().disabled).toBe(false);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="new-bot-folder-add"]')!.click());
+    expect(go().disabled).toBe(true);
+    await act(async () => { picked({ ok: true, folder: { token: 't', path: '/h/docs', shown: '~/docs' } }); });
+    expect(go().disabled).toBe(false);
+    expect(document.querySelector('[data-new-bot-folder="/h/docs"]')).not.toBeNull();
+  });
+
+  it('the add form: Add waits while a picked folder is looked at', async () => {
+    seedRooms();
+    let picked: (r: unknown) => void = () => undefined;
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { connected: { pick: () => new Promise((r) => { picked = r; }), attach: vi.fn() } } });
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    await render(<BotsPage />);
+    await act(async () => { await Promise.resolve(); });
+    openAddBot();
+    const input = document.querySelector<HTMLInputElement>('[data-testid="factory-add-bot-name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const go = () => document.querySelector<HTMLButtonElement>('[data-testid="factory-add-bot-submit"]')!;
+    expect(go().disabled).toBe(false);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="new-bot-folder-add"]')!.click());
+    expect(go().disabled).toBe(true);
+    await act(async () => { picked({ ok: true, folder: { token: 't', path: '/h/docs', shown: '~/docs' } }); });
+    expect(go().disabled).toBe(false);
+    expect(document.querySelector('[data-new-bot-folder="/h/docs"]')).not.toBeNull();
+  });
+
   it('first screen: bots on an API key with none usable hold Start and offer Settings › Bots, not a sign-in', async () => {
     bots = [];
     seedRooms();
@@ -1203,6 +1247,27 @@ describe('Bots page', () => {
     expect(posted.at(-1)?.mentions).toBeUndefined();
     act(() => q('[data-bots-thread-close]')!.click());
     expect(q('[data-bots-thread-panel]')).toBeNull();
+  });
+
+  it('"+" offers to save how it was done as a skill, and the message says so while the sentence is in it', async () => {
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const put = async (text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const send = () => act(async () => { q('[data-testid="bots-composer-send"]')!.click(); });
+    const pick = () => { act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click()); act(() => q('[data-bots-composer-suggestion="botsPage.chat.learnHow"]')!.click()); };
+    pick();
+    expect(posted).toHaveLength(0);
+    await put(`${input().value} Call it report.`);
+    await send();
+    pick();
+    await put('Never mind.');
+    await send();
+    expect(posted.map((p) => (p as { learn?: true }).learn)).toEqual([true, undefined]);
   });
 
   it('sends a 1:1 message to that bot (it is the one mention) and says who got it', async () => {
@@ -3059,6 +3124,30 @@ describe('Bots page', () => {
     await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-send-now="${LEAD}"]`)!.click(); });
     expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
     expect(useStore.getState().toasts.at(-1)?.message).toContain('before your message');
+  });
+
+  it('Add now writes the waiting message into the turn, and its line says what became of it', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const notify: Array<() => void> = [];
+    const has = (state?: 'adding' | 'added' | 'next', addable = false) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), threadId: `dm:${LEAD}` }, queueDepth: 1, ownerMessages: [{ threadId: `dm:${LEAD}`, ahead: 0, ...(addable ? { addable: true as const } : {}) }], addedMessages: state ? [{ cardId: 'mine', state }] : undefined } };
+    };
+    has(undefined, true);
+    setFactoryBotPort({ ...port, act: act$, list: async () => [...bots], subscribe: (fn) => { notify.push(fn); return () => undefined; } });
+    cards.push(card({ id: 'mine', kind: 'human', actor: { kind: 'human' }, title: 'One more thing', threadId: `dm:${LEAD}`, workspaceId: 'w1' }));
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const add = () => q<HTMLButtonElement>(`[data-bots-turn-add-now="${LEAD}"]`);
+    await act(async () => { add()!.click(); });
+    expect(act$).toHaveBeenCalledWith('addNow', LEAD, undefined, 'w-1');
+    for (const [state, words] of [['adding', 'Adding…'], ['added', 'Added'], ['next', 'Will run next']] as const) {
+      has(state);
+      await act(async () => { notify.forEach((fn) => fn()); });
+      for (let i = 0; i < 5 && !q(`[data-bots-delivery="${state}"]`); i++) await act(async () => { await Promise.resolve(); });
+      expect(q(`[data-room-card-id="mine"] [data-bots-delivery="${state}"]`)?.textContent).toBe(words);
+      expect(add()).toBeNull();
+    }
   });
 
   it('a double click on Stop and send now does not stop the turn that follows', async () => {

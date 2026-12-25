@@ -68,7 +68,7 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   FACT_RPC.poll, FACT_RPC.emit,
   ACCESS_RPC.list, ACCESS_RPC.decide,
   BOT_RPC.list, BOT_RPC.create, BOT_RPC.update, BOT_RPC.remove, BOT_RPC.status,
-  BOT_RPC.wake, BOT_RPC.park, BOT_RPC.resume, BOT_RPC.interrupt,
+  BOT_RPC.wake, BOT_RPC.park, BOT_RPC.resume, BOT_RPC.interrupt, BOT_RPC.addNow,
   ROOM_RPC.post, ROOM_RPC.read, ROOM_RPC.search, ROOM_RPC.threads, ROOM_RPC.resolve,
   HANDOFF_RPC.send, HANDOFF_RPC.answer, HANDOFF_RPC.list,
   ASK_PERSON_RPC,
@@ -219,7 +219,8 @@ export const LOOK_SAFE_RPC: ReadonlySet<string> = new Set<string>([
 ]);
 
 /** The engine's built-in tools a look may use (ClaudeSdkAdapter's per-call
- *  gate), inside the bot's repository only (botRepoRead.ts); the repository
+ *  gate), inside the bot's repository (botRepoRead.ts) and its connected
+ *  folders (connectedFolders.ts) only; the repository
  *  git server's git_show and git_diff pass by name (isBotRepoGitTool). */
 export const LOOK_SAFE_BUILTIN_TOOLS: ReadonlySet<string> = new Set<string>(['Read', 'Grep', 'Glob']);
 

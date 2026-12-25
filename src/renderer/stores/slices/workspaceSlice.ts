@@ -1343,6 +1343,9 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       if (typeof data.linkWarningEnabled === 'boolean') state.linkWarningEnabled = data.linkWarningEnabled;
       if (typeof data.remoteLinkWarningEnabled === 'boolean') state.remoteLinkWarningEnabled = data.remoteLinkWarningEnabled;
 
+      // How a finished pane blinks, ahead of the empty-workspace return for the same reason.
+      state.finishedPaneMode = resolveFinishedPane(data.finishedPaneMode);
+
       if (!data.workspaces || data.workspaces.length === 0) return;
 
       // Cold-park is renderer-only and non-persisted. loadSession replaces the
@@ -1994,7 +1997,6 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       // same way the setter clamps it.
       if (typeof data.paneRingEnabled === 'boolean') state.paneRingEnabled = data.paneRingEnabled;
       if (typeof data.paneFlashEnabled === 'boolean') state.paneFlashEnabled = data.paneFlashEnabled;
-      state.finishedPaneMode = resolveFinishedPane(data.finishedPaneMode);
       if (typeof data.taskbarFlashEnabled === 'boolean') state.taskbarFlashEnabled = data.taskbarFlashEnabled;
       if (typeof data.paneGlowOpacity === 'number' && Number.isFinite(data.paneGlowOpacity)) {
         state.paneGlowOpacity = Math.min(1, Math.max(0.6, data.paneGlowOpacity));

@@ -5,10 +5,10 @@ import type { WakeItem, WakeReason } from '../../../shared/wake';
 import { registerWebReadRpc, type WebReadDeps } from '../botWebReadModule';
 import { BOT_WEB_LIMITS, clearSources, linkedSources } from '../botWeb';
 import { sanitizeUsage, takePage, type BotUsage } from '../budget';
-import { __resetConversationMarksForTesting, noteWordsShown, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, markConversation, noteConversationSaved, noteWordsShown, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { setRedactedSecrets } from '../secretRedaction';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
-import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../webAddresses';
+import { __resetWebAddressesForTesting, cutPages, noteOwnerAddresses } from '../webAddresses';
 import type { WebPageDeps } from '../webPage';
 
 const BOT = 'bot-0a1b2c3d';
@@ -93,6 +93,21 @@ describe('web_read', () => {
     expect(order).toEqual([]);
   });
 
+  it('opens no page after a read in a folder kept out of searches, nor in a routine that holds outside text and one of the connected folders', async () => {
+    const { read, fetch } = reader();
+    setConversationMarkSaver(async () => undefined);
+    await noteConversationSaved(BOT, ['connectedRead']);
+    markConversation(BOT, 'tainted');
+    // The owner's turn goes on; a routine's does not.
+    expect(await read('https://example.com/')).toMatchObject({ ok: true });
+    running = item({ kind: 'routine', routineId: 'r' } as unknown as WakeReason);
+    expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('nobody watches it') });
+    running = item({ kind: 'human', text: 'x', source: 'desktop' });
+    await noteConversationSaved(BOT, ['noSearch']);
+    expect(await read('https://example.com/')).toMatchObject({ ok: false, message: expect.stringContaining('keeps out of web searches') });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('reads at most 100 pages a day, counted over a restart', async () => {
     const DAY = 24 * 3_600_000;
     let usage: BotUsage = { turns: [], workers: [] };
@@ -134,5 +149,18 @@ describe('web_read', () => {
     expect(follow?.('https://www.example.com/en')).toBe(true);
     turn = null;
     expect(follow?.('https://www.example.com/en')).toBe(false);
+  });
+
+  it('remembers for this conversation which pages it read only the start of', async () => {
+    const page = (cut: boolean) => async (url: string) => ({ ok: true as const, page: { url, title: '', text: 't', cut, links: [] } });
+    await reader({ fetch: page(false) }).read('https://example.com/short');
+    expect(cutPages(BOT)).toEqual([]);
+    await reader({ fetch: page(true) }).read('https://example.com/long');
+    expect(cutPages(BOT)).toEqual(['https://example.com/long']);
+    await reader({ fetch: page(false) }).read('https://example.com/long');
+    expect(cutPages(BOT)).toEqual([]);
+    await reader({ fetch: page(true) }).read('https://example.com/long');
+    startConversation(BOT, { tainted: false, signedIn: false }, { id: 'next' });
+    expect(cutPages(BOT)).toEqual([]);
   });
 });

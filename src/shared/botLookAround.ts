@@ -3,7 +3,7 @@
 // ─── Look around: a bot looks, read-only, and suggests next steps ──────────
 //
 // Per bot, off by default: on a schedule (or Look now) a Claude bot runs a
-// turn that can only read its repository and this workspace, and leaves at
+// turn that can only read its repository, its connected folders and this workspace, and leaves at
 // most LOOK_LIMITS.PER_LOOK suggestions. The owner's Start drafts one into
 // the bot's message box, unsent; Dismiss hides it for a while. Main keeps
 // the settings, runs and suggestions (main/factory/lookAround.ts).
@@ -71,6 +71,10 @@ export interface LookSuggestion {
   /** A pull request, issue or CI run of the bot's own repository. */
   link?: string;
   createdAt: number;
+  /** The look had read a folder the owner keeps out of web searches. */
+  noSearch?: true;
+  /** The connected folders the look had read: disconnecting one clears it. */
+  folders?: string[];
   /** Scan hits on its text, shown as warnings beside it. */
   warnings?: Array<'pipe-to-shell' | 'sudo' | 'sends-file' | 'hidden-unicode'>;
 }
@@ -86,7 +90,9 @@ export interface LookRun {
 /** A bot's look-around state, as the renderer reads it. */
 export interface LookView {
   settings: LookSettings;
-  /** Why it cannot be turned on for this bot, or null. */
+  /** Why it cannot be turned on for this bot, or null (`no_repo`: it has
+   *  no repository, and no connected folder it may read: none is connected, or
+   *  its file tools are switched off). */
   unavailable: null | 'engine' | 'no_repo' | 'guest';
   running: boolean;
   lastRun?: LookRun;
