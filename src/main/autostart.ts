@@ -6,8 +6,9 @@
  *
  *   HKCU\Software\Microsoft\Windows\CurrentVersion\Run  →  value "wmux" = "<exe>"
  *
- * The registry value is the single source of truth for "is autostart on?" —
- * there is no separate config file to drift out of sync with it. Settings reads
+ * The registry is the single source of truth for "is autostart on?" — this
+ * value, and Windows' own switch for it (autostartState): there is no separate
+ * config file to drift out of sync with it. Settings reads
  * it back with `isAutostartEnabled()` and flips it with `setAutostartEnabled()`.
  *
  * The Squirrel install/update handlers in index.ts also write this key. Install
@@ -36,6 +37,7 @@ function electronApp(): Electron.App | null {
 }
 
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const APPROVED_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run';
 const VALUE_NAME = 'wmux';
 
 // Hard cap on every reg.exe spawn. A wedged reg.exe (AV interception, a
@@ -51,17 +53,30 @@ function regExe(): string {
 }
 
 /**
- * NOTE — known limitation: this reads/writes only the Run *value*. When a user
- * disables wmux via Task Manager → Startup or Settings → Startup Apps, Windows
- * keeps the Run value but records the disabled bit in a separate
- * `...\StartupApproved\Run` binary blob. We don't parse that blob, so
- * `isAutostartEnabled()` can report `true` while Windows will not actually
- * launch wmux. Toggling from inside wmux (which most users do) is unaffected.
+ * Whether Windows itself keeps the Run entry from starting. Task Manager and
+ * Settings › Startup Apps leave the Run value alone and record the user's
+ * choice in this key: a binary value whose first byte is odd when the entry is
+ * switched off. No value, or one that cannot be read: nothing keeps it.
  */
+function isOffInStartupApps(): boolean {
+  try {
+    const out = execFileSync(regExe(), ['query', APPROVED_KEY, '/v', VALUE_NAME], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+      timeout: REG_TIMEOUT_MS,
+    });
+    const first = /^\s+wmux\s+REG_BINARY\s+([0-9a-f]{2})/im.exec(out)?.[1];
+    return first !== undefined && parseInt(first, 16) % 2 === 1;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * True only when the per-user Run key currently holds a `wmux` value. On any
  * platform other than win32, or if reg.exe errors for any reason, returns false.
+ * Whether it also starts wmux is autostartState()'s answer.
  */
 export function isAutostartEnabled(): boolean {
   if (process.platform === 'darwin') {
@@ -167,16 +182,28 @@ export function disableAutostart(): void {
   }
 }
 
-/** Convenience wrapper used by the IPC handler: set to the requested state. */
-export function setAutostartEnabled(enabled: boolean): boolean {
+/** Whether wmux starts at login; `offInWindows` when only Windows' own switch keeps it from that. */
+export interface AutostartState { enabled: boolean; offInWindows?: true }
+
+export function autostartState(): AutostartState {
+  if (!isAutostartEnabled()) return { enabled: false };
+  return process.platform === 'win32' && isOffInStartupApps() ? { enabled: false, offInWindows: true } : { enabled: true };
+}
+
+/**
+ * Used by the IPC handler: set to the requested state. Windows' own switch is
+ * the user's word to Windows, so it is reported, never changed.
+ */
+export function setAutostartEnabled(enabled: boolean): AutostartState {
   if (enabled) enableAutostart();
   else disableAutostart();
-  return isAutostartEnabled();
+  return autostartState();
 }
 
 /**
  * Squirrel `--squirrel-updated` hook: refresh the Run value's exe path to the
- * newly-installed version, but ONLY if autostart is currently on. Re-adding
+ * newly-installed version, but ONLY if the value is there (also when Windows'
+ * own switch is off, so that switching it on starts this version). Re-adding
  * unconditionally would silently re-enable autostart for a user who turned it
  * off, on every update. No-op when the key is absent.
  */

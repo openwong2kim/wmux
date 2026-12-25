@@ -689,8 +689,8 @@ const electronAPI = {
   // registry key. `get`/`set` resolve to the live state; off-Windows both
   // report { enabled: false } so the Settings toggle simply stays hidden.
   autostart: {
-    get: () => ipcRenderer.invoke(IPC.AUTOSTART_GET) as Promise<{ enabled: boolean }>,
-    set: (enabled: boolean) => ipcRenderer.invoke(IPC.AUTOSTART_SET, enabled) as Promise<{ enabled: boolean }>,
+    get: () => ipcRenderer.invoke(IPC.AUTOSTART_GET) as Promise<{ enabled: boolean; offInWindows?: true }>,
+    set: (enabled: boolean) => ipcRenderer.invoke(IPC.AUTOSTART_SET, enabled) as Promise<{ enabled: boolean; offInWindows?: true }>,
   },
   // Desktop computer use (Settings › Computer use). The switch lives in
   // ~/.wmux/computer-use.json so the MCP server can read it too; `helper` says

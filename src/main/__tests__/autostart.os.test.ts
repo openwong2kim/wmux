@@ -94,9 +94,9 @@ describe('autostart (win32)', () => {
   it('setAutostartEnabled(true) adds then re-queries the resulting state', async () => {
     execFileSync.mockReturnValue(Buffer.from('')); // both add and query succeed
     const { setAutostartEnabled } = await load();
-    expect(setAutostartEnabled(true)).toBe(true);
+    expect(setAutostartEnabled(true)).toEqual({ enabled: true });
     const verbs = execFileSync.mock.calls.map((c) => (c[1] as string[])[0]);
-    expect(verbs).toEqual(['add', 'query']);
+    expect(verbs).toEqual(['add', 'query', 'query']);
   });
 
   it('refreshAutostartEntry re-adds only when the key already exists', async () => {
@@ -116,6 +116,40 @@ describe('autostart (win32)', () => {
     const verbs = execFileSync.mock.calls.map((c) => (c[1] as string[])[0]);
     expect(verbs).toEqual(['query']); // query only, no add
   });
+
+  /** The Run value is there; Startup Apps holds `approved` (reg.exe's own print), or no value. */
+  const registry = (approved: string | null) => execFileSync.mockImplementation((_exe: unknown, argv: string[]) => {
+    if (argv[0] !== 'query' || !argv[1].endsWith('\\StartupApproved\\Run')) return '';
+    if (approved === null) throw new Error('not found');
+    return `\r\n${argv[1].replace('HKCU', 'HKEY_CURRENT_USER')}\r\n    wmux    REG_BINARY    ${approved}\r\n\r\n`;
+  });
+
+  it.each([
+    ['switched off', '030000006BDF1A2F0C5DDB01', { enabled: false, offInWindows: true }],
+    ['switched off, the other form', '070000006BDF1A2F0C5DDB01', { enabled: false, offInWindows: true }],
+    ['switched on', '020000000000000000000000', { enabled: true }],
+    ['switched on, the other form', '060000000000000000000000', { enabled: true }],
+    ['never touched', null, { enabled: true }],
+  ])('says what Startup Apps makes of the entry: %s', async (_name, approved, state) => {
+    registry(approved);
+    const { autostartState } = await load();
+    expect(autostartState()).toEqual(state);
+  });
+
+  it('switching it on reports that Windows still keeps it off, and leaves that switch alone', async () => {
+    registry('030000006BDF1A2F0C5DDB01');
+    const { setAutostartEnabled } = await load();
+    expect(setAutostartEnabled(true)).toEqual({ enabled: false, offInWindows: true });
+    const writes = execFileSync.mock.calls.map((c) => c[1] as string[]).filter((argv) => argv[0] !== 'query');
+    expect(writes.map((argv) => argv[1])).toEqual([RUN_KEY]);
+  });
+
+  it('an update refreshes the path of an entry that Windows keeps off', async () => {
+    registry('030000006BDF1A2F0C5DDB01');
+    const { refreshAutostartEntry } = await load();
+    refreshAutostartEntry('C:\\apps\\wmux\\app-2\\wmux.exe');
+    expect(execFileSync.mock.calls.map((c) => (c[1] as string[])[0])).toEqual(['query', 'add']);
+  });
 });
 
 describe('autostart (darwin)', () => {
@@ -125,9 +159,9 @@ describe('autostart (darwin)', () => {
     electronAppAvailable = true;
     loginItemState.openAtLogin = false;
     const mod = await load();
-    expect(mod.setAutostartEnabled(true)).toBe(true);
+    expect(mod.setAutostartEnabled(true)).toEqual({ enabled: true });
     expect(setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: true });
-    expect(mod.setAutostartEnabled(false)).toBe(false);
+    expect(mod.setAutostartEnabled(false)).toEqual({ enabled: false });
     expect(setLoginItemSettings).toHaveBeenLastCalledWith({ openAtLogin: false });
     // darwin 경로는 reg.exe를 절대 스폰하지 않는다
     expect(execFileSync).not.toHaveBeenCalled();
@@ -137,7 +171,7 @@ describe('autostart (darwin)', () => {
     electronAppAvailable = false;
     const mod = await load();
     expect(mod.isAutostartEnabled()).toBe(false);
-    expect(mod.setAutostartEnabled(true)).toBe(false);
+    expect(mod.setAutostartEnabled(true)).toEqual({ enabled: false });
     electronAppAvailable = true;
   });
 });
@@ -150,7 +184,7 @@ describe('autostart (linux 등 기타 플랫폼)', () => {
     expect(mod.isAutostartEnabled()).toBe(false);
     mod.enableAutostart('/opt/wmux/wmux');
     mod.disableAutostart();
-    expect(mod.setAutostartEnabled(true)).toBe(false);
+    expect(mod.setAutostartEnabled(true)).toEqual({ enabled: false });
     mod.refreshAutostartEntry();
     expect(execFileSync).not.toHaveBeenCalled();
   });

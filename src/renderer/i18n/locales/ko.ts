@@ -1724,6 +1724,7 @@ export const ko = {
   'settings.startup': '시작 프로그램',
   'settings.startOnLogin': '로그인 시 자동 실행',
   'settings.startOnLoginDesc': '로그인하면 wmux를 자동으로 실행합니다',
+  'settings.startOnLoginOffInWindows': 'Windows 설정 › 앱 › 시작 프로그램에서 꺼져 있습니다. 로그인할 때 시작하려면 그곳에서 wmux를 켜세요.',
   'settings.power': "전원",
   'settings.sleepPrevention': "컴퓨터 깨어 있게 하기",
   'settings.sleepPreventionDesc': "에이전트가 일하는 동안이나 휴대폰이 연결되어 있는 동안 컴퓨터가 절전 모드로 들어가지 않도록 합니다. 화면은 꺼질 수 있어요.",

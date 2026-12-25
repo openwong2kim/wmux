@@ -2002,6 +2002,7 @@ export const pl = {
   'settings.startup': 'Uruchamianie',
   'settings.startOnLogin': 'Uruchamiaj przy logowaniu',
   'settings.startOnLoginDesc': 'Automatycznie uruchamiaj wmux po zalogowaniu',
+  'settings.startOnLoginOffInWindows': 'Wyłączono w Ustawieniach systemu Windows › Aplikacje › Autostart. Włącz tam wmux, aby uruchamiał się po zalogowaniu.',
   'settings.power': "Zasilanie",
   'settings.sleepPrevention': "Nie usypiaj komputera",
   'settings.sleepPreventionDesc': "Komputer nie przechodzi w stan uśpienia, gdy agenci pracują lub telefon jest połączony. Ekran nadal może się wyłączyć.",

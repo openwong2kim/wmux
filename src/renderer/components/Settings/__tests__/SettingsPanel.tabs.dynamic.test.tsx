@@ -45,13 +45,15 @@ const MCP_STATUS = {
 const mainPrivateNetwork = { value: false, sets: [] as boolean[], saves: true, envForced: false };
 
 /** Explicit answers for the bridges that decide what renders. */
+/** What main answers for "Start on login". */
+const loginStart: { state: { enabled: boolean; offInWindows?: true } } = { state: { enabled: false } };
 const EXPLICIT: Record<string, unknown> = {
   platform: 'darwin',
   pluginManagement: { list: resolved({ plugins: [], failures: [] }), onChanged: () => () => undefined },
   factory: { connectors: { list: resolved({ ok: true, connectors: [] }) } },
   shell: { list: resolved([{ name: 'zsh', path: '/bin/zsh' }]), wslDistros: resolved([]) },
   fonts: { list: resolved([]) },
-  autostart: { get: resolved({ enabled: false }), set: echoEnabled },
+  autostart: { get: async () => loginStart.state, set: async () => loginStart.state },
   computerUse: {
     get: resolved({ enabled: false, helper: 'missing', stopKey: 'CommandOrControl+Alt+Shift+Escape' }),
     set: resolved({ enabled: false, helper: 'missing', stopKey: 'CommandOrControl+Alt+Shift+Escape' }),
@@ -273,6 +275,26 @@ describe('main-owned settings', () => {
     expect(rowSwitch('browserprivatenet')!.getAttribute('aria-checked')).toBe('false');
     expect(container.querySelector('[data-testid="browser-private-network-unsaved"]')).toBeNull();
     mainPrivateNetwork.value = false;
+  });
+
+  it("general › startup says when Windows' Startup Apps keeps wmux from starting, until it no longer does", async () => {
+    await openTab('general');
+    expect(row('startup')?.textContent).not.toContain('Windows Settings');
+    loginStart.state = { enabled: false, offInWindows: true };
+    try {
+      await act(async () => { rowSwitch('startup')!.click(); });
+      await flush();
+      expect(rowSwitch('startup')!.getAttribute('aria-checked')).toBe('false');
+      expect(row('startup')?.textContent).toContain('Switched off in Windows Settings');
+      // Switched on there, then back to wmux.
+      loginStart.state = { enabled: true };
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      await flush();
+      expect(rowSwitch('startup')!.getAttribute('aria-checked')).toBe('true');
+      expect(row('startup')?.textContent).not.toContain('Windows Settings');
+    } finally {
+      loginStart.state = { enabled: false };
+    }
   });
 
   it('browser › browserprivatenet is on and locked, with the reason, while the environment variable forces it', async () => {
