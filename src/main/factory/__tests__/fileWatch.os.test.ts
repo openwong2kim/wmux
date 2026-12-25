@@ -305,8 +305,9 @@ describe('a files routine', () => {
 
   it('counts what came while the computer slept, also when no round ran at either end and a look was under way', async () => {
     let hold: Promise<void> | null = null;
+    let listed = 0;
     watch.dispose();
-    watch = make({ probe: (async (q: never, ms?: number) => { const r = await probeFolder(q, ms); await hold; return r; }) as typeof probeFolder });
+    watch = make({ probe: (async (q: never, ms?: number) => { const r = await probeFolder(q, ms); listed += 1; await hold; return r; }) as typeof probeFolder });
     await looks(2);
     watch.sleep(true);
     put('night.pdf');
@@ -321,10 +322,10 @@ describe('a files routine', () => {
     // A look that was asked before the sleep says nothing of what is there after it.
     let go = (): void => undefined;
     hold = new Promise((r) => { go = r; });
+    const before = listed;
     now += FILE_WATCH.LOOK_MS;
     const round = watch.look();
-    await vi.waitFor(() => { expect(watch.ready()).toBe(true); }, { timeout: 5_000 });
-    await new Promise((r) => { setTimeout(r, 500); });
+    await vi.waitFor(() => { expect(listed).toBe(before + 1); }, { timeout: 10_000 });
     watch.sleep(true);
     put('night 2.pdf');
     watch.sleep(false);
