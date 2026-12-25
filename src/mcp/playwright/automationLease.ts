@@ -318,7 +318,8 @@ function untilCancelled<T>(run: () => Promise<T>, cancel: CancelSignal): Promise
 // commit the navigate RPC resolves on) is delayed, not lost — the next op's
 // pre-drain picks it up. When the body throws, the post-drain is skipped and
 // its events likewise survive in the ring for the next op; the PRE-drained
-// events are lost with the error (destructive drain — no re-queue), which
+// events are lost with the error (destructive drain — no re-queue, but for
+// stopped downloads: keepUnsaid), which
 // matches the pre-#1063 behavior. Drain failure is silent — older mains
 // without browser.lifecycle.get must not break tools.
 // ---------------------------------------------------------------------------
@@ -352,9 +353,20 @@ async function collectLifecycleEvents(scope: BrowserTargetScope): Promise<Lifecy
   return [...(Array.isArray(res?.entries) ? res.entries : []), ...local];
 }
 
+/** Stopped downloads a failed operation took from the ring and could not say,
+ *  by surface: the next one on that surface says them. */
+const unsaidDownloads = new Map<string, LifecycleEventWire[]>();
+
+function keepUnsaid(scope: BrowserTargetScope, events: readonly LifecycleEventWire[]): void {
+  const downloads = events.filter((e) => e.type === 'download');
+  if (scope.surfaceId && downloads.length > 0) unsaidDownloads.set(scope.surfaceId, [...downloads, ...(unsaidDownloads.get(scope.surfaceId) ?? [])].slice(-10));
+}
+
 async function drainLifecycleEvents(scope: BrowserTargetScope): Promise<LifecycleEventWire[]> {
   try {
-    const entries = await collectLifecycleEvents(scope);
+    const drained = await collectLifecycleEvents(scope);
+    const entries = [...(unsaidDownloads.get(scope.surfaceId ?? '') ?? []), ...drained];
+    unsaidDownloads.delete(scope.surfaceId ?? '');
     // A navigation or close means any cached snapshot baseline for this
     // surface describes a page that no longer exists.
     if (entries.some((e) => e.type === 'navigated' || e.type === 'closed')) {
@@ -772,6 +784,9 @@ export async function withAutomationLease<T>(
         [...lateEvents, ...suppressSelfEcho(postEvents, result, opts)],
       );
       return prependReplayHints(withEvents, [...lateEvents, ...postEvents], scope);
+    } catch (error) {
+      keepUnsaid(scope, lateEvents);
+      throw error;
     } finally {
       done = true;
       clearInterval(lateTimer);
@@ -796,6 +811,9 @@ export async function withAutomationLease<T>(
       [...events, ...suppressSelfEcho(postEvents, result, opts)],
     );
     return prependReplayHints(withEvents, [...events, ...postEvents], scope);
+  } catch (error) {
+    keepUnsaid(scope, events);
+    throw error;
   } finally {
     stopWatch();
     sendRpc('browser.lease.release', { token: heldToken }).catch(() => {

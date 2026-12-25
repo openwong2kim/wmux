@@ -178,12 +178,13 @@ export class WebviewCdpManager {
 
   /** Before a page of the in-app browser loads anything (guestDownloads.ts). */
   watchDownloads(page: WebContents): void {
-    this.downloads.watchSession(page.session);
+    this.downloads.watchPage(page);
   }
 
-  /** Before a tab is opened at `url` for an agent; the answer takes it back. */
-  noteAgentOpening(url: string): () => void {
-    return this.downloads.noteOpening(url);
+  /** Before a tab is opened at `url` for an agent, or `surfaceId` taken there;
+   *  the answer takes it back. */
+  noteAgentOpening(url: string, surfaceId?: string): () => void {
+    return this.downloads.noteOpening(url, surfaceId);
   }
 
   /** A step of an agent's that can begin a download; call the answer at its end. */

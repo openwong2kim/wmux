@@ -187,14 +187,15 @@ export class BrowserCaptureManager {
   // moves undrained events plus a synthesized `closed` record here, keyed by
   // the departed webContentsId, so the next drain can still report the close.
   private pendingClosures = new Map<number, LifecycleEntry[]>();
+  // Stopped downloads of a page without a capture (a new tab opened at a
+  // file, DevTools holding the debugger): told once there is one again.
+  private readonly waitingDownloads = new Map<number, LifecycleEntry[]>();
 
   /**
    * Ensure capture is active for a guest webContents, enabling the CDP domains
    * and attaching the message listener on first call. Returns null if the
    * webContents is gone or the domains cannot be enabled.
    */
-  private readonly earlyDownloads = new Map<number, LifecycleEntry>();
-
   async ensure(webContentsId: number): Promise<CaptureState | null> {
     const existing = this.states.get(webContentsId);
     if (existing && existing.enabled) return existing;
@@ -267,11 +268,8 @@ export class BrowserCaptureManager {
     dbg.on('message', state.onMessage);
     dbg.on('detach', state.onDetach);
     this.states.set(webContentsId, state);
-    const early = this.earlyDownloads.get(webContentsId);
-    if (early) {
-      this.earlyDownloads.delete(webContentsId);
-      this.pushLifecycle(state, early);
-    }
+    for (const entry of this.waitingDownloads.get(webContentsId) ?? []) this.pushLifecycle(state, entry);
+    this.waitingDownloads.delete(webContentsId);
 
     try {
       await dbg.sendCommand('Runtime.enable');
@@ -472,11 +470,14 @@ export class BrowserCaptureManager {
     const entry: LifecycleEntry = { type: 'download', ts: Date.now(), download };
     const state = this.states.get(webContentsId);
     if (state) this.pushLifecycle(state, entry);
-    // A new tab opened at a file: told once the tab has a page.
-    else {
-      this.earlyDownloads.set(webContentsId, entry);
-      if (this.earlyDownloads.size > MAX_PENDING_CLOSURES) this.earlyDownloads.delete(this.earlyDownloads.keys().next().value as number);
-    }
+    else this.keepDownloads(webContentsId, [entry]);
+  }
+
+  /** Until the page is captured again: the agent hears of each once. */
+  private keepDownloads(webContentsId: number, entries: LifecycleEntry[]): void {
+    if (entries.length === 0) return;
+    this.waitingDownloads.set(webContentsId, [...(this.waitingDownloads.get(webContentsId) ?? []), ...entries].slice(-MAX_LIFECYCLE_ENTRIES));
+    if (this.waitingDownloads.size > MAX_PENDING_CLOSURES) this.waitingDownloads.delete(this.waitingDownloads.keys().next().value as number);
   }
 
   private pushLifecycle(state: CaptureState, entry: LifecycleEntry): void {
@@ -628,6 +629,8 @@ export class BrowserCaptureManager {
         if (oldest === undefined) break;
         this.pendingClosures.delete(oldest);
       }
+    } else {
+      this.keepDownloads(webContentsId, state.lifecycle.filter((e) => e.type === 'download'));
     }
   }
 

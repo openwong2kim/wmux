@@ -63,9 +63,30 @@ describe('a download in an in-app tab', () => {
   it('is the person\'s when they used the tab\'s own bar after the step', () => {
     const r = rig();
     r.acts();
-    r.pass(200);
-    r.downloads.personActs('s');
+    r.downloads.personActs('s'); // in the same millisecond
     expect(r.begins()).toBe(false);
+  });
+
+  it('at an address an agent opened is the person\'s in a tab that showed a page, a download tool\'s, or theirs once they act', () => {
+    const url = 'https://files.example/a/report.zip';
+    const r = rig();
+    const on: Record<string, (e: unknown, url: string) => void> = {};
+    const other = { id: 9, on: (n: string, f: never) => { on[n] = f; }, session: r.page.session } as unknown as WebContents;
+    r.downloads.watchPage(other);
+    on['did-navigate']({}, 'about:blank');
+    r.downloads.noteOpening(url);
+    on['did-navigate']({}, 'https://files.example/');
+    expect(r.begins(url, 'a', other)).toBe(false);
+    expect(r.begins(url)).toBe(true); // still there for the agent's own tab
+    r.downloads.noteOpening(url, 'another');
+    expect(r.begins(url)).toBe(false);
+    r.downloads.noteOpening(url, 's');
+    r.input('mouseDown');
+    expect(r.begins(url)).toBe(false);
+    for (const theirs of [rig({ asked: true }), rig({ person: true })]) {
+      theirs.downloads.noteOpening(url, 's');
+      expect(theirs.begins(url)).toBe(false);
+    }
   });
 
   it('is stopped in a known tab an agent opened at the file, and an opening that failed counts for nothing', () => {
@@ -79,7 +100,7 @@ describe('a download in an in-app tab', () => {
 
   it('is stopped in a new tab an agent had opened at the file, once, and not in one of a person\'s', () => {
     const r = rig();
-    const fresh = { id: 9 } as WebContents;
+    const fresh = { id: 9, on: () => undefined, session: r.page.session } as unknown as WebContents;
     const url = 'https://files.example/a b.zip';
     expect(r.begins(url, 'a b.zip', fresh)).toBe(false);
     r.downloads.noteOpening(url);

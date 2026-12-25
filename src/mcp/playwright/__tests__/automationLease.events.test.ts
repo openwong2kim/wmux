@@ -66,6 +66,18 @@ describe('withAutomationLease lifecycle injection', () => {
     expect(result.content.at(-1)?.text).toBe('Clicked');
   });
 
+  it('keeps a stopped download for the next call when this one fails', async () => {
+    const queue: unknown[] = [{ type: 'download', ts: Date.now(), download: { name: 'report.zip', host: 'files.example' } }, { type: 'loaded', ts: Date.now() }];
+    mockSendRpc.mockImplementation(queueRouter(queue));
+    await expect(withAutomationLease(deps, 's1', async () => { throw new Error('no'); })).rejects.toThrow('no');
+    const ok = async () => ({ content: [{ type: 'text', text: 'ok' }] });
+    expect((await withAutomationLease(deps, 's2', ok)).content).toHaveLength(1);
+    const { content } = await withAutomationLease(deps, 's1', ok);
+    expect(content[0].text).toContain('"report.zip"');
+    expect(content[0].text).not.toContain('loaded');
+    expect((await withAutomationLease(deps, 's1', ok)).content).toHaveLength(1);
+  });
+
   it('tells main when a download tool holds the tab, and only then', async () => {
     mockSendRpc.mockImplementation(queueRouter([]));
     const body = async () => ({ content: [] });

@@ -2500,6 +2500,22 @@ export function registerBrowserRpc(
     return reply;
   };
 
+  /** Asks the window for a tab at `url` for an agent (undefined: none is
+   *  opened at an address for one), so that a file there is known for the
+   *  agent's (guestDownloads.ts); not when no tab went there. */
+  const sendOpening = async (url: string | undefined, wentThere: (answer: unknown) => boolean, method: string, params: Record<string, unknown>, surfaceId?: string): Promise<unknown> => {
+    const undo = url ? webviewCdpManager.noteAgentOpening?.(url, surfaceId) : undefined;
+    try {
+      const answer = await sendToRenderer(getWindow, method, params);
+      if (!wentThere(answer)) undo?.();
+      return answer;
+    } catch (err) {
+      // A window that did not answer in time may have opened it all the same.
+      if (!/^RPC timeout/.test(err instanceof Error ? err.message : '')) undo?.();
+      throw err;
+    }
+  };
+
   /**
    * Which builtin surface this caller may reuse, and whether the answer is
    * trustworthy.
@@ -3947,8 +3963,7 @@ export function registerBrowserRpc(
       const userHold = agentControl?.refusal(surfaceId, 'browser_tabs close');
       if (userHold) return browserTabsError('BROWSER_TABS_SCOPE_REFUSED', userHold.message);
     }
-    const undoOpening = action === 'new' && url !== undefined && openerKeyOf(params) ? webviewCdpManager.noteAgentOpening?.(url) : undefined;
-    const rendered = await sendToRenderer(getWindow, 'browser.tabs', {
+    const rendered = await sendOpening(action === 'new' && openerKeyOf(params) ? url : undefined, (r) => (r as { ok?: unknown } | null | undefined)?.ok === true, 'browser.tabs', {
       action,
       workspaceId,
       ...(surfaceId && { surfaceId }),
@@ -3956,7 +3971,6 @@ export function registerBrowserRpc(
       ...(action === 'new' && { partition: partitionFor(ctx) }),
       ...((action === 'select' || action === 'close') && botTabsOf(ctx)),
     });
-    if ((rendered as { ok?: unknown } | null | undefined)?.ok !== true) undoOpening?.();
     // A bot's tabs are listed to that bot's worker and the owner, and the
     // worker sees no other.
     const listed = (rendered as { tabs?: Array<{ botId?: unknown }> } | null | undefined)?.tabs;
@@ -4089,8 +4103,11 @@ export function registerBrowserRpc(
     // unsaid-target fallback uses — and so is one this connection opened, even
     // when it is not the first in the tree. A caller with no opener key (the
     // CLI, a person's pane button) keeps the old behavior exactly.
+    /** The tab the renderer takes for it; none: a new one. */
+    let reused: string | undefined;
     if (openerKey && workspaceId) {
       const reusable = await reusableBuiltinSurface(workspaceId, openerKey, wantPrivate, ctx?.browserWorker?.botId);
+      if (reusable.kind === 'mine') reused = reusable.surfaceId;
       if (reusable.kind === 'blocked' || (reusable.kind === 'mine' && !reusable.first)) {
         // `blocked` also covers a list we could not read: opening blind is
         // exactly the case this guard exists for, so it fails CLOSED.
@@ -4101,27 +4118,22 @@ export function registerBrowserRpc(
         if (reusable.kind === 'mine') {
           surfaceOpeners.note(reusable.surfaceId, openerKey);
           if (url) {
-            const undoOpening = webviewCdpManager.noteAgentOpening?.(url);
-            const navigated = await sendToRenderer(getWindow, 'browser.navigate', {
+            const navigated = await sendOpening(url, (r) => typeof (r as { error?: unknown } | null | undefined)?.error !== 'string', 'browser.navigate', {
               url,
               workspaceId,
               surfaceId: reusable.surfaceId,
               ...botTabsOf(ctx),
-            });
+            }, reusable.surfaceId);
             // Reported, not swallowed: the pane may have been closed or
             // unmounted between the list and this call, and answering `ok`
             // with a url the surface never loaded is the kind of quiet lie
             // that costs an agent a whole flow.
             const failure = (navigated as { error?: unknown } | null | undefined)?.error;
-            if (typeof failure === 'string') {
-              undoOpening?.();
-              return { error: failure };
-            }
+            if (typeof failure === 'string') return { error: failure };
           }
           return { ok: true, surfaceId: reusable.surfaceId, url: url ?? reusable.url, reused: true };
         }
-        const undoOpening = url && openerKey ? webviewCdpManager.noteAgentOpening?.(url) : undefined;
-        const created = await sendToRenderer(getWindow, 'browser.tabs', {
+        const created = await sendOpening(url, (r) => typeof (r as { tab?: { surfaceId?: unknown } } | null | undefined)?.tab?.surfaceId === 'string', 'browser.tabs', {
           action: 'new',
           workspaceId,
           ...(url !== undefined && { url }),
@@ -4131,7 +4143,6 @@ export function registerBrowserRpc(
           ? (created as { tab?: { surfaceId?: unknown; url?: unknown } }).tab
           : undefined;
         if (typeof tab?.surfaceId !== 'string') {
-          undoOpening?.();
           // Falling through to the reuse path here would open the very surface
           // this branch exists to protect, so the failure is reported instead.
           return {
@@ -4144,8 +4155,7 @@ export function registerBrowserRpc(
         return { ok: true, surfaceId: tab.surfaceId, url: typeof tab.url === 'string' ? tab.url : url };
       }
     }
-    const undoOpening = url && openerKey ? webviewCdpManager.noteAgentOpening?.(url) : undefined;
-    const opened = await sendToRenderer(getWindow, 'browser.open', {
+    const opened = await sendOpening(openerKey ? url : undefined, (r) => typeof (r as { surfaceId?: unknown } | null | undefined)?.surfaceId === 'string', 'browser.open', {
       partition: wantPrivate ? PRIVATE_BROWSER_PARTITION : partitionFor(ctx),
       ...(url && { url }),
       // A person's new tab (`wmux open --new`). An agent (opener key) gets its
@@ -4163,14 +4173,13 @@ export function registerBrowserRpc(
       // #3123 — the caller's terminal, only as main attested it (callerPaneOf): a tab opened in its
       // pane keeps it in the split's terminal column. Never a request field.
       ...((() => { const source = callerPaneOf(ctx); return source ? { sourcePtyId: source } : {}; })()),
-    });
+    }, reused);
     // Whatever came back — a fresh surface, or the unclaimed one just adopted —
     // now belongs to this caller, so its unsaid calls stay on it. Never a
     // surface somebody else already owns: the guard above should have kept us
     // away from those, and re-stamping one here would be how a race turns into
     // a stolen tab.
     const openedSurfaceId = (opened as { surfaceId?: unknown } | null | undefined)?.surfaceId;
-    if (typeof openedSurfaceId !== 'string') undoOpening?.();
     if (
       openerKey
       && typeof openedSurfaceId === 'string'

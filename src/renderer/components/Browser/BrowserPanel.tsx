@@ -726,7 +726,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
           className="flex items-center gap-2 px-3 shrink-0"
           style={{ minHeight: 30, backgroundColor: 'var(--bg-surface)', borderBottom: '1px solid color-mix(in srgb, var(--text-main) 6%, transparent)' }}
         >
-          <span className="flex-1 truncate" style={{ fontSize: 13, color: 'var(--text-sub)' }} title={stoppedDownload}>
+          <span className="flex-1 truncate" style={{ fontSize: 13, color: 'var(--text-sub)' }} title={t('browser.downloadStopped', { name: stoppedDownload })}>
             {t('browser.downloadStopped', { name: stoppedDownload })}
           </span>
           <button

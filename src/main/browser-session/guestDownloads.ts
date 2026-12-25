@@ -45,10 +45,13 @@ const plainUrl = (url: string): string => {
 };
 
 export class GuestDownloads {
-  private readonly tabs = new Map<string, { steps: number; endedAt: number; personAt: number }>();
+  /** `after`: nothing of a person's came since the last step ended. */
+  private readonly tabs = new Map<string, { steps: number; endedAt: number; after: boolean }>();
   private readonly sessions = new WeakSet<Session>();
-  /** Addresses agents had new tabs opened at. */
-  private opened: Array<{ url: string; at: number }> = [];
+  /** Pages that have shown something. */
+  private readonly shown = new WeakSet<WebContents>();
+  /** Addresses agents had tabs opened at; `surfaceId`: in a tab that was there. */
+  private opened: Array<{ url: string; at: number; surfaceId?: string }> = [];
 
   constructor(private readonly deps: GuestDownloadsDeps) {}
 
@@ -58,7 +61,7 @@ export class GuestDownloads {
 
   private tab(surfaceId: string) {
     let tab = this.tabs.get(surfaceId);
-    if (!tab) this.tabs.set(surfaceId, tab = { steps: 0, endedAt: -Infinity, personAt: -Infinity });
+    if (!tab) this.tabs.set(surfaceId, tab = { steps: 0, endedAt: -Infinity, after: false });
     return tab;
   }
 
@@ -72,19 +75,21 @@ export class GuestDownloads {
       ended = true;
       tab.steps--;
       tab.endedAt = this.now();
+      tab.after = true;
     };
   }
 
   /** A person did something for the tab outside its page: its address, Reload. */
   personActs(surfaceId: string): void {
-    this.tab(surfaceId).personAt = this.now();
+    this.tab(surfaceId).after = false;
+    this.opened = this.opened.filter((o) => o.surfaceId !== surfaceId);
   }
 
-  /** Call before a tab is opened at `url` for an agent; call the answer when
-   *  none was. */
-  noteOpening(url: string): () => void {
+  /** Call before a tab is opened at `url` for an agent, or the tab `surfaceId`
+   *  taken there; call the answer when it was not. */
+  noteOpening(url: string, surfaceId?: string): () => void {
     const now = this.now();
-    const opening = { url: plainUrl(url), at: now };
+    const opening = { url: plainUrl(url), at: now, ...(surfaceId !== undefined && { surfaceId }) };
     this.opened = [...this.opened.filter((o) => now - o.at < OPENING_MS), opening];
     return () => { this.opened = this.opened.filter((o) => o !== opening); };
   }
@@ -93,23 +98,27 @@ export class GuestDownloads {
   watch(surfaceId: string, page: WebContents): void {
     page.on('input-event', (_event, input) => {
       if (!INPUT.has(input.type)) return;
-      const tab = this.tab(surfaceId);
       // During a step the input is the agent's own.
-      if (tab.steps === 0) tab.personAt = this.now();
+      if (this.tab(surfaceId).steps === 0) this.personActs(surfaceId);
     });
     this.watchSession(page.session);
   }
 
   /** Call for each new page, before it loads anything. */
-  watchSession(session: Session): void {
+  watchPage(page: WebContents): void {
+    page.on('did-navigate', (_event, url) => { if (url !== 'about:blank') this.shown.add(page); });
+    this.watchSession(page.session);
+  }
+
+  private watchSession(session: Session): void {
     if (this.sessions.has(session)) return;
     this.sessions.add(session);
     session.on('will-download', (event, item, from) => {
       // Refused already: a bot's own tab (botBrowserSession.ts).
       if (!from || event.defaultPrevented) return;
       const id = this.deps.tabOf(from);
-      const opened = this.agentOpened(item.getURLChain()[0]);
-      if (!opened && !(id && this.agentBegan(id))) return;
+      if (id && (this.deps.askedFor(id) || this.deps.personHas(id))) return;
+      if (!this.agentOpened(item.getURLChain()[0], id, from) && !(id && this.agentBegan(id))) return;
       event.preventDefault();
       let host = '';
       try { host = new URL(item.getURL()).host; } catch { /* none to name */ }
@@ -122,16 +131,17 @@ export class GuestDownloads {
     this.tabs.delete(surfaceId);
   }
 
-  /** Each opening counts once. */
-  private agentOpened(url: string | undefined): boolean {
-    const at = url === undefined ? -1 : this.opened.findIndex((o) => o.url === plainUrl(url) && this.now() - o.at < OPENING_MS);
+  /** Each opening counts once, in the tab it named, else in one that has shown
+   *  nothing yet: the same address in another tab is a person's. */
+  private agentOpened(url: string | undefined, id: string | undefined, page: WebContents): boolean {
+    const at = url === undefined ? -1 : this.opened.findIndex((o) => o.url === plainUrl(url) && this.now() - o.at < OPENING_MS
+      && (o.surfaceId !== undefined && id !== undefined ? o.surfaceId === id : !this.shown.has(page)));
     if (at >= 0) this.opened.splice(at, 1);
     return at >= 0;
   }
 
   private agentBegan(surfaceId: string): boolean {
-    if (this.deps.askedFor(surfaceId) || this.deps.personHas(surfaceId)) return false;
-    const { steps, endedAt, personAt } = this.tab(surfaceId);
-    return steps > 0 || (personAt <= endedAt && this.now() - endedAt < AFTER_STEP_MS);
+    const { steps, endedAt, after } = this.tab(surfaceId);
+    return steps > 0 || (after && this.now() - endedAt < AFTER_STEP_MS);
   }
 }
