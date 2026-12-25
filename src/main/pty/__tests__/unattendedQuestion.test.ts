@@ -5,7 +5,7 @@ import warning from '../../../daemon/approvals/__tests__/fixtures/terminal-promp
 import { AgentDetector } from '../AgentDetector';
 import { readFolderTrustScreen } from '../../../daemon/approvals/approvalKeystrokes';
 import { screenQuestionOf } from '../../../daemon/approvals/screenQuestion';
-import { detectFirstRunPrompt } from '../../../shared/agentFirstRun';
+import { classifyLaunchScreen, detectFirstRunPrompt } from '../../../shared/agentFirstRun';
 import { ownerLaneRefusalMessage, ownerLaneVerdict } from '../../pipe/handlers/ownerLane';
 import { UNATTENDED_QUESTION, unattendedQuestionOnScreen } from '../../../shared/screenRules/unattended';
 import { claudeScreenApproval } from '../approvalScreen';
@@ -55,7 +55,9 @@ describe('claude\'s first question in bypassPermissions', () => {
   it('is answered by its person only: every guard of the folder-trust question holds it, and the owner lane refuses it under every setting', () => {
     for (const rows of [older, newer, readOut]) {
       expect(readFolderTrustScreen(rows)).toBe('trust');
-      expect(detectFirstRunPrompt(rows.join('\n'))).toMatchObject({ kind: 'trust', headline: expect.stringContaining('without asking') });
+      // Not noted on the task (nothing would take it back); an automation still sees a menu.
+      expect(detectFirstRunPrompt(rows.join('\n'))).toBeNull();
+      expect(classifyLaunchScreen(rows.join('\n'))).toMatchObject({ kind: 'blocking' });
       expect(screenQuestionOf({ trust: 'trust', recordKind: null, screen: rows.join('\n'), usageLimited: false })).toBe('unattended');
     }
     // Read by the daemon, with no screen in the window.

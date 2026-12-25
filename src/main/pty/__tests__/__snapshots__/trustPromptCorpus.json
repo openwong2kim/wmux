@@ -9463,16 +9463,10 @@
    "openCode": null
   },
   "folderTrustReader": "trust",
-  "firstRun": {
-   "kind": "trust",
-   "headline": "question whether it may work without asking"
-  },
+  "firstRun": null,
   "launch": {
-   "kind": "first-run",
-   "prompt": {
-    "kind": "trust",
-    "headline": "question whether it may work without asking"
-   }
+   "kind": "blocking",
+   "headline": "unrecognised menu"
   },
   "headlines": {
    "trust": false,
