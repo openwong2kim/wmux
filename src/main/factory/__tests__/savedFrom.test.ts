@@ -41,6 +41,27 @@ describe('SavedFrom', () => {
     expect(s.of(BOT, ['bills are in Bills, 3 open'])).toEqual(['/docs/Bills']);
   });
 
+  it('what is saved while the bot only remembers a folder ends with the text it remembered; what it read itself does not', () => {
+    const s = new SavedFrom(dir);
+    s.saving(BOT, 'bills are in Bills', ['/docs/Bills']);
+    s.saving(BOT, 'letters are in Letters', ['/docs/Letters']);
+    s.saving(BOT, 'tea at four', ['/docs/Bills'], [], ['bills are in Bills']);
+    s.saving(BOT, 'cake at five', ['/docs/Bills'], [], ['tea at four']);
+    s.saving(BOT, 'both', ['/docs/Bills', '/docs/Letters'], [], ['bills are in Bills', 'letters are in Letters']);
+    s.saving(BOT, 'Acme owes 82,000', ['/docs/Bills']);
+    // Read itself since: the text stands on its own.
+    s.saving(BOT, 'seen again', ['/docs/Bills'], [], ['bills are in Bills']);
+    s.saving(BOT, 'seen again', ['/docs/Bills']);
+    const later = new SavedFrom(dir);
+    expect(later.of(BOT, ['tea at four'])).toEqual(['/docs/Bills']);
+    expect(later.notPrivate(BOT, 'bills are in Bills')).toBe(true);
+    const after = new SavedFrom(dir);
+    expect(['tea at four', 'cake at five'].map((t) => after.of(BOT, [t]))).toEqual([null, null]);
+    expect(['both', 'Acme owes 82,000', 'seen again'].map((t) => after.of(BOT, [t]) !== null)).toEqual([true, true, true]);
+    after.notPrivate(BOT, 'letters are in Letters');
+    expect(after.of(BOT, ['both'])).toBeNull();
+  });
+
   it('a record that cannot be read: any text may come from a folder, nothing that needs an entry is saved, the file stays', () => {
     fs.mkdirSync(path.dirname(file()), { recursive: true });
     fs.writeFileSync(file(), '{"version":9}');

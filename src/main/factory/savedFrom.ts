@@ -11,6 +11,11 @@
 // nothing any more. A changed text is another one. Text the owner approved on
 // a card, whole, has no entry (a skill, the owner's profile).
 //
+// A conversation that only remembers something of a folder saves more text: it
+// may hold the same thing, so it has an entry too, which names the texts it
+// remembered (`via`). The owner's word on those ends it as well: one press, not
+// one for every note since.
+//
 // The entry is written before the text, so a text is never there without it.
 // All in `<wmuxDir>/factory/saved-from.json`. One that cannot be read means:
 // every text may come from a folder, which one is not known; nothing is
@@ -23,13 +28,14 @@ import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
 import { BOT_ID_RE } from '../../shared/bot';
 import { sanitizeConversationFolders } from '../../shared/room';
+import { conversationRemembers, foldersOfWords } from './conversationMarks';
 
 const VERSION = 1;
 /** Per bot. Its notes, items, routines and job hold a few hundred texts at
  *  most, so the oldest entries past this are of texts long gone. */
 export const SAVED_FROM_MAX = 5000;
 
-interface Entry { folders: string[]; notPrivate?: true }
+interface Entry { folders: string[]; notPrivate?: true; via?: string[] }
 type Data = Map<string, Map<string, Entry>>;
 
 const HASH_RE = /^[0-9a-f]{64}$/;
@@ -43,10 +49,12 @@ function parse(raw: unknown): Data | null {
     if (!BOT_ID_RE.test(botId) || !Array.isArray(list)) return null;
     const of = new Map<string, Entry>();
     for (const e of list as unknown[]) {
-      const [hash, folders, open] = Array.isArray(e) ? e as unknown[] : [];
+      const [hash, folders, more] = Array.isArray(e) ? e as unknown[] : [];
+      const { notPrivate: open, via } = (more ?? {}) as { notPrivate?: unknown; via?: unknown };
       const names = sanitizeConversationFolders(folders);
-      if (typeof hash !== 'string' || !HASH_RE.test(hash) || !names || (open !== undefined && open !== true)) return null;
-      of.set(hash, { folders: names, ...(open ? { notPrivate: true as const } : {}) });
+      if (typeof hash !== 'string' || !HASH_RE.test(hash) || !names || (open !== undefined && open !== true)
+        || (via !== undefined && !(Array.isArray(via) && via.length > 0 && via.every((h) => typeof h === 'string' && HASH_RE.test(h))))) return null;
+      of.set(hash, { folders: names, ...(open ? { notPrivate: true as const } : {}), ...(via ? { via: via as string[] } : {}) });
     }
     out.set(botId, of);
   }
@@ -85,7 +93,7 @@ export class SavedFrom {
       fs.mkdirSync(path.dirname(this.file()), { recursive: true, mode: 0o700 });
       atomicWriteJSONSync(this.file(), {
         version: VERSION,
-        bots: Object.fromEntries([...next].map(([id, m]) => [id, [...m].map(([h, e]) => [h, e.folders, ...(e.notPrivate ? [true] : [])])])),
+        bots: Object.fromEntries([...next].map(([id, m]) => [id, [...m].map(([h, e]) => [h, e.folders, ...(e.notPrivate || e.via ? [{ ...(e.notPrivate ? { notPrivate: true } : {}), ...(e.via ? { via: e.via } : {}) }] : [])])])),
       }, { durable: true });
       this.data = next;
       return true;
@@ -98,9 +106,10 @@ export class SavedFrom {
   /** `text` is about to be saved. `folders`: those of the conversation that
    *  saves it, null when it read in none; `made`: the saved texts it is made
    *  of, whose folders it takes over, also of one the owner said is not
-   *  private: that was about that text only.
+   *  private: that was about that text only; `via`: that conversation has read
+   *  in no folder itself, and these saved texts are what it remembers.
    *  False: it may not be saved. */
-  saving(botId: string, text: string, folders: readonly string[] | null, made: readonly string[] = []): boolean {
+  saving(botId: string, text: string, folders: readonly string[] | null, made: readonly string[] = [], via: readonly string[] = []): boolean {
     const before = this.from(botId, made, true);
     if (!folders && !before) return true;
     const d = this.load();
@@ -109,10 +118,11 @@ export class SavedFrom {
     const key = hashOf(text);
     const had = of.get(key);
     const all = sanitizeConversationFolders([...(had?.folders ?? []), ...(folders ?? []), ...(before ?? [])]) ?? [];
+    const through = before || via.length === 0 || (had && !had.via) ? [] : [...new Set([...(had?.via ?? []), ...via.map(hashOf).filter((h) => h !== key && d.get(botId)?.get(h) && !d.get(botId)?.get(h)?.notPrivate)])];
     // The owner's word on exactly this text stands.
-    if (had && (had.notPrivate || all.length === had.folders.length)) return true;
+    if (had && (had.notPrivate || (all.length === had.folders.length && through.length === (had.via?.length ?? 0)))) return true;
     of.delete(key);
-    of.set(key, { folders: all });
+    of.set(key, { folders: all, ...(through.length > 0 ? { via: through } : {}) });
     return this.save(botId, of);
   }
 
@@ -136,7 +146,20 @@ export class SavedFrom {
     const d = this.load();
     const had = d?.get(botId)?.get(hashOf(text));
     if (!d || !had) return d !== null;
-    return had.notPrivate === true || this.save(botId, new Map(d.get(botId)).set(hashOf(text), { ...had, notPrivate: true }));
+    if (had.notPrivate) return true;
+    const of = new Map(d.get(botId));
+    const ended = [hashOf(text)];
+    for (let key = ended.pop(); key !== undefined; key = ended.pop()) {
+      of.set(key, { folders: of.get(key)?.folders ?? [], notPrivate: true });
+      // What was saved while the bot remembered nothing but ended ones goes too.
+      for (const [h, e] of of) {
+        if (e.notPrivate || !e.via?.includes(key)) continue;
+        const via = e.via.filter((x) => x !== key);
+        of.set(h, { folders: e.folders, ...(via.length > 0 ? { via } : {}) });
+        if (via.length === 0) ended.push(h);
+      }
+    }
+    return this.save(botId, of);
   }
 
   /** The bots that are gone take their entries along. */
@@ -145,12 +168,29 @@ export class SavedFrom {
   }
 }
 
-let current: SavedFrom | null = null;
-export function getSavedFrom(): SavedFrom {
-  current ??= new SavedFrom(getWmuxDir());
-  return current;
+const stores = new Map<string, SavedFrom>();
+export function getSavedFrom(wmuxDir: string = getWmuxDir()): SavedFrom {
+  const had = stores.get(wmuxDir) ?? new SavedFrom(wmuxDir);
+  stores.set(wmuxDir, had);
+  return had;
 }
-/** Tests only. */
-export function setSavedFrom(next: SavedFrom | null): void {
-  current = next;
+
+/** A bot's conversation saves `text`, made of the saved texts `made`: its
+ *  entry. False: it may not be saved. */
+export function savingFromConversation(botId: string, text: string, made: readonly string[] = [], wmuxDir?: string): boolean {
+  const s = getSavedFrom(wmuxDir);
+  return s.saving(botId, text, foldersOfWords(botId), made, conversationRemembers(botId) ? rememberedTexts(botId) : []);
+}
+
+let texts: ((botId: string) => readonly string[]) | null = null;
+/** Every text of a bot that a session of it starts with or can be given. */
+export function setRememberedTexts(fn: ((botId: string) => readonly string[]) | null): void {
+  texts = fn;
+}
+function rememberedTexts(botId: string): readonly string[] {
+  try {
+    return texts?.(botId) ?? [];
+  } catch {
+    return [];
+  }
 }

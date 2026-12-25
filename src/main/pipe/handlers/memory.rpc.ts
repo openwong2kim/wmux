@@ -56,14 +56,15 @@ import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_READ_REMOVED, MEMORY_TARGETS, RE
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeReason } from '../../../shared/wake';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
-import { applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, readHistoryView, removeMemoryEntry, removeTidyRow, undoHistoryRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
+import { storedNotes, applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, readHistoryView, removeMemoryEntry, removeTidyRow, undoHistoryRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
 import { expireHistory } from '../../factory/botMemoryHistory';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
-import { expireRemovedNotes, readRemovedNotes } from '../../factory/botMemoryRemoved';
-import { conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { expireRemovedNotes, readRemovedNotes, removedTexts } from '../../factory/botMemoryRemoved';
+import { noteFoldersRemembered, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
@@ -212,7 +213,10 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
   // On the owner's own words a removal is theirs: purged, never kept, and
   // its card approval goes with it.
   const before = gate.ownerWords === true && p.target === 'memory' ? readMemoryView(wmuxDir, 'memory', bot.botId).entries : [];
-  const res = updateMemory(wmuxDir, p.target, bot.botId, { action: p.action, text: p.text, match: p.match }, { ownerAsked: gate.ownerWords === true });
+  const res = updateMemory(wmuxDir, p.target, bot.botId, { action: p.action, text: p.text, match: p.match }, {
+    ownerAsked: gate.ownerWords === true,
+    record: (text, made) => savingFromConversation(bot.botId, text, made, wmuxDir),
+  });
   if (res.ok && !res.unchanged) for (const gone of before.filter((e) => !res.entries.includes(e))) forgetApproval(wmuxDir, bot.botId, gone);
   if (res.ok && !res.unchanged) {
     try {
@@ -307,7 +311,23 @@ export function ownerProfileApprovalHost(wmuxDir: () => string | null, emit: (pa
 }
 
 export function registerMemoryHandlers(router: Pick<FactoryRouter, 'register'>, deps: MemoryHandlerDeps): void {
-  router.register(BOT_MEMORY_RPC.update, async (raw, ctx?: RpcContext) => handleMemoryUpdate(raw, ctx, deps));
+  router.register(BOT_MEMORY_RPC.update, async (raw, ctx?: RpcContext) => {
+    // Every answer shows the notes, one saved since the session started too,
+    // and `removed` those that left them.
+    const dir = deps.wmuxDir();
+    if (ctx?.bot && dir) {
+      const { botId } = ctx.bot;
+      const gone = obj(raw).action === MEMORY_READ_REMOVED ? removedTexts(dir, botId) : [];
+      const from = getSavedFrom(dir).of(botId, [...storedNotes(dir, botId), ...gone]);
+      if (from) noteFoldersRemembered(botId, from);
+      try {
+        await saveConversationNotes(botId);
+      } catch {
+        return refuse('write_failed', 'wmux could not save that this conversation reads your notes; try again');
+      }
+    }
+    return handleMemoryUpdate(raw, ctx, deps);
+  });
 }
 
 /** The approval of a removed entry (or all, on Clear) goes; the removal

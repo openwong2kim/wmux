@@ -75,6 +75,11 @@ const notesOf = (botId: string): Map<string, Set<ConversationNote>> => (ofWake.h
 const folders = new Map<string, Set<string>>();
 const wakeFolders = new Map<string, Set<string>>();
 const foldersOf = (botId: string): Map<string, Set<string>> => (ofWake.has(botId) ? wakeFolders : folders);
+/** Bots whose live conversation has `connectedRead` from the bot's own saved
+ *  texts alone (savedFrom.ts): it remembers something from those folders. */
+const remembered = new Set<string>();
+const wakeRemembered = new Set<string>();
+const rememberedOf = (botId: string): Set<string> => (ofWake.has(botId) ? wakeRemembered : remembered);
 /** Bots with a note that is not known to be on disk, by its latest change. */
 const unsavedNotes = new Map<string, number>();
 let noteChanges = 0;
@@ -93,7 +98,7 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  `ofWake`: one wake's own, thrown away with it; `routine`: a routine's, with
  *  a hand-read record of its own meanwhile. `maybeSignedIn`: as saved with a
  *  resumed one. */
-export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; routine?: boolean; maybeSignedIn?: boolean; notes?: readonly ConversationNote[]; folders?: readonly string[] } = {}): void {
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; routine?: boolean; maybeSignedIn?: boolean; notes?: readonly ConversationNote[]; folders?: readonly string[]; remembered?: boolean } = {}): void {
   endOwn(botId);
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
   ids.set(botId, opts.id ?? randomUUID());
@@ -107,6 +112,8 @@ export function startConversation(botId: string, init: ConversationMarks, opts: 
     if (opts.maybeSignedIn) maybeSignedIn.add(botId);
     notes.set(botId, new Set(opts.notes ?? []));
     folders.set(botId, new Set(opts.folders ?? []));
+    remembered.delete(botId);
+    if (opts.remembered) remembered.add(botId);
   }
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
@@ -118,6 +125,7 @@ function endOwn(botId: string): void {
   maybeOfWake.delete(botId);
   wakeNotes.delete(botId);
   wakeFolders.delete(botId);
+  wakeRemembered.delete(botId);
   if (routineOwn.delete(botId)) handHooks?.back?.(botId);
 }
 
@@ -306,8 +314,29 @@ export function noteFoldersShown(botId: string, read: readonly string[]): void {
   if (addNotes(botId, ['connectedRead'], read) && !ofWake.has(botId)) unsavedNotes.set(botId, ++noteChanges);
 }
 
+/** The same for the bot's own saved texts, which its conversation starts with
+ *  or is given (savedFrom.ts). */
+export function noteFoldersRemembered(botId: string, from: readonly string[]): void {
+  if (!marks.has(botId)) return;
+  const first = !conversationNoted(botId, 'connectedRead');
+  if (first) rememberedOf(botId).add(botId);
+  if (addNotes(botId, ['connectedRead'], from, true) && !ofWake.has(botId)) unsavedNotes.set(botId, ++noteChanges);
+}
+
+/** Whether all the live conversation has of connected folders is what the bot
+ *  remembers of them. */
+export function conversationRemembers(botId: string): boolean {
+  return rememberedOf(botId).has(botId);
+}
+
+/** The same for its saved record. */
+export function savedConversationRemembers(botId: string): boolean {
+  return !ofWake.has(botId) && remembered.has(botId);
+}
+
 /** Add them; whether anything is new. */
-function addNotes(botId: string, add: readonly ConversationNote[], read: readonly string[]): boolean {
+function addNotes(botId: string, add: readonly ConversationNote[], read: readonly string[], own = false): boolean {
+  const more = !own && add.includes('connectedRead') && rememberedOf(botId).delete(botId);
   const had = notesOf(botId).get(botId) ?? new Set<ConversationNote>();
   notesOf(botId).set(botId, had);
   const known = foldersOf(botId).get(botId) ?? new Set<string>();
@@ -315,7 +344,7 @@ function addNotes(botId: string, add: readonly ConversationNote[], read: readonl
   const before = had.size + known.size;
   for (const n of add) had.add(n);
   for (const f of read) if (known.size < CONVERSATION_FOLDERS_MAX) known.add(f);
-  return had.size + known.size > before;
+  return more || had.size + known.size > before;
 }
 
 /** Whether a note of the bot's conversation is not known to be on disk. */
@@ -497,6 +526,8 @@ export function __resetConversationMarksForTesting(): void {
   wakeNotes.clear();
   folders.clear();
   wakeFolders.clear();
+  remembered.clear();
+  wakeRemembered.clear();
   unsavedNotes.clear();
   refusedBy.clear();
   staysOut = null;
