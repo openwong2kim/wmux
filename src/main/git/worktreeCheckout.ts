@@ -12,8 +12,8 @@ export const CHECKOUT_WORKERS = Math.min(4, availableParallelism());
 
 /**
  * How long `git worktree add` may take. The 30 seconds other commands get
- * ended the checkout of a large repository halfway on a slow disk, and left
- * its branch and part of its folder behind.
+ * ended the checkout of a large repository halfway on a slow disk, and could
+ * leave its branch and part of its folder behind.
  */
 export const WORKTREE_ADD_TIMEOUT_MS = 10 * 60_000;
 
