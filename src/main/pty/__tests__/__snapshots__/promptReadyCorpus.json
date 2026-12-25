@@ -2828,13 +2828,7 @@
    "gemini": [],
    "opencode": [],
    "copilot": [],
-   "claude": [
-    {
-     "agent": "Claude Code",
-     "status": "waiting",
-     "message": "Ready for input"
-    }
-   ],
+   "claude": [],
    "qwen": []
   },
   "deliver": {

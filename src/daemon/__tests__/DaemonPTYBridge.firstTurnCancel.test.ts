@@ -182,4 +182,14 @@ describe('DaemonPTYBridge — #1670 first turn starts at the submit', () => {
     bridge.noteInput('and this\r');
     expect(turn().id).toBe(first.id);
   });
+
+  it.each([false, true])('a footer that says esc to interrupt leaves the turn open and stoppable (hooks: %s)', async (hooks) => {
+    feed('╭─── Claude Code v2.1.358 ───╮\r\n  ⏵⏵ accept edits on (shift+tab to cycle)\r\n');
+    vi.advanceTimersByTime(3000);
+    bridge.noteInput('sleep 12\r');
+    if (hooks) bridge.noteAgentStatus('running', true);
+    feed('  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 2 agents\r\n');
+    expect(turn().state).toBe('running');
+    expect(await stop('claude')).toBe('sent');
+  });
 });
