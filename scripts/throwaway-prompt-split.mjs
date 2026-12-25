@@ -128,6 +128,18 @@ try {
   say('platform', process.platform, os.release(), 'app', app, 'home', home);
   let l = launch(); say('app', l.pid, 'daemon', daemonPid()); await connect(l.cdpPort); await wait(3000); await dismiss(); await wait(1500); await dismiss();
   if (process.env.MODE === 'split') { await split(); throw 'folders done'; }
+  if (process.env.MODE === 'blank') {
+    // PowerShell 5.1 panes one after another: how long until each has its prompt.
+    const exe = process.env.SHELL_EXE === 'pwsh' ? /[\\/]pwsh\.exe$/i : /[\\/]powershell\.exe$/i; await shell((o) => o.find(([v]) => exe.test(v))?.[0]); const seen = new Set(JSON.parse(wmux('list-panes', '--json')).panes.map((q) => q.surfacePtyIds[0]));
+    for (let i = 1; i <= 8; i++) {
+      await page.keyboard.press(`${mod}+n`); const at = Date.now(); let id;
+      while (!id && Date.now() - at < 15000) { await wait(200); id = JSON.parse(wmux('list-panes', '--json')).panes.map((q) => q.surfacePtyIds[0]).find((x) => !seen.has(x)); }
+      if (!id) { check(false, `pane ${i}: not opened`); continue; } seen.add(id); let text = ''; while (Date.now() - at < 60000) { text = wmux('read-screen', '--to', id, '--tail', '14'); if (/PS [A-Z]:.*>/.test(text.replace(/\r?\n/g, ''))) break; await wait(300); }
+      const ok = /PS [A-Z]:.*>/.test(text.replace(/\r?\n/g, '')); check(ok, `pane ${i} (${id}): prompt after ${((Date.now() - at) / 1000).toFixed(1)} s`);
+      if (!ok) { await shot(`blank-${i}`); console.log(JSON.stringify(text.slice(-300))); for (const p of processes().filter((x) => /powershell|openconsole/i.test(x.Name ?? ''))) console.log('   ', JSON.stringify(p)); await typeIn(0, 'echo woken'); await wait(4000); console.log('after a key:', JSON.stringify(wmux('read-screen', '--to', id, '--tail', '5'))); }
+    }
+    throw 'folders done';
+  }
   await rename(0, 'Marked');
   const A = await start(0, dirs.bypass, 'claude --dangerously-skip-permissions');
   const s = await shell((o) => o.find(([v]) => (WIN ? /[\\/]cmd\.exe$/i : /[\\/]bash$/).test(v))?.[0]); say('default shell was', s.was, '- second pane with', s.value);
