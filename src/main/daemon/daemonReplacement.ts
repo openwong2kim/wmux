@@ -32,6 +32,9 @@ export const REPLACEMENT_SHUTDOWN_BUDGET_MS = 8_000;
 // the daemon. It answers or is gone within its own limit
 // (HANDOVER_SHUTDOWN_LIMIT_MS, 20 s, after at most 3 s for the panes to stop).
 export const HANDOVER_BUDGET_MS = 30_000;
+/** How often a daemon that cannot move its panes just now is asked, and the pause between. */
+export const HANDOVER_TRIES = 6;
+export const HANDOVER_AGAIN_MS = 1_000;
 
 export const REPLACEMENT_DEATH_POLL_INTERVAL_MS = 250;
 // Normal post-ack exit is ~1.05s (50ms ack flush + 1s force-exit timer);

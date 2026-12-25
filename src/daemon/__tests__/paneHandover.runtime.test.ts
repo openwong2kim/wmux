@@ -180,13 +180,16 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     expect(fs.existsSync(path.join(home, 'pane-handover.json'))).toBe(false);
   }, 120_000);
 
-  it('keeps a resume offer nobody has used yet, and makes none for a pane that never had one', async () => {
+  it('keeps a resume offer nobody has used yet, makes none for a pane that never had one, and finds the text of a pane that was not saved in time', async () => {
     fs.mkdirSync(home, { recursive: true });
     const state = path.join(home, 'sessions.json');
     /** What an agent that ran in the pane leaves in its record. */
-    const ranClaude = (id: string): void => {
-      const saved = JSON.parse(fs.readFileSync(state, 'utf8')) as { sessions: Array<{ id: string; lastDetectedAgent?: string }> };
-      saved.sessions.find((s) => s.id === id)!.lastDetectedAgent = 'claude';
+    const ranClaude = (id: string, notSaved = false): void => {
+      const saved = JSON.parse(fs.readFileSync(state, 'utf8')) as { sessions: Array<{ id: string; lastDetectedAgent?: string; bufferDumpPath?: string }> };
+      const record = saved.sessions.find((s) => s.id === id)!;
+      record.lastDetectedAgent = 'claude';
+      // A save cut short leaves the file of the last snapshot, and no word of it in the record.
+      if (notSaved) delete record.bufferDumpPath;
       fs.writeFileSync(state, JSON.stringify(saved));
     };
     const panes = async (): Promise<Array<[string, number, string | undefined]>> => (
@@ -204,10 +207,11 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     await rpc('daemon.createSession', { id: 'runs-on', cmd: shell, cwd: home, cols: 100, rows: 30 });
     const before = await panes();
     expect(before).toEqual([['offered', expect.any(Number), 'claude'], ['runs-on', expect.any(Number), undefined]]);
+    const printed = (await until(() => text('runs-on'), (s) => s.trim() !== '', 'the shell prints')).trim().split('\n')[0].trim();
     if (win) {
       expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 2 });
       await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
-      ranClaude('runs-on');
+      ranClaude('runs-on', true);
       await startDaemon();
     } else {
       // Here the next daemon starts at once, so it writes the record itself, first of all.
@@ -215,7 +219,9 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
       fs.writeFileSync(file, `
 const fs = require('fs');
 const saved = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8'));
-saved.sessions.find((s) => s.id === 'runs-on').lastDetectedAgent = 'claude';
+const record = saved.sessions.find((s) => s.id === 'runs-on');
+record.lastDetectedAgent = 'claude';
+delete record.bufferDumpPath;
 fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(saved));
 process.argv[1] = ${JSON.stringify(bundle)};
 require(process.argv[1]);
@@ -227,6 +233,7 @@ require(process.argv[1]);
       await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
     }
     expect(await panes()).toEqual(before);
+    expect(await text('runs-on')).toContain(printed);
     if (!win) {
       // An exited child nobody collected still counts as alive.
       await until(() => alive(Number(read('helper'))), (up) => !up, 'the helper is collected');

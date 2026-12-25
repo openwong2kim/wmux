@@ -66,6 +66,8 @@ describe('raceDaemonShutdown', () => {
   it('asks for a handover instead, and reads a refusal as not done', async () => {
     const rpc = vi.fn(async (): Promise<unknown> => ({ status: 'refused', reason: 'a chat is working' }));
     expect(await raceDaemonShutdown({ rpc }, 100, 'daemon.handOver')).toEqual({ ok: false, refused: true, error: 'refused: a chat is working' });
+    rpc.mockResolvedValueOnce({ status: 'refused', reason: 'the panes changed meanwhile', again: true });
+    expect(await raceDaemonShutdown({ rpc }, 100, 'daemon.handOver')).toMatchObject({ refused: true, again: true });
     expect(rpc).toHaveBeenCalledWith('daemon.handOver', {}, { timeoutMs: 100 });
     // One from before the call says no as well. No answer is not a no.
     rpc.mockRejectedValueOnce(new Error('Unknown method: daemon.handOver'));

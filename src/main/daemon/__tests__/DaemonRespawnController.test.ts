@@ -6,7 +6,7 @@ import {
   type DaemonReplacementHooks,
   type RespawnEvent,
 } from '../DaemonRespawnController';
-import { HANDOVER_BUDGET_MS } from '../daemonReplacement';
+import { HANDOVER_AGAIN_MS, HANDOVER_BUDGET_MS, HANDOVER_TRIES } from '../daemonReplacement';
 import { DAEMON_PROTOCOL } from '../../../shared/daemon/daemonCompat';
 import type { DaemonClient } from '../../DaemonClient';
 import type { DaemonInfo } from '../launcher';
@@ -1089,6 +1089,38 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(hooks.raceShutdownCalls).toBe(0);
     });
 
+    it.each([[false, 2], [true, 1]])('a quit while they move (ending the panes: %s) still starts the daemon that goes on with them, unless it ends them', async (fullShutdown, starts) => {
+      let left!: () => void;
+      const answered = new Promise<void>((resolve) => { left = resolve; });
+      let asked!: () => void;
+      const reached = new Promise<void>((resolve) => { asked = resolve; });
+      const hooks = Object.assign(makeReplacementHooks(), {
+        isFullShutdown: () => fullShutdown,
+        handOver: async () => { asked(); await answered; return { acked: true, stateSaved: true }; },
+      });
+      let starting = 0;
+      const h = makeHarness({
+        replacement: hooks,
+        config: { healthIntervalMs: 0 },
+        ensureDaemonImpl: async () => ({ pid: ++starting === 1 ? 4242 : 5000, authToken: 'tok', pipeName: 'pipe', spawned: starting > 1 }),
+      });
+      const older = new FakeDaemonClient();
+      older.rpcImpl = async () => KEPT_PONG;
+      h.clientQueue.push(older);
+      expect(h.controller.movingPanes).toBeNull();
+      const installed = h.controller.bootstrap();
+      await reached;
+      const moving = h.controller.movingPanes;
+      expect(moving).not.toBeNull();
+      h.controller.dispose();
+      left();
+      await moving;
+      expect(h.ensureDaemonCalls).toBe(starts);
+      expect(hooks.killCalls).toEqual([]);
+      expect(await installed).toBeNull();
+      expect(h.controller.movingPanes).toBeNull();
+    });
+
     it('is not asked for them when the new one could not be prepared', async () => {
       const handOver = vi.fn(async () => ({ acked: true }));
       const { installed, older } = await start(KEPT_PONG, { handOver, prepareHandOver: async () => false });
@@ -1102,6 +1134,30 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(hooks.raceShutdownCalls).toBe(0);
       expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
       expect(h.events).not.toContainEqual({ type: 'replacing' });
+    });
+
+    it('is asked again when it could not move them just now, before it is replaced', async () => {
+      const pong = { ...KEPT_PONG, ownRuntime: false };
+      const no = { acked: false, refused: true, again: true, reason: 'refused: the panes changed meanwhile' };
+      const handOver = vi.fn(async (): Promise<{ acked: boolean; refused?: boolean; again?: boolean }> => no).mockResolvedValueOnce(no).mockResolvedValueOnce(no).mockResolvedValueOnce({ acked: true });
+      const sleep = vi.fn(async () => { /* instant */ });
+      const moved = await start(pong, { handOver, sleep });
+      expect(handOver).toHaveBeenCalledTimes(3);
+      expect(sleep).toHaveBeenCalledWith(HANDOVER_AGAIN_MS);
+      expect(moved.installed).toBe(moved.fresh);
+      expect(moved.hooks.raceShutdownCalls).toBe(0);
+
+      // Not for ever: a program that never reads its input would keep the old version running.
+      const never = vi.fn(async () => no);
+      const replaced = await start(pong, { handOver: never });
+      expect(never).toHaveBeenCalledTimes(HANDOVER_TRIES);
+      expect(replaced.hooks.raceShutdownCalls).toBe(1);
+
+      // One that is kept loses nothing by the first no.
+      const once = vi.fn(async () => no);
+      const kept = await start(KEPT_PONG, { handOver: once });
+      expect(once).toHaveBeenCalledTimes(1);
+      expect(kept.installed).toBe(kept.older);
     });
 
     it('is not shut down while it may still be leaving its panes: no answer is not a no', async () => {
