@@ -8,8 +8,8 @@ import type { Connector } from '../../../shared/botConnector';
 import type { ConnectorService } from '../../../shared/connectorServices';
 import type { SecretCrypto } from '../../factory/secretStore';
 import { ConnectorStore } from '../../factory/connectorStore';
-import { checkConnector } from '../checkConnector';
-import { CONNECT_APP_LIMITS, ConnectApp } from '../connectApp';
+import { SecretUseLog, setSecretUseLog } from '../../factory/vaultLog';
+import { CONNECT_APP_LIMITS, ConnectApp, listWithSignIn } from '../connectApp';
 import { ConnectorOAuth } from '../connectorOAuth';
 import { ConnectorOAuthStore } from '../oauthStore';
 
@@ -33,6 +33,8 @@ async function standIn() {
   /** The one token it still takes; every one it gave while undefined. */
   let takes: string | undefined;
   let grants = 0;
+  let mcp = 200;
+  let refresh: 'ok' | 'refused' | 'broken' = 'ok';
   const seen: string[] = [];
   const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
@@ -41,11 +43,13 @@ async function standIn() {
     if (req.url?.startsWith('/.well-known/oauth-authorization-server')) return send({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'] });
     let raw = ''; for await (const chunk of req) raw += chunk;
     if (req.url === '/register') return send({ ...JSON.parse(raw), client_id: 'test-client' });
+    if (req.url === '/token' && raw.includes('grant_type=refresh_token') && refresh !== 'ok') { res.statusCode = refresh === 'refused' ? 400 : 503; return send({ error: refresh === 'refused' ? 'invalid_grant' : 'temporarily_unavailable' }); }
     if (req.url === '/token') return send({ access_token: `access-token-${++grants}`, refresh_token: 'refresh-token', token_type: 'Bearer', expires_in: 3600 });
     if (req.url === '/mcp') {
       if (req.method !== 'POST') { res.statusCode = 405; return res.end(); }
       seen.push(req.headers.authorization ?? '');
       if (takes !== undefined && req.headers.authorization !== `Bearer ${takes}`) { res.statusCode = 401; return send({}); }
+      if (mcp !== 200) { res.statusCode = mcp; return send({}); }
       const m = JSON.parse(raw);
       if (!('id' in m)) { res.statusCode = 202; return res.end(); }
       return send({ jsonrpc: '2.0', id: m.id, result: m.method === 'initialize'
@@ -57,7 +61,7 @@ async function standIn() {
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
   cleanups.push(() => { server.closeAllConnections(); server.close(); });
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { origin, seen, setTools: (t: unknown[]) => { tools = t; }, setTakes: (t: string) => { takes = t; } };
+  return { origin, seen, setTools: (t: unknown[]) => { tools = t; }, setTakes: (t: string) => { takes = t; }, setMcp: (n: number) => { mcp = n; }, setRefresh: (m: typeof refresh) => { refresh = m; } };
 }
 
 async function rig() {
@@ -71,8 +75,9 @@ async function rig() {
   };
   const asked: string[] = [];
   let person: 'allows' | 'waits' = 'allows';
+  const oauthStore = new ConnectorOAuthStore(path.join(dir, 'oauth'), crypto);
   const oauth = new ConnectorOAuth({
-    store: new ConnectorOAuthStore(path.join(dir, 'oauth'), crypto), getConnector: (id) => store.get(id) ?? undefined, service: (url) => (url === service.url ? service : undefined),
+    store: oauthStore, getConnector: (id) => store.get(id) ?? undefined, service: (url) => (url === service.url ? service : undefined),
     openBrowser: async (raw) => {
       const url = new URL(raw); asked.push(url.searchParams.get('scope') ?? '');
       if (person === 'waits') return;
@@ -83,18 +88,23 @@ async function rig() {
   });
   cleanups.push(() => oauth.dispose());
   let now = 1_000;
-  let mayUse = true;
+  const uses = new SecretUseLog(path.join(dir, 'uses'));
+  setSecretUseLog(uses);
+  cleanups.push(() => setSecretUseLog(null));
   let platform: NodeJS.Platform = 'darwin';
   const app = new ConnectApp({
     get platform() { return platform; },
     store: () => store, oauth: () => oauth, now: () => now,
     services: [service, { ...service, id: 'mail', url: 'https://mail.example/mcp', setup: 'google' }],
-    listTools: async (c) => (mayUse ? checkConnector(c, { Authorization: `Bearer ${await oauth.accessToken(c.id)}` }) : null),
+    listTools: (c) => listWithSignIn(oauth, c),
   });
   const offered = async (bot = ADA) => { const r = await app.connect(bot, 'pages'); if (!r.ok) throw new Error(r.code); return r.offer; };
   const own = (extra: Partial<Connector>) => { const r = store.save({ name: 'mine', transport: 'http', remote: { url: service.url, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: [] }, scope: { kind: 'bots', botIds: [] }, enabled: true, ...extra } as Parameters<ConnectorStore['save']>[0]); if (!r.ok) throw new Error(r.message); return r.connector; };
-  return { s, app, store, oauth, asked, offered, own, service, tick: (ms: number) => { now += ms; }, setPerson: (p: typeof person) => { person = p; }, setMayUse: (v: boolean) => { mayUse = v; }, setPlatform: (p: NodeJS.Platform) => { platform = p; } };
+  const expire = () => { const id = store.list()[0].id; oauthStore.write(id, { ...oauthStore.read(id, null)!, expiresAt: 0 }); };
+  return { expire, s, app, store, oauth, asked, offered, own, service, tick: (ms: number) => { now += ms; }, setPerson: (p: typeof person) => { person = p; }, setMayUse: (v: boolean) => { setSecretUseLog(v ? uses : null); }, setPlatform: (p: NodeJS.Platform) => { platform = p; } };
 }
+
+type Rig = Awaited<ReturnType<typeof rig>>;
 
 describe('ConnectApp', () => {
   it('goes from nothing to a bot with reading tools: one sign-in, one write, nothing before the owner gives it', async () => {
@@ -162,6 +172,7 @@ describe('ConnectApp', () => {
     ['switched off', { enabled: false }],
     ['for every bot', { scope: { kind: 'all' } }],
     ['for their terminals, without tools yet', { terminalAccess: { mode: 'all', workspaceIds: [], paneIds: [], excludedWorkspaceIds: [], excludedPaneIds: [] } }],
+    ['for another bot, without tools yet', { scope: { kind: 'bots', botIds: [BEN] } }],
     ['open to every tool', { tools: { mode: 'all', blocked: [] } }],
     ['with a header of its own for signing in', { remote: { url: '', headers: { Authorization: 'x' } } }],
   ] as Array<[string, Partial<Connector>]>)('leaves a connection the owner set up %s to them', async (_what, extra) => {
@@ -175,7 +186,7 @@ describe('ConnectApp', () => {
   it('leaves one whose tools change things to the owner, since a task of a bot would be refused', async () => {
     const r = await rig();
     r.own({ tools: { mode: 'listed', allowed: ['search', 'send'] } });
-    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'review' });
+    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'review', signedIn: true });
   });
 
   it('says why there is no offer', async () => {
@@ -186,7 +197,7 @@ describe('ConnectApp', () => {
     expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'platform' });
     r.setPlatform('darwin');
     r.setMayUse(false);
-    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'no_list' });
+    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'no_list', signedIn: true });
     r.setMayUse(true);
     r.s.setTools([{ name: 'send' }]);
     expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'no_tools' });
@@ -197,14 +208,59 @@ describe('ConnectApp', () => {
 
   it('signs in once more when the service takes the stored sign-in no more', async () => {
     const r = await rig();
-    r.app.give(ADA, (await r.offered()).id, ['search']);
+    await r.offered();
     r.s.setTakes('access-token-2');
-    expect(await r.offered(BEN)).toMatchObject({ fixed: true, alsoFor: [ADA] });
+    expect(await r.offered()).toMatchObject({ connector: 'pages' });
     expect(r.asked).toHaveLength(2);
     // Not again and again.
     r.s.setTakes('none');
-    expect(await r.app.connect(BEN, 'pages')).toEqual({ ok: false, code: 'no_list' });
+    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'no_list', signedIn: true });
     expect(r.asked).toHaveLength(3);
+    // Refused at a refresh: over too.
+    r.s.setTakes('access-token-4'); r.expire(); r.s.setRefresh('refused');
+    expect(await r.offered()).toMatchObject({ connector: 'pages' });
+    expect(r.asked).toHaveLength(4);
+  });
+
+  it('opens no browser for a failure that is not the end of the sign-in', async () => {
+    const r = await rig();
+    await r.offered();
+    for (const status of [403, 500]) {
+      r.s.setMcp(status);
+      expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'no_list' });
+    }
+    r.s.setMcp(200); r.expire(); r.s.setRefresh('broken');
+    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'no_list' });
+    expect(r.asked).toHaveLength(1);
+  });
+
+  it.each([
+    ['another bot', (r: Rig, id: string) => { r.app.give(BEN, id, ['search']); }],
+    ['the owner\'s terminals', (r: Rig, id: string) => { r.app.give(ADA, id, ['search']); const { offFor: _o, ...c } = r.store.list()[0]; r.store.save({ ...c, terminalAccess: { mode: 'all', workspaceIds: [], paneIds: [], excludedWorkspaceIds: [], excludedPaneIds: [] }, scope: { kind: 'bots', botIds: [] } }); }],
+  ])('makes no new sign-in under a connection that %s uses', async (_what, use) => {
+    const r = await rig();
+    use(r, (await r.offered(_what === 'another bot' ? BEN : ADA)).id);
+    r.s.setTakes('none');
+    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'review' });
+    r.oauth.disconnect(r.store.list()[0].id);
+    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'review' });
+    expect(r.asked).toHaveLength(1);
+  });
+
+  it('says that the sign-in stays when it is canceled after it', async () => {
+    const r = await rig();
+    const pending = r.app.connect(ADA, 'pages');
+    await vi.waitFor(() => expect(r.app.progress(ADA, 'pages')?.phase).toBe('tools'), { timeout: 10_000, interval: 1 });
+    r.app.cancel(ADA, 'pages');
+    expect(await pending).toEqual({ ok: false, code: 'canceled', signedIn: true });
+    expect(r.oauth.hasRecord(r.store.list()[0].id)).toBe(true);
+  });
+
+  it('takes a tool for reading only when every entry of its name says so, and none that destroys', async () => {
+    const r = await rig();
+    const reads = { readOnlyHint: true };
+    r.s.setTools([{ name: 'twice', annotations: reads }, { name: 'twice' }, { name: 'both', annotations: { ...reads, destructiveHint: true } }, { name: 'constructor', annotations: reads }]);
+    expect((await r.offered()).tools).toEqual([{ name: 'constructor' }]);
   });
 
   it('asks about addresses the catalog does not know before the browser opens', async () => {
@@ -233,7 +289,7 @@ describe('ConnectApp', () => {
     const r = await rig();
     r.app.give(BEN, (await r.offered(BEN)).id, ['search']);
     r.own({ name: 'home', tools: { mode: 'listed', allowed: ['fetch'] }, scope: { kind: 'bots', botIds: [ADA] } });
-    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'has_it' });
+    expect(await r.app.connect(ADA, 'pages')).toEqual({ ok: false, code: 'has_it', signedIn: true });
   });
 
   it('takes a picked tool beyond the first 64 for the reading one it is, and offers at most 64', async () => {
@@ -241,7 +297,7 @@ describe('ConnectApp', () => {
     r.s.setTools([...Array.from({ length: 70 }, (_, i) => ({ name: `read-${i}`, annotations: { readOnlyHint: true } })), { name: 'send' }]);
     const offer = await r.offered();
     expect([offer.tools.length, offer.beyond, offer.leftOut]).toEqual([64, 6, 1]);
-    r.own({ name: 'late', tools: { mode: 'listed', allowed: ['read-69'] }, scope: { kind: 'bots', botIds: [BEN] } });
+    r.own({ name: 'late', tools: { mode: 'listed', allowed: ['read-69'] } });
     r.store.remove(offer.connectorId);
     expect(await r.offered()).toMatchObject({ fixed: true, tools: [{ name: 'read-69' }] });
   });

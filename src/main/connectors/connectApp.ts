@@ -9,7 +9,7 @@
 //     the catalog entry, for no bot and with no tools.
 //  2. The sign-in, in the owner's browser, for reading rights only where the
 //     service has them apart. One that is stored is used, and renewed only
-//     when the service takes it no more.
+//     when the service says it is over; a failure of any other kind is one.
 //  3. The offer: the tools the service itself marks as reading. That mark is
 //     the service's word.
 //  4. Giving: the bot and the picked tools in one write, only tools of that
@@ -18,8 +18,9 @@
 //
 // A connection that has tools already keeps them: the bot gets the same ones.
 // One the owner set up in a way these steps would change for others (keys, off,
-// for every bot, for their terminals but without tools yet, or with tools that
-// change things) is left alone (`review`).
+// for every bot, for terminals or other bots but without tools yet, or with
+// tools that change things) is left alone (`review`). So is one that others
+// use and that needs a new sign-in: another account there would be theirs too.
 
 import { randomBytes } from 'node:crypto';
 import { CONNECTOR_LIMITS, CONNECTOR_TOOL_RE, type Connector } from '../../shared/botConnector';
@@ -27,7 +28,10 @@ import type { ConnectorCheckResult } from '../../shared/connectorCheck';
 import { CONNECTOR_SERVICES, serviceConnectorDraft, type ConnectorService } from '../../shared/connectorServices';
 import type { ConnectorStore } from '../factory/connectorStore';
 import type { ConnectorOAuthResult } from '../../shared/connectorOAuth';
+import { checkConnector } from './checkConnector';
 import type { ConnectorOAuth } from './connectorOAuth';
+import { recordSignInUse } from '../factory/vaultLog';
+import { onVaultLocked } from '../factory/vaultLock';
 
 export const CONNECT_APP_LIMITS = {
   /** How long an offer may be answered. */
@@ -68,6 +72,8 @@ export interface AppOffer {
   botId: string;
   service: string;
   connectorId: string;
+  /** The connection's name: with several for one service, which one it is. */
+  connector: string;
   /** The tools to pick from; `title` is the service's own text. */
   tools: Array<{ name: string; title?: string }>;
   /** The connection has these tools already: they are not picked here. */
@@ -91,34 +97,36 @@ export interface AppOffer {
  *  approves them (`approve`). */
 export interface AppProgress { phase: 'sign_in' | 'confirm' | 'tools'; consent?: ConnectorOAuthResult['consent'] }
 
-export type ConnectAppResult = { ok: true; offer: AppOffer } | { ok: false; code: ConnectAppRefusal };
+/** `signedIn`: it ended, and the sign-in made for it stays stored. */
+export type ConnectAppResult = { ok: true; offer: AppOffer } | { ok: false; code: ConnectAppRefusal; signedIn?: true };
 export type GiveAppResult = { ok: true; connectorId: string; tools: number } | { ok: false; code: ConnectAppRefusal };
 
 export interface ConnectAppDeps {
   store: () => Pick<ConnectorStore, 'list' | 'get' | 'save' | 'remove' | 'writeRefusal'> | null;
   oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision'> | null;
   /** The service's tools with the sign-in, recorded before it is used
-   *  (vaultLog.ts); null when it may not be used now. `auth-required`, or a
-   *  throw, when the service takes the sign-in no more. */
+   *  (vaultLog.ts); null when it may not be used now. `auth-required` only when
+   *  the service takes the sign-in no more; a throw is a failure. */
   listTools: (c: Connector) => Promise<ConnectorCheckResult | null>;
   services?: readonly ConnectorService[];
   now?: () => number;
   platform?: NodeJS.Platform;
 }
 
-interface UnderWay { id?: string; signingIn: boolean; canceled: boolean }
+interface UnderWay { id?: string; signingIn: boolean; canceled: boolean; signedIn?: true }
 
 const refuse = (code: ConnectAppRefusal): { ok: false; code: ConnectAppRefusal } => ({ ok: false, code });
 const others = (c: Connector, botId: string): string[] => (c.scope.kind === 'bots' ? c.scope.botIds.filter((b) => b !== botId) : []);
+const usedByOthers = (c: Connector, botId: string): boolean => others(c, botId).length > 0 || (c.terminalAccess?.mode ?? 'none') !== 'none';
 const picked = (c: Connector): string[] => (c.tools.mode === 'listed' ? c.tools.allowed : []);
 
 /** Whether these steps leave a connection to the owner: with keys or a header
  *  of its own for signing in, switched off, for every bot, open to every tool,
- *  or given to terminals while it has no tools (picking some for a bot would
- *  open them there). Pure. */
-export function ownerSetItUp(c: Connector): boolean {
+ *  or given to terminals or other bots while it has no tools (picking some for
+ *  this bot would open them there). Pure. */
+export function ownerSetItUp(c: Connector, botId: string): boolean {
   return !c.enabled || c.secrets.length > 0 || c.scope.kind === 'all' || c.tools.mode === 'all'
-    || ((c.terminalAccess?.mode ?? 'none') !== 'none' && c.tools.allowed.length === 0)
+    || (c.tools.allowed.length === 0 && usedByOthers(c, botId))
     || Object.keys(c.remote?.headers ?? {}).some((h) => /authorization|cookie/i.test(h));
 }
 
@@ -145,7 +153,8 @@ export class ConnectApp {
     this.underWay.set(key, run);
     try {
       const r = await this.steps(botId, service, run);
-      return run.canceled ? refuse('canceled') : r;
+      const end: ConnectAppResult = run.canceled ? refuse('canceled') : r;
+      return !end.ok && run.signedIn ? { ...end, signedIn: true } : end;
     } catch {
       return refuse('unavailable');
     } finally {
@@ -159,7 +168,7 @@ export class ConnectApp {
     if (!store || !oauth || store.writeRefusal()) return refuse('unavailable');
     const library = store.list();
     const there = library.filter((c) => c.transport === 'http' && c.remote?.url === service.url);
-    const usable = there.filter((c) => !ownerSetItUp(c));
+    const usable = there.filter((c) => !ownerSetItUp(c, botId));
     if (there.length > 0 && usable.length === 0) return refuse('review');
     let made: Connector | undefined;
     // The bot's own first, so that it is not given another account beside it.
@@ -177,10 +186,13 @@ export class ConnectApp {
     run.id = id;
     let signedIn = false;
     const signIn = async (): Promise<ConnectAppRefusal | null> => {
+      const now = store.get(id);
+      if (!now) return 'changed';
+      if (usedByOthers(now, botId)) return 'review';
       run.signingIn = true;
       try {
         const r = await oauth.connect(id);
-        if (r.status === 'authorized') { signedIn = true; return null; }
+        if (r.status === 'authorized') { signedIn = true; run.signedIn = true; return null; }
         return r.status === 'busy' ? 'busy' : r.status === 'unavailable' ? 'unavailable' : 'not_signed_in';
       } finally { run.signingIn = false; }
     };
@@ -210,15 +222,15 @@ export class ConnectApp {
     const c = this.deps.store()?.get(id);
     const oauth = this.deps.oauth();
     if (!c || !oauth || c.remote?.url !== service.url) return refuse('changed');
-    if (ownerSetItUp(c)) return refuse('review');
+    if (ownerSetItUp(c, botId)) return refuse('review');
     if (run.canceled) return refuse('canceled');
     const record = JSON.stringify(c);
     const revision = oauth.revision(id);
     let listed: ConnectorCheckResult | null;
-    try { listed = await this.deps.listTools(c); } catch { listed = { status: 'auth-required' }; }
+    try { listed = await this.deps.listTools(c); } catch { listed = { status: 'failed' }; }
     if (run.canceled) return refuse('canceled');
     if (!this.same(id, record, revision)) return refuse('changed');
-    if (listed?.status === 'auth-required') return 'sign_in';
+    if (listed?.status === 'auth-required' && !listed.forbidden) return 'sign_in';
     if (!listed || listed.status !== 'ready') return refuse('no_list');
     const reading = (listed.readOnlyToolNames ?? []).filter((n) => CONNECTOR_TOOL_RE.test(n) && !n.includes('.'));
     const has = picked(c);
@@ -233,7 +245,8 @@ export class ConnectApp {
       botId,
       service: service.id,
       connectorId: id,
-      tools: names.map((name) => ({ name, ...(listed.toolTitles?.[name] ? { title: listed.toolTitles[name] } : {}) })),
+      connector: c.name,
+      tools: names.map((name) => ({ name, ...(listed.toolTitles && Object.hasOwn(listed.toolTitles, name) ? { title: listed.toolTitles[name] } : {}) })),
       ...(has.length > 0 ? { fixed: true as const } : {}),
       leftOut: listed.toolCount - reading.length,
       ...(reading.length > CONNECTOR_LIMITS.TOOLS ? { beyond: reading.length - CONNECTOR_LIMITS.TOOLS } : {}),
@@ -293,5 +306,26 @@ export class ConnectApp {
     if (!run) return;
     run.canceled = true;
     if (run.signingIn && run.id) this.deps.oauth()?.cancel(run.id);
+  }
+}
+
+/** The tools a service lists, with the owner's sign-in: recorded before it is
+ *  used, and ended by Lock all. Null when it may not be used now;
+ *  `auth-required` when the service says the sign-in is over. */
+export async function listWithSignIn(oauth: Pick<ConnectorOAuth, 'accessToken' | 'refusedByService'>, c: Connector): Promise<ConnectorCheckResult | null> {
+  if (!recordSignInUse({ actor: 'owner', purpose: 'connection_check', signIns: [c.name] })) return null;
+  const listing = new AbortController();
+  const off = onVaultLocked(() => listing.abort());
+  try {
+    const token = await oauth.accessToken(c.id).catch((err: unknown) => {
+      if (oauth.refusedByService(c.id)) return undefined;
+      throw err;
+    });
+    if (listing.signal.aborted) return null;
+    if (!token) return { status: 'auth-required' };
+    const listed = await checkConnector(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` }, listing.signal);
+    return listing.signal.aborted ? null : listed;
+  } finally {
+    off();
   }
 }
