@@ -6,7 +6,7 @@ import { BOT_RPC, BOT_WORKER_MESSAGE_LIMITS } from '../../../shared/bot';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
 import { WorkerMessageLimiter, deliverWorkerMessage, setWorkerLivePane, workerIsGone, workerMessageText, type WorkerMessagePorts } from '../workerMessage';
-import { setWorkerResumePorts } from '../workerReclaim';
+import { setWorkerResumePorts, type ReclaimedWorker } from '../workerReclaim';
 import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { __resetKeyPermitsForTesting, findKeyPermit, grantKeyPermit } from '../keyPermits';
 import { registerWorkerMessageRpc } from '../../pipe/handlers/workerMessage.rpc';
@@ -287,17 +287,18 @@ describe('worker_message from a guest-sourced wake', () => {
 
 describe('workerIsGone', () => {
   const row = { id: 'wtask-a1', taskWorkspaceId: 'ws-task' } as LedgerEntry;
-  const resumable = { panes: [{ sessionId: 'd-1', cwd: '/w', resumeSessionId: '0a1b2c3d-1111-4222-8333-444455556666', agent: 'claude' }] };
+  // As the store holds it: a wrong field name here is a type error.
+  const resumable: Pick<ReclaimedWorker, 'sessions'> = { sessions: [{ sessionId: 'd-1', cwd: '/w', resumeSessionId: '0a1b2c3d-1111-4222-8333-444455556666' }] };
   afterEach(() => { setWorkerLivePane(null); setWorkerResumePorts(null); });
 
   it('only when no worker is at work there and none can be resumed; what cannot be told is no', async () => {
-    let rec: unknown = null;
+    let rec: Pick<ReclaimedWorker, 'sessions'> | null = null;
     expect(await workerIsGone(row)).toBe(false);
     setWorkerResumePorts({ store: { get: () => rec } } as never);
     expect(await workerIsGone(row)).toBe(false);
     setWorkerLivePane(async () => null);
     expect(await workerIsGone(row)).toBe(true);
-    rec = { panes: [{ sessionId: 'd-1', cwd: '/w' }] };
+    rec = { sessions: [{ sessionId: 'd-1', cwd: '/w' }] };
     expect(await workerIsGone(row)).toBe(true);
     rec = resumable;
     expect(await workerIsGone(row)).toBe(false);

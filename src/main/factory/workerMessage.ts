@@ -234,7 +234,7 @@ export async function workerIsGone(row: LedgerEntry): Promise<boolean> {
   if (!store || !livePaneLookup || isRemoteTask(row)) return false;
   try {
     if (await livePaneLookup(row.taskWorkspaceId) !== null) return false;
-    return !store.get(row.id)?.panes.some((p) => resumeLineFor(p) !== null);
+    return !store.get(row.id)?.sessions.some((p) => resumeLineFor(p) !== null);
   } catch {
     return false;
   }
