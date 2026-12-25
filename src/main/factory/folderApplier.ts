@@ -137,7 +137,7 @@ function trashes(p){let top=p.root;for(;;){const up=path.dirname(top);let s;try{
  const uid=process.getuid?process.getuid():'';
  // macOS goes by the account's home, whatever HOME says; Linux by HOME.
  let home=process.env.HOME||'';if(process.platform==='darwin')try{home=require('os').userInfo().homedir||home}catch{}
- if(process.platform==='win32'){const bin=path.join(path.parse(p.root).root,'$Recycle.Bin');try{return fs.readdirSync(bin).map(n=>path.join(bin,n))}catch{return[]}}
+ if(process.platform==='win32'){const bin=path.join(path.parse(p.root).root,'$Recycle.Bin');try{return[bin,...fs.readdirSync(bin).filter(n=>/^S-/.test(n)).map(n=>path.join(bin,n))]}catch{return[]}}
  if(process.platform==='darwin'){const cloud=/^(.*[/]Library[/]Mobile Documents)[/]/.exec(p.root+'/');return[...(cloud?[path.join(cloud[1],'.Trash')]:[]),...(home?[path.join(home,'.Trash')]:[]),path.join(top,'.Trashes',String(uid))]}
  return[path.join(process.env.XDG_DATA_HOME||path.join(home,'.local/share'),'Trash','files'),path.join(top,'.Trash',String(uid),'files'),path.join(top,'.Trash-'+uid,'files')]}
 const NOT_ALLOWED=e=>e.code==='EPERM'||e.code==='EACCES';
