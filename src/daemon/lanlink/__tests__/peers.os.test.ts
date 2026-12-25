@@ -279,7 +279,7 @@ describe('peers — per-peer store', () => {
 
   // The start no longer stops on a key that cannot be read or made, so the list
   // it could not verify must neither read as empty nor be saved over.
-  describe('a start with paired computers whose key fails', () => {
+  describe('a start with paired computers whose key or list cannot be read', () => {
     const keyPath = () => path.join(dir, 'lanlink', 'peer-hmac-key');
     const listPath = () => path.join(dir, 'lanlink', 'lanlink-peers.json');
 
@@ -293,17 +293,18 @@ describe('peers — per-peer store', () => {
       vi.useRealTimers();
     });
 
-    /** Runs `during` while the key cannot be read: a directory in its place fails on every platform. */
-    function withUnreadableKey(during: () => void): void {
-      fs.renameSync(keyPath(), keyPath() + '.held');
-      fs.mkdirSync(keyPath());
+    /** Runs `during` while `file` cannot be read: a directory in its place fails on every platform. */
+    function withUnreadable(file: string, during: () => void): void {
+      fs.renameSync(file, file + '.held');
+      fs.mkdirSync(file);
       try {
         during();
       } finally {
-        fs.rmdirSync(keyPath());
-        fs.renameSync(keyPath() + '.held', keyPath());
+        fs.rmdirSync(file);
+        fs.renameSync(file + '.held', file);
       }
     }
+    const withUnreadableKey = (during: () => void) => withUnreadable(keyPath(), during);
 
     it('refuses every use and leaves the file and the key alone', () => {
       const saved = fs.readFileSync(listPath(), 'utf8');
@@ -325,6 +326,21 @@ describe('peers — per-peer store', () => {
       });
       expect(secureWrite).not.toHaveBeenCalled();
       expect(fs.readFileSync(listPath(), 'utf8')).toBe(saved);
+    });
+
+    it('takes a list it cannot read for one that is not loaded, and makes no new key for it', () => {
+      const saved = fs.readFileSync(listPath(), 'utf8');
+      const secureWrite = vi.fn();
+      withUnreadable(listPath(), () => {
+        const s = new PeerStore(dir, { ...seam, secureWrite });
+        expect(() => s.list()).toThrow(/could not read its list of paired computers/);
+        withUnreadableKey(() => {
+          expect(() => s.prepareForPairing()).toThrow(/could not read its list of paired computers/);
+        });
+      });
+      expect(secureWrite).not.toHaveBeenCalled();
+      expect(fs.readFileSync(listPath(), 'utf8')).toBe(saved);
+      expect(store().get('u1')?.peerUuid).toBe('u1');
     });
 
     it('loads the list again once the key works, and pairing again keeps the others', () => {

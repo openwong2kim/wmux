@@ -146,7 +146,7 @@ export class PeerStore {
   private idleKeyTimer: ReturnType<typeof setTimeout> | null = null;
   /** Map-backed (C20): lookups can never traverse the prototype chain. */
   private map = new Map<string, PeerRecord>();
-  /** False while a saved list is on disk that no key could verify yet, see load(). */
+  /** False while a saved list may be on disk that could not be read or verified yet, see load(). */
   private listLoaded = false;
   private loadFailure: { error: unknown; at: number } | null = null;
   /** A `lastSeenAt` refresh is live in memory but not yet on disk (#665). */
@@ -206,8 +206,8 @@ export class PeerStore {
   }
 
   /**
-   * Every use of the list goes through this. A list whose key failed at the
-   * start is read again here, and until that works the use throws: an empty list
+   * Every use of the list goes through this. A list that could not be loaded at
+   * the start is read again here, and until that works the use throws: an empty list
    * would read as "nothing paired", and saving one would drop every pairing.
    * A connection from the LAN gets here before it is authenticated and a failed
    * key can cost blocking child processes, so a failure stands for a while.
@@ -520,15 +520,19 @@ export class PeerStore {
 
   /**
    * Read the saved list. A file that is missing, corrupt or not signed with this
-   * machine's key is an empty list. A key that cannot be read or made says
-   * nothing about the file: that error comes up through verifyMac, and the list
-   * stays "not loaded".
+   * machine's key is an empty list. A file that is there but cannot be read, or
+   * a key that cannot be read or made (that error comes up through verifyMac),
+   * says nothing about what was saved: this throws and the list stays "not
+   * loaded".
    */
   private load(): void {
     try {
+      let unreadable: string | null = null;
       const saved = atomicReadJSONSync<PeerFile>(this.filePath, {
         validate: (v): v is PeerFile => isPeerFile(v) && this.verifyMac(v),
+        onUnreadable: (slot, err) => { unreadable ??= `${slot}: ${err instanceof Error ? err.message : String(err)}`; },
       });
+      if (!saved && unreadable) throw new Error(`LAN Link could not read its list of paired computers ${unreadable}`);
       this.map = new Map((saved?.peers ?? []).map((r) => [r.peerUuid, r]));
       this.listLoaded = true;
       this.loadFailure = null;
