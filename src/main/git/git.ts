@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { getExecEnv } from '../../shared/execEnv';
 import { resolveExecutable } from '../../shared/exeSearch';
+import { lookupExtras } from '../../shared/gitReads';
 
 const execFileAsync = promisify(execFile);
 
@@ -17,11 +18,12 @@ export interface GitResult {
 
 export async function git(args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv): Promise<GitResult> {
   try {
-    const env = extraEnv ? { ...getExecEnv(), ...extraEnv } : getExecEnv();
+    const lookup = lookupExtras(args);
+    const env = { ...getExecEnv(), ...extraEnv, ...lookup.env };
     // Absolute path found on PATH, so a git.exe inside `cwd` is never started (Windows).
     // Main's git never runs a configured fsmonitor: a worktree's config can
     // be written by the agent working in it.
-    const { stdout, stderr } = await execFileAsync(resolveExecutable('git', { env }), ['-c', 'core.fsmonitor=false', ...args], {
+    const { stdout, stderr } = await execFileAsync(resolveExecutable('git', { env }), ['-c', 'core.fsmonitor=false', ...lookup.args, ...args], {
       cwd,
       timeout: 30000,
       windowsHide: true,

@@ -37,6 +37,19 @@ describe('RendererOutputFlow', () => {
     expect(flow.isPaused('b')).toBe(false);
   });
 
+  it('reads the rest of an ended session without a pause, until it starts over', () => {
+    const { flow, calls } = setup();
+    flow.pageReady();
+    flow.sent('a', OUTPUT_PAUSE_CHARS + 1);
+    flow.end('a');
+    expect(calls).toEqual([['a', true], ['a', false]]);
+    flow.sent('a', 3 * OUTPUT_PAUSE_CHARS);
+    expect(calls).toHaveLength(2);
+    flow.reset('a');
+    flow.sent('a', OUTPUT_PAUSE_CHARS + 1);
+    expect(calls).toHaveLength(3);
+  });
+
   it('never pauses for a renderer that never acknowledges', () => {
     const { flow, calls } = setup();
     flow.sent('a', OUTPUT_PAUSE_CHARS * 10);

@@ -47,6 +47,8 @@ export interface RendererOutputFlowDeps {
 
 export class RendererOutputFlow {
   private readonly sessions = new Map<string, SessionFlow>();
+  /** Ended sessions whose last output is being read: never paused. */
+  private readonly ended = new Set<string>();
   /** Set by the renderer's first message; an older or absent one never sends any. */
   private armed = false;
   private disposed = false;
@@ -55,7 +57,7 @@ export class RendererOutputFlow {
 
   /** `chars` of live output went to the renderer. */
   sent(sessionId: string, chars: number): void {
-    if (this.disposed || chars <= 0) return;
+    if (this.disposed || chars <= 0 || this.ended.has(sessionId)) return;
     let flow = this.sessions.get(sessionId);
     if (!flow) {
       flow = { unacked: 0, paused: false, stalled: false, timer: null };
@@ -91,6 +93,7 @@ export class RendererOutputFlow {
 
   /** The session's pipe was replaced, or the session is gone. */
   reset(sessionId: string): void {
+    this.ended.delete(sessionId);
     const flow = this.sessions.get(sessionId);
     if (!flow) return;
     this.sessions.delete(sessionId);
@@ -101,10 +104,10 @@ export class RendererOutputFlow {
     return this.sessions.get(sessionId)?.paused === true;
   }
 
-  /** Whether output of this session may still be on its way: read paused now, or only just resumed. */
-  isLagging(sessionId: string): boolean {
-    const flow = this.sessions.get(sessionId);
-    return flow !== undefined && (flow.paused || (this.armed && flow.unacked > OUTPUT_RESUME_CHARS / 2));
+  /** The session ended: read the rest of its output without a pause, until `reset`. */
+  end(sessionId: string): void {
+    this.reset(sessionId);
+    if (!this.disposed) this.ended.add(sessionId);
   }
 
   /** Read every session again and count nothing more. */

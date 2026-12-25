@@ -910,20 +910,18 @@ export class SessionPipe {
     const pipeName = this.getPipeName();
 
     return new Promise<void>((resolve) => {
-      this.server!.close(() => {
-        if (process.platform !== 'win32') {
-          try {
-            const stat = fs.lstatSync(pipeName);
-            if (stat.isSocket()) {
-              fs.unlinkSync(pipeName);
-            }
-          } catch {
-            // File doesn't exist — fine
-          }
-        }
-        resolve();
-      });
+      // Resolves once the client is gone too, which a flush can take a while over.
+      this.server!.close(() => resolve());
       this.server = null;
+      // The name goes now, not then: a session restarted under the same id may
+      // have bound its new pipe there by that time.
+      if (process.platform !== 'win32') {
+        try {
+          if (fs.lstatSync(pipeName).isSocket()) fs.unlinkSync(pipeName);
+        } catch {
+          // File doesn't exist — fine
+        }
+      }
     });
   }
 

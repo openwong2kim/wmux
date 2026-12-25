@@ -366,9 +366,6 @@ interface MergeSessionState {
   verifyPromise?: Promise<void>;
 }
 
-/** For a count nobody pressed for: nothing is fetched. */
-const NO_FETCH = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' };
-
 // repoKey(normPath(mainWt)) → 세션. add/remove와 같은 base 키를 공유한다.
 const mergeSessions = new Map<string, MergeSessionState>();
 
@@ -534,7 +531,7 @@ async function recoverSession(ctx: MergeCtx): Promise<MergeSessionState | null> 
   const baseEntry = entries.find((e) => e.branch === base);
   if (!baseEntry) return null;
   const conflicts = ms.conflicts > 0 ? await detectConflicts(intEntry.path) : [];
-  const changedFiles = await countStaged(intEntry.path, NO_FETCH);
+  const changedFiles = await countStaged(intEntry.path, true);
   // Found by two questions at once, or started meanwhile: the first one stays.
   const meanwhile = mergeSessions.get(repoKey);
   if (meanwhile) return meanwhile;
@@ -570,7 +567,7 @@ export async function mergeStatus(repoPath: string): Promise<MergeStatusResult> 
       if (ms.merging && ms.conflicts === 0) {
         // Resolved & staged on disk → advance to the verify gate. Guarded against a
         // double kick: phase leaves 'conflicted', so a repeat status call won't re-enter.
-        const changedFiles = await countStaged(existing.integrationPath, existing.found && NO_FETCH);
+        const changedFiles = await countStaged(existing.integrationPath, existing.found);
         // Asked twice at once: the other question may have moved it on by now.
         if (existing.phase === 'conflicted') {
           existing.conflicts = [];

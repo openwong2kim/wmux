@@ -119,13 +119,30 @@ describe('live output to a renderer that lags', () => {
   it('a session that ends while its renderer lags still delivers its last output, then closes', async () => {
     const p = await floodedPane();
     while (p.pipe.getMemoryDiagnostics().socketQueuedBytes < PIPE_HOLD_BYTES) await p.flood(CHUNK);
-    expect(p.flow.isLagging(p.id)).toBe(true);
+    expect(p.flow.isPaused(p.id)).toBe(true);
     const stopped = p.pipe.stop({ flush: true });
-    p.flow.reset(p.id);
+    // The renderer acknowledges none of it: the rest is read all the same.
+    p.flow.end(p.id);
     await p.client.drainSessionPipe(p.id, 5_000);
     expect(everyLine(p.text(), p.printed())).toBe(true);
     expect(p.client.isSessionPipeWritable(p.id)).toBe(false);
     await stopped;
+  }, 60_000);
+
+  it('a session restarted while its last output goes out keeps its new pipe', async () => {
+    const p = await floodedPane();
+    while (p.pipe.getMemoryDiagnostics().socketQueuedBytes < PIPE_HOLD_BYTES) await p.flood(CHUNK);
+    const stopped = p.pipe.stop({ flush: true });
+    const next = new SessionPipe(p.id, new RingBuffer(1024 * 1024, 'node'), TOKEN);
+    cleanups.push(() => next.stop());
+    // A Windows pipe name frees only once the old client is gone.
+    if (process.platform !== 'win32') await next.start();
+    p.flow.end(p.id);
+    await p.client.drainSessionPipe(p.id, 5_000);
+    await stopped;
+    if (process.platform === 'win32') await next.start();
+    await p.client.connectSessionPipe(p.id);
+    await waitFor(() => next.isFlushed, 5_000);
   }, 60_000);
 
   it('waits no longer than its bound for a pipe that never closes', async () => {

@@ -7,14 +7,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: measure-flood-jd7dtu-2
+  group: measure-flood-jd7dtu-stop
   cancel-in-progress: true
 jobs:
   flood:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:
@@ -39,6 +39,7 @@ jobs:
       - uses: ./.github/actions/terminal-core
       - name: Package after, then before
         run: |
+          export NODE_OPTIONS=--max-old-space-size=4096
           npm run package
           mv out out-after
           git checkout "$(cat .github/measure-base)" -- src
@@ -47,12 +48,14 @@ jobs:
           git checkout HEAD -- src
           if [ "$RUNNER_OS" = Linux ]; then for v in before after; do sudo chown root:root out-$v/wmux-linux-x64/chrome-sandbox; sudo chmod 4755 out-$v/wmux-linux-x64/chrome-sandbox; done; fi
       - name: Measure
+        env:
+          FLOOD_MODE: stop
         run: |
-          for r in 1 2; do for v in before after; do
+          for r in 1 2; do for v in after before; do
             if [ "$RUNNER_OS" = Linux ]; then
               FLOOD_LABEL=$v-$r xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/measure-flood.mjs --app out-$v/wmux-linux-x64/wmux --out measure || true
             else
-              FLOOD_LABEL=$v-$r node scripts/measure-flood.mjs --app out-$v/wmux-win32-x64/wmux.exe --out measure || true
+              FLOOD_LABEL=$v-$r node scripts/measure-flood.mjs --app out-$v/wmux-darwin-arm64/wmux.app/Contents/MacOS/wmux --out measure || true
             fi
           done; done
       - if: always()

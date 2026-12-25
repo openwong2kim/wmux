@@ -93,6 +93,8 @@ interface BotLog {
   entries: BotCommandLogEntry[];
   /** Null: the file could not be read as this version and is left alone. */
   persister: FilePersister | null;
+  /** Entries of up to then may be missing: some could not be read. */
+  lostUpTo?: number;
 }
 
 export class BotCommandLog {
@@ -108,16 +110,24 @@ export class BotCommandLog {
     if (!file) return null;
     let entries: BotCommandLogEntry[] = [];
     let writable = true;
+    let lostUpTo = 0;
+    let damaged = false;
     try {
       const raw = readVersionedFile(file, BOT_COMMAND_LOG_VERSION);
       const list = raw && Array.isArray(raw.entries) ? raw.entries : [];
-      entries = list.map(parseEntry).filter((e): e is BotCommandLogEntry => e !== null).slice(-BOT_COMMAND_LOG_LIMIT);
+      const read = list.map(parseEntry).filter((e): e is BotCommandLogEntry => e !== null);
+      damaged = raw !== null && (!Array.isArray(raw.entries) || read.length < list.length);
+      if (typeof raw?.lostUpTo === 'number' && Number.isFinite(raw.lostUpTo)) lostUpTo = raw.lostUpTo;
+      if (damaged) lostUpTo = this.now();
+      entries = read.slice(-BOT_COMMAND_LOG_LIMIT);
     } catch (err) {
       writable = false;
       console.warn(`[factory] bot command log of ${botId} not loaded (kept in memory only): ${String(err)}`);
     }
-    const log: BotLog = { entries, persister: null };
-    if (writable) log.persister = createFilePersister(file, () => ({ version: BOT_COMMAND_LOG_VERSION, entries: log.entries }));
+    const log: BotLog = { entries, persister: null, ...(lostUpTo > 0 ? { lostUpTo } : {}) };
+    if (writable) log.persister = createFilePersister(file, () => ({ version: BOT_COMMAND_LOG_VERSION, entries: log.entries, ...(log.lostUpTo ? { lostUpTo: log.lostUpTo } : {}) }));
+    // Written again without them at once: found anew, they would count as of then.
+    if (damaged) log.persister?.schedule().catch((err) => console.warn(`[factory] bot command log of ${botId} not written: ${String(err)}`));
     this.bots.set(botId, log);
     return log;
   }
@@ -163,6 +173,20 @@ export class BotCommandLog {
       }));
   }
 
+  /** When the bot ran commands, newest first, without what they were.
+   *  `since`: older ones made room, or may be missing; `unread`: the file
+   *  could not be read. */
+  ran(botId: string): { at: number[]; since?: number; unread?: true } {
+    const log = this.open(botId);
+    if (!log) return { at: [] };
+    const since = Math.max(log.lostUpTo ?? 0, log.entries.length >= BOT_COMMAND_LOG_LIMIT ? log.entries[0].at : 0);
+    return {
+      at: log.entries.filter((e) => e.tool === 'Bash' && e.decision === 'allow').map((e) => e.at).reverse(),
+      ...(since > 0 ? { since } : {}),
+      ...(log.persister ? {} : { unread: true as const }),
+    };
+  }
+
   /** One entry as kept (masked when it was written), or null. */
   entry(botId: string, id: string): BotCommandLogEntry | null {
     const found = this.open(botId)?.entries.find((e) => e.id === id);
@@ -203,6 +227,17 @@ export class BotCommandLog {
   async settled(): Promise<void> {
     await Promise.all([...this.bots.values()].map((l) => l.persister?.settled()));
   }
+}
+
+let current: BotCommandLog | null = null;
+
+/** The running app's log (botCommandModule.ts), or null. */
+export function getBotCommandLog(): BotCommandLog | null {
+  return current;
+}
+
+export function setBotCommandLog(next: BotCommandLog | null): void {
+  current = next;
 }
 
 /** The file and the backup its atomic write keeps. */

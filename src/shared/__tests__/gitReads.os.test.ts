@@ -73,6 +73,14 @@ describe('repositoryProgramArgs', () => {
     expect(() => repositoryProgramArgs(list(['local', 'lfs.Extension.x.clean', 'x']))).toThrow(/lfs\.Extension/);
     expect(repositoryProgramArgs(list(['global', 'filter.a=b.clean', 'x'], ['global', 'lfs.extension.x.clean', 'x']))).toEqual([]);
   });
+
+  it('takes no files that a virtual file system gives', () => {
+    for (const scope of ['local', 'worktree', 'global']) {
+      expect(() => repositoryProgramArgs(list([scope, 'core.virtualfilesystem', 'x'], ['command', 'core.virtualfilesystem', '']))).toThrow(/core\.virtualfilesystem/);
+    }
+    // Named but empty, as wmux itself sets it.
+    expect(repositoryProgramArgs(list(['local', 'core.virtualfilesystem', ''], ['command', 'core.virtualfilesystem', '']))).toEqual([]);
+  });
 });
 
 describe('programArgsIn', () => {

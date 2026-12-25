@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotFileRow, BotFilesList } from '../../../../shared/botFilesList';
 import BotsFilePanel, { type OpenRoomFile } from '../BotsFiles';
-import BotsFilesPanel, { fileGroup } from '../BotsFilesList';
+import BotsFilesPanel, { fileGroup, ofThisBot, READ_AGAIN_MS } from '../BotsFilesList';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const t = (key: string, vars?: Record<string, string | number>) => (vars ? `${key}(${Object.values(vars).join(',')})` : key);
@@ -43,6 +43,13 @@ it('groups by day: today, yesterday, the last seven days, then months, over a ch
   expect(fileGroup(new Date(2026, 9, 24, 23, 59).getTime(), new Date(2026, 9, 25, 12).getTime())).toBe('yesterday');
 });
 
+it('reads only for events that may be of this bot', () => {
+  const of = (e: Parameters<typeof ofThisBot>[0]) => ofThisBot(e, 'b', 'w1');
+  const status = (botId: string) => ({ type: 'bot.status' as const, status: { botId } as never });
+  expect([undefined, status('b'), { type: 'bots-changed' as const }, { type: 'bots-changed' as const, botId: 'b' }, { type: 'commands-changed' as const, botId: 'b' }, { type: 'approvals-changed' as const, workspaceId: 'w1' }].map(of)).toEqual(Array(6).fill(true));
+  expect([status('c'), { type: 'bots-changed' as const, botId: 'c' }, { type: 'commands-changed' as const, botId: 'c' }, { type: 'approvals-changed' as const, workspaceId: 'w2' }, { type: 'secrets-changed' as const }].map(of)).toEqual(Array(5).fill(false));
+});
+
 describe('the list', () => {
   it('shows each file with where it is, filters by name or folder, and opens a row', async () => {
     const onOpen = vi.fn();
@@ -69,11 +76,19 @@ describe('the list', () => {
   });
 
   it('reads again on a bot event and keeps the list when that fails; Back puts the focus on the row it came from', async () => {
+    vi.useFakeTimers();
+    cleanups.unshift(() => vi.useRealTimers());
     const w = { files: vi.fn(async (): Promise<BotFilesList> => ({ ok: true, rows: ROWS })) };
     const { el, tell } = await mount(panel({ returnTo: 'r:c9' }), w);
     expect(document.activeElement).toBe(rowsOf(el)[2]);
     w.files.mockResolvedValueOnce({ ok: false, error: 'gone' });
     await tell();
+    // Not before the pause is over, and once for all that came meanwhile.
+    await tell();
+    expect(w.files).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(READ_AGAIN_MS); });
+    expect(w.files).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * READ_AGAIN_MS); });
     expect(w.files).toHaveBeenCalledTimes(2);
     expect(rowsOf(el)).toHaveLength(4);
   });

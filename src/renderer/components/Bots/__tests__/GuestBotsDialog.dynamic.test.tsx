@@ -28,7 +28,7 @@ function fakePort(start: GuestBotView[] = [], gates: GuestBotGates = GATES, gues
   let g = { ...gates };
   const port = {
     available: true,
-    list: vi.fn(async () => ({ ok: true as const, guests, gates: g, workspaces: { readable: true, workspaceIds: [...flagged] } })),
+    list: vi.fn(async () => ({ ok: true as const, guests, gates: g, wholeSince: 0, workspaces: { readable: true, workspaceIds: [...flagged] } })),
     create: vi.fn(async (req: { name: string; scope: GuestScope }) => {
       const guest: GuestBotView = { v: 1, guestId: ID, name: req.name, scope: req.scope, createdAt: '2026-10-19T00:00:00.000Z' };
       guests = [...guests, guest];
@@ -113,13 +113,13 @@ describe('GuestBotsDialog — guest workspaces', () => {
     act(() => root.unmount());
     root = createRoot(host);
     const broken = fakePort();
-    broken.list.mockImplementation(async () => ({ ok: true as const, guests: [], gates: GATES, workspaces: { readable: false, workspaceIds: [] } }));
+    broken.list.mockImplementation(async () => ({ ok: true as const, guests: [], gates: GATES, wholeSince: 0, workspaces: { readable: false, workspaceIds: [] } }));
     await open(broken);
     expect(q('[data-guest-workspaces-unreadable]')).not.toBeNull();
     act(() => root.unmount());
     root = createRoot(host);
     const restored = fakePort();
-    restored.list.mockImplementation(async () => ({ ok: true as const, guests: [], gates: GATES, workspaces: { readable: true, workspaceIds: ['ws-1'], restored: true as const } }));
+    restored.list.mockImplementation(async () => ({ ok: true as const, guests: [], gates: GATES, wholeSince: 0, workspaces: { readable: true, workspaceIds: ['ws-1'], restored: true as const } }));
     await open(restored);
     expect(q('[data-guest-workspaces-restored]')?.textContent).toBe(en['botsPage.guest.workspacesRestored']);
   });

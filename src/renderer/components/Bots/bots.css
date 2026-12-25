@@ -891,6 +891,9 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-icon-button.wmux-bots-head-text { width: auto; padding: 0 8px; font-size: 12px; }
 /* The Files list's filter, over the list. */
 .wmux-bots-files-filter { width: 100%; height: 28px; margin-top: 12px; padding: 0 10px; font-size: 12px; color: var(--text-main); background: transparent; border: 1px solid var(--stroke); border-radius: 6px; }
+/* Activity: its one switch, and a row that leads nowhere. */
+.wmux-bots-activity-out { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-top: 12px; padding: 0 4px; font-size: 12px; color: var(--text-sub); }
+.wmux-bots-work-row.is-plain:hover { background: none; }
 /* Where the name has no room beside both openers one is left: Work, or Files
    while the files show (a pressed button stays under the keys). The panel's
    own control leads to the other. */

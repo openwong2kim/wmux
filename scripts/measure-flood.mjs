@@ -1287,7 +1287,7 @@ const MiB = 1048576;
 const round = (n) => (n == null ? null : Math.round(n * 10) / 10);
 const PRODUCER = `
 const fs=require('fs');const [,,mode,amount,out,tag]=process.argv;
-const stamp=(k)=>fs.appendFileSync(out,JSON.stringify({k,t:Date.now(),n,bytes})+'\\n');
+const stamp=(k)=>fs.appendFileSync(out,JSON.stringify({k,t:Date.now(),n,bytes,pid:process.pid})+'\\n');
 let n=0,bytes=0;
 const colors=[31,32,33,34,36];
 function block(){let s='';while(s.length<65536){n++;s+='\\x1b['+colors[n%5]+'m[build]\\x1b[0m line '+String(n).padStart(9,'0')+' src/module/'+(n%97)+'/file.ts compiled \\x1b[1mok\\x1b[0m in '+(n%211)+' ms\\r\\n';}return Buffer.from(s);}
@@ -1362,6 +1362,32 @@ async function ctrlC(pane, wsId, seconds) {
   await sleep(2500);
   return { seconds, producerStoppedMs: stop ? stop.t - tKey : null, usableMs: usable ? usable - tKey : null, producedMiB: stop ? round(stop.bytes / MiB) : null };
 }
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const sessionCount = async () => (await (await daemonClient(inst)).call('daemon.ping', { includeMemory: true }, 20000))?.memory?.sessions?.length ?? null;
+// A new pane floods and is closed in the middle of it; the pane beside it must stay usable.
+async function closeMidFlood(keep, wsId, seconds) {
+  const sessions0 = await sessionCount();
+  await fillWorkspace(inst, wsId, 2);
+  const panes = await waitFor('2 panes', async () => { const r = await listPanes(inst, wsId); return r.length === 2 && r.every((x) => x.ptyId) ? r : null; }, 30000);
+  const pane = panes.find((x) => x.ptyId !== keep.ptyId);
+  await callPaced(inst.main, 'input.send', { ptyId: pane.ptyId, text: shellPrepCommand(PLATFORM), submit: true, raw: true });
+  await sleep(4000);
+  const sessionsOpen = await sessionCount();
+  const { file } = await start(pane.ptyId, 'endless', 0);
+  const pid = readStamps(file)[0].pid;
+  await sleep(seconds * 1000);
+  const m = await mem();
+  const t0 = Date.now();
+  await inst.main.call('pane.close', { id: pane.id }, 60000);
+  const rpcMs = Date.now() - t0;
+  const gone = await waitFor('pane gone', async () => (await listPanes(inst, wsId)).length === 1, 60000, 20).then(() => Date.now() - t0).catch(() => null);
+  const dead = await waitFor('producer gone', () => !alive(pid), 60000, 10).then(() => Date.now() - t0).catch(() => null);
+  const sessionEnded = await waitFor('session gone', async () => (await sessionCount()) === sessions0, 60000, 50).then(() => Date.now() - t0).catch(() => null);
+  await focusActiveTerminal(inst, keep.id, wsId);
+  const t = await typing(keep, 6);
+  if (dead === null) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+  return { rpcMs, paneGoneMs: gone, producerGoneMs: dead, sessionEndedMs: sessionEnded, sessions: [sessions0, sessionsOpen, await sessionCount()], socketQueuedMiB: m.socketQueuedMiB, holds: m.holds, typingAfter: { lost: t.lost, frame: t.frame?.p50 } };
+}
 async function typing(pane, n) {
   const echo = [], frame = []; let lost = 0;
   for (let i = 0; i < n; i++) { const { rec } = await keyboardMarker(inst.page, 1, pane.ptyId); if (rec) { echo.push(rec.echoMs); frame.push(rec.frameMs); } else lost++; }
@@ -1389,6 +1415,18 @@ async function main() {
   await step('fixed128', () => flood(p0.ptyId, 'fixed', 128));
   for (let i = 0; i < 3; i++) await step(`timed5s_${i}`, () => flood(p0.ptyId, 'timed', 5));
   if (PLATFORM !== 'win32') for (let i = 0; i < 2; i++) await step(`ctrlC5s_${i}`, () => ctrlC(p0, wsId, 5));
+  if (process.env.FLOOD_MODE === 'stop') {
+    for (let i = 0; i < 3; i++) await step(`closeMid4s_${i}`, () => closeMidFlood(p0, wsId, 4));
+    await step('floodAfterCloses', () => flood(p0.ptyId, 'timed', 5));
+    await step('ctrlCAfterCloses', () => ctrlC(p0, wsId, 5));
+    R.daemonPid = [inst.daemonPid ?? null, readDaemonPid(inst)];
+    R.appLog = (inst.logTail ?? []).filter((l) => /output-flow|fell behind|resync|hold released|rror/.test(l)).slice(-20);
+    R.appExited = inst.proc?.exitCode ?? null;
+    save();
+    console.log(`[${label}] end`, JSON.stringify([R.daemonPid, R.appExited, R.appLog]));
+    await shutdownInstance(inst);
+    process.exit(0);
+  }
   await fillWorkspace(inst, wsId, 3);
   const panes = await waitFor('3 panes', async () => { const r = await listPanes(inst, wsId); return r.length === 3 && r.every((x) => x.ptyId) ? r : null; }, 30000);
   const others = panes.filter((x) => x.ptyId !== p0.ptyId);
