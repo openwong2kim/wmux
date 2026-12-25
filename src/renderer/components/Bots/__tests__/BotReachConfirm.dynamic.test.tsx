@@ -183,7 +183,7 @@ describe('what a bot reads in an app itself', () => {
     root = createRoot(host);
     // Off for the bot, with a key, or with no tool ticked.
     mail.scope = { kind: 'bots', botIds: [] };
-    await show({ more: [{ ...mail, id: 'con-0000000e', name: 'Keyed', secrets: ['K'], scope: { kind: 'bots', botIds: [BOT] } }] });
+    await show({ more: [{ ...mail, id: 'con-0000000e', name: 'Keyed', secrets: [{ secret: 'K', as: 'env' }], scope: { kind: 'bots', botIds: [BOT] } }] });
     mail.scope = { kind: 'bots', botIds: [BOT] };
     expect(line()).toBeNull();
   });
