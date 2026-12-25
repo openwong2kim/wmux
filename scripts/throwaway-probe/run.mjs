@@ -49,11 +49,40 @@ if (place === 'conhost') {
     await selectShell(s.file); const had = new Set(all().map((q) => q.surfacePtyIds[0])); await page.keyboard.press('Control+n'); await wait(3500); if (!all().some((q) => !had.has(q.surfacePtyIds[0]))) { await page.getByRole('button', { name: 'New workspace' }).first().click(); await wait(3500); } await dismiss();
     const id = await until(() => all().map((q) => q.surfacePtyIds[0]).find((x) => !had.has(x)), 15_000); if (!id) throw new Error('no pane');
     const focus = async () => { const b = await page.evaluate(() => { const e = [...document.querySelectorAll('[data-pane-root]')].find((x) => x.offsetParent); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height - 40]; }); await page.mouse.click(...b); await wait(120); };
-    await focus(); const pane = { type: (t) => page.keyboard.type(t, { delay: 6 }), key: async (k) => { for (const x of k.split(' ')) { await page.keyboard.press(x.split('+').map((p) => PK[p] ?? p).join('+')); await wait(40); } }, read: async () => wmux('read-screen', '--to', id, '--tail', '45'), paste: async (t) => { clip(t); await page.keyboard.press('Control+v'); await wait(600); }, shot,
+    const cw = JSON.parse(wmux('current-workspace', '--json')); const ws = cw.id ?? cw.workspace?.id ?? cw.workspaceId ?? cw.result?.id;
+    await focus(); const pane = { ws, closeById: () => wmux('close-workspace', ws, '--force'), type: (t) => page.keyboard.type(t, { delay: 6 }), key: async (k) => { for (const x of k.split(' ')) { await page.keyboard.press(x.split('+').map((p) => PK[p] ?? p).join('+')); await wait(40); } }, read: async () => wmux('read-screen', '--to', id, '--tail', '45'), paste: async (t) => { clip(t); await page.keyboard.press('Control+v'); await wait(600); }, shot,
       close: async () => { const c = JSON.parse(wmux('current-workspace', '--json')); const answer = wmux('close-workspace', c.id ?? c.workspace?.id ?? c.workspaceId ?? c.result?.id, '--force'); await wait(1500); if (all().some((q) => q.surfacePtyIds[0] === id)) { say('the pane is still there', JSON.stringify(c).slice(0, 200), answer); await shot(`close-${Date.now()}`); } }, exit: async () => { const t = await page.evaluate(() => document.body.innerText.match(/[^\n]*(exited|Exited)[^\n]*/)?.[0] ?? null); return t; } };
     await pane.type(s.file.endsWith('cmd.exe') ? `cd /d "${cwd}"` : `cd "${cwd.replaceAll('\\', '/')}"`); await pane.key('enter'); await wait(500); return pane;
   };
   closePlace = async () => { await shot('end'); await browser.close().catch(() => undefined); const logs = path.join(os.homedir(), '.wmux-probe'); for (const f of fs.existsSync(logs) ? fs.readdirSync(logs) : []) if (/\.log$/.test(f)) fs.copyFileSync(path.join(logs, f), path.join(out, f)); };
+}
+
+if (process.env.CODEX_PANES) {
+  const { spawn } = await import('node:child_process'); const home = path.join(os.homedir(), '.codex'); fs.mkdirSync(home, { recursive: true }); const cfg = path.join(home, 'config.toml'); const modelLog = path.join(out, 'model.log'); const found = {};
+  const codex = () => procs().filter((p) => /codex/i.test(p.Name) || /@openai.codex/i.test(p.CommandLine ?? '')).map((p) => ({ pid: p.ProcessId, parent: p.ParentProcessId, name: p.Name, line: (p.CommandLine ?? '').replace(/^.*?codex(\.exe|\.js)"?/i, 'codex').slice(0, 140) }));
+  const servers = () => codex().filter((p) => /app-server|daemon/.test(p.line)); const tail = async (p, k = 24) => (await p.read()).split(/\r?\n/).filter((l) => l.trim()).slice(-k);
+  const put = async (what, v, p) => { found[what] = v; say(what); console.log(JSON.stringify(v, null, 1)); if (p) await p.shot(what.replace(/\W+/g, '-')); }; const line = async (p, t) => { await p.type(t); await wait(200); await p.key('enter'); };
+  const endAll = () => { for (const p of codex()) try { process.kill(p.pid); } catch { /* gone */ } };
+  const model = spawn(process.execPath, [path.join(here, 'model.mjs'), path.join(root, 'model-port'), modelLog], { stdio: 'ignore' }); const port = await until(() => (fs.existsSync(path.join(root, 'model-port')) ? fs.readFileSync(path.join(root, 'model-port'), 'utf8') : ''), 10_000);
+  const settle = async (p) => { for (let i = 0; i < 4; i++) { const t = (await p.read()); if (/trust|Yes, continue|Press enter to continue/i.test(t)) { await p.key('enter'); await wait(2500); } else break; } };
+  try {
+    for (const name of ['pwsh', 'cmd']) {
+      const dir = path.join(work, name); fs.mkdirSync(dir, { recursive: true });
+      // As a new user has it: no config, no sign-in.
+      let a = await open(SHELLS[name], dir); await line(a, 'codex --version'); await wait(4000); await line(a, 'codex app-server daemon start'); await wait(20000); await put(`${name}: daemon start`, { screen: await tail(a), servers: servers() }, a);
+      await line(a, 'codex app-server daemon stop'); await wait(5000); await put(`${name}: daemon stop`, { screen: await tail(a, 6), servers: servers() }); endAll(); await wait(1500); a.closeById(); await wait(4000);
+      a = await open(SHELLS[name], dir); await line(a, 'codex'); await wait(15000); await put(`${name}: codex, no sign-in`, { screen: await tail(a), codex: codex() }, a); a.closeById(); await wait(4000); endAll(); await wait(1000);
+      // Past the sign-in: the model is the stand-in above.
+      fs.writeFileSync(cfg, `model_provider = "standin"\nmodel = "standin"\n[model_providers.standin]\nname = "standin"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n[projects.'${dir}']\ntrust_level = "trusted"\n[projects.'${dir.toLowerCase()}']\ntrust_level = "trusted"\n`);
+      a = await open(SHELLS[name], dir); await line(a, 'codex'); await wait(14000); await settle(a); await put(`${name}: codex with a model`, { screen: await tail(a), codex: codex() }, a);
+      const b = await open(SHELLS[name], dir); await line(b, 'codex'); await wait(12000); await settle(b); await b.type('count slowly'); await wait(600); await b.key('enter'); await wait(9000); const before = servers(); await put(`${name}: second pane in a turn`, { screen: await tail(b), codex: codex() }, b);
+      say('closing the first pane', a.closeById()); await wait(6000); await put(`${name}: 6 s after the first pane was closed`, { screen: await tail(b), serversBefore: before, codex: codex() }, b);
+      await wait(35000); await put(`${name}: 41 s after`, { screen: await tail(b), codex: codex() }, b);
+      await b.type('answer at once'); await wait(600); await b.key('enter'); await wait(9000); await put(`${name}: a new question`, { screen: await tail(b), codex: codex() }, b);
+      console.log(fs.existsSync(modelLog) ? fs.readFileSync(modelLog, 'utf8') : 'no request'); b.closeById(); await wait(5000); await put(`${name}: both closed`, { codex: codex() }); endAll(); await wait(1500); try { fs.renameSync(cfg, path.join(out, `config-${name}.toml`)); } catch { /* in use */ }
+    }
+  } catch (e) { say('ERROR', e.stack ?? e); process.exitCode = 1; }
+  model.kill(); fs.writeFileSync(path.join(out, 'codex.json'), JSON.stringify(found, null, 1)); for (const d of ['log', 'logs']) if (fs.existsSync(path.join(home, d))) fs.cpSync(path.join(home, d), path.join(out, `codex-${d}`), { recursive: true }); endAll(); await closePlace(); say('done'); process.exit();
 }
 
 // ---- what a person does

@@ -1,16 +1,16 @@
-name: Throwaway pane breakaway nested
+name: Throwaway Codex panes
 
 # What a program in a pane gets, against Windows' own console. Never merged.
 
 on:
   push:
-    branches: [ci/pane-breakaway-nested]
+    branches: [ci/codex-panes]
 
 permissions:
   contents: read
 
 concurrency:
-  group: throwaway-pane-breakaway-nested
+  group: throwaway-codex-panes
   cancel-in-progress: true
 
 jobs:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        place: [app-main, tests]
+        place: [app-4.20.0, app-main]
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
@@ -74,7 +74,7 @@ jobs:
       - name: Probe
         if: matrix.place != 'tests'
         env:
-          ONLY: breakaway
+          CODEX_PANES: '1'
         run: node scripts/throwaway-probe/run.mjs ${{ matrix.place }} $env:APP
       - name: Tests with the fix, and the vendored and grid Rust tests of the stop
         if: matrix.place == 'tests'
