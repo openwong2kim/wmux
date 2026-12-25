@@ -139,13 +139,16 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     await until(() => second.exitCode, (code) => code !== null, 'the second daemon ends');
   }, 120_000);
 
-  it('keeps a resume offer nobody has used yet, and makes none for a pane that never had one', async () => {
+  it('keeps a resume offer nobody has used yet, makes none for a pane that never had one, and finds the text of a pane that was not saved in time', async () => {
     fs.mkdirSync(home, { recursive: true });
     const state = path.join(home, 'sessions.json');
     /** What an agent that ran in the pane leaves in its record. */
-    const ranClaude = (id: string): void => {
-      const saved = JSON.parse(fs.readFileSync(state, 'utf8')) as { sessions: Array<{ id: string; lastDetectedAgent?: string }> };
-      saved.sessions.find((s) => s.id === id)!.lastDetectedAgent = 'claude';
+    const ranClaude = (id: string, notSaved = false): void => {
+      const saved = JSON.parse(fs.readFileSync(state, 'utf8')) as { sessions: Array<{ id: string; lastDetectedAgent?: string; bufferDumpPath?: string }> };
+      const record = saved.sessions.find((s) => s.id === id)!;
+      record.lastDetectedAgent = 'claude';
+      // A save cut short leaves the file of the last snapshot, and no word of it in the record.
+      if (notSaved) delete record.bufferDumpPath;
       fs.writeFileSync(state, JSON.stringify(saved));
     };
     const panes = async (): Promise<Array<[string, number, string | undefined]>> => (
@@ -163,11 +166,13 @@ describe.skipIf(!ready)('two daemons, one pane', () => {
     await rpc('daemon.createSession', { id: 'runs-on', cmd: shell, cwd: home, cols: 100, rows: 30 });
     const before = await panes();
     expect(before).toEqual([['offered', expect.any(Number), 'claude'], ['runs-on', expect.any(Number), undefined]]);
+    const printed = (await until(() => text('runs-on'), (s) => s.trim() !== '', 'the shell prints')).trim().split('\n')[0].trim();
     expect(await rpc('daemon.handOver')).toMatchObject({ status: 'ok', panes: 2 });
     await until(() => first.exitCode, (code) => code === 0, 'the first daemon ends');
-    ranClaude('runs-on');
+    ranClaude('runs-on', true);
 
     await startDaemon();
     expect(await panes()).toEqual(before);
+    expect(await text('runs-on')).toContain(printed);
   }, 120_000);
 });

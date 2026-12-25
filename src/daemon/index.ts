@@ -2414,6 +2414,7 @@ async function adoptPanes(
   sessions: DaemonSession[],
   sessionManager: DaemonSessionManager,
   processMonitor: ProcessMonitor,
+  stateWriter: StateWriter,
 ): Promise<Set<string>> {
   const adopted = new Set<string>();
   for (const session of sessions) {
@@ -2422,7 +2423,10 @@ async function adoptPanes(
     try {
       if (handed.pid !== session.pid) throw new Error(`it holds pid ${handed.pid}, not ${session.pid}`);
       let scrollbackData: Buffer | undefined;
-      if (session.bufferDumpPath && fs.existsSync(session.bufferDumpPath)) scrollbackData = readBufferDump(session.bufferDumpPath);
+      // The last daemon may not have finished saving this pane's text: then the last snapshot's is still there.
+      // Read or not, the pane goes on.
+      const dump = session.bufferDumpPath ?? stateWriter.getBufferDumpPath(session.id);
+      try { if (fs.existsSync(dump)) scrollbackData = readBufferDump(dump); } catch (err) { log('warn', `[handover] pane ${session.id} goes on without its text:`, err); }
       const pane = sessionManager.adoptSession({
         id: session.id,
         cmd: session.cmd,
@@ -2582,7 +2586,7 @@ async function recoverSessions(
   };
 
   // Before anything below starts a shell.
-  const adoptedIds = left ? await adoptPanes(left, state.sessions, sessionManager, processMonitor) : new Set<string>();
+  const adoptedIds = left ? await adoptPanes(left, state.sessions, sessionManager, processMonitor, stateWriter) : new Set<string>();
   for (const id of adoptedIds) recoveredIds.add(id);
   if (adoptedIds.size > 0) changed = true;
 
