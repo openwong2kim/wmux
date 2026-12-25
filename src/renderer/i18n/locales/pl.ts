@@ -3384,6 +3384,8 @@ export const pl = {
   'appRequest.offerFixed': "Inne boty używają tego połączenia z tymi narzędziami. {bot} dostanie te same.",
   'appRequest.leftOut': "Pominięto narzędzia, które mogą coś zmieniać: {count}.",
   'appRequest.beyond': "Niewymienione narzędzia do odczytu: {count}. Połączenie mieści 64.",
+  'appRequest.connection': "Połączenie: {name}",
+  'appRequest.kept': "Logowanie do {app} jest zapisane i takie pozostanie, dopóki nie rozłączysz go na stronie Konektory.",
   'appRequest.alsoFor': "Używają go też: {bots}.",
   'appRequest.mayChange': "Samo logowanie może pozwalać na zmiany w {app}. {bot} dostaje tylko powyższe narzędzia.",
   'appRequest.give': "Przydziel: {bot}",

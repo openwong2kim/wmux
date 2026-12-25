@@ -2824,6 +2824,8 @@ export const ko = {
   'appRequest.offerFixed': "다른 봇이 이 연결을 아래 도구로 쓰고 있습니다. {bot} 봇도 같은 도구를 받습니다.",
   'appRequest.leftOut': "무언가를 변경할 수 있는 도구 {count}개는 제외했습니다.",
   'appRequest.beyond': "읽기 도구 {count}개는 목록에 없습니다. 연결 하나에는 64개까지 담을 수 있습니다.",
+  'appRequest.connection': "연결 이름: {name}",
+  'appRequest.kept': "{app}에 로그인되어 있습니다. 커넥터 페이지에서 연결을 해제할 때까지 저장됩니다.",
   'appRequest.alsoFor': "함께 쓰는 봇: {bots}",
   'appRequest.mayChange': "이 로그인 자체에는 {app}의 내용을 변경할 권한이 있을 수 있습니다. {bot} 봇은 위 도구만 받습니다.",
   'appRequest.give': "{bot} 봇에게 주기",

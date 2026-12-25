@@ -29,7 +29,7 @@ export const APP_CARD_LIMITS = { OPEN_PER_BOT: 3 } as const;
 export interface AppCardDeps {
   writer: () => Pick<RoomWriter, 'get' | 'find' | 'openCards' | 'setState' | 'append'> | null;
   apps: () => Pick<ConnectApp, 'connect' | 'approve' | 'cancel' | 'give' | 'progress' | 'signedIn'> | null;
-  bot: (botId: string) => Pick<BotProfile, 'enabled' | 'template' | 'role'> | null;
+  bot: (botId: string) => Pick<BotProfile, 'enabled' | 'template' | 'role' | 'budget'> | null;
   /** The bot's connections now (connectorsForBot). */
   connectors: (botId: string) => readonly Connector[];
   /** The running turn is the owner's own, and clean (runningWakeAttended). */
@@ -51,7 +51,7 @@ type Refused = { ok: false; code: 'invalid' | 'not_now'; message: string };
 const no = (code: Refused['code'], message: string): Refused => ({ ok: false, code, message });
 const REQUEST_KINDS: ReadonlySet<RoomCard['kind']> = new Set(['login_request']);
 
-interface Run { offer?: AppOffer; why?: AppCardView['why']; connecting?: true }
+interface Run { botId: string; service: string; offer?: AppOffer; why?: AppCardView['why']; kept?: true; connecting?: true }
 
 export class AppCards {
   private readonly runs = new Map<string, Run>();
@@ -75,6 +75,7 @@ export class AppCards {
     const profile = this.deps.bot(bot.botId);
     if (!profile?.enabled) return no('not_now', 'this bot is not running');
     if (botTemplate(profile) === 'researcher') return no('not_now', 'a researcher reads outside text, and an app is not used beside it: another bot can ask');
+    if (profile.budget.maxConcurrentWorkers === 0) return no('not_now', 'your worker limit is 0, and an app is used by workers only: tell the owner that they can allow workers in your settings');
     if (this.deps.signedIn(bot.botId)) return no('not_now', 'this conversation holds data from a connected app, and no app is asked for from it: ask in a new conversation (New conversation)');
     if (this.deps.tainted(bot.botId)) return no('not_now', 'this conversation has taken in outside text, and an app is asked for and used only from one that has not: tell the owner what you wanted it for, and that they can run it in a new conversation');
     if (!this.deps.attended(bot.botId)) return no('not_now', 'an app is asked for only in a turn the owner started: say in your report that you would need it');
@@ -113,16 +114,17 @@ export class AppCards {
     // The owner gave the bot the app on the Connectors page meanwhile.
     const has = this.given(botId, service);
     if (has) {
+      this.cancel(card.id);
       this.connected(card, botId, service, has.name, has.tools);
       return this.view(card, service, { phase: 'done' });
     }
     switch (req.act) {
       case 'connect': if (service.setup === 'oauth') this.connect(card, botId, service, apps); break;
       case 'approve': if (typeof req.consentId === 'string') apps.approve(botId, service.id, req.consentId); break;
-      case 'cancel': apps.cancel(botId, service.id); this.runs.delete(card.id); break;
+      case 'cancel': this.cancel(card.id); break;
       case 'give': return this.give(card, botId, service, apps, req);
       case 'decline':
-        apps.cancel(botId, service.id);
+        this.cancel(card.id);
         this.declined.set(`${botId} ${service.id}`, (this.deps.now ?? Date.now)());
         this.settle(card, botId, { title: `Not connected: ${service.name}`, notice: { code: 'app.declined', args: { app: service.name } } },
           `The owner does not want to connect ${service.name} now.`, 'Go on without it, or say what you cannot do without it. Do not ask for it again unless they bring it up.');
@@ -141,24 +143,43 @@ export class AppCards {
     const progress = run?.connecting ? this.deps.apps()?.progress(botId, service.id) : null;
     if (progress) return { ok: true, view: { app, ...progress } };
     if (run?.offer) return { ok: true, view: { app, phase: 'offer', offer: run.offer } };
-    return { ok: true, view: { app, phase: 'waiting', ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}) } };
+    return { ok: true, view: { app, phase: 'waiting', ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}), ...(run?.kept ? { kept: true as const } : {}) } };
+  }
+
+  /** Stop what runs for a card. Its sign-in may just have been made: then the
+   *  card says that it stays stored (`kept`). */
+  private cancel(cardId: string): void {
+    const run = this.runs.get(cardId);
+    if (!run) return;
+    this.runs.set(cardId, { botId: run.botId, service: run.service });
+    if (run.connecting) this.deps.apps()?.cancel(run.botId, run.service);
+  }
+
+  /** The bot was removed: nothing more is connected for it. */
+  botRemoved(botId: string): void {
+    for (const [cardId, run] of [...this.runs]) {
+      if (run.botId !== botId) continue;
+      this.cancel(cardId);
+      this.runs.delete(cardId);
+    }
   }
 
   private connect(card: RoomCard, botId: string, service: ConnectorService, apps: Pick<ConnectApp, 'connect'>): void {
     if (this.runs.get(card.id)?.connecting) return;
-    if (this.deps.locked()) { this.runs.set(card.id, { why: 'locked' }); return; }
-    const run: Run = { connecting: true };
+    const of = { botId, service: service.id };
+    if (this.deps.locked()) { this.runs.set(card.id, { ...of, why: 'locked' }); return; }
+    const run: Run = { ...of, connecting: true };
     this.runs.set(card.id, run);
-    const ended = (next: Run | null): void => {
-      // Canceled, answered or begun again since: nothing of this one counts.
-      if (this.runs.get(card.id) !== run) return;
-      if (next) this.runs.set(card.id, next);
-      else this.runs.delete(card.id);
+    const ended = (next: Partial<Run>): void => {
+      const now = this.runs.get(card.id);
+      if (now === run) this.runs.set(card.id, { ...of, ...next });
+      // Canceled, and nothing begun since: only that the sign-in stays counts.
+      else if (now && !now.connecting && next.kept) this.runs.set(card.id, { ...now, kept: true });
     };
     void apps.connect(botId, service.id).then((r) => {
-      if (r.ok) ended({ offer: r.offer });
+      if (r.ok) { ended({ offer: r.offer }); return; }
       // `has_it`: the next look at the card closes it (act).
-      else ended(r.code === 'canceled' ? null : { why: r.code });
+      ended({ ...(r.code === 'canceled' ? {} : { why: r.code }), ...(r.signedIn ? { kept: true as const } : {}) });
     }, () => ended({ why: 'unavailable' }));
   }
 
@@ -176,7 +197,7 @@ export class AppCards {
     const r = apps.give(botId, typeof req.offerId === 'string' ? req.offerId : '', tools);
     if (!r.ok) {
       // The same list with nothing ticked stays; every other end needs a new one.
-      if (r.code !== 'bad_tools') this.runs.set(card.id, { why: r.code satisfies ConnectAppRefusal });
+      if (r.code !== 'bad_tools') this.runs.set(card.id, { botId, service: service.id, why: r.code satisfies ConnectAppRefusal });
       return this.view(card, service);
     }
     const name = this.deps.connectors(botId).find((c) => c.id === r.connectorId)?.name ?? service.id;

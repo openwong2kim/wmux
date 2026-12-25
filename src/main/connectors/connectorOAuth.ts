@@ -61,6 +61,9 @@ export class ConnectorOAuth {
   /** Those whose last refresh was sent but brought nothing: the service may
    *  hold newer tokens than the stored ones, and says yes to ending old ones. */
   private lost = new Set<string>();
+  /** Those whose refresh the service refused (`invalid_grant`): signed out
+   *  there. A refresh that failed in any other way says nothing of that. */
+  private refused = new Set<string>();
   /** Sign-ins the service is being asked to end, and what it said last. */
   private endings = new Map<string, { client?: string; done: Promise<void> }>();
   private ended = new Map<string, Pick<ConnectorOAuthResult, 'ended' | 'page'>>();
@@ -157,6 +160,7 @@ export class ConnectorOAuth {
     let unread = false;
     try { record = this.options.store.read(id, null); } catch { unread = true; }
     this.revoked.add(id);
+    this.refused.delete(id);
     this.endpoints.delete(id);
     this.waiting.delete(id);
     // A refresh already sent may bring new tokens in place of the ones read
@@ -284,6 +288,8 @@ export class ConnectorOAuth {
     try { return (await refresh).tokens.access_token; }
     finally { if (this.refreshing.get(id) === refresh) this.refreshing.delete(id); }
   }
+  /** Whether the service took the stored sign-in no more at its last refresh. */
+  refusedByService(id: string): boolean { return this.refused.has(id); }
   /** Whether a sign-in is stored for the connection: 'unknown' when the
    *  secure store cannot be read now. Never starts a sign-in. */
   hasRecord(id: string): boolean | 'unknown' {
@@ -458,6 +464,7 @@ export class ConnectorOAuth {
             && typeof metadata.issuer === 'string' && typeof metadata.authorization_endpoint === 'string') {
             issuerRequirements.set(metadata.issuer, metadata.authorization_response_iss_parameter_supported === true);
           }
+          if (refreshSent && sendsGrant && response.status >= 400 && response.status < 500 && metadata.error === 'invalid_grant') this.refused.add(id);
         } catch { /* The SDK validates response formats. */ }
         return new Response(text || null, { status: response.status, statusText: response.statusText, headers: response.headers });
       };
@@ -481,6 +488,7 @@ export class ConnectorOAuth {
       this.options.store.write(id, record);
       this.revoked.delete(id);
       this.lost.delete(id);
+      this.refused.delete(id);
       if (interactive) this.bumpRevision(id);
       return record;
     } catch (error) {

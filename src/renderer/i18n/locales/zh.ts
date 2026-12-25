@@ -3558,6 +3558,8 @@ export const zh = {
   'appRequest.offerFixed': "其他机器人正以这些工具使用此连接。{bot} 将获得相同的工具。",
   'appRequest.leftOut': "已排除 {count} 个可能更改内容的工具。",
   'appRequest.beyond': "还有 {count} 个只读工具未列出：一个连接最多容纳 64 个。",
+  'appRequest.connection': "连接：{name}",
+  'appRequest.kept': "你已登录 {app}。在“连接器”页面断开之前，此登录会一直保存。",
   'appRequest.alsoFor': "同时使用的机器人：{bots}",
   'appRequest.mayChange': "此登录本身可能允许更改 {app} 中的内容。{bot} 只获得上面的工具。",
   'appRequest.give': "授予 {bot}",

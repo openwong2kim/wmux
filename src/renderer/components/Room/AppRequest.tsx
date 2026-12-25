@@ -92,8 +92,10 @@ function OfferList({ offer, off, setOff, app, bot, t }: { offer: AppOffer; off: 
       </ul>
       {offer.leftOut > 0 && <p className={TEXT} data-testid="app-request-left-out">{t('appRequest.leftOut', { count: offer.leftOut })}</p>}
       {!!offer.beyond && <p className={TEXT}>{t('appRequest.beyond', { count: offer.beyond })}</p>}
+      <p className={TEXT} data-testid="app-request-connection">{t('appRequest.connection', { name: offer.connector })}</p>
       {also.length > 0 && <p className={TEXT}>{t('appRequest.alsoFor', { bots: also.join(', ') })}</p>}
       {offer.mayChange && <p className={TEXT} data-testid="app-request-may-change">{t('appRequest.mayChange', { app, bot })}</p>}
+      {!!offer.wider?.length && <p className={`${TEXT} break-words`}>{t('connectors.oauth.wider', { rights: offer.wider.join(', ') })}</p>}
     </>
   );
 }
@@ -111,7 +113,7 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
     setBusy(true);
     try { return await press(...a); } finally { setBusy(false); }
   };
-  const picked = (offer?.tools ?? []).map((x) => x.name).filter((n) => !off.has(n));
+  const picked = (offer?.tools ?? []).map((x) => x.name).filter((n) => offer?.fixed || !off.has(n));
   const toPage = view.app.ownClient === true || view.why === 'review' || view.why === 'own_client';
   let body: React.ReactNode;
   let primary: React.ReactNode = null;
@@ -137,6 +139,7 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
         <p className={TEXT}>{t(view.signedIn ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
         {view.app.ownClient && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
         {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}
+        {view.kept && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}
         {view.why && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>}
       </>
     );

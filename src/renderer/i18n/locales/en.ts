@@ -3439,6 +3439,8 @@ export const en = {
   'appRequest.offerFixed': "Other bots use this connection with these tools. {bot} gets the same ones.",
   'appRequest.leftOut': "{count} tools that may change things are left out.",
   'appRequest.beyond': "{count} more reading tools are not listed: a connection holds 64.",
+  'appRequest.connection': "Connection: {name}",
+  'appRequest.kept': "You are signed in to {app}. That stays stored until you disconnect it on the Connectors page.",
   'appRequest.alsoFor': "Also used by {bots}.",
   'appRequest.mayChange': "Your sign-in itself may change things at {app}. {bot} gets only the tools above.",
   'appRequest.give': "Give to {bot}",

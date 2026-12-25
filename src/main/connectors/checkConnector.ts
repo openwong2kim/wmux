@@ -46,7 +46,8 @@ export async function checkConnector(
   try {
     await client.connect(transport, { timeout: timeoutMs });
     const names = new Set<string>();
-    const readOnly = new Set<string>();
+    // Not only reading, in any entry of that name.
+    const others = new Set<string>();
     const titles = new Map<string, string>();
     const cursors = new Set<string>();
     let cursor: string | undefined;
@@ -55,19 +56,20 @@ export async function checkConnector(
       for (const tool of result.tools) {
         if (tool.name.length > 128 || names.size >= 1024) return { status: 'failed' };
         names.add(tool.name);
-        if (tool.annotations?.readOnlyHint === true) readOnly.add(tool.name);
+        if (tool.annotations?.readOnlyHint !== true || tool.annotations.destructiveHint === true) others.add(tool.name);
         const title = withoutHiddenText(tool.title ?? tool.annotations?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
         if (title) titles.set(tool.name, title);
       }
       cursor = result.nextCursor;
-      if (!cursor) return { status: 'ready', toolCount: names.size, toolNames: [...names], readOnlyToolNames: [...readOnly], ...(titles.size > 0 ? { toolTitles: Object.fromEntries(titles) } : {}), checkedAt: Date.now() };
+      if (!cursor) return { status: 'ready', toolCount: names.size, toolNames: [...names], readOnlyToolNames: [...names].filter((n) => !others.has(n)), ...(titles.size > 0 ? { toolTitles: Object.fromEntries(titles) } : {}), checkedAt: Date.now() };
       if (cursors.has(cursor)) return { status: 'failed' };
       cursors.add(cursor);
     }
     return { status: 'failed' };
   } catch (error) {
     if (timedOut) return { status: 'timeout' };
-    if (error instanceof UnauthorizedError || (error && typeof error === 'object' && 'code' in error && (error.code === 401 || error.code === 403))) return { status: 'auth-required' };
+    if (error && typeof error === 'object' && 'code' in error && error.code === 403) return { status: 'auth-required', forbidden: true };
+    if (error instanceof UnauthorizedError || (error && typeof error === 'object' && 'code' in error && error.code === 401)) return { status: 'auth-required' };
     // Do not return/log server error bodies, endpoints, or credential values.
     return { status: 'failed' };
   } finally {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { BotBinding } from '../../../shared/bot';
+import { DEFAULT_BOT_BUDGETS, type BotBinding } from '../../../shared/bot';
 import type { Connector } from '../../../shared/botConnector';
 import type { AppCardRequest, AppOffer } from '../../../shared/connectApp';
 import type { ConnectorService } from '../../../shared/connectorServices';
@@ -19,7 +19,7 @@ import { RoomWriter } from '../roomWriter';
 
 const BOT = { workspaceId: 'ws-1', botId: 'bot-0000abcd', role: 'lead' } as BotBinding;
 const service = (id: string, name: string, setup: ConnectorService['setup'] = 'oauth'): ConnectorService => ({ id, name, category: 'productivity', url: `https://${id}.example/mcp`, documentation: 'https://x.example', setup });
-const OFFER: AppOffer = { id: 'app-1', botId: BOT.botId, service: 'notes', connectorId: 'con-00000001', tools: [{ name: 'search' }, { name: 'fetch' }], leftOut: 3, alsoFor: [] };
+const OFFER: AppOffer = { id: 'app-1', botId: BOT.botId, service: 'notes', connectorId: 'con-00000001', connector: 'notes', tools: [{ name: 'search' }, { name: 'fetch' }], leftOut: 3, alsoFor: [] };
 
 let dir = '';
 let writer: RoomWriter;
@@ -29,22 +29,23 @@ let connects: string[];
 let answer: (r: ConnectAppResult) => void;
 let given: GiveAppResult;
 let signedIn: boolean;
+let canceled: string[];
 let deps: AppCardDeps;
 let cards: AppCards;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-app-card-'));
   writer = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => now });
-  notices = []; connects = []; now = 1_000; signedIn = false;
+  notices = []; connects = []; canceled = []; now = 1_000; signedIn = false;
   given = { ok: true, connectorId: 'con-00000001', tools: 2 };
   deps = {
     writer: () => writer,
     apps: () => ({
       connect: (b, s) => { connects.push(`${b} ${s}`); return new Promise((r) => { answer = r; }); },
       signedIn: () => signedIn,
-      progress: () => ({ phase: 'sign_in' as const }), approve: () => undefined, cancel: () => undefined, give: () => given,
+      progress: () => ({ phase: 'sign_in' as const }), approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
     }),
-    bot: () => ({ enabled: true, template: 'custom', role: 'lead' }),
+    bot: () => ({ enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
     connectors: () => [], attended: () => true, tainted: () => false, signedIn: () => false, ownerCard: () => undefined,
     locked: () => false, sandbox: async () => ({ ok: true }), notice: (n) => { notices.push(n); },
     services: [service('notes', 'Notes'), service('tasks', 'Tasks'), service('files', 'Files'), service('plans', 'Plans'), service('mail', 'Mail', 'google')],
@@ -77,7 +78,8 @@ describe('who may ask', () => {
   it.each([
     ['an app that is not on the list', 'nowhere', {}, /^app is one of: notes, tasks, files, plans, mail$/],
     ['Windows', 'notes', { platform: 'win32' }, /Windows/],
-    ['a researcher', 'notes', { bot: () => ({ enabled: true, template: 'researcher', role: 'lead' }) }, /researcher/],
+    ['a researcher', 'notes', { bot: () => ({ enabled: true, template: 'researcher', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }) }, /researcher/],
+    ['a bot that may start no workers', 'notes', { bot: () => ({ enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } }) }, /worker limit is 0/],
     ['a turn nobody is there for', 'notes', { attended: () => false }, /only in a turn the owner started/],
     ['a conversation with outside text', 'notes', { tainted: () => true, attended: () => false }, /new conversation/],
     ['a conversation with signed-in data', 'notes', { signedIn: () => true, attended: () => false }, /new conversation/],
@@ -153,8 +155,10 @@ describe('the owner\'s answer', () => {
     const id = await card();
     act(id, 'connect');
     deps.connectors = () => [{ id: 'con-00000001', name: 'my-notes', remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
-    answer({ ok: false, code: 'has_it' }); await settled();
     expect(act(id, 'state').phase).toBe('done');
+    // What still ran for the card is stopped.
+    expect(canceled).toEqual([`${BOT.botId} notes`]);
+    answer({ ok: false, code: 'has_it' }); await settled();
     expect(notices[0]).toMatchObject({ title: 'Notes is connected for you, with 1 reading tool.', body: expect.stringContaining('["my-notes"]') });
   });
 
@@ -165,6 +169,18 @@ describe('the owner\'s answer', () => {
     expect(connects).toEqual([]);
     signedIn = true;
     expect(act(await card(), 'state').signedIn).toBe(true);
+  });
+
+  it('says when a canceled try left a sign-in stored, and stops for a removed bot', async () => {
+    const id = await card();
+    act(id, 'connect'); act(id, 'cancel');
+    answer({ ok: false, code: 'canceled', signedIn: true }); await settled();
+    expect(act(id, 'state')).toMatchObject({ phase: 'waiting', kept: true });
+    act(id, 'connect');
+    cards.botRemoved(BOT.botId);
+    expect(canceled).toHaveLength(2);
+    answer({ ok: true, offer: OFFER }); await settled();
+    expect(act(id, 'state')).not.toHaveProperty('offer');
   });
 
   it('answers only such a card, and is waiting again after a restart', async () => {

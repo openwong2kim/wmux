@@ -40,6 +40,8 @@ export interface AppOffer {
   botId: string;
   service: string;
   connectorId: string;
+  /** The connection's name: with several for one service, which one it is. */
+  connector: string;
   /** The tools to pick from; `title` is the service's own text. */
   tools: Array<{ name: string; title?: string }>;
   /** The connection has these tools already: they are not picked here. */
@@ -96,5 +98,7 @@ export interface AppCardView {
   consent?: AppProgress['consent'];
   offer?: AppOffer;
   why?: ConnectAppRefusal | 'locked';
+  /** It ended after the sign-in, which stays stored. */
+  kept?: true;
 }
 export type AppCardAnswer = { ok: true; view: AppCardView } | { ok: false; code: string; message: string };
