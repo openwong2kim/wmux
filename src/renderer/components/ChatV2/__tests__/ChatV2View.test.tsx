@@ -402,6 +402,17 @@ describe('ChatV2View', () => {
     delete (Element.prototype as unknown as Record<string, unknown>).scrollIntoView;
   });
 
+  it('keeps a stored model that is no longer offered chosen, by its name', async () => {
+    await mock.call('subscribe', { paneId: 'daemon-old-model' });
+    await mock.call('create', { paneId: 'daemon-old-model', agent: 'claude', mode: 'default', model: 'claude-opus-5-5' });
+    await act(async () => root.render(<ChatV2View paneId="daemon-old-model" active onTerminal={() => undefined} />));
+    await flush();
+    const select = host.querySelector<HTMLSelectElement>('[data-chatv2-model] select');
+    expect(select?.value).toBe('claude-opus-5-5');
+    expect(select?.selectedOptions[0]?.textContent).toBe('Opus 5.5');
+    expect([...(select?.options ?? [])].map((o) => o.value)).toContain('claude-fable-5-2');
+  });
+
   it('renders a streaming turn, an approval card and the finished footer from pushes', async () => {
     await mock.call('subscribe', { paneId: 'daemon-live' });
     await mock.call('create', { paneId: 'daemon-live', agent: 'claude', mode: 'default', model: 'claude-opus-5-5' });
