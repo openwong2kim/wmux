@@ -1,5 +1,5 @@
-// rules.json as a whole: every row is one its reader can use, and none can be
-// made slow by what a program prints.
+// rules.json as a whole: every row is one its reader can use, and what a program
+// prints cannot make one cost more than a few times a plain search.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { isAgentSlug } from '../../agentIdentity';

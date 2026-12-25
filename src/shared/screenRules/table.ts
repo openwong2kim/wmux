@@ -1,7 +1,13 @@
-// The screen rules as data (#1904): every pattern the readers match against
-// screen text is in rules.json, and this turns one table of it into the
-// RegExps they use. Pure and dependency-free: main, the daemon and the
-// renderer all bundle both files.
+// The screen rules as data (#1904): the patterns the five tables beside this
+// file hold are in rules.json, and this turns one table of it into the RegExps
+// the readers use. Pure and dependency-free: main, the daemon and the renderer
+// all bundle both files.
+//
+// Not every pattern matched against screen text is here. AgentDetector.ts keeps
+// ten rows of its own (Claude's two footers, OpenClaude's prompt, Aider's
+// applied edit, Qwen's mode footer, Antigravity's shortcuts and quota, Grok's
+// three) and Qwen's approval question and end, and chatScreenGate.ts keeps its
+// rows. patternCost.ts and its test do not see those.
 //
 // rules.json, by table and rule id:
 //   agents   the agents that draw the row
@@ -9,8 +15,9 @@
 //   kind     what part of the screen it is; behaviour keys off this
 //   pattern  the RegExp source, and `flags` when it has any
 //   note     what the pattern was captured from, or why it is written so
-// `revision` goes up by one with every change to a rule. A pattern is checked
-// by patternCost.ts, so that no row a program prints can make it slow.
+// `revision` goes up by one with every change to a rule. What a
+// pattern here may cost on the worst row a program can print is bounded by
+// patternCost.ts and its test.
 import type { AgentSlug } from '../agentIdentity';
 import file from './rules.json';
 
