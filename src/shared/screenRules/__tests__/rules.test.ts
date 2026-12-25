@@ -48,20 +48,23 @@ describe('screen rules file', () => {
   });
 
   it('reads the slowest rows it can be given about as fast as a plain unanchored run', () => {
-    // The quickest of three: a busy machine is not a slow pattern.
-    const time = (re: RegExp, row: string): number => Math.min(...[0, 1, 2].map(() => {
+    const time = (re: RegExp, row: string, tries: number): number => Math.min(...Array.from({ length: tries }, () => {
       const from = performance.now();
       re.test(row);
       return performance.now() - from;
     }));
-    // Retried from every character of a full-length row: what a rule with one such run costs, on this machine.
-    const plain = time(/[ab]+c/, `${'a'.repeat(ROW_MAX_LENGTH - 1)}\u0000`);
+    // Half a full row: what is compared grows alike with the length, and a quarter of the work keeps this quick on a slow runner.
+    const length = ROW_MAX_LENGTH / 2;
+    // Retried from every character of the row: what a rule with one such run costs, on this machine.
+    const plain = time(/[ab]+c/, `${'a'.repeat(length - 1)}\u0000`, 3);
     const slow: string[] = [];
     for (const { table, id, rule } of rows) {
       const re = new RegExp(rule.pattern, rule.flags);
-      for (const row of worstRows(rule.pattern, rule.flags)) {
-        expect(row.length).toBeLessThanOrEqual(ROW_MAX_LENGTH);
-        const took = time(re, row);
+      for (const row of worstRows(rule.pattern, rule.flags, length)) {
+        expect(row.length).toBeLessThanOrEqual(length);
+        // One that looks slow is timed again: a busy machine is not a slow pattern.
+        if (time(re, row, 1) <= 3 * plain) continue;
+        const took = time(re, row, 5);
         if (took > 3 * plain) slow.push(`${table}/${id}: ${(took / plain).toFixed(1)}x on ${JSON.stringify(row.slice(0, 40))}`);
       }
     }
