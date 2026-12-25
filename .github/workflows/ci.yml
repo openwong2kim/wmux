@@ -601,8 +601,14 @@ jobs:
           rustup toolchain install stable --profile minimal
           node scripts/build-native-hooks.mjs
 
+      # NODE_OPTIONS: Forge builds main, preload and renderer at once in one
+      # process, and Node allows itself only about 2 GB of heap on the 7 GB
+      # macOS runner. Named for both jobs that run these steps, as release.yml
+      # does, so neither depends on its runner's size.
       - name: Package
         if: needs.changes.outputs.app != 'false'
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run package
 
       - name: Release bundle has no fake agent
