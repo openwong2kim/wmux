@@ -391,6 +391,7 @@ export class FolderChanges {
       if (froze) return no(froze);
       const looked = await this.look(id, roots, steps);
       if (looked) return no(looked);
+      if (steps.reduce((n, s) => n + (s.op === 'trash' ? s.size : 0), 0) > FOLDER_CHANGE_LIMITS.TRASH_BYTES) return no(`the files for the Trash have at most ${FOLDER_CHANGE_LIMITS.TRASH_BYTES / 1024 / 1024} MB together; propose the rest after this one is answered`);
       for (const s of steps) {
         // As the disk spells them: a short name for a closed one is closed.
         const why = this.stepRefusal(ctx.botId, s, outside);
@@ -611,6 +612,17 @@ export class FolderChanges {
     return this.work(c, (applier) => this.takeBack(c, applier));
   }
 
+  /** The owner needs the room of the copies kept for Undo. What is in the Trash
+   *  stays there. */
+  async release(id: string): Promise<FolderChangeResult> {
+    const c = this.all.get(id);
+    if (c?.state !== 'applied' || this.busy.has(id)) return no('there is nothing to delete now');
+    return this.settle(async () => {
+      for (const s of c.steps) if (s.op === 'trash' && s.status === 'done') await this.dropCopy(c, s);
+      this.tell(c);
+    }, c);
+  }
+
   /** The bot is gone: nothing of it waits any more. What was done stays
    *  recorded, for Undo. */
   async forget(botId: string): Promise<void> {
@@ -730,12 +742,16 @@ export class FolderChanges {
       if (at.state !== 'before') return { ok: false, code: 'missing' };
     }
     const at = await applier.ask({ cmd: 'check', step: wire(s) });
+    // From here on it is known to be in its place: not begun, whatever the
+    // owner does with it before a Put back.
+    if (at.ok || at.code !== 'timeout') s.status = 'todo';
     if (!at.ok) return at;
     if (at.id !== s.id) return { ok: false, code: 'changed' };
     s.ino = at.ino;
     const r = await this.intoTrash(c, s, applier);
     if (!r.ok) return r;
     if (r.state === 'after') return this.isGone(c, s, r);
+    s.status = 'todo';
     await this.dropCopy(c, s);
     return { ok: false, code: 'no-trash' };
   }
@@ -754,13 +770,19 @@ export class FolderChanges {
     const dir = path.join(this.dir, c.id, 'old');
     await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
     s.frozen = path.join(dir, String(c.steps.indexOf(s)));
+    const back = s.op === 'trash' ? 'doing' as const : s.status;
     await this.save(c);
     const saved = await applier.ask({ cmd: 'save', step: wire(s) });
-    if (!saved.ok) return saved;
+    if (!saved.ok) {
+      await this.dropCopy(c, s);
+      return saved;
+    }
+    s.status = back;
+    await this.save(c);
     if (await this.toTrash(c.id, abs(s.to)) === 'late') return { ok: false, code: 'timeout' };
     const r = await applier.ask({ cmd: 'gone', step: wire(s), ino: s.ino ?? '' });
     if (!r.ok || r.state !== 'other') return r;
-    const again = await applier.ask({ cmd: 'do', step: { ...wire(s), op: 'put' } });
+    const again = await applier.ask({ cmd: 'do', step: { ...wire(s), op: 'put', keep: true } });
     return again.ok ? { ok: true, state: 'before' } : again;
   }
 
@@ -800,7 +822,7 @@ export class FolderChanges {
     // What is left can be tried again: its file may only be open now.
     if (left > 0) return this.to(c, 'applied', `${left} of ${c.steps.length} could not be put back`);
     await this.to(c, 'undone');
-    await fs.promises.rm(path.join(this.dir, c.id, 'new'), { recursive: true, force: true }).catch(() => undefined);
+    for (const kept of ['new', 'old']) await fs.promises.rm(path.join(this.dir, c.id, kept), { recursive: true, force: true }).catch(() => undefined);
   }
 
   /** `half`: the step may not have come to its end. */
@@ -819,7 +841,7 @@ export class FolderChanges {
       // left it a second name.
       let r = await applier.ask({ cmd: 'untrash', step, ino: s.ino ?? '' });
       if (at.state === 'before') r = at;
-      else if (!r.ok && s.frozen && (r.code === 'trash-closed' || r.code === 'not-in-trash')) r = await applier.ask({ cmd: 'do', step: { ...step, op: 'put' } });
+      else if (!r.ok && s.frozen && ['trash-closed', 'not-in-trash', 'EPERM', 'EACCES'].includes(r.code)) r = await applier.ask({ cmd: 'do', step: { ...step, op: 'put', keep: true } });
       if (r.ok) {
         delete s.unseen;
         await this.dropCopy(c, s);
@@ -844,7 +866,7 @@ export class FolderChanges {
     const at = await applier.ask({ cmd: 'back', step });
     if (!at.ok || at.state === 'before') return at;
     if (at.state === 'other') return { ok: false, code: 'changed', what: path.basename(abs(s.to)) };
-    const seen = await applier.ask({ cmd: 'check', step: { ...step, op: 'trash', from: step.to } });
+    const seen = await applier.ask({ cmd: 'check', step: { ...step, op: 'trash', from: step.to, own: true } });
     if (!seen.ok) return seen;
     s.ino = seen.ino;
     const trashed = await this.intoTrash(c, s, applier);
@@ -935,7 +957,7 @@ function view(c: Change): FolderChangeView {
   const folder = (p: string): string => homeShortPath(path.dirname(p), os.homedir());
   return {
     id: c.id, botId: c.botId, at: c.at, state: c.state, outside: c.outside, hash: c.hash,
-    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: s.op !== 'trash' && runsOnOpen(relOf(s.to)), ...(s.unseen ? { unseen: true as const } : {}), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: s.op !== 'trash' && runsOnOpen(relOf(s.to)), ...(s.unseen ? { unseen: s.frozen ? 'copy' as const : 'gone' as const } : {}), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
     ...(c.steps.some((s) => s.op === 'trash' && looksSynced(abs(s.to))) ? { synced: true as const } : {}),
     ...(c.why ? { why: c.why } : {}),
     ...(c.reason ? { reason: c.reason } : {}),

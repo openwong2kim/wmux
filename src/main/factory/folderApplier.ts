@@ -47,6 +47,11 @@ export interface ApplierStep {
   frozen?: string;
   from?: Place;
   to: Place;
+  /** A file this change put there: its name says nothing about a download. */
+  own?: true;
+  /** put: `frozen` is the owner's own file, which comes back with its dates,
+   *  its rights and, on macOS, its tags. */
+  keep?: true;
   /** What the file holds. Empty while it is only looked at. */
   id: string;
   /** The temporary file's name, beside `to`; also what a file that reserves
@@ -113,8 +118,12 @@ function rootsStand(){for(const [r,d] of roots){let ok=false;try{ok=fs.realpathS
 function parentOf(p){let dir=p.root,missing=0;for(const n of p.rel.slice(0,-1)){dir=path.join(dir,n);if(missing){missing++;continue}const s=stat(dir);if(!s){missing=1;continue}if(s.isSymbolicLink())throw new No('link',n);if(!s.isDirectory())throw new No('not-folder',n);if(s.dev!==dev)throw new No('volume',n);if(PACKAGE.test(n))throw new No('package',n)}return{dir,missing}}
 const abs=p=>path.join(p.root,...p.rel);
 const real=p=>path.relative(p.root,path.join(fs.realpathSync.native(parentOf(p).dir),path.basename(fs.realpathSync.native(abs(p))))).split(path.sep);
-function source(p){parentOf(p);const f=abs(p),n=path.basename(f),s=stat(f);if(!s)throw new No('missing',n);if(s.isSymbolicLink())throw new No('link',n);if(!s.isFile())throw new No('not-file',n);if(s.nlink>1n)throw new No('hard-link',n);if(s.dev!==dev)throw new No('volume',n);if(s.size>EMPTY&&s.blocks===0n)throw new No('not-downloaded',n);if(PART.test(n))throw new No('downloading',n);for(const l of ['~$'+n,'~$'+n.slice(2),'.~lock.'+n+'#'])if(stat(path.join(path.dirname(f),l)))throw new No('open',n);return s}
+function source(p,own){parentOf(p);const f=abs(p),n=path.basename(f),s=stat(f);if(!s)throw new No('missing',n);if(s.isSymbolicLink())throw new No('link',n);if(!s.isFile())throw new No('not-file',n);if(s.nlink>1n)throw new No('hard-link',n);if(s.dev!==dev)throw new No('volume',n);if(s.size>EMPTY&&s.blocks===0n)throw new No('not-downloaded',n);if(!own&&PART.test(n))throw new No('downloading',n);for(const l of ['~$'+n,'~$'+n.slice(2),'.~lock.'+n+'#'])if(stat(path.join(path.dirname(f),l)))throw new No('open',n);return s}
 function sync(p){const fd=fs.openSync(p,'r+');try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
+// A copy with the dates and the rights of the file, on macOS its tags too.
+function twin(from,to){const s=fs.statSync(from);if(process.platform==='darwin')require('child_process').execFileSync('/bin/cp',['-p',from,to],{stdio:'ignore'});else{fs.copyFileSync(from,to,fs.constants.COPYFILE_EXCL);fs.chmodSync(to,s.mode);fs.utimesSync(to,s.atime,s.mtime)}
+ // Windows syncs only what may be written.
+ if(process.platform==='win32'){fs.chmodSync(to,438);sync(to);fs.chmodSync(to,s.mode);fs.utimesSync(to,s.atime,s.mtime)}else{const fd=fs.openSync(to,'r');try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}}
 const drop=(name,p)=>{if(stat(p))change(name,()=>fs.unlinkSync(p))};
 const mine=(q,p,s)=>!!s&&s.isFile()&&s.size===BigInt(q.tmp.length)&&fs.readFileSync(p,'latin1')===q.tmp;
 // A step as three names: what is carried (the temporary file, or the source),
@@ -138,7 +147,7 @@ function trashes(p){let top=p.root;for(;;){const up=path.dirname(top);let s;try{
  // macOS goes by the account's home, whatever HOME says; Linux by HOME.
  let home=process.env.HOME||'';if(process.platform==='darwin')try{home=require('os').userInfo().homedir||home}catch{}
  if(process.platform==='win32'){const bin=path.join(path.parse(p.root).root,'$Recycle.Bin');try{return[bin,...fs.readdirSync(bin).filter(n=>/^S-/.test(n)).map(n=>path.join(bin,n))]}catch{return[]}}
- if(process.platform==='darwin'){const cloud=/^(.*[/]Library[/]Mobile Documents)[/]/.exec(p.root+'/');return[...(cloud?[path.join(cloud[1],'.Trash')]:[]),...(home?[path.join(home,'.Trash')]:[]),path.join(top,'.Trashes',String(uid))]}
+ if(process.platform==='darwin'){const cloud=/^(.*[/]Library[/]Mobile Documents)[/]/.exec(p.root+'/');return[...(cloud?[path.join(cloud[1],'.Trash'),path.join(cloud[1],'com~apple~CloudDocs','.Trash')]:[]),...(home?[path.join(home,'.Trash')]:[]),path.join(top,'.Trashes',String(uid))]}
  return[path.join(process.env.XDG_DATA_HOME||path.join(home,'.local/share'),'Trash','files'),path.join(top,'.Trash',String(uid),'files'),path.join(top,'.Trash-'+uid,'files')]}
 const NOT_ALLOWED=e=>e.code==='EPERM'||e.code==='EACCES';
 // The file that went, in one of them: the same file first, then one with its
@@ -148,9 +157,11 @@ function inTrash(q,ino){const f=abs(q.to),base=path.basename(f),stem=base.slice(
   let names;try{names=fs.readdirSync(dir)}catch(e){if(NOT_ALLOWED(e))closed=true;at(base);continue}
   names.forEach(at)}
  const its=e=>{const n=e.rel[0];if(n.normalize('NFC').startsWith(stem)||n===path.basename(aside(q,f)))return true;if(!n.startsWith('$R'))return false;try{return fs.readFileSync(path.join(e.root,'$I'+n.slice(2))).includes(Buffer.from(f,'utf16le'))}catch{return false}};
- const holds=e=>idOf(path.join(e.root,e.rel[0]),e.s)===q.id;
+ const holds=e=>{try{return idOf(path.join(e.root,e.rel[0]),e.s)===q.id}catch(x){if(!NOT_ALLOWED(x))throw x;closed=true;return null}};
  const one=all.find(e=>String(e.s.ino)===ino&&its(e)),hit=one||all.find(e=>its(e)&&holds(e));
- if(hit)return{root:hit.root,rel:hit.rel,changed:!holds(hit)};
+ const same=hit?holds(hit):null;if(same!==null)return{root:hit.root,rel:hit.rel,changed:!same};
+ // The programs that sync a folder may have a Trash of their own.
+ if(process.platform==='darwin'&&/[/]Library[/](Mobile Documents|CloudStorage)([/]|$)/.test(q.to.root))closed=true;
  throw new No(closed&&process.platform!=='win32'?'trash-closed':'not-in-trash',base)}
 function where(q){const n=names(q);
  if(q.op==='trash'){parentOf(q.from);const s=stat(n.from);return!s||mine(q,n.from,s)?'after':s.isFile()&&idOf(n.from,s)===q.id?'before':'other'}
@@ -171,13 +182,13 @@ function publish(q,carried,to){let linked=false;try{change('link',()=>fs.linkSyn
 function carry(q){const n=names(q);
  if(q.op==='move'){source(q.from);folders(q.to);return n.from}
  folders(q.to);drop('clean',n.tmp);
- change('copy',()=>{const out=fs.openSync(n.tmp,'wx'),src=fs.openSync(q.frozen,'r'),b=Buffer.alloc(1<<20);try{for(;;){const k=fs.readSync(src,b,0,b.length,null);if(!k)break;for(let o=0;o<k;)o+=fs.writeSync(out,b,o,k-o)}fs.fsyncSync(out)}finally{fs.closeSync(src);fs.closeSync(out)}});
+ if(q.keep)change('copy',()=>twin(q.frozen,n.tmp));else change('copy',()=>{const out=fs.openSync(n.tmp,'wx'),src=fs.openSync(q.frozen,'r'),b=Buffer.alloc(1<<20);try{for(;;){const k=fs.readSync(src,b,0,b.length,null);if(!k)break;for(let o=0;o<k;)o+=fs.writeSync(out,b,o,k-o)}fs.fsyncSync(out)}finally{fs.closeSync(src);fs.closeSync(out)}});
  if(hash(n.tmp)!==q.id){drop('clean',n.tmp);throw new No('changed',path.basename(n.to))}
  return n.tmp}
 function fill(q){const n=names(q),carried=n.from||n.tmp,s=stat(carried);if(!s||idOf(carried,s)!==q.id||!mine(q,n.to,stat(n.to)))throw new No('changed',path.basename(n.to));change('rename',()=>fs.renameSync(carried,n.to));return{ok:true,state:'after'}}
 const COMMANDS={
  open(m){roots=new Map();dev=null;for(const r of m.roots){let s;try{if(fs.realpathSync.native(r)!==r)throw new No('gone',r);s=fs.statSync(r,{bigint:true})}catch(e){if(e.no||e.code==='ENOENT')throw new No('gone',r);throw e}if(!s.isDirectory())throw new No('gone',r);if(dev!==null&&s.dev!==dev)throw new No('volume');dev=s.dev;roots.set(r,s.dev)}return{ok:true}},
- check(m){const q=m.step,out={ok:true};if(q.op==='trash'){const s=source(q.from);out.id=idOf(abs(q.from),s);out.ino=String(s.ino);out.size=Number(s.size);if(s.size>BIG)throw new No('big-for-trash',path.basename(abs(q.from)));out.from=real(q.from);out.to=out.from;out.dirs=0;return out}
+ check(m){const q=m.step,out={ok:true};if(q.op==='trash'){const s=source(q.from,q.own);out.id=idOf(abs(q.from),s);out.ino=String(s.ino);out.size=Number(s.size);if(s.size>BIG)throw new No('big-for-trash',path.basename(abs(q.from)));out.from=real(q.from);out.to=out.from;out.dirs=0;return out}
   if(q.from){const s=source(q.from);out.id=idOf(abs(q.from),s);out.size=Number(s.size);out.from=real(q.from)}
   const p=parentOf(q.to);out.dirs=p.missing;if(stat(abs(q.to)))throw new No('taken',path.basename(abs(q.to)));
   const have=q.to.rel.slice(0,-1-p.missing),rest=q.to.rel.slice(have.length),up=fs.realpathSync.native(path.join(q.to.root,...have));out.to=[...path.relative(q.to.root,up).split(path.sep).filter(Boolean),...rest];return Object.assign(out,alike(up,rest[0],out.from&&path.join(q.from.root,...out.from)))},
@@ -195,7 +206,7 @@ const COMMANDS={
   for(let k=2;;k++)try{change('copy-out',()=>fs.copyFileSync(n.to,into,fs.constants.COPYFILE_EXCL));break}catch(x){if(x.code!=='EEXIST'||k>20)throw x;into=b+'-'+k+e}
   sync(into);if(hash(into)!==q.id)throw new No('changed',path.basename(n.to));
   away(q,n.to,(a,s)=>s.isFile()&&hash(a)===q.id);return{ok:true,state:'before'}},
- save(m){const q=m.step,p=abs(q.to);source(q.to);try{drop('clean',q.frozen);change('save',()=>{fs.copyFileSync(p,q.frozen,fs.constants.COPYFILE_EXCL);sync(q.frozen);if(process.platform!=='win32'){const d=fs.openSync(path.dirname(q.frozen),'r');try{fs.fsyncSync(d)}finally{fs.closeSync(d)}}})}catch(e){throw e.code==='ENOSPC'||e.code==='EDQUOT'?new No('no-room',path.basename(p)):e}
+ save(m){const q=m.step,p=abs(q.to),z=source(q.to,q.op==='put').size;try{const v=fs.statfsSync(path.dirname(q.frozen),{bigint:true});if(v.bavail*v.bsize<z+(64n<<20n))throw new No('no-room',path.basename(p));drop('clean',q.frozen);change('save',()=>{twin(p,q.frozen);if(process.platform!=='win32'){const d=fs.openSync(path.dirname(q.frozen),'r');try{fs.fsyncSync(d)}finally{fs.closeSync(d)}}})}catch(e){throw e.code==='ENOSPC'||e.code==='EDQUOT'?new No('no-room',path.basename(p)):e}
   if(hash(q.frozen)!==q.id){drop('clean',q.frozen);throw new No('changed',path.basename(p))}return{ok:true}},
  gone(m){const q=m.step,p=abs(q.to),s=stat(p);if(s&&s.isFile()&&(String(s.ino)===m.ino||idOf(p,s)===q.id))return{ok:true,state:'before'};
   try{const e=inTrash(q,m.ino);return{ok:true,state:'after',...(e.changed?{changed:true}:{})}}catch(e){if(!e.no)throw e;return e.no==='trash-closed'&&!s?{ok:true,state:'after',unseen:true}:{ok:true,state:'other'}}},

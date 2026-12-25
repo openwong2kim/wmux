@@ -11,6 +11,8 @@ export const FOLDER_CHANGE_LIMITS = Object.freeze({
   /** One new file, and all of a proposal's together. */
   FILE_BYTES: 100 * 1024 * 1024,
   BYTES: 500 * 1024 * 1024,
+  /** What one proposal puts into the Trash. */
+  TRASH_BYTES: 1024 * 1024 * 1024,
   PATH: 1000,
   REASON: 300,
   /** A proposal nobody decided on. */
@@ -58,9 +60,9 @@ export interface FolderChangeStepView {
   /** There are more names there than were compared. */
   moreNames?: true;
   done: boolean;
-  /** Of a `trash`: gone from its place, and wmux may not look into the Trash. A
-   *  copy is kept for Undo. */
-  unseen?: true;
+  /** Of a `trash`: gone from its place, and wmux may not look into the Trash.
+   *  `copy`: a copy is kept for Undo; `gone`: the owner had it deleted. */
+  unseen?: 'copy' | 'gone';
   /** Why it is not as it should be, after an Undo or a stop. */
   why?: string;
 }
@@ -103,6 +105,8 @@ export const BOT_FOLDER_CHANGE_IPC = {
   finish: 'factory:folder-change:finish',
   /** Put back, and Undo. */
   putBack: 'factory:folder-change:put-back',
+  /** Delete the copies that are kept for Undo ({ id }). */
+  release: 'factory:folder-change:release',
   /** Show the file of one step in its folder ({ id, step }). */
   show: 'factory:folder-change:show',
   /** What stopped, was taken back in part, or cannot be read, of every bot,

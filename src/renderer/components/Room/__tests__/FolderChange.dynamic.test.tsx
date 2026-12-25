@@ -68,8 +68,11 @@ it('files for the Trash stand last, by the folder they are in, said in words and
   expect($('[data-testid="folder-step-show"]')).toBeNull();
   expect(host.textContent).toContain('undoHintTrash');
   expect([$('[data-folder-step-unseen]'), $('[data-folder-change-synced]')]).toEqual([null, null]);
-  await show(make(change({ state: 'applied', undoUntil: 5, synced: true, steps: [{ ...away, done: true, unseen: true }] })), { card: card({ changedSeq: 7 }) });
-  expect([$('[data-folder-step-unseen]')?.textContent, $('[data-folder-change-synced]')?.textContent]).toEqual(['room.folderChange.unseen', 'room.folderChange.synced']);
+  const release = vi.fn(async () => ({ ok: false as const, error: 'x' }));
+  await show(make(change({ state: 'applied', undoUntil: 5, synced: true, steps: [{ ...away, done: true, unseen: 'copy' }] }), { release }), { card: card({ changedSeq: 7 }) });
+  expect([$('[data-folder-step-unseen]')?.textContent, $('[data-folder-change-synced]')?.textContent]).toEqual(['room.folderChange.unseen.copy', 'room.folderChange.synced']);
+  await click('folder-change-release');
+  expect(release).toHaveBeenCalledWith('chg-00000000000000aa');
 });
 
 it('paused, nothing is approved or finished, but what stopped can be put back', async () => {

@@ -25,6 +25,7 @@ export interface FolderChangePort {
   deny(id: string): Promise<FolderChangeAnswer>;
   finish(id: string): Promise<FolderChangeAnswer>;
   putBack(id: string): Promise<FolderChangeAnswer>;
+  release(id: string): Promise<FolderChangeAnswer>;
   show(req: { id: string; step: number }): Promise<Simple>;
   open(): Promise<FolderChangeOpen>;
   dismiss(id: string): Promise<Simple>;
@@ -92,7 +93,7 @@ function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow
         {step.alike && <div data-folder-step-alike className={flag}>{t(step.newFolder ? 'room.folderChange.alikeFolder' : 'room.folderChange.alike', { name: inWords(step.alike) })}</div>}
         {step.moreNames && !step.alike && <div className={line}>{t('room.folderChange.moreNames')}</div>}
         {step.outside && <div data-folder-step-outside className={line}>{t('room.folderChange.stepOutside')}</div>}
-        {step.unseen && <div data-folder-step-unseen className={line}>{t('room.folderChange.unseen')}</div>}
+        {step.unseen && <div data-folder-step-unseen className={line}>{t(`room.folderChange.unseen.${step.unseen}`)}</div>}
         {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]"><bdi>{plainName(step.why)}</bdi></div>}
       </div>
       {onShow && (
@@ -137,6 +138,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
   const runs = v.steps.filter((s) => s.runs).length;
   const alike = v.steps.filter((s) => s.alike).length;
   const trash = v.steps.filter((s) => s.op === 'trash').length;
+  const copies = v.steps.reduce((n, s) => n + (s.unseen === 'copy' ? s.size : 0), 0);
   const settled = v.state === 'denied' || v.state === 'expired' || v.state === 'replaced' || v.state === 'refused' || v.state === 'undone';
   return (
     <div data-folder-change={v.id} data-folder-change-state={v.state} className="mt-1.5 flex min-w-0 flex-col gap-1.5">
@@ -190,6 +192,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           {port && (
             <div className="flex flex-wrap items-center gap-1.5">
               {button('undo', 'secondary', () => port.putBack(v.id))}
+              {copies > 0 && <Button size="sm" variant="ghost" disabled={busy} data-testid="folder-change-release" onClick={() => void run(() => port.release(v.id))}>{t('room.folderChange.release', { size: sizeText(copies) })}</Button>}
               <span className="min-w-0 flex-1 text-[11px] text-[var(--text-muted)]">{t(trash > 0 ? 'room.folderChange.undoHintTrash' : 'room.folderChange.undoHint', { until: formatCardTime(v.undoUntil ?? 0) })}</span>
             </div>
           )}

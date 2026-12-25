@@ -127,6 +127,7 @@ export function folderChangeHandlers(getWindow: () => BrowserWindow | null, deps
     deny: with_<FolderChangeAnswer>((all, id) => all.deny(id)),
     finish: with_<FolderChangeAnswer>((all, id) => all.finish(id)),
     putBack: with_<FolderChangeAnswer>((all, id) => all.putBack(id)),
+    release: with_<FolderChangeAnswer>((all, id) => all.release(id)),
     show: with_<{ ok: true } | { ok: false; error: string }>((all, id, req) => {
       const v = all.get(id);
       const s = typeof req.step === 'number' ? v?.steps[req.step] : undefined;

@@ -698,6 +698,7 @@ describe('at work', () => {
 
   /** The Trash may not be looked into, as without Full Disk Access. */
   const closed = (script: string) => `const F=require('fs');for(const k of ['readdirSync','lstatSync']){const f=F[k];F[k]=(p,...a)=>{if(String(p).includes(${JSON.stringify(path.join(dir, 'Trash')).slice(0, -1)}")){const e=new Error('no');e.code='EPERM';throw e}return f(p,...a)}};${script}`;
+  const unopened = (script: string) => `const F=require('fs');{const f=F.openSync;F.openSync=(p,...a)=>{if(String(p).includes(${JSON.stringify(path.join(dir, 'Trash')).slice(0, -1)}")){const e=new Error('no');e.code='EPERM';throw e}return f(p,...a)}};${script}`;
   const copies = (id: string) => { try { return fs.readdirSync(path.join(dir, 'data', 'factory', 'folder-changes', id, 'old')); } catch { return []; } };
 
   it('a file the system deletes instead, saying all went well, is put back; so is a new file that is undone', async () => {
@@ -717,15 +718,62 @@ describe('at work', () => {
     expect([tree(), fs.readdirSync(work).map((n) => fs.readFileSync(path.join(work, n), 'utf8'))]).toEqual([{ 'Downloads/big.iso': 'big' }, ['new']]);
   });
 
-  it('a Trash that may not be looked into: the card does not claim it is there, and Undo has a copy', async () => {
-    const { c } = withTrash({}, 'const at=()=>{};', closed);
+  it.each([['', () => closed], [', only its names seen', () => unopened]])('a Trash that may not be looked into%s: the card does not claim it is there, and Undo has a copy', async (_, how) => {
+    const { c } = withTrash({}, 'const at=()=>{};', how());
     const file = put(path.join(down, 'a.txt'), 'a');
     const v = await proposed(c, [{ trash: file }]);
-    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied', steps: [{ done: true, unseen: true }] } });
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied', steps: [{ done: true, unseen: 'copy' }] } });
     expect([tree(), copies(v.id)]).toEqual([{}, ['0']]);
     await free(c);
     expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
     expect([tree(), copies(v.id)]).toEqual([{ 'Downloads/a.txt': 'a' }, []]);
+  });
+
+  it('a read-only file goes too, and comes back from the copy with its rights and its date', async () => {
+    const { c } = withTrash({}, 'const at=()=>{};', closed);
+    const file = put(path.join(down, 'manual.pdf'), 'm');
+    const day = new Date('2019-05-01T10:00:00Z');
+    fs.utimesSync(file, day, day);
+    fs.chmodSync(file, 0o444);
+    const was = fs.statSync(file).mode;
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied' } });
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    expect([fs.statSync(file).mode, fs.statSync(file).mtime]).toEqual([was, day]);
+    fs.chmodSync(file, 0o644);
+  });
+
+  it('the owner can have the copies deleted; then Undo says that the file is in the Trash', async () => {
+    const { c } = withTrash({}, 'const at=()=>{};', closed);
+    const v = await proposed(c, [{ trash: put(path.join(down, 'a.txt'), 'a') }]);
+    expect(await c.release(v.id)).toMatchObject({ ok: false });
+    await c.approve(v.id, v.hash);
+    await free(c);
+    expect(await c.release(v.id)).toMatchObject({ change: { steps: [{ unseen: 'gone' }] } });
+    expect(copies(v.id)).toEqual([]);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('put it back from there yourself') }] } });
+  });
+
+  it('a file that never went, and that the owner worked on since, is no trouble to Put back', async () => {
+    const { c } = withTrash({ trash: async () => { throw new Error('no Trash'); } });
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const v = await proposed(c, [{ trash: file }]);
+    await c.approve(v.id, v.hash);
+    await free(c);
+    fs.unlinkSync(file);
+    put(file, 'the owner\'s');
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    expect([tree(), copies(v.id)]).toEqual([{ 'Downloads/a.txt': 'the owner\'s' }, []]);
+  });
+
+  it('a new file named like a download can be undone', async () => {
+    const { c, bin } = withTrash();
+    const v = await proposed(c, [{ put: put(path.join(work, 'report.part'), 'r'), to: path.join(docs, 'report.part') }]);
+    await c.approve(v.id, v.hash);
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    expect(fs.readdirSync(bin)).toEqual(['report 2.part']);
   });
 
   it('saved in the last moment: said, and the newer version is left in the Trash for the owner', async () => {
