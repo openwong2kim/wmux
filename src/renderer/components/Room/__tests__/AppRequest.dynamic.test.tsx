@@ -32,10 +32,13 @@ let host: HTMLDivElement;
 let root: Root;
 let view: AppCardView;
 let sent: AppCardRequest[];
+const looks = new Set<() => void>();
+/** Something about the bots changed: every card looks again. */
+const changed = () => looks.forEach((f) => f());
 beforeEach(() => {
   vi.useFakeTimers();
   view = { bot: 'Ada', app: APP, phase: 'waiting' }; sent = [];
-  setFactoryBotPort({ available: true, list: async () => [profile('bot-0000000a', 'Ada'), profile('bot-0000000b', 'Ben')].map((bot) => ({ bot, status: null }) as FactoryBotRow), subscribe: () => () => undefined, act: async () => ({ ok: true }) });
+  setFactoryBotPort({ available: true, list: async () => [profile('bot-0000000a', 'Ada'), profile('bot-0000000b', 'Ben')].map((bot) => ({ bot, status: null }) as FactoryBotRow), subscribe: (f: () => void) => { looks.add(f); return () => { looks.delete(f); }; }, act: async () => ({ ok: true }) });
   vi.stubGlobal('electronAPI', { factory: { secrets: { appCard: async (req: AppCardRequest) => { sent.push(req); return { ok: true, view }; } } } });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
@@ -62,7 +65,7 @@ describe('a card for an app', () => {
     await goes({ phase: 'offer', offer: OFFER });
     const ticks = [...document.querySelectorAll('[data-app-tool]')];
     expect(ticks.map((x) => x.getAttribute('aria-checked'))).toEqual(['true', 'true']);
-    expect(at('app-request-left-out')?.textContent).toBe('12 tools that may change things are left out.');
+    expect(at('app-request-left-out')?.textContent).toBe('Tools left out because they may change things: 12.');
     expect(at('app-request-connection')?.textContent).toBe('Connection: notes');
     await act(async () => { (ticks[1] as HTMLElement).click(); });
     view = { bot: 'Ada', app: APP, phase: 'done' };
@@ -135,6 +138,22 @@ describe('a card for an app', () => {
     // The next Google app: no setup, and whose client it is.
     await goes({ app: google, client: { from: 'gmail' } });
     view = { bot: 'Ada', app: google, phase: 'waiting', client: { from: 'gmail' } };
+  });
+
+  it('empties the form also when another look at the card overtakes the answer, and says a refusal first', async () => {
+    const google = { ...APP, ownClient: true as const, guide: true as const };
+    view = { bot: 'Ada', app: google, phase: 'waiting' };
+    await open();
+    const type = async (id: string, text: string) => act(async () => { const input = at(id) as HTMLInputElement; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await type('google-guide-id', '1-a.apps.googleusercontent.com'); await type('google-guide-secret', 'GOCSPX-12345678');
+    view = { bot: 'Ada', app: google, phase: 'waiting', why: 'client_refused', client: {}, signedIn: true };
+    // Two at once: the first answer is dropped (useAppCard).
+    await act(async () => { (at('app-request-connect') as HTMLButtonElement).click(); changed(); });
+    expect((at('google-guide-secret') as HTMLInputElement).value).toBe('');
+    const text = at('app-request-dialog')!.textContent!;
+    expect(text.indexOf('does not let this client read')).toBeGreaterThan(0);
+    expect(text.indexOf('does not let this client read')).toBeLessThan(text.indexOf('Authorized redirect URIs'));
+    expect(text).not.toContain('Your stored sign-in');
   });
 
   it('names the connection whose Google client is used again', async () => {

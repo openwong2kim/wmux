@@ -110,10 +110,21 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
   const [values, setValues] = useState<GoogleClientValues>({ clientId: '', clientSecret: '' });
   const [otherValues, setOtherValues] = useState(false);
   const [typo, setTypo] = useState(false);
+  const handed = useRef(false);
   const { phase, offer, consent } = view;
   const offerId = offer?.id;
   useEffect(() => { setOff(new Set()); }, [offerId]);
   useEffect(() => { if (phase === 'done') onClose(); }, [phase, onClose]);
+  // Every look at the card after the values were sent, this answer's or a later
+  // one's, comes from a main that has them: the window keeps no secret.
+  useEffect(() => {
+    if (!handed.current) return;
+    handed.current = false;
+    if (view.why === 'bad_client') return;
+    setValues({ clientId: '', clientSecret: '' });
+    setOtherValues(false);
+  }, [view]);
+  useEffect(() => { if (error) handed.current = false; }, [error]);
   const act: Press = async (...a) => {
     setBusy(true);
     try { return await press(...a); } finally { setBusy(false); }
@@ -128,11 +139,8 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
     const wrong = !googleClient(values.clientId, values.clientSecret);
     setTypo(wrong);
     if (wrong) return;
-    const next = await act('connect', values);
-    if (!next || next.why === 'bad_client') return;
-    // Main has them now, and the window keeps no secret.
-    setValues({ clientId: '', clientSecret: '' });
-    setOtherValues(false);
+    handed.current = true;
+    await act('connect', values);
   };
   const toPage = (view.app.ownClient === true && !view.app.guide) || view.why === 'review' || (view.why === 'own_client' && !view.app.guide);
   let body: React.ReactNode;
@@ -153,10 +161,12 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
   } else if (phase === 'sign_in' || phase === 'confirm' || phase === 'tools') {
     body = <p role="status" className={TEXT} data-testid="app-request-step">{t(phase === 'tools' ? 'appRequest.reading' : 'appRequest.browser', { app })}</p>;
   } else {
+    const why = view.why && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>;
     body = (
       <>
+        {guide && !typo && why}
         <p className={TEXT}>{t('appRequest.what', { app, bot })}</p>
-        <p className={TEXT}>{t(view.signedIn ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
+        <p className={TEXT}>{t(view.signedIn && !guide ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
         {view.app.ownClient && !view.app.guide && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
         {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}
         {view.app.guide && !guide && (
@@ -170,7 +180,7 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
         {guide && <GoogleClientGuide value={values} onChange={setValues} />}
         {view.kept && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}
         {typo && guide && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-typo">{t('appRequest.why.bad_client')}</p>}
-        {view.why && !(typo && guide) && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>}
+        {!guide && why}
       </>
     );
     primary = toPage

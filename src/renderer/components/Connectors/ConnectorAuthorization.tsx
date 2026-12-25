@@ -5,7 +5,7 @@ import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
 import OAuthClientFields, { initialOAuthClient } from './OAuthClientFields';
 import { parseConnectorOAuthClient } from '../../../shared/connectorOAuth';
-import { connectorServiceAt } from '../../../shared/connectorServices';
+import { connectorServiceAt, guidedByGoogle } from '../../../shared/connectorServices';
 
 /** Independent of configuration enabled/disabled and server reachability. */
 export default function ConnectorAuthorization({ id, fingerprint, onChange, endpoint = '', autoStart = false, onAuthorized }: { id: string; fingerprint: string; onChange: () => void; endpoint?: string; autoStart?: boolean; onAuthorized?: () => void }) {
@@ -84,7 +84,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
     <Button onClick={() => { started.current = false; setStatus(undefined); setStatusRefresh((value) => value + 1); }}>{t('connectors.retry')}</Button>
   </div> : null;
   return <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-sub)]">
-    {!autoStart && status !== 'authorizing' && status !== 'confirm' && <details className="w-full" open={manual}>
+    {!autoStart && status !== 'authorizing' && status !== 'confirm' && <details className="w-full" open={manual && !(guidedByGoogle(service) && status === 'authorized')}>
       <summary>{t('connectors.oauth.advanced')}</summary>
       <label><input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} /> {t('connectors.oauth.useClient')}</label>
       {manual && <OAuthClientFields value={client} endpoint={endpoint} onChange={setClient} />}
