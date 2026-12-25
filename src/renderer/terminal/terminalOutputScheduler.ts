@@ -155,6 +155,12 @@ const MAX_WRITES_PER_DRAIN = 2;
 // (8 × 16KB = 128KB/tick). Without this, foreground streaming demoted into the
 // queue would drain at only 2 writes/tick and lag.
 const PRIORITY_MAX_WRITES_PER_DRAIN = 8;
+// The main drain's budget while a visible pane is behind (drainQueuedOutput):
+// 256 K a tick, about one 12 ms parse slice of xterm's. With 128 K xterm ran dry
+// before the next tick (a nested timer, 4 ms at the least), and a flood was
+// shown a quarter slower than the pane can parse it. More would only queue
+// inside xterm. Input still gets in between two slices.
+const BACKLOG_MAX_WRITES_PER_DRAIN = 16;
 const DRAIN_TIME_BUDGET_MS = 8;
 // Interactive window: keystroke echo and input-driven TUI redraws arrive within
 // a short window after the user types. ONLY output inside this window keeps the
@@ -672,7 +678,7 @@ function drainQueuedOutput(): void {
   let writes = 0;
   // Foreground/priority backlog drains at the higher write budget so demoted
   // visible streaming catches up fast; background stays at the small budget.
-  const maxWrites = hasPriorityBacklog() ? PRIORITY_MAX_WRITES_PER_DRAIN : MAX_WRITES_PER_DRAIN;
+  const maxWrites = hasPriorityBacklog() ? BACKLOG_MAX_WRITES_PER_DRAIN : MAX_WRITES_PER_DRAIN;
 
   while (hasDrainableEntries() && writes < maxWrites) {
     const entry = takeNextEntry();
