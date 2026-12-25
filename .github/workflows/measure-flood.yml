@@ -1,0 +1,49 @@
+name: Measure flood (temporary)
+# Measurement branch only, never for main: output flood in a visible pane.
+on:
+  push:
+    branches: ['claude/project-thread-wez4z4']
+    paths: ['.github/workflows/measure-flood.yml', 'scripts/measure-flood.mjs']
+permissions:
+  contents: read
+concurrency:
+  group: measure-flood
+  cancel-in-progress: true
+jobs:
+  flood:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@11
+      - if: runner.os == 'Linux'
+        run: |
+          sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y build-essential libxss1 xvfb
+      - run: npm ci
+      - uses: ./.github/actions/terminal-core
+      - run: npm run package
+      - if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root out/wmux-linux-x64/chrome-sandbox
+          sudo chmod 4755 out/wmux-linux-x64/chrome-sandbox
+          xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/measure-flood.mjs --out out/measure
+      - if: runner.os != 'Linux'
+        run: node scripts/measure-flood.mjs --out out/measure
+      - if: always()
+        shell: bash
+        run: |
+          echo RESULT_JSON_BEGIN
+          node -e "const fs=require('fs');for(const f of fs.readdirSync('out/measure'))if(f.startsWith('flood-'))console.log(JSON.stringify(JSON.parse(fs.readFileSync('out/measure/'+f,'utf8'))))"
+          echo RESULT_JSON_END
