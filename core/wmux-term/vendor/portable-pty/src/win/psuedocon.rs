@@ -232,15 +232,27 @@ impl PsuedoCon {
         }
         let job = unsafe { OwnedHandle::from_raw_handle(job_raw as _) };
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { mem::zeroed() };
-        // wmux: a program that asks to start a child outside the job
-        // (CREATE_BREAKAWAY_FROM_JOB) may, as in an ordinary console; without
-        // BREAKAWAY_OK that child does not start at all (access denied).
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         if unsafe { SetInformationJobObject(job_raw, JobObjectExtendedLimitInformation, &mut limits as *mut _ as _, mem::size_of_val(&limits) as u32) } == 0
             || unsafe { AssignProcessToJobObject(job_raw, pi.hProcess) } == 0 {
             let err = IoError::last_os_error();
             unsafe { TerminateProcess(pi.hProcess, 1); }
             return Err(err.into());
+        }
+        // wmux: a second job inside that one, which allows breakaway. Windows
+        // refuses to start a child with CREATE_BREAKAWAY_FROM_JOB when its
+        // parent's own job does not; here it leaves this inner job only, and the
+        // pane's job above still lists it. The inner job limits nothing and
+        // lives as long as its processes, so its handle is not kept.
+        let inner_raw = unsafe { CreateJobObjectW(ptr::null_mut(), ptr::null()) };
+        if !inner_raw.is_null() {
+            let _inner = unsafe { OwnedHandle::from_raw_handle(inner_raw as _) };
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            unsafe {
+                if SetInformationJobObject(inner_raw, JobObjectExtendedLimitInformation, &mut limits as *mut _ as _, mem::size_of_val(&limits) as u32) != 0 {
+                    AssignProcessToJobObject(inner_raw, pi.hProcess);
+                }
+            }
         }
         if unsafe { ResumeThread(pi.hThread) } == u32::MAX {
             let err = IoError::last_os_error();

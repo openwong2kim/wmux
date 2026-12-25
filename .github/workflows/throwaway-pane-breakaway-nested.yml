@@ -1,16 +1,16 @@
-name: Throwaway pane breakaway
+name: Throwaway pane breakaway nested
 
 # What a program in a pane gets, against Windows' own console. Never merged.
 
 on:
   push:
-    branches: [ci/pane-breakaway]
+    branches: [ci/pane-breakaway-nested]
 
 permissions:
   contents: read
 
 concurrency:
-  group: throwaway-pane-breakaway
+  group: throwaway-pane-breakaway-nested
   cancel-in-progress: true
 
 jobs:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        place: [app-4.20.0, app-main, tests]
+        place: [app-main, tests]
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
@@ -87,18 +87,6 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cargo test --manifest-path core/wmux-term/Cargo.toml --features native-core --locked pane_stop
           if ($LASTEXITCODE) { exit 1 }
-      - name: The same tests without the fix have to fail
-        if: matrix.place == 'tests'
-        env:
-          WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/core/wmux-term/dist/native-core/index.cjs
-          WMUX_NATIVE_HOOKS_BIN: ${{ github.workspace }}/dist/native-hooks/wmux-native.exe
-        run: |
-          (Get-Content core/wmux-term/vendor/portable-pty/src/win/psuedocon.rs -Raw).Replace('KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;', 'KILL_ON_JOB_CLOSE;') | Set-Content -NoNewline core/wmux-term/vendor/portable-pty/src/win/psuedocon.rs
-          git diff --stat
-          npm run build:terminal-core
-          npx vitest run src/shared/__tests__/terminalPty.breakaway.os.test.ts src/daemon/__tests__/crashKeep.os.test.ts
-          Write-Output "WITHOUT THE FIX: exit $LASTEXITCODE"
-          exit 0
       - name: Findings
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
