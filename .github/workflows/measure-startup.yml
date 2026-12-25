@@ -1,0 +1,38 @@
+name: Measure startup (scratch)
+on:
+  push:
+    branches: [claude/project-thread-xwmmd1]
+permissions:
+  contents: read
+jobs:
+  releases:
+    if: contains(github.event.head_commit.message, '[releases]')
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '3.37.0','3.50.1','4.7.0','4.9.0','4.10.0','4.13.0','4.15.0','4.17.0','4.18.0','4.20.0'
+          $list = @()
+          foreach ($x in $v) {
+            gh release download "v$x" -R openwong2kim/wmux -p "wmux-$x-full.nupkg" -D "$env:RUNNER_TEMP\dl"
+            $d = "$env:RUNNER_TEMP\rel\$x"
+            New-Item -ItemType Directory -Force $d | Out-Null
+            tar -xf "$env:RUNNER_TEMP\dl\wmux-$x-full.nupkg" -C $d
+            $list += @{ label = $x; exe = "$d\lib\net45\wmux.exe" }
+          }
+          $env:STARTUP_AB = ConvertTo-Json $list -Compress
+          $env:STARTUP_ROUNDS = '5'
+          node scripts/perf-bench.mjs --mode ci

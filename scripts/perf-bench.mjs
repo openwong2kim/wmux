@@ -104,7 +104,10 @@ const USERNAME = os.userInfo().username || 'default';
 // bind silently fails and connectOverCDP would attach to the OTHER app — and
 // the bench would type keystrokes into someone's real terminal. Only accept
 // renderer pages whose URL lives under OUR packaged build dir.
-const APP_URL_PREFIX = pathToFileURL(path.join(REPO_ROOT, 'out', 'wmux-win32-x64')).href.toLowerCase();
+let APP_URL_PREFIX = '';
+let CURRENT_EXE = APP_EXE;
+function useExe(exe) { CURRENT_EXE = exe; APP_URL_PREFIX = pathToFileURL(path.dirname(exe)).href.toLowerCase(); }
+useExe(APP_EXE);
 
 // === CLI ===
 function parseArgs(argv) {
@@ -239,7 +242,7 @@ scenarios.ime.pass, and scenarios.webglContextLoss.pass feed perf-compare's
 numeric + BOOL gates.`);
   process.exit(0);
 }
-if (!fs.existsSync(APP_EXE)) {
+if (!process.env.STARTUP_AB && !fs.existsSync(APP_EXE)) {
   console.error(`Packaged app missing at ${APP_EXE}. Run \`npm run package\` first.`);
   process.exit(2);
 }
@@ -527,7 +530,7 @@ function makeInstance() {
 
 function spawnInstance(inst) {
   inst.t0 = Date.now();
-  inst.proc = spawn(APP_EXE, [], {
+  inst.proc = spawn(CURRENT_EXE, [], {
     cwd: REPO_ROOT, env: inst.env,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: false,
@@ -1841,6 +1844,32 @@ process.on('exit', () => {
     if (inst.proc && inst.proc.exitCode === null) { try { inst.proc.kill('SIGKILL'); } catch { /* noop */ } }
   }
 });
+
+if (process.env.STARTUP_AB) {
+  // Scratch measurement: cold starts of several builds, interleaved on one machine.
+  const variants = JSON.parse(process.env.STARTUP_AB);
+  const rounds = Number(process.env.STARTUP_ROUNDS || 5);
+  const rows = [];
+  const cpu = os.cpus()[0]?.model;
+  console.log('AB_CPU ' + cpu);
+  for (let r = 0; r <= rounds; r++) {
+    const order = variants.map((_, i) => variants[(i + r) % variants.length]);
+    for (const v of order) {
+      useExe(v.exe);
+      try {
+        const inst = await bootFreshInstance();
+        const row = { r, label: v.label, cpu, ...inst.milestones, marks: inst.bootMarks, daemon: inst.daemonBoot };
+        await shutdownInstance(inst);
+        if (r > 0) { rows.push(row); console.log('AB_ROW ' + JSON.stringify(row)); }
+      } catch (e) { console.log('AB_ERR ' + v.label + ' ' + e.message); }
+    }
+  }
+  for (const v of variants) {
+    const x = rows.filter((q) => q.label === v.label).map((q) => q.firstPtyDataMs).filter(Number.isFinite);
+    console.log('AB_SUM ' + v.label.padEnd(14) + ' n=' + x.length + ' best=' + Math.min(...x) + ' median=' + median(x));
+  }
+  process.exit(0);
+}
 
 (async () => {
   try {
