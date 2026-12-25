@@ -38,6 +38,14 @@ describe('WorkspaceSlice.duplicateWorkspace', () => {
     expect(store.getState().activeWorkspaceId).toBe(ws[1].id);
   });
 
+  it('does not take over the choice to resume agents after a restart', () => {
+    const a = createWorkspace('A');
+    a.resumeAgentsOnStart = true;
+    const store = createTestStore([a], a.id);
+    store.getState().duplicateWorkspace(a.id);
+    expect(store.getState().workspaces.map((w) => w.resumeAgentsOnStart)).toEqual([true, undefined]);
+  });
+
   it('names successive copies A (copy), A (copy 2), A (copy 3)', () => {
     const a = createWorkspace('A');
     const store = createTestStore([a], a.id);

@@ -1688,6 +1688,21 @@ describe('loadSession — Claude resume-on-start setting (#1826)', () => {
   });
 });
 
+describe("loadSession — a workspace's own choice to resume its agents", () => {
+  it('restores only an explicit boolean', () => {
+    const store = createTestStore();
+    const values: unknown[] = [true, false, 'true', 1, null, undefined];
+    const workspaces = values.map((value, i) => ({
+      id: `ws-${i}`, name: `W${i}`, rootPane: makeBrowserSurfaceTree('https://example.com'), activePaneId: 'pane-root',
+      ...(value !== undefined ? { resumeAgentsOnStart: value } : {}),
+    }));
+    const saved = JSON.parse(JSON.stringify({ workspaces, activeWorkspaceId: 'ws-0', sidebarVisible: true })) as SessionData;
+    store.getState().loadSession(saved);
+    expect(store.getState().workspaces.map((w) => w.resumeAgentsOnStart))
+      .toEqual([true, false, undefined, undefined, undefined, undefined]);
+  });
+});
+
 describe('loadSession — Fleet layout', () => {
   function sessionWith(value: unknown): SessionData {
     const ws: Workspace = {

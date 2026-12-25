@@ -106,6 +106,7 @@ import {
 } from '../terminal/terminalOutputScheduler';
 import { reconnectPtyWithRetry as reconnectPtyWithRetryImpl, type ReconnectSettleInfo } from './reconnectPtyWithRetry';
 import { resumesOnStart, type ResumeHint } from '../stores/selectors/surfaceShown';
+import { resumeOnStartFor } from '../stores/selectors/resumeOnStart';
 import { awaitsReconcile, requestReconcile } from './reconcileRequest';
 import { adoptTerminal, parkTerminal, restoreParkedViewport, type ParkedTerminal } from '../terminal/terminalPark';
 import { toPlatformClipboardText } from '../../shared/clipboardText';
@@ -4948,7 +4949,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       deferredAttachRef.current = deferred;
       // No session pipe either: refuses the park, like a pending reattach.
       if (deferred) reconnectPendingRef.current = true;
-      resumeAtBoot = armResume && deferred && resumesOnStart(resume, useStore.getState().claudeResumeOnStart === true);
+      resumeAtBoot = armResume && deferred && resumesOnStart(resume, resumeOnStartFor(useStore.getState(), { ptyId: id }).enabled);
     };
     const reattach = (reason: string): Promise<void> | undefined => {
       // #2398 — a raw write must not settle on an attempt that leaves the

@@ -407,14 +407,55 @@ describe('planAutoResume — the opt-in setting (#1826)', () => {
 
   it('the Pane effect reads the setting at decision time and re-checks it before writing', () => {
     // No Pane mount harness exists; pin the wiring so the only pty.write path
-    // of this feature cannot bypass the setting.
+    // of this feature cannot bypass the choice (resumeOnStartFor).
     const source = readFileSync(resolve(__dirname, '../Pane.tsx'), 'utf8');
-    expect(source).toMatch(/planAutoResume\(\{\s*enabled: useStore\.getState\(\)\.claudeResumeOnStart,/);
+    expect(source).toMatch(/planAutoResume\(\{\s*\.\.\.resumeOnStartFor\(useStore\.getState\(\), \{ ptyId \}\),/);
+    expect(source).not.toMatch(/\.claudeResumeOnStart/);
     // Not a subscription: flipping the switch on must not type into panes
     // that already show the pill.
-    expect(source).not.toMatch(/useStore\(\(s\) => s\.claudeResumeOnStart\)/);
+    expect(source).not.toMatch(/useStore\(\(s\) => resumeOnStartFor/);
     expect(source).toMatch(/\[activeSurfacePtyId, resumePtyReady, resumeHint, resumeBinding, supervision, chatV2OwnsPane\]\);/);
-    expect(source).toMatch(/if \(!useStore\.getState\(\)\.claudeResumeOnStart\) return;[^\n]*\n\s*if \(useStore\.getState\(\)\.resumeHintByPtyId/);
+    expect(source).toMatch(/if \(!resumeOnStartFor\(useStore\.getState\(\), \{ ptyId \}\)\.enabled\) return;[^\n]*\n\s*if \(useStore\.getState\(\)\.resumeHintByPtyId/);
+    // The line is planned again right before it is typed, so a choice taken back
+    // during the wait types nothing, a permission mode included.
+    expect(source).toMatch(/const line = planLine\(now\.resumeWasRunning === true\);\s*if \(!line\) return;\s*if \(!claimAutoResume/);
+  });
+});
+
+describe('planAutoResume — the permission mode through the workspace\'s own choice', () => {
+  const base = {
+    enabled: true, agent: 'claude', paneCwds: ['C:/git/wmux'], roleBinding: undefined,
+    binding: { agent: 'claude', cwd: 'C:/git/wmux', sessionId: SID, permissionMode: 'bypassPermissions' as const },
+  };
+  const BYPASS = `claude --dangerously-skip-permissions --resume ${SID}`;
+
+  it('brings Claude Code back in bypassPermissions only with keepBypass', () => {
+    expect(planAutoResume({ ...base, keepBypass: true })).toBe(BYPASS);
+    expect(planAutoResume({ ...base, keepBypass: true, wasRunning: true })).toBe(`${BYPASS} "${AUTO_RESUME_CONTINUE_PROMPT}"`);
+    expect(planAutoResume({ ...base, keepBypass: false })).toBe(`claude --resume ${SID}`);
+    expect(planAutoResume({ ...base })).toBe(`claude --resume ${SID}`);
+  });
+
+  it('types the flag once when the role skips permissions too', () => {
+    const roleBinding = { agent: 'claude', skipPermissions: true } as never;
+    expect(planAutoResume({ ...base, keepBypass: true, roleBinding })).toBe(BYPASS);
+    expect(planAutoResume({ ...base, roleBinding })).toBe(`claude --resume ${SID}`);
+  });
+
+  it('adds no bypass to a session that did not run in it, whatever the role says', () => {
+    const roleBinding = { agent: 'claude', skipPermissions: true } as never;
+    for (const [permissionMode, line] of [
+      ['acceptEdits', `claude --permission-mode acceptEdits --resume ${SID}`],
+      [undefined, `claude --resume ${SID}`],
+    ] as const) {
+      expect(planAutoResume({ ...base, keepBypass: true, roleBinding, binding: { ...base.binding, permissionMode } })).toBe(line);
+    }
+  });
+
+  it('never adds one to Codex, and types nothing while off', () => {
+    const codex = { ...base, agent: 'codex', binding: { ...base.binding, agent: 'codex' } };
+    expect(planAutoResume({ ...codex, keepBypass: true, roleBinding: { agent: 'codex', skipPermissions: true } as never })).toBe(`codex resume ${SID}`);
+    expect(planAutoResume({ ...base, enabled: false, keepBypass: true })).toBeNull();
   });
 });
 
@@ -470,7 +511,7 @@ describe('planAutoResume — a turn the old daemon died in is continued', () => 
 
   it('the Pane effect reads the mark off the list taken right before typing', () => {
     const source = readFileSync(resolve(__dirname, '../Pane.tsx'), 'utf8');
-    expect(source).toMatch(/const line = now\.resumeWasRunning === true \? planLine\(true\) \?\? planned : planned;\s*if \(!claimAutoResume\(ptyId\)\) return;/);
+    expect(source).toMatch(/const line = planLine\(now\.resumeWasRunning === true\);/);
   });
 });
 

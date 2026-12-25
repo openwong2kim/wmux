@@ -41,6 +41,7 @@ import { readRemoteSpawnedBy } from '../../utils/remoteSpawnedBy';
 import { isTerminalKindSurfaceType, isTerminalSurfaceType, isWorkSurfaceType, pickSplitShownSurfaces } from './surfaceKinds';
 import { isPlainTerminalPane } from './paneCorners';
 import { AUTO_RESUME_AGENTS } from '../../stores/selectors/surfaceShown';
+import { resumeOnStartFor } from '../../stores/selectors/resumeOnStart';
 import WorkTabs from './WorkTabs';
 import { CustomAgentResumePill } from './CustomAgentResumePill';
 import { usePaneEdgeDrop, type PaneBodyDropProps } from './paneEdgeDrop';
@@ -428,13 +429,15 @@ export function recoveryPillTarget(
  * Without one this returns null and the pill stays up, offering the session
  * picker (#1946): `claude --continue` would reopen the same newest conversation
  * in every recovered pane sharing the folder, and opening a picker in each pane
- * on start is not a resume. `--dangerously-skip-permissions` is never added
- * here: that is the pill toggle's explicit choice, not something to grant on
- * every start.
+ * on start is not a resume. `--dangerously-skip-permissions` is typed only with
+ * `keepBypass`, for a session that ran in that mode: the person chose this very
+ * workspace. Through the app setting alone it stays the pill toggle's choice.
  */
 export function planAutoResume(args: {
-  /** The user's opt-in setting (`claudeResumeOnStart`); off means the pill only. */
+  /** The user's opt-in (`resumeOnStartFor`); off means the pill only. */
   enabled: boolean;
+  /** Bring a session recorded in `bypassPermissions` back in it (`resumeOnStartFor`). */
+  keepBypass?: boolean;
   agent: string | undefined;
   binding: { agent?: string; cwd: string; sessionId?: string; permissionMode?: Parameters<typeof permissionFlagFor>[0]; cwdMissing?: boolean } | undefined;
   paneCwds: ReadonlyArray<string | undefined>;
@@ -471,19 +474,21 @@ export function planAutoResume(args: {
   const exact = !!binding && !!sessionId && binding.agent === agent && binding.cwdMissing !== true &&
     args.paneCwds.some((c) => !!c && normalizeResumeCwd(binding.cwd) === normalizeResumeCwd(c));
   if (!binding || !sessionId || !exact) return null; // #1946: the pill offers the picker
+  const bypass = args.keepBypass === true && agentSupportsPermissionFlag(agent) && binding.permissionMode === 'bypassPermissions';
   const plan = planRecoveryPillType({
     launcher: agent,
     sessionId,
-    // A saved bypassPermissions mode restores as the default mode here: only
-    // the pill's explicit toggle may type --dangerously-skip-permissions.
-    // Codex takes no Claude permission flag.
-    permFlag: agentSupportsPermissionFlag(agent) && binding.permissionMode !== 'bypassPermissions'
+    // Without keepBypass, a saved bypassPermissions mode restores as the
+    // default mode here: then only the pill's explicit toggle may type
+    // --dangerously-skip-permissions. Codex takes no Claude permission flag.
+    permFlag: agentSupportsPermissionFlag(agent) && (bypass || binding.permissionMode !== 'bypassPermissions')
       ? permissionFlagFor(binding.permissionMode)
       : '',
-    forceSkip: false,
-    // No bypass on the automatic path for any agent: Codex has no pill toggle,
-    // so without this a role's skipPermissions or bypass args would be typed.
-    withholdRoleSkip: true,
+    forceSkip: bypass,
+    // Otherwise no bypass on the automatic path for any agent: Codex has no
+    // pill toggle, so without this a role's skipPermissions or bypass args
+    // would be typed.
+    withholdRoleSkip: !bypass,
     // Both flags land on one line: the staged click flow does not apply here.
     resumeStage: 0,
     roleBinding: args.roleBinding,
@@ -966,10 +971,10 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
   const chatV2Binding = usePaneChatV2Binding(activeSurfacePtyId || undefined, !!resumeBinding || !!resumeHint);
   const chatV2OwnsPane = !!chatV2Binding && chatV2Binding.status !== 'handed-off';
   // Resume Claude Code and Codex panes automatically on app start, when the user opted
-  // in (`claudeResumeOnStart`, off by default; off keeps the pill). The setting
-  // is read when the pane becomes ready, not subscribed to: turning it on must
-  // not type into panes already showing the pill. A pane recovered this
-  // boot that was running Claude Code or Codex gets its resume line typed and
+  // in for this workspace or for all (`resumeOnStartFor`, off by default; off
+  // keeps the pill). The choice is read when the pane becomes ready, not
+  // subscribed to: turning it on must not type into panes already showing the
+  // pill. A pane recovered this boot that was running Claude Code or Codex gets its resume line typed and
   // submitted once its shell is interactive, instead of waiting for the pill's
   // click + Enter.
   const autoResumeCwds = [
@@ -981,7 +986,7 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
     if (!ptyId || !resumePtyReady || supervision || chatV2OwnsPane) return;
     if (autoResumedPtys.has(ptyId)) return;
     const planLine = (wasRunning: boolean) => planAutoResume({
-      enabled: useStore.getState().claudeResumeOnStart,
+      ...resumeOnStartFor(useStore.getState(), { ptyId }),
       agent: resumeHint,
       binding: resumeBinding,
       paneCwds: autoResumeCwds,
@@ -991,13 +996,12 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
       agentSighted: useStore.getState().resumeAgentOnScreenByPtyId[ptyId] !== undefined,
       wasRunning,
     });
-    const planned = planLine(false);
-    if (!planned) return;
+    if (!planLine(false)) return;
     // A beat after the first output, so the prompt is up and reading input.
     let cancelled = false;
     let retries = 0;
     const attempt = () => {
-      if (!useStore.getState().claudeResumeOnStart) return; // turned off meanwhile
+      if (!resumeOnStartFor(useStore.getState(), { ptyId }).enabled) return; // turned off meanwhile
       if (useStore.getState().resumeHintByPtyId[ptyId] !== resumeHint) return; // typed into / dismissed meanwhile
       // Re-checked here, not only when planning: the liveness snapshot lands
       // with the session list, which can arrive after the pane is ready.
@@ -1021,12 +1025,14 @@ export default function PaneComponent({ pane, workspace, isActive, isWorkspaceVi
         const ownOffer = !!useStore.getState().deadPaneRecoveryOfferByPtyId[ptyId];
         if (!now || (!ownOffer && now.resumeAgent !== resumeHint)) return;
         if (now.resumeAgentOnScreen !== undefined || now.commandRunning === true || now.agentProcessAlive === true) return;
-        if (!useStore.getState().claudeResumeOnStart) return;
         if (useStore.getState().resumeHintByPtyId[ptyId] !== resumeHint) return;
         // Read off this last list, not the store: the daemon spends the mark on
         // the pane's first submit, so only a list taken right before typing
         // tells whether the turn the old daemon died in is still to continue.
-        const line = now.resumeWasRunning === true ? planLine(true) ?? planned : planned;
+        // Planned again here, so a choice changed meanwhile counts: off types
+        // nothing, and no permission mode outlives the choice that allowed it.
+        const line = planLine(now.resumeWasRunning === true);
+        if (!line) return;
         if (!claimAutoResume(ptyId)) return; // resumed already, or the pill was clicked meanwhile
         // Through main, which guards a bot worker's resume (botWorkerMergeGuard).
         // A refused line keeps the pill, so the pane can still be resumed by
