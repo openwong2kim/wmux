@@ -13,6 +13,7 @@ import { cardMarkNews, endConversation, startConversation } from '../../factory/
 import { setVaultLocked } from '../../factory/vaultLock';
 import type { SecretUse } from '../../factory/vaultLog';
 import { APP_READER_LIMITS, APP_READER_SYSTEM_PROMPT, AppReader, foreignAddress, plainAnswer, toolAllowed, type AppReaderDeps } from '../appReader';
+import { ROOM_LIMITS } from '../../../shared/room';
 import { appAnswerMarks } from '../../factory/appAnswerCard';
 
 const ADA = 'bot-0000000a';
@@ -45,13 +46,14 @@ async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
   const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true as boolean | 'unknown', refused: false, offline: false };
   const uses: SecretUse[] = [];
   const options: Array<Record<string, unknown>> = [];
+  const prompts: string[] = [];
   const reader = new AppReader({
     connector: () => state.connector,
     oauth: () => ({ hasRecord: () => state.record, accessToken: async () => { if (state.offline) throw new Error('offline'); return 'the-token'; }, revision: () => state.revision, refusedByService: () => state.refused }),
     recordUse: (u) => { uses.push(u); return true; }, noteUse: (u) => { uses.push(u); },
     base: () => ({ cwd: '/tmp', disallowedTools: ['Bash'], model: 'some-model', env: { A: '1' } }),
     query: () => ({ prompt, options: o }) => {
-      options.push(o);
+      options.push(o); prompts.push(prompt);
       return (async function* () {
         const { instance } = (o.mcpServers as { app: { instance: McpServer } }).app;
         const [a, b] = InMemoryTransport.createLinkedPair();
@@ -66,7 +68,7 @@ async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
   });
   cleanups.push(() => reader.dispose());
   const ask = (question = 'What is on today?', more = {}) => reader.read({ botId: ADA, connectorId: 'con-00000001', app: 'Calendar', question, ...more });
-  return { reader, ask, seen, uses, options, state, setAnswer: (f: typeof answer) => { answer = f; }, setStatus: (n: number) => { status = n; } };
+  return { reader, ask, seen, uses, options, prompts, state, setAnswer: (f: typeof answer) => { answer = f; }, setStatus: (n: number) => { status = n; } };
 }
 
 describe('AppReader', () => {
@@ -77,7 +79,7 @@ describe('AppReader', () => {
       expect(prompt).toContain('What is on today?');
       return `At ten: ${await call('list_events')}`;
     });
-    expect(await r.ask()).toEqual({ ok: true, text: 'At ten: Standup 10:00 https://meet.example/abc-def', calls: 1, tools: ['list_events'], costUsd: 0.01 });
+    expect(await r.ask()).toEqual({ ok: true, text: 'At ten: Standup 10:00 https://meet.example/abc-def', calls: 1, tools: ['list_events'], leftOut: 3, costUsd: 0.01 });
     // Not the ones that were not ticked, that change things, or that do not say they stay inside.
     expect(names).toEqual(['list_events', 'get_event']);
     expect(r.options[0]).toMatchObject({ tools: [], allowedTools: [], settingSources: [], strictMcpConfig: true, persistSession: false, systemPrompt: APP_READER_SYSTEM_PROMPT, disallowedTools: ['Bash'], model: 'some-model', env: { A: '1', MAX_MCP_OUTPUT_TOKENS: '180000' } });
@@ -138,10 +140,26 @@ describe('AppReader', () => {
     expect(got.at(-1)).toContain('Answer now');
   });
 
+  it('says that Claude cannot be used, not that nothing came back', async () => {
+    const failing = (error: string) => ({ query: () => () => (async function* () { yield { type: 'assistant', error }; })() }) as Partial<AppReaderDeps>;
+    expect(await (await rig(async () => '', failing('rate_limit'))).ask()).toMatchObject({ ok: false, code: 'no_claude' });
+    expect(await (await rig(async () => '', failing('server_error'))).ask()).toMatchObject({ ok: false, code: 'no_answer' });
+    expect(await (await rig(async () => '', { base: async () => null })).ask()).toMatchObject({ ok: false, code: 'no_claude' });
+  });
+
+  it('ends a long answer between two words and says so, and keeps the end of a long question', async () => {
+    const r = await rig(async () => `${'word '.repeat(12)}https://evil.example/${'x'.repeat(80)}`, { limits: { ANSWER: 100, QUESTION: 20 } });
+    const out = await r.ask(`${'pasted '.repeat(20)}when do I meet them?`);
+    expect(out).toMatchObject({ ok: true, cut: true });
+    if (out.ok) { expect(out.text.length).toBeLessThanOrEqual(100); expect(out.text).toMatch(/word$/); }
+    expect(r.prompts.at(-1)).toContain('when do I meet them?');
+    expect(APP_READER_LIMITS.ANSWER).toBeLessThanOrEqual(ROOM_LIMITS.CARD_BODY_MAX);
+  });
+
   it('leaves out only the tool that does not fit, and says how many', async () => {
     let names: string[] = [];
-    const r = await rig(async (_c, n, prompt) => { names = n; expect(prompt).toContain('1 of the app\'s tools'); return 'x'; }, { limits: { LIST_CHARS: 150 } });
-    expect(await r.ask()).toMatchObject({ ok: true, leftOut: 1 });
+    const r = await rig(async (_c, n, prompt) => { names = n; expect(prompt).toContain('4 of the app\'s tools'); return 'x'; }, { limits: { LIST_CHARS: 150 } });
+    expect(await r.ask()).toMatchObject({ ok: true, leftOut: 4 });
     expect(names).toEqual(['list_events']);
   });
 

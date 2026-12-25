@@ -194,7 +194,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['secret.allowed', false], ['secret.refused', false],
   ['app.connected', false], ['app.declined', false], ['app.declinedKept', false],
   // An app looked up for the owner (main/factory/appAsks.ts).
-  ['app.looking', false], ['app.answer', false], ['app.cut', false], ['app.notAnswered', false],
+  ['app.first', false], ['app.looking', false], ['app.answer', false], ['app.cut', false], ['app.notAnswered', false],
   ['worker.reportAfterEnd', true],
   // A bot on My Hermes (main/factory/myHermesTurn.ts, myHermesHost.ts).
   ['wake.refused', false], ['turn.unsettled', false],

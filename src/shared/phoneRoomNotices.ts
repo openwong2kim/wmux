@@ -182,6 +182,7 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'app.declinedKept': titled('app.declinedKept', { app: 'string' }),
   // An app looked up for the owner (appAsks.ts): while it runs, its answer
   // (the body), and why there is none.
+  'app.first': titled('app.first', { app: 'string', bot: 'string' }),
   'app.looking': titled('app.looking', { app: 'string' }),
   'app.answer': titled('app.answer', { app: 'string' }),
   'app.cut': titled('app.cut', { app: 'string' }),

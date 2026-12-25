@@ -52,11 +52,15 @@ export const APP_READER_LIMITS = {
   TOOLS: 64,
   /** The tools' descriptions together. */
   LIST_CHARS: 100_000,
-  QUESTION: 8_000,
-  ANSWER: 12_000,
+  /** More than one turn can hold of the owner's messages. */
+  QUESTION: 60_000,
+  /** What a card holds (ROOM_LIMITS.CARD_BODY_MAX). */
+  ANSWER: 8_000,
 } as const;
 
 const SERVER = 'app';
+/** The engine's errors that a new question does not mend. */
+const NO_CLAUDE = new Set(['rate_limit', 'authentication_failed', 'oauth_org_not_allowed', 'billing_error']);
 
 export const APP_READER_SYSTEM_PROMPT = [
   'You answer one question of the owner of this computer from one app they connected. You have only that app\'s reading tools.',
@@ -272,7 +276,8 @@ export class AppReader {
   }
 
   private async run(req: AppReadRequest, abort: AbortController, stats: AppReadStats): Promise<{ text: string; cut?: true }> {
-    const question = req.question.trim().slice(0, this.limits.QUESTION);
+    // The end of it: the owner's last message.
+    const question = req.question.trim().slice(-this.limits.QUESTION);
     const oauth = this.deps.oauth();
     const c = this.deps.connector(req.botId, req.connectorId);
     if (!oauth) throw new Ended('unavailable');
@@ -342,8 +347,13 @@ export class AppReader {
       valid();
       const answer = text.trim();
       if (!answer) throw new Ended('no_answer');
-      const short = answer.slice(0, this.limits.ANSWER);
-      return { text: plainAnswer(short, seen), ...(cut || short.length < answer.length ? { cut: true as const } : {}) };
+      // As the card shows it, which can be longer; ended between two words,
+      // since half an address is another one.
+      const whole = plainAnswer(answer, seen);
+      const head = whole.slice(0, this.limits.ANSWER + 1);
+      const short = whole.length <= this.limits.ANSWER ? whole : head.slice(0, Math.max(0, head.search(/\s\S*$/))).trimEnd();
+      if (!short) throw new Ended('no_answer');
+      return { text: short, ...(cut || short.length < whole.length ? { cut: true as const } : {}) };
     } finally {
       await service.close().catch(() => undefined);
       // Also after Lock all: it says what had run, and gives nothing out.
@@ -418,7 +428,10 @@ export class AppReader {
     const tools: Tool[] = [];
     let chars = 0;
     for (const t of found.values()) {
-      if (!toolAllowed(t, c)) continue;
+      if (!toolAllowed(t, c)) {
+        if (c.tools.mode === 'listed' && c.tools.allowed.includes(t.name)) stats.leftOut = (stats.leftOut ?? 0) + 1;
+        continue;
+      }
       const size = JSON.stringify(t).length;
       // The CLI writes another character in a name as `_`, and then asks for
       // that one. connectApp.ts offers no such name either.
@@ -490,7 +503,7 @@ export class AppReader {
       let text: string | null = null;
       for await (const raw of handle) {
         const msg = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-        if (msg.type === 'assistant' && msg.error !== undefined && msg.error !== null) throw new Ended('no_answer');
+        if (msg.type === 'assistant' && msg.error !== undefined && msg.error !== null) throw new Ended(NO_CLAUDE.has(String(msg.error)) ? 'no_claude' : 'no_answer');
         if (msg.type !== 'result') continue;
         if (typeof msg.total_cost_usd === 'number') stats.costUsd = msg.total_cost_usd;
         if (msg.subtype !== 'success' || msg.is_error === true || typeof msg.result !== 'string') throw new Ended('no_answer');

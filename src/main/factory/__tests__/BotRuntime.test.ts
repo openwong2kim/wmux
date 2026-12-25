@@ -1939,7 +1939,7 @@ describe('BotRuntime', () => {
     const asks = new AppAsks({
       writer: () => writer, workspaces: () => [], since: () => 0, cost: () => undefined, locked: () => false, works: () => true, turn: () => 'w-1', ownerWords: () => 'What is today?', platform: 'darwin',
       bot: () => r.store.get(id),
-      connectors: () => [{ id: 'con-1', transport: 'http', remote: { url: service.url, headers: {} }, tools: { mode: 'listed', allowed: ['list_events'] } } as never],
+      connectors: () => [{ id: 'con-1', transport: 'http', secrets: [], remote: { url: service.url, headers: {} }, tools: { mode: 'listed', allowed: ['list_events'] } } as never],
       reader: () => ({ isReading: () => false, stop: () => undefined, read: async () => ({ ok: true, text: 'Zahnarzt QUOKKA 17:30', cut: true, calls: 1, tools: ['list_events'] }) } as never),
     });
     const prompt = async () => { must(r.runtime.wake(id, { threadId: dmThreadId(id) })); await settle(10); const a = r.adapters.at(-1)!; const text = a.prompts.join('\n'); a.end(); await settle(10); return text; };

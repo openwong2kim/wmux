@@ -13,7 +13,7 @@ import type { RpcContext } from '../../../shared/rpc';
 import type { AppReadOutcome, AppReadRequest } from '../../connectors/appReader';
 import { handleAppAsk } from '../../pipe/handlers/botSecret.rpc';
 import { isAppAnswer } from '../appAnswerCard';
-import { AppAsks, type AppAskDeps } from '../appAsks';
+import { AppAsks, appsGiven, type AppAskDeps } from '../appAsks';
 import { RoomWriter } from '../roomWriter';
 
 const ADA = { workspaceId: 'ws-1', botId: 'bot-0000abcd', role: 'lead' } as BotBinding;
@@ -49,7 +49,7 @@ beforeEach(() => {
       stop: (id) => { stopped.push(id); finish({ ok: false, code: 'stopped', calls: 0, tools: [] }); },
       isReading: () => busy,
     }),
-    bot: () => ({ enabled: true, engine: { kind: 'claude-sdk' }, workspaceId: 'ws-1' }),
+    bot: () => ({ name: 'Ada', enabled: true, engine: { kind: 'claude-sdk' }, workspaceId: 'ws-1' }),
     connectors: () => ['calendar', 'mail', 'notes'].map(connection), works: () => true, turn: () => wake, ownerWords: () => words, locked: () => false,
     cost: (_id, usd) => { costs.push(usd); }, workspaces: () => ['ws-1', 'ws-1'], since: () => 0, services: SERVICES, platform: 'darwin', now: () => now,
   };
@@ -60,7 +60,8 @@ afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 const call = (app: unknown, more: Record<string, unknown> = {}, guest: boolean | 'unknown' = false) => handleAppAsk({ app, ...more }, { origin: 'local', bot: ADA } as unknown as RpcContext, {
   store: () => null, writer: () => writer, ports: () => ({}), guestWake: () => guest, appAsks: () => asks,
 }) as { ok: boolean; code?: string; message?: string; next?: string };
-const cards = () => writer.read('ws-1', { threadId: DM }).cards;
+/** Without the line that a bot reads an app by itself (once each). */
+const cards = () => writer.read('ws-1', { threadId: DM }).cards.filter((c) => c.notice?.code !== 'app.first');
 const settled = () => new Promise((r) => { setImmediate(r); });
 const done = async (text: string, more: Partial<Extract<AppReadOutcome, { ok: true }>> = {}) => { finish({ ok: true, text, calls: 1, tools: ['list'], ...more }); await settled(); };
 const nextWake = (id: string, question = words) => { wake = id; words = question; };
@@ -88,8 +89,8 @@ describe('app_ask', () => {
     ['a connection with every tool, or none ticked', () => { deps.connectors = () => [{ ...connection('calendar'), tools: { mode: 'listed', allowed: [] } }]; }, 'login_request'],
     ['a sign-in that is over', () => { deps.works = () => false; }, 'sign in again'],
     ['all keys locked', () => { deps.locked = () => true; }, 'locked'],
-    ['a bot on another engine', () => { deps.bot = () => ({ enabled: true, engine: { kind: 'acp' } as never, workspaceId: 'ws-1' }); }, 'Claude'],
-    ['a bot that is off', () => { deps.bot = () => ({ enabled: false, engine: { kind: 'claude-sdk' }, workspaceId: 'ws-1' }); }, 'not running'],
+    ['a bot on another engine', () => { deps.bot = () => ({ name: 'Ada', enabled: true, engine: { kind: 'acp' } as never, workspaceId: 'ws-1' }); }, 'Claude'],
+    ['a bot that is off', () => { deps.bot = () => ({ name: 'Ada', enabled: false, engine: { kind: 'claude-sdk' }, workspaceId: 'ws-1' }); }, 'not running'],
     ['Windows', () => { deps.platform = 'win32'; }, 'Windows'],
   ])('refuses %s, and writes and reads nothing', (_what, change, says) => {
     change();
@@ -133,6 +134,32 @@ describe('app_ask', () => {
     now += 25 * 3_600_000;
     nextWake('wake-5'); call('mail');
     expect(reads[4].earlier).toEqual([]);
+  });
+
+  it('looks up a message the turn took in later, in the same app', async () => {
+    call('calendar'); await done('x');
+    words = `${words}\nand tomorrow?`;
+    expect(call('calendar').ok).toBe(true);
+    expect(reads[1].question).toContain('and tomorrow?');
+  });
+
+  it('uses the connection whose sign-in works, and sends one with a key to a worker', () => {
+    const keyed = { ...connection('calendar'), id: 'con-key', secrets: ['CAL_KEY'] };
+    deps.connectors = () => [keyed];
+    expect(call('calendar').message).toContain('start a worker');
+    expect(appsGiven([keyed], SERVICES, 'darwin')).toEqual([]);
+    deps.connectors = () => [keyed, { ...connection('calendar'), id: 'con-old' }, connection('calendar')];
+    deps.works = (id) => id === 'con-calendar';
+    expect(call('calendar').ok).toBe(true);
+    expect(reads[0].connectorId).toBe('con-calendar');
+  });
+
+  it('tells the owner once per app that the bot reads it by itself', async () => {
+    call('calendar'); await done('x');
+    nextWake('wake-2'); call('calendar'); await done('y');
+    nextWake('wake-3'); call('mail'); await done('z');
+    const first = writer.read('ws-1', { threadId: DM }).cards.filter((c) => c.notice?.code === 'app.first');
+    expect(first.map((c) => c.notice?.args)).toEqual([{ app: 'Calendar', bot: 'Ada' }, { app: 'Mail', bot: 'Ada' }]);
   });
 
   it('says why there is no answer, and that something was left out', async () => {

@@ -24,9 +24,9 @@ import type { RoomWriter } from './roomWriter';
 export const APP_ASK_LIMITS = { EARLIER: 3, EARLIER_CHARS: 4_000, EARLIER_MS: 24 * 3_600_000, CARDS_READ: 40 } as const;
 
 export interface AppAskDeps {
-  writer: () => Pick<RoomWriter, 'post' | 'append' | 'setState' | 'openCards' | 'read' | 'get'> | null;
+  writer: () => Pick<RoomWriter, 'post' | 'append' | 'setState' | 'openCards' | 'read' | 'find'> | null;
   reader: () => Pick<AppReader, 'read' | 'stop' | 'isReading'> | null;
-  bot: (botId: string) => Pick<BotProfile, 'enabled' | 'engine' | 'workspaceId'> | null;
+  bot: (botId: string) => Pick<BotProfile, 'name' | 'enabled' | 'engine' | 'workspaceId'> | null;
   connectors: (botId: string) => readonly Connector[];
   /** Whether the connection's sign-in works, as far as is known. */
   works: (connectorId: string) => boolean;
@@ -49,8 +49,9 @@ export interface AppAskDeps {
 export type AppAskAnswer = { ok: true; app: string; next: string } | { ok: false; code: 'invalid' | 'not_now'; message: string };
 const no = (code: 'invalid' | 'not_now', message: string): AppAskAnswer => ({ ok: false, code, message });
 
-/** A connection of a listed app with tools the owner ticked. Pure. */
-const isAppOf = (c: Connector, s: ConnectorService): boolean => c.transport === 'http' && c.remote?.url === s.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0;
+/** A connection of a listed app with tools the owner ticked, and no key of its
+ *  own: the reader uses a sign-in. Pure. */
+const isAppOf = (c: Connector, s: ConnectorService): boolean => c.transport === 'http' && c.secrets.length === 0 && c.remote?.url === s.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0;
 
 /** The apps a bot may ask, of the connections it was given. Pure. */
 export function appsGiven(connectors: readonly Connector[], services: readonly ConnectorService[] = CONNECTOR_SERVICES, platform: NodeJS.Platform = process.platform): { id: string; name: string }[] {
@@ -64,6 +65,7 @@ export function appsPrompt(apps: readonly { id: string; name: string }[]): strin
 
 const LOOKING = 'app.looking';
 const APP_ANSWER = 'app.answer';
+const FIRST = 'app.first';
 const LINE_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['fact']);
 /** Why there is no answer, in the English the card keeps. */
 const WHY: Readonly<Record<AppReadCode | 'quit', string>> = {
@@ -71,7 +73,7 @@ const WHY: Readonly<Record<AppReadCode | 'quit', string>> = {
   no_app: 'its access changed meanwhile',
   locked: 'you locked all keys and sign-ins',
   sign_in: 'the sign-in is over; sign in again on the Connectors page',
-  no_tools: 'none of its tools here is marked as reading only',
+  no_tools: 'it does not mark its tools clearly enough to be read here; a worker can use them',
   unavailable: 'the app could not be reached',
   stopped: 'you stopped it',
   timeout: 'it took too long',
@@ -81,8 +83,9 @@ const WHY: Readonly<Record<AppReadCode | 'quit', string>> = {
 };
 
 export class AppAsks {
-  /** The wake each bot last asked in, and the apps it asked there. */
-  private readonly asked = new Map<string, { wake: string; apps: Set<string> }>();
+  /** The wake and the owner's words each bot last asked with (a turn can take
+   *  in another message), and the apps it asked. */
+  private readonly asked = new Map<string, { on: string; apps: Set<string> }>();
   /** The open line of each bot that looks something up. */
   private readonly lines = new Map<string, string>();
 
@@ -102,11 +105,14 @@ export class AppAsks {
     const wake = this.deps.turn(bot.botId);
     const question = wake ? this.deps.ownerWords(bot.botId).trim() : '';
     if (!wake || !question) return no('not_now', 'an app is asked only with the owner\'s own message of this turn, and there is none: say what you would look up');
-    const c = this.deps.connectors(bot.botId).find((x) => isAppOf(x, service));
+    const mine = this.deps.connectors(bot.botId).filter((x) => isAppOf(x, service));
+    const c = mine.find((x) => this.deps.works(x.id)) ?? mine[0];
+    if (!c && this.deps.connectors(bot.botId).some((x) => x.remote?.url === service.url && x.secrets.length > 0)) return no('not_now', `your ${service.name} connection uses a key, and app_ask reads only with a sign-in: start a worker with it`);
     if (!c) return no('not_now', `you do not have ${service.name}: ask for it with login_request, service "app", app "${service.id}"`);
     if (!this.deps.works(c.id)) return no('not_now', `the sign-in to ${service.name} is over: tell the owner to sign in again on the Connectors page`);
     const before = this.asked.get(bot.botId);
-    if (before?.wake === wake && before.apps.has(service.id)) return no('not_now', `${service.name} was asked with this message already: its answer goes to the owner`);
+    const on = `${wake} ${question}`;
+    if (before?.on === on && before.apps.has(service.id)) return no('not_now', `${service.name} was asked with this message already: its answer goes to the owner`);
     const reader = this.deps.reader();
     const writer = this.deps.writer();
     if (!reader || !writer) return no('not_now', 'apps are not running yet');
@@ -117,8 +123,15 @@ export class AppAsks {
       title: `Looking in ${service.name}`, notice: { code: LOOKING, args: { app: service.name } }, refs: { appId: service.id, botId: bot.botId },
     });
     if (!line) return no('not_now', 'the room could not be written: try again');
-    this.asked.set(bot.botId, { wake, apps: new Set([...(before?.wake === wake ? before.apps : []), service.id]) });
+    this.asked.set(bot.botId, { on, apps: new Set([...(before?.on === on ? before.apps : []), service.id]) });
     this.lines.set(bot.botId, line.id);
+    // Once per bot and app: those given for its workers are read by it as well.
+    if (!writer.find(profile.workspaceId, (x) => x.actor.kind === 'system' && x.notice?.code === FIRST && x.refs?.appId === service.id && x.refs.botId === bot.botId)) {
+      writer.append({
+        workspaceId: profile.workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, refs: { appId: service.id, botId: bot.botId },
+        title: `${profile.name} can have your questions looked up in ${service.name}, with the reading tools you gave it. To end that, take the app from it in Connectors`, notice: { code: FIRST, args: { app: service.name, bot: profile.name } },
+      });
+    }
     void this.run(bot, profile.workspaceId, service, c, question, line).catch((err) => console.warn(`[factory] app_ask of ${bot.botId}: ${err instanceof Error ? err.message : 'failed'}`));
     return {
       ok: true, app: service.name,
@@ -140,7 +153,7 @@ export class AppAsks {
         title: `From ${service.name}`, body: r.text, refs, notice: { code: APP_ANSWER, args: { app: service.name } }, marks: appAnswerMarks(bot.botId, randomUUID()), clientPostId: `app-answer:${line.id}`,
       });
       if (!posted.ok) { this.notAnswered(workspaceId, line, service.name, 'unavailable'); return; }
-      if (r.cut || r.leftOut) {
+      if (r.cut) {
         writer.append({
           workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, refs,
           title: `Not everything from ${service.name} fitted; ask for less at once for the rest`, notice: { code: 'app.cut', args: { app: service.name } },

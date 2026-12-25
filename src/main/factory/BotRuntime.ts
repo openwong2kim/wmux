@@ -1105,7 +1105,6 @@ export class BotRuntime {
     } catch {
       /* best effort */
     }
-    botHalted(botId);
     // The window stops offering Stop and send now for it.
     this.pushWaiting();
     return { ok: true, status: this.status(botId) as BotStatus };
