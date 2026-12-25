@@ -47,7 +47,7 @@ describe('leavePanes', () => {
     const open = vi.fn(() => ({ taken }));
     const next = takePanes({ file, open, log: () => undefined })!;
     expect(open).toHaveBeenCalledWith(77, '133');
-    expect(next).toMatchObject({ crashed: false, size: 2 });
+    expect(next).toMatchObject({ crashed: false, panes: { size: 2 } });
     expect(next.of({ id: 'b', pid: 0 })).toEqual({ pid: 20, pane: { handles: ['20', '2'], partial: Buffer.from([0xed]) } satisfies HandedPane });
     expect(next.done()).toBe(true);
     expect(taken).toHaveBeenCalledWith('412');
@@ -69,6 +69,14 @@ describe('leavePanes', () => {
     const panes = [pane('a', 10), pane('b', 20, { handOver: () => null })];
     expect(await leavePanes({ panes: () => panes, native: native(), file })).toEqual({ ok: false, reason: 'pane b cannot move now' });
     expect(calls).toEqual(['leave a', 'leave b', 'give a', 'back a 77 10', 'resume a', 'resume b']);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('leaves nothing when the daemon was told to stop meanwhile', async () => {
+    let stopping = false;
+    const panes = [pane('a', 10, { leaveOutput: async () => { stopping = true; } })];
+    expect(await leavePanes({ panes: () => panes, native: native(), file, stopping: () => stopping })).toEqual({ ok: false, reason: 'the daemon is stopping' });
+    expect(calls).toEqual(['resume a']);
     expect(fs.existsSync(file)).toBe(false);
   });
 
@@ -108,7 +116,7 @@ describe('after a crash', () => {
   it('finds the panes the reaper wrote down by their shells', () => {
     fs.writeFileSync(file, JSON.stringify({ version: 1, crashed: true, holder: HOLDER, panes: [{ pid: 10, handles: ['1', '2'] }] }));
     const next = takePanes({ file, open: () => ({ taken: () => true }), log: () => undefined })!;
-    expect(next).toMatchObject({ crashed: true, size: 1 });
+    expect(next).toMatchObject({ crashed: true, panes: { size: 1 } });
     expect(next.of({ id: 'a', pid: 10 })).toEqual({ pid: 10, pane: { handles: ['1', '2'], partial: Buffer.alloc(0) } });
     expect(next.of({ id: 'a', pid: 11 })).toBeUndefined();
   });

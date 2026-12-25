@@ -24,6 +24,17 @@ impl PaneHolder {
         Ok(Self {})
     }
 
+    /// Close a kept pane that `adopt` was not asked for, as closing a pane
+    /// does. `adopt` takes the pane from here whether or not it succeeds.
+    #[napi(catch_unwind)]
+    pub fn give_up(&self, pane: crate::native_transport::HandedPane) {
+        if let Ok((master, mut child)) = take(&pane.handles) {
+            let _ = child.kill();
+            drop(master);
+            std::thread::spawn(move || child.wait());
+        }
+    }
+
     /// Nothing waits for it here.
     #[napi(catch_unwind)]
     pub fn taken(&self, _event: String) -> bool {
@@ -48,10 +59,11 @@ pub(crate) fn take(handles: &[String]) -> Result<(Box<dyn MasterPty + Send>, Kep
     }
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     let asked = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    // Owned from here, so a pane that cannot go on closes.
+    let master = portable_pty::unix::adopt_master(fd).map_err(|e| e.to_string())?;
     if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, asked) } != 0 {
         return Err(format!("pid {pid} is no child of this process"));
     }
-    let master = portable_pty::unix::adopt_master(fd).map_err(|e| e.to_string())?;
     Ok((master, KeptChild { pid }))
 }
 

@@ -2353,22 +2353,22 @@ function releaseLock(): void {
   releaseDaemonFiles(wmuxDir, process.pid, writtenPipeName);
 }
 
-/**
- * Turn into the next daemon, panes and all (paneHandover.ts). Returns only
- * when that failed: the caller then exits, and the panes end with it.
- */
+/** Turn into the next daemon, panes and all (paneHandover.ts). Never returns: Node ends the process when it cannot. */
 function becomeNextDaemon(next: NextDaemon): void {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries({ ...process.env, ...next.env })) if (value !== undefined) env[key] = value;
+  process.execve!(next.file, [next.file, ...next.args], env);
+}
+
+/** Why this process could not turn into `next`, or null. Asked first: a failed exec ends it. */
+function cannotBecome(next: NextDaemon | null): string | null {
+  if (!next || typeof process.execve !== 'function') return 'no next daemon to become';
   try {
-    // Until it is up, nobody may take the silence for a dead daemon and start another.
-    fs.writeFileSync(LOCK_FILE, String(process.pid));
-    fs.writeFileSync(PID_FILE, String(process.pid));
-    fs.writeFileSync(BOOT_MARKER_FILE, String(process.pid));
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries({ ...process.env, ...next.env })) if (value !== undefined) env[key] = value;
-    process.execve!(next.file, [next.file, ...next.args], env);
+    fs.accessSync(next.file, fs.constants.X_OK);
+    for (const arg of next.args) if (path.isAbsolute(arg)) fs.accessSync(arg, fs.constants.R_OK);
+    return null;
   } catch (err) {
-    log('error', `[handover] could not start ${next.file} in place:`, err);
-    releaseLock();
+    return `the next daemon cannot run: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
@@ -2440,9 +2440,11 @@ async function adoptPanes(
   processMonitor: ProcessMonitor,
 ): Promise<Set<string>> {
   const adopted = new Set<string>();
+  const tried = new Set<string>();
   for (const session of sessions) {
     const handed = left.of(session);
     if (!handed || session.state === 'dead') continue;
+    tried.add(session.id);
     try {
       if (handed.pid !== session.pid) throw new Error(`it holds pid ${handed.pid}, not ${session.pid}`);
       let scrollbackData: Buffer | undefined;
@@ -2483,8 +2485,10 @@ async function adoptPanes(
         storedStartTime: session.pidStartTime, storedStartKernel: session.pidStartKernel, reason: `failed handover of ${session.id}` });
     }
   }
+  // Before anything else opens a file: these are named by their descriptors.
+  if (!left.crashed) for (const [id, { pane }] of left.panes) if (!tried.has(String(id))) left.holder.giveUp?.(pane);
   if (!left.done()) log('warn', '[handover] the pane reaper could not be told; it ends the panes nobody took by itself');
-  log('info', `[handover] took over ${adopted.size} of ${left.size} pane(s)${left.crashed ? ' of a crashed daemon' : ''}, still running`);
+  log('info', `[handover] took over ${adopted.size} of ${left.panes.size} pane(s)${left.crashed ? ' of a crashed daemon' : ''}, still running`);
   return adopted;
 }
 
@@ -9038,8 +9042,18 @@ function registerRpcHandlers(
   // process.exit to setImmediate so the RPC ack actually flushes back to
   // the caller. Callers (e.g., main before-quit / WM_ENDSESSION) can
   // await this with a per-call timeoutMs override (DaemonClient.rpc opt).
-  // `next` (macOS, Linux): this process goes on as that daemon instead of ending.
-  const shutdownForRpc = async (signal: string, letGo?: () => void, next?: NextDaemon): Promise<{ status: 'ok'; stateSaved: boolean }> => {
+  let ending: Promise<{ status: 'ok'; stateSaved: boolean }> | null = null;
+  // macOS, Linux: this process goes on as that daemon instead of ending.
+  let next: NextDaemon | undefined;
+  let leftPanes = false;
+  /** Windows: the reaper that waits with them stops them at once. */
+  const endHeldPanes = (): void => {
+    if (process.platform !== 'win32') return;
+    try { fs.writeFileSync(`${HANDOVER_FILE}.end`, ''); } catch { /* they end once nobody took them */ }
+  };
+  // A second request joins the first: answered on its own, it would end the process before the first had saved.
+  const shutdownForRpc = (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => (ending ??= endForRpc(signal, letGo));
+  const endForRpc = async (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => {
     const { stateSaved } = await shutdown(
       signal,
       sessionManager,
@@ -9050,7 +9064,7 @@ function registerRpcHandlers(
       sessionPipes,
       processMonitor,
       watchdog,
-      { skipPipeStop: true, skipExit: true, letGo },
+      { skipPipeStop: true, skipExit: true, letGo, keepLock: next !== undefined },
     );
     // ack flushes after this return; then the pipe + process tear down.
     //
@@ -9066,6 +9080,7 @@ function registerRpcHandlers(
     // fires and guarantees the process dies even when stop() hangs.
     const end = (): void => {
       if (next) becomeNextDaemon(next);
+      releaseLock();
       process.exit(0);
     };
     setImmediate(() => {
@@ -9096,6 +9111,9 @@ function registerRpcHandlers(
   };
   pipeServer.onRpc('daemon.shutdown', () => {
     log('info', 'Shutdown requested via RPC');
+    // Of a handover on its way too: the panes stop with this process.
+    next = undefined;
+    if (leftPanes) endHeldPanes();
     return shutdownForRpc('rpc.shutdown');
   });
 
@@ -9117,8 +9135,9 @@ function registerRpcHandlers(
   // daemon goes on as it was, and nothing was lost.
   pipeServer.onRpc('daemon.handOver', async (params) => {
     if (shuttingDown) return { status: 'refused', reason: 'the daemon is stopping' };
-    const next = process.platform === 'win32' ? undefined : parseNextDaemon(params['next']);
-    if (next === null || (next && typeof process.execve !== 'function')) return { status: 'refused', reason: 'no next daemon to become' };
+    const asked = process.platform === 'win32' ? undefined : parseNextDaemon(params['next']);
+    const unable = asked === undefined ? null : cannotBecome(asked);
+    if (unable !== null) return { status: 'refused', reason: unable };
     const live = () => sessionManager.listManagedSessions()
       .filter(({ meta }) => meta.state === 'attached' || meta.state === 'detached')
       .map(({ meta, ptyProcess }) => ({ id: meta.id, pid: meta.pid, handover: (ptyProcess as TerminalPty).handover }));
@@ -9127,10 +9146,13 @@ function registerRpcHandlers(
       let native;
       try { native = loadNativeTerminalCore('pane-handover-v1'); } catch { reason = 'this build cannot move panes'; }
       if (native) {
-        const left = await leavePanes({ panes: live, native: paneHolding(native), file: HANDOVER_FILE });
+        const left = await leavePanes({ panes: live, native: paneHolding(native), file: HANDOVER_FILE, stopping: () => shuttingDown });
         if (left.ok) {
           log('info', `[handover] left ${left.panes} pane(s) for the next daemon`);
-          return { ...(await shutdownForRpc('rpc.handOver', left.letGo, next)), panes: left.panes, ...(next ? { samePid: true } : {}) };
+          next = asked ?? undefined;
+          leftPanes = true;
+          const ended = await shutdownForRpc('rpc.handOver', left.letGo);
+          return { ...ended, panes: left.panes, ...(next ? { samePid: true } : {}) };
         }
         reason = left.reason;
       }
@@ -10622,8 +10644,8 @@ async function shutdown(
   sessionPipes: Map<string, SessionPipe>,
   processMonitor: ProcessMonitor,
   watchdog: Watchdog,
-  /** `letGo`: the panes were left for the next daemon, so nothing here may end them. */
-  opts: { skipPipeStop?: boolean; skipExit?: boolean; letGo?: () => void } = {},
+  /** `letGo`: the panes were left for the next daemon, so nothing here may end them. `keepLock`: that is this process. */
+  opts: { skipPipeStop?: boolean; skipExit?: boolean; letGo?: () => void; keepLock?: boolean } = {},
 ): Promise<{ stateSaved: boolean }> {
   if (shuttingDown) return { stateSaved: false };
   shuttingDown = true;
@@ -10844,7 +10866,9 @@ async function shutdown(
     phaseLog('pipeServerStop', pipeServerStopStart);
   }
 
-  releaseLock();
+  if (!opts.keepLock) releaseLock();
+  // Until it is up, nobody may take the silence for a dead daemon and start another.
+  else try { fs.writeFileSync(BOOT_MARKER_FILE, String(process.pid)); } catch { /* the lock still holds */ }
   log('info', `Daemon stopped (total shutdown ${Date.now() - shutdownStartedAt}ms)`);
 
   // Clear the hard-timeout guard now that shutdown has reached its end.

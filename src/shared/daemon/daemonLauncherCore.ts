@@ -2087,21 +2087,24 @@ export function killDaemonByPidFile(scriptCandidates: string[] = []): boolean {
 
 /** `killDaemonByPidFile`, reporting why nothing was signalled. Never throws. */
 export function killDaemonByPidFileOutcome(scriptCandidates: string[] = []): DaemonKillOutcome {
-  let pid: number;
-  try {
-    const wmuxDir = getWmuxDir();
-    const pidStr = fs.readFileSync(path.join(wmuxDir, 'daemon.pid'), 'utf8').trim();
-    pid = parseInt(pidStr, 10);
-  } catch {
-    return 'dead'; // no pid file: no daemon recorded
-  }
+  const wmuxDir = getWmuxDir();
   // To the pane reaper a killed daemon is a crashed one, whose panes wait for
   // the next (daemon/paneHandover.ts). This kill is meant to end them too.
-  const endPanes = path.join(getWmuxDir(), `${PANE_HANDOVER_FILE}.end`);
-  if (process.platform === 'win32') try { fs.writeFileSync(endPanes, ''); } catch { /* they end a minute later */ }
-  // Relaxed mode: no image lookup, but never a kill without script identity.
-  const outcome = killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
-  if (outcome !== 'killed') try { fs.rmSync(endPanes, { force: true }); } catch { /* the next daemon removes it */ }
+  const handover = path.join(wmuxDir, PANE_HANDOVER_FILE);
+  if (process.platform === 'win32') try { fs.writeFileSync(`${handover}.end`, ''); } catch { /* they end a minute later */ }
+  const outcome = ((): DaemonKillOutcome => {
+    let pid: number;
+    try {
+      pid = parseInt(fs.readFileSync(path.join(wmuxDir, 'daemon.pid'), 'utf8').trim(), 10);
+    } catch {
+      return 'dead'; // no pid file: no daemon recorded
+    }
+    // Relaxed mode: no image lookup, but never a kill without script identity.
+    return killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
+  })();
+  // Panes of a daemon already gone may wait there now.
+  const waited = outcome === 'killed' || (outcome === 'dead' && fs.existsSync(handover));
+  if (!waited) try { fs.rmSync(`${handover}.end`, { force: true }); } catch { /* the next daemon removes it */ }
   return outcome;
 }
 

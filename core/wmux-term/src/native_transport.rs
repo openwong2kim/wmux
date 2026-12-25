@@ -2031,6 +2031,16 @@ impl UnixIo {
         let (cancel, signal) = UnixStream::pair()?;
         Ok((Arc::new(Self { pty, cancel }), signal))
     }
+    /// The PTY alone, for a writer whose reader was told to stop (`leave`):
+    /// what it holds is still input nobody read.
+    fn wait_writable(&self, timeout: i32) {
+        let mut fd = libc::pollfd {
+            fd: self.pty.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        unsafe { libc::poll(&mut fd, 1, timeout) };
+    }
     fn wait(&self, events: i16, timeout: i32) -> std::io::Result<()> {
         let mut fds = [
             libc::pollfd {
@@ -2082,7 +2092,17 @@ fn write_cancellable(
             Ok(n) => bytes = &bytes[n..],
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             // A bounded wait also observes child exit before JS calls close.
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => io.wait(libc::POLLOUT, 100)?,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                let left = || state.leave.load(Ordering::Acquire);
+                if left() {
+                    io.wait_writable(100);
+                } else if let Err(e) = io.wait(libc::POLLOUT, 100) {
+                    // `leave_output` woke it, not a close (checked above).
+                    if !left() {
+                        return Err(e);
+                    }
+                }
+            }
             Err(e) => return Err(e),
         }
     }

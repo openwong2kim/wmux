@@ -118,7 +118,8 @@ crash within that minute ends the panes, as a crash did before.
 
 The app sometimes ends a daemon itself. A hung one is replaced, and its panes
 move as after a crash. "Quit and stop sessions" means the panes too, so it leaves
-`pane-handover.json.end` first, and the holder then stops them at once.
+`pane-handover.json.end`, and the holder then stops them at once, also when it
+was waiting already.
 
 ## Steps
 
