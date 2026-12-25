@@ -283,7 +283,7 @@ export class ConnectorOAuth {
     const controller = new AbortController();
     this.active.set(id, controller);
     if (interactive && suppliedClient) this.signingIn.set(id, clientKey(suppliedClient.clientId, suppliedClient.issuer));
-    const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? (interactive ? 120_000 : 15_000));
+    const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? (interactive ? 600_000 : 15_000));
     const valid = () => {
       if (controller.signal.aborted || this.ending.has(id) || this.active.get(id) !== controller || connectorAddressKey(this.options.getConnector(id)) !== snapshot) throw new Error('Authorization changed');
     };

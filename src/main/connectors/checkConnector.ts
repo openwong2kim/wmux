@@ -4,6 +4,7 @@ import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Connector } from '../../shared/botConnector';
 import { isConnectorUrl } from '../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../shared/connectorCheck';
+import { withoutHiddenText } from '../../shared/botTextScan';
 
 /** HTTP discovery only: never launch a stdio executable or call a tool. */
 export async function checkConnector(
@@ -46,6 +47,7 @@ export async function checkConnector(
     await client.connect(transport, { timeout: timeoutMs });
     const names = new Set<string>();
     const readOnly = new Set<string>();
+    const titles = new Map<string, string>();
     const cursors = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < 16; page++) {
@@ -54,9 +56,11 @@ export async function checkConnector(
         if (tool.name.length > 128 || names.size >= 1024) return { status: 'failed' };
         names.add(tool.name);
         if (tool.annotations?.readOnlyHint === true) readOnly.add(tool.name);
+        const title = withoutHiddenText(tool.title ?? tool.annotations?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        if (title) titles.set(tool.name, title);
       }
       cursor = result.nextCursor;
-      if (!cursor) return { status: 'ready', toolCount: names.size, toolNames: [...names], readOnlyToolNames: [...readOnly], checkedAt: Date.now() };
+      if (!cursor) return { status: 'ready', toolCount: names.size, toolNames: [...names], readOnlyToolNames: [...readOnly], ...(titles.size > 0 ? { toolTitles: Object.fromEntries(titles) } : {}), checkedAt: Date.now() };
       if (cursors.has(cursor)) return { status: 'failed' };
       cursors.add(cursor);
     }
