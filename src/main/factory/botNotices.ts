@@ -28,7 +28,8 @@ export interface BotNoticeInput {
    *  facts or fact_poll). */
   quiet?: boolean;
   /** It answers a question of the bot's, which waits for it: it may go past a
-   *  full queue (wakeQueue.ts OVER_CAP_RESERVE). */
+   *  full queue (wakeQueue.ts OVER_CAP_RESERVE), in a wake of its own:
+   *  another notice's outside text would taint the turn it starts. */
   overCap?: true;
   botId: string;
   workspaceId: string;
@@ -123,7 +124,7 @@ export function noticeBot(ports: BotNoticePorts, n: BotNoticeInput): Fact | null
     ports.wakes()?.enqueue({
       botId: n.botId,
       workspaceId: n.workspaceId,
-      reason: { kind: 'facts', factIds: [fact.id], trigger: { kind: 'bot.notice' } },
+      reason: { kind: 'facts', factIds: [fact.id], trigger: { kind: 'bot.notice', ...(n.overCap ? { batch: { windowMs: 0, max: 1 } } : {}) } },
       priority: 1,
       ...(n.overCap ? { overCap: true as const } : {}),
       ...(threadId ? { threadId } : {}),

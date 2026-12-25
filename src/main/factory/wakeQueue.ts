@@ -98,7 +98,8 @@ const LIVE: ReadonlySet<WakeState> = new Set(['queued', 'running']);
 const keyOf = wakeReasonDedupeKey;
 
 function triggerKey(t: BotTrigger): string {
-  return JSON.stringify([t.kind, t.filter ?? null]);
+  // One that takes a single fact is joined by no other, and joins none.
+  return JSON.stringify([t.kind, t.filter ?? null, ...(t.batch?.max === 1 ? ['alone'] : [])]);
 }
 
 function boundedId(v: unknown): v is string {

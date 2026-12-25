@@ -5,7 +5,7 @@
 // pressed runs in main (connectors/connectApp.ts); how far that is lives in
 // memory only, so after a restart an open card is waiting again.
 //
-// A bot asks only in a turn the owner is there for, in a conversation with no
+// A bot asks only in a turn on the owner's words, in a conversation with no
 // outside text and no signed-in data, and only for an app it could use at
 // once: a card that ends in an app nobody can use is worse than none.
 //
@@ -33,8 +33,9 @@ export interface AppCardDeps {
   bot: (botId: string) => Pick<BotProfile, 'name' | 'enabled' | 'template' | 'role' | 'budget'> | null;
   /** The bot's connections now (connectorsForBot). */
   connectors: (botId: string) => readonly Connector[];
-  /** The running turn is the owner's own, and clean (runningWakeAttended). */
-  attended: (botId: string) => boolean;
+  /** The running wake's id when it is on the owner's words (their message, the
+   *  run button, their answer to a question of the bot's) and clean. */
+  turn: (botId: string) => string | null;
   tainted: (botId: string) => boolean;
   signedIn: (botId: string) => boolean;
   /** The owner's message the running turn answers. */
@@ -71,6 +72,24 @@ export class AppCards {
     return (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === id);
   }
 
+  /** Why the bot may not ask for this app now. Asked before and after the wait
+   *  in `ask`: outside text, Stop or Lock all may have come in between. `turn`:
+   *  the wake that asks. */
+  private refusal(botId: string, service: ConnectorService, turn: string | null): Refused | null {
+    if ((this.deps.platform ?? process.platform) === 'win32') return no('not_now', 'apps do not reach workers on Windows yet: say so to the owner');
+    const profile = this.deps.bot(botId);
+    if (!profile?.enabled) return no('not_now', 'this bot is not running');
+    if (botTemplate(profile) === 'researcher') return no('not_now', 'a researcher reads outside text, and an app is not used beside it: another bot can ask');
+    if (profile.budget.maxConcurrentWorkers === 0) return no('not_now', 'your worker limit is 0, and an app is used by workers only: tell the owner that they can allow workers in your settings');
+    if (this.deps.signedIn(botId)) return no('not_now', 'this conversation holds data from a connected app, and no app is asked for from it: ask in a new conversation (New conversation)');
+    if (this.deps.tainted(botId)) return no('not_now', 'this conversation has taken in outside text, and an app is asked for and used only from one that has not: tell the owner what you wanted it for, and that they can run it in a new conversation');
+    if (turn === null || this.deps.turn(botId) !== turn) return no('not_now', 'an app is asked for only in a turn on the owner\'s own words: say in your report that you would need it');
+    if (this.deps.locked()) return no('not_now', 'the owner has locked all keys and sign-ins for now');
+    const has = this.given(botId, service);
+    if (has) return no('not_now', `you have ${service.name} already: start a worker with connectors ["${has.name}"] and preset "research"`);
+    return null;
+  }
+
   /** Put this app to the owner when the bot may: `write` posts the card, in
    *  the same step as the last check, so two calls at once make one. `open`:
    *  the card it has already. */
@@ -78,19 +97,13 @@ export class AppCards {
     const services = this.deps.services ?? CONNECTOR_SERVICES;
     const service = this.service(appId);
     if (!service) return no('invalid', `app is one of: ${services.map((s) => s.id).join(', ')}`);
-    if ((this.deps.platform ?? process.platform) === 'win32') return no('not_now', 'apps do not reach workers on Windows yet: say so to the owner');
-    const profile = this.deps.bot(bot.botId);
-    if (!profile?.enabled) return no('not_now', 'this bot is not running');
-    if (botTemplate(profile) === 'researcher') return no('not_now', 'a researcher reads outside text, and an app is not used beside it: another bot can ask');
-    if (profile.budget.maxConcurrentWorkers === 0) return no('not_now', 'your worker limit is 0, and an app is used by workers only: tell the owner that they can allow workers in your settings');
-    if (this.deps.signedIn(bot.botId)) return no('not_now', 'this conversation holds data from a connected app, and no app is asked for from it: ask in a new conversation (New conversation)');
-    if (this.deps.tainted(bot.botId)) return no('not_now', 'this conversation has taken in outside text, and an app is asked for and used only from one that has not: tell the owner what you wanted it for, and that they can run it in a new conversation');
-    if (!this.deps.attended(bot.botId)) return no('not_now', 'an app is asked for only in a turn the owner started: say in your report that you would need it');
-    if (this.deps.locked()) return no('not_now', 'the owner has locked all keys and sign-ins for now');
-    const has = this.given(bot.botId, service);
-    if (has) return no('not_now', `you have ${service.name} already: start a worker with connectors ["${has.name}"] and preset "research"`);
+    const turn = this.deps.turn(bot.botId);
+    const first = this.refusal(bot.botId, service, turn);
+    if (first) return first;
     const support = await this.deps.sandbox().catch((err: unknown) => ({ ok: false as const, reason: String(err) }));
     if (!support.ok) return no('not_now', `a worker with an app runs only in the command sandbox, which is not available here (${support.reason}): tell the owner`);
+    const since = this.refusal(bot.botId, service, turn);
+    if (since) return since;
     const writer = this.deps.writer();
     if (!writer) return no('not_now', 'rooms are not running yet');
     const mine = writer.openCards(bot.workspaceId, REQUEST_KINDS).filter((c) => c.refs?.label === 'app' && c.actor.kind === 'bot' && c.actor.botId === bot.botId);
@@ -246,6 +259,12 @@ export class AppCards {
 
   private give(card: RoomCard, botId: string, service: ConnectorService, apps: Pick<ConnectApp, 'give'>, req: AppCardRequest): AppCardAnswer {
     const tools = Array.isArray(req.tools) ? req.tools.filter((t): t is string => typeof t === 'string') : [];
+    // Only what this card shows: an offer of another card must not close it.
+    const run = this.runs.get(card.id);
+    if (!run?.offer || run.offer.id !== req.offerId) {
+      if (!run?.offer && !run?.connecting) this.runs.set(card.id, { ...run, botId, service: service.id, why: 'no_offer' });
+      return this.view(card, service);
+    }
     const r = apps.give(botId, typeof req.offerId === 'string' ? req.offerId : '', tools);
     if (!r.ok) {
       // The same list with nothing ticked stays; every other end needs a new one.
@@ -257,13 +276,14 @@ export class AppCards {
   }
 
   private connected(card: RoomCard, botId: string, service: ConnectorService, connector: string, tools: number): AppCardAnswer {
-    return this.settle(card, service, botId, { title: `Connected: ${service.name} · ${tools} reading tools`, notice: { code: 'app.connected', args: { app: service.name, count: tools } } },
-      `${service.name} is connected for you, with ${tools} reading tool${tools === 1 ? '' : 's'}.`,
+    return this.settle(card, service, botId, { title: `Connected: ${service.name} · ${tools} tool${tools === 1 ? '' : 's'}`, notice: { code: 'app.connected', args: { app: service.name, count: tools } } },
+      `${service.name} is connected for you, with ${tools} tool${tools === 1 ? '' : 's'}.`,
       `Go on with what you wanted it for: start a worker with connectors ["${connector}"] and preset "research". The worker sees which tools there are.`);
   }
 
   /** Close the card, once, and tell the bot that asked. Not closed: nobody is
-   *  told, and the owner presses again. */
+   *  told, and the owner presses again. In this order: a bot told first would
+   *  hold an answer that was not saved, and hear no second one. */
   private settle(card: RoomCard, service: ConnectorService, botId: string, done: { title: string; notice: NonNullable<RoomCard['notice']> }, title: string, body: string): AppCardAnswer {
     const writer = this.deps.writer();
     if (!writer?.setState(card.workspaceId, card.id, 'resolved')) {

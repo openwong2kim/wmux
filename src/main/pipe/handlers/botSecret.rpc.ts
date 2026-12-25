@@ -58,11 +58,12 @@ import { secretRefusalText } from '../../factory/vaultAccess';
 import { SECRET_USES_DIRNAME, SecretUseLog, setSecretUseLog } from '../../factory/vaultLog';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { getConnectorStore, isConnectionKey } from '../../factory/connectorStore';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeAttended, type GuestProvenance } from '../../factory/wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeAttended, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { conversationSignedIn, conversationTainted, signedInRefusal } from '../../factory/conversationMarks';
 import { AppCards, getAppCards, setAppCards } from '../../factory/appCards';
 import { noticeBot } from '../../factory/botNotices';
-import { getWakeQueue } from '../../factory/wakeQueue';
+import { currentWakeItem, getWakeQueue } from '../../factory/wakeQueue';
+import { turnOnOwnerWords } from '../../factory/ownerAsked';
 import { getFactLog } from '../../factory/factLog';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { isVaultLocked } from '../../factory/vaultLock';
@@ -769,7 +770,10 @@ export function createSecretModule(
         apps: getConnectApp,
         bot: (id) => getBotStore()?.get(id) ?? null,
         connectors: (id) => getConnectorStore()?.forBot(id) ?? [],
-        attended: runningWakeAttended,
+        turn: (id) => {
+          const wake = currentWakeItem(id);
+          return wake && (runningWakeAttended(id) || (turnOnOwnerWords(id) && !runningWakeTainted(id) && !conversationTainted(id))) ? wake.id : null;
+        },
         tainted: conversationTainted,
         signedIn: conversationSignedIn,
         ownerCard: (id) => runningWake(resolveRoomPorts(), id)?.ownerCardId,

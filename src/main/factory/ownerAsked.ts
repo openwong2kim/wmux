@@ -18,7 +18,7 @@ import type { RoomCard, ThreadId } from '../../shared/room';
 import type { Handoff } from '../../shared/handoff';
 import type { WakeItem } from '../../shared/wake';
 import { getBotRuntime } from './BotRuntime';
-import { DISMISSED_ANSWER, getHandoffRouter, isSameAnswer } from './handoffRouter';
+import { DISMISSED_ANSWER, getHandoffRouter, isSameAnswer, summarizeHandoff } from './handoffRouter';
 import { humanCardIdOfRun } from './humanMessage';
 import { getRoomWriter, type RoomWriter } from './roomWriter';
 import { currentWakeItem, getWakeQueue } from './wakeQueue';
@@ -114,4 +114,21 @@ export function ownerWordsOf(
 /** ownerWordsOf the wake `botId` runs now. */
 export function runningOwnerWords(botId: string): string {
   return ownerWordsOf(currentWakeItem(botId), getRoomWriter(), (id) => getHandoffRouter()?.get(id), getWakeQueue()?.list?.() ?? []);
+}
+
+/** The running turn of a bot is on the owner's words: their message, or an
+ *  answer to the bot's question (not one closed without an answer). Never
+ *  throws. */
+export function turnOnOwnerWords(botId: string, deps: { wake?: typeof currentWakeItem; handoff?: typeof summarizeHandoff } = {}): boolean {
+  try {
+    const item = (deps.wake ?? currentWakeItem)(botId);
+    if (!item) return false;
+    if (item.reason.kind === 'human') return true;
+    if (item.reason.kind !== 'handoff') return false;
+    const h = (deps.handoff ?? summarizeHandoff)(item.reason.handoffId);
+    // A question the owner closed without an answer gave no instruction.
+    return h?.ownerWords === true && h.dismissed !== true;
+  } catch {
+    return false;
+  }
 }
