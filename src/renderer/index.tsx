@@ -11,6 +11,8 @@ import { rememberStartPolarity, settleStartTheme, startTheme } from './utils/sta
 import { installDocumentHiddenMotion, installSystemReducedMotion } from './utils/reducedMotion';
 import { installStatusBlinkClock } from './utils/statusBlink';
 import { installScreenReader } from './utils/screenReader';
+import { preloadPrimaryFont } from './terminal/firstResizeGate';
+import { terminalFontFamilyCss } from './utils/terminalFont';
 import { installScrollbackCompactionOnFlag } from './terminal/scrollbackCompactionBootstrap';
 import './styles/globals.css';
 import './styles/ui.css';
@@ -61,6 +63,8 @@ const saveWindowAppearance = (appearance: 'dark' | 'light') => {
   rememberStartPolarity(() => window.sessionStorage, appearance);
 };
 const onSessionSettingsLoaded = () => {
+  const { terminalFontFamily, terminalFontSize } = useStore.getState();
+  preloadPrimaryFont(document.fonts, terminalFontFamilyCss(terminalFontFamily), terminalFontSize);
   settleStartTheme(document.documentElement, shownStartTheme, useStore.getState().theme);
   installWindowGlass(document.documentElement, saveWindowAppearance, (level) => useStore.getState().setWindowGlassEffective(level));
   // System theme mode: an OS appearance flip switches the theme live.
