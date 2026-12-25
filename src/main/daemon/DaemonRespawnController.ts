@@ -2,6 +2,7 @@ import { DaemonClient } from '../DaemonClient';
 import type { DaemonInfo, DaemonPingResult } from './launcher';
 import type { ProcessLiveness } from '../../shared/processLiveness';
 import { isDaemonOlder, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
+import { keepOlderDaemon } from '../../shared/daemon/daemonCompat';
 import type { DaemonExitWatch } from './daemonExitWatch';
 import { hangDumpForPid } from '../../daemon/hangEvidence';
 import { getWmuxHomeDir } from '../../shared/constants';
@@ -408,6 +409,13 @@ export class DaemonRespawnController {
     const rep = this.deps.replacement;
     if (rep && !answered.spawned && !this.replacedOnceThisRun) {
       const verdict = isDaemonOlder(pong, rep.appVersion, rep.channelsEpoch);
+      const kept = verdict.older && !verdict.epochOlder ? keepOlderDaemon(pong) : null;
+      if (kept?.keep) {
+        // Its panes keep running. The next start with no running pane gets this app's own daemon.
+        this.deps.logger.info(`keeping the older daemon pid=${answered.pid} (${verdict.reason}): ${kept.reason}`);
+        return client;
+      }
+      if (kept) this.deps.logger.info(`the older daemon is not kept: ${kept.reason}`);
       if (verdict.older) {
         return await this.replaceStaleDaemon(client, answered, rep, verdict.reason);
       }

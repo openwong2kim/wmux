@@ -208,6 +208,7 @@ import { runMigration, evaluateWatermark, performReseed, stampWatermark } from '
 import { PrincipalService, PrincipalStateWriter, resolvePanePin } from './principals';
 import { isPrincipalUpsertInput } from '../shared/principals';
 import { DEFAULT_COMPANY_ID, CHANNELS_EPOCH } from '../shared/channels';
+import { DAEMON_PROTOCOL, takeOwnRuntimeFlag } from '../shared/daemon/daemonCompat';
 // envelope PR4 (§5 D11): A2A 태스크 정본을 렌더러 인메모리에서 데몬 이벤트 로그로.
 // (로그·machineId는 채널 부트 게이트 산출물 공유 — 별도 개방 금지.)
 import { A2aTaskService, statusMessageFromWire } from './a2a/A2aTaskService';
@@ -1542,6 +1543,10 @@ const SPAWNED_BY_VERSION: string =
 // Whether the desktop app's launcher started this daemon. Read once and taken
 // out of the environment, so nothing this daemon starts carries it on.
 const APP_SPAWNED: boolean = takeAppSpawnedMarker(process.env);
+
+// Whether this daemon runs from its own copy of the app, which an update does
+// not touch. Read once and taken out of the environment, as above.
+const OWN_RUNTIME: boolean = takeOwnRuntimeFlag(process.env);
 
 // The release this daemon's own code belongs to, for `wmux daemon status
 // --json`. The bundle sits at `<root>/daemon-bundle/index.js` in a dev checkout
@@ -7961,6 +7966,10 @@ function registerRpcHandlers(
       ...(DAEMON_VERSION ? { version: DAEMON_VERSION } : {}),
       spawnedByVersion: SPAWNED_BY_VERSION,
       channelsEpoch: CHANNELS_EPOCH,
+      // A newer app reads these, and liveSessions above, to stay attached to
+      // this daemon after an update (shared/daemon/daemonCompat.ts).
+      daemonProtocol: DAEMON_PROTOCOL,
+      ownRuntime: OWN_RUNTIME,
       ...pingFormatVersionField(activeEventLogFormatVersion),
       // Whether THIS caller still receives pushed events. broadcast() drops a
       // subscriber whose socket buffer passes the backpressure cap but leaves
