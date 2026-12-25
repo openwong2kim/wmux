@@ -153,10 +153,25 @@ internal static unsafe class Focus
         return Ownership.Owns((nint)target.Window.Value, (nint)root.Value, Win.OwnerOf);
     }
 
+    /// <summary>
+    /// Windows pulls the pointer back onto a screen, so a click beside every
+    /// screen would land on something else at the edge. WindowFromPoint does
+    /// not tell: it finds a window there too.
+    /// </summary>
+    private static void RequireOnScreen(double x, double y)
+    {
+        var point = new System.Drawing.Point((int)Math.Round(x), (int)Math.Round(y));
+        if (PInvoke.MonitorFromPoint(point, Windows.Win32.Graphics.Gdi.MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL).IsNull)
+        {
+            throw new HelperError("action_not_supported", "that point is outside the screen, because the window reaches over its edge; nothing was sent. Ask the user to move the window onto the screen, then call getAppState again");
+        }
+    }
+
     /// <summary>The fast pointer check, run under the input lock immediately before SendInput.</summary>
     public static void PointerPreflight(ControlTarget target, double x, double y)
     {
         InputDesktop.Require();
+        RequireOnScreen(x, y);
         if (!PointerHitsTarget(target, x, y))
         {
             throw new HelperError("window_not_focused", "another window covers that point; nothing was sent");
@@ -173,6 +188,7 @@ internal static unsafe class Focus
     public static Action RequirePointer(ControlTarget target, double x, double y)
     {
         InputDesktop.Require();
+        RequireOnScreen(x, y);
         RequireShown(target);
         RequireNotElevated(target);
         Action preflight = () => PointerPreflight(target, x, y);
