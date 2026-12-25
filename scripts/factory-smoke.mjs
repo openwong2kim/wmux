@@ -241,6 +241,10 @@ function prepare(ctx) {
     'exit 128',
   ].join('\n'));
   sh(path.join(bin, 'gh'), `exec "${NODE}" "${FAKE_GH}" "$@"`);
+  // The instance's PATH loses the directories that hold an agent; node and npm
+  // may live in one of them, and the repository gate runs `npm run lint`.
+  sh(path.join(bin, 'node'), `exec "${NODE}" "$@"`);
+  sh(path.join(bin, 'npm'), `exec "${path.join(path.dirname(NODE), 'npm')}" "$@"`);
   if ((sc.model ?? 'stub') !== 'real') {
     sh(path.join(bin, 'claude'), `exec "${NODE}" "${FAKE_CLAUDE}" "$@"`);
     sh(path.join(bin, 'codex'), `exec "${NODE}" "${FAKE_CODEX}" "$@"`);

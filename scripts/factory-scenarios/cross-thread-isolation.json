@@ -11,6 +11,14 @@
         "key": "verifier",
         "role": "verifier",
         "repo": true,
+        "triggers": [
+          {
+            "kind": "pr.opened",
+            "filter": {
+              "authorTrusted": true
+            }
+          }
+        ],
         "script": {
           "turns": [
             {
