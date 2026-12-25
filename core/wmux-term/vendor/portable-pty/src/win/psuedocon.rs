@@ -10,7 +10,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
 use std::sync::Mutex;
 use winapi::um::jobapi2::*;
-use winapi::um::winnt::{JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
+use winapi::um::winnt::{JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
 use winapi::um::winbase::{CREATE_BREAKAWAY_FROM_JOB, CREATE_SUSPENDED};
 use std::{mem, ptr};
 use winapi::shared::minwindef::DWORD;
@@ -232,7 +232,10 @@ impl PsuedoCon {
         }
         let job = unsafe { OwnedHandle::from_raw_handle(job_raw as _) };
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { mem::zeroed() };
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // wmux: a program that asks to start a child outside the job
+        // (CREATE_BREAKAWAY_FROM_JOB) may, as in an ordinary console; without
+        // BREAKAWAY_OK that child does not start at all (access denied).
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
         if unsafe { SetInformationJobObject(job_raw, JobObjectExtendedLimitInformation, &mut limits as *mut _ as _, mem::size_of_val(&limits) as u32) } == 0
             || unsafe { AssignProcessToJobObject(job_raw, pi.hProcess) } == 0 {
             let err = IoError::last_os_error();

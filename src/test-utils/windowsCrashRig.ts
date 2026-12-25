@@ -8,6 +8,7 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { waitFor } from './waitFor';
 
@@ -59,6 +60,28 @@ export function childrenOf(pid: number): Array<{ pid: number; name: string }> {
   );
   return out.split(/\r?\n/).map((line) => /^(\d+) (.+)$/.exec(line.trim())).filter((m): m is RegExpExecArray => !!m)
     .map((m) => ({ pid: Number(m[1]), name: m[2] }));
+}
+
+/**
+ * Source of `startAway(commandLine)` for a pane's Node program: CreateProcessW
+ * with CREATE_BREAKAWAY_FROM_JOB, which Node's own spawn cannot ask for.
+ * Answers the pid, or minus the error code when the start is refused.
+ */
+export function startAwaySource(): string {
+  return [
+    `const koffi = require(${JSON.stringify(createRequire(path.resolve('package.json')).resolve('koffi'))});`,
+    "const k32 = koffi.load('kernel32.dll');",
+    "const CreateProcessW = k32.func('CreateProcessW', 'int', ['void *', 'void *', 'void *', 'void *', 'int', 'uint32', 'void *', 'void *', 'void *', 'void *']);",
+    "const GetLastError = k32.func('GetLastError', 'uint32', []);",
+    'function startAway(commandLine) {',
+    "  const line = Buffer.from(commandLine + '\\0', 'utf16le');",
+    '  const startup = Buffer.alloc(104); startup.writeUInt32LE(104, 0);',
+    '  const info = Buffer.alloc(24);',
+    // CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS
+    '  const ok = CreateProcessW(null, line, null, null, 0, 0x01000008, null, null, startup, info);',
+    '  return ok ? info.readUInt32LE(16) : -GetLastError();',
+    '}',
+  ].join('\n');
 }
 
 export interface FakeDaemon {

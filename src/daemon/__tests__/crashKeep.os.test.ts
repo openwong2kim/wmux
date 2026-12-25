@@ -12,7 +12,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
 import { trackedTempDir } from '../../test-utils/trackedTempDir';
 import { waitFor, deliberateSleep } from '../../test-utils/waitFor';
-import { RIG_SELF_EXIT_MS, buildGuiStub, childrenOf, isAlive, parentOf, peSubsystem, startFakeDaemon } from '../../test-utils/windowsCrashRig';
+import { RIG_SELF_EXIT_MS, buildGuiStub, childrenOf, isAlive, parentOf, peSubsystem, startAwaySource, startFakeDaemon } from '../../test-utils/windowsCrashRig';
 
 const ready = process.platform === 'win32' && !!process.env.WMUX_TERMINAL_CORE_MODULE;
 const reaperExe = process.env.WMUX_NATIVE_HOOKS_BIN;
@@ -114,6 +114,27 @@ describe.skipIf(!ready)('Windows daemon crash', () => {
       await waitFor(() => ![d.shell, con].some(isAlive), 10_000, 'the shell and the console program are ended');
       await deliberateSleep(1_000, 'a stop that kept nothing would have ended them by now');
       expect([gui, bg].every(isAlive)).toBe(true);
+    }, 60_000);
+
+    it('a crash keeps a program started outside the pane job', async () => {
+      const pidFile = path.join(trackedTempDir('wmux-crash-away-'), 'pids');
+      const idle = `"${process.execPath}" -e "setTimeout(() => {}, ${RIG_SELF_EXIT_MS})"`;
+      const script = [
+        startAwaySource(),
+        `const bg = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${RIG_SELF_EXIT_MS})'], { detached: true, stdio: 'ignore' });`,
+        `require('fs').writeFileSync(${JSON.stringify(pidFile)}, startAway(${JSON.stringify(idle)}) + ' ' + bg.pid);`,
+        `setTimeout(() => {}, ${RIG_SELF_EXIT_MS});`,
+      ].join('\n');
+      const d = await startFakeDaemon(process.execPath, ['-e', script], record, { reaperExe });
+      await waitFor(() => fs.existsSync(pidFile) && /^-?\d+ \d+$/.test(fs.readFileSync(pidFile, 'utf8')), 15_000, 'the pane writes its children');
+      const [away, bg] = fs.readFileSync(pidFile, 'utf8').split(' ').map(Number);
+      record(bg);
+      expect(away).toBeGreaterThan(0); // else minus the error code: 5 is access denied
+      record(away);
+      d.crash();
+      await waitFor(() => !isAlive(d.reaper?.pid ?? 0), 15_000, 'the reaper stops the pane and exits');
+      await waitFor(() => ![d.shell, bg].some(isAlive), 10_000, 'the shell and its ordinary child are stopped');
+      expect(isAlive(away)).toBe(true);
     }, 60_000);
 
     it('a reaper that stops reading is replaced without holding up the daemon, and the new one keeps the pane', async () => {

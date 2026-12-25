@@ -27,6 +27,8 @@ const ERROR_MORE_DATA: u32 = 234;
 const JOB_BASIC_PROCESS_ID_LIST: u32 = 3;
 /// JobObjectExtendedLimitInformation.
 const JOB_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+/// JOB_OBJECT_LIMIT_BREAKAWAY_OK, which a pane's job always has (psuedocon.rs).
+const BREAKAWAY_OK: u32 = 0x800;
 /// ProcessBasicInformation.
 const PROCESS_BASIC_INFORMATION: u32 = 0;
 /// ProcessConsoleHostProcess: the pid of the process hosting a process's
@@ -539,9 +541,11 @@ impl<F: FnOnce()> StopOps for WinStop<F> {
     }
 }
 
-/// Clear every limit flag on a job, KILL_ON_JOB_CLOSE included.
+/// Clear a job's KILL_ON_JOB_CLOSE. Only BREAKAWAY_OK stays: a program that
+/// outlives its pane may still start one outside the job.
 fn clear_limit(job: Handle) -> bool {
-    let info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+    let mut info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+    info.limit_flags = BREAKAWAY_OK;
     unsafe {
         SetInformationJobObject(
             job,
@@ -680,12 +684,28 @@ mod tests {
         fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
     }
 
-    /// A job like a pane's: KILL_ON_JOB_CLOSE, and nothing else.
+    /// The limit flags set on a job.
+    fn limit_flags(job: &RawJob) -> u32 {
+        let mut info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            QueryInformationJobObject(
+                job.0,
+                JOB_EXTENDED_LIMIT_INFORMATION,
+                &mut info as *mut _ as *mut c_void,
+                std::mem::size_of::<ExtendedLimitInformation>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(ok, 0);
+        info.limit_flags
+    }
+
+    /// A job like a pane's: KILL_ON_JOB_CLOSE and BREAKAWAY_OK.
     fn pane_job() -> RawJob {
         let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
         assert!(!job.is_null());
         let mut info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
-        info.limit_flags = KILL_ON_JOB_CLOSE;
+        info.limit_flags = KILL_ON_JOB_CLOSE | BREAKAWAY_OK;
         let ok = unsafe {
             SetInformationJobObject(
                 job,
@@ -750,6 +770,7 @@ mod tests {
             report.spared.contains(&(gui.id(), SpareReason::Gui)),
             "{report:?}"
         );
+        assert_eq!(limit_flags(&job), BREAKAWAY_OK, "a survivor may still start a program outside the job");
         // The limit is cleared: the job's last handle closing ends nothing.
         drop(job);
         std::thread::sleep(Duration::from_millis(300));

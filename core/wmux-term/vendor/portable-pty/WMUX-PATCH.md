@@ -17,6 +17,8 @@ Windows changes:
 - Create the child suspended, assign it to a kill-on-close Job Object, then resume.
   Termination affects the owned Windows process tree. Correct TerminateJobObject's
   success/error handling. WSL Linux descendants still require runtime qualification.
+- That job allows breakaway (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`): a child started with
+  `CREATE_BREAKAWAY_FROM_JOB` leaves it instead of failing to start.
 - Add a default no-op `MasterPty::clear` method, overridden by ConPTY.
 
 Unix changes:
