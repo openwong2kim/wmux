@@ -1,0 +1,62 @@
+name: Measure flood (temporary)
+# Measurement branch only, never for main: output flood before and after.
+on:
+  push:
+    branches: ['claude/project-thread-jd7dtu']
+    paths: ['.github/workflows/measure-flood.yml', 'scripts/measure-flood.mjs', 'src/**']
+permissions:
+  contents: read
+concurrency:
+  group: measure-flood-jd7dtu
+  cancel-in-progress: true
+jobs:
+  flood:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@11
+      - if: runner.os == 'Linux'
+        run: |
+          sudo bash -c 'grep -rlE "packages\.microsoft\.com|dl\.google\.com" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f'
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y build-essential libxss1 xvfb
+      - run: npm ci
+      - uses: ./.github/actions/terminal-core
+      - name: Package after, then before
+        run: |
+          npm run package
+          mv out out-after
+          git checkout "$(cat .github/measure-base)" -- src
+          npm run package
+          mv out out-before
+          git checkout HEAD -- src
+          if [ "$RUNNER_OS" = Linux ]; then for v in before after; do sudo chown root:root out-$v/wmux-linux-x64/chrome-sandbox; sudo chmod 4755 out-$v/wmux-linux-x64/chrome-sandbox; done; fi
+      - name: Measure
+        run: |
+          for r in 1 2; do for v in before after; do
+            if [ "$RUNNER_OS" = Linux ]; then
+              FLOOD_LABEL=$v-$r xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/measure-flood.mjs --app out-$v/wmux-linux-x64/wmux --out measure || true
+            else
+              FLOOD_LABEL=$v-$r node scripts/measure-flood.mjs --app out-$v/wmux-win32-x64/wmux.exe --out measure || true
+            fi
+          done; done
+      - if: always()
+        run: |
+          echo RESULT_JSON_BEGIN
+          for f in measure/*.json; do cat "$f"; echo; done
+          echo RESULT_JSON_END
