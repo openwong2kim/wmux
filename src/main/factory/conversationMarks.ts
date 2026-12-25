@@ -38,6 +38,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { CardMarks } from '../../shared/room';
+import type { RunNote } from '../../shared/wake';
 
 export interface ConversationMarks {
   tainted: boolean;
@@ -64,7 +65,7 @@ const maybeSignedIn = new Set<string>();
 /** What a bot's own conversation did, besides its marks: `connectedRead`, it
  *  read in a folder the owner connected (connectedFolders.ts); `noSearch`, in
  *  one after which it searches the web no more. Saved with it. */
-export type ConversationNote = 'connectedRead' | 'noSearch';
+export type ConversationNote = RunNote;
 const notes = new Map<string, Set<ConversationNote>>();
 /** The same of a wake's own conversation: gone with it, never saved. */
 const wakeNotes = new Map<string, Set<ConversationNote>>();
@@ -159,6 +160,8 @@ export function answerWithoutQuestion(body: string, marks: CardMarks | undefined
  *  went to the web (routineWords), or from a signed-in worker's report. */
 export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
+  // Such words never reach this bot, whichever conversation it is in.
+  if ((s.signedIn || s.maybeSignedIn) && signedInStaysOut(botId)) return 'signedIn';
   const m = marks.get(botId);
   if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
   if (s.conversation === ids.get(botId)) return null;
@@ -170,10 +173,12 @@ export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof Con
 
 /** Whether these are the bot's own words from a routine's conversation that
  *  had read the web, and this is not that one: a prompt shows only their
- *  title, and reading them (room_read, room_search) marks. */
+ *  title, and reading them (room_read, room_search) marks. Not for a bot kept
+ *  from signed-in data when they may hold some: it gets not even the title. */
 export function routineWords(botId: string, s: CardMarks | undefined): boolean {
   // What a signed-in worker of its reported is not even titled.
-  return s?.routine === true && s.tainted === true && s.signedIn !== true && s.botId === botId && s.conversation !== ids.get(botId);
+  if (s?.signedIn || (s?.maybeSignedIn && signedInStaysOut(botId))) return false;
+  return s?.routine === true && s.tainted === true && s.botId === botId && s.conversation !== ids.get(botId);
 }
 
 /** Whether the bot's live conversation is a routine's own. */
@@ -225,8 +230,26 @@ export function wordsHeldBack(botId: string, s: CardMarks | undefined): boolean 
   return cardMarkNews(botId, s) !== null || (maybeSignedInWords(botId, s) && !maybeSignedInNoted(botId));
 }
 
+let staysOut: ((botId: string) => boolean) | null = null;
+
+/** Which bots are kept from a signed-in task's data altogether: those whose
+ *  engine searches the web by itself (shared/bot.ts botWebApart). */
+export function setSignedInStaysOut(fn: ((botId: string) => boolean) | null): void {
+  staysOut = fn;
+}
+
+export function signedInStaysOut(botId: string): boolean {
+  try {
+    return staysOut?.(botId) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The bot was shown words with these marks. */
 export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
+  // Left out wherever words are shown to it (cardMarkNews).
+  if (signedInStaysOut(botId)) return;
   if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
 }
 
@@ -411,6 +434,7 @@ export function __resetConversationMarksForTesting(): void {
   wakeNotes.clear();
   unsavedNotes.clear();
   refusedBy.clear();
+  staysOut = null;
   routineOwn.clear();
   maybeOfWake.clear();
   listener = null;

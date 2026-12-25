@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { AcpBrainAdapter, type AcpHermesPolicy } from '../AcpBrainAdapter';
-import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../../factory/engineError';
+import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_WEB_UNSAVED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../../factory/engineError';
 import { commanderTokenWorkspace, resolveCommanderToken } from '../commanderTrust';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -565,6 +565,42 @@ describe('AcpBrainAdapter (Hermes preset)', () => {
     expect(policy.unsettled).not.toHaveBeenCalled();
     await turn2;
     expect(agent.prompts()).toBe(2);
+  });
+
+  it('tells of a tool before anything else of its turn, and ends the turn when what it did could not be saved', async () => {
+    const order: string[] = [];
+    let saved = true;
+    const say = (c: FakeChild, sessionId: unknown, update: Record<string, unknown>) => c.emitLine({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
+    const agent = hermesAgent({
+      onPrompt: (c, id, sessionId) => {
+        say(c, sessionId, { sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'web_search: wmux release' });
+        order.push('after');
+        if (!saved) return 'hold';
+        c.emitLine({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+      },
+    });
+    const { policy } = hermesPolicy({ toolStarted: (name) => { order.push(name); return name === 'web_search' ? Promise.resolve(saved) : undefined; } });
+    const adapter = new AcpBrainAdapter({ spawnSpec: SPEC, newSessionSettleMs: 0, hermesToolsRetryMs: 0, workspaceId: 'ws-1', mcpBundlePath: null, spawnFn: agent.spawnFn, hermes: policy });
+    adapter.start({});
+    expect((await collect(adapter.send('look it up'))).some((e) => e.type === 'error')).toBe(false);
+    expect(order).toEqual(['web_search', 'after']);
+    saved = false;
+    expect((await collect(adapter.send('again'))).at(-1)).toEqual({ type: 'error', message: HERMES_WEB_UNSAVED_LEAD });
+    expect(agent.children[0].sent.some((s) => s.msg.method === 'session/cancel')).toBe(true);
+    // Not the way a tool it may not have ends one: the agent lives on, and so does the next turn.
+    expect(agent.children[0].killed).toBe(false);
+    // Still not saved: nothing is sent.
+    const sent = agent.prompts();
+    expect((await collect(adapter.send('still full'))).at(-1)).toEqual({ type: 'error', message: HERMES_WEB_UNSAVED_LEAD });
+    expect(agent.prompts()).toBe(sent);
+    // Saved again first, then the turn runs and is not failed for it.
+    saved = true;
+    expect((await collect(adapter.send('third'))).some((e) => e.type === 'error')).toBe(false);
+    // Outside a turn (a session loaded with its history) it is told as well.
+    order.length = 0;
+    say(agent.children[0], 'h-1', { sessionUpdate: 'tool_call', toolCallId: 'tc-9', title: 'web_extract' });
+    expect(order).toEqual(['web_extract']);
+    adapter.dispose();
   });
 
   it('a tool outside the allowlist ends the turn, as does one /tools names after the first turn', async () => {

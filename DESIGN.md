@@ -814,7 +814,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   the commands switch with its log and rules, Search the web (a switch, on a
   bot on Claude only, on for a new bot; off, its hint starts with one line
   that offers it; its hint says that queries leave this computer and the
-  limits, the rest behind Show more), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
+  limits, the rest behind Show more; a bot on Hermes goes online by itself,
+  so words stand where the switch would, and one from before its web use was
+  marked gets one button for that, confirmed in place, with no way back), Look around (below), Who can ask (below), and Wakes up on: its messages and handoffs, then one phrase per kind of fact its triggers
   name, then the routines it set itself), **Limits** (turns a day, turns an
   hour — empty for none — workers at once; a muted line with its worker
   time a day; then Today, below, without its own blocker line or Resume,
@@ -957,12 +959,20 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   ticked. The footer says how many files are left to open; Approve (the one
   primary) works once none is and a bot is ticked. Deny is beside it, Not now
   leaves the proposal waiting. A bot that did not get it is a red line in
-  place of the text. The Dialog with a skill's text leads to the same window
+  place of the text. A text from outside is read to its end: the lines worth a
+  look come first (a list of quiet text buttons, each leads to its line, which
+  then stands on `--selection`), and a file counts as read once it was scrolled
+  from its start to its end; a jump to a line does not count. One the bot
+  proposed after reading outside text also asks "Did you ask for this skill?"
+  with the owner's message, in place of the bot's words, says which pages the
+  bot read only the start of, and is at most 32 KB.
+  The Dialog with a skill's text leads to the same window
   twice: **Give to other bots** (secondary), and **Back to <version>** (ghost)
   when the version before is kept. In a conversation that has
   read outside text, only a new skill the owner's own message asked for gets
   a card: it starts with why it is asked and the owner's message, then shows
-  SKILL.md and each reference whole in fences of their own.
+  SKILL.md and each reference whole in fences of their own; one too long for
+  a card waits in the skill window.
 - **Memory (2026-10-21):** under Skills, a Memory row shows what the bot
   keeps for its later sessions in two lists: its own notes, and About you
   (the owner's profile, shared by every bot). Each list's muted title
@@ -1261,8 +1271,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   waits behind the turn, the line also shows in the conversation it was
   written in, with **Stop and send now** before Stop, a neutral secondary:
   the turn ends and the queue goes on, oldest first ("earlier ones go first"
-  when something waits before the message). Waiting stays the default. Not on
-  My Hermes. The workers themselves are rows
+  when something waits before the message). In the 1:1 with a Claude bot,
+  while a turn the owner started can take a message, **Add now** stands
+  before it, a neutral secondary: the waiting message goes into the running
+  turn, and the muted line under it says "Added", or "Will run next" when it
+  came too late. Waiting stays the default. Not on My Hermes. The workers themselves are rows
   under their bot in the list (above), not here; the rail keeps only the
   tasks the list cannot show — waiting for an agent slot, or done and
   resumable with their pane cleared — one 28px row each with Resume; three
@@ -1425,7 +1438,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   files, not of issues) that fill the composer (they never send by themselves).
 - **Composer:** one rounded pill at the foot (22px radius, a `--line`
   hairline, `--line-strong` while focused): "+" on the left — a menu of
-  first messages to put in the box and, in a group, the bots to address —
+  first messages to put in the box (in a 1:1 also one that asks the bot to save
+  how it did something as a skill) and, in a group, the bots to address —
   a muted picture button beside it (Attach photos: a PNG/JPEG picker), the
   text ("Message <name>"; "Reply in thread" in a thread), the muted
   dictation mic (see Dictation under Component Rules), and the
@@ -2245,7 +2259,8 @@ a rebindable shortcut with no default key) or the `connectors` route.
   muted headings, in order: **Signature** (catalog entries whose data flag
   `signature` is set — today Office), **Catalog** (the other catalog
   entries — today Agent status), **Installed** (every installed bundle that
-  is not in the catalog; drawn only when there is one) and **Connectors**
+  is not in the catalog; drawn only when there is one), **Skills** (one row,
+  only while the bots are on) and **Connectors**
   (one row, "MCP connectors", that shows the existing Connectors content in
   the detail). A section with nothing in it is not drawn. A row is a 32px
   tile with the entry's glyph (`--selection` fill; a Signature entry's tile
@@ -2271,6 +2286,13 @@ a rebindable shortcut with no default key) or the `connectors` route.
   text (`terminal.read`, `pane.search`, `notifications.read`,
   `computer.observe`) — a muted no-entry mark and "No access to terminal
   content".
+- **Skills detail:** the name, one line on what a skill is and is not, then
+  three sections under 12px headings: **Comes with wmux** (title, one line, a
+  small neutral Give to bots), **Mine** (the My skills list, with Add a folder
+  and Add a file under it) and **Your bots'** (each bot's name, which opens its
+  settings, over its skills and versions, a ready-made one by its title; over 15, one muted line advises
+  fewer). A muted line under a skill names the bots that have one of that name
+  and which version. Give to bots opens the skill window of Bots.
 - **Actions, one primary per state:** available → **Install** + README
   (opens the bundle's README on GitHub); installed but not approved →
   **Review permissions to open** + Uninstall; approved → **Open** + Disable
@@ -2778,6 +2800,10 @@ always neutral (the fill ladder).
   idle = no mark. Selection is never painted as a status. The collapsed
   rail draws the same marks (`StatusMarkView`), never text glyphs, and names
   each workspace `name, status` for assistive tech.
+- **Resume chip.** A pane whose agent has ended offers "↩ Resume Claude" in its
+  tab strip's flow, beside the other chips, never over the tabs; a narrow pane
+  shows the arrow only. Its panel opens under it like the usage-limit card, and
+  closes on Escape, an outside click or a resize.
 - **Usage-limit chip and card** (owner handoff 2026-10-22).
   - **The chip.** A pane held at its provider's usage limit shows one chip in its tab strip's flow, never a new row, so the terminal does not shrink: a muted clock, "Limit" and "resets 3:16 PM · 2h 4m", then Resume once the reset has passed, and ×. The clock wears `--accent` only while the pane will resume on its own, since that is when the system acts. Clicking the chip opens the usage-limit card.
   - **The card.** It is a padded popover anchored to the chip and placed with `placePopover`, and it closes on Escape, an outside click or a resize. It opens by itself once per limit, and only for the pane in front. It holds:

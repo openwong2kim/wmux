@@ -6,10 +6,13 @@
 // one result per bot. No pipe method, phone or rule reaches either.
 
 import { isOwnHermesEngine, type BotProfile } from '../../shared/bot';
-import { SKILL_WINDOW_LIMITS, type SkillWindowBot, type SkillWindowDecideResult, type SkillWindowOpenResult, type SkillWindowResult, type SkillWindowView } from '../../shared/botSkill';
+import { SKILL_WINDOW_LIMITS, type SkillWindowBot, type SkillWindowDecideResult, type SkillWindowLine, type SkillWindowOpenResult, type SkillWindowResult, type SkillWindowView } from '../../shared/botSkill';
+import { scanBotText } from '../../shared/botTextScan';
 import { dmThreadId, type ThreadId } from '../../shared/room';
+import { BOT_EVERYDAY_SKILLS, everydaySkillText, isEverydaySkill } from '../../shared/botEverydaySkills';
 import type { BotNoticeInput } from './botNotices';
-import { skillFilesDiff, skillTextProblem, storedKeyIn, type BotSkillStore, type SkillFiles } from './botSkills';
+import { skillFilesDiff, skillHash, skillTextProblem, storedKeyIn, validateSkillProposal, type BotSkillStore, type SkillFiles } from './botSkills';
+import { memoryTextThreat } from './memoryGuard';
 import { redactStoredSecrets } from './secretRedaction';
 import type { SkillLibrary } from './skillLibrary';
 import type { EarlierSkillStore, HeldSkillWindow, SkillReviewStore, SkillWindowTokens } from './skillReviews';
@@ -36,21 +39,67 @@ export interface SkillWindowDeps {
 const no = (error: string): { ok: false; error: string } => ({ ok: false, error });
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
+/** The text is one that comes with wmux, not only its name: it may be shown
+ *  under wmux's title. */
+export function isReadyMade(name: string, hash: string): boolean {
+  return isEverydaySkill(name) && Object.values(BOT_EVERYDAY_SKILLS[name]).some((content: string) => skillHash({ content, references: [] }) === hash);
+}
+
+/** What is shown first when there is no room for all. */
+const LINE_ORDER: readonly SkillWindowLine['kind'][] = ['steers', 'pipe-to-shell', 'sends-file', 'sudo'];
+
+/** A command written over several lines, whole on its first one; the others
+ *  stay, empty, so that line numbers hold. */
+function withLinesJoined(text: string): string[] {
+  const rows = text.split('\n');
+  for (let i = rows.length - 2; i >= 0; i -= 1) {
+    if (!rows[i].endsWith('\\')) continue;
+    rows[i] = `${rows[i].slice(0, -1)} ${rows[i + 1]}`;
+    rows[i + 1] = '';
+  }
+  return rows;
+}
+
+/** The lines of a text from outside the owner should see first, and how many
+ *  more there are: the first of each kind in each file before any repeat, so
+ *  that no file's harmless ones hide another's. None named says nothing about
+ *  the text: no scan finds every instruction. */
+function linesWorthALook(files: SkillFiles): { lines: SkillWindowLine[]; moreLines?: number } {
+  const out: SkillWindowLine[] = [];
+  const note = (x: SkillWindowLine): void => { if (!out.some((y) => y.file === x.file && y.line === x.line && y.kind === x.kind)) out.push(x); };
+  for (const f of [{ name: 'SKILL.md', content: files.content }, ...files.references]) {
+    const rows = withLinesJoined(f.content);
+    for (const x of scanBotText(rows.join('\n'))) if (x.kind !== 'secret' && x.kind !== 'hidden-unicode') note({ file: f.name, line: x.line, kind: x.kind });
+    rows.forEach((text, i) => {
+      const threat = memoryTextThreat(text);
+      if (threat) note({ file: f.name, line: i + 1, kind: /download/.test(threat) ? 'pipe-to-shell' : 'steers' });
+    });
+  }
+  const sorted = LINE_ORDER.flatMap((kind) => out.filter((x) => x.kind === kind));
+  const first = sorted.filter((x) => sorted.find((y) => y.file === x.file && y.kind === x.kind) === x);
+  const lines = [...first, ...sorted.filter((x) => !first.includes(x))];
+  const more = lines.length - SKILL_WINDOW_LIMITS.LINES_MAX;
+  return { lines: lines.slice(0, SKILL_WINDOW_LIMITS.LINES_MAX), ...(more > 0 ? { moreLines: more } : {}) };
+}
+
 /** The owner opens the window of one skill. Never throws. */
 export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: number): SkillWindowOpenResult {
   try {
     const p = obj(raw);
-    let src: { kind: HeldSkillWindow['kind']; botId: string; name: string; files: SkillFiles; hash: string; version: string; description: string; reviewId?: string; reason?: string; source?: string; origin?: SkillWindowView['origin'] } | null = null;
+    let src: { kind: HeldSkillWindow['kind']; botId: string; name: string; files: SkillFiles; hash: string; version: string; description: string; reviewId?: string; reason?: string; asked?: string; partly?: string[]; source?: string; origin?: SkillWindowView['origin'] } | null = null;
     if (p.kind === 'review') {
       const r = deps.reviews.open(p.id);
       if (r) {
-        // A change of a text from outside is one too.
+        // Its own mark first; a change of a text from outside is one too.
         const has = deps.store.lastApproved(r.botId, r.name);
-        src = { kind: 'proposal', botId: r.botId, name: r.name, files: r.files, hash: r.hash, version: r.version, description: r.description, reviewId: r.id, reason: r.reason, origin: has ? deps.originOf(r.botId, r.name, has) : undefined };
+        src = { kind: 'proposal', botId: r.botId, name: r.name, files: r.files, hash: r.hash, version: r.version, description: r.description, reviewId: r.id, ...(r.asked !== undefined ? { asked: r.asked } : { reason: r.reason }), ...(r.partly ? { partly: r.partly } : {}), origin: r.origin ?? (has ? deps.originOf(r.botId, r.name, has) : undefined) };
       }
     } else if (p.kind === 'library') {
       const s = deps.library()?.get(p.id);
       if (s) src = { kind: 'library', botId: '', name: s.name, files: s.files, hash: s.hash, version: s.version, description: s.description, source: s.source, origin: 'outside' };
+    } else if (p.kind === 'ready' && isEverydaySkill(p.name)) {
+      const v = validateSkillProposal(p.name, everydaySkillText(p.name, typeof p.locale === 'string' ? p.locale : 'en'), undefined);
+      if (v.ok) src = { kind: 'library', botId: '', name: p.name, files: v.files, hash: skillHash(v.files), version: v.version, description: v.description };
     } else if ((p.kind === 'give' || p.kind === 'back') && typeof p.botId === 'string' && typeof p.name === 'string') {
       const { botId, name } = p as { botId: string; name: string };
       if (p.kind === 'give') {
@@ -85,7 +134,7 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
     }
     if (bases.size === 0) return no(src.kind === 'library' ? 'Every bot has this skill already, or there is no bot to give it to.' : src.kind === 'give' ? 'Every other bot has this skill already, or there is no other bot.' : 'The bot has this version already.');
     const before = src.kind === 'give' || src.kind === 'library' ? null : deps.store.approvedText(src.botId, src.name);
-    const { reason, source, ...held } = src;
+    const { reason, asked, partly, source, ...held } = src;
     const leaves = src.kind === 'back' ? deps.store.held(src.botId, src.name).hash : null;
     const stillHave = leaves ? deps.bots.listEnabled().filter((b) => b.id !== src?.botId && deps.store.held(b.id, held.name).hash === leaves).map((b) => b.name) : [];
     const token = deps.tokens.hold({ ...held, bases, waits: waiting }, sender);
@@ -94,9 +143,13 @@ export function openSkillWindow(deps: SkillWindowDeps, raw: unknown, sender: num
       window: {
         token, kind: src.kind, botId: src.botId, name: src.name, version: src.version, description: src.description, hash: src.hash,
         ...(source ? { source } : {}),
+        ...(isReadyMade(src.name, src.hash) ? { ready: true as const } : {}),
         ...(src.origin ? { origin: src.origin } : {}),
         ...(stillHave.length > 0 ? { stillHave } : {}),
         ...(reason ? { reason: redactStoredSecrets(reason) } : {}),
+        ...(asked !== undefined ? { asked: redactStoredSecrets(asked) } : {}),
+        ...(partly ? { partly: partly.map(redactStoredSecrets) } : {}),
+        ...(src.origin === 'outside' ? linesWorthALook(src.files) : {}),
         files: [{ name: 'SKILL.md', content: src.files.content }, ...src.files.references].map((f) => ({ name: f.name, content: f.content, bytes: Buffer.byteLength(f.content, 'utf8') })),
         ...(before ? { diff: redactStoredSecrets(skillFilesDiff(before.files, src.files)) } : {}),
         bots,

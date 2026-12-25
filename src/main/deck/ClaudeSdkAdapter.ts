@@ -67,6 +67,7 @@ import {
   createNormalizeState,
   normalizeSdkMessage,
 } from './BrainAdapter';
+import { OpenInput } from './openInput';
 
 /** What a bot on a Claude API key never inherits: every variable under
  *  these prefixes (any provider, endpoint, credential, header or host-managed
@@ -178,6 +179,9 @@ export interface SdkUserMessage {
   message: { role: 'user'; content: Array<Record<string, unknown>> };
   parent_tool_use_id: null;
   session_id: string;
+  /** A message written into a running turn (openInput.ts). */
+  uuid?: string;
+  priority?: 'next';
 }
 
 export type SdkQueryFn = (params: {
@@ -194,7 +198,16 @@ export type SdkQueryFn = (params: {
  * Build one per attempt — an iterable is consumed by its query.
  */
 export function imagePrompt(text: string, images: ReadonlyArray<BrainImage>): AsyncIterable<SdkUserMessage> {
-  const message: SdkUserMessage = {
+  const message = userMessage(text, images);
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield message;
+    },
+  };
+}
+
+function userMessage(text: string, images: ReadonlyArray<BrainImage>): SdkUserMessage {
+  return {
     type: 'user',
     message: {
       role: 'user',
@@ -205,11 +218,6 @@ export function imagePrompt(text: string, images: ReadonlyArray<BrainImage>): As
     },
     parent_tool_use_id: null,
     session_id: '',
-  };
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield message;
-    },
   };
 }
 
@@ -650,6 +658,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  so the flag lives here, not in the retry loop. */
   private _contextInjected = false;
   private _active: SdkQueryHandle | null = null;
+  /** The running turn's open input, when it takes messages. */
+  private _input: OpenInput | null = null;
+  /** See BrainAdapter.resumeAt. */
+  private _resumeAt: string | null = null;
   private _disposed = false;
   /** Per-spawn trust token (commanderTrust) — injected into the MCP env so
    *  terminal routing can grant this brain pane targeting WITHIN its own
@@ -715,6 +727,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     return this._sessionId;
   }
 
+  get resumeAt(): string | null {
+    return this._resumeAt;
+  }
+
+  add(id: string, text: string): boolean {
+    return this._input?.add(id, text) === true;
+  }
+
   get conversationAccountId(): string | null | undefined {
     return this._conversationAccountId;
   }
@@ -737,6 +757,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       this._sessionId = opts.resumeSessionId;
       this._resumeUnvalidated = true;
       this._conversationAccountId = opts.resumeAccountId;
+      this._resumeAt = opts.resumeAt ?? null;
     }
   }
 
@@ -1455,6 +1476,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const state = createNormalizeState();
       state.sessionId = this._sessionId;
       let handle: SdkQueryHandle;
+      let input: OpenInput | null = null;
+      const resumedAt = this._sessionId ? this._resumeAt : null;
       // Snapshot the launch account into a TURN-LOCAL const right after
       // buildOptions()/buildEnv() set it (GLM review): _launchAccountId is an
       // instance field, and although the session manager serializes turns,
@@ -1485,6 +1508,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       if (this.bot && this._turnAuth.mode !== 'refused' && (!this._sessionId || this._conversationAuthMode === undefined)) this._conversationAuthMode = this._turnAuth.mode;
       try {
         const options = this.buildOptions(launch);
+        if (resumedAt) options.resumeSessionAt = resumedAt;
         turnLaunchAccountId = this._launchAccountId;
         // Packaged builds must target the user's own claude install (the SDK's
         // default resolution needs its 240 MB platform package, which we do not
@@ -1505,7 +1529,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         }
         // Photos (bots): a fresh one-message iterable each attempt.
         const images = this.bot ? sendOpts?.images ?? [] : [];
-        handle = withShadowedWarningOnce(() => queryFn({ prompt: images.length > 0 ? imagePrompt(prompt, images) : prompt, options }));
+        input = this.bot && sendOpts?.addable ? new OpenInput(userMessage(prompt, images)) : null;
+        if (input) {
+          options.spawnClaudeCodeProcess = input.startProcess;
+          const hooks = (options.hooks ?? {}) as { PreToolUse?: unknown[]; [k: string]: unknown };
+          options.hooks = { ...hooks, PreToolUse: [{ hooks: [input.gate] }, ...(hooks.PreToolUse ?? [])] };
+        }
+        const first = input ? input.messages() : images.length > 0 ? imagePrompt(prompt, images) : prompt;
+        handle = withShadowedWarningOnce(() => queryFn({ prompt: first, options }));
       } catch (err) {
         this.disposeHandoff();
         if (resumingUnvalidated && attempt === 0) {
@@ -1516,6 +1547,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         return;
       }
       this._active = handle;
+      let opened = false;
+      let calledTool = false;
+      let retryAtEnd = false;
       let yielded = false;
       let retryFresh = false;
       let sawInit = false;
@@ -1536,6 +1570,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
               try { this.bot.onAuthSeen(source); } catch { /* status only */ }
             }
           }
+          const taken = input?.observe(msg) ?? null;
+          if (taken) yield { type: 'input-taken', id: taken };
+          const result = (msg as RawSdkMessage).type === 'result';
+          // Before anything of the result is told: see openInput.ts.
+          if (input && result) await input.end();
           let events = normalizeSdkMessage(msg as RawSdkMessage, state);
           const noTools = guard?.observe(msg as RawSdkMessage) ?? null;
           if (noTools) {
@@ -1546,6 +1585,12 @@ export class ClaudeSdkAdapter implements BrainAdapter {
             if (unreached) events = events.map((e): BrainEvent => (e.type === 'turn-end' ? { type: 'error', message: unreached, botTools: 'unreached', ...(e.usage ? { usage: e.usage } : {}) } : e));
           }
           for (const ev of events) {
+            // The saved session does not hold the message it was to be resumed
+            // at (it was not saved in time): resume at its end instead.
+            if (ev.type === 'error' && resumedAt && !yielded && /no message found with message\.uuid/i.test(ev.message)) {
+              retryAtEnd = true;
+              break outer;
+            }
             if (ev.type === 'error' && execStartFailed() && !noTools) {
               retryWithoutExec = true;
               break outer;
@@ -1587,15 +1632,29 @@ export class ClaudeSdkAdapter implements BrainAdapter {
               // never reaches here on the unvalidated first attempt (retry
               // branch above), and a later attempt's error doesn't validate —
               // by then the flag only clears through this same content path.
-              if (ev.type !== 'error') this._resumeUnvalidated = false;
+              if (ev.type !== 'error') {
+                this._resumeUnvalidated = false;
+                this._resumeAt = null;
+              }
             }
             yield ev;
           }
-          if (stopForTools) break;
+          if (stopForTools || (input && result)) break;
+          // Once the conversation is surely the one the turn keeps: a retry
+          // on a new one would lose a message written into this. And once it
+          // has a message of its own, to resume at when one comes too late, and
+          // has called a tool: a turn of words alone ends with them.
+          if (events.some((e) => e.type === 'tool-start')) calledTool = true;
+          if (input?.ready && input.begun && calledTool && !opened && (yielded || (!resumingUnvalidated && !resumedAt))) {
+            opened = true;
+            this._input = input;
+            yield { type: 'input-open' };
+          }
         }
         // Some SDK error paths end the stream without a `result` frame; make
         // sure the session id captured mid-stream survives for resume.
-        if (!retryFresh && state.sessionId) this._sessionId = state.sessionId;
+        // (A refused resume point may name a session claude never made.)
+        if (!retryFresh && !retryAtEnd && state.sessionId) this._sessionId = state.sessionId;
       } catch (err) {
         if (execStartFailed()) {
           retryWithoutExec = true;
@@ -1607,6 +1666,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         }
       } finally {
         if (this._active === handle) this._active = null;
+        if (input) {
+          if (this._input === input) this._input = null;
+          await input.end();
+          this._resumeAt = input.resumeAt() ?? this._resumeAt;
+        }
         this._webGate?.close();
         this.disposeHandoff();
       }
@@ -1636,6 +1700,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         attempt--;
         continue;
       }
+      if (retryAtEnd) {
+        this._resumeAt = null;
+        attempt--;
+        continue;
+      }
       if (!retryFresh) return;
       // Best-effort teardown of the dead attempt's subprocess before retrying.
       if (handle.interrupt) {
@@ -1661,6 +1730,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     );
     this._sessionId = null;
     this._resumeUnvalidated = false;
+    this._resumeAt = null;
   }
 
   interrupt(): void {
@@ -1682,6 +1752,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   dispose(): void {
     this._disposed = true;
     this.interrupt();
+    this._input?.kill();
     this._active = null;
     this.disposeHandoff();
     // A dead brain's token must not be replayable by a later process.

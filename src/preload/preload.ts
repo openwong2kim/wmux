@@ -442,8 +442,9 @@ const electronAPI = {
       // WITH a WMUX_SURFACE_ID (Terminal self-create path); reconcile uses it to
       // rebind a stale ptyId to the surviving session after a reboot.
       // `workspaceId`/`agentName` (#1101): origin identity for the orphaned
-      // session list. `exec` (#2398): an exec unit.
-      ipcRenderer.invoke(IPC.PTY_LIST, opts) as Promise<{ id: string; shell: string; surfaceId?: string; createdAt?: string; state?: string; cwd?: string; spawnCwd?: string; workspaceId?: string; agentName?: string; supervision?: { status: 'armed' | 'stopped'; restartCount: number }; exec?: true; holdReason?: 'terminal-core-missing'; resumeAgent?: AgentSlug; resumeAgentOnScreen?: boolean; resumeWasRunning?: boolean; resumeCustomAgent?: { stem: string; name: string }; customAgentLive?: string; resumeBinding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; liveAgent?: AgentSlug }[]>,
+      // session list. `exec` (#2398): an exec unit. `wslDistro`: the
+      // distribution a WSL pane runs.
+      ipcRenderer.invoke(IPC.PTY_LIST, opts) as Promise<{ id: string; shell: string; wslDistro?: string; surfaceId?: string; createdAt?: string; state?: string; cwd?: string; spawnCwd?: string; workspaceId?: string; agentName?: string; supervision?: { status: 'armed' | 'stopped'; restartCount: number }; exec?: true; holdReason?: 'terminal-core-missing'; resumeAgent?: AgentSlug; resumeAgentOnScreen?: boolean; resumeWasRunning?: boolean; resumeCustomAgent?: { stem: string; name: string }; customAgentLive?: string; resumeBinding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; liveAgent?: AgentSlug }[]>,
     // TASK-6 — per-pane agent RAM for the Fleet View cockpit. Given the ptyIds
     // currently shown as cards, returns { [ptyId]: { rss (bytes), image? } } by
     // walking each pane shell's descendant process tree from ONE CIM snapshot.
@@ -1650,7 +1651,7 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.ROOM_SEARCH_CONVERSATIONS, { query }) as Promise<import('../main/ipc/handlers/room.handler').ConversationSearchResult>,
     // `attachmentPaths`: photos the owner picked, pasted or dropped (main
     // copies them into the room's store before it posts).
-    post: (params: { workspaceId: string; threadId?: import('../shared/room').ThreadId; title: string; body?: string; mentions?: string[]; to?: import('../shared/bot').BotRole; replyTo?: string; clientPostId?: string; attachmentPaths?: string[] }) =>
+    post: (params: { workspaceId: string; threadId?: import('../shared/room').ThreadId; title: string; body?: string; mentions?: string[]; to?: import('../shared/bot').BotRole; replyTo?: string; learn?: true; clientPostId?: string; attachmentPaths?: string[] }) =>
       ipcRenderer.invoke(IPC.ROOM_POST, { ...params, kind: 'human' }) as Promise<import('../main/ipc/handlers/room.handler').RoomPostResponse | import('../main/ipc/handlers/room.handler').RoomPhotoRefusal>,
     /** A photo of an owner card, as a data URL. */
     attachment: (params: { workspaceId: string; attachmentId: string }) =>
@@ -1691,8 +1692,8 @@ const electronAPI = {
         if (botEventSubscribers.size === 0) ipcRenderer.removeListener(BOT_EVENT, onBotEventPush);
       };
     },
-    // `parkedAt`: resume only the park made then. `wakeId`: interrupt only that turn.
-    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, parkedAt?: number, wakeId?: string) =>
+    // `parkedAt`: resume only the park made then. `wakeId`: interrupt only that turn, or add to it.
+    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt' | 'addNow', botId: string, parkedAt?: number, wakeId?: string) =>
       factoryBotCall(`bot.${action}`, { botId, ...(parkedAt !== undefined ? { parkedAt } : {}), ...(wakeId !== undefined ? { wakeId } : {}) }),
     updateBot: (botId: string, patch: Record<string, unknown>) =>
       factoryBotCall('bot.update', { botId, patch }),
@@ -1938,6 +1939,7 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.windowOpen, req) as Promise<import('../shared/botSkill').SkillWindowOpenResult>,
       windowDecide: (req: import('../shared/botSkill').SkillWindowDecideRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.windowDecide, req) as Promise<import('../shared/botSkill').SkillWindowDecideResult>,
+      overview: () => ipcRenderer.invoke(BOT_SKILL_IPC.overview, {}) as Promise<import('../shared/botSkill').SkillOverviewResult>,
       library: () => ipcRenderer.invoke(BOT_SKILL_IPC.library, {}) as Promise<import('../shared/botSkill').SkillLibraryResult>,
       libraryPick: (req: import('../shared/botSkill').SkillPickRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.libraryPick, req) as Promise<import('../shared/botSkill').SkillPickResult>,

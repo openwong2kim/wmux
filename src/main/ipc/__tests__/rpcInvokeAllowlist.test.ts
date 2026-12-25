@@ -39,9 +39,9 @@ function calledMethods(): Set<string> {
   for (const m of preloadSrc.matchAll(/ipcRenderer\.invoke\(\s*IPC\.RPC_INVOKE\s*,\s*'([^']+)'/g)) found.add(m[1]);
   for (const m of preloadSrc.matchAll(/factoryBotCall\(\s*'([^']+)'/g)) found.add(m[1]);
   // factoryBotCall(`bot.${action}`): the action union on botAction.
-  const actions = /botAction:\s*\(action:\s*((?:'[a-z]+'\s*\|?\s*)+),/.exec(preloadSrc);
+  const actions = /botAction:\s*\(action:\s*((?:'[a-zA-Z]+'\s*\|?\s*)+),/.exec(preloadSrc);
   expect(actions, 'botAction action union').not.toBeNull();
-  for (const a of actions![1].matchAll(/'([a-z]+)'/g)) found.add(`bot.${a[1]}`);
+  for (const a of actions![1].matchAll(/'([a-zA-Z]+)'/g)) found.add(`bot.${a[1]}`);
   return found;
 }
 
@@ -56,6 +56,7 @@ describe('rpc:invoke allowlist', () => {
       'a2a.task.send',
       'access.decide',
       'access.list',
+      'bot.addNow',
       'bot.interrupt',
       'bot.park',
       'bot.remove',

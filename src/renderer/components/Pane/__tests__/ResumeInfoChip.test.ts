@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { PANE_ACTIONS_MIN_PANE_WIDTH, paneActionsMode, paneHeaderExtraChromeWidth } from '../SurfaceTabs';
 import ResumeInfoChip, { buildPaneResumeCommand, lostFolderResumeCommand, lostFolderShell } from '../ResumeInfoChip';
 import type { ResumeBinding } from '../../../../shared/agentResume';
 import { createDeadPaneRecovery } from '../../../../shared/ptyRecovery';
@@ -272,6 +273,20 @@ describe('ResumeInfoChip render smoke', () => {
     expect(html).toContain('Resume'); // trigger label (t('resume.label'))
     // Collapsed by default → the UUID is NOT in the initial markup.
     expect(html).not.toContain(binding.sessionId);
+  });
+
+  it('takes its place in the pane header instead of lying over the tabs, and is only its arrow without room', () => {
+    const chip = (header: 'full' | 'compact') => renderToStaticMarkup(
+      createElement(ResumeInfoChip, { ptyId: 'pty-1', binding, paneCwds: ['/Users/me/proj'], header }));
+    expect(chip('full')).not.toContain('absolute');
+    expect(chip('full')).toContain('↩ Resume Claude</button>');
+    expect(chip('compact')).toContain('↩</button>');
+  });
+
+  it('is counted in the header, so a narrow pane folds its actions instead of squeezing the tab', () => {
+    const extra = (resumeChip: boolean) => paneHeaderExtraChromeWidth({ chatToggle: false, enforcedModelBadge: false, resumeChip });
+    expect(paneActionsMode(PANE_ACTIONS_MIN_PANE_WIDTH, extra(false))).toBe('full');
+    expect(paneActionsMode(PANE_ACTIONS_MIN_PANE_WIDTH, extra(true))).toBe('overflow');
   });
 
   it('renders nothing for a non-resumable agent', () => {

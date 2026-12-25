@@ -73,7 +73,7 @@ describe('pasteClipboardImage', () => {
 
     await pasteClipboardImage({ ptyId: PTY, write, bracketedPasteMode: false });
 
-    expect(write).toHaveBeenCalledWith("'/tmp/my shot.png'");
+    expect(write).toHaveBeenCalledWith('"/tmp/my shot.png"');
   });
 
   it('falls back to the path route when the platform is unknown', async () => {

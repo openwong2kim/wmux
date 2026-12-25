@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { placePopover } from '../AgentToolbar/placePopover';
 import { notePaneFenceError, notePaneFenceResult, toastPaneFenceRefusal } from '../../utils/paneFence';
 import { useT } from '../../hooks/useT';
 import { useStore } from '../../stores';
@@ -148,6 +150,68 @@ export function lostFolderResumeCommand(
   return inResumeCwd(binding.cwd, line, shell);
 }
 
+const CHIP_FONT: React.CSSProperties = { fontSize: 10, fontFamily: 'ui-monospace, monospace', letterSpacing: '0.02em' };
+const PANEL_WIDTH = 360;
+
+/** The header chip's panel, under it like the usage-limit card: Escape, a click outside or a resize closes it. */
+function HeaderPanel({ anchor, byKeyboard, triggerRef, onClose, style, children }: {
+  anchor: DOMRect;
+  /** Opened with the keyboard: the focus goes into the panel, which stands at the end of the page. */
+  byKeyboard: boolean;
+  triggerRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  style: React.CSSProperties;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(140);
+  useLayoutEffect(() => {
+    const h = ref.current?.offsetHeight;
+    if (h && h !== height) setHeight(h);
+  });
+  useEffect(() => {
+    const inside = (e: Event) => [ref, triggerRef].some((r) => r.current?.contains(e.target as Node));
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (inside(e)) { e.preventDefault(); e.stopPropagation(); triggerRef.current?.focus(); }
+      onClose();
+    };
+    const onDown = (e: MouseEvent) => { if (!inside(e)) onClose(); };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('resize', onClose);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('resize', onClose);
+    };
+  }, [onClose, triggerRef]);
+  useEffect(() => {
+    if (byKeyboard) ref.current?.querySelector<HTMLElement>('button, input')?.focus();
+  }, [byKeyboard]);
+  // The panel is outside its pane. When that is hidden (another workspace, a
+  // zoomed neighbour), the button loses its size and the panel goes with it.
+  useEffect(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => { if (trigger.getClientRects().length === 0) onClose(); });
+    observer.observe(trigger);
+    return () => observer.disconnect();
+  }, [onClose, triggerRef]);
+  return createPortal(
+    <div
+      ref={ref}
+      data-resume-panel
+      // The header has its own right-click menu; this is not the header.
+      onContextMenu={(e) => e.stopPropagation()}
+      style={{ ...style, position: 'fixed', ...placePopover(anchor, { width: PANEL_WIDTH, height }), width: PANEL_WIDTH, boxSizing: 'border-box', zIndex: 'var(--z-popover-top)' }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 /**
  * Per-pane resume affordance — the persistent sibling of the reboot-recovery
  * pill (Pane.tsx). Shown on ANY agent pane that carries a captured conversation
@@ -180,10 +244,16 @@ export default function ResumeInfoChip(props: {
   role?: string;
   /** The pane's shell, for the lost-folder line's grammar (lostFolderShell). */
   shell?: string;
+  /** Drawn in the pane header's flow, its panel a popover under it; `compact`:
+   *  no room for the label. Unset: over the top left of the surface. */
+  header?: 'full' | 'compact';
 }): React.ReactElement | null {
-  const { ptyId, binding, paneCwds, roleBinding, role, exactOverride, onSend, shell } = props;
+  const { ptyId, binding, paneCwds, roleBinding, role, exactOverride, onSend, shell, header } = props;
   const t = useT();
   const [open, setOpen] = useState(false);
+  const [byKeyboard, setByKeyboard] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
   const [copied, setCopied] = useState(false);
   const [commandCopied, setCommandCopied] = useState(false);
   // #1916: holds only the user's explicit choice. Until they make one, the
@@ -248,27 +318,171 @@ export default function ResumeInfoChip(props: {
     copyText(binding.sessionId, setCopied);
   };
 
+  const panelStyle: React.CSSProperties = {
+    ...CHIP_FONT,
+    display: 'inline-flex',
+    flexDirection: 'column',
+    gap: 6,
+    padding: '8px 10px',
+    maxWidth: 360,
+    color: 'var(--text-main)',
+    backgroundColor: 'var(--bg-surface)',
+    border: '1px solid var(--border-soft)',
+    borderRadius: 6,
+    boxShadow: 'var(--shadow-md, 0 4px 12px rgba(0,0,0,0.35))',
+  };
+  const panel = <>
+    {/* Conversation UUID + copy */}
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <span style={{ color: 'var(--text-subtle)' }}>UUID</span>
+      <span
+        style={{
+          color: 'var(--text-sub)',
+          userSelect: 'text',
+          overflowWrap: 'anywhere',
+        }}
+      >
+        {binding.sessionId}
+      </span>
+      <button
+        onClick={onCopy}
+        title={t('contextMenu.copy')}
+        aria-label={t('contextMenu.copy')}
+        style={{
+          padding: '0 5px',
+          font: 'inherit',
+          color: 'var(--text-main)',
+          background: 'color-mix(in srgb, var(--text-main) 6%, transparent)',
+          border: '1px solid var(--border-soft)',
+          borderRadius: 3,
+          cursor: 'pointer',
+          flexShrink: 0,
+        }}
+      >
+        {copied ? '✓' : '⧉'}
+      </button>
+    </div>
+
+    {/* Skip-permissions toggle (Claude only, exact resume only, #1916).
+        Starts at the recorded mode. Forces --dangerously-skip-permissions
+        onto the resume line; the preview below updates live as it
+        toggles. */}
+    {canSkipPermissions && (
+      <label
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          cursor: 'pointer',
+          color: 'var(--text-sub)',
+          userSelect: 'none',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          type="checkbox"
+          checked={skipPermissions}
+          onChange={(e) => setSkipOverride(e.target.checked)}
+          style={{ accentColor: 'var(--accent-cursor)', cursor: 'pointer', margin: 0 }}
+        />
+        <span style={{ fontFamily: 'ui-monospace, monospace' }}>--dangerously-skip-permissions</span>
+      </label>
+    )}
+
+    {/* Exact command preview — WYSIWYG with what 복구 types (or, for a
+        lost folder, with what Copy copies). */}
+    {(!lostFolder || lostCommand) && <code
+      style={{
+        display: 'block',
+        padding: '4px 6px',
+        color: 'var(--text-sub)',
+        backgroundColor: 'var(--bg-base)',
+        border: '1px solid var(--border-soft)',
+        borderRadius: 3,
+        userSelect: 'text',
+        overflowWrap: 'anywhere',
+        whiteSpace: 'pre-wrap',
+      }}
+    >
+      {lostFolder ? lostCommand : command}
+    </code>}
+    {/* #1916: the folder the line runs in (the shell's tracked cwd).
+        A remote pane passes no local cwd, so nothing is shown there. */}
+    {paneCwds[0] && !lostFolder && (
+      <span style={{ color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
+        {t('resume.runsIn', { cwd: paneCwds[0] })}
+      </span>
+    )}
+    {lostFolder && (
+      <span style={{ color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
+        {t('resume.folderGone', { agent: agentName, id: binding.sessionId.slice(0, 8), cwd: binding.cwd })}
+      </span>
+    )}
+    {!built.exact && !lostFolder && (
+      <span style={{ color: 'var(--text-muted)' }}>{t('resume.pickerNote')}</span>
+    )}
+
+    {/* A lost folder: copy the line, never type it (it runs only once
+        the folder is back), and no picker. */}
+    {lostFolder && lostCommand && (
+      <button
+        onClick={(e) => { e.stopPropagation(); copyText(lostCommand, setCommandCopied); }}
+        title={t('resume.copyCommandTooltip')}
+        style={{
+          alignSelf: 'flex-start',
+          padding: '2px 10px',
+          font: 'inherit',
+          fontWeight: 600,
+          color: 'var(--text-main)',
+          backgroundColor: 'var(--bg-surface)',
+          border: '1px solid color-mix(in srgb, var(--accent-cursor) 55%, transparent)',
+          borderRadius: 4,
+          cursor: 'pointer',
+        }}
+      >
+        {commandCopied ? `✓ ${t('common.copied')}` : `⧉ ${t('resume.copyCommand')}`}
+      </button>
+    )}
+
+    {/* 복구 — type the command into THIS pane (no auto-Enter). */}
+    {!lostFolder && <button
+      onClick={onRecover}
+      title={built.exact ? t('resume.tooltip') : t('resume.pickTooltip')}
+      style={{
+        alignSelf: 'flex-start',
+        padding: '2px 10px',
+        font: 'inherit',
+        fontWeight: 600,
+        color: 'var(--text-main)',
+        backgroundColor: 'var(--bg-surface)',
+        border: '1px solid color-mix(in srgb, var(--accent-cursor) 55%, transparent)',
+        borderRadius: 4,
+        cursor: 'pointer',
+      }}
+    >
+      ↩ {built.exact
+        ? t('resume.label', { agent: agentName })
+        : t('resume.pickLabel', { agent: agentName })}
+    </button>}
+  </>;
+
   return (
     <span
       style={{
-        position: 'absolute',
-        top: 4,
-        left: 6,
-        zIndex: 20,
+        ...(header ? { flexShrink: 0, margin: '0 4px' } : { position: 'absolute', top: 4, left: 6, zIndex: 20 }),
         display: 'inline-flex',
         flexDirection: 'column',
         alignItems: 'flex-start',
         gap: 4,
-        fontSize: 10,
-        fontFamily: 'ui-monospace, monospace',
-        letterSpacing: '0.02em',
+        ...CHIP_FONT,
       }}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Quiet trigger chip — DESIGN.md: neutral surface, thin amber edge, no
           amber fill. Collapsed by default so an agent pane isn't cluttered. */}
       <button
-        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        ref={triggerRef}
+        onClick={(e) => { e.stopPropagation(); setByKeyboard(e.detail === 0); setOpen((v) => !v); }}
         title={t('resume.tooltip')}
         aria-label={t('resume.tooltip')}
         aria-expanded={open}
@@ -279,162 +493,17 @@ export default function ResumeInfoChip(props: {
           backgroundColor: 'var(--bg-surface)',
           border: '1px solid color-mix(in srgb, var(--accent-cursor) 45%, transparent)',
           borderRadius: 4,
-          boxShadow: 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,0.25))',
+          boxShadow: header ? undefined : 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,0.25))',
           cursor: 'pointer',
+          whiteSpace: 'nowrap',
         }}
       >
-        ↩ {t('resume.label', { agent: agentName })}
+        ↩{header !== 'compact' && ` ${t('resume.label', { agent: agentName })}`}
       </button>
 
-      {open && (
-        <div
-          style={{
-            display: 'inline-flex',
-            flexDirection: 'column',
-            gap: 6,
-            padding: '8px 10px',
-            maxWidth: 360,
-            color: 'var(--text-main)',
-            backgroundColor: 'var(--bg-surface)',
-            border: '1px solid var(--border-soft)',
-            borderRadius: 6,
-            boxShadow: 'var(--shadow-md, 0 4px 12px rgba(0,0,0,0.35))',
-          }}
-        >
-          {/* Conversation UUID + copy */}
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ color: 'var(--text-subtle)' }}>UUID</span>
-            <span
-              style={{
-                color: 'var(--text-sub)',
-                userSelect: 'text',
-                overflowWrap: 'anywhere',
-              }}
-            >
-              {binding.sessionId}
-            </span>
-            <button
-              onClick={onCopy}
-              title={t('contextMenu.copy')}
-              aria-label={t('contextMenu.copy')}
-              style={{
-                padding: '0 5px',
-                font: 'inherit',
-                color: 'var(--text-main)',
-                background: 'color-mix(in srgb, var(--text-main) 6%, transparent)',
-                border: '1px solid var(--border-soft)',
-                borderRadius: 3,
-                cursor: 'pointer',
-                flexShrink: 0,
-              }}
-            >
-              {copied ? '✓' : '⧉'}
-            </button>
-          </div>
-
-          {/* Skip-permissions toggle (Claude only, exact resume only, #1916).
-              Starts at the recorded mode. Forces --dangerously-skip-permissions
-              onto the resume line; the preview below updates live as it
-              toggles. */}
-          {canSkipPermissions && (
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                cursor: 'pointer',
-                color: 'var(--text-sub)',
-                userSelect: 'none',
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <input
-                type="checkbox"
-                checked={skipPermissions}
-                onChange={(e) => setSkipOverride(e.target.checked)}
-                style={{ accentColor: 'var(--accent-cursor)', cursor: 'pointer', margin: 0 }}
-              />
-              <span style={{ fontFamily: 'ui-monospace, monospace' }}>--dangerously-skip-permissions</span>
-            </label>
-          )}
-
-          {/* Exact command preview — WYSIWYG with what 복구 types (or, for a
-              lost folder, with what Copy copies). */}
-          {(!lostFolder || lostCommand) && <code
-            style={{
-              display: 'block',
-              padding: '4px 6px',
-              color: 'var(--text-sub)',
-              backgroundColor: 'var(--bg-base)',
-              border: '1px solid var(--border-soft)',
-              borderRadius: 3,
-              userSelect: 'text',
-              overflowWrap: 'anywhere',
-              whiteSpace: 'pre-wrap',
-            }}
-          >
-            {lostFolder ? lostCommand : command}
-          </code>}
-          {/* #1916: the folder the line runs in (the shell's tracked cwd).
-              A remote pane passes no local cwd, so nothing is shown there. */}
-          {paneCwds[0] && !lostFolder && (
-            <span style={{ color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
-              {t('resume.runsIn', { cwd: paneCwds[0] })}
-            </span>
-          )}
-          {lostFolder && (
-            <span style={{ color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
-              {t('resume.folderGone', { agent: agentName, id: binding.sessionId.slice(0, 8), cwd: binding.cwd })}
-            </span>
-          )}
-          {!built.exact && !lostFolder && (
-            <span style={{ color: 'var(--text-muted)' }}>{t('resume.pickerNote')}</span>
-          )}
-
-          {/* A lost folder: copy the line, never type it (it runs only once
-              the folder is back), and no picker. */}
-          {lostFolder && lostCommand && (
-            <button
-              onClick={(e) => { e.stopPropagation(); copyText(lostCommand, setCommandCopied); }}
-              title={t('resume.copyCommandTooltip')}
-              style={{
-                alignSelf: 'flex-start',
-                padding: '2px 10px',
-                font: 'inherit',
-                fontWeight: 600,
-                color: 'var(--text-main)',
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid color-mix(in srgb, var(--accent-cursor) 55%, transparent)',
-                borderRadius: 4,
-                cursor: 'pointer',
-              }}
-            >
-              {commandCopied ? `✓ ${t('common.copied')}` : `⧉ ${t('resume.copyCommand')}`}
-            </button>
-          )}
-
-          {/* 복구 — type the command into THIS pane (no auto-Enter). */}
-          {!lostFolder && <button
-            onClick={onRecover}
-            title={built.exact ? t('resume.tooltip') : t('resume.pickTooltip')}
-            style={{
-              alignSelf: 'flex-start',
-              padding: '2px 10px',
-              font: 'inherit',
-              fontWeight: 600,
-              color: 'var(--text-main)',
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid color-mix(in srgb, var(--accent-cursor) 55%, transparent)',
-              borderRadius: 4,
-              cursor: 'pointer',
-            }}
-          >
-            ↩ {built.exact
-              ? t('resume.label', { agent: agentName })
-              : t('resume.pickLabel', { agent: agentName })}
-          </button>}
-        </div>
-      )}
+      {open && (header && triggerRef.current
+        ? <HeaderPanel anchor={triggerRef.current.getBoundingClientRect()} byKeyboard={byKeyboard} triggerRef={triggerRef} onClose={close} style={panelStyle}>{panel}</HeaderPanel>
+        : <div style={panelStyle}>{panel}</div>)}
     </span>
   );
 }
@@ -463,8 +532,9 @@ export function ResumeInfoChipGate(props: {
   roleBinding?: RoleBinding;
   role?: string;
   shell?: string;
+  compact?: boolean;
 }): React.ReactElement | null {
-  const { ptyId, binding, paneCwds, roleBinding, role, shell } = props;
+  const { ptyId, binding, paneCwds, roleBinding, role, shell, compact } = props;
   // The reactive decay clock — subscribing HERE (not in Pane) is the whole point.
   const agentClockMs = useStore((s) => s.agentClockMs);
   const activityAt = useStore((s) => s.surfaceActivityAt[ptyId] ?? 0);
@@ -493,6 +563,7 @@ export function ResumeInfoChipGate(props: {
       roleBinding={roleBinding}
       role={role}
       shell={shell}
+      header={compact ? 'compact' : 'full'}
     />
   );
 }

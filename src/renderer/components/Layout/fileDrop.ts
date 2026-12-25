@@ -10,6 +10,7 @@ import { useStore, type StoreState } from '../../stores';
 import { selectHostPickName } from '../../stores/shadowWorkspace';
 import { isRemoteMirrorVisible } from '../../stores/slices/remoteWorkspacesSlice';
 import { pastePtyChunked } from '../../utils/clipboardChunk';
+import { pathsForPane } from '../../utils/panePaths';
 import { dropOnChat, focusChatComposer } from '../Chat/chatAttachments';
 import { isChatV2Covering } from '../ChatV2/coverage';
 import { deliverMirrorDrop, showRemoteSendNotice, type RegisterDrop } from '../Remote/mirrorFileSend';
@@ -138,7 +139,12 @@ export function deliverFileDrop(target: FileDropTarget, paths: string[], registe
     dropOnChat(target.ptyId, paths, () => isActiveTab(target));
     return;
   }
-  const text = paths.map((p) => (p.includes(' ') ? `"${p}"` : p)).join(' ');
+  void typePaths(target.ptyId, paths);
+}
+
+async function typePaths(ptyId: string, paths: string[]): Promise<void> {
+  const text = await pathsForPane(ptyId, paths);
+  if (!text) return;
   // Route the joined path string through the paste chunker. Single-file
   // drops fit easily in one write, but a multi-file drop with long
   // Windows paths (UNC, OneDrive, long-form Program Files) can blow
@@ -146,8 +152,8 @@ export function deliverFileDrop(target: FileDropTarget, paths: string[], registe
   // paces the IPC writes so the conpty input pipe drains between
   // sends. No bracketed-paste markers — drag-drop targets the prompt,
   // not a paste-aware foreground app.
-  void pastePtyChunked(
-    (d) => window.electronAPI.pty.write(target.ptyId, d),
+  await pastePtyChunked(
+    (d) => window.electronAPI.pty.write(ptyId, d),
     text,
     null,
   ).catch((err) => console.error('[wmux:drag-drop] chunk write failed:', err));

@@ -173,6 +173,14 @@ export function isHermesEngine(engine: BotEngine | undefined): boolean {
   return engine?.kind === 'acp' && engine.preset === 'hermes';
 }
 
+/** A bot on wmux's Hermes whose web use marks its conversation (BotProfile.web
+ *  set: every new one, and one whose owner asked for it). Its engine goes to
+ *  the web without asking wmux, so a signed-in task's data stays out of it
+ *  (main/factory/webApart.ts). Pure. */
+export function botWebApart(bot: { engine: BotEngine; web?: boolean } | null | undefined): boolean {
+  return !!bot && bot.web === true && isHermesEngine(bot.engine) && !isOwnHermesEngine(bot.engine);
+}
+
 /** The agent CLI the default engine runs (claude-sdk spawns Claude Code): a
  *  new bot's turns need this agent ready. */
 export const DEFAULT_BOT_ENGINE_AGENT: AgentId = 'claude';
@@ -465,7 +473,11 @@ export interface BotStatus {
    *  they run: each one's thread, and how many wakes run before it. Absent:
    *  none, or stopping the turn would not start them (the bot is paused, or
    *  on My Hermes, where a stopped turn may still run). Not told to bots. */
-  ownerMessages?: { threadId?: string; ahead: number }[];
+  ownerMessages?: { threadId?: string; ahead: number; /** The running turn can take it now (bot.addNow). */ addable?: true }[];
+  /** The owner's messages added to a turn (bot.addNow), by room card:
+   *  written into it, taken in, or come too late and waiting to run. Not
+   *  told to bots. */
+  addedMessages?: { cardId: string; state: 'adding' | 'added' | 'next' }[];
   /** turnsHour is null when the bot has no hourly cap. `workerSlots`: the
    *  workers the bot may start now under its own cap, `factoryWorkerSlots`:
    *  under the factory-wide one (every bot's workers counted). A full slot is
@@ -538,7 +550,7 @@ export interface BotStatusUsage {
 
 export const BOT_RPC = {
   list: 'bot.list', create: 'bot.create', update: 'bot.update', remove: 'bot.remove',
-  status: 'bot.status', wake: 'bot.wake', park: 'bot.park', resume: 'bot.resume', interrupt: 'bot.interrupt',
+  status: 'bot.status', wake: 'bot.wake', park: 'bot.park', resume: 'bot.resume', interrupt: 'bot.interrupt', addNow: 'bot.addNow',
   /** `job_set`: the bot's own job (BotSetJobParams). Also the operator's. */
   setJob: 'bot.setJob',
   /** `stop_my_work`: stop the calling bot's own workers and pause its

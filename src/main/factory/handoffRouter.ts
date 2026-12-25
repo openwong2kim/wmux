@@ -80,7 +80,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown, signedInStaysOut } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -222,6 +222,8 @@ export interface HandoffWakeSummary {
   fromWorkspaceId?: string;
   /** It already has its result. */
   answered?: true;
+  /** WakeHandoffSummary.about. */
+  about?: { taskId: string; question?: string };
   /** A dispatch wmux sent on for a coordinator's relay: whose relay, and
    *  the bots that follow (labels). */
   relay?: { lead: string; next: string[] };
@@ -689,19 +691,28 @@ export class HandoffRouter {
       .map((h) => structuredClone(h));
   }
 
+  /** The task the owner's answer is about, or null. */
+  answerTask(id: string): string | null {
+    const h = this.records.get(id);
+    return h?.kind === 'answer' && h.from.kind === 'human' ? h.payload.refs?.taskId ?? null : null;
+  }
+
   /** The handoff as a bot's wake shows it, or null. */
   summarize(id: string): HandoffWakeSummary | null {
     const h = this.records.get(id);
     if (!h) return null;
     if (h.to.kind === 'bot') noteWordsShown(h.to.botId, h.marks);
     // A signed-in task's data goes to no conversation without its mark.
-    const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? withoutSignedIn(h) : h.payload;
+    const words = h.to.kind === 'bot' && cardMarkNews(h.to.botId, h.marks) === 'signedIn' ? (h.kind === 'answer' ? withoutSignedIn(h) : keptBack(h)) : h.payload;
+    const taskId = this.answerTask(id);
+    const question = words === h.payload && h.replyTo ? this.records.get(h.replyTo)?.payload.body : undefined;
     return {
       handoffId: h.id, kind: h.kind, from: this.partyLabel(h.from), title: words.title, body: words.body,
       ...(h.kind === 'answer' ? { ownerWords: true } : {}),
       ...(h.kind === 'answer' && h.from.kind === 'human' && h.payload.body === DISMISSED_ANSWER ? { dismissed: true as const } : {}),
       ...(h.from.kind === 'bot' ? { fromWorkspaceId: h.from.workspaceId } : {}),
       ...(this.answered(h.id) ? { answered: true as const } : {}),
+      ...(taskId ? { about: { taskId, ...(question ? { question } : {}) } } : {}),
       ...(h.relay && h.from.kind === 'bot' ? { relay: { lead: this.partyLabel(h.from), next: (h.next ?? []).map((id) => this.botLabel(id)) } } : {}),
       ...(h.relayStopped ? { relayStopped: h.relayStopped } : {}),
       ...(this.relayTrail(h)),
@@ -755,7 +766,7 @@ export class HandoffRouter {
       .map((id) => this.records.get(id))
       .filter((x): x is Handoff => !!x && (x.kind === 'dispatch' || x.kind === 'result'))
       .slice(-10)
-      .map((x) => `${this.partyLabel(x.from)} → ${this.partyLabel(x.to)}: ${x.relay ? 'dispatch (sent on by wmux)' : x.kind} "${x.payload.title}"`);
+      .map((x) => `${this.partyLabel(x.from)} → ${this.partyLabel(x.to)}: ${x.relay ? 'dispatch (sent on by wmux)' : x.kind} "${h.to.kind === 'bot' && cardMarkNews(h.to.botId, x.marks) === 'signedIn' ? '(left out)' : x.payload.title}"`);
     return trail.length > 0 ? { trail } : {};
   }
 
@@ -845,6 +856,21 @@ export class HandoffRouter {
         marks: card.marks ?? null,
       }),
     }));
+  }
+
+  /** A bot kept from signed-in data was not sent what another bot asked of it
+   *  (webApart.ts): the sender is told no, in main's words. */
+  sendBackApart(bot: BotBinding, handoffId: string): void {
+    const h = this.records.get(handoffId);
+    if (!h || h.from.kind !== 'bot' || (h.kind !== 'dispatch' && h.kind !== 'message') || this.answered(h.id)) return;
+    this.route(bot, {
+      kind: 'refusal',
+      title: 'Not taken: this bot needs a new conversation first',
+      body: 'wmux did not send it your words: its conversation may hold signed-in data, and it goes to the web by itself. The owner was told. Do not send it again before the owner says so.',
+      replyTo: h.id,
+      clientHandoffId: `apart:${h.id}`,
+      marks: null,
+    });
   }
 
   private route(sender: BotBinding, spec: RouteSpec): HandoffResult {
@@ -1463,7 +1489,9 @@ export class HandoffRouter {
     // A delivery belongs to the addressee's workspace, a refusal to the sender's.
     const workspaceId = kind === 'handoff.received' ? toWs : fromWs ?? toWs;
     // Any bot may read the fact later; the card has the words (writeFactCards).
-    const words = h.marks?.signedIn ? withoutSignedIn(h) : h.payload;
+    // Nor does a bot kept from signed-in data get what may hold some.
+    const held = !!h.marks?.maybeSignedIn && !!directed && signedInStaysOut(directed);
+    const words = h.marks?.signedIn || held ? (h.kind === 'answer' || !held ? withoutSignedIn(h) : keptBack(h)) : h.payload;
     const draft: FactDraft = {
       kind,
       at: this.now(),
@@ -2030,6 +2058,17 @@ export class HandoffRouter {
       updatedAt: this.now(),
     };
   }
+}
+
+/** What a bot kept from signed-in data (webApart.ts) gets for another bot's
+ *  words that may hold some. */
+function keptBack(h: Handoff): { title: string; body: string } {
+  return {
+    title: 'words wmux kept from you',
+    // Only what asks for an answer is answered: two such bots would go on
+    // telling each other no.
+    body: `The bot that sent this may hold data from a signed-in connection, and you search the web by yourself, so you are not given its words. ${h.kind === 'dispatch' ? 'Tell it so with a refusal: the owner can give you the work directly.' : 'Tell the owner: the card in the room shows them. Send nothing back.'}`,
+  };
 }
 
 /** A handoff's words without what its signed-in conversation wrote: the

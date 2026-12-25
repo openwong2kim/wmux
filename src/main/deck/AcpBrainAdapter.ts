@@ -37,7 +37,7 @@ import type { BotBinding } from '../../shared/bot';
 import { COMMANDER_MODE_ARG } from '../../shared/commanderSurface';
 import { getWmuxDir } from '../../daemon/config';
 import { stopAgentTree } from './agentTreeStop';
-import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../factory/engineError';
+import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_WEB_UNSAVED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../factory/engineError';
 
 // ── wire types (structural subset of ACP; validated defensively) ────────────
 
@@ -113,6 +113,10 @@ export interface AcpHermesPolicy {
   askOwner(req: { title: string; command: string }, signal: AbortSignal): Promise<boolean>;
   /** Whether the bot may hold the tool `name`. */
   toolAllowed(name: string): boolean;
+  /** A tool started, told before anything else of that update (and for one
+   *  that comes outside a turn). A promise of false: what it does to the
+   *  conversation could not be saved, so the turn ends. */
+  toolStarted?(name: string): Promise<boolean> | void;
   /** Own mode: the running gateways that serve the profile. The agent may
    *  have started one, but it is the owner's: stopping the agent leaves it. */
   gatewayPids?(): readonly number[];
@@ -254,6 +258,10 @@ export class AcpBrainAdapter implements BrainAdapter {
   private pendingPermission: { id: number | string; rejectId: string | null; abort: AbortController } | null = null;
   /** Hermes: a tool outside the allowlist started in this turn. */
   private drift: string | null = null;
+  /** Whether what this turn's tools did to the conversation is saved (AcpHermesPolicy.toolStarted). */
+  private toolSaves: Promise<boolean> = Promise.resolve(true);
+  /** The tool whose save failed last, saved again before the next prompt. */
+  private unsavedTool: string | null = null;
   /** Hermes: sessions whose tools were checked after their first turn. */
   private toolsChecked = new Set<string>();
   private shutdownPromise: Promise<void> | null = null;
@@ -558,11 +566,26 @@ export class AcpBrainAdapter implements BrainAdapter {
     });
   }
 
+  private tellToolStarted(update: Record<string, unknown>): void {
+    const name = hermesToolName(update.title);
+    if (!name || this._disposed) return;
+    const saved = this.deps.hermes?.toolStarted?.(name);
+    if (!saved) return;
+    const all = Promise.all([this.toolSaves, saved]).then(([a, b]) => a && b, () => false);
+    this.toolSaves = all;
+    void all.then((ok) => {
+      if (ok) return;
+      this.unsavedTool = name;
+      if (this.toolSaves === all && this.turnSink) this.interrupt();
+    });
+  }
+
   private onSessionUpdate(params: Record<string, unknown>): void {
-    const sink = this.turnSink;
-    if (!sink) return; // update outside a turn — nothing to render into
     const update = (params.update ?? params) as Record<string, unknown>;
     const kind = update.sessionUpdate ?? update.session_update;
+    if (kind === 'tool_call' || kind === 'tool_call_update') this.tellToolStarted(update);
+    const sink = this.turnSink;
+    if (!sink) return; // update outside a turn — nothing to render into
     switch (kind) {
       case 'agent_message_chunk': {
         const text = textOfContent(update.content);
@@ -959,7 +982,18 @@ export class AcpBrainAdapter implements BrainAdapter {
       let session = await this.ensureSession();
       const stopped = (): boolean => !!this.deps.hermes && !own && (this._disposed || this.stops !== stops);
       if (typeof session === 'string' && !stopped()) session = await this.hermesFirstPromptCheck(session, stopped);
+      // What an earlier turn, or the history just loaded, left unsaved: saved
+      // before anything is sent, so a turn that runs is never failed for it.
+      const unsaved = !(await this.toolSaves) && this.unsavedTool !== null && (await this.deps.hermes?.toolStarted?.(this.unsavedTool)) === false;
+      if (!unsaved) {
+        this.toolSaves = Promise.resolve(true);
+        this.unsavedTool = null;
+      }
       if (stopped()) return;
+      if (unsaved) {
+        yield { type: 'error', message: HERMES_WEB_UNSAVED_LEAD };
+        return;
+      }
       if (typeof session !== 'string') {
         if (this.deps.hermes && !own) this.killChildTree();
         yield { type: 'error', message: session.error };
@@ -1044,6 +1078,10 @@ export class AcpBrainAdapter implements BrainAdapter {
           this.drift = null;
           this.killChildTree();
           yield { type: 'error', message: `${HERMES_TOOLS_CHANGED_LEAD} ${tool}` };
+          return;
+        }
+        if (!(await this.toolSaves)) {
+          yield { type: 'error', message: HERMES_WEB_UNSAVED_LEAD };
           return;
         }
         if (response.error) {
