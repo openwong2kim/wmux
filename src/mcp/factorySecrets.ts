@@ -43,11 +43,11 @@ registerToolModule({
 
     host.tool(
       'login_request',
-      'Ask the owner to log in: github (GitHub CLI sign-in), claude (Claude Code sign-in), website (opens url, an https login page, for the owner; nothing is filled in for them) or app (notion, linear, ...: your workers get its reading tools). A card appears in your room.',
+      'Ask the owner to log in: github (GitHub CLI sign-in), claude (Claude Code sign-in), website (opens url, an https login page, for the owner; nothing is filled in for them) or app (notion, linear, ...: for your workers to read). A card appears in your room.',
       {
         service: z.enum(['github', 'claude', 'website', 'app']),
         url: z.string().url().max(2048).optional().describe('website: the https login page.'),
-        app: z.string().max(40).optional().describe('app: its id; a wrong one returns the list.'),
+        app: z.string().max(40).optional().describe('app: its id.'),
         why: z.string().min(1).max(BOT_SECRET_LIMITS.WHY_MAX),
       },
       async ({ service, url, app, why }) => call(BOT_SECRET_RPC.loginRequest, { service, url, app, why }),
