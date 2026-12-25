@@ -730,10 +730,17 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
 /** Consecutive system cards of one thread: one line naming each (a
  *  refusal's or a budget's word kept in its colour) and how many, which
  *  opens into the cards themselves. A lone card is its own line. */
-function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
+/** The line of an app that is no longer being looked up: its answer, or why
+ *  there is none, stands below it. */
+const lookedUp = (c: RoomCardData): boolean => c.actor.kind === 'system' && c.notice?.code === 'app.looking' && c.state !== 'open';
+/** What the owner asked an app for is never one of "3 events". */
+const APP_LINES: ReadonlySet<string> = new Set(['app.looking', 'app.answer', 'app.cut', 'app.notAnswered']);
+
+function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
   const [open, setOpen] = useState(false);
   const { t } = ctx;
-  const onThread = (th: ThreadId) => ctx.onThread(cards[0].workspaceId, th);
+  const cards = all.filter((c) => !lookedUp(c));
+  const onThread = (th: ThreadId) => ctx.onThread(all[0].workspaceId, th);
   // A task's start roots its thread: its replies open from here, and the
   // line names no chip the summary already opens.
   const summary = thread && thread.replies > 0 ? (
@@ -741,6 +748,7 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
       <ThreadSummaryLine thread={thread} ctx={ctx} />
     </div>
   ) : null;
+  if (cards.length === 0) return summary;
   const hide = summary ? thread!.threadId : ctx.hideThread;
   const resume = ctx.resume;
   const resumeOf = (c: RoomCardData): string | null => (resume ? cardResumeTaskId(c, resume.resumable) : null);
@@ -753,7 +761,7 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
   const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
   // So does one with a skill to read: its window opens from its line.
   const toRead = (c: RoomCardData): boolean => !ctx.readOnly && skillToReadBot(c) !== null;
-  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c))) {
+  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c) || (c.actor.kind === 'system' && APP_LINES.has(c.notice?.code ?? '')))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
         {cards.map((c) => {
@@ -1372,7 +1380,6 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   // One alignment per line: a bare line is centred; one with evidence under
   // it reads left, header and chip with it.
   const align = body ? 'justify-start' : 'justify-center';
-  if (looking && card.state !== 'open') return null;
   return (
     <div className="wmux-bots-row wmux-bots-row-system" data-room-card-id={card.id} data-bots-bubble="system" data-card-kind={card.kind} data-system-align={body ? 'start' : 'center'}>
       <div className={`wmux-bots-system${body ? ' is-detailed' : ''}`}>
