@@ -2,6 +2,7 @@
 // (diff:scanRepos) open local folders only: a network or device path is
 // refused before realpath, the folder walk or git sees it.
 import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const captured = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
@@ -20,6 +21,10 @@ vi.mock('../../../git/git', async (importOriginal) => ({
   git: gitMock,
 }));
 
+/** Where a folder's repository is has its own tests (networkRepository.win32.test.ts). */
+const networkRepoMock = vi.hoisted(() => vi.fn<typeof import('../../../pty/networkRepo').networkRepoRefusal>());
+vi.mock('../../../pty/networkRepo', () => ({ networkRepoRefusal: networkRepoMock }));
+
 const scanReposMock = vi.hoisted(() => vi.fn());
 vi.mock('../../../git/scanRepos', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../git/scanRepos')>()),
@@ -34,11 +39,12 @@ const NETWORK_PATHS = ['//host/share', '\\\\host\\share', '\\\\?\\UNC\\host\\sha
 describe('diff:resolveRepo and diff:scanRepos accept local paths only', () => {
   let realpathSpy: ReturnType<typeof vi.spyOn>;
   let readdirSpy: ReturnType<typeof vi.spyOn>;
-  const invoke = (channel: string, cwd: string) => captured.get(channel)?.({} as never, cwd);
+  const invoke = (channel: string, ...args: unknown[]) => captured.get(channel)?.({} as never, ...args);
 
   beforeEach(() => {
     gitMock.mockReset();
     scanReposMock.mockReset();
+    networkRepoMock.mockReset().mockResolvedValue(null);
     realpathSpy = vi.spyOn(fs.promises, 'realpath');
     readdirSpy = vi.spyOn(fs.promises, 'readdir');
     registerDiffHandlers();
@@ -67,7 +73,29 @@ describe('diff:resolveRepo and diff:scanRepos accept local paths only', () => {
     realpathSpy.mockResolvedValue(local);
     gitMock.mockResolvedValue({ code: 0, stdout: `${local}\n`, stderr: '' });
     await expect(invoke(IPC.DIFF_RESOLVE_REPO, local)).resolves.toEqual({ ok: true, repoPath: local });
-    expect(gitMock).toHaveBeenCalledWith(['rev-parse', '--show-toplevel'], local);
+    expect(gitMock).toHaveBeenCalledWith(['-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-toplevel'], local);
+  });
+
+  it('diff:resolveRepo leaves a repository unread, without git, unless the person asked for it', async () => {
+    const local = process.platform === 'win32' ? 'D:\\work\\repo' : '/work/repo';
+    realpathSpy.mockResolvedValue(local);
+    networkRepoMock.mockResolvedValue('network');
+    await expect(invoke(IPC.DIFF_RESOLVE_REPO, local)).resolves.toEqual({ ok: false, unread: true });
+    expect(networkRepoMock).toHaveBeenCalledWith(local);
+    expect(gitMock).not.toHaveBeenCalled();
+    gitMock.mockResolvedValue({ code: 0, stdout: `${local}\n`, stderr: '' });
+    await expect(invoke(IPC.DIFF_RESOLVE_REPO, local, true)).resolves.toEqual({ ok: true, repoPath: local });
+  });
+
+  it('diff:scanRepos leaves out a folder whose repository is not read', async () => {
+    const local = process.platform === 'win32' ? 'D:\\work' : '/work';
+    realpathSpy.mockImplementation(async (p: fs.PathLike) => String(p));
+    networkRepoMock.mockImplementation(async (dir) => (dir.endsWith('there') ? 'network' : null));
+    gitMock.mockImplementation(async (_args: string[], cwd: string) => ({ code: 0, stdout: `${cwd}\n`, stderr: '' }));
+    scanReposMock.mockImplementation(async (at: string, toplevelOf: (dir: string) => Promise<string | null>) =>
+      (await Promise.all(['here', 'there'].map((n) => toplevelOf(path.join(at, n))))).filter(Boolean));
+    await expect(invoke(IPC.DIFF_SCAN_REPOS, local)).resolves.toEqual({ ok: true, repoPaths: [path.join(local, 'here')] });
+    expect(gitMock).toHaveBeenCalledTimes(1);
   });
 
   describe('on a mapped drive', () => {

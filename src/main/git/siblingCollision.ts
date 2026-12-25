@@ -4,7 +4,8 @@
 //
 // Read-only by construction:
 //  - Every git call carries `--no-optional-locks`, so `status` / `diff` never
-//    refresh or lock a worktree's index under the agent working in it.
+//    refresh or lock a worktree's index under the agent working in it, and
+//    runs with the settings of wmux's own reads (shared/gitReads.ts).
 //  - The dry-run merge is `git merge-tree --write-tree` on captured HEAD OIDs
 //    (git >= 2.38). It writes the merged tree's objects, so it runs with a
 //    throwaway object directory (GIT_OBJECT_DIRECTORY) that reads the repo's
@@ -20,12 +21,11 @@
 // Bounds: one git process at a time per repository, a 10 s timeout per call,
 // a doubling back-off after a failed round, and no timer at all while fewer
 // than two siblings of any repo are open.
-import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, isAbsolute } from 'node:path';
 import { getExecEnv } from '../../shared/execEnv';
-import { resolveExecutable } from '../../shared/exeSearch';
+import { execInPaneFolder, readFilesInPaneFolder } from '../metadata/paneFolderExec';
 import { isIntegrationPath, parseNulList } from './mergeSession';
 import {
   EMPTY_SIBLING_COLLISIONS,
@@ -176,30 +176,26 @@ export function sharedFiles(a: ReadonlySet<string>, b: ReadonlySet<string>, only
 
 // ── git runner ────────────────────────────────────────────────────────────────
 
-/** The real runner: absolute git, fsmonitor off, no optional locks, 10 s timeout. */
-export const runGit: GitRunner = (args, cwd, extraEnv) =>
-  new Promise((done) => {
-    const env = { ...getExecEnv(), ...(extraEnv ?? {}) };
-    let exe: string;
-    try {
-      exe = resolveExecutable('git', { env });
-    } catch {
-      done({ code: 1, stdout: '', stderr: 'git not found', failed: true, timedOut: false });
-      return;
-    }
-    execFile(
-      exe,
-      ['-c', 'core.fsmonitor=false', '--no-optional-locks', ...args],
-      { cwd, timeout: GIT_CALL_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env },
-      (err, stdout, stderr) => {
-        if (!err) return done({ code: 0, stdout, stderr, failed: false, timedOut: false });
-        const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: number | string };
-        const exitCode = typeof e.code === 'number' ? e.code : null;
-        const timedOut = e.killed === true;
-        done({ code: exitCode ?? 1, stdout: stdout ?? '', stderr: stderr ?? String(err), failed: exitCode === null || timedOut, timedOut });
-      },
-    );
-  });
+/**
+ * The real runner: git as for the branch badge (paneFolderExec.ts), fsmonitor
+ * off, no optional locks, 10 s timeout. A folder that does not answer counts as
+ * a timeout.
+ */
+export const runGit: GitRunner = async (args, cwd, extraEnv) => {
+  const run = args[0] === 'status' || args[0] === 'merge-tree' ? readFilesInPaneFolder : execInPaneFolder;
+  // A dry-run merge takes the files as they are committed: with
+  // `merge.renormalize` git would run them through the content filters.
+  const settings = ['-c', 'core.fsmonitor=false', '-c', 'merge.renormalize=false'];
+  try {
+    const { stdout } = await run('git', [...settings, '--no-optional-locks', ...args], { cwd, timeout: GIT_CALL_TIMEOUT_MS, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...getExecEnv(), ...extraEnv } });
+    return { code: 0, stdout, stderr: '', failed: false, timedOut: false };
+  } catch (err) {
+    const e = err as { code?: number | string; killed?: boolean; stdout?: string; stderr?: string };
+    const exitCode = typeof e.code === 'number' ? e.code : null;
+    const timedOut = e.killed === true || e.code === 'ETIMEDOUT';
+    return { code: exitCode ?? 1, stdout: e.stdout ?? '', stderr: e.stderr ?? String(err), failed: exitCode === null || timedOut, timedOut };
+  }
+};
 
 // ── The watcher ───────────────────────────────────────────────────────────────
 
@@ -429,7 +425,7 @@ export class SiblingCollisionWatcher {
         if (head.failed) unread.add(p);
         continue;
       }
-      const st = await this.run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], p);
+      const st = await this.run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty'], p);
       if (st.timedOut) timeouts.count++;
       if (st.failed || st.code !== 0) {
         unread.add(p);
@@ -456,7 +452,7 @@ export class SiblingCollisionWatcher {
           continue;
         }
         if (this.mergeTree && scratch === null) scratch = await this.makeScratch();
-        let result: PairResult | null;
+        let result: PairResult & { byNames: boolean };
         try {
           result = await this.checkPair(commonDir, scratch, a, sa, b, sb);
         } catch (e) {
@@ -467,10 +463,11 @@ export class SiblingCollisionWatcher {
           continue;
         }
         if (!current()) return out; // superseded: cache nothing
+        out.push(result);
+        if (result.byNames) continue; // git may manage to merge them next round
         // One cache entry per pair.
         for (const k of this.pairCache.keys()) if (k.startsWith(`${a}\0${b}\0`)) this.pairCache.delete(k);
         this.pairCache.set(cacheKey, result);
-        out.push(result);
       }
     } finally {
       if (scratch !== null) await this.dropScratch(scratch).catch(() => undefined);
@@ -478,7 +475,11 @@ export class SiblingCollisionWatcher {
     return out;
   }
 
-  /** Throws GitTimeout on a timed-out call, RoundError when git cannot answer for this pair. */
+  /**
+   * Throws GitTimeout on a timed-out call, RoundError when git cannot answer
+   * for this pair. `byNames`: git could not merge them, so the files both
+   * change are told by name alone.
+   */
   private async checkPair(
     commonDir: string,
     scratch: string | null,
@@ -486,30 +487,32 @@ export class SiblingCollisionWatcher {
     sa: WorktreeState,
     b: string,
     sb: WorktreeState,
-  ): Promise<PairResult> {
+  ): Promise<PairResult & { byNames: boolean }> {
     const must = async (args: string[], env?: Record<string, string>): Promise<GitRun> => {
       const r = await this.run(args, a, env);
       if (r.timedOut) throw new GitTimeout(args[0]);
       if (r.failed) throw new RoundError(args[0]);
       return r;
     };
-    let conflicts: string[] = [];
+    let conflicts: string[] | null = null;
     if (this.mergeTree && scratch !== null) {
       const env = { GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: join(commonDir, 'objects') };
       const mt = await must(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', sa.head, sb.head], env);
       const parsed = parseMergeTreeOutput(mt.stdout);
-      // exit 0 = clean, 1 = conflicts; anything that does not parse is a failure.
-      if (!parsed.ok || (mt.code !== 0 && mt.code !== 1)) throw new RoundError('merge-tree failed');
-      conflicts = parsed.conflicts.sort();
+      // exit 0 = clean, 1 = conflicts; anything that does not parse is a
+      // failure, as in a partial clone that lacks a file both started from.
+      if (parsed.ok && (mt.code === 0 || mt.code === 1)) conflicts = parsed.conflicts.sort();
     }
+    const byNames = this.mergeTree === true && !conflicts;
     const anyDirty = sa.dirty.size > 0 || sb.dirty.size > 0;
     let overlaps: string[] = [];
-    if (!this.mergeTree || anyDirty) {
+    if (!conflicts || anyDirty) {
       const changedA = new Set(sa.dirty);
       const changedB = new Set(sb.dirty);
       if (sa.head !== sb.head) {
         const mb = await must(['merge-base', sa.head, sb.head]);
         const base = mb.code === 0 ? mb.stdout.trim() : '';
+        if (!base && byNames) throw new RoundError('merge-tree failed');
         if (base) {
           for (const [head, set] of [[sa.head, changedA], [sb.head, changedB]] as const) {
             if (head === base) continue;
@@ -521,11 +524,11 @@ export class SiblingCollisionWatcher {
       }
       // With merge-tree, committed-vs-committed is already answered exactly;
       // an overlap is only reported where uncommitted work is involved.
-      const uncommitted = this.mergeTree ? new Set([...sa.dirty, ...sb.dirty]) : undefined;
-      const known = new Set(conflicts);
+      const uncommitted = conflicts ? new Set([...sa.dirty, ...sb.dirty]) : undefined;
+      const known = new Set(conflicts ?? []);
       overlaps = sharedFiles(changedA, changedB, uncommitted).filter((f) => !known.has(f));
     }
-    return { a, b, conflicts, overlaps };
+    return { a, b, conflicts: conflicts ?? [], overlaps, byNames };
   }
 
   private publish(snapshot: SiblingCollisionSnapshot): void {

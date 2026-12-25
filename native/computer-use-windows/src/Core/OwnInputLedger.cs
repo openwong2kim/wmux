@@ -97,6 +97,12 @@ public sealed class OwnInputLedger
         actionSent = true;
     }
 
+    /// <summary>The system has only now handed on our last batch: its events are stamped up to here.</summary>
+    public void Arrived(uint now)
+    {
+        if (haveOwn && !callOpen) ownTick = now;
+    }
+
     /// <summary>A UIA call returned: input after the slack is the user's again.</summary>
     public void CallDone(uint now)
     {

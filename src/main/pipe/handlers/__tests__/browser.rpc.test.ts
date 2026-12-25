@@ -1937,10 +1937,33 @@ describe('browser.cdp.info with no port up', () => {
     }
   });
 
-  it("refuses when the user turned CDP off, whatever the port says", async () => {
+  it('answers the same when the user turned CDP off, whatever the port says, with the reason', async () => {
     const response = await info(registerWith({ port: 18800, disabled: true }));
-    expect(response.ok).toBe(false);
-    if (!response.ok) expect(String(response.error)).toContain('CDP disabled by configuration');
+    expect(response.ok).toBe(true);
+    if (response.ok) {
+      expect(response.result).not.toHaveProperty('cdpPort');
+      expect(response.result).toMatchObject({
+        workspaceBackend: 'builtin',
+        targets: [{ surfaceId: 'surface-1', targetId: 'target-1', workspaceId: 'ws-1' }],
+        portOff: expect.stringContaining('CDP disabled by configuration'),
+      });
+    }
+  });
+
+  it('gives a caller that never gets the port no advice to turn it on', async () => {
+    const response = await registerWith({ port: 0, disabled: true }).dispatch(
+      { id: '1', method: 'browser.cdp.info', params: {}, clientName: 'claude-code' }, { firstParty: true, hostedWorkspace: 'ws-1' });
+    expect(response.ok).toBe(true);
+    if (response.ok) {
+      expect(response.result).not.toHaveProperty('portOff');
+      expect((response.result as { targets: unknown[] }).targets).toHaveLength(1);
+    }
+  });
+
+  it('gives no reason while the port is only not up yet', async () => {
+    const response = await info(registerWith({ port: 0, disabled: false }));
+    if (response.ok) expect(response.result).not.toHaveProperty('portOff');
+    expect(response.ok).toBe(true);
   });
 });
 

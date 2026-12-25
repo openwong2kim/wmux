@@ -135,9 +135,9 @@ const IDENTITY_OWN_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
  * Only the cross-workspace `pane.focus` widening reads it.
  */
 type RpcDispatchOptions = (
-  | { operator: true; firstParty?: never; externalWire?: never; hostedWorkspace?: never; hostedRailPage?: never }
-  | { firstParty: true; operator?: never; externalWire?: never; hostedWorkspace?: string | null; hostedRailPage?: true }
-  | { externalWire: true; operator?: never; firstParty?: never; hostedWorkspace?: never; hostedRailPage?: never }
+  | { operator: true; person?: true; firstParty?: never; externalWire?: never; hostedWorkspace?: never; hostedRailPage?: never }
+  | { firstParty: true; operator?: never; person?: never; externalWire?: never; hostedWorkspace?: string | null; hostedRailPage?: true }
+  | { externalWire: true; operator?: never; person?: never; firstParty?: never; hostedWorkspace?: never; hostedRailPage?: never }
 ) & {
   /**
    * Cancellation for handlers that WAIT (see RpcContext.signal). Supplied by
@@ -407,6 +407,7 @@ export class RpcRouter {
       // Human operator surface — the renderer bridge is the sole production
       // writer. Kept distinct from the approved iframe plugin host.
       ...(operator && { operator: true as const }),
+      ...(operator && opts?.person === true && { person: true as const }),
       // Trusted in-process surface (renderer operator / plugin host), derived
       // from their distinct options and mutually exclusive with external wire.
       firstParty,

@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
-import { access as fsAccess } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { access as fsAccess, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { getExecEnv } from '../../shared/execEnv';
-
-const execFileAsync = promisify(execFile);
+import { parseHead } from '../pty/gitContextWatch';
+import { execInPaneFolder, NETWORK_REPO } from './paneFolderExec';
 
 /** How long a resolved branch is reused before `git` is asked again. */
 export const GIT_BRANCH_HIT_TTL_MS = 15_000;
@@ -116,6 +115,8 @@ export class MetadataCollector {
    *   - "not a git repository" — outside a repo;
    *   - "dubious ownership" — git refuses the repo (common on Windows
    *     external drives and WSL paths), and will keep refusing;
+   *   - "cannot use bare repository" — not read by git here (see
+   *     execInPaneFolder): the branch comes from its HEAD, as in the watcher;
    *   - ENOENT on the cwd itself — the directory is gone.
    * `git symbolic-ref` rather than `rev-parse --abbrev-ref`: a repo on an
    * unborn branch (fresh `git init`) answers with its branch name, the same
@@ -128,7 +129,7 @@ export class MetadataCollector {
    */
   private static async execGitBranch(cwd: string): Promise<GitBranchLookup> {
     try {
-      const { stdout } = await execFileAsync('git', ['symbolic-ref', '--short', '-q', 'HEAD'], {
+      const { stdout } = await execInPaneFolder('git', ['symbolic-ref', '--short', '-q', 'HEAD'], {
         cwd,
         timeout: 3000,
         env: { ...getExecEnv(), LC_ALL: 'C' },
@@ -140,6 +141,8 @@ export class MetadataCollector {
       // `-q` on a detached HEAD: exit 1, no message (every other failure is
       // 128). Show `HEAD`, which is what `rev-parse --abbrev-ref HEAD` printed.
       if (e.code === 1) return 'HEAD';
+      // An answer too: such a repository shows no branch.
+      if (e.code === NETWORK_REPO) return undefined;
       if (e.code === 'ENOENT' && !(typeof e.stderr === 'string' && e.stderr.length > 0)) {
         // Node reports ENOENT both for a missing cwd and a missing git binary;
         // only the former is an answer about the directory.
@@ -147,6 +150,8 @@ export class MetadataCollector {
         return null;
       }
       const stderr = typeof e.stderr === 'string' ? e.stderr : '';
+      const bare = /cannot use bare repository '(.+)' \(/.exec(stderr);
+      if (bare) return readFile(path.join(bare[1], 'HEAD'), 'utf8').then((head) => parseHead(head) ?? undefined, () => null);
       return /not a git repository|dubious ownership/i.test(stderr) ? undefined : null;
     }
   }

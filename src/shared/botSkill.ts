@@ -58,6 +58,18 @@ export const BOT_SKILL_IPC = {
   /** Offer one of wmux's everyday skills to a bot (SkillOfferRequest →
    *  SkillOfferResult): an approval card in its 1:1. */
   offer: 'factory:skill:offer',
+  /** Open the window that shows a skill whole for the owner's approval
+   *  (SkillWindowOpenRequest → SkillWindowOpenResult), and their one press
+   *  (SkillWindowDecideRequest → SkillWindowDecideResult). */
+  windowOpen: 'factory:skill:window-open',
+  windowDecide: 'factory:skill:window-decide',
+  /** The owner's own skills (main/factory/skillLibrary.ts): the list, one
+   *  read from a file or folder they pick (SkillPickRequest → SkillPickResult),
+   *  kept (SkillKeepRequest), or removed ({id}). */
+  library: 'factory:skill:library',
+  libraryPick: 'factory:skill:library-pick',
+  libraryKeep: 'factory:skill:library-keep',
+  libraryRemove: 'factory:skill:library-remove',
 } as const;
 
 export const SKILL_LIMITS = {
@@ -148,6 +160,8 @@ export interface BotSkillView {
   /** The approved version holds an inline command: the bot reads it, its
    *  workers get no copy. */
   notForWorkers?: true;
+  /** The approved version before this one is kept: the owner can go back. */
+  earlier?: { version: string; at: number };
   updatedAt: number;
 }
 
@@ -160,9 +174,131 @@ export interface SkillIndexEntry {
 }
 
 export interface SkillListRequest { botId: string; }
-export type SkillListResult = { ok: true; skills: BotSkillView[] } | { ok: false; error: string };
+export type SkillListResult = { ok: true; skills: BotSkillView[]; reviews?: SkillReviewView[] } | { ok: false; error: string };
 export interface SkillArchiveRequest { botId: string; name: string; }
 export type SkillArchiveResult = { ok: true; skill: BotSkillView } | { ok: false; error: string };
+
+/** wmux's own sentences on a skill's approval card, as the card stores them.
+ *  The app shows them in its language (roomFormat.ts skillCardText). */
+export const SKILL_CARD_LINES = {
+  add: 'Approve to load this skill in the bot\'s wakes and its workers; Deny archives it.',
+  update: 'Approve to load this version in place of the approved one; Deny keeps the approved one and archives this proposal.',
+  template: 'This skill comes with the recipe you picked. Nothing loads until you approve it.',
+  everyday: 'You picked this skill for the bot. Nothing loads until you approve it.',
+  ownerAsked: 'This conversation has read outside text (a pull request, an issue, CI, or work that read them), so nothing it asks for that stays is saved without you. Check that this is what you asked for. Your message:',
+} as const;
+
+/** The window a long skill is approved in (main/factory/skillReviews.ts). */
+export const SKILL_WINDOW_LIMITS = {
+  /** Long proposals one bot may have waiting. */
+  WAITING_PER_BOT: 5,
+  WAITING_TTL_MS: 24 * 3600_000,
+  /** A decided one's record (no text). */
+  RETAIN_MS: 30 * 24 * 3600_000,
+  /** How long an open window may be decided. */
+  TOKEN_TTL_MS: 30 * 60_000,
+  /** The versions before the current ones, of one bot together. */
+  EARLIER_BYTES_PER_BOT: 1024 * 1024,
+  BOTS_MAX: 50,
+} as const;
+
+/** A long proposal that waits for the owner to read it. */
+export interface SkillReviewView { id: string; name: string; version: string; description: string; at: number; }
+
+/** `review`: a waiting proposal. `give`: a skill the bot has, for other bots.
+ *  `back`: the version it had before. `library`: one of the owner's own. */
+export type SkillWindowOpenRequest = { kind: 'review' | 'library'; id: string } | { kind: 'give' | 'back'; botId: string; name: string };
+/** A bot the skill can go to, and what it has of that name now. `waits`: the
+ *  version of a proposal of its own that waits, which the press drops. */
+export interface SkillWindowBot { botId: string; name: string; has?: string; same?: true; changed?: true; waits?: string; }
+export interface SkillWindowView {
+  token: string;
+  kind: 'proposal' | 'give' | 'back' | 'library';
+  /** The bot it is about: its proposal, or the one that has it; empty for
+   *  one of the owner's own. */
+  botId: string;
+  name: string;
+  version: string;
+  description: string;
+  hash: string;
+  /** The bot's own line about a proposal. */
+  reason?: string;
+  /** The file or folder it was read from: text from outside. */
+  source?: string;
+  /** `outside`: it came with a file, from another app, or was asked for in a
+   *  conversation that had read outside text. `unknown`: no record is left. */
+  origin?: 'outside' | 'unknown';
+  /** `back`: the other bots that still have the version being left. */
+  stillHave?: string[];
+  /** Every file whole: SKILL.md first, then its references. */
+  files: Array<{ name: string; content: string; bytes: number }>;
+  /** What changes against the version `botId` has; absent when it has none. */
+  diff?: string;
+  bots: SkillWindowBot[];
+}
+export type SkillWindowOpenResult = { ok: true; window: SkillWindowView } | { ok: false; error: string };
+/** `botIds`: every bot the owner ticked; none with `deny`, which turns a
+ *  proposal down. */
+export interface SkillWindowDecideRequest { token: string; hash: string; botIds: string[]; deny?: boolean; }
+export interface SkillWindowResult { botId: string; ok: boolean; error?: string; }
+export type SkillWindowDecideResult = { ok: true; results: SkillWindowResult[] } | { ok: false; error: string };
+
+/** The owner's own skills: read from a file or a folder on this computer,
+ *  given to bots in the skill window. Keeping one approves nothing. */
+export const SKILL_LIBRARY_LIMITS = {
+  SKILLS_MAX: 100,
+  /** What is looked at in a folder: entries, and folders below it. */
+  ENTRIES_MAX: 300,
+  /** A pick that takes longer is given up. */
+  READ_MS: 10_000,
+  DEPTH_MAX: 3,
+  /** Files named in the list of what is left out, and of links. */
+  LISTED_MAX: 40,
+  /** How long one that was read may be kept. */
+  TOKEN_TTL_MS: 30 * 60_000,
+} as const;
+
+export interface LibrarySkillView { id: string; name: string; version: string; description: string; source: string; addedAt: number; license?: string; }
+/** `unread`: how many kept files could not be read. */
+export type SkillLibraryResult = { ok: true; skills: LibrarySkillView[]; unread?: number } | { ok: false; error: string };
+export interface SkillPickRequest { what: 'file' | 'folder'; }
+/** Why a file of the folder is not part of the skill. */
+export type SkillLeftOutWhy = 'script' | 'kind' | 'too-big' | 'too-many' | 'same-name' | 'link' | 'never-read' | 'licence' | 'unreadable';
+/** One read, before it is kept: held in main under `token`. */
+export interface SkillDraftView {
+  token: string;
+  name: string;
+  version: string;
+  source: string;
+  /** The description as written, and what fits (SKILL_LIMITS.DESCRIPTION_MAX). */
+  described: string;
+  description: string;
+  files: Array<{ name: string; content: string; bytes: number }>;
+  /** A document that has another name here. */
+  renamed: Array<{ from: string; to: string }>;
+  leftOut: Array<{ file: string; why: SkillLeftOutWhy; bytes?: number }>;
+  /** A script is among what is left out. */
+  scripts?: true;
+  /** The folder holds more than is looked at. */
+  partly?: true;
+  /** How many more there are than each list names. */
+  more: { leftOut: number; named: number; lines: number };
+  /** Files the text names by a path that is not in the skill. */
+  named: string[];
+  /** Invisible characters taken out. */
+  hidden: number;
+  /** Lines worth a look: a download run at once, sudo, a file sent away. */
+  lines: Array<{ file: string; line: number; kind: 'pipe-to-shell' | 'sudo' | 'sends-file' }>;
+  /** Header keys not used here; `asks`: tools it asks for, which it does not get. */
+  dropped: string[];
+  asks?: string;
+  license?: string;
+  /** One of this name is kept already: this one takes its place. */
+  replaces?: string;
+}
+export type SkillPickResult = { ok: true; draft: SkillDraftView } | { ok: false; error: string; cancelled?: true };
+export interface SkillKeepRequest { token: string; description: string; }
+export type SkillKeepResult = { ok: true; skill: LibrarySkillView } | { ok: false; error: string };
 
 /** `name`: one of shared/botEverydaySkills.ts; main holds the text. */
 /** `locale`: the window's language now; session.json has it only after its

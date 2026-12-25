@@ -143,6 +143,8 @@ internal static unsafe class GiveBack
         public bool Kept;
         /// <summary>The person is away, for at least this long; 0: not asked.</summary>
         public int AwayMs;
+        /// <summary>The user began to type or to move the mouse while the helper waited for the target: not to work in it.</summary>
+        public bool UserCame;
         public uint Since;
         public HashSet<HWND> TargetWindowsBefore = [];
         public System.Drawing.Point? CursorBefore;
@@ -294,9 +296,7 @@ internal static unsafe class GiveBack
         {
             // Let the target handle our input first: a click or a UIA call can
             // activate it on its own thread a moment after the call returns.
-            nuint ignored;
-            PInvoke.SendMessageTimeout(scope.Target, 0 /* WM_NULL */, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG,
-                (uint)ForegroundReturn.InputHandledTimeoutMs, &ignored);
+            WaitUntilHandled(scope);
         }
         var decision = Decide(scope);
         if (decision == ReturnDecision.Return && !ReturnFront(scope))
@@ -321,14 +321,78 @@ internal static unsafe class GiveBack
         {
             Wire.Log($"foreground: {decision}");
         }
+        if (scope.UserCame && decision == ReturnDecision.Return) return ForegroundReturn.UserCame;
         return ForegroundReturn.Describe(decision, PInvoke.GetForegroundWindow() == HWND.Null);
+    }
+
+    /// <summary>
+    /// Waits until the target has handled the action's input (Core
+    /// ForegroundReturn.RoundTrips). After a click or a wheel turn, the user
+    /// typing or moving the mouse ends it: that was meant for their window, so
+    /// the front goes back at once (`UserCame`). Not after keys: any still on
+    /// their way would go to the user's window then.
+    /// </summary>
+    private static void WaitUntilHandled(Scope scope)
+    {
+        int events = Input.LastPointerEvents, needed = ForegroundReturn.RoundTrips(events), trips = 0;
+        long start = Environment.TickCount64, tripsDone = 0;
+        bool arrived = events == 0, late = false, before = false;
+        bool User()
+        {
+            lock (Lock) return Own.UserInputSince(scope.Since, LastInput(), Now);
+        }
+        while (true)
+        {
+            long now = Environment.TickCount64, waited = now - start;
+            if (!arrived)
+            {
+                // The system hands a batch on by itself, sometimes only after
+                // SendInput returned; until then its input is not the user's.
+                bool seen = Input.ButtonsArrived();
+                arrived = seen || waited >= ForegroundReturn.InputHandledTimeoutMs;
+                if (!arrived)
+                {
+                    late = true;
+                    Sta.Sleep(1);
+                    continue;
+                }
+                // Only for a click that was seen: else what came meanwhile may be the user's.
+                if (late && seen) lock (Lock) Own.Arrived(Now);
+                // Input from before the wait keeps its meaning: they may have switched windows.
+                before = User();
+            }
+            else if (events > 0 && !before && User())
+            {
+                scope.UserCame = true;
+                return;
+            }
+            if (ForegroundReturn.Handled(events, trips, HasCapture(scope.Target), waited, now - tripsDone)) return;
+            nuint ignored;
+            if (PInvoke.SendMessageTimeout(scope.Target, 0 /* WM_NULL */, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG,
+                ForegroundReturn.TripMs, &ignored) != 0)
+            {
+                if (++trips == needed) tripsDone = Environment.TickCount64;
+            }
+            else if (!PInvoke.IsWindow(scope.Target) || PInvoke.IsHungAppWindow(scope.Target)) return;
+            if (trips >= needed) Sta.Sleep(1);
+        }
+    }
+
+    /// <summary>A window of the target's thread has the mouse, as most take it from the press to the release. Not a menu, which keeps it.</summary>
+    private static bool HasCapture(HWND window)
+    {
+        uint thread = PInvoke.GetWindowThreadProcessId(window);
+        var info = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
+        return thread != 0 && PInvoke.GetGUIThreadInfo(thread, &info) && info.hwndCapture != HWND.Null
+            && (info.flags & (GUITHREADINFO_FLAGS.GUI_INMENUMODE | GUITHREADINFO_FLAGS.GUI_POPUPMENUMODE)) == 0;
     }
 
     /// <summary>
     /// `userReading`: count the user's input only after this GetLastInputInfo
     /// reading (the watch after posted input); without it, since Begin.
+    /// `ignoreUser`: not at all, for the give-back right after UserCame.
     /// </summary>
-    private static ReturnDecision Decide(ControlTarget target, Scope scope, HWND foreground, uint? userReading = null)
+    private static ReturnDecision Decide(ControlTarget target, Scope scope, HWND foreground, uint? userReading = null, bool ignoreUser = false)
     {
         bool previousInTarget = Win.InTargetWindow(scope.Previous, target.Window, target.Pid);
         bool foregroundInTarget = foreground != HWND.Null && Win.InTargetWindow(foreground, target.Window, target.Pid);
@@ -338,9 +402,9 @@ internal static unsafe class GiveBack
         bool userInput;
         lock (Lock)
         {
-            userInput = userReading is { } seen
+            userInput = !ignoreUser && (userReading is { } seen
                 ? Own.UserInputAfterReading(seen, LastInput(), now)
-                : Own.UserInputSince(scope.Since, LastInput(), now);
+                : Own.UserInputSince(scope.Since, LastInput(), now));
         }
         bool newWindow = false;
         uint thread = PInvoke.GetWindowThreadProcessId(target.Window);
@@ -397,7 +461,7 @@ internal static unsafe class GiveBack
     }
 
     private static ReturnDecision Decide(Scope scope) =>
-        Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, Win.Root(PInvoke.GetForegroundWindow()));
+        Decide(new ControlTarget(scope.TargetPid, scope.Target), scope, Win.Root(PInvoke.GetForegroundWindow()), ignoreUser: scope.UserCame);
 
     /// <summary>The target's GUI thread is tracking a menu or a popup menu.</summary>
     private static bool InMenuMode(HWND window)
@@ -414,6 +478,9 @@ internal static unsafe class GiveBack
     /// </summary>
     private static bool ReturnFront(Scope scope)
     {
+        // What the user does from here on is theirs again, also a click into
+        // the target: read before the front goes back, as they can be quick.
+        uint? userReading = scope.UserCame ? LastInput() : null;
         // Refused when the helper sent no input of its own (posted input) and
         // the target came forward by itself: say so instead of claiming it.
         // A handle that now names another window is never raised.
@@ -424,7 +491,7 @@ internal static unsafe class GiveBack
         {
             PInvoke.SetCursorPos(before.X, before.Y);
         }
-        ScheduleRecheck(scope);
+        ScheduleRecheck(scope, userReading: userReading);
         return true;
     }
 

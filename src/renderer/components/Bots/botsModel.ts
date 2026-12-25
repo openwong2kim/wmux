@@ -59,7 +59,7 @@ import type { FleetAttentionClass } from '../../stores/selectors/fleet';
 import type { RoomTimeline } from '../../stores/slices/roomSlice';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import type { BotTaskView } from '../../../shared/botTask';
-import { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds } from '../../../shared/botsWork';
+import { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds, skillToReadBot } from '../../../shared/botsWork';
 
 export { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds } from '../../../shared/botsWork';
 
@@ -173,6 +173,9 @@ export interface BotTreeRow {
   connectorCalls?: BotTaskView['connectorCalls'];
   /** Its task's reported PRs' checks (BotTaskView.prGrades). */
   prGrades?: BotTaskView['prGrades'];
+  /** What its worker acts on may be shown: its task is known and has no
+   *  signed-in connection. */
+  targets?: true;
 }
 
 /** A group chat the owner made (shared/botGroup.ts). */
@@ -444,13 +447,14 @@ export function openQuestionsBy(
 }
 
 /** The bot's live plan and open proposals, and what main asks for it in its
- *  1:1 (people it did not let ask it, changes in connected folders). Pure. */
+ *  1:1 (people it did not let ask it, changes in connected folders, a skill
+ *  to read). Pure. */
 export function openApprovalsBy(cards: readonly RoomCard[], botId: string): number {
   const live = livePlanIds(cards);
   let n = 0;
   for (const c of cards) {
     if (c.actor.kind === 'bot' && c.actor.botId === botId && awaitsApproval(c, live)) n += 1;
-    else if (isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === botId) n += 1;
+    else if ((isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === botId) || skillToReadBot(c) === botId) n += 1;
   }
   return n;
 }
@@ -540,6 +544,7 @@ export function botWorkerTree(
     ...(verificationOf(w.taskId) ? { verification: verificationOf(w.taskId) } : {}),
     ...(callsOf(w.taskId) ? { connectorCalls: callsOf(w.taskId) } : {}),
     ...(gradesOf(w.taskId) ? { prGrades: gradesOf(w.taskId) } : {}),
+    ...(w.taskId && tasks.some((task) => task.taskId === w.taskId && !task.signedIn) ? { targets: true as const } : {}),
   }));
   const seen = new Set(out.map((r) => r.workspaceId));
   const ended = tasks
@@ -562,6 +567,7 @@ export function botWorkerTree(
       ...(task.verification ? { verification: task.verification } : {}),
       ...(task.connectorCalls ? { connectorCalls: task.connectorCalls } : {}),
       ...(task.prGrades ? { prGrades: task.prGrades } : {}),
+      ...(task.signedIn ? {} : { targets: true as const }),
     });
   }
   const others: BotTreeRow[] = [];
@@ -640,7 +646,7 @@ export function buildBots(input: BotsInput): BotsModel {
     const inGroups = rooms
       .filter((r) => r.workspaceId === row.bot.workspaceId)
       .flatMap((r) => groupViewCards(input.cards.get(r.workspaceId) ?? [], r.group, input.threads)
-        .filter((c) => c.actor.kind === 'bot' && c.actor.botId === row.bot.id && !ownIds.has(c.id))
+        .filter((c) => ((c.actor.kind === 'bot' && c.actor.botId === row.bot.id) || skillToReadBot(c) === row.bot.id) && !ownIds.has(c.id))
         .map((card) => ({ card, conversationId: r.id })));
     const asked = [...own, ...inGroups.map((g) => g.card)];
     const openQuestions = openQuestionsBy(asked, row.bot.id, input.threads);
@@ -648,14 +654,15 @@ export function buildBots(input: BotsInput): BotsModel {
     // The row leads where the owner answers: its 1:1 while anything it
     // waits on is there, else the group holding the newest such card.
     const live = livePlanIds(asked);
-    const waits = (c: RoomCard): boolean => isOpenQuestion(c, input.threads) || awaitsApproval(c, live);
+    const waits = (c: RoomCard): boolean => isOpenQuestion(c, input.threads) || awaitsApproval(c, live) || skillToReadBot(c) === row.bot.id;
     const groupWait = own.some((c) => c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
       ? undefined
       : newestOf(inGroups.filter((g) => waits(g.card)));
-    const lastGroupPost = newestOf(inGroups);
+    const lastGroupPost = newestOf(inGroups.filter((g) => g.card.actor.kind === 'bot'));
     const ownId = botConversationId(row.bot.id);
     const waitsHere = (c: RoomCard): boolean => (c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
-      || (isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id);
+      || (isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id)
+      || skillToReadBot(c) === row.bot.id;
     const waiting = input.readOnly ? [] : [
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
       ...inGroups.filter((g) => waitsHere(g.card)),
