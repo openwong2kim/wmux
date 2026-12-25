@@ -55,6 +55,26 @@ async function until(met: () => boolean, ms = 20_000): Promise<void> {
   }
 }
 
+const anyCore = (() => { try { loadNativeTerminalCore('pty-v1'); return nativeCorePath(); } catch { return ''; } })();
+it.skipIf(!anyCore)('a closed pane does not keep its process running', async () => {
+  const script = path.join(dir, 'closes.cjs');
+  fs.writeFileSync(script, `
+const [core, conpty] = process.argv.slice(2);
+const { NativeTransport } = require(core);
+const pane = new NativeTransport(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], process.cwd(), { ...process.env }, 80, 24, () => {}, process.platform === 'win32' ? conpty : undefined);
+globalThis.pane = pane;
+setTimeout(() => { pane.close(); console.log('closed'); }, 500);
+`);
+  const child = spawn(process.execPath, [script, anyCore, conpty], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+  try {
+    await until(() => child.exitCode !== null, 20_000);
+    expect(out).toContain('closed');
+    expect(child.exitCode).toBe(0);
+  } finally { child.kill(); }
+}, 40_000);
+
 describe.skipIf(!core)('a pane moved to another process', () => {
   it('goes on with the same program, no output lost, and reports its exit', async () => {
     const opener = path.join(dir, 'opener.cjs');
