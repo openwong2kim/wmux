@@ -7283,6 +7283,8 @@ export const zh = {
   'hand.dialog.noDrive.no_agent': "输入（没有代理）",
   'hand.dialog.noDrive.bypass': "输入（跳过权限确认）",
   'hand.dialog.noDrive.pointer': "输入（无法接收输入的消息）",
+  'hand.dialog.noDrive.app': "输入（此机器人不可用）",
+  'hand.dialog.appsWhy': "其代理可以使用 {apps}，而此机器人没有。",
   'hand.dialog.noDrive.unchecked': "输入（无法检查其启动方式）",
   'hand.dialog.driveWarning': "“输入”级别的代理会做其自身权限允许的事。你可以随时从窗格标签收回。",
   'hand.dialog.submit': "交出",

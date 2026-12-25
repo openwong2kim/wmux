@@ -8223,6 +8223,8 @@ export const pl = {
   'hand.dialog.noDrive.no_agent': "Pisanie (brak agenta)",
   'hand.dialog.noDrive.bypass': "Pisanie (pomija pytania o zgodę)",
   'hand.dialog.noDrive.pointer': "Pisanie (nie przyjmie wpisanej wiadomości)",
+  'hand.dialog.noDrive.app': "Pisanie (nie dla tego bota)",
+  'hand.dialog.appsWhy': "Jego agent może używać {apps}, a ten bot nie.",
   'hand.dialog.noDrive.unchecked': "Pisanie (nie udało się sprawdzić uruchomienia)",
   'hand.dialog.driveWarning': "Agent przy Pisaniu robi to, na co pozwalają jego uprawnienia. Możesz go odebrać w każdej chwili z karty panelu.",
   'hand.dialog.submit': "Przekaż",

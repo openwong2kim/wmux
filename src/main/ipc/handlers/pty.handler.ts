@@ -64,6 +64,7 @@ import { withDaemonCreateRollback } from './daemonCreateRollback';
 import { getWorkspaceMirror } from '../../workspace/WorkspaceMirror';
 import { getWmuxDir } from '../../../daemon/config';
 import { everyConnectedFolder } from '../../factory/botStore';
+import { noteAppPane } from '../../connectors/appPanes';
 import { getWorkerGateways, watchWorkerGatewaySessions, workerGatewaySandbox, type WorkerGatewayOpen } from '../../connectors/workerGateway';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { resolveClaudeExecutable } from '../../claude/resolveClaudeExecutable';
@@ -1224,6 +1225,8 @@ export function registerPTYHandlers(
       const sessionId = `daemon-${randomUUID().slice(0, 8)}`;
       // The leases are this pane's: they end with its session.
       gateway?.open.bind(sessionId);
+      // Those it reaches with a key of the store.
+      if (botWorker) noteAppPane(sessionId, taskConnectors(botWorker).filter((c) => c.secrets.length > 0));
       logCwdResolution(sessionId, cwdResolution.incomingCwd, safeCwd, cwdResolution.source);
       // The bound accounts' vault values (accountVault.ts): spawn-only like
       // `secretEnv`, joined after the grant's folder check, which binds only a
