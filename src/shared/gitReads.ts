@@ -17,19 +17,25 @@ import { parseRawGitConfigList } from './taskGitRelay';
 /** Microsoft's build of git asks a virtual file system about the files whenever it reads the index. */
 const NO_VIRTUAL_FILES = ['-c', 'core.virtualFilesystem='] as const;
 
-/** `-c` settings of every such read. A patch also takes `--no-ext-diff --no-textconv`. */
-export const GIT_READ_SETTINGS: readonly string[] = [
+/**
+ * `-c` settings of a read that has looked at the repository's settings
+ * (programArgsIn), which name no virtual file system then. Nor do these: on
+ * Windows any git leaves the person's file system monitor off where one is
+ * named, an empty name included.
+ */
+export const GIT_KNOWN_READ_SETTINGS: readonly string[] = [
   '-c', 'core.fsmonitor=false',
   '-c', 'diff.external=',
   '-c', 'diff.submodule=short',
   '-c', 'log.showSignature=false',
   // `git diff` leaves the index as it is; GIT_OPTIONAL_LOCKS does that for `git status`.
   '-c', 'diff.autoRefreshIndex=false',
-  ...NO_VIRTUAL_FILES,
   // What is missing is not fetched by Microsoft's build either, which has two more ways to.
   '-c', 'core.virtualizeObjects=false',
   '-c', 'core.useGvfsHelper=false',
 ];
+/** `-c` settings of every other such read. A patch also takes `--no-ext-diff --no-textconv`. */
+export const GIT_READ_SETTINGS: readonly string[] = [...NO_VIRTUAL_FILES, ...GIT_KNOWN_READ_SETTINGS];
 
 /** For every such git, and the ones that `gh` and `glab` start: Microsoft's build runs no hook before and after the command. */
 export const NO_COMMAND_HOOKS: Readonly<Record<string, string>> = { COMMAND_HOOK_LOCK: 'true' };

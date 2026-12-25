@@ -80,6 +80,19 @@ const phoneDiff = async (cwd: string): Promise<string[] | null> => {
   return answer.ok ? [...answer.diff.patch.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]) : null;
 };
 
+/** Each git command that `run` starts, as git itself records it: its name, its arguments, and what it was given. */
+async function recorded(run: () => Promise<void>): Promise<Array<{ name?: string; argv: string; given: Record<string, string> }>> {
+  const records = fs.mkdtempSync(path.join(personal.dir, 'records-'));
+  setPersonal(`[trace2]\n\teventTarget = ${records.split(path.sep).join('/')}\n\tenvVars = COMMAND_HOOK_LOCK\n\tconfigParams = core.virtual*,core.usegvfshelper\n`);
+  await run();
+  setPersonal('');
+  return fs.readdirSync(records).map((file) => {
+    const events = fs.readFileSync(path.join(records, file), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { event: string; name: string; argv: string[]; param: string; value: string });
+    const { argv } = events.find((e) => e.event === 'start') ?? { argv: [] };
+    return { name: events.find((e) => e.event === 'cmd_name')?.name, argv: argv.join(' '), given: Object.fromEntries(events.filter((e) => e.event === 'def_param').map((e) => [e.param.toLowerCase(), e.value])) };
+  });
+}
+
 registerWorktreeHandlers();
 /** What the Git page asks about the repository's worktrees and merges. */
 const ofPage = async (channel: string, repo: string) => channels.get(channel)?.({}, repo);
@@ -340,6 +353,14 @@ describe('the branch and change counts of a pane\'s folder', () => {
     expect(ran()).toBe(true);
   });
 
+  /** Leaves a merge of `from` into `into` in the folder wmux makes for it, with conflicts or without. */
+  function mergeLeft(dir: string, into: string, from: string): void {
+    const folder = path.join(personal.dir, `.wmux-merge-${from}-${n}`);
+    git(dir, 'worktree', 'add', '-q', '--detach', folder, into);
+    try { git(folder, 'merge', '--no-commit', '--no-ff', from); } catch { /* one with conflicts ends with 1 */ }
+    git(folder, 'rev-parse', '--verify', 'MERGE_HEAD');
+  }
+
   /** Makes `dir` a partial clone that lacks the file `spec` names. */
   function without(dir: string, spec: string): void {
     git(dir, 'config', 'core.repositoryformatversion', '1');
@@ -402,37 +423,28 @@ describe('the branch and change counts of a pane\'s folder', () => {
     git(merging, 'switch', '-q', '-c', 'feat');
     git(merging, 'commit', '-q', '-am', 'feat');
     git(merging, 'switch', '-q', 'main');
-    git(merging, 'worktree', 'add', '-q', '--detach', path.join(personal.dir, '.wmux-merge-feat'), 'main');
-    git(path.join(personal.dir, '.wmux-merge-feat'), 'merge', '--no-commit', '--no-ff', 'feat');
-    git(cwds[1], 'worktree', 'add', '-q', '--detach', path.join(personal.dir, '.wmux-merge-main'), 'other');
-    plainly(path.join(personal.dir, '.wmux-merge-main'), ['merge', '--no-commit', '--no-ff', 'main']);
+    mergeLeft(merging, 'main', 'feat');
+    mergeLeft(cwds[1], 'other', 'main');
 
-    // Git keeps a record of each command.
-    const records = path.join(personal.dir, 'records');
-    fs.mkdirSync(records);
-    setPersonal(`[trace2]\n\teventTarget = ${records.split(path.sep).join('/')}\n\tenvVars = COMMAND_HOOK_LOCK\n\tconfigParams = core.virtual*,core.usegvfshelper\n`);
-    expect(await new MetadataCollector().getGitBranch(dir)).toBe('main');
-    expect(await counts(dir)).toMatchObject(RIGHT);
-    expect(await fleetCounts(dir)).toEqual(RIGHT);
-    expect(await page(dir)).toEqual({ ship: 1, row: 1, diff: ['changed.txt'] });
-    expect(await collisions(cwds)).toHaveLength(1);
-    expect(await detectRemote(dir, true)).toMatchObject({ host: 'localhost' });
-    expect(await ofPage(IPC.WORKTREE_LIST, dir)).toMatchObject({ ok: true, worktrees: expect.arrayContaining([expect.objectContaining({ merging: true, conflicts: 1 })]) });
-    expect(await ofPage(IPC.WORKTREE_MERGE_STATUS, dir)).toMatchObject({ ok: true, status: { phase: 'conflicted' } });
-    expect(await ofPage(IPC.WORKTREE_MERGE_STATUS, merging)).toMatchObject({ ok: true, status: { phase: 'clean', changedFiles: 1 } });
-    expect(await secretHooks.ensure(dir)).toMatchObject({ ok: true });
-    expect(await phoneDiff(dir)).toEqual(['changed.txt']);
-    expect(await new SessionGitController().read(dir)).toMatchObject({ branch: 'main' });
-    expect((await new PhoneGitReads(createGitRunner()).branches(dir, [])).branches).toHaveLength(2);
-    setPersonal('');
-
-    const commands = fs.readdirSync(records).map((file) => {
-      const events = fs.readFileSync(path.join(records, file), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { event: string; name: string; argv: string[]; param: string; value: string });
-      const { argv } = events.find((e) => e.event === 'start') ?? { argv: [] };
-      return { name: events.find((e) => e.event === 'cmd_name')?.name, argv: argv.join(' '), given: Object.fromEntries(events.filter((e) => e.event === 'def_param').map((e) => [e.param.toLowerCase(), e.value])) };
+    const commands = await recorded(async () => {
+      expect(await new MetadataCollector().getGitBranch(dir)).toBe('main');
+      expect(await counts(dir)).toMatchObject(RIGHT);
+      expect(await fleetCounts(dir)).toEqual(RIGHT);
+      expect(await page(dir)).toEqual({ ship: 1, row: 1, diff: ['changed.txt'] });
+      expect(await collisions(cwds)).toHaveLength(1);
+      expect(await detectRemote(dir, true)).toMatchObject({ host: 'localhost' });
+      expect(await ofPage(IPC.WORKTREE_LIST, dir)).toMatchObject({ ok: true, worktrees: expect.arrayContaining([expect.objectContaining({ merging: true, conflicts: 1 })]) });
+      expect(await ofPage(IPC.WORKTREE_MERGE_STATUS, dir)).toMatchObject({ ok: true, status: { phase: 'conflicted' } });
+      expect(await ofPage(IPC.WORKTREE_MERGE_STATUS, merging)).toMatchObject({ ok: true, status: { phase: 'clean', changedFiles: 1 } });
+      expect(await secretHooks.ensure(dir)).toMatchObject({ ok: true });
+      expect(await phoneDiff(dir)).toEqual(['changed.txt']);
+      expect(await new SessionGitController().read(dir)).toMatchObject({ branch: 'main' });
+      expect((await new PhoneGitReads(createGitRunner()).branches(dir, [])).branches).toHaveLength(2);
     });
     expect(commands.filter((c) => c.given.command_hook_lock !== 'true').map((c) => c.argv)).toEqual([]);
-    expect(commands.filter((c) => c.given['core.virtualfilesystem'] !== '').map((c) => c.argv)).toEqual([]);
+    // These have looked at the settings first; not the count of a merge, which only reads the index.
+    const looked = (c: { name?: string; argv: string }) => ['diff', 'merge-tree', 'status'].includes(c.name ?? '') && !c.argv.includes(' --cached ');
+    expect(commands.filter((c) => c.given['core.virtualfilesystem'] !== '' && !looked(c)).map((c) => c.argv)).toEqual([]);
     // These read names and the index, no object that could be missing (next test).
     const names = ['ls-files', 'remote', 'rev-parse', 'symbolic-ref', 'worktree'];
     expect(commands.filter((c) => !names.includes(c.name ?? '') && (c.given['core.virtualizeobjects'] !== 'false' || c.given['core.usegvfshelper'] !== 'false')).map((c) => c.argv)).toEqual([]);
@@ -442,9 +454,7 @@ describe('the branch and change counts of a pane\'s folder', () => {
   it('fetch nothing where even the commits are missing', async () => {
     const cwds = siblings('here\ntwo\n', 'there\ntwo\n');
     const [dir] = cwds;
-    const merging = path.join(personal.dir, `.wmux-merge-${n}`);
-    git(dir, 'worktree', 'add', '-q', '--detach', merging, 'main');
-    plainly(merging, ['-c', 'user.name=t', '-c', 'user.email=t@localhost', 'merge', '--no-commit', '--no-ff', 'other']);
+    mergeLeft(dir, 'main', 'other');
     for (const commit of ['HEAD~1', 'HEAD', 'other']) without(dir, commit);
     plainly(dir, ['log', '-1']);
     expect(ran()).toBe(true);
@@ -527,6 +537,16 @@ describe('the branch and change counts of a pane\'s folder', () => {
     ran();
     expect(await counts(dir)).toMatchObject(RIGHT);
     expect(ran()).toBe(false);
+  });
+
+  it('name no virtual file system where they know the settings: on Windows, git would leave a monitor off', async () => {
+    const dir = repository();
+    const commands = await recorded(async () => {
+      expect(await counts(dir)).toMatchObject(RIGHT);
+      expect(await shipStatus(dir)).toMatchObject({ dirty: 1 });
+    });
+    const named = (name: string) => [...new Set(commands.filter((c) => c.name === name).map((c) => c.given['core.virtualfilesystem']))];
+    expect([named('config'), named('status'), named('diff')]).toEqual([[''], [undefined], [undefined]]);
   });
 
   it('keep the filters of the person\'s own settings', async () => {

@@ -1,7 +1,7 @@
 import { execFile, type ExecFileOptions } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolveExecutable } from '../../shared/exeSearch';
-import { GIT_READ_ENV, GIT_READ_SETTINGS, NO_COMMAND_HOOKS, programArgsIn } from '../../shared/gitReads';
+import { GIT_KNOWN_READ_SETTINGS, GIT_READ_ENV, GIT_READ_SETTINGS, NO_COMMAND_HOOKS, programArgsIn } from '../../shared/gitReads';
 import { within } from '../pty/gitContextWatch';
 import { networkRepoRefusal } from '../pty/networkRepo';
 
@@ -38,11 +38,11 @@ async function checkFolder(cmd: string, { cwd, requested }: PaneFolderOptions): 
  * (gitReads.ts), and like the git that gh runs it uses a bare repository only
  * where it is named.
  */
-export async function execInPaneFolder(cmd: string, args: string[], opts: PaneFolderOptions): Promise<{ stdout: string }> {
+export async function execInPaneFolder(cmd: string, args: string[], opts: PaneFolderOptions, settings = GIT_READ_SETTINGS): Promise<{ stdout: string }> {
   await checkFolder(cmd, opts);
   const env = { ...(opts.env ?? process.env) };
   if (cmd === 'git') {
-    args = [...GIT_READ_SETTINGS, '-c', BARE.join('='), ...args];
+    args = [...settings, '-c', BARE.join('='), ...args];
     Object.assign(env, GIT_READ_ENV);
   } else {
     const n = Number(env.GIT_CONFIG_COUNT) || 0;
@@ -64,5 +64,5 @@ export async function readFilesInPaneFolder(cmd: string, args: string[], opts: P
   const look = programArgsIn(opts.cwd, async (a) => (await execInPaneFolder(cmd, a, opts)).stdout).catch((err: unknown) => { failure = err; });
   const programs = await within(look, SETTINGS_TIMEOUT_MS);
   if (!programs) throw failure;
-  return execInPaneFolder(cmd, [...programs, ...args], opts);
+  return execInPaneFolder(cmd, [...programs, ...args], opts, GIT_KNOWN_READ_SETTINGS);
 }
