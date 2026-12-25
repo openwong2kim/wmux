@@ -86,7 +86,7 @@ async function binRoom(root: string, volumeMb: number, deps: WindowsTrashDeps): 
 }
 
 /** By volume, for the files of one call. */
-const rooms = new Map<string, { at: number; room: Promise<number> }>();
+const known = new Map<string, { at: number; limit: Promise<number> }>();
 const ROOM_MS = 10_000;
 
 /** Whether Windows' Recycle Bin takes `abs`, rather than deleting it. `before`
@@ -101,11 +101,11 @@ export async function recycleBinTakes(abs: string, before?: () => Promise<void> 
       else if (st.size <= BigInt(MB) && bytes >= 100 * MB) room = MB;
       // Another volume mounted in a folder has a bin of its own.
       else if (st.dev === top.dev) {
-        const kept = deps === windowsDeps ? rooms.get(root) : undefined;
-        const entry = kept && Date.now() - kept.at < ROOM_MS ? kept : { at: Date.now(), room: binRoom(root, bytes / MB, deps) };
-        rooms.set(root, entry);
-        entry.room.catch(() => rooms.delete(root));
-        room = await entry.room;
+        const kept = deps === windowsDeps ? known.get(root) : undefined;
+        const entry = kept && Date.now() - kept.at < ROOM_MS ? kept : { at: Date.now(), limit: binRoom(root, bytes / MB, deps) };
+        known.set(root, entry);
+        entry.limit.catch(() => known.delete(root));
+        room = await entry.limit;
       }
     }
   } catch {
