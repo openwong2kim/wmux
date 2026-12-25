@@ -44,7 +44,7 @@ export function savedElsewhere(wmuxDir: string, botId: string): SavedElsewhere[]
     ...(getRoutineStore()?.list(botId) ?? []).map((r) => ({ kind: 'routine' as const, title: r.title, texts: [r.title, r.prompt] })),
     ...(getBotWorkItemStore()?.read(botId)?.items ?? []).filter((i) => isOpenWorkItemStatus(i.status)).map((i) => ({ kind: 'item' as const, title: i.title, texts: itemTexts(i) })),
   ];
-  return all.filter((x) => getSavedFrom(wmuxDir).of(botId, x.texts) !== null);
+  return all.filter((x) => getSavedFrom(wmuxDir).folders(botId, x.texts) !== null);
 }
 
 /** Every text a bot has saved and can be given again. */

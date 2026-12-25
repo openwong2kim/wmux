@@ -158,7 +158,8 @@ export class SavedFrom {
   }
 
   /** Where these texts come from, for whoever is given them; null: from no
-   *  folder, as far as it is known. */
+   *  folder, as far as it is known. One the owner said is not private is named
+   *  too: whoever has it follows, should they take that back. */
   of(botId: string, texts: readonly string[]): string[] | null {
     if (texts.length === 0) return null;
     const d = this.load();
@@ -167,11 +168,17 @@ export class SavedFrom {
     for (const t of texts) {
       const key = hashOf(t);
       const e = d.get(botId)?.get(key);
-      if (!e || e.notPrivate) continue;
+      if (!e) continue;
       if (foldersIn(e).length > 0) out.add(savedTextOrigin(botId, key));
-      for (const o of e.from) if (parseSavedTextOrigin(o) && this.foldersOf(o)) out.add(o);
+      if (!e.notPrivate) for (const o of e.from) if (parseSavedTextOrigin(o)) out.add(o);
     }
     return out.size > 0 ? [...out] : null;
+  }
+
+  /** The folders behind them, as things stand now; null: none. */
+  folders(botId: string, texts: readonly string[]): string[] | null {
+    const from = this.of(botId, texts)?.flatMap((o) => (parseSavedTextOrigin(o) ? this.foldersOf(o) ?? [] : [o])) ?? [];
+    return from.length > 0 ? [...new Set(from)] : null;
   }
 
   /** The owner says these texts are not private, or takes that back. False: it

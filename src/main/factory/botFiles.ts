@@ -28,7 +28,7 @@ import { keepOwnersVersion } from './botFileCopies';
 import type { BotFileRecords, WriteEnd } from './botFileRecords';
 import { checkBotFolderPath, type BotFolderCheck, type BotFolderDeps } from './botFolderPath';
 import { evaluateBotRepoRead } from './botRepoRead';
-import { foldersOfWords, conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal, noteConversationSaved } from './conversationMarks';
+import { conversationNoted, foldersOfWords, conversationMaybeSignedIn, markConversationSaved, noteMarkRefusal, signedInRefusal, noteConversationSaved } from './conversationMarks';
 import { runningRoutineWake, runningWakeWrites, type WakeWrites } from './wakeTaint';
 import { keepBeforeCommand } from './botCommandChanges';
 
@@ -462,7 +462,7 @@ export async function settleBotCommand(d: BotExecDecision, raw: unknown, ctx: Bo
   }
   // A program the owner allowed may read any file of the folder, as below.
   if (!(await noteFrom(ctx, d.layer === 'rule' ? [ctx.folder] : readBy(commands, ctx)))) return refuse(MARK_FAILED);
-  if (outputs.length > 0 && foldersOfWords(ctx.botId)) {
+  if (outputs.length > 0 && conversationNoted(ctx.botId, 'connectedRead')) {
     return refuse('this conversation has read in a folder the owner connected, and wmux keeps where a file\'s words come from only for Write and Edit; save it with Write');
   }
   if (d.layer === 'rule') return !wholeMarks(ctx) || (await mark(ctx)) ? d : refuse(MARK_FAILED);

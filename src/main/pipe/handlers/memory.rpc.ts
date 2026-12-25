@@ -67,7 +67,7 @@ import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerA
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
 import { expireRemovedNotes, readRemovedNotes, removedTexts } from '../../factory/botMemoryRemoved';
-import { foldersOfOrigins, noteFoldersShown, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { noteFoldersShown, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
 import { getSavedFrom, savingFromConversation, setKeptTexts } from '../../factory/savedFrom';
 import { savedElsewhere, savedTextsOf } from '../../factory/rememberedTexts';
 import { sameRequestBefore } from '../../factory/earlierRuns';
@@ -380,8 +380,8 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
   ipcMain.handle(SAVED_FROM_IPC.read, async (e, req: unknown) => {
     const r = savedFrom(e, req);
     if (!r) return { ok: false };
-    const from = getSavedFrom(r.dir).of(r.botId, r.texts);
-    return { ok: true, folders: from ? foldersOfOrigins(from).filter((f) => f !== UNKNOWN_FOLDER).map((f) => homeShortPath(f, os.homedir())) : null };
+    const from = getSavedFrom(r.dir).folders(r.botId, r.texts);
+    return { ok: true, folders: from ? from.filter((f) => f !== UNKNOWN_FOLDER).map((f) => homeShortPath(f, os.homedir())) : null };
   });
   ipcMain.handle(SAVED_FROM_IPC.set, async (e, req: unknown) => {
     const r = savedFrom(e, req);

@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __resetConversationMarksForTesting, cardMarksOf, conversationFolders, conversationRemembers, foldersOfOrigins, foldersOfWords, noteFoldersShown, noteWordsShown, setSavedTextFolders, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksOf, conversationFolders, conversationNoted, conversationRemembers, foldersOfOrigins, foldersOfWords, noteFoldersShown, noteWordsShown, setSavedTextFolders, startConversation } from '../conversationMarks';
 import { SAVED_FROM_MAX, SavedFrom, setKeptTexts } from '../savedFrom';
 
 const BOT = 'bot-0000000a';
@@ -24,9 +24,9 @@ describe('SavedFrom', () => {
     expect(fs.existsSync(file())).toBe(false);
     expect(s.saving(BOT, 'Acme owes 82,000', ['/docs/Bills'])).toBe(true);
     const later = new SavedFrom(dir);
-    expect(later.of(BOT, ['tea at four'])).toBeNull();
+    expect(later.folders(BOT, ['tea at four'])).toBeNull();
     expect(folders(later, ...['tea at four', ' Acme owes 82,000\n'])).toEqual(['/docs/Bills']);
-    expect(later.of('bot-0000000b', ['Acme owes 82,000'])).toBeNull();
+    expect(later.folders('bot-0000000b', ['Acme owes 82,000'])).toBeNull();
     // Put in order as it was stored.
     expect(folders(later, ...['Acme  owes\r\n82,000'])).toEqual(['/docs/Bills']);
     // Its text is not in the record.
@@ -56,17 +56,27 @@ describe('SavedFrom', () => {
     const follow = ['tea at four', 'cake at five', 'tea at six'];
     expect(s.setPrivate(BOT, ['bills are in Bills'], false)).toBe(true);
     const after = new SavedFrom(dir);
-    expect(follow.map((t) => after.of(BOT, [t]))).toEqual([null, null, null]);
+    expect(follow.map((t) => after.folders(BOT, [t]))).toEqual([null, null, null]);
     expect(folders(after, 'both')).toEqual(['/docs/Letters']);
     expect(folders(after, 'seen again')).toEqual(['/docs/Bills']);
-    // Saved now, from what is not private any more: not private either.
-    after.saving(BOT, 'juice at one', bills);
-    expect(after.of(BOT, ['juice at one'])).toBeNull();
+    // Saved now, by a conversation given what is not private any more: not private either.
+    setSavedTextFolders((o) => after.foldersOf(o));
+    startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+    noteFoldersShown(BOT, after.of(BOT, ['bills are in Bills']) ?? []);
+    expect([conversationNoted(BOT, 'connectedRead'), conversationFolders(BOT)]).toEqual([false, []]);
+    const card = cardMarksOf(BOT);
+    after.saving(BOT, 'juice at one', foldersOfWords(BOT));
+    expect(after.folders(BOT, ['juice at one'])).toBeNull();
     // A folder it comes from since the press is not lost with the Undo.
     after.saving(BOT, 'cake at five', ['/docs/Taxes']);
     expect(after.setPrivate(BOT, ['bills are in Bills'], true)).toBe(true);
     expect(follow.map((t) => folders(after, t))).toEqual([['/docs/Bills'], ['/docs/Taxes', '/docs/Bills'], ['/docs/Bills']]);
     expect(folders(after, 'juice at one')).toEqual(['/docs/Bills']);
+    // What it posted meanwhile as well.
+    startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+    noteWordsShown(BOT, card);
+    expect(conversationFolders(BOT)).toEqual(['/docs/Bills']);
+    __resetConversationMarksForTesting();
   });
 
   it('the owner\'s word on a note reaches what was posted from it: a card read in the next conversation brings the folder no more', () => {
@@ -81,7 +91,7 @@ describe('SavedFrom', () => {
       const next = () => {
         startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
         noteWordsShown(BOT, card);
-        return [conversationFolders(BOT), conversationRemembers(BOT), foldersOfWords(BOT) !== null];
+        return [conversationFolders(BOT), conversationRemembers(BOT), conversationNoted(BOT, 'connectedRead')];
       };
       expect(next()).toEqual([['/docs/Bills'], true, true]);
       s.setPrivate(BOT, ['bills are in Bills'], false);
@@ -133,10 +143,10 @@ describe('SavedFrom', () => {
     s.saving(BOT, 'bills are in Bills', ['/docs/Bills']);
     s.saving(BOT, 'letters are in Letters', ['/docs/Letters']);
     expect(s.setPrivate(BOT, ['bills are in Bills'], false)).toBe(true);
-    expect(new SavedFrom(dir).of(BOT, ['bills are in Bills'])).toBeNull();
+    expect(new SavedFrom(dir).folders(BOT, ['bills are in Bills'])).toBeNull();
     // Saved again as it is: the owner's word stands.
     expect(s.saving(BOT, 'bills are in Bills', ['/docs/Bills'])).toBe(true);
-    expect(s.of(BOT, ['bills are in Bills'])).toBeNull();
+    expect(s.folders(BOT, ['bills are in Bills'])).toBeNull();
     // Joined by the tidy-up: the folders of both, whatever was said of one.
     expect(s.saving(BOT, 'bills and letters', null, ['bills are in Bills', 'letters are in Letters'])).toBe(true);
     expect(folders(s, ...['bills and letters'])).toEqual(['/docs/Bills', '/docs/Letters']);
@@ -150,7 +160,7 @@ describe('SavedFrom', () => {
     fs.writeFileSync(file(), '{"version":9}');
     const s = new SavedFrom(dir);
     expect(s.of(BOT, ['x'])).toEqual(['?']);
-    expect(s.of(BOT, [])).toBeNull();
+    expect(s.folders(BOT, [])).toBeNull();
     expect(s.saving(BOT, 'x', ['/docs'])).toBe(false);
     expect(s.saving(BOT, 'x', null)).toBe(true);
     expect(s.setPrivate(BOT, ['x'], false)).toBe(false);
@@ -178,6 +188,6 @@ describe('SavedFrom', () => {
     expect(count()).toBe(SAVED_FROM_MAX);
     for (const t of ['the job', 'gone, but named', 'follows', 'new', 'newer']) expect(folders(s, t), t).toEqual(['/docs']);
     s.keepOnly(() => false);
-    expect(new SavedFrom(dir).of(BOT, ['new'])).toBeNull();
+    expect(new SavedFrom(dir).folders(BOT, ['new'])).toBeNull();
   });
 });

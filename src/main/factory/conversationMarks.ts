@@ -312,9 +312,11 @@ export function conversationFolders(botId: string): string[] {
 }
 
 /** Where its words come from, for a record that goes with them
- *  (LedgerDispatch.readFolders); null: from no folder. */
+ *  (LedgerDispatch.readFolders); null: from no folder. A saved text is named
+ *  also while the owner says it is not private: they may take that back. What
+ *  decides something asks conversationNoted. */
 export function foldersOfWords(botId: string): string[] | null {
-  return conversationNoted(botId, 'connectedRead') ? sanitizeConversationFolders(originsOf(botId)) ?? null : null;
+  return notesOf(botId).get(botId)?.has('connectedRead') ? sanitizeConversationFolders(originsOf(botId)) ?? null : null;
 }
 
 /** The same for its saved record. */
