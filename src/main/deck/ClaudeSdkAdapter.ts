@@ -585,6 +585,9 @@ export function botDisallowedTools(granted: readonly string[]): string[] {
 }
 
 const DEFAULT_MAX_TURNS = 48;
+/** How long a stopped turn's claude has to end by itself; then the SDK ends
+ *  it: its input closed, and killed when it is still there after that. */
+export const STOP_GRACE_MS = 5_000;
 
 /**
  * Resolve the wmux MCP stdio bundle the brain mounts. Mirrors
@@ -664,6 +667,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  so the flag lives here, not in the retry loop. */
   private _contextInjected = false;
   private _active: SdkQueryHandle | null = null;
+  /** Ends the running turn's claude. */
+  private _end: AbortController | null = null;
   /** The running turn's open input, when it takes messages. */
   private _input: OpenInput | null = null;
   /** See BrainAdapter.resumeAt. */
@@ -1507,6 +1512,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const resumingUnvalidated = this._resumeUnvalidated && !!this._sessionId;
       const state = createNormalizeState();
       state.sessionId = this._sessionId;
+      const end = new AbortController();
       let handle: SdkQueryHandle;
       let input: OpenInput | null = null;
       const resumedAt = this._sessionId ? this._resumeAt : null;
@@ -1559,6 +1565,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
             return;
           }
         }
+        options.abortController = end;
         // Photos (bots): a fresh one-message iterable each attempt.
         const images = this.bot ? sendOpts?.images ?? [] : [];
         input = this.bot && sendOpts?.addable ? new OpenInput(userMessage(prompt, images)) : null;
@@ -1579,6 +1586,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         return;
       }
       this._active = handle;
+      this._end = end;
       let opened = false;
       let calledTool = false;
       let retryAtEnd = false;
@@ -1588,7 +1596,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       let retryWithoutExec = false;
       // A dead saved session is retried fresh first: only a fresh start that
       // still fails before init is put down to the sandbox.
-      const execStartFailed = (): boolean => this._turnExec && !execFellBack && !sawInit && !yielded && !(resumingUnvalidated && attempt === 0);
+      // A stopped turn is no failed start: it is not run again, and neither
+      // the saved conversation nor the sandbox is given up for it.
+      const stopped = (): boolean => this._disposed || this._stops !== stops;
+      const execStartFailed = (): boolean => !stopped() && this._turnExec && !execFellBack && !sawInit && !yielded && !(resumingUnvalidated && attempt === 0);
       // A bot turn that cannot reach its wmux tools ends in an error, never
       // a silent success (botToolGuard.ts).
       const guard = this.bot ? new BotToolGuard(this.allowedTools) : null;
@@ -1631,7 +1642,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
             // first attempt against an unvalidated disk id → treat the id as
             // dead and swallow the error in favor of a fresh retry.
             // (Not the tool guard's error: that one is about the MCP server.)
-            if (ev.type === 'error' && resumingUnvalidated && attempt === 0 && !yielded && !noTools) {
+            if (ev.type === 'error' && !stopped() && resumingUnvalidated && attempt === 0 && !yielded && !noTools) {
               retryFresh = true;
               break outer;
             }
@@ -1690,14 +1701,21 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       } catch (err) {
         if (execStartFailed()) {
           retryWithoutExec = true;
-        } else if (resumingUnvalidated && attempt === 0 && !yielded) {
+        } else if (!stopped() && resumingUnvalidated && attempt === 0 && !yielded) {
           retryFresh = true;
           this.dropSeededResume('stream threw', err);
         } else {
+          // Ended by force (STOP_GRACE_MS): the next message goes on from what
+          // claude has saved of it, or on a new one when that cannot be read.
+          if (stopped() && sawInit && state.sessionId && state.sessionId !== this._sessionId) {
+            this._sessionId = state.sessionId;
+            this._resumeUnvalidated = true;
+          }
           yield { type: 'error', message: err instanceof Error ? err.message : String(err) };
         }
       } finally {
         if (this._active === handle) this._active = null;
+        if (this._end === end) this._end = null;
         if (input) {
           if (this._input === input) this._input = null;
           await input.end();
@@ -1768,6 +1786,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   interrupt(): void {
     this._stops++;
     const h = this._active;
+    const end = this._end;
+    // The interrupt is only a request, and one that hangs does not read it.
+    // Nothing to end when the turn is over by then.
+    if (end) setTimeout(() => end.abort(), STOP_GRACE_MS).unref();
     if (h?.interrupt) {
       try {
         // interrupt() may reject asynchronously (e.g. subprocess already
@@ -1786,6 +1808,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     this.interrupt();
     this._input?.kill();
     this._active = null;
+    this._end = null;
     this.disposeHandoff();
     // A dead brain's token must not be replayable by a later process.
     revokeCommanderToken(this._commanderToken);
