@@ -21,7 +21,11 @@ export const PATTERN_MAX_REPEATS = 32;
 export const PATTERN_MAX_COUNT = 1000;
 /** Most ways the repeats of one pattern may divide a full row: a run two of them share, and some short repeats beside it. */
 const WAYS_MAX = 100 * 16 * 1024;
-/** No row the readers match is longer: the detector's buffer cut (AgentDetector MAX_BUFFER). */
+/**
+ * The detector's buffer cut (AgentDetector MAX_BUFFER): the longest row the
+ * readers match, but for one that holds an unfinished OSC, which the detector
+ * keeps up to 4 KB longer. Such a row costs up to 1.6 times as much.
+ */
 export const ROW_MAX_LENGTH = 16 * 1024;
 
 type Node =
@@ -243,8 +247,10 @@ function edgesOf(source: string): string[] {
  * pair on one path through the pattern multiplies the work by the length they
  * can share; `ways` is the most that comes to on one path, over a full row.
  * `after`: the repeats further on, each reading its own run once per division.
+ * `ends`: what to end a row with so that it is refused: NUL, and for each part
+ * that takes NUL (`[^z]`) a character it does not take.
  */
-function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: string; run: string; after: () => { way: string; run: string }[] }[] } {
+function sharedRuns(source: string, flags = ''): { ways: number; ends: string[]; runs: { lead: string; run: string; after: () => { way: string; run: string }[] }[] } {
   const all = places(source);
   const edges = edgesOf(source);
   const sets = new Map<string, ReadonlySet<string>>();
@@ -287,7 +293,10 @@ function sharedRuns(source: string, flags = ''): { ways: number; runs: { lead: s
       runs.push({ lead: from.lead, run: run || [...shared][0], after });
     }
   });
-  return { ways: Math.max(...ways), runs };
+  const leastTaken = [...mostTaken].reverse();
+  const ends = new Set(['\u0000']);
+  for (const set of texts.map(setOf)) if (set.has('\u0000')) ends.add(leastTaken.find((ch) => !set.has(ch)) ?? '\u0000');
+  return { ways: Math.max(...ways), ends: [...ends], runs };
 }
 
 /** The text read from one place to a later one when every step on the way can be read by `pick`, or null. */
@@ -332,18 +341,18 @@ function* repeatsOf(branches: Node[][], lead = ''): Generator<{ lead: string; pu
  * Rows of `length` characters on which the pattern works hardest: up to each
  * repeat and then a long run of what it takes, the run alone, the way in over
  * and over, the runs two repeats share, and half a row of such a run followed by
- * what a later repeat takes. Each is ended by a character no rule takes.
+ * what a later repeat takes. Each is ended by a character the pattern should not take.
  */
 export function worstRows(source: string, flags = '', length = ROW_MAX_LENGTH): string[] {
   const rows = new Set<string>();
-  const end = '\u0000';
-  const add = (row: string): void => { rows.add(row.slice(0, length - 1) + end); };
+  const { ends, runs } = sharedRuns(source, flags);
+  const add = (row: string): void => { for (const end of ends) rows.add(row.slice(0, length - 1) + end); };
   for (const { lead, pump } of repeatsOf(parse(source))) {
     add(lead + pump.repeat(length));
     add(pump.repeat(length));
     add((lead + pump).repeat(Math.ceil(length / (lead.length + 1))));
   }
-  for (const { lead, run, after } of sharedRuns(source, flags).runs) {
+  for (const { lead, run, after } of runs) {
     add(lead + run.repeat(length));
     add(run.repeat(length));
     for (const next of after()) add(lead + run.repeat(Math.floor(length / 2 / run.length)) + next.way + next.run.repeat(length));

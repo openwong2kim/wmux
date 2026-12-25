@@ -94,6 +94,9 @@ describe('patternProblem', () => {
     // Not tied to the start of the row, so every character may be where it begins.
     ['\\s*\\s*y', 'has too many repeats that can take the same text'],
     ['[ab]{1,2}'.repeat(50), 'has too many repeats that can take the same text'],
+    ['^x[ab]*b[ab]*b[ab]*y$', 'has too many repeats that can take the same text'],
+    ['^x(?<=x)a*a*a*y$', 'has too many repeats that can take the same text'],
+    ['^xa*a*a*[^z]$', 'has too many repeats that can take the same text'],
     ['x'.repeat(600), 'must be 1 to 512 characters'],
     ['', 'must be 1 to 512 characters'],
     ['a(', 'is not a valid pattern'],
@@ -123,6 +126,7 @@ describe('patternProblem', () => {
     ['one repeat tried from every character', '[ab]+c', '[ab]c'],
     ['two that share a character', '^[ax]*[Ax]*y', '^[ax]*[AX]*y'],
     ['two that share the text between them', '^[ab1]*ab[Aab]*y', '^[ab1]*ab[A]*y'],
+    ['two that share before a class that takes nearly anything', '^xa*a*[^z]$', '^xa*b*[^z]$'],
     ['two that share, and one behind them with a run of its own', '^a*a*;(?:[^!]*A0|[^!]*B1|[^!]*C2)', '^a*b*;(?:[^!]*A0|[^!]*B1|[^!]*C2)'],
   ])('builds rows that make an allowed but slow pattern show it: %s', (_name, slow, quick) => {
     expect(patternProblem(slow)).toBeNull();
