@@ -24,6 +24,7 @@ import { promptPattern, type PromptReadyRuleId } from '../../shared/screenRules/
 import { spinnerPattern, type SpinnerRuleId } from '../../shared/screenRules/spinner';
 import { identityPattern, type IdentityRuleId } from '../../shared/screenRules/identity';
 import { approvalPattern, type ApprovalRuleId } from '../../shared/screenRules/approval';
+import { onScreenRulesChanged, screenRulesUpdated } from '../../shared/screenRules/update';
 export type { AgentSlug };
 export { agentDisplayToSlug } from '../../shared/agentIdentity';
 
@@ -813,12 +814,17 @@ export function advanceHintTail(state: HintTail, data: string): { probe: string;
   };
 }
 /** The profiles with an approvalReady question, its patterns compiled global once. */
-const READY_PROFILES = AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
-  ? [ap.approvalReady, ...(ap.approvalReady.also ?? [])].map(({ question, end }, i) => ({
-    // What arms: the profile's slug for its first question, then one key per further question.
-    key: i === 0 ? ap.slug : `${ap.slug}:${i}`, slug: ap.slug, question: globalRegExp(question), end: globalRegExp(end),
-  }))
-  : []));
+let READY_PROFILES = readyProfiles();
+// The global copies are made from the rules, so they follow a rules update.
+onScreenRulesChanged(() => { READY_PROFILES = readyProfiles(); });
+function readyProfiles(): { key: string; slug: AgentSlug; question: RegExp; end: RegExp }[] {
+  return AGENT_PATTERNS.flatMap((ap) => (ap.approvalReady
+    ? [ap.approvalReady, ...(ap.approvalReady.also ?? [])].map(({ question, end }, i) => ({
+      // What arms: the profile's slug for its first question, then one key per further question.
+      key: i === 0 ? ap.slug : `${ap.slug}:${i}`, slug: ap.slug, question: globalRegExp(question), end: globalRegExp(end),
+    }))
+    : []));
+}
 
 /**
  * For the native scan's hint tail: a suffix of each match of readHints' hint
@@ -1530,7 +1536,8 @@ export class AgentDetector {
   // A `frameTail` match waiting for its frame to end with nothing drawn after it.
   private frameTail: AgentEvent & { value: string; rule: DetectorRuleId; label: string } | null = null;
   // The native row scan, while it works (agentDetectorNative.ts).
-  private lineScan: LineScanHandle | null = openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS, [...HINT_FINALS]);
+  private lineScan: LineScanHandle | null = screenRulesUpdated() ? null
+    : openLineScanner([...GATE_HINTS], SCAN_PATTERN_HINTS, [...HINT_FINALS]);
   // Inside feedOutput's native row loop. A callback that resets the launch
   // evidence there empties lineBuffer, but the loop goes on over the read it
   // took and stores what is left after it, as the TS loop does; so the
@@ -1915,6 +1922,9 @@ export class AgentDetector {
 
   private feedOutput(data: string): void {
     if (!data) return;
+    // The native scan skips rows by the bundled rules' fixed words, which an
+    // updated rule need not hold: with one in force every row is read here.
+    if (this.lineScan && !this.inScanLoop && screenRulesUpdated()) this.lineScan = null;
     // The read reaches the native scan once, for its hint tail and for its
     // rows (unless this read is fed from inside the scan's own row loop, by
     // a callback: the TS split reads that one). Only the scanner's own errors

@@ -1,0 +1,224 @@
+// Updating screen rules: only a whole, signed, newer and harmless update gets
+// in, and everything else leaves the rules in force as they were.
+import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentDetector } from '../../../main/pty/AgentDetector';
+import { APPROVAL_RULES, approvalPattern } from '../approval';
+import { SCREEN_RULES_KEYS, SCREEN_RULES_URL } from '../remote';
+import {
+  fetchScreenRules, followScreenRules, loadScreenRules, patternsAreFast, SCREEN_RULES_FILE_NAME, SIGNED_MAX_BYTES, signedBytes, startScreenRulesFetch, verifySignedScreenRules,
+} from '../signedUpdate';
+import { SCREEN_RULES_FILE } from '../table';
+import { applyScreenRules, parseScreenRulesUpdate, screenRulesRevision, screenRulesUpdated, updatable, type ScreenRulesUpdate } from '../update';
+
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const KEYS = { test: (publicKey.export({ format: 'jwk' }) as { x: string }).x };
+const BUNDLED = SCREEN_RULES_FILE.revision;
+const RULE = 'approval/codex.line.runCommand';
+const NEW_ROW = 'Shall I run the following command?';
+const NEW_RULE = { pattern: '^\\s*Shall I run the following command\\?\\s*$', match: [NEW_ROW], skip: ['Would you like'] };
+const updateOf = (revision = BUNDLED + 1, rules: ScreenRulesUpdate['rules'] = { [RULE]: NEW_RULE }): ScreenRulesUpdate => ({ schema: 1, revision, rules });
+const signedText = (update: unknown, key: KeyObject = privateKey, id = 'test'): string => {
+  const payload = JSON.stringify(update);
+  return JSON.stringify({ key: id, signature: sign(null, signedBytes(payload), key).toString('base64'), payload });
+};
+
+let dir: string;
+const file = () => path.join(dir, SCREEN_RULES_FILE_NAME);
+const log = vi.fn();
+const options = () => ({ dir, log, keys: KEYS });
+
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'screen-rules-')); log.mockClear(); });
+afterEach(() => { applyScreenRules(null); fs.rmSync(dir, { recursive: true, force: true }); });
+
+describe('remote updates', () => {
+  it('are off: no key, no address, and so nothing read, watched or asked for', async () => {
+    expect(SCREEN_RULES_KEYS).toEqual({});
+    expect(SCREEN_RULES_URL).toBeNull();
+    fs.writeFileSync(file(), signedText(updateOf()));
+    const watch = vi.spyOn(fs, 'watchFile');
+    const read = vi.spyOn(fs, 'readFileSync');
+    const ask = vi.fn();
+    vi.useFakeTimers();
+    try {
+      followScreenRules({ dir, log })();
+      startScreenRulesFetch({ dir, log, fetch: ask })();
+      startScreenRulesFetch({ dir, log, fetch: ask, url: 'https://example.test/rules' });
+      startScreenRulesFetch({ ...options(), fetch: ask });
+      await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+      expect(watch).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+      expect(ask).not.toHaveBeenCalled();
+      expect(screenRulesUpdated()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe('a signed update', () => {
+  it('is taken from a listed key only, and only as it was signed', () => {
+    const good = signedText(updateOf());
+    expect(verifySignedScreenRules(good, KEYS)).toMatchObject({ ok: true });
+    const other = generateKeyPairSync('ed25519').privateKey;
+    const parts = JSON.parse(good) as { key: string; signature: string; payload: string };
+    const cases: Array<[string, string]> = [
+      [signedText(updateOf(), other), 'has a signature that does not hold'],
+      [signedText(updateOf(), privateKey, 'someone'), 'is signed by an unknown key'],
+      [signedText(updateOf(), privateKey, 'toString'), 'is signed by an unknown key'],
+      [JSON.stringify({ ...parts, payload: parts.payload.replace('Shall', 'Would') }), 'has a signature that does not hold'],
+      [JSON.stringify({ ...parts, signature: '' }), 'has a signature that does not hold'],
+      // The same key over the bare text: signed for something else.
+      [JSON.stringify({ ...parts, signature: sign(null, Buffer.from(parts.payload), privateKey).toString('base64') }), 'has a signature that does not hold'],
+      [JSON.stringify(updateOf()), 'is not a signed update'],
+      ['null', 'is not a signed update'],
+      ['{', 'is not JSON'],
+      [' '.repeat(SIGNED_MAX_BYTES + 1), 'is too large'],
+    ];
+    for (const [text, reason] of cases) expect(verifySignedScreenRules(text, KEYS), reason).toEqual({ ok: false, reason });
+  });
+
+  it('is refused whole for one bad rule', () => {
+    const one = (rule: unknown, key = RULE) => parseScreenRulesUpdate({ schema: 1, revision: 9, rules: { 'approval/codex.line.makeEdits': { pattern: '^New edits\\?$', match: ['New edits?'] }, [key]: rule } });
+    const cases: Array<[ReturnType<typeof one>, RegExp]> = [
+      [one({ ...NEW_RULE, pattern: '(?:a+)+b' }), /repeats a group/],
+      [one({ ...NEW_RULE, pattern: '(' }), /not a valid pattern/],
+      [one({ ...NEW_RULE, flags: 'g' }), /flags/],
+      [one({ ...NEW_RULE, match: ['something else'] }), /does not match its own example/],
+      [one({ ...NEW_RULE, match: [] }), /example rows/],
+      [one({ ...NEW_RULE, skip: [NEW_ROW] }), /matches a row it must not/],
+      [one({ pattern: '\\S', match: ['x'] }), /matches a row it must not/],
+      [one({ ...NEW_RULE, run: 'x' }), /unknown field/],
+      [one(NEW_RULE, 'approval/none.such'), /unknown rule/],
+      [one(NEW_RULE, 'approval/__proto__'), /unknown rule/],
+      [one(NEW_RULE, 'constructor/name'), /unknown rule/],
+      [parseScreenRulesUpdate({ ...updateOf(), schema: 2 }), /schema/],
+      [parseScreenRulesUpdate({ ...updateOf(), extra: 1 }), /unknown field/],
+      [parseScreenRulesUpdate({ schema: 1, revision: 1.5, rules: {} }), /revision/],
+    ];
+    for (const [result, reason] of cases) {
+      expect(result.ok, String(reason)).toBe(false);
+      if (!result.ok) expect(result.reason).toMatch(reason);
+    }
+  });
+
+  it('cannot change a rule that decides when wmux types or presses a key', () => {
+    for (const key of [
+      'promptReady/claude.composer.empty', 'promptReady/codex.composer.prompt', 'promptReady/gemini.watch.composer', 'approval/claude.onScreen.choiceRow',
+      'approval/claude.screenReader.yesNoRow', 'approval/codex.screen.question', 'trustPrompt/claude.screen.footer', 'trustPrompt/codex.headline',
+      'identity/claude.gate.prompt', 'identity/kiro.gate.banner', 'identity/grok.chrome.release',
+    ]) {
+      expect(updatable(key), key).toBe(false);
+      expect(parseScreenRulesUpdate(updateOf(9, { [key]: { pattern: '^zq$', match: ['zq'] } })), key).toMatchObject({ ok: false, reason: `${key} is changed only by a release` });
+    }
+    for (const key of [RULE, 'spinner/claude.gate.running', 'trustPrompt/pi.ready.question', 'identity/qwen.chrome.banner', 'promptReady/aider.line.prompt']) expect(updatable(key), key).toBe(true);
+  });
+
+  it('is stopped when its patterns are slow, though their shape is allowed', () => {
+    const slow = updateOf(9, { [RULE]: { pattern: 'x\\s*\\s*\\s*\\s*y', match: ['xy'] } });
+    expect(parseScreenRulesUpdate(slow)).toMatchObject({ ok: true });
+    const from = performance.now();
+    expect(patternsAreFast(slow)).toBe(false);
+    // The pattern itself would run for minutes.
+    expect(performance.now() - from).toBeLessThan(10_000);
+    expect(verifySignedScreenRules(signedText(slow), KEYS)).toEqual({ ok: false, reason: 'has a pattern that is too slow' });
+    expect(patternsAreFast(updateOf())).toBe(true);
+  });
+});
+
+describe('the rules in force', () => {
+  it('follow the file, and go back to the bundled ones without it', () => {
+    const was = { source: APPROVAL_RULES['codex.line.runCommand'].pattern.source, flags: APPROVAL_RULES['codex.line.runCommand'].pattern.flags };
+    const held = approvalPattern('codex.line.runCommand');
+    fs.writeFileSync(file(), signedText(updateOf()));
+    loadScreenRules(options());
+    expect(screenRulesRevision()).toBe(BUNDLED + 1);
+    // The object a reader took at startup has the new pattern.
+    expect(held.test(NEW_ROW)).toBe(true);
+    expect(held.test('Would you like to run the following command?')).toBe(false);
+    // A higher revision replaces all of it, not only what it names.
+    fs.writeFileSync(file(), signedText(updateOf(BUNDLED + 2, {})));
+    loadScreenRules(options());
+    expect(screenRulesRevision()).toBe(BUNDLED + 2);
+    expect({ source: held.source, flags: held.flags }).toEqual(was);
+    fs.rmSync(file());
+    loadScreenRules(options());
+    expect(screenRulesRevision()).toBe(BUNDLED);
+    expect(screenRulesUpdated()).toBe(false);
+  });
+
+  it('stay when the file turns bad or older, and are the bundled ones when it starts bad', () => {
+    fs.writeFileSync(file(), 'junk');
+    loadScreenRules(options());
+    expect(screenRulesRevision()).toBe(BUNDLED);
+    fs.writeFileSync(file(), signedText(updateOf(BUNDLED + 2)));
+    loadScreenRules(options());
+    for (const text of ['junk', signedText(updateOf(BUNDLED + 1, {})), signedText({ schema: 1, revision: BUNDLED + 3, rules: { x: 1 } })]) {
+      fs.writeFileSync(file(), text);
+      loadScreenRules(options());
+      expect(screenRulesRevision()).toBe(BUNDLED + 2);
+      expect(approvalPattern('codex.line.runCommand').test(NEW_ROW)).toBe(true);
+    }
+  });
+
+  it('are the bundled ones when the app is as new as the update', () => {
+    expect(applyScreenRules(updateOf(BUNDLED))).toBe(BUNDLED);
+    expect(approvalPattern('codex.line.runCommand').test(NEW_ROW)).toBe(false);
+  });
+
+  it('reach a detector that was already running, and one made after', () => {
+    const statuses = (det: AgentDetector) => {
+      const seen: string[] = [];
+      det.onEvent((event) => seen.push(event.status));
+      return seen;
+    };
+    const codex = () => {
+      const det = new AgentDetector();
+      det.seedTrustedIdentity('codex', det.getIdentityEpoch());
+      return det;
+    };
+    const running = codex();
+    const before = statuses(running);
+    running.feed(`${NEW_ROW}\r\n`);
+    expect(before).toEqual([]);
+    applyScreenRules(updateOf());
+    running.feed(`${NEW_ROW}\r\n`);
+    expect(before).toEqual(['awaiting_input']);
+    const later = codex();
+    const after = statuses(later);
+    later.feed(`${NEW_ROW}\r\n`);
+    expect(after).toEqual(['awaiting_input']);
+  });
+});
+
+describe('fetching', () => {
+  const answer = (text: string, status = 200) => vi.fn(async () => new Response(text, { status }));
+  const get = (fetch: ReturnType<typeof answer>, url = 'https://example.test/rules') => fetchScreenRules({ ...options(), url, fetch });
+
+  it('keeps a newer signed update, and only that', async () => {
+    const newer = signedText(updateOf(BUNDLED + 2));
+    expect(await get(answer(newer))).toBe('kept');
+    expect(fs.readFileSync(file(), 'utf8')).toBe(newer);
+    // The same or an older one, still rightly signed, never replaces it.
+    expect(await get(answer(newer))).toBe('current');
+    expect(await get(answer(signedText(updateOf(BUNDLED + 1))))).toBe('current');
+    expect(await get(answer(signedText(updateOf(BUNDLED + 3), generateKeyPairSync('ed25519').privateKey)))).toBe('refused');
+    expect(await get(answer('x'.repeat(SIGNED_MAX_BYTES + 1)))).toBe('refused');
+    expect(await get(answer('gone', 404))).toBe('failed');
+    expect(await get(vi.fn(async () => { throw new Error('offline'); }))).toBe('failed');
+    expect(fs.readFileSync(file(), 'utf8')).toBe(newer);
+    expect(fs.readdirSync(dir)).toEqual([SCREEN_RULES_FILE_NAME]);
+  });
+
+  it('asks over https and follows no redirect', async () => {
+    const ask = answer(signedText(updateOf()));
+    expect(await get(ask, 'http://example.test/rules')).toBe('refused');
+    expect(ask).not.toHaveBeenCalled();
+    await get(ask);
+    expect(ask).toHaveBeenCalledWith('https://example.test/rules', expect.objectContaining({ redirect: 'error' }));
+  });
+});
