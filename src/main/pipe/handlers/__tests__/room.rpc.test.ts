@@ -20,7 +20,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationMarks, endConversation, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { routePlanAnswer } from '../../../factory/morningReport';
@@ -977,6 +977,33 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       markConversation(a.id, 'tainted');
       expect(mentioned(plain)?.marks).toBeUndefined();
     } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a card from a conversation that read connected folders brings that to a bot that reads or finds it, once it is saved', async () => {
+    const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'lead')];
+    const s = setup([a, b]);
+    const clean = { tainted: false, signedIn: false };
+    let disk = true;
+    setConversationMarkSaver(async () => { if (!disk) throw new Error('disk'); });
+    try {
+      startConversation(b.id, clean, { fresh: true });
+      await noteConversationSaved(b.id, ['connectedRead'], ['/docs']);
+      const card = s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: b.id }, title: 'Acme figures' })!;
+      expect(card.marks).toMatchObject({ connectedRead: ['/docs'] });
+      for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'figures' }, asBot(a), s.deps)]) {
+        startConversation(a.id, clean, { fresh: true });
+        disk = false;
+        expect(await read()).toMatchObject({ ok: false });
+        disk = true;
+        const got = await read();
+        expect(got).toMatchObject({ ok: true });
+        expect(JSON.stringify(got)).not.toContain('/docs');
+        expect(conversationFolders(a.id)).toEqual(['/docs']);
+      }
+    } finally {
+      setConversationMarkSaver(null);
       __resetConversationMarksForTesting();
     }
   });

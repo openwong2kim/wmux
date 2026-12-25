@@ -122,7 +122,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { botRepo } from '../../shared/repoKey';
 import { laneRefusalCodes, laneRefusalLine } from './laneRefusalText';
-import { cardMarksAfter, cardMarksOf, wordsHeldBack } from './conversationMarks';
+import { cardMarksAfter, cardMarksOf, noteWordsShown, saveConversationNotes, wordsHeldBack } from './conversationMarks';
 import { wakeReplyTo, type RoomWriter } from './roomWriter';
 import { skillFilesDiff, skillHash } from './botSkills';
 import { parseSkillFrontmatter } from './skillFrontmatter';
@@ -247,6 +247,7 @@ export function botApprovalView(r: StoredApproval, readerGuest: boolean, earlier
   delete hidden.routine;
   delete hidden.botMemory;
   delete hidden.act;
+  delete hidden.keyUse;
   return hidden;
 }
 
@@ -1586,7 +1587,7 @@ export class ApprovalService {
   askKeyUse(bot: BotBinding, input: { keyUse: ApprovalKeyUse; payloadHash: string; title: string; notice: CardNotice }): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
     this.expire();
     const wake = this.ports.runningWake(bot.botId);
-    if (!wake) return refuse('not_running', 'the owner is asked about a key only during a wake');
+    if (!wake) return refuse('not_running', 'the owner is asked only during a wake');
     if (guestSourcedWake(wake)) return refuse('not_now', GUEST_TURN_STARTS_NO_WORKERS);
     let profile: BotProfile | null = null;
     try {
@@ -1604,7 +1605,7 @@ export class ApprovalService {
       return refuse('not_now', 'the owner said no to exactly this: do not ask again unless they bring it up');
     }
     if (mine.filter((r) => r.state === 'pending').length >= KEY_ASKS_PER_BOT) {
-      return refuse('too_many', `the owner has ${KEY_ASKS_PER_BOT} questions of yours about keys to answer first; end the turn and wait for them`);
+      return refuse('too_many', `the owner has ${KEY_ASKS_PER_BOT} questions of yours about tasks to answer first; end the turn and wait for them`);
     }
     const at = this.now();
     const record: StoredApproval = {
@@ -1950,7 +1951,9 @@ export class ApprovalService {
 
   /** A request as this bot reads it back. */
   private viewFor(bot: BotBinding, r: StoredApproval, readerGuest: boolean): ApprovalView {
-    return botApprovalView(r, readerGuest, wordsHeldBack(bot.botId, r.marks));
+    const heldBack = wordsHeldBack(bot.botId, r.marks);
+    if (!heldBack) noteWordsShown(bot.botId, r.marks);
+    return botApprovalView(r, readerGuest, heldBack);
   }
 
   /** `botApproval.list`: the caller's own requests, newest first. */
@@ -3063,6 +3066,13 @@ export function registerApprovalRpc(router: Pick<FactoryRouter, 'register'>, ser
     if (!ctx?.bot) return refuse('not_bot', 'approval_list is a bot\'s');
     const s = service();
     if (!s) return notStarted();
-    return s.listFor(ctx.bot, params(raw));
+    const listed = s.listFor(ctx.bot, params(raw));
+    // Before the words reach it (conversationMarks.ts noteFoldersShown).
+    try {
+      await saveConversationNotes(ctx.bot.botId);
+    } catch {
+      return refuse('not_now', 'wmux could not save that this conversation reads your earlier requests; try again');
+    }
+    return listed;
   });
 }

@@ -23,7 +23,7 @@ vi.mock('electron', () => ({
 }));
 vi.mock('../../../ipc/mainWindowSender', () => ({ isMainWindowSender: () => h.mainSender }));
 vi.mock('../../../factory/wakeQueue', () => ({ currentWakeItem: () => h.wake }));
-vi.mock('../../../factory/wakeTaint', () => ({ runningWakeTainted: () => h.wakeTainted }));
+vi.mock('../../../factory/wakeTaint', () => ({ runningWakeTainted: () => h.wakeTainted, conversationHoldsBoth: () => null }));
 vi.mock('../../../factory/conversationMarks', () => ({
   conversationSignedIn: () => h.signedIn || h.heldForWake,
   conversationMarks: () => ({ tainted: h.signedIn, signedIn: h.signedIn }),
@@ -111,6 +111,7 @@ describe('a hand send after a handed read of a signed-in task\'s pane', () => {
       wake: handWakeVerdict,
       wakeId: () => 'w-1',
       conversationTainted: () => true,
+      holdsBoth: () => false,
       approvalPress: () => false,
       bypass: async () => false,
       paneWorkspace: async () => 'ws-dev',

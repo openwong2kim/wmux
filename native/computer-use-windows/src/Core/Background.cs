@@ -328,17 +328,58 @@ public static class Background
     /// </summary>
     public static bool KnownNotToTakePosts(string className)
     {
-        // WinForms registers the same controls as WindowsForms10.<class>.app...
-        const string winForms = "WindowsForms10.";
-        if (className.StartsWith(winForms, StringComparison.OrdinalIgnoreCase))
-        {
-            int end = className.IndexOf(".app.", StringComparison.OrdinalIgnoreCase);
-            className = end > winForms.Length ? className[winForms.Length..end] : className[winForms.Length..];
-        }
+        className = BaseClass(className);
         return className.StartsWith("Sys", StringComparison.OrdinalIgnoreCase)
             || className.StartsWith("HwndWrapper[", StringComparison.OrdinalIgnoreCase)
             || className.ToUpperInvariant() is "BUTTON" or "LISTBOX" or "COMBOBOX" or "COMBOLBOX" or "COMBOBOXEX32" or "SCROLLBAR" or "TOOLBARWINDOW32" or "#32768";
     }
+
+    /// <summary>WinForms registers Windows' controls as WindowsForms10.&lt;class&gt;.app...: the class behind that name.</summary>
+    private static string BaseClass(string className)
+    {
+        const string winForms = "WindowsForms10.";
+        if (!className.StartsWith(winForms, StringComparison.OrdinalIgnoreCase)) return className;
+        int end = className.IndexOf(".app.", StringComparison.OrdinalIgnoreCase);
+        return end > winForms.Length ? className[winForms.Length..end] : className[winForms.Length..];
+    }
+
+    /// <summary>Main passes these on to the agent by the words "only by a real click" (ComputerService), so they say what works.</summary>
+    public static string RowNeedsRealClick(string listClassName, bool leftButton) =>
+        BaseClass(listClassName).Equals("ComboLBox", StringComparison.OrdinalIgnoreCase) ? ComboEntry
+        : leftButton ? RowCanBeOpened
+        : "a row of this list is right-clicked only by a real click; ask the user to do it or to let you bring the window to the front";
+
+    public const string ComboEntry =
+        "an entry of an open combo box is chosen only by a real click; ask the user to choose it or to let you bring the window to the front";
+
+    public const string RowCanBeOpened =
+        "a row of this list is chosen only by a real click; clickCount: 2 opens it while its window is in front, and to choose it ask the user to click it or to let you bring the window to the front";
+
+    /// <summary>
+    /// The list of files in Explorer and in the open and save dialogs: Invoke
+    /// opens the item (measured: a folder). SelectionItem chooses it there.
+    /// </summary>
+    public static bool InvokeOpensItem(string listClassName) => listClassName.Equals("DirectUIHWND", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// How far into a list view's row the click goes: past the check box, if
+    /// there is one, onto the icon or the label. By the DPI of the screen, not
+    /// of the window: a program that knows nothing of scaling says 96, and
+    /// Windows stretches what it draws. 0 (could not be read) counts as 96.
+    /// </summary>
+    public static double RowStart(bool checkBoxes, uint screenDpi) => (checkBoxes ? 28 : 8) * (screenDpi == 0 ? 96 : screenDpi) / 96.0;
+
+    public static bool IsListView(string className) => BaseClass(className).Equals("SysListView32", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Lists whose rows take Invoke for a double click (measured in MFC and
+    /// WinForms programs: "chosen, click, double click, activate"), which opens
+    /// the row in many programs. SelectionItem is no way out: a list box
+    /// changes without telling its program. So a click there is a real one.
+    /// `ComboLBox` is the opened list of a combo box.
+    /// </summary>
+    public static bool InvokeIsDoubleClick(string listClassName) =>
+        BaseClass(listClassName).ToUpperInvariant() is "LISTBOX" or "COMBOLBOX" or "SYSLISTVIEW32";
 
     /// <summary>A window of a measured toolkit (docs: Toolkit windows).</summary>
     public static bool DrawsItself(string className) => TakesPostedClicks(className) || IsWinFormsWindow(className) || IsDialogSurface(className);

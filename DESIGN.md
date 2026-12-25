@@ -1632,6 +1632,13 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   text, that it did. Deny and **Allow once**; no Always allow. A question
   that can no longer be answered (keys locked, the key removed, a connection
   changed, wmux restarted) loses its buttons and says why in one muted line.
+  The same card asks before a bot whose conversation has read both outside
+  text and a connected folder starts a worker, writes to one, or resumes one
+  with words ("Let Desk start this task?"): no key line, the repository when
+  there is one, and right above the buttons one muted line that says the text
+  goes to a worker that can use the web and names the folders; a second one
+  before it when the repository lies in a connected folder. With a key that
+  asks as well it stays one card. No warning colour.
 - **Bots off (owner decision 2026-10-15):** the page and its rail item
   exist only while the bots are on. They are turned on in Settings › Bots
   (the "Bots on" switch, whose description says it adds Bots to the

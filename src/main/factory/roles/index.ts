@@ -127,6 +127,7 @@ export function factoryReadDeps(): FactoryReadDeps {
       .map((e) => ({
         taskId: e.id, title: e.title, status: e.status, ownerWorkspaceId: e.ownerWorkspaceId, threadId: e.dispatch?.threadId as string,
         ...(e.dispatch?.origin?.kind === 'bot' && e.dispatch.origin.botId ? { botId: e.dispatch.origin.botId } : {}),
+        ...(e.dispatch?.readFolders ? { readFolders: e.dispatch.readFolders } : {}),
       })),
   };
 }

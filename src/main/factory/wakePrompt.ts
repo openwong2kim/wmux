@@ -42,7 +42,7 @@ export interface WakeTaskSummary {
 }
 
 /** A task a routine's run started; `tainted`: its report is outside text. */
-export type RunTask = Pick<WakeTaskSummary, 'taskId' | 'title' | 'status' | 'summary'> & { tainted?: true; notes?: RoutineRun['notes'] };
+export type RunTask = Pick<WakeTaskSummary, 'taskId' | 'title' | 'status' | 'summary'> & { tainted?: true; notes?: RoutineRun['notes']; readFolders?: string[] };
 
 /** What wakeTaskFiles adds to a task's summary. */
 export type WakeTaskFiles = Required<Pick<WakeTaskSummary, 'files'>> & Pick<WakeTaskSummary, 'filesLeftOut' | 'threadId'>;
@@ -650,7 +650,7 @@ export function buildWakePrompt(input: WakePromptInput): string {
       lines.push(
         '',
         (r.allowedAt !== undefined
-          ? `The owner allowed (at ${new Date(r.allowedAt).toISOString()}) the fan-out you asked for, with the keys it names, once; other arguments are a new question to them: `
+          ? `The owner allowed (at ${new Date(r.allowedAt).toISOString()}) the fan-out you asked for, with any keys it names, once; other arguments are a new question to them: `
           : `A worker slot is free for the fan-out you asked for at ${new Date(r.heldAt).toISOString()}, when every worker slot was in use (a full slot is not a budget limit; wmux held the request): `)
           + `${r.titles.map((t) => `"${oneLineName(t)}"`).join(', ')}.`,
       );
@@ -852,13 +852,14 @@ function runLines(routine: WakeRoutineSummary | null, others: readonly RunTask[]
   return out;
 }
 
-/** A `bot.notice` fact: main's own words, plain; a quoted error is data. */
+/** A `bot.notice` fact: main's own words, plain; a quoted error, or the
+ *  text the owner allowed (keyAsk.ts), is data. */
 function noticeLines(f: Fact): string[] {
   const p = f.payload ?? {};
   const title = typeof p.title === 'string' ? p.title : 'notice';
   const out = [`Notice from wmux: ${title}`];
   if (typeof p.body === 'string' && p.body) out.push(p.body);
-  if (typeof p.detail === 'string' && p.detail) out.push(fenceData(p.detail, 'error'));
+  if (typeof p.detail === 'string' && p.detail) out.push(fenceData(p.detail, p.topic === 'approval.decided' ? 'text' : 'error'));
   return out;
 }
 

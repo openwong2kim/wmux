@@ -53,7 +53,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, botWebApart, isOwnHermesEngine, type BotBinding, type BotProfile, type BotQuota, type BotStatus, type BotStatusUsage, type BotTrigger } from '../../shared/bot';
 import type { Fact } from '../../shared/facts';
-import { dmThreadId, inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
+import { sanitizeConversationFolders, dmThreadId, inAnotherBotsDm, type RoomCard, type ThreadId } from '../../shared/room';
 import { RUN_NOTES, WAKE_LIMITS, type RoutineRun, type WakeItem, type WakeReason } from '../../shared/wake';
 import type { BrainAdapter, BrainEvent, BrainImage } from '../deck/BrainAdapter';
 import { USAGE_LIMIT_UNKNOWN_HOLD_MS, findClaudeUsageLimitNotice, parseUsageLimitReset, usageLimitHoldEndsAt } from '../../shared/usageLimit';
@@ -90,7 +90,7 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
+import { noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -132,6 +132,8 @@ export interface BotSessionRecord {
   resumeAt?: string;
   /** conversationMarks.ts ConversationNote. */
   notes?: ConversationNote[];
+  /** The connected folders the conversation has read. */
+  folders?: string[];
   updatedAt: number;
 }
 
@@ -185,6 +187,7 @@ export class BotSessionStore {
         ...(r.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}),
         ...(typeof r.resumeAt === 'string' && r.resumeAt && r.resumeAt.length <= 200 ? { resumeAt: r.resumeAt } : {}),
         ...(Array.isArray(r.notes) ? { notes: r.notes.filter((n): n is ConversationNote => n === 'connectedRead' || n === 'noSearch') } : {}),
+        ...(sanitizeConversationFolders(r.folders) ? { folders: sanitizeConversationFolders(r.folders) } : {}),
         updatedAt: r.updatedAt as number,
       });
     }
@@ -438,6 +441,8 @@ export interface BotRuntimePorts {
   /** Whether a wake was started from outside text (wakeTaint.ts
    *  wakeTainted). Absent: every wake counts as tainted. */
   wakeTainted?: (item: WakeItem) => boolean;
+  /** The connected folders what the wake brings came from (wakeTaint.ts wakeFolders). */
+  wakeFolders?: (item: WakeItem) => string[] | null;
   /** Whether the wake bot `botId` runs now is attended and untainted
    *  (wakeTaint.ts runningWakeAttended, the default). */
   wakeAttended?: (botId: string) => boolean;
@@ -515,11 +520,12 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
-function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'cutPages' | 'notes'> {
+function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'cutPages' | 'notes' | 'folders'> {
   const id = conversationId(botId);
   const notes = conversationNotes(botId);
+  const folders = savedConversationFolders(botId);
   const cut = cutPages(botId).map(redactStoredSecrets);
-  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(cut.length > 0 ? { cutPages: cut } : {}), ...(notes.length > 0 ? { notes } : {}) };
+  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(cut.length > 0 ? { cutPages: cut } : {}), ...(notes.length > 0 ? { notes } : {}), ...(folders.length > 0 ? { folders } : {}) };
 }
 
 /** The marks `rec` holds with `m` added (none taken away). */
@@ -1668,6 +1674,7 @@ export class BotRuntime {
       ...(saved?.conversation ? { id: saved.conversation } : {}),
       ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
       ...(saved?.notes ? { notes: saved.notes } : {}),
+      ...(saved?.folders ? { folders: saved.folders } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
     for (const url of saved?.cutPages ?? []) noteCutPage(profile.id, url);
@@ -1985,8 +1992,12 @@ export class BotRuntime {
         ownPrompt = ownHermesPrompt(item.reason.kind === 'human' ? item.reason.text : routine?.prompt ?? '');
       }
       if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
+      const from = ports.wakeFolders?.(item);
+      if (from) noteFoldersShown(botId, from);
       // Its prompt tells of the run's other workers as well.
-      if (this.otherRunTasks(botId, item)?.some((t) => t.tainted)) markConversation(botId, 'tainted');
+      const others = this.otherRunTasks(botId, item);
+      if (others?.some((t) => t.tainted)) markConversation(botId, 'tainted');
+      for (const t of others ?? []) if (t.readFolders) noteFoldersShown(botId, t.readFolders);
       // What the task was given may be from a folder the run had read.
       const runNotes = cleanOwn ? RUN_NOTES.filter((n) => routineRun?.notes?.includes(n) || this.otherRunTasks(botId, item)?.some((t) => t.notes?.includes(n))) : [];
       if (runNotes.length > 0) await noteConversationSaved(botId, runNotes);
@@ -2004,6 +2015,7 @@ export class BotRuntime {
       const prompt = ownPrompt ?? this.prompt(profile, item, await this.wakeTaskFiles(profile.id, item)) + photos.note;
       // On disk before the words reach the engine.
       if (!noted && maybeSignedInNoted(botId)) await this.saveMaybe(botId);
+      await saveConversationNotes(botId);
       const timeoutMs = look ? Math.min(LOOK_LIMITS.TURN_MS, profile.budget.turnTimeoutMs) : profile.budget.turnTimeoutMs;
       // Stopped before anything reached the engine.
       if (run?.interrupted) {

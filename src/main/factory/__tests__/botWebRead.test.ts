@@ -141,6 +141,28 @@ describe('web_read', () => {
     expect(await late.read('https://example.com/')).toMatchObject({ ok: false, message: 'web_read: this turn is over' });
   });
 
+  it('with outside text and a connected folder in the conversation it opens no address it put together itself; with one of the two it does', async () => {
+    const { read, fetch } = reader();
+    setConversationMarkSaver(async () => undefined);
+    const own = 'https://example.com/82,000';
+    // Only the folder: as before, and that page's mark does not stop its own request.
+    await noteConversationSaved(BOT, ['connectedRead'], ['/docs']);
+    expect(await reader({ fetch, mark: async () => markConversation(BOT, 'tainted') }).read(own)).toMatchObject({ ok: true });
+    expect(await read(own)).toMatchObject({ ok: false, message: expect.stringContaining('paste the full address') });
+    // What the owner wrote in full, and a link of a page opened that way, stay open.
+    expect(await read('https://example.com/')).toMatchObject({ ok: true });
+    expect(await read('https://found.example/more?id=2')).toMatchObject({ ok: true });
+    // Only outside text: as before.
+    startConversation(BOT, { tainted: true, signedIn: false }, { id: 'other' });
+    noteOwnerAddresses(BOT, 'read example.com for me');
+    expect(await read(own)).toMatchObject({ ok: true });
+    const follow = fetch.mock.calls.at(-1)?.[1]?.mayFollow;
+    expect(follow?.('https://example.com/en')).toBe(true);
+    // A folder read while the page loads: its redirects end.
+    await noteConversationSaved(BOT, ['connectedRead'], ['/docs']);
+    expect(follow?.('https://example.com/en')).toBe(false);
+  });
+
   it('lets a page it named send it on within its site only', async () => {
     const { read, fetch } = reader();
     await read('https://example.com/go/evil.example/notes');
