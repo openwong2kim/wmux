@@ -11,6 +11,7 @@ import { BOT_COMMAND_LOG_LIMIT } from '../../../shared/botCommand';
 import { BOT_COMMAND_LOG_VERSION, BotCommandLog, botCommandLogDir, botCommandLogFile } from '../botCommandLog';
 import { logBotExecDecision, setBotExecDecisionSink, type BotExecDecisionRecord } from '../botExec';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
+import { persisterWritesSettled } from '../versionedFile';
 
 const A = 'bot-0000000a';
 const B = 'bot-0000000b';
@@ -54,7 +55,7 @@ describe('the decision log', () => {
     expect(newLog().entries(A).map((e) => e.target)).toEqual(shown.map((e) => e.target));
   });
 
-  it('says when commands ran, without what they were, and how far back it goes', () => {
+  it('says when commands ran, without what they were, and how far back it goes', async () => {
     const log = newLog();
     log.record(A, { tool: 'Bash', decision: 'allow', layer: 'builtin', target: 'ls' });
     log.record(A, deny('rm x'));
@@ -70,7 +71,10 @@ describe('the decision log', () => {
     // One entry it could not read, or none at all where they belong.
     for (const entries of [[{}], 'x']) {
       fs.writeFileSync(botCommandLogFile(dir, B) as string, JSON.stringify({ version: 1, entries }));
-      expect(newLog().ran(B)).toEqual({ at: [], unread: true });
+      const found = newLog().ran(B).since as number;
+      // Written again without it: a later start does not find it anew.
+      await persisterWritesSettled();
+      expect(newLog().ran(B)).toEqual({ at: [], since: found });
     }
     fs.writeFileSync(botCommandLogFile(dir, B) as string, JSON.stringify({ version: 1, entries: [] }));
     expect(newLog().ran(B)).toEqual({ at: [] });

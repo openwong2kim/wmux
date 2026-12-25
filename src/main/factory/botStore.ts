@@ -637,7 +637,13 @@ export class BotStore implements BotDirectoryApi {
     const usage = raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage)
       ? (raw.usage as Record<string, unknown>)
       : {};
-    for (const id of this.bots.keys()) this.usage.set(id, sanitizeUsage(usage[id]));
+    for (const id of this.bots.keys()) {
+      const u = sanitizeUsage(usage[id]);
+      this.usage.set(id, u);
+      // What it found missing counts as of now, once: written back at once.
+      const kept = (usage[id] as { sent?: { lostUpTo?: unknown; webUses?: { from?: unknown } } } | undefined)?.sent;
+      if (u.sent?.lostUpTo !== kept?.lostUpTo || u.sent?.webUses?.from !== kept?.webUses?.from) migrated = true;
+    }
     if (migrated) void this.persister.schedule().catch((err) => console.warn(`[factory] bots.json write failed: ${String(err)}`));
   }
 
