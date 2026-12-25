@@ -28,7 +28,7 @@ export const APP_CARD_LIMITS = { OPEN_PER_BOT: 3 } as const;
 
 export interface AppCardDeps {
   writer: () => Pick<RoomWriter, 'get' | 'find' | 'openCards' | 'setState' | 'append'> | null;
-  apps: () => Pick<ConnectApp, 'connect' | 'approve' | 'cancel' | 'give' | 'progress'> | null;
+  apps: () => Pick<ConnectApp, 'connect' | 'approve' | 'cancel' | 'give' | 'progress' | 'signedIn'> | null;
   bot: (botId: string) => Pick<BotProfile, 'enabled' | 'template' | 'role'> | null;
   /** The bot's connections now (connectorsForBot). */
   connectors: (botId: string) => readonly Connector[];
@@ -70,8 +70,7 @@ export class AppCards {
   async ask<T>(bot: BotBinding, appId: unknown, write: (service: ConnectorService) => T): Promise<{ ok: true; written: T } | { ok: true; open: RoomCard } | Refused> {
     const services = this.deps.services ?? CONNECTOR_SERVICES;
     const service = this.service(appId);
-    if (!service) return no('invalid', `app is one of: ${services.filter((s) => s.setup === 'oauth').map((s) => s.id).join(', ')}`);
-    if (service.setup !== 'oauth') return no('not_now', `${service.name} needs a one-time setup by the owner first: tell them it is in Plugins › Connectors`);
+    if (!service) return no('invalid', `app is one of: ${services.map((s) => s.id).join(', ')}`);
     if ((this.deps.platform ?? process.platform) === 'win32') return no('not_now', 'apps do not reach workers on Windows yet: say so to the owner');
     const profile = this.deps.bot(bot.botId);
     if (!profile?.enabled) return no('not_now', 'this bot is not running');
@@ -80,7 +79,7 @@ export class AppCards {
     if (this.deps.tainted(bot.botId)) return no('not_now', 'this conversation has taken in outside text, and an app is asked for and used only from one that has not: tell the owner what you wanted it for, and that they can run it in a new conversation');
     if (!this.deps.attended(bot.botId)) return no('not_now', 'an app is asked for only in a turn the owner started: say in your report that you would need it');
     if (this.deps.locked()) return no('not_now', 'the owner has locked all keys and sign-ins for now');
-    const has = this.deps.connectors(bot.botId).find((c) => c.remote?.url === service.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0);
+    const has = this.given(bot.botId, service);
     if (has) return no('not_now', `you have ${service.name} already: start a worker with connectors ["${has.name}"] and preset "research"`);
     const support = await this.deps.sandbox().catch((err: unknown) => ({ ok: false as const, reason: String(err) }));
     if (!support.ok) return no('not_now', `a worker with an app runs only in the command sandbox, which is not available here (${support.reason}): tell the owner`);
@@ -111,8 +110,14 @@ export class AppCards {
     }
     if (card.state !== 'open') return this.view(card, service, { phase: 'done' });
     const { botId } = card.actor;
+    // The owner gave the bot the app on the Connectors page meanwhile.
+    const has = this.given(botId, service);
+    if (has) {
+      this.connected(card, botId, service, has.name, has.tools);
+      return this.view(card, service, { phase: 'done' });
+    }
     switch (req.act) {
-      case 'connect': this.connect(card, botId, service, apps); break;
+      case 'connect': if (service.setup === 'oauth') this.connect(card, botId, service, apps); break;
       case 'approve': if (typeof req.consentId === 'string') apps.approve(botId, service.id, req.consentId); break;
       case 'cancel': apps.cancel(botId, service.id); this.runs.delete(card.id); break;
       case 'give': return this.give(card, botId, service, apps, req);
@@ -129,14 +134,14 @@ export class AppCards {
   }
 
   private view(card: RoomCard, service: ConnectorService, fixed?: Pick<AppCardView, 'phase'>): AppCardAnswer {
-    const app = { id: service.id, name: service.name };
+    const app = { id: service.id, name: service.name, ...(service.setup !== 'oauth' ? { ownClient: true as const } : {}), ...(!service.readScopes ? { broad: true as const } : {}) };
     if (fixed) return { ok: true, view: { app, ...fixed } };
     const run = this.runs.get(card.id);
     const botId = card.actor.kind === 'bot' ? card.actor.botId : '';
     const progress = run?.connecting ? this.deps.apps()?.progress(botId, service.id) : null;
     if (progress) return { ok: true, view: { app, ...progress } };
     if (run?.offer) return { ok: true, view: { app, phase: 'offer', offer: run.offer } };
-    return { ok: true, view: { app, phase: 'waiting', ...(run?.why ? { why: run.why } : {}) } };
+    return { ok: true, view: { app, phase: 'waiting', ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}) } };
   }
 
   private connect(card: RoomCard, botId: string, service: ConnectorService, apps: Pick<ConnectApp, 'connect'>): void {
@@ -152,17 +157,17 @@ export class AppCards {
     };
     void apps.connect(botId, service.id).then((r) => {
       if (r.ok) ended({ offer: r.offer });
-      else if (r.code === 'has_it') this.alreadyThere(card, botId, service, run);
+      // `has_it`: the next look at the card closes it (act).
       else ended(r.code === 'canceled' ? null : { why: r.code });
     }, () => ended({ why: 'unavailable' }));
   }
 
-  /** The owner gave it on the Connectors page in the meantime. */
-  private alreadyThere(card: RoomCard, botId: string, service: ConnectorService, run: Run): void {
-    const c = this.deps.connectors(botId).find((x) => x.remote?.url === service.url);
-    if (this.runs.get(card.id) !== run) return;
-    if (!c) { this.runs.set(card.id, { why: 'review' }); return; }
-    this.connected(card, botId, service, c.name, c.tools.mode === 'listed' ? c.tools.allowed.length : 0);
+  /** The bot's connection to the app, with tools; null when it has none. */
+  private given(botId: string, service: ConnectorService): { name: string; tools: number } | null {
+    for (const c of this.deps.connectors(botId)) {
+      if (c.remote?.url === service.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0) return { name: c.name, tools: c.tools.allowed.length };
+    }
+    return null;
   }
 
   private give(card: RoomCard, botId: string, service: ConnectorService, apps: Pick<ConnectApp, 'give'>, req: AppCardRequest): AppCardAnswer {
@@ -180,7 +185,7 @@ export class AppCards {
   }
 
   private connected(card: RoomCard, botId: string, service: ConnectorService, connector: string, tools: number): void {
-    this.settle(card, botId, { title: `Connected: ${service.name}`, notice: { code: 'app.connected', args: { app: service.name, count: tools } } },
+    this.settle(card, botId, { title: `Connected: ${service.name} · ${tools} reading tools`, notice: { code: 'app.connected', args: { app: service.name, count: tools } } },
       `${service.name} is connected for you, with ${tools} reading tool${tools === 1 ? '' : 's'}.`,
       `Go on with what you wanted it for: start a worker with connectors ["${connector}"] and preset "research". The worker sees the tools; they only read.`);
   }

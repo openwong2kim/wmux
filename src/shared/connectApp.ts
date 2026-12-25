@@ -82,7 +82,16 @@ export interface AppCardRequest {
 /** Where a card stands. `waiting`: Connect not pressed, or it ended without a
  *  connection (`why`). */
 export interface AppCardView {
-  app: { id: string; name: string };
+  app: {
+    id: string;
+    name: string;
+    /** The owner makes an OAuth client at the service first. */
+    ownClient?: true;
+    /** Its sign-in has no reading rights apart. */
+    broad?: true;
+  };
+  /** Connect opens no browser: that sign-in is stored. */
+  signedIn?: true;
   phase: 'waiting' | AppProgress['phase'] | 'offer' | 'done';
   consent?: AppProgress['consent'];
   offer?: AppOffer;

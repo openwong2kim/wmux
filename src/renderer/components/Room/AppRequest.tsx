@@ -1,0 +1,182 @@
+// ─── A bot's request for an app, answered by the owner ─────────────────────
+//
+// An open `login_request` card for an app (shared/connectApp.ts) takes
+// Connect…, which opens a dialog, and Not now. The dialog says in wmux's words
+// what the bot would get, then follows main through the steps: the browser,
+// the addresses to approve when wmux does not know them, and the list of
+// reading tools to give. The bot's own reason is the last line, marked as its
+// own. Every step runs in main; this shows where it stands and says what was
+// pressed. Closing the dialog stops nothing.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RoomCard } from '../../../shared/room';
+import type { AppCardAnswer, AppCardRequest, AppCardView, AppOffer } from '../../../shared/connectApp';
+import { useStore } from '../../stores';
+import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
+import Button from '../ui/Button';
+import Checkbox from '../ui/Checkbox';
+import { CONNECTORS_ROW } from '../Plugins/connectorsRow';
+import { getFactoryBotPort } from './factoryPorts';
+import { useFactoryBots } from './useFactoryBots';
+import { Detail, useBotName } from './OwnerRequestAnswers';
+
+type T = (key: string, vars?: Record<string, string | number>) => string;
+type Press = (act: AppCardRequest['act'], more?: Pick<AppCardRequest, 'consentId' | 'offerId' | 'tools'>) => Promise<AppCardView | null>;
+
+const POLL_MS = 1000;
+
+function bridge(): ((req: AppCardRequest) => Promise<AppCardAnswer>) | undefined {
+  return (globalThis as { electronAPI?: { factory?: { secrets?: { appCard?: (req: AppCardRequest) => Promise<AppCardAnswer> } } } }).electronAPI?.factory?.secrets?.appCard;
+}
+
+function openConnectors(): void {
+  useStore.getState().setPluginsSelection(CONNECTORS_ROW);
+  useStore.getState().setAppRoute('plugins');
+}
+
+/** Where the card stands in main: read at once, on every bot event, and each
+ *  second while a step runs there. */
+function useAppCard(card: RoomCard): { view: AppCardView | null; error: string | null; press: Press } {
+  const [view, setView] = useState<AppCardView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
+  const { workspaceId, id: cardId } = card;
+  const press = useCallback<Press>(async (act, more = {}) => {
+    const n = ++latest.current;
+    const r = await bridge()?.({ workspaceId, cardId, act, ...more }).catch((err: unknown) => ({ ok: false as const, code: 'error', message: err instanceof Error ? err.message : String(err) }));
+    if (n !== latest.current || !r) return null;
+    if (!r.ok) { setError(r.message); return null; }
+    setError(null);
+    setView(r.view);
+    return r.view;
+  }, [workspaceId, cardId]);
+  useEffect(() => {
+    void press('state');
+    return getFactoryBotPort().subscribe(() => { void press('state'); });
+  }, [press]);
+  const running = view?.phase === 'sign_in' || view?.phase === 'confirm' || view?.phase === 'tools';
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(() => { void press('state'); }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [running, press]);
+  return { view, error, press };
+}
+
+const TEXT = 'm-0 text-[13px] text-[var(--text-sub)]';
+
+function OfferList({ offer, off, setOff, app, bot, t }: { offer: AppOffer; off: ReadonlySet<string>; setOff: (next: ReadonlySet<string>) => void; app: string; bot: string; t: T }) {
+  const bots = useFactoryBots(null);
+  const also = offer.alsoFor.map((id) => bots.find((b) => b.bot.id === id)?.bot.name).filter((n): n is string => !!n);
+  const toggle = (name: string) => {
+    const next = new Set(off);
+    if (!next.delete(name)) next.add(name);
+    setOff(next);
+  };
+  return (
+    <>
+      <p className={TEXT}>{t(offer.fixed ? 'appRequest.offerFixed' : 'appRequest.offer', { app, bot })}</p>
+      <ul className="m-0 flex max-h-[260px] list-none flex-col gap-1.5 overflow-y-auto p-0" data-testid="app-request-tools">
+        {offer.tools.map((tool) => {
+          const words = <span className="min-w-0 break-words text-[13px] text-[var(--text-main)]">{tool.title ?? tool.name}{tool.title && <span className="ml-1.5 font-mono text-[11px] text-[var(--text-sub)]">{tool.name}</span>}</span>;
+          return (
+            <li key={tool.name}>
+              {offer.fixed ? words : (
+                <label className="flex cursor-pointer items-center gap-2">
+                  <Checkbox checked={!off.has(tool.name)} onCheckedChange={() => toggle(tool.name)} aria-label={tool.title ?? tool.name} data-app-tool={tool.name} />
+                  {words}
+                </label>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {offer.leftOut > 0 && <p className={TEXT} data-testid="app-request-left-out">{t('appRequest.leftOut', { count: offer.leftOut })}</p>}
+      {!!offer.beyond && <p className={TEXT}>{t('appRequest.beyond', { count: offer.beyond })}</p>}
+      {also.length > 0 && <p className={TEXT}>{t('appRequest.alsoFor', { bots: also.join(', ') })}</p>}
+      {offer.mayChange && <p className={TEXT} data-testid="app-request-may-change">{t('appRequest.mayChange', { app, bot })}</p>}
+    </>
+  );
+}
+
+export function AppRequestDialog({ card, view, error, press, t, onClose }: { card: RoomCard; view: AppCardView; error: string | null; press: Press; t: T; onClose: () => void }): React.ReactElement {
+  const bot = useBotName(card, t);
+  const app = view.app.name;
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const { phase, offer, consent } = view;
+  const offerId = offer?.id;
+  useEffect(() => { setOff(new Set()); }, [offerId]);
+  useEffect(() => { if (phase === 'done') onClose(); }, [phase, onClose]);
+  const act: Press = async (...a) => {
+    setBusy(true);
+    try { return await press(...a); } finally { setBusy(false); }
+  };
+  const picked = (offer?.tools ?? []).map((x) => x.name).filter((n) => !off.has(n));
+  const toPage = view.app.ownClient === true || view.why === 'review' || view.why === 'own_client';
+  let body: React.ReactNode;
+  let primary: React.ReactNode = null;
+  if (phase === 'offer' && offer) {
+    body = <OfferList offer={offer} off={off} setOff={setOff} app={app} bot={bot} t={t} />;
+    primary = <Button variant="primary" size="md" disabled={busy || picked.length === 0} data-testid="app-request-give" onClick={() => void act('give', { offerId: offer.id, tools: picked })}>{t('appRequest.give', { bot })}</Button>;
+  } else if (phase === 'confirm' && consent) {
+    body = (
+      <>
+        <p className={TEXT}>{t('appRequest.confirm', { app })}</p>
+        <Detail label={t('connectors.oauth.resource')} mono>{consent.resource}</Detail>
+        <Detail label={t('connectors.oauth.issuer')} mono>{consent.issuer}</Detail>
+        <Detail label={t('connectors.oauth.authorizationOrigin')} mono>{consent.authorizationOrigin}</Detail>
+      </>
+    );
+    primary = <Button variant="primary" size="md" disabled={busy} data-testid="app-request-approve" onClick={() => void act('approve', { consentId: consent.id })}>{t('connectors.oauth.approve')}</Button>;
+  } else if (phase === 'sign_in' || phase === 'confirm' || phase === 'tools') {
+    body = <p role="status" className={TEXT} data-testid="app-request-step">{t(phase === 'tools' ? 'appRequest.reading' : 'appRequest.browser', { app })}</p>;
+  } else {
+    body = (
+      <>
+        <p className={TEXT}>{t('appRequest.what', { app, bot })}</p>
+        <p className={TEXT}>{t(view.signedIn ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>
+        {view.app.ownClient && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
+        {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}
+        {view.why && <p role="status" className="m-0 text-[13px] text-[var(--text-main)]" data-testid="app-request-why">{t(`appRequest.why.${view.why}`, { app, bot })}</p>}
+      </>
+    );
+    primary = toPage
+      ? <Button variant="primary" size="md" data-testid="app-request-page" onClick={() => { onClose(); openConnectors(); }}>{t('appRequest.openPage')}</Button>
+      : <Button variant="primary" size="md" disabled={busy} data-testid="app-request-connect" onClick={() => void act('connect')}>{t(view.why ? 'appRequest.again' : 'appRequest.connect')}</Button>;
+  }
+  const running = phase === 'sign_in' || phase === 'confirm' || phase === 'tools';
+  return (
+    <Dialog onClose={onClose} width={460} data-testid="app-request-dialog">
+      <DialogHeader title={t('appRequest.title', { app, bot })} closeLabel={t('botSecret.close')} />
+      <DialogBody>
+        <div className="flex flex-col gap-3">
+          {body}
+          {card.body && <Detail label={t('appRequest.why', { bot })}>{card.body}</Detail>}
+          {error && <p role="alert" className="m-0 text-[12px] text-[var(--accent-red)]">{error}</p>}
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        {running
+          ? <Button variant="ghost" size="md" disabled={busy} data-testid="app-request-cancel" onClick={() => void act('cancel')}>{t('appRequest.cancel')}</Button>
+          : <Button variant="ghost" size="md" disabled={busy} data-testid="app-request-not-now-dialog" onClick={() => void act('decline')}>{t('appRequest.notNow')}</Button>}
+        {primary}
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+export function AppRequestAnswers({ card, t }: { card: RoomCard; t: T }): React.ReactElement | null {
+  const [open, setOpen] = useState(false);
+  const { view, error, press } = useAppCard(card);
+  const close = useCallback(() => setOpen(false), []);
+  if (!view || view.phase === 'done') return error ? <p role="alert" className="m-0 mt-1.5 text-[12px] text-[var(--accent-red)]">{error}</p> : null;
+  const running = view.phase === 'sign_in' || view.phase === 'confirm' || view.phase === 'tools';
+  return (
+    <div data-card-answers="app_request" className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <Button size="sm" variant="primary" data-testid="app-request-open" onClick={() => setOpen(true)}>{t(view.phase === 'offer' ? 'appRequest.pick' : running ? 'appRequest.goOn' : 'appRequest.open')}</Button>
+      <Button size="sm" variant="secondary" data-testid="app-request-not-now" onClick={() => void press('decline')}>{t('appRequest.notNow')}</Button>
+      {error && !open && <p role="alert" className="m-0 w-full text-[12px] text-[var(--accent-red)]">{error}</p>}
+      {open && <AppRequestDialog card={card} view={view} error={error} press={press} t={t} onClose={close} />}
+    </div>
+  );
+}

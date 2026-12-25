@@ -28,18 +28,20 @@ let now = 1_000;
 let connects: string[];
 let answer: (r: ConnectAppResult) => void;
 let given: GiveAppResult;
+let signedIn: boolean;
 let deps: AppCardDeps;
 let cards: AppCards;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-app-card-'));
   writer = new RoomWriter({ dir: path.join(dir, 'rooms'), now: () => now });
-  notices = []; connects = []; now = 1_000;
+  notices = []; connects = []; now = 1_000; signedIn = false;
   given = { ok: true, connectorId: 'con-00000001', tools: 2 };
   deps = {
     writer: () => writer,
     apps: () => ({
       connect: (b, s) => { connects.push(`${b} ${s}`); return new Promise((r) => { answer = r; }); },
+      signedIn: () => signedIn,
       progress: () => ({ phase: 'sign_in' as const }), approve: () => undefined, cancel: () => undefined, give: () => given,
     }),
     bot: () => ({ enabled: true, template: 'custom', role: 'lead' }),
@@ -73,8 +75,7 @@ describe('who may ask', () => {
   });
 
   it.each([
-    ['an app that is not on the list', 'nowhere', {}, /^app is one of: notes, tasks, files, plans$/],
-    ['one with a setup of its own', 'mail', {}, /one-time setup/],
+    ['an app that is not on the list', 'nowhere', {}, /^app is one of: notes, tasks, files, plans, mail$/],
     ['Windows', 'notes', { platform: 'win32' }, /Windows/],
     ['a researcher', 'notes', { bot: () => ({ enabled: true, template: 'researcher', role: 'lead' }) }, /researcher/],
     ['a turn nobody is there for', 'notes', { attended: () => false }, /only in a turn the owner started/],
@@ -139,7 +140,7 @@ describe('the owner\'s answer', () => {
     act(id, 'cancel');
     answer({ ok: true, offer: OFFER }); await settled();
     // What a canceled try brings is not offered.
-    expect(act(id, 'state')).toEqual({ app: { id: 'notes', name: 'Notes' }, phase: 'waiting' });
+    expect(act(id, 'state')).toEqual({ app: { id: 'notes', name: 'Notes', broad: true }, phase: 'waiting' });
     act(id, 'connect'); answer({ ok: true, offer: OFFER }); await settled();
     given = { ok: false, code: 'bad_tools' };
     expect(act(id, 'give', { offerId: 'app-1', tools: [] }).phase).toBe('offer');
@@ -155,6 +156,15 @@ describe('the owner\'s answer', () => {
     answer({ ok: false, code: 'has_it' }); await settled();
     expect(act(id, 'state').phase).toBe('done');
     expect(notices[0]).toMatchObject({ title: 'Notes is connected for you, with 1 reading tool.', body: expect.stringContaining('["my-notes"]') });
+  });
+
+  it('says before the press what Connect means: a setup of its own, a sign-in that is there', async () => {
+    const own = await card('mail');
+    expect(act(own, 'state')).toMatchObject({ phase: 'waiting', app: { ownClient: true } });
+    act(own, 'connect');
+    expect(connects).toEqual([]);
+    signedIn = true;
+    expect(act(await card(), 'state').signedIn).toBe(true);
   });
 
   it('answers only such a card, and is waiting again after a restart', async () => {

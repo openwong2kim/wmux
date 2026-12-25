@@ -1,3 +1,4 @@
+import { CONNECTORS_ROW } from './connectorsRow';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { UI_PLUGIN_CATALOG, type UiPluginInventory } from '../../../shared/pluginManagement';
 import { PLUGIN_PREVIEWS } from '../../assets/media';
@@ -16,7 +17,7 @@ import {
 } from './pluginsModel';
 
 /** The selection id of the Connectors row (the connectors route selects it). */
-export const CONNECTORS_ROW = 'connectors';
+export { CONNECTORS_ROW };
 
 type T = ReturnType<typeof useT>;
 

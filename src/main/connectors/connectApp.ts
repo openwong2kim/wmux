@@ -81,6 +81,25 @@ export class ConnectApp {
     return (this.deps.now ?? Date.now)();
   }
 
+  /** The connection for the bot, of those these steps may use: its own first,
+   *  so that it is not given another account beside it, then a signed-in one. */
+  private pick(botId: string, service: ConnectorService): { there: number; c?: Connector } {
+    const oauth = this.deps.oauth();
+    const there = (this.deps.store()?.list() ?? []).filter((c) => c.transport === 'http' && c.remote?.url === service.url);
+    const usable = there.filter((c) => !ownerSetItUp(c));
+    const c = usable.find((x) => x.scope.kind === 'bots' && x.scope.botIds.includes(botId))
+      ?? usable.find((x) => oauth?.hasRecord(x.id) === true) ?? usable[0];
+    return { there: there.length, ...(c ? { c } : {}) };
+  }
+
+  /** Whether Connect uses a stored sign-in, with no browser. */
+  signedIn(botId: string, serviceId: string): boolean {
+    const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
+    const id = service && this.pick(botId, service).c?.id;
+    const oauth = this.deps.oauth();
+    return !!id && !!oauth && oauth.hasRecord(id) === true && !oauth.status(id).older;
+  }
+
   /** Steps 1 to 3. Opens the browser only when no sign-in is stored. */
   async connect(botId: string, serviceId: string): Promise<ConnectAppResult> {
     const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
@@ -106,13 +125,10 @@ export class ConnectApp {
     const oauth = this.deps.oauth();
     if (!store || !oauth || store.writeRefusal()) return refuse('unavailable');
     const library = store.list();
-    const there = library.filter((c) => c.transport === 'http' && c.remote?.url === service.url);
-    const usable = there.filter((c) => !ownerSetItUp(c));
-    if (there.length > 0 && usable.length === 0) return refuse('review');
+    const picked = this.pick(botId, service);
+    if (picked.there > 0 && !picked.c) return refuse('review');
     let made: Connector | undefined;
-    // The bot's own first, so that it is not given another account beside it.
-    let c = usable.find((x) => x.scope.kind === 'bots' && x.scope.botIds.includes(botId))
-      ?? usable.find((x) => oauth.hasRecord(x.id) === true) ?? usable[0];
+    let { c } = picked;
     if (!c) {
       const names = new Set(library.map((x) => x.name));
       let name = service.id;
