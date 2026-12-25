@@ -706,7 +706,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         let cursor_column = cursor.column.0 + usize::from(pending_wrap);
 
         // Trailing blanks never wrap onto a row of their own.
-        for line in (0..lines).map(Line) {
+        for line in (self.topmost_line().0..lines).map(Line) {
             if wraps(&self[line]) {
                 continue;
             }

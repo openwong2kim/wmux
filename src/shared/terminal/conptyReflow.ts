@@ -86,7 +86,7 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   const follows = buffer.ydisp === buffer.ybase;
   const savedRow = buffer.savedY - top;
 
-  for (let y = top; y < lines.length; y++) {
+  for (let y = 0; y < lines.length; y++) {
     if (continues(y)) continue;
     const line = at(y);
     // A row that is not part of a wrapped line keeps its blanks where they fit.
@@ -118,30 +118,29 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
     inputs.set(buffer, input);
   }
 
-  // ConPTY's rows begin at the top of the screen. A paragraph that began in the
-  // history begins there for ConPTY: count its rows, and the cursor's in it.
-  const screenTop = at(top);
-  let below: Line | undefined;
-  let topRows = 0;
-  let topCursorRow = -1;
-  if (screenTop.isWrapped) {
-    let column = 0;
-    for (let y = top; ; y++) {
+  // The rows the rest of a paragraph takes at the new width, and the cursor in it.
+  const layOut = (from: number): { rows: number; end: number; cursor?: { row: number; x: number } } => {
+    let row = 0, column = 0;
+    let cursor: { row: number; x: number } | undefined;
+    for (let y = from; ; y++) {
       const more = continues(y);
       const cells = more ? cellsOf(at(y), at(y + 1), old) : at(y).getTrimmedLength();
       for (let x = 0; x < cells; x++) {
         const width = at(y).getWidth(x);
-        if (column + width > cols) { topRows++; column = 0; }
-        if (y === cursorRow && x === buffer.x) topCursorRow = topRows;
+        if (column + width > cols) { row++; column = 0; }
+        if (y === cursorRow && x === buffer.x) cursor = { row, x: width === 0 ? column - 1 : column };
         column += width;
       }
-      if (y === cursorRow && topCursorRow < 0) topCursorRow = topRows;
-      if (more) continue;
-      below = at(y + 1);
-      break;
+      if (y === cursorRow) cursor ??= more && column === cols ? { row: row + 1, x: 0 } : { row, x: column };
+      if (!more) return { rows: row + 1, end: y, cursor };
     }
-    topRows++;
-  }
+  };
+  const target = layOut(start).cursor as { row: number; x: number }; // `x` is `cols` for a pending wrap
+  // ConPTY's rows begin at the top of the screen, also those of a paragraph
+  // that began in the history.
+  const screenTop = at(top);
+  const topPart = screenTop.isWrapped ? layOut(top) : undefined;
+  const below = topPart && at(topPart.end + 1);
 
   // With no history xterm drops the bottom row for each row it adds: give it blank ones.
   if (top === 0 && cols < old) {
@@ -156,18 +155,13 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   };
   let row = find(first);
   if (row < 0) return; // its beginning fell off the history
-  while (continues(row)) {
-    const cells = cellsOf(at(row), at(row + 1), cols);
-    if (offset < cells) break;
-    offset -= cells;
-    row++;
-  }
-  const x = Math.min(offset, cols); // `cols` is xterm's pending wrap
+  row += target.row;
+  const { x } = target;
   if (held && x < cols) setContent(buffer, at(row), x, EMPTY);
 
   let conptyRow: number;
-  if (topCursorRow >= 0) conptyRow = topCursorRow;
-  else if (below) conptyRow = row - find(below) + topRows;
+  if (topPart?.cursor) conptyRow = topPart.cursor.row;
+  else if (topPart && below) conptyRow = row - find(below) + topPart.rows;
   else conptyRow = row - Math.max(0, find(screenTop));
   let last = lines.length - 1;
   while (last > row && textLength(at(last)) === 0) last--;

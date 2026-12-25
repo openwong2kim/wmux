@@ -626,6 +626,9 @@ const conpty: Case[] = [
   resizedThrough('conpty-asked-after-an-erased-screen', [30, 8], [[`ok> \x1b[1;5Hcls\x1b[2J\x1b[H\r${PROMPT}\x1b[2;11Hdir`, [60, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-no-break-space', [30, 8], [[`${'b'.repeat(28)}\u00a0\r\n${PROMPT}`, [14, 8]]], 'x'),
   resizedThrough('conpty-erased-glyph-behind-a-gap', [10, 6], [['aaaaaaaaa\ud55c\x1b[2;1H\x1b[2X\r\nout', [10, 5]]], ''),
+  // The input scrolls the pane while the history is full: the prompt's line keeps its number.
+  resizedThrough('conpty-asked-with-a-full-history', [50, 8], [[
+    `${'output\r\n'.repeat(50)}${PROMPT}\x1b[8;41Hecho a rather long line of input\x1b[8;23H`, [60, 8]]], '\x1b[6nx', 20),
   resizedThrough('conpty-asked-after-output', [31, 8], [[PROMPT, [50, 8]], ['z', [50, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-asked-korean', [21, 8], [['C:\\work\\\ud55c\uae00 \ud3f4\ub354\\\ub2e4\ub978 \ud3f4\ub354> \ud55c', [40, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-narrow-and-short', [60, 10], [[`${longRows}\r\n${PROMPT}`, [20, 5]], ['', [60, 10]]], 'x'),
