@@ -1,0 +1,75 @@
+// ─── What a bot did, in one list ───────────────────────────────────────────
+//
+// The Activity list beside a bot's 1:1 (main/factory/botActivity.ts gathers
+// it, the main window draws it): what the bot did in the last 30 days, from
+// records wmux keeps anyway, and what of it went out of this computer. For
+// the owner's window alone (main-window IPC): no tool, fact or prompt hands
+// any of it to a bot.
+//
+// It says only what wmux knows. No command's text, no key's value, and
+// nothing from a connected folder or a repository. What wmux cannot know is
+// said beside the list (`notes`), and "Nothing went out" stands only when
+// there is no such note (wentOut).
+import type { ActAction } from './botApproval';
+import type { TaskReach } from './ledger';
+import type { ThreadId } from './room';
+
+/** Main-window IPC (operator only; the main window's top frame). */
+export const BOT_ACTIVITY_IPC = { list: 'factory:bot-activity:list' } as const;
+
+export const BOT_ACTIVITY_DAYS = 30;
+export const BOT_ACTIVITY_MAX = 500;
+
+export type BotActivityWhat =
+  | { kind: 'task'; taskId: string; title: string; ended: 'done' | 'failed' | 'stopped'; threadId?: ThreadId;
+      /** The pull request opened from its branch. */
+      pr?: number; url?: string }
+  | { kind: 'routine'; routineId: string; title: string }
+  /** An act main did after the owner's yes, a rule's, or (`lane`) by the
+   *  merge lane. `unconfirmed`: it may have reached GitHub. */
+  | { kind: 'act'; act: ActAction | 'merge'; number?: number; tag?: string; repo: string; url?: string; by?: 'lane'; unconfirmed?: true }
+  | { kind: 'file'; path: string; gone?: true }
+  /** Keys, and connections whose sign-in was used, by name. */
+  | { kind: 'keys'; keys: string[]; signIns: string[]; title?: string }
+  /** It ran commands that day: how many is not known. */
+  | { kind: 'commands' }
+  /** Messages of the bot in a conversation a guest reads along in. */
+  | { kind: 'guest'; name: string; threadId: ThreadId };
+
+export type BotActivityRow = { id: string; at: number; /** It went out of this computer. */ out?: true } & BotActivityWhat;
+
+/** What the list cannot tell. */
+export interface BotActivityNotes {
+  /** Tasks that could have sent something themselves, and of which no result
+   *  is known: what they could reach. */
+  tasks?: Exclude<TaskReach, 'research'>[];
+  /** Tasks of before this time do not say what they could reach. */
+  unknownBefore?: number;
+  /** The bot may search the web itself, or did; what it searched for is not
+   *  recorded. */
+  search?: true;
+  /** It runs on an engine with tools of its own. */
+  ownTools?: true;
+  /** The owner handed it panes to write to. */
+  panes?: true;
+  /** Records that do not go back the whole 30 days: from when they do, or
+   *  not at all (they could not be read). */
+  cut?: Array<{ what: BotActivityRecord; since?: number }>;
+}
+
+export type BotActivityRecord = 'tasks' | 'acts' | 'guests' | 'messages' | 'keys' | 'commands' | 'files';
+
+export type BotActivityList =
+  | { ok: true; /** Newest first. */ rows: BotActivityRow[]; /** Older ones were left out. */ more?: true; notes: BotActivityNotes }
+  | { ok: false; error: string };
+
+/** The records of what went out; a gap in another one hides no such thing. */
+const OUT_RECORDS: ReadonlySet<BotActivityRecord> = new Set<BotActivityRecord>(['tasks', 'acts', 'guests', 'messages']);
+
+/** `nothing`: nothing went out. `not_by_wmux`: wmux sent nothing itself, and
+ *  the notes say what it cannot tell. `some`: there are rows of it. Pure. */
+export function wentOut(list: Extract<BotActivityList, { ok: true }>): 'nothing' | 'not_by_wmux' | 'some' {
+  if (list.rows.some((r) => r.out)) return 'some';
+  const { cut, ...known } = list.notes;
+  return Object.keys(known).length > 0 || cut?.some((c) => OUT_RECORDS.has(c.what)) ? 'not_by_wmux' : 'nothing';
+}

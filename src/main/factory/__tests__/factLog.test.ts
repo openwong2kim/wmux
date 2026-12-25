@@ -300,6 +300,37 @@ describe('createFactLog', () => {
   });
 });
 
+describe('wholeSince', () => {
+  const START = NOW - 30 * DAY;
+  it('is the start of the retain window while nothing is missing', () => {
+    const log = make();
+    log.append(taskDone('t1'));
+    expect(log.wholeSince()).toBe(START);
+    log.dispose();
+    expect(make().wholeSince()).toBe(START);
+  });
+
+  it('is the next readable line after a corrupt one, and stays so after a restart', () => {
+    const log = make();
+    log.append(taskDone('t1', { at: NOW - 9 * DAY }));
+    log.append(taskDone('t2', { at: NOW - 5 * DAY }));
+    log.append(taskDone('t3', { at: NOW - DAY }));
+    log.dispose();
+    const [a, b, c] = lines();
+    fs.writeFileSync(path.join(dir, FACTS_FILENAME), [a, 'not json', b, c, ''].join('\n'));
+    const again = make();
+    expect(again.wholeSince()).toBe(NOW - 5 * DAY);
+    again.dispose();
+    fs.writeFileSync(path.join(dir, FACTS_FILENAME), [b, c, ''].join('\n'));
+    expect(make().wholeSince()).toBe(NOW - 5 * DAY);
+  });
+
+  it('is now when the file could not be read', () => {
+    fs.mkdirSync(path.join(dir, FACTS_FILENAME));
+    expect(make().wholeSince()).toBe(NOW);
+  });
+});
+
 describe('factMatchesFilter', () => {
   const fact = (over: Partial<Fact>): Fact => ({
     id: 'f', seq: 1, kind: 'pr.labelled', at: 0, dedupeKey: 'k', payload: {}, ...over,

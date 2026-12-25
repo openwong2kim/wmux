@@ -737,6 +737,31 @@ describe('a key\'s rule', () => {
     expect(fs.statSync(newest).size).toBeGreaterThan(SECRET_USES_LIMITS.FILE_MAX_BYTES);
   });
 
+  it('tells what one bot\'s workers were given, over all its files, and where that begins', async () => {
+    const d = path.join(dir, 'uses');
+    fs.mkdirSync(d);
+    let at = 1_000;
+    const uses = new SecretUseLog(d, () => at++, fs, () => undefined);
+    expect(await uses.usesOfBot(A, 0)).toEqual({ uses: [] });
+    uses.record({ actor: 'bot', purpose: 'worker', botId: A, taskId: 't1', title: 'One', items: ['K1'] });
+    const lost = uses.record({ actor: 'bot', purpose: 'worker', botId: A, taskId: 't2', items: ['K2'] });
+    uses.launchFailed(lost as string);
+    uses.record({ actor: 'bot', purpose: 'worker_connection', botId: A, taskId: 't1', signIns: ['Mail'] });
+    uses.record({ actor: 'bot', purpose: 'tool_list', botId: A, signIns: ['Mail'] });
+    uses.record({ actor: 'owner', purpose: 'terminal', items: ['K3'] });
+    uses.record({ actor: 'bot', purpose: 'worker', botId: 'bot-0000000f', taskId: 't9', items: ['K9'] });
+    uses.notAllowed({ botId: A, items: ['K4'], titles: ['No'], outcome: 'refused' });
+    const both = [{ at: 1_003, taskId: 't1', items: [], signIns: ['Mail'] }, { at: 1_000, taskId: 't1', title: 'One', items: ['K1'], signIns: [] }];
+    expect(await uses.usesOfBot(A, 0)).toEqual({ uses: both });
+    expect((await uses.usesOfBot(A, 1_001)).uses).toHaveLength(1);
+    const file = (n: number) => path.join(d, `uses.${n}.jsonl`);
+    for (let n = 1; n < SECRET_USES_LIMITS.FILES; n += 1) fs.writeFileSync(file(n), `${JSON.stringify({ id: `f${n}`, at: 900 - n })}\n`);
+    expect(await uses.usesOfBot(A, 0)).toEqual({ uses: both, since: 896 });
+    expect((await uses.usesOfBot(A, 950)).since).toBeUndefined();
+    fs.appendFileSync(file(2), 'cut sho');
+    expect((await uses.usesOfBot(A, 0)).unread).toBe(true);
+  });
+
   it('a move cut short leaves a gap the next one fills, and no older file is lost to it', () => {
     const d = path.join(dir, 'uses');
     fs.mkdirSync(d);

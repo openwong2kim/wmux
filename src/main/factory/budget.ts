@@ -37,6 +37,8 @@ export interface BotUsage {
   searches?: number[];
   /** Times it read a web page (web_read) inside the last day. */
   pages?: number[];
+  /** When it last did either, kept past the day (the Activity list). */
+  lastWeb?: number;
 }
 
 /** Web searches a bot may make in any 24 hours. */
@@ -70,7 +72,10 @@ export function takeSearch(usage: BotUsage, now: number, peek = false): boolean 
   pruneUsage(usage, now);
   const day = usage.searches ?? [];
   if (day.length >= BOT_SEARCHES_PER_DAY) return false;
-  if (!peek) usage.searches = [...day, now];
+  if (!peek) {
+    usage.searches = [...day, now];
+    usage.lastWeb = now;
+  }
   return true;
 }
 
@@ -80,7 +85,10 @@ export function takePage(usage: BotUsage, now: number, peek = false): boolean {
   pruneUsage(usage, now);
   const day = usage.pages ?? [];
   if (day.length >= BOT_PAGES_PER_DAY) return false;
-  if (!peek) usage.pages = [...day, now];
+  if (!peek) {
+    usage.pages = [...day, now];
+    usage.lastWeb = now;
+  }
   return true;
 }
 
@@ -325,6 +333,7 @@ export function sanitizeUsage(raw: unknown): BotUsage {
       });
     }
   }
+  if (Number.isSafeInteger(r.lastWeb)) out.lastWeb = r.lastWeb as number;
   const cost = r.cost as Record<string, unknown> | null | undefined;
   if (cost && typeof cost === 'object' && !Array.isArray(cost) && isUsd(cost.total)) {
     const day: { at: number; usd: number }[] = [];

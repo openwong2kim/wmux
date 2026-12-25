@@ -47,6 +47,19 @@ export interface SecretUse {
   allowed?: { at: number } | { by: 'owner_resume' };
 }
 
+/** One time a bot's worker was given keys or a connection's sign-in: names only. */
+export interface BotKeyUse {
+  at: number;
+  taskId?: string;
+  title?: string;
+  items: string[];
+  signIns: string[];
+}
+
+/** The purposes that give something to a bot's worker. */
+const GIVEN_TO_WORKER: ReadonlySet<unknown> = new Set<SecretUsePurpose>(['worker', 'resume', 'worker_connection']);
+const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []);
+
 type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync' | 'lstatSync' | 'readFileSync'>;
 
 /** A title as a line holds it: stored values are masked as the title has them
@@ -139,6 +152,57 @@ export class SecretUseLog {
     const given = new Map<string, string[]>();
     for (const u of uses.values()) given.set(u.taskId, [...new Set([...(given.get(u.taskId) ?? []), ...u.items])]);
     return given;
+  }
+
+  /** What the workers of one bot were given since `after`, for the owner's
+   *  Activity list: a use whose launch failed is none, one the owner refused
+   *  neither. `since`: older lines were dropped; `unread`: a file or a line
+   *  could not be read. Newest file first, so that a move meanwhile makes a
+   *  line read twice (once kept), never missed. */
+  async usesOfBot(botId: string, after: number): Promise<{ uses: BotKeyUse[]; since?: number; unread?: true }> {
+    const uses = new Map<string, BotKeyUse>();
+    const failed = new Set<string>();
+    let unread = false;
+    let oldest = Infinity;
+    let files = 0;
+    for (let n = 0; n < SECRET_USES_LIMITS.FILES; n += 1) {
+      let text: string;
+      try {
+        text = await fs.promises.readFile(this.file(n), 'utf8');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') unread = true;
+        continue;
+      }
+      files += 1;
+      for (const line of text.split('\n')) {
+        if (!line.trim()) continue;
+        let l: Record<string, unknown>;
+        try {
+          l = JSON.parse(line) as Record<string, unknown>;
+          if (!l || typeof l.id !== 'string' || typeof l.at !== 'number') throw new Error('not a use');
+        } catch {
+          unread = true;
+          continue;
+        }
+        const { id, at } = l as { id: string; at: number };
+        oldest = Math.min(oldest, at);
+        if (l.outcome === 'launch_failed') failed.add(id);
+        if (l.botId !== botId || at < after || !GIVEN_TO_WORKER.has(l.purpose)) continue;
+        uses.set(id, {
+          at,
+          ...(typeof l.taskId === 'string' ? { taskId: l.taskId } : {}),
+          ...(typeof l.title === 'string' ? { title: cleanTitle(l.title) } : {}),
+          items: names(l.items),
+          signIns: names(l.signIns),
+        });
+      }
+    }
+    for (const id of failed) uses.delete(id);
+    return {
+      uses: [...uses.values()].sort((a, b) => b.at - a.at),
+      ...(files >= SECRET_USES_LIMITS.FILES && oldest > after ? { since: oldest } : {}),
+      ...(unread ? { unread: true as const } : {}),
+    };
   }
 
   private file(n: number): string {

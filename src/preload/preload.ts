@@ -39,6 +39,7 @@ import { CONNECTOR_IPC } from '../shared/botConnector';
 import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
+import { BOT_ACTIVITY_IPC } from '../shared/botActivity';
 import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
 import { BOT_CONNECTED_IPC } from '../shared/botConnectedFolder';
 import { BOT_FOLDER_CHANGE_IPC } from '../shared/botFolderChange';
@@ -1989,6 +1990,8 @@ const electronAPI = {
       removeRule: (req: import('../shared/botCommand').BotCommandRemoveRuleRequest) =>
         ipcRenderer.invoke(BOT_COMMAND_IPC.removeRule, req) as Promise<import('../shared/botCommand').BotCommandSimpleResult>,
     },
+    // What a bot did in the last 30 days (shared/botActivity.ts).
+    activity: (botId: string) => ipcRenderer.invoke(BOT_ACTIVITY_IPC.list, { botId }) as Promise<import('../shared/botActivity').BotActivityList>,
     // A bot's work folder (renderer/components/Bots/BotWorkFolder.tsx): main
     // knows where it is; a drop is named by its token, never by a path.
     workFolder: {

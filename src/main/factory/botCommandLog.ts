@@ -163,6 +163,18 @@ export class BotCommandLog {
       }));
   }
 
+  /** When the bot ran commands, newest first, without what they were.
+   *  `since`: older ones made room; `unread`: the file could not be read. */
+  ran(botId: string): { at: number[]; since?: number; unread?: true } {
+    const log = this.open(botId);
+    if (!log) return { at: [] };
+    return {
+      at: log.entries.filter((e) => e.tool === 'Bash' && e.decision === 'allow').map((e) => e.at).reverse(),
+      ...(log.entries.length >= BOT_COMMAND_LOG_LIMIT ? { since: log.entries[0].at } : {}),
+      ...(log.persister ? {} : { unread: true as const }),
+    };
+  }
+
   /** One entry as kept (masked when it was written), or null. */
   entry(botId: string, id: string): BotCommandLogEntry | null {
     const found = this.open(botId)?.entries.find((e) => e.id === id);
@@ -203,6 +215,17 @@ export class BotCommandLog {
   async settled(): Promise<void> {
     await Promise.all([...this.bots.values()].map((l) => l.persister?.settled()));
   }
+}
+
+let current: BotCommandLog | null = null;
+
+/** The running app's log (botCommandModule.ts), or null. */
+export function getBotCommandLog(): BotCommandLog | null {
+  return current;
+}
+
+export function setBotCommandLog(next: BotCommandLog | null): void {
+  current = next;
 }
 
 /** The file and the backup its atomic write keeps. */

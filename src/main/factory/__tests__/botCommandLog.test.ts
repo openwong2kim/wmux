@@ -54,6 +54,21 @@ describe('the decision log', () => {
     expect(newLog().entries(A).map((e) => e.target)).toEqual(shown.map((e) => e.target));
   });
 
+  it('says when commands ran, without what they were, and how far back it goes', () => {
+    const log = newLog();
+    log.record(A, { tool: 'Bash', decision: 'allow', layer: 'builtin', target: 'ls' });
+    log.record(A, deny('rm x'));
+    log.record(A, { tool: 'Write', decision: 'allow', layer: 'path', target: 'a.md' });
+    log.record(A, { tool: 'Bash', decision: 'allow', layer: 'builtin', target: 'wc' });
+    expect(log.ran(A)).toEqual({ at: [1_003, 1_000] });
+    for (let k = 0; k < BOT_COMMAND_LOG_LIMIT; k++) log.record(A, deny(`cmd${k}`));
+    expect(log.ran(A)).toEqual({ at: [], since: 1_004 });
+    fs.mkdirSync(botCommandLogDir(dir), { recursive: true });
+    fs.writeFileSync(botCommandLogFile(dir, B) as string, '{"version":99}');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(log.ran(B)).toEqual({ at: [], unread: true });
+  });
+
   it('keeps each bot\'s decisions apart', async () => {
     const log = newLog();
     log.record(A, deny('make'));
