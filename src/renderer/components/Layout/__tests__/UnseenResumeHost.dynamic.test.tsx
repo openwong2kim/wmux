@@ -32,7 +32,8 @@ vi.mock('../../Terminal/Terminal', async () => {
 });
 
 import { UNSEEN_RESUME_LIMIT, UNSEEN_RESUME_SETTLE_MS, UNSEEN_RESUME_TIMEOUT_MS, UnseenResumeHost } from '../UnseenResumeHost';
-import { forgetAutoResumeClaims } from '../../Pane/Pane';
+import { forgetAutoResumeClaims, useAutoResume } from '../../Pane/Pane';
+import { splitShownTerminal } from '../../Pane/surfaceKinds';
 import { useStore } from '../../../stores';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -232,6 +233,28 @@ describe('UnseenResumeHost', () => {
     act(() => useStore.setState({ multiviewIds: grid }));
     await pass(500);
     expect(mounted).toEqual([]);
+  });
+
+  it('types the line once for a parked workspace whose browser keeps its panes mounted', async () => {
+    // Cold-park leaves such a pane tree mounted and only takes its terminals
+    // away, so the pane's own resume and the host's both run for the pty.
+    const pane = leaf(1);
+    pane.surfaces.push({ id: 'web', ptyId: '', title: '', shell: '', cwd: '', surfaceType: 'browser' });
+    const mixed = workspace('mixed', pane, true);
+    seed([mixed], [1], { multiviewIds: [], parkedWorkspaceIds: { [mixed.id]: true } });
+    function OwnPane() {
+      const ws = useStore((s) => s.workspaces.find((w) => w.id === mixed.id))!;
+      const own = ws.rootPane as PaneLeaf;
+      useAutoResume(own, ws, splitShownTerminal(own));
+      return null;
+    }
+    // Main reads the screen before it types, so the offer still stands when
+    // the second one gets there: only the claim keeps it from typing.
+    writeLaunch.mockImplementation(() => new Promise<void>((done) => { setTimeout(done, 1_000); }));
+    await act(async () => { root.render(<><OwnPane /><UnseenResumeHost /></>); });
+    expect(mounted).toEqual(['s1']);
+    await pass(5_000);
+    expect(lines()).toEqual([ownLine(1)]);
   });
 
   it('gives no place to a conversation whose folder is gone, or to a supervised pane', async () => {
