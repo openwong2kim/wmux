@@ -71,7 +71,10 @@ import { windowsPowerShellPolicyArgs } from '../shared/pwshExecutionPolicy';
 // Enter on an incomplete line (a continuation prompt) wrote a C for a command
 // that had not started. Both read as a program's marks to the daemon's
 // shell-mark ingress (shared/terminal/shellMarkIngress.ts).
-const INTEGRATION_VERSION = 14;
+// v15: the bash integration's encoder writes two digits per byte on bash 3.2
+// (macOS's /bin/bash) too. A folder with a non-ASCII name was reported as
+// `%FFFFFFFFFFFFFFED…`, and a split of the pane opened in the home folder.
+const INTEGRATION_VERSION = 15;
 
 // -----------------------------------------------------------------------
 // Codex shared-server seed guard (v12) — shared by the bash and zsh scripts.
@@ -609,7 +612,8 @@ __wmux_preexec() {
 # characters are encoded byte-by-byte — the exact %-per-byte scheme
 # decodeURIComponent expects. Walking the whole string (instead of splitting on
 # '/' and re-joining) keeps trailing slashes (drive root "/c:/") and even
-# newline bytes in hostile directory names intact.
+# newline bytes in hostile directory names intact. Only the last two digits:
+# bash 3.2 reads a byte above 7F as a negative number (FFFFFFFFFFFFFFED).
 __wmux_osc7_encode() {
   local LC_ALL=C LC_CTYPE=C
   local s="\$1" out= c i hex
@@ -617,7 +621,7 @@ __wmux_osc7_encode() {
     c="\${s:i:1}"
     case "\$c" in
       [a-zA-Z0-9./~_-]) out+="\$c" ;;
-      *) printf -v hex '%02X' "'\$c"; out+="%\$hex" ;;
+      *) printf -v hex '%02X' "'\$c"; out+="%\${hex: -2}" ;;
     esac
   done
   printf '%s' "\$out"
