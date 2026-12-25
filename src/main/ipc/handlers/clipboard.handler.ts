@@ -4,7 +4,7 @@ import * as path from 'path';
 import { execFile } from 'node:child_process';
 import { IPC } from '../../../shared/constants';
 import { wrapHandler } from '../wrapHandler';
-import { foregroundClientOf, foregroundRemoteShellClient, imagePathForPane, quotePosixPath } from '../../../shared/imagePaste';
+import { foregroundClientOf, foregroundRemoteShellClient, imagePathForPane } from '../../../shared/imagePaste';
 import { quotePathForPane } from '../../../shared/panePath';
 import { readLinuxProcessTable } from '../../../daemon/nativeProcessTable';
 import { getPtyShell } from '../../pty/ptyShellRegistry';
@@ -263,8 +263,8 @@ export function registerClipboardHandlers(
         // 이 값을 소비하는 렌더러 호출부는 전부 터미널 붙여넣기 사이트라 문자열을
         // 그대로 pty에 쓴다(Terminal.tsx handlePaste, useTerminal.ts의 Cmd+V/
         // Ctrl+V/Ctrl+Shift+V/우클릭). 파일 해석 분기에서만 인용한다.
-        // A name with a control character is still pasted whole, in quotes.
-        return quotePathForPane(filePath, process.platform) ?? quotePosixPath(filePath);
+        // Nothing for a name that cannot be pasted: never the bare name below.
+        return quotePathForPane(filePath, process.platform) ?? '';
       }
       // 해석 실패(비파일 furl, 타임아웃, 빈 출력 등) → 아래 readText() 폴백.
     }

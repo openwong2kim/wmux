@@ -272,10 +272,11 @@ describe('CLIPBOARD_READ — macOS Finder file-copy path resolution', () => {
     await expect(handler({} as never)).resolves.toBe(`'/Users/foo/it'\\''s $5'`);
   });
 
-  it('pastes a name with a control character whole, not the bare name', async () => {
+  it('pastes nothing for a name with a control character, never the bare name', async () => {
     setPlatform('darwin');
     copiedFile('file:///tmp/one%09two.txt');
-    await expect(getHandler(IPC.CLIPBOARD_READ)({} as never)).resolves.toBe("'/tmp/one\ttwo.txt'");
+    readText.mockResolvedValue('one\ttwo.txt');
+    await expect(getHandler(IPC.CLIPBOARD_READ)({} as never)).resolves.toBe('');
   });
 
   it('falls back to readText when the resolver fails (non-zero exit / timeout)', async () => {
