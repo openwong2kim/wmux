@@ -139,7 +139,8 @@ export interface PanesToTake {
   holder: NativePaneHolder;
   /** The last daemon crashed: what it had not saved is lost, and so is what only it knew. */
   crashed: boolean;
-  size: number;
+  /** By session id, or by the shell's pid after a crash. */
+  panes: ReadonlyMap<string | number, LeftPane>;
   /** What it left of this session. */
   of: (session: { id: string; pid: number }) => LeftPane | undefined;
   /** Every pane was taken or given up: the reaper ends, and with it the copies nobody took. */
@@ -170,7 +171,7 @@ export function takePanes(opts: {
     return {
       holder,
       crashed,
-      size: panes.size,
+      panes,
       of: ({ id, pid }) => panes.get(crashed ? pid : id),
       done: () => holder.taken(content.holder.event),
     };

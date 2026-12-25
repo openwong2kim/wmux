@@ -183,6 +183,7 @@ mod windows {
     use std::ffi::c_void;
     use std::io::BufRead;
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     type Handle = *mut c_void;
 
@@ -198,7 +199,7 @@ mod windows {
     const DAEMON_END_WAIT_MS: u32 = 5_000;
     /// The most the crash stop of every pane may take. Past it this process
     /// exits, and the jobs it had not reached end as before the reaper.
-    const STOP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+    const STOP_DEADLINE: Duration = Duration::from_secs(30);
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -284,9 +285,7 @@ mod windows {
             .values()
             .filter_map(|pane| Some((pane, pane.whole.as_ref()?)))
             .collect();
-        // The app ended the daemon to stop every pane.
-        let wanted = std::fs::remove_file(format!("{}.end", by.file)).is_ok();
-        if wanted || whole.is_empty() {
+        if told_to_end(&by.file) || whole.is_empty() {
             return false;
         }
         let Some(created) = created_now() else {
@@ -315,7 +314,7 @@ mod windows {
                 .collect();
             end_members(job, &hosts);
         }
-        if unsafe { WaitForSingleObject(by.taken.0, by.ms) } == WAIT_OBJECT_0 {
+        if taken_in_time(&by.taken, by.ms, Some(&by.file)) {
             // Their console hosts are still in the crashed daemon's job.
             if let Some(job) = &by.job {
                 job.clear();
@@ -323,8 +322,28 @@ mod windows {
             return true;
         }
         let _ = std::fs::remove_file(&by.file);
-        eprintln!("wmux-native pane-reaper: no daemon took the panes over in {} ms", by.ms);
+        eprintln!("wmux-native pane-reaper: no daemon took the panes over");
         false
+    }
+
+    /// `<file>.end`: the app stops every pane, whether a daemon runs or not.
+    fn told_to_end(file: &str) -> bool {
+        std::fs::remove_file(format!("{file}.end")).is_ok()
+    }
+
+    /// Whether the next daemon signals within `ms` that it took the panes.
+    fn taken_in_time(taken: &Owned, ms: u32, file: Option<&str>) -> bool {
+        let until = Instant::now() + Duration::from_millis(ms.into());
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let slice = left.min(Duration::from_millis(250)).as_millis() as u32;
+            if unsafe { WaitForSingleObject(taken.0, slice) } == WAIT_OBJECT_0 {
+                return true;
+            }
+            if left.is_zero() || file.is_some_and(told_to_end) {
+                return false;
+            }
+        }
     }
 
     /// This process's creation time (a FILETIME).
@@ -438,10 +457,14 @@ mod windows {
             return 0;
         }
         if let Some((taken, ms)) = held {
-            if unsafe { WaitForSingleObject(taken.0, ms) } == WAIT_OBJECT_0 {
+            let file = stand_by.as_ref().map(|by| by.file.as_str());
+            if taken_in_time(&taken, ms, file) {
                 return 0;
             }
-            eprintln!("wmux-native pane-reaper: no daemon took the panes over in {ms} ms");
+            if let Some(file) = file {
+                let _ = std::fs::remove_file(file);
+            }
+            eprintln!("wmux-native pane-reaper: no daemon took the panes over");
         } else if let Some(by) = &stand_by {
             if left_to_the_next(by, &panes) {
                 return 0;

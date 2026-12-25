@@ -437,6 +437,17 @@ fn whole_panes_of_a_daemon_ended_to_stop_them_are_stopped_at_once() {
 }
 
 #[test]
+fn waiting_panes_stop_once_the_app_says_so() {
+    let file = std::env::temp_dir().join(format!("wmux reaper stop {}.json", std::process::id()));
+    let (mut reaper, mut pane, _of_daemon) = crashed_standing_by(&file, taken_event(), 60_000);
+    assert!(!reaper.exits_within(1_000));
+    std::fs::write(format!("{}.end", file.display()), "").unwrap();
+    assert!(ends_within(&mut pane.shell, 10_000));
+    assert!(reaper.exits_within(10_000));
+    assert!(!file.exists());
+}
+
+#[test]
 fn a_crash_stops_whole_panes_nobody_takes() {
     let file = std::env::temp_dir().join(format!("wmux reaper late {}.json", std::process::id()));
     let (mut reaper, mut pane, mut of_daemon) = crashed_standing_by(&file, taken_event(), 1_000);

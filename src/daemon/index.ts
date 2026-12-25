@@ -2486,9 +2486,9 @@ async function adoptPanes(
     }
   }
   // Before anything else opens a file: these are named by their descriptors.
-  for (const [id, { pane }] of left.panes) if (!tried.has(id)) left.holder.giveUp?.(pane);
+  if (!left.crashed) for (const [id, { pane }] of left.panes) if (!tried.has(String(id))) left.holder.giveUp?.(pane);
   if (!left.done()) log('warn', '[handover] the pane reaper could not be told; it ends the panes nobody took by itself');
-  log('info', `[handover] took over ${adopted.size} of ${left.size} pane(s)${left.crashed ? ' of a crashed daemon' : ''}, still running`);
+  log('info', `[handover] took over ${adopted.size} of ${left.panes.size} pane(s)${left.crashed ? ' of a crashed daemon' : ''}, still running`);
   return adopted;
 }
 
@@ -9045,6 +9045,12 @@ function registerRpcHandlers(
   let ending: Promise<{ status: 'ok'; stateSaved: boolean }> | null = null;
   // macOS, Linux: this process goes on as that daemon instead of ending.
   let next: NextDaemon | undefined;
+  let leftPanes = false;
+  /** Windows: the reaper that waits with them stops them at once. */
+  const endHeldPanes = (): void => {
+    if (process.platform !== 'win32') return;
+    try { fs.writeFileSync(`${HANDOVER_FILE}.end`, ''); } catch { /* they end once nobody took them */ }
+  };
   // A second request joins the first: answered on its own, it would end the process before the first had saved.
   const shutdownForRpc = (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => (ending ??= endForRpc(signal, letGo));
   const endForRpc = async (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => {
@@ -9107,6 +9113,7 @@ function registerRpcHandlers(
     log('info', 'Shutdown requested via RPC');
     // Of a handover on its way too: the panes stop with this process.
     next = undefined;
+    if (leftPanes) endHeldPanes();
     return shutdownForRpc('rpc.shutdown');
   });
 
@@ -9143,6 +9150,7 @@ function registerRpcHandlers(
         if (left.ok) {
           log('info', `[handover] left ${left.panes} pane(s) for the next daemon`);
           next = asked ?? undefined;
+          leftPanes = true;
           const ended = await shutdownForRpc('rpc.handOver', left.letGo);
           return { ...ended, panes: left.panes, ...(next ? { samePid: true } : {}) };
         }
