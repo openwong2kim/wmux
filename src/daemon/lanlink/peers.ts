@@ -128,6 +128,8 @@ export interface PeerStoreOptions {
 export const SEEN_FLUSH_MS = 30_000;
 /** Past the daemon's own start: tightening an unused key must not compete with the first pane. */
 export const IDLE_KEY_HARDEN_DELAY_MS = 30_000;
+/** How long a failed load of the list stands before a use tries again, see ensureLoaded(). */
+export const LOAD_RETRY_MS = 5_000;
 /** Backoff attempts after a failed flush, before it waits for the next record. */
 export const SEEN_FLUSH_MAX_RETRIES = 3;
 
@@ -135,7 +137,7 @@ export class PeerStore {
   private readonly dir: string;
   private readonly filePath: string;
   private readonly keyPath: string;
-  /** Read (or made) by the first MAC, see key(). */
+  /** Read (or made) when first needed, see key(). */
   private machineKey: Buffer | null = null;
   private readonly isLive: (peerUuid: string) => boolean;
   private readonly reHarden: (filePath: string) => HardenOutcome;
@@ -144,6 +146,9 @@ export class PeerStore {
   private idleKeyTimer: ReturnType<typeof setTimeout> | null = null;
   /** Map-backed (C20): lookups can never traverse the prototype chain. */
   private map = new Map<string, PeerRecord>();
+  /** False while a saved list is on disk that no key could verify yet, see load(). */
+  private listLoaded = false;
+  private loadFailure: { error: unknown; at: number } | null = null;
   /** A `lastSeenAt` refresh is live in memory but not yet on disk (#665). */
   private seenDirty = false;
   private seenFlushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -159,7 +164,12 @@ export class PeerStore {
     this.secureWrite = opts.secureWrite ?? secureWriteTokenFile;
     this.seenFlushMs = opts.seenFlushMs ?? SEEN_FLUSH_MS;
     fs.mkdirSync(this.dir, { recursive: true });
-    this.load();
+    try {
+      this.load();
+    } catch (err) {
+      // LAN Link must not stop the daemon. The next use loads the list again.
+      console.error('[LanLinkPeerStore] The paired computers are not loaded yet:', err);
+    }
     // No peer file, so nothing needed the key. One left from an earlier start
     // still gets its ACL tightened, off the start.
     if (!this.machineKey && fs.existsSync(this.keyPath)) {
@@ -177,16 +187,41 @@ export class PeerStore {
    * making it writes under an owner-only one, on Windows three child processes
    * that block the daemon either way (65 ms on a CI machine). LAN Link is off by
    * default and the first pane waits for the daemon's start, so that is done by
-   * the first MAC, a peer file being loaded or a pairing being saved, and not
-   * by every start. Nothing uses a key that has not been through it.
+   * whatever needs it first, a peer file being loaded or a pairing being
+   * started, and not by every start. Nothing uses a key that has not been through it.
    */
   private key(): Buffer {
     return (this.machineKey ??= this.loadOrCreateMachineKey());
   }
 
+  /**
+   * Make a pairing able to save before it starts: the list loaded, the key read
+   * or made. That blocks for several child processes on Windows, too long for
+   * the end of a handshake in which the other computer waits a few seconds.
+   * Throws when it cannot be done, so no computer is asked and nothing is saved.
+   */
+  prepareForPairing(): void {
+    if (!this.listLoaded) this.load();
+    this.key();
+  }
+
+  /**
+   * Every use of the list goes through this. A list whose key failed at the
+   * start is read again here, and until that works the use throws: an empty list
+   * would read as "nothing paired", and saving one would drop every pairing.
+   * A connection from the LAN gets here before it is authenticated and a failed
+   * key can cost blocking child processes, so a failure stands for a while.
+   */
+  private ensureLoaded(): void {
+    if (this.listLoaded) return;
+    if (this.loadFailure && performance.now() - this.loadFailure.at < LOAD_RETRY_MS) throw this.loadFailure.error;
+    this.load();
+  }
+
   /** A paired/active record, or null if missing OR burned. */
   get(peerUuid: string): PeerRecord | null {
     if (typeof peerUuid !== 'string') return null;
+    this.ensureLoaded();
     const r = this.map.get(peerUuid);
     if (!r || r.burned) return null;
     return r;
@@ -194,6 +229,7 @@ export class PeerStore {
 
   /** Insert/replace a paired peer (keyed by the deterministic pairing peerUuid). */
   upsertPaired(r: PairResult): PeerRecord {
+    this.ensureLoaded();
     const now = nowMs();
     const rec: PeerRecord = {
       peerUuid: r.peerUuid,
@@ -234,6 +270,7 @@ export class PeerStore {
    * and test seam while the snapshot also captures an evicted or replaced peer.
    */
   commitPaired(r: PairResult): { record: PeerRecord; rollback: () => void } {
+    this.ensureLoaded(); // before the snapshot: a rollback saves it
     const snapshot = this.snapshot();
     const record = this.upsertPaired(r);
     let rolledBack = false;
@@ -272,6 +309,7 @@ export class PeerStore {
    * replay idempotent.
    */
   nextSendSeq(peerUuid: string): number {
+    this.ensureLoaded();
     const r = this.map.get(peerUuid);
     if (!r) throw new Error(`nextSendSeq: unknown peer ${peerUuid}`);
     r.sendSeq += 1;
@@ -281,6 +319,7 @@ export class PeerStore {
 
   /** ++pinFailCount on an AEAD-authenticated failure; burn at the threshold (C6). */
   noteSteadyStateAuthFail(peerUuid: string): void {
+    this.ensureLoaded();
     const r = this.map.get(peerUuid);
     if (!r) return;
     r.pinFailCount += 1;
@@ -381,6 +420,7 @@ export class PeerStore {
   }
 
   bumpHighWater(peerUuid: string, senderSeq: number): void {
+    this.ensureLoaded();
     const r = this.map.get(peerUuid);
     if (!r) return;
     if (senderSeq > r.recvHighWater) {
@@ -390,16 +430,19 @@ export class PeerStore {
   }
 
   highWater(peerUuid: string): number {
+    this.ensureLoaded();
     return this.map.get(peerUuid)?.recvHighWater ?? 0;
   }
 
   /** Revoke: delete + persist. The server separately destroys live connections (C13). */
   revoke(peerUuid: string): void {
+    this.ensureLoaded();
     if (this.map.delete(peerUuid)) this.persist();
   }
 
   /** No secrets — for lanlink.peers.list. */
   list(): Array<Omit<PeerRecord, 'longTermSecret'>> {
+    this.ensureLoaded();
     return [...this.map.values()].map((r) => {
       const { longTermSecret: _secret, ...rest } = r;
       void _secret;
@@ -438,6 +481,7 @@ export class PeerStore {
   }
 
   private persist(): void {
+    if (!this.listLoaded) throw new Error('LanLink peer store: refusing to save over a list that is not loaded');
     const peers = [...this.map.values()];
     const file: PeerFile = { version: 1, mac: this.computeMac(peers), peers };
     atomicWriteJSONSync(this.filePath, file, { validate: isPeerFile, rotationEnabled: true });
@@ -474,18 +518,23 @@ export class PeerStore {
     this.clearSeenFlush();
   }
 
+  /**
+   * Read the saved list. A file that is missing, corrupt or not signed with this
+   * machine's key is an empty list. A key that cannot be read or made says
+   * nothing about the file: that error comes up through verifyMac, and the list
+   * stays "not loaded".
+   */
   private load(): void {
-    this.map = new Map();
-    let loaded: PeerFile | null = null;
     try {
-      loaded = atomicReadJSONSync<PeerFile>(this.filePath, {
+      const saved = atomicReadJSONSync<PeerFile>(this.filePath, {
         validate: (v): v is PeerFile => isPeerFile(v) && this.verifyMac(v),
       });
+      this.map = new Map((saved?.peers ?? []).map((r) => [r.peerUuid, r]));
+      this.listLoaded = true;
+      this.loadFailure = null;
     } catch (err) {
-      console.error('[LanLinkPeerStore] Failed to load peer store:', err);
-    }
-    if (loaded) {
-      for (const r of loaded.peers) this.map.set(r.peerUuid, r);
+      this.loadFailure = { error: err, at: performance.now() };
+      throw err;
     }
   }
 
@@ -529,8 +578,13 @@ export class PeerStore {
           /* best-effort — secureWrite below overwrites + re-hardens anyway */
         }
       }
-    } catch {
-      /* missing — create below */
+    } catch (err) {
+      // Only a missing key is made anew while a saved list waits for it: a new
+      // key in place of one that is there but cannot be read right now would
+      // make that list fail its MAC for good.
+      if (!this.listLoaded && (err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw new Error(`LAN Link could not read its key file ${this.keyPath}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     const key = crypto.randomBytes(32);
     this.secureWrite(this.keyPath, key.toString('hex')); // 0o600 + owner DACL, fail-closed

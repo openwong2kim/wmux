@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PeerStore, isPeerFile, IDLE_KEY_HARDEN_DELAY_MS, PEER_BURN_THRESHOLD, PEER_CAP, type PeerRecord, type PeerStoreOptions } from '../peers';
+import { PeerStore, isPeerFile, IDLE_KEY_HARDEN_DELAY_MS, LOAD_RETRY_MS, PEER_BURN_THRESHOLD, PEER_CAP, type PeerRecord, type PeerStoreOptions } from '../peers';
 import type { PairResult } from '../pairing';
 import type { HardenOutcome } from '../../../shared/security';
 import { deliberateSleep } from '../../../test-utils/waitFor';
@@ -274,6 +274,73 @@ describe('peers — per-peer store', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  // The start no longer stops on a key that cannot be read or made, so the list
+  // it could not verify must neither read as empty nor be saved over.
+  describe('a start with paired computers whose key fails', () => {
+    const keyPath = () => path.join(dir, 'lanlink', 'peer-hmac-key');
+    const listPath = () => path.join(dir, 'lanlink', 'lanlink-peers.json');
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      store().upsertPaired(mkResult('u1'));
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    /** Runs `during` while the key cannot be read: a directory in its place fails on every platform. */
+    function withUnreadableKey(during: () => void): void {
+      fs.renameSync(keyPath(), keyPath() + '.held');
+      fs.mkdirSync(keyPath());
+      try {
+        during();
+      } finally {
+        fs.rmdirSync(keyPath());
+        fs.renameSync(keyPath() + '.held', keyPath());
+      }
+    }
+
+    it('refuses every use and leaves the file and the key alone', () => {
+      const saved = fs.readFileSync(listPath(), 'utf8');
+      const secureWrite = vi.fn();
+      withUnreadableKey(() => {
+        const s = new PeerStore(dir, { ...seam, secureWrite });
+        const uses = [
+          () => s.list(),
+          () => s.get('u1'),
+          () => s.secretOf('u1'),
+          () => s.highWater('u1'),
+          () => s.revoke('u1'),
+          () => s.upsertPaired(mkResult('u2')),
+          () => s.commitPaired(mkResult('u2')),
+          () => s.prepareForPairing(),
+        ];
+        for (const use of uses) expect(use).toThrow(/could not read its key file/);
+        s.dispose();
+      });
+      expect(secureWrite).not.toHaveBeenCalled();
+      expect(fs.readFileSync(listPath(), 'utf8')).toBe(saved);
+    });
+
+    it('loads the list again once the key works, and pairing again keeps the others', () => {
+      let s!: PeerStore;
+      withUnreadableKey(() => { s = new PeerStore(dir, seam); });
+      s.prepareForPairing(); // the person pairs again: tried at once
+      s.upsertPaired(mkResult('u2'));
+      expect(store().list().map((p) => p.peerUuid)).toEqual(['u1', 'u2']);
+    });
+
+    it('a use tries again only after a while, so a stranger on the LAN cannot keep the daemon busy', () => {
+      let s!: PeerStore;
+      withUnreadableKey(() => { s = new PeerStore(dir, seam); });
+      expect(() => s.get('u1')).toThrow(/could not read its key file/);
+      vi.advanceTimersByTime(LOAD_RETRY_MS);
+      expect(s.get('u1')?.peerUuid).toBe('u1');
     });
   });
 

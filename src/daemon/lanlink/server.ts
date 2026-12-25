@@ -537,6 +537,7 @@ export class LanLinkServer {
 
   /** Mint a fresh 6-digit PIN and arm the pairing window. */
   beginPairing(): { pin: string; expiresInMs: number | null } {
+    this.deps.peers.prepareForPairing(); // throws before a PIN is shown
     const pin = String(crypto.randomInt(0, 1_000_000)).padStart(PIN_LEN, '0');
     this.enterPairingMode(pin);
     return { pin, expiresInMs: this.pairingStatus().expiresInMs };
