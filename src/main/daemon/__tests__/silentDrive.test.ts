@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SILENT_DRIVE_MS } from '../../../shared/driveLanes';
 import { aDriveIsSilent } from '../silentDrive';
 
-// Off Windows; its drives and links are in main/pty/__tests__/networkRepository.win32.test.ts.
+// Off Windows; its drives and links are tested beside networkRepo.ts, which reads the links.
 const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
 
 describe('aDriveIsSilent', () => {
