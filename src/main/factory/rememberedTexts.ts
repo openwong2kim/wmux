@@ -1,5 +1,6 @@
 import type { BotProfile } from '../../shared/bot';
-import { WORK_ITEM_TEXT_KEYS, type WorkItem, type WorkItemTextKey } from '../../shared/botWorkItem';
+import type { SavedElsewhere } from '../../shared/botSavedFrom';
+import { WORK_ITEM_TEXT_KEYS, isOpenWorkItemStatus, type WorkItem, type WorkItemTextKey } from '../../shared/botWorkItem';
 import { storedNotes } from './botMemory';
 import { getBotStore } from './botStore';
 import { getBotWorkItemStore } from './botWorkItems';
@@ -34,7 +35,19 @@ export function foldersOfRoutine(wmuxDir: string, botId: string, routineId: stri
   return r?.botId === botId ? getSavedFrom(wmuxDir).of(botId, [r.title, r.prompt]) : null;
 }
 
-/** Every text a bot has saved and can be given again (savedFrom.ts `via`). */
+/** What a bot keeps outside its notes and may have from a folder: its job, its
+ *  routines, its open items. For the list under its notes. */
+export function savedElsewhere(wmuxDir: string, botId: string): SavedElsewhere[] {
+  const job = getBotStore()?.get(botId)?.job;
+  const all: SavedElsewhere[] = [
+    ...(job ? [{ kind: 'job' as const, title: '', texts: [job] }] : []),
+    ...(getRoutineStore()?.list(botId) ?? []).map((r) => ({ kind: 'routine' as const, title: r.title, texts: [r.title, r.prompt] })),
+    ...(getBotWorkItemStore()?.read(botId)?.items ?? []).filter((i) => isOpenWorkItemStatus(i.status)).map((i) => ({ kind: 'item' as const, title: i.title, texts: itemTexts(i) })),
+  ];
+  return all.filter((x) => getSavedFrom(wmuxDir).of(botId, x.texts) !== null);
+}
+
+/** Every text a bot has saved and can be given again. */
 export function savedTextsOf(wmuxDir: string, botId: string): string[] {
   const bot = getBotStore()?.get(botId);
   return [

@@ -1,5 +1,6 @@
 // routine.* and bot.stopMyWork: who may call what, the owner's-words rule
 // for setting a routine, and what a bot's lifecycle does to its routines.
+import { getSavedFrom } from '../../../factory/savedFrom';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -17,7 +18,7 @@ import { setFactorySettingsStore, type FactorySettingsStore } from '../../../fac
 import { getWmuxDir } from '../../../../daemon/config';
 import { foldersOfRoutine } from '../../../factory/rememberedTexts';
 import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
-import { conversationFolders, conversationRemembers, endConversation, noteConversationSaved, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
+import { conversationFolders, conversationRemembers, endConversation, foldersOfOrigins, noteConversationSaved, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../../../factory/conversationMarks';
 import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
 
@@ -75,6 +76,9 @@ function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conv
 }
 
 const params = { title: 'Check PRs', prompt: 'Look at the open PRs.', schedule: { kind: 'interval', everyMs: 60 * 60_000 } };
+
+beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
+afterEach(() => setSavedTextFolders(null));
 
 describe('the owner\'s sites of a routine', () => {
   afterEach(() => { __resetWebAddressesForTesting(); endConversation(A); });
@@ -185,7 +189,7 @@ describe('routine.list / routine.pause', () => {
       const r = rig();
       setRoutineStore(r.store);
       const fresh = () => startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
-      const own = async (id: unknown) => foldersOfRoutine(getWmuxDir(), A, String(id));
+      const own = async (id: unknown) => { const from = foldersOfRoutine(getWmuxDir(), A, String(id)); return from && foldersOfOrigins(from); };
       fresh();
       const plain = await r.call('routine.set', params, asBot(A)) as { routine: { id: string } };
       expect(await own(plain.routine.id)).toBeNull();

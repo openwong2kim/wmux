@@ -13,7 +13,7 @@ import { FOCUS_RING } from '../focusRing';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { InlineConfirm } from './InlineConfirm';
-import { SavedFromLine } from './SavedFromLine';
+import { SavedElsewhereList, SavedFromLine } from './SavedFromLine';
 import { MemoryUpkeep } from './BotMemoryTidy';
 import { BotMemoryHistory, getBotMemoryHistoryPort, type BotMemoryHistoryPort } from './BotMemoryHistory';
 import type { MemoryClearRequest, MemoryReadResult, MemoryRemoveRequest, MemorySimpleResult, MemoryTarget, MemoryView } from '../../../shared/botMemory';
@@ -164,6 +164,7 @@ export function BotMemory({ row, t, port: p = getBotMemoryPort(), historyPort = 
       <div className="min-w-0 flex-1 space-y-1.5">
         <MemoryStore botId={botId} store={stores.memory} title={t('bots.memory.notes')} clearText={t('bots.memory.clearConfirm', { name: row.bot.name })} t={t} busy={busy} onRemove={remove('memory')} onClear={clear('memory')} onHistory={historyPort.available ? () => setHistoryOpen(true) : undefined} />
         <MemoryStore botId={botId} store={stores.user} title={t('bots.memory.user')} clearText={t('bots.memory.userClearConfirm')} t={t} busy={busy} onRemove={remove('user')} onClear={clear('user')} />
+        <SavedElsewhereList botId={botId} t={t} disabled={busy} />
         <p className="text-[11px] text-[var(--text-muted)]">{t('bots.memory.hint')}</p>
         {error && <p role="alert" className="text-[var(--accent-red)]">{error}</p>}
       </div>

@@ -33,7 +33,7 @@ import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
 import { atomicWriteJSONSync } from '../../daemon/util/atomicWrite/core';
 import { BOT_ID_RE } from '../../shared/bot';
-import { sanitizeConversationFolders } from '../../shared/room';
+import { UNKNOWN_FOLDER, sanitizeConversationFolders } from '../../shared/room';
 
 const VERSION = 1;
 export const BOT_FILE_RECORDS_LIMITS = Object.freeze({
@@ -56,7 +56,7 @@ export interface BotFileRecord {
   size?: number;
   /** Written in a conversation that had taken in outside text. */
   outside: boolean;
-  /** The connected folders its words come from; empty: which is not known. */
+  /** The connected folders its words come from. */
   folders?: string[];
   at: number;
   /** A write that has not been seen to end. */
@@ -231,6 +231,13 @@ export class BotFileRecords {
     for (const [k, f] of files) {
       if (files.size <= BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) break;
       if (f.outside || f.folders || k === key) continue;
+      files.delete(k);
+      if (f.made) gone += f.size ?? 0;
+    }
+    // Then those of folders alone that are known by their content as well.
+    for (const [k, f] of files) {
+      if (files.size <= BOT_FILE_RECORDS_LIMITS.PATHS_PER_BOT) break;
+      if (f.outside || f.pending || k === key || f.hash === null || !d.from.has(f.hash)) continue;
       files.delete(k);
       if (f.made) gone += f.size ?? 0;
     }
@@ -492,15 +499,15 @@ export class BotFileRecords {
       if (size === 0 || ![...d.from.values()].some((c) => c.size === size)) return undefined;
       return d.from.get(contentHash(fs.readFileSync(abs)))?.folders;
     } catch {
-      return [];
+      return [UNKNOWN_FOLDER];
     }
   }
 
   /** The connected folders that reading `abs`, a file or a folder in the work
-   *  folder `root`, brings words from; empty: which is not known; null: none. */
+   *  folder `root`, brings words from (conversationMarks.ts foldersOfWords); null: none. */
   foldersIn(botId: string, root: string, abs: string): string[] | null {
     const d = this.load();
-    if (!d) return [];
+    if (!d) return [UNKNOWN_FOLDER];
     if (d.from.size === 0 && ![...(d.bots.get(botId)?.values() ?? [])].some((r) => r.folders)) return null;
     let out: string[] | undefined;
     let left: number = BOT_FILE_RECORDS_LIMITS.WALK;
@@ -510,12 +517,12 @@ export class BotFileRecords {
         left -= 1;
         // Too many to look at, or a link (it may lead to one).
         const st = at === abs ? fs.statSync(at) : fs.lstatSync(at);
-        if (left < 0 || st.isSymbolicLink()) return both(out, []) ?? [];
+          if (left < 0 || st.isSymbolicLink()) return both(out, [UNKNOWN_FOLDER]) ?? [];
         if (st.isDirectory()) queue.push(...fs.readdirSync(at).map((n) => path.join(at as string, n)));
         else out = both(out, this.fileFolders(d, botId, root, at));
       }
     } catch {
-      return out ?? [];
+      return both(out, [UNKNOWN_FOLDER]) ?? [];
     }
     return out ?? null;
   }

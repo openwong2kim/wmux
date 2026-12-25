@@ -1949,8 +1949,8 @@ const electronAPI = {
     // Which connected folders a bot's saved words come from (shared/botSavedFrom.ts).
     savedFrom: {
       read: (req) => ipcRenderer.invoke(SAVED_FROM_IPC.read, req),
-      notPrivate: (req) => ipcRenderer.invoke(SAVED_FROM_IPC.notPrivate, req),
-      undo: (req) => ipcRenderer.invoke(SAVED_FROM_IPC.undo, req),
+      set: (req) => ipcRenderer.invoke(SAVED_FROM_IPC.set, req),
+      elsewhere: (botId) => ipcRenderer.invoke(SAVED_FROM_IPC.elsewhere, { botId }),
     } satisfies SavedFromBridge as SavedFromBridge,
     memory: {
       read: (botId: string) => ipcRenderer.invoke(BOT_MEMORY_IPC.read, { botId }) as Promise<import('../shared/botMemory').MemoryReadResult>,

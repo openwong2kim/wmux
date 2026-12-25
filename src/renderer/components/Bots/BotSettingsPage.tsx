@@ -203,7 +203,7 @@ function useTrustedAuthors(read: boolean): string[] | null {
 
 export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, stopPort, readOnly = false, onBack, onDirtyChange, leaveAsk, pickFolder = pickFolderDialog }: {
   /** The section to open at. */
-  openAt?: BotSettingsSection;
+  openAt?: { section?: BotSettingsSection; nonce: number } | null;
   row: FactoryBotRow;
   /** Its live workers (the strip's count and the profile's Today). */
   workers: readonly BotWorker[];
@@ -305,7 +305,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
 
   // A link may lead to one section (an approval card's "Open its memory").
   useEffect(() => {
-    if (openAt) goTo(openAt);
+    if (openAt?.section) goTo(openAt.section);
   // Once, for each time it is asked.
   }, [openAt]);
 

@@ -33,7 +33,7 @@ import type { FactoryRefusal } from '../../../shared/botSurface';
 import { parseThreadId, type ThreadId } from '../../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
 import { getFactLog, type FactLog } from '../../factory/factLog';
-import { savingFromConversation } from '../../factory/savedFrom';
+import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
 import { BotStore, botsFilePath, setBotStore } from '../../factory/botStore';
 import { GuestWorkspaceStore, crossesGuestBoundary, expectGuestWorkspaces, guestWorkspacesPath, setGuestWorkspaceStore } from '../../factory/guestWorkspaces';
 import type { RoutineRun } from '../../../shared/wake';
@@ -63,7 +63,7 @@ import { sameRepoKey } from '../../../shared/forgeHosts';
 import { WorkspaceRepoStore, getWorkspaceRepoStore, setWorkspaceRepoStore, workspaceReposPath } from '../../factory/workspaceRepos';
 import { DISMISSED_ANSWER, getHandoffRouter } from '../../factory/handoffRouter';
 import { getWakeTaint, guestGateProvenance, type GuestProvenance, type WakeTaint } from '../../factory/wakeTaint';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
+import { noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal } from '../../factory/conversationMarks';
 import { conversationBotIds } from '../../factory/guestMessage';
 import type { Handoff } from '../../../shared/handoff';
 import type { WakeItem } from '../../../shared/wake';
@@ -280,6 +280,18 @@ export function registerBotRpcHandlers(
     const ownWs = caller.kind === 'bot' ? l.store.get(caller.botId)?.workspaceId ?? ctx?.bot?.workspaceId ?? null : null;
     const bots = l.store.list(workspaceId ? { workspaceId } : {}).filter((b) => (!scope || scope.has(b.id))
       && (caller.kind !== 'bot' || (ownWs !== null && !crossesGuestBoundary(ownWs, b.workspaceId))));
+    if (caller.kind === 'bot') {
+      // Their jobs may be from folders the owner connected.
+      for (const b of bots) {
+        const from = b.job ? getSavedFrom().of(b.id, [b.job]) : null;
+        if (from) noteFoldersShown(caller.botId, from);
+      }
+      try {
+        await saveConversationNotes(caller.botId);
+      } catch {
+        return refuse('not_started', 'wmux could not save that this conversation reads the bots\' jobs; try again');
+      }
+    }
     return {
       ok: true,
       bots: bots.map((bot) => ({ bot: pipeProfile(bot, { forBot: caller.kind === 'bot' }), status: statusFor(caller, l.runtime.status(bot.id)) })),

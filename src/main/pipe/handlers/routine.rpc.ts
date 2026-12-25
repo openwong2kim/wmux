@@ -59,7 +59,7 @@ import { ROUTINE_RPC, ROUTINE_LIMITS, type RoutineOwnerSetParams, type RoutineSe
 import { dmThreadId, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteFoldersRemembered, noteMarkRefusal, saveConversationNotes } from '../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes } from '../../factory/conversationMarks';
 import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
@@ -200,7 +200,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
       if (!store) return NOT_STARTED;
       const routines = store.list(ctx.bot.botId);
       const from = getSavedFrom().of(ctx.bot.botId, routines.flatMap((r) => [r.title, r.prompt]));
-      if (from) noteFoldersRemembered(ctx.bot.botId, from);
+      if (from) noteFoldersShown(ctx.bot.botId, from);
       try {
         await saveConversationNotes(ctx.bot.botId);
       } catch {

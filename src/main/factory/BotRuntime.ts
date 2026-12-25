@@ -90,7 +90,7 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
-import { noteFoldersRemembered, noteFoldersShown, saveConversationNotes, savedConversationFolders, savedConversationRemembers, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
+import { noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -134,8 +134,6 @@ export interface BotSessionRecord {
   notes?: ConversationNote[];
   /** The connected folders the conversation has read. */
   folders?: string[];
-  /** It has them from the bot's own saved texts alone. */
-  remembered?: true;
   updatedAt: number;
 }
 
@@ -190,7 +188,6 @@ export class BotSessionStore {
         ...(typeof r.resumeAt === 'string' && r.resumeAt && r.resumeAt.length <= 200 ? { resumeAt: r.resumeAt } : {}),
         ...(Array.isArray(r.notes) ? { notes: r.notes.filter((n): n is ConversationNote => n === 'connectedRead' || n === 'noSearch') } : {}),
         ...(sanitizeConversationFolders(r.folders) ? { folders: sanitizeConversationFolders(r.folders) } : {}),
-        ...(r.remembered === true ? { remembered: true as const } : {}),
         updatedAt: r.updatedAt as number,
       });
     }
@@ -527,12 +524,12 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
-function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'cutPages' | 'notes' | 'folders' | 'remembered'> {
+function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'cutPages' | 'notes' | 'folders'> {
   const id = conversationId(botId);
   const notes = conversationNotes(botId);
   const folders = savedConversationFolders(botId);
   const cut = cutPages(botId).map(redactStoredSecrets);
-  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(cut.length > 0 ? { cutPages: cut } : {}), ...(notes.length > 0 ? { notes } : {}), ...(folders.length > 0 ? { folders } : {}), ...(savedConversationRemembers(botId) ? { remembered: true as const } : {}) };
+  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(cut.length > 0 ? { cutPages: cut } : {}), ...(notes.length > 0 ? { notes } : {}), ...(folders.length > 0 ? { folders } : {}) };
 }
 
 /** The marks `rec` holds with `m` added (none taken away). */
@@ -1677,13 +1674,12 @@ export class BotRuntime {
       ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
       ...(saved?.notes ? { notes: saved.notes } : {}),
       ...(saved?.folders ? { folders: saved.folders } : {}),
-      ...(saved?.remembered ? { remembered: true } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
     for (const url of saved?.cutPages ?? []) noteCutPage(profile.id, url);
     // What it starts with (its notes, its job) may be from connected folders.
     const from = ports.rememberedFolders?.(profile) ?? null;
-    if (from) noteFoldersRemembered(profile.id, from);
+    if (from) noteFoldersShown(profile.id, from);
     // The old one is let go only now that the new one runs.
     if (opts.renew) this.deps.sessions.renew(profile.id, this.now());
     return { ok: true, live };
@@ -1994,7 +1990,7 @@ export class BotRuntime {
       // The routine it is about is told in its prompt again.
       const runs = this.runOfWake(item)?.routineId;
       const kept = runs ? ports.routineFolders?.(botId, runs) : null;
-      if (kept) noteFoldersRemembered(botId, kept);
+      if (kept) noteFoldersShown(botId, kept);
       // Its prompt tells of the run's other workers as well.
       const others = this.otherRunTasks(botId, item);
       if (others?.some((t) => t.tainted)) markConversation(botId, 'tainted');

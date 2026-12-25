@@ -652,6 +652,8 @@ describe('files with words from the owner\'s connected folders', () => {
     expect((await bash('echo hi > a.txt')).ok).toBe(true);
     await noteConversationSaved(BOT, ['connectedRead'], [BILLS]);
     expect(await bash('echo 82000 > a.txt')).toMatchObject({ ok: false, reason: expect.stringContaining('save it with Write') });
+    // A program the owner allowed runs alone: with no redirect, whatever was read.
+    expect(await bash('swift --version > b.txt', [{ argv: ['swift', '--version'] }])).toMatchObject({ ok: false, layer: 'script' });
     expect((await bash('ls')).ok).toBe(true);
   });
 });

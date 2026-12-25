@@ -26,7 +26,7 @@ import { liveTaskPrs } from './botTasks';
 import { getBotDirectory } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
-import { noteFoldersRemembered, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation, noteMarkRefusal } from './conversationMarks';
+import { noteFoldersShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, markConversation, noteMarkRefusal } from './conversationMarks';
 import { itemTexts } from './rememberedTexts';
 import { getSavedFrom, savingFromConversation } from './savedFrom';
 import { getTaskLedger } from '../deck/taskLedgerHost';
@@ -208,7 +208,7 @@ export function registerWorkItemRpc(router: FactoryRouter, p: WorkItemPorts, now
     // Words it is given may come from connected folders; saved before they go.
     const remembered = (texts: readonly string[]): void => {
       const from = getSavedFrom().of(bot.id, texts);
-      if (from) noteFoldersRemembered(bot.id, from);
+      if (from) noteFoldersShown(bot.id, from);
     };
     const given = async <T>(answer: T): Promise<T | Refusal> => {
       try {

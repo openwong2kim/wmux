@@ -308,12 +308,27 @@ export function sanitizeRoomSources(raw: unknown, max: number = ROOM_SOURCES.MAX
 }
 
 export const CONVERSATION_FOLDERS_MAX = 20;
+/** One of them, where it is not known which. */
+export const UNKNOWN_FOLDER = '?';
+const SAVED_TEXT_RE = /^saved:(bot-[0-9a-f]{8}):([0-9a-f]{64})$/;
 
-/** The connected folders a conversation read, as a record holds them;
- *  undefined: none is recorded. Empty: it read in one, not known which. Pure. */
+/** Where words come from that a bot saved after it read a folder: that text,
+ *  by its hash, in place of the folder, so that what the owner says of it holds
+ *  wherever the words went (main/factory/savedFrom.ts). Pure. */
+export const savedTextOrigin = (botId: string, hash: string): string => `saved:${botId}:${hash}`;
+export function parseSavedTextOrigin(origin: string): { botId: string; hash: string } | null {
+  const m = SAVED_TEXT_RE.exec(origin);
+  return m ? { botId: m[1], hash: m[2] } : null;
+}
+
+/** The connected folders a conversation read (a path, a saved text's origin, or
+ *  UNKNOWN_FOLDER), as a record holds them; undefined: none is recorded. What
+ *  does not fit counts as one that is not known. Pure. */
 export function sanitizeConversationFolders(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  return [...new Set((raw as unknown[]).filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))].slice(0, CONVERSATION_FOLDERS_MAX);
+  const all = [...new Set((raw as unknown[]).filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))];
+  if (all.length === 0) return [UNKNOWN_FOLDER];
+  return all.length <= CONVERSATION_FOLDERS_MAX ? all : [UNKNOWN_FOLDER, ...all.filter((f) => f !== UNKNOWN_FOLDER).slice(0, CONVERSATION_FOLDERS_MAX - 1)];
 }
 
 /** RoomCard.marks: whose conversation, and what it had taken in. */

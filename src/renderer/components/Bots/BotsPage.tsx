@@ -827,8 +827,11 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     setWorkAsk(null);
   };
   const select = (id: string) => guard(() => selectNow(id));
+  // The ask the open settings came from, and the section it named.
+  const [settingsAt, setSettingsAt] = useState<{ botId: string; section?: 'memory'; nonce: number } | null>(null);
   const openSettingsOf = (botId: string) => () => openSettings(botId);
-  const openSettings = (botId: string) => guard(() => {
+  const openSettings = (botId: string, at: typeof settingsAt = null) => guard(() => {
+    setSettingsAt(at);
     setSelectedId(botConversationId(botId));
     setView('chat');
     setThreadAsk(null);
@@ -837,12 +840,10 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   // Every way in (Settings › Bots, …) asks through the store; the ask is
   // taken once.
   const settingsAsk = useStore((s) => s.botsSettingsAsk);
-  const [settingsAt, setSettingsAt] = useState<'memory' | undefined>(undefined);
   useEffect(() => {
     if (!settingsAsk) return;
     useStore.setState({ botsSettingsAsk: null });
-    openSettings(settingsAsk.botId);
-    setSettingsAt(settingsAsk.section);
+    openSettings(settingsAsk.botId, settingsAsk);
     // `openSettings` is a fresh closure each render; only a new ask matters.
   }, [settingsAsk]);
   // The Inbox asks through the store too: a card opens where it was asked
@@ -1398,8 +1399,8 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             port={botPort}
             stopPort={stopPort}
             readOnly={paused}
-            onBack={() => guard(() => { setSettingsAt(undefined); setSettingsBotId(null); })}
-            openAt={settingsAt}
+            onBack={() => guard(() => setSettingsBotId(null))}
+            openAt={settingsAt?.botId === settingsOf.row.bot.id ? settingsAt : null}
             onDirtyChange={onSettingsDirty}
             leaveAsk={leaveAsk ? {
               onDiscard: () => { settingsDirty.current = false; setLeaveAsk(null); leaveAsk.go(); },

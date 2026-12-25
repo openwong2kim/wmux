@@ -446,7 +446,8 @@ export function toFile(r: SimpleCommand['redirects'][number]): boolean {
  * two may be one file. A program the owner allowed reads what it likes, so it
  * counts as reading any such file in the folder: it runs once the mark is on
  * disk. It may also write that text into a file nobody records; accepted,
- * since a signed-in task's data is never in the folder.
+ * since a signed-in task's data is never in the folder. The same of what the
+ * bot read in a connected folder and gave that program.
  */
 export async function settleBotCommand(d: BotExecDecision, raw: unknown, ctx: BotFilesContext): Promise<BotExecDecision> {
   if (!d.ok) return d;
@@ -461,7 +462,7 @@ export async function settleBotCommand(d: BotExecDecision, raw: unknown, ctx: Bo
   }
   // A program the owner allowed may read any file of the folder, as below.
   if (!(await noteFrom(ctx, d.layer === 'rule' ? [ctx.folder] : readBy(commands, ctx)))) return refuse(MARK_FAILED);
-  if (d.layer !== 'rule' && outputs.length > 0 && foldersOfWords(ctx.botId)) {
+  if (outputs.length > 0 && foldersOfWords(ctx.botId)) {
     return refuse('this conversation has read in a folder the owner connected, and wmux keeps where a file\'s words come from only for Write and Edit; save it with Write');
   }
   if (d.layer === 'rule') return !wholeMarks(ctx) || (await mark(ctx)) ? d : refuse(MARK_FAILED);

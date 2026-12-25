@@ -13,7 +13,7 @@ import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
 import type { FactoryRouter } from '../factoryHost';
 import type { GuestProvenance } from '../wakeTaint';
-import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, conversationRemembers, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, conversationRemembers, foldersOfOrigins, noteConversationSaved, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../conversationMarks';
 import { getSavedFrom } from '../savedFrom';
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), on: vi.fn() } }));
@@ -67,6 +67,9 @@ function harness(store = new BotWorkItemStore(dir)) {
   const call = (params: Record<string, unknown>, ctx = context) => handlers.get(WORK_ITEM_RPC)!(params, ctx) as Promise<Record<string, any>>;
   return { store, call, ports };
 }
+
+beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
+afterEach(() => setSavedTextFolders(null));
 
 describe('work_item text from wakes that took in outside text', () => {
   it('refuses add and every text field from a tainted wake, and still allows a status move', async () => {
@@ -466,7 +469,7 @@ describe('work_item words from the owner\'s connected folders', () => {
     fresh();
     await call({ action: 'update', n: 2, note: 'owes 82,000 since May' });
     fresh();
-    expect(getSavedFrom().of(BOT, ['owes 82,000 since May'])).toEqual(['/docs/Bills']);
+    expect(foldersOfOrigins(getSavedFrom().of(BOT, ['owes 82,000 since May']) ?? ['none'])).toEqual(['/docs/Bills']);
     await call({ action: 'close', n: 2 });
     fresh();
     await call({ action: 'list', closed: true });

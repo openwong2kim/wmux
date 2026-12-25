@@ -71,7 +71,9 @@ import { setFactoryTriggerPorts, type BotDirectoryApi, type FactLogApi, type Fac
 import { ROOM_ATTACHMENTS_DIRNAME, RoomAttachmentStore, cardImages, getRoomAttachmentStore, setRoomAttachmentStore } from './roomAttachments';
 import { ROOM_FILES_DIRNAME, RoomFileStore, getRoomFileStore, setRoomFileStore } from './roomFiles';
 import { noteWebApart, postApartResults, webApart } from './webApart';
-import { setSignedInStaysOut } from './conversationMarks';
+import { setSavedTextFolders, setSignedInStaysOut } from './conversationMarks';
+import { foldersAtStart, foldersOfJob, foldersOfRoutine } from './rememberedTexts';
+import { getSavedFrom } from './savedFrom';
 import { botResearchRoot } from './botFolderPath';
 import { capBody, getRoomWriter, oneLine, setFactoryRoomPorts, type FactoryRoomPorts, type RoomBotHookEvent, type RoomWriter, type RunningWake } from './roomWriter';
 import { getBotRuntime, setBotRuntimePorts } from './BotRuntime';
@@ -871,7 +873,12 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
     group: (workspaceId, threadId) => getGroupStore()?.byThread(workspaceId, threadId) ?? null,
   });
   setSignedInStaysOut(webApart);
+  // Here, not in a module's start: the first turn after a launch asks already.
+  setSavedTextFolders((origin) => getSavedFrom(deps.wmuxDir()).foldersOf(origin));
   setBotRuntimePorts({
+    rememberedFolders: (bot) => foldersAtStart(deps.wmuxDir(), bot),
+    jobFolders: (botId) => foldersOfJob(deps.wmuxDir(), botId),
+    routineFolders: (botId, id) => foldersOfRoutine(deps.wmuxDir(), botId, id),
     resolveFacts: (ids) => resolveFactsFrom(getFactLog(), ids),
     resolveHandoff: summarizeHandoff,
     taskHandoff: (item) => taskWakeHandoff(item.reason, (id) => getTaskLedger().get(id)),

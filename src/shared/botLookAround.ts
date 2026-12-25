@@ -75,6 +75,9 @@ export interface LookSuggestion {
   noSearch?: true;
   /** The connected folders the look had read: disconnecting one clears it. */
   folders?: string[];
+  /** Where its words come from, the bot's saved texts among them
+   *  (conversationMarks.ts foldersOfWords). */
+  from?: string[];
   /** Scan hits on its text, shown as warnings beside it. */
   warnings?: Array<'pipe-to-shell' | 'sudo' | 'sends-file' | 'hidden-unicode'>;
 }

@@ -245,7 +245,17 @@ it('what a bot made counts after its record made room for others, until the file
   make('c.md', 'x');
   expect(records.get(BOT, 'a.md')).toBeNull();
   for (const r of [records, new BotFileRecords(dir)]) expect(r.madeBytes(BOT, root)).toBe(111);
+  // Files with words from a connected folder make room too: they are known by content as well.
+  const call = records.writing(BOT, 'sums.md', path.join(root, 'sums.md'), { outside: false, folders: ['/docs'], content: 'owes 82,000', clean: true });
+  fs.writeFileSync(path.join(root, 'sums.md'), 'owes 82,000');
+  records.ended(BOT, 'sums.md', path.join(root, 'sums.md'), call!, 'done');
+  const now = (records as unknown as { data: { bots: Map<string, Map<string, unknown>> } }).data.bots.get(BOT)!;
+  for (const [k, f] of now) if (k !== 'sums.md') now.set(k, { ...(f as object), outside: true });
+  make('d.md', '');
+  expect(records.get(BOT, 'sums.md')).toBeNull();
+  expect(records.foldersIn(BOT, root, path.join(root, 'sums.md'))).toEqual(['/docs']);
+  for (const [k, f] of now) now.set(k, { ...(f as object), outside: false });
   // Past the limit the folder itself is asked: removed files count no more.
   fs.rmSync(path.join(root, 'a.md'));
-  expect(records.madeBytes(BOT, root, 50)).toBe(11);
+  expect(records.madeBytes(BOT, root, 50)).toBe(22);
 });

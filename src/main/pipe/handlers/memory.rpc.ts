@@ -37,6 +37,7 @@
 // Anyone else is refused. Before the module started every method answers
 // `not_started`.
 
+import { UNKNOWN_FOLDER } from '../../../shared/room';
 import os from 'node:os';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { BOT_EVENT, type BotBinding, type BotEventPayload } from '../../../shared/bot';
@@ -64,11 +65,11 @@ import { expireHistory } from '../../factory/botMemoryHistory';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
-import { getBotRuntime, onBotRemoved, setBotRuntimePorts } from '../../factory/BotRuntime';
+import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
 import { expireRemovedNotes, readRemovedNotes, removedTexts } from '../../factory/botMemoryRemoved';
-import { noteFoldersRemembered, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
-import { getSavedFrom, savingFromConversation, setRememberedTexts } from '../../factory/savedFrom';
-import { foldersAtStart, foldersOfJob, foldersOfRoutine, savedTextsOf } from '../../factory/rememberedTexts';
+import { foldersOfOrigins, noteFoldersShown, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { getSavedFrom, savingFromConversation, setKeptTexts } from '../../factory/savedFrom';
+import { savedElsewhere, savedTextsOf } from '../../factory/rememberedTexts';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
@@ -323,7 +324,7 @@ export function registerMemoryHandlers(router: Pick<FactoryRouter, 'register'>, 
       const { botId } = ctx.bot;
       const gone = obj(raw).action === MEMORY_READ_REMOVED ? removedTexts(dir, botId) : [];
       const from = getSavedFrom(dir).of(botId, [...storedNotes(dir, botId), ...gone]);
-      if (from) noteFoldersRemembered(botId, from);
+      if (from) noteFoldersShown(botId, from);
       try {
         await saveConversationNotes(botId);
       } catch {
@@ -379,22 +380,19 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
   ipcMain.handle(SAVED_FROM_IPC.read, async (e, req: unknown) => {
     const r = savedFrom(e, req);
     if (!r) return { ok: false };
-    const folders = getSavedFrom(r.dir).of(r.botId, r.texts);
-    return { ok: true, folders: folders?.map((f) => homeShortPath(f, os.homedir())) ?? null };
+    const from = getSavedFrom(r.dir).of(r.botId, r.texts);
+    return { ok: true, folders: from ? foldersOfOrigins(from).filter((f) => f !== UNKNOWN_FOLDER).map((f) => homeShortPath(f, os.homedir())) : null };
   });
-  ipcMain.handle(SAVED_FROM_IPC.notPrivate, async (e, req: unknown) => {
+  ipcMain.handle(SAVED_FROM_IPC.set, async (e, req: unknown) => {
     const r = savedFrom(e, req);
-    const undo = r && getSavedFrom(r.dir).notPrivate(r.botId, r.texts);
-    if (!r || !undo) return { ok: false };
-    changed(r.botId);
-    return { ok: true, undo };
-  });
-  ipcMain.handle(SAVED_FROM_IPC.undo, async (e, req: unknown) => {
-    const r = savedFrom(e, req);
-    const id = obj(req).undo;
-    const ok = !!r && typeof id === 'string' && getSavedFrom(r.dir).undo(r.botId, id);
-    if (ok) changed(r.botId);
+    const isPrivate = obj(req).private;
+    const ok = !!r && typeof isPrivate === 'boolean' && getSavedFrom(r.dir).setPrivate(r.botId, r.texts, isPrivate);
+    if (r && ok) changed(r.botId);
     return { ok };
+  });
+  ipcMain.handle(SAVED_FROM_IPC.elsewhere, async (e, req: unknown) => {
+    const r = savedFrom(e, req);
+    return r ? savedElsewhere(r.dir, r.botId) : [];
   });
   ipcMain.handle(BOT_MEMORY_IPC.remove, async (e, req: unknown) => {
     if (!isMainWindowSender(e, getWindow())) return denied;
@@ -544,8 +542,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
     start() {
       state.dir = deps.wmuxDir();
       const dir = state.dir;
-      setRememberedTexts(dir ? (botId) => savedTextsOf(dir, botId) : null);
-      setBotRuntimePorts({ jobFolders: (botId) => (dir ? foldersOfJob(dir, botId) : null), rememberedFolders: (bot) => (dir ? foldersAtStart(dir, bot) : null), routineFolders: (botId, id) => (dir ? foldersOfRoutine(dir, botId, id) : null) });
+      setKeptTexts(dir ? (botId) => savedTextsOf(dir, botId) : null);
       // Removed notes and history rows past their 30 days go even for a bot that writes
       // nothing: now, then every hour.
       const expire = (): void => {
@@ -592,7 +589,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       offRemoved = null;
       profileHost = null;
       state.dir = null;
-      setRememberedTexts(null);
+      setKeptTexts(null);
     },
   };
 }

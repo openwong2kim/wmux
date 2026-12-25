@@ -2,6 +2,7 @@
 // lifecycle: start loads the stores and publishes the singletons, a wake runs
 // a turn, a bot-origin task transition wakes its bot, dispose clears them.
 
+import { getSavedFrom } from '../../../factory/savedFrom';
 import { getWmuxDir } from '../../../../daemon/config';
 import { foldersAtStart } from '../../../factory/rememberedTexts';
 import * as fs from 'fs';
@@ -37,7 +38,7 @@ import { BOT_EVENT } from '../../../../shared/bot';
 import { DISMISSED_ANSWER } from '../../../factory/handoffRouter';
 import { WakeTaint } from '../../../factory/wakeTaint';
 import { createFactLog, getFactLog, setFactLog } from '../../../factory/factLog';
-import { TAINTED_CONVERSATION_SAVES_NOTHING, __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
+import { TAINTED_CONVERSATION_SAVES_NOTHING, __resetConversationMarksForTesting, conversationFolders, conversationRemembers, foldersOfOrigins, noteConversationSaved, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../../../factory/conversationMarks';
 import { persisterWritesSettled } from '../../../factory/versionedFile';
 import type { Handoff } from '../../../../shared/handoff';
 import type { ThreadId } from '../../../../shared/room';
@@ -85,6 +86,9 @@ afterEach(async () => {
   await persisterWritesSettled();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
+afterEach(() => setSavedTextFolders(null));
 
 describe('bot.* auth matrix', () => {
   it('refuses a caller that is neither the operator nor a bot, for every method', async () => {
@@ -327,6 +331,32 @@ describe('bot.setJob', () => {
     await r.store.flush();
   });
 
+  it('bot.list brings a bot the folders the jobs in it come from; the owner none', async () => {
+    const r = rigJob({ state: 'running', reason: { kind: 'human' } });
+    setConversationMarkSaver(async () => undefined);
+    try {
+      const other = r.store.create({ workspaceId: 'ws-1', name: 'Books', job: 'Remind Acme of the 82,000.' });
+      if (!other.ok) throw new Error('create');
+      expect(getSavedFrom().saving(other.bot.id, 'Remind Acme of the 82,000.', ['/docs/Bills'])).toBe(true);
+      const list = (ctx: RpcContext) => (r.handlers.get('bot.list') as Handler)({}, ctx);
+      startConversation(r.botId, { tainted: false, signedIn: false }, { fresh: true });
+      await list({ origin: 'local', operator: true } as RpcContext);
+      expect(conversationFolders(r.botId)).toEqual([]);
+      const mine: RpcContext = { origin: 'local', commanderWorkspace: 'ws-1', bot: { workspaceId: 'ws-1', botId: r.botId, role: 'lead' } };
+      expect(await list(mine)).toMatchObject({ ok: true });
+      expect(conversationFolders(r.botId)).toEqual(['/docs/Bills']);
+      // Another bot's words, not what this one remembers.
+      expect(conversationRemembers(r.botId)).toBe(false);
+      startConversation(r.botId, { tainted: false, signedIn: false }, { fresh: true });
+      setConversationMarkSaver(async () => { throw new Error('disk'); });
+      expect(await list(mine)).toMatchObject({ ok: false });
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+      await r.store.flush();
+    }
+  });
+
   it('one set after reading a connected folder keeps where it comes from; the owner\'s own does not', async () => {
     const r = rigJob({ state: 'running', reason: { kind: 'human' } });
     setConversationMarkSaver(async () => undefined);
@@ -335,7 +365,7 @@ describe('bot.setJob', () => {
       await noteConversationSaved(r.botId, ['connectedRead'], ['/docs/Bills']);
       expect(await r.call({ job: 'Remind Acme of the 82,000.' })).toMatchObject({ ok: true });
       const bot = r.store.get(r.botId);
-      expect(bot && foldersAtStart(getWmuxDir(), bot)).toEqual(['/docs/Bills']);
+      expect(foldersOfOrigins((bot && foldersAtStart(getWmuxDir(), bot)) ?? ['none'])).toEqual(['/docs/Bills']);
       r.store.setJob(r.botId, 'Keep the books.');
       const own = r.store.get(r.botId);
       expect(own && foldersAtStart(getWmuxDir(), own)).toBeNull();
