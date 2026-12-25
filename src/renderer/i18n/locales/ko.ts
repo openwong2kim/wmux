@@ -2734,7 +2734,7 @@ export const ko = {
   'room.notice.app.connected': "연결됨: {app} · 도구 {count}개",
   'room.notice.app.declined': "연결하지 않음: {app}",
   'room.notice.app.declinedKept': "연결하지 않음: {app}. 로그인은 커넥터에서 해제할 때까지 저장됩니다",
-  'room.notice.app.first': "이제 {bot} 봇이 {app}에서 질문의 답을 바로 찾을 수 있습니다. 전에 허용한 읽기 도구만 씁니다. 그만두게 하려면 커넥터에서 이 앱을 빼세요",
+  'room.notice.app.first': "이제 {bot} 봇이 {app}에서 직접 답을 찾습니다. 그만두게 하려면 커넥터에서 이 앱을 빼세요",
   'room.notice.app.looking': "{app}에서 찾는 중",
   'room.notice.app.answer': "{app}에서 찾은 내용",
   'room.notice.app.cut': "{app} 내용이 길어 일부만 담았습니다. 나머지는 범위를 좁혀 다시 물어보세요",

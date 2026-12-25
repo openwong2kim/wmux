@@ -1198,8 +1198,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   line says so ("Looking in Google Calendar") with **Stop** (secondary, sm)
   under it; it goes once the look-up ends. The answer is a system line too
   ("From Google Calendar"), never the bot's bubble, since the bot has not
-  seen it: its text shows whole, not folded, and none of these lines is ever
-  one of "3 events". Without an answer one line says why.
+  seen it: its text shows whole, in the size and ink of a message, and none of these lines is ever
+  one of "3 events". It counts as unread and is the chat's preview, as a
+  bot's message is. Without an answer one line says why.
 - **Threads (owner decision 2026-10-14):** a thread other than General shows
   in the timeline as its first card (its root) — a system line (a task's
   start) as much as a message — carrying the thread's chip when its name

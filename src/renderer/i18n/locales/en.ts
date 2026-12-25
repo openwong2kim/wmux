@@ -3349,7 +3349,7 @@ export const en = {
   'room.notice.app.connected': "Connected: {app} · {count} tools",
   'room.notice.app.declined': "Not connected: {app}",
   'room.notice.app.declinedKept': "Not connected: {app}. Your sign-in stays stored until you disconnect it in Connectors",
-  'room.notice.app.first': "{bot} can have your questions looked up in {app}, with the reading tools you gave it. To end that, take the app from it in Connectors",
+  'room.notice.app.first': "{bot} now looks things up in {app} by itself. To end that, take the app from it in Connectors",
   'room.notice.app.looking': "Looking in {app}",
   'room.notice.app.answer': "From {app}",
   'room.notice.app.cut': "Not everything from {app} fitted. Ask for less at once for the rest",

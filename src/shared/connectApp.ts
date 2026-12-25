@@ -6,6 +6,7 @@
 // and main does the steps (main/connectors/connectApp.ts).
 
 import type { ConnectorOAuthResult } from './connectorOAuth';
+import type { RoomCard } from './room';
 
 export type ConnectAppRefusal =
   /** No service of the catalog. */
@@ -125,3 +126,9 @@ export interface AppCardView {
   kept?: true;
 }
 export type AppCardAnswer = { ok: true; view: AppCardView } | { ok: false; code: string; message: string };
+
+/** Whether a card answers a question the owner had looked up in an app, or says
+ *  why there is no answer: wmux's own line, and still a message to them. Pure. */
+export function isAppReply(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
+  return card.actor.kind === 'system' && (card.notice?.code === 'app.answer' || card.notice?.code === 'app.notAnswered');
+}

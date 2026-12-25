@@ -5418,7 +5418,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `app.connected` | `app` string, `count` number | `Connected: {app} · {count} tools` | `app`: the app's name in wmux's list. The owner answered a bot's `login_request` card for it on the computer; `count`: how many of its tools the bot has. |
 | `app.declined` | `app` string | `Not connected: {app}` | As above, but the owner said Not now. |
 | `app.declinedKept` | `app` string | `Not connected: {app}. Your sign-in stays stored until you disconnect it in Connectors` | As `app.declined`, after the owner had signed in to it from the card. |
-| `app.first` | `app` string, `bot` string | `{bot} can have your questions looked up in {app}, with the reading tools you gave it. To end that, take the app from it in Connectors` | Once per bot and app, with its first question. |
+| `app.first` | `app` string, `bot` string | `{bot} now looks things up in {app} by itself. To end that, take the app from it in Connectors` | Once per bot and app, under its first answer. |
 | `app.looking` | `app` string | `Looking in {app}` | wmux looks up the owner's question in an app for the bot. The card is `open` while it runs and `resolved` after; Stop is on the computer. |
 | `app.answer` | `app` string | `From {app}` | The answer, in `body`. It is the owner's: the bot has not seen it. |
 | `app.cut` | `app` string | `Not everything from {app} fitted. Ask for less at once for the rest` | After an answer that left something out. |

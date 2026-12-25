@@ -125,14 +125,10 @@ export class AppAsks {
     if (!line) return no('not_now', 'the room could not be written: try again');
     this.asked.set(bot.botId, { on, apps: new Set([...(before?.on === on ? before.apps : []), service.id]) });
     this.lines.set(bot.botId, line.id);
-    // Once per bot and app: those given for its workers are read by it as well.
-    if (!writer.find(profile.workspaceId, (x) => x.actor.kind === 'system' && x.notice?.code === FIRST && x.refs?.appId === service.id && x.refs.botId === bot.botId)) {
-      writer.append({
-        workspaceId: profile.workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, refs: { appId: service.id, botId: bot.botId },
-        title: `${profile.name} can have your questions looked up in ${service.name}, with the reading tools you gave it. To end that, take the app from it in Connectors`, notice: { code: FIRST, args: { app: service.name, bot: profile.name } },
-      });
-    }
-    void this.run(bot, profile.workspaceId, service, c, question, line).catch((err) => console.warn(`[factory] app_ask of ${bot.botId}: ${err instanceof Error ? err.message : 'failed'}`));
+    void this.run(bot, profile.workspaceId, service, c, question, line).catch((err) => {
+      console.warn(`[factory] app_ask of ${bot.botId}: ${err instanceof Error ? err.message : 'failed'}`);
+      this.notAnswered(profile.workspaceId, line, service.name, 'unavailable');
+    });
     return {
       ok: true, app: service.name,
       next: `The owner gets the answer from ${service.name} in your 1:1 with them. You do not see it, so do not guess it or promise what it says. End the turn, or go on with what else they asked.`,
@@ -157,6 +153,14 @@ export class AppAsks {
         writer.append({
           workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, refs,
           title: `Not everything from ${service.name} fitted; ask for less at once for the rest`, notice: { code: 'app.cut', args: { app: service.name } },
+        });
+      }
+      const name = this.deps.bot(bot.botId)?.name;
+      // Once per bot and app: those given for its workers are read by it as well.
+      if (name && !writer.find(workspaceId, (x) => x.actor.kind === 'system' && x.notice?.code === FIRST && x.refs?.appId === service.id && x.refs.botId === bot.botId)) {
+        writer.append({
+          workspaceId, threadId, kind: 'fact', actor: { kind: 'system' }, refs,
+          title: `${name} now looks things up in ${service.name} by itself. To end that, take the app from it in Connectors`, notice: { code: FIRST, args: { app: service.name, bot: name } },
         });
       }
       writer.setState(workspaceId, line.id, 'resolved');

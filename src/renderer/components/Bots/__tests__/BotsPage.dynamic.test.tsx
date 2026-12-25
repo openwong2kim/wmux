@@ -2097,6 +2097,10 @@ describe('Bots page', () => {
     expect(text).not.toContain('Looking in Notes');
     const answer = [...document.querySelectorAll('[data-bots-bubble="system"]')].find((x) => x.textContent!.includes('From Notes'))!;
     expect(answer.querySelector('[data-clamped="true"], [data-card-more]')).toBeNull();
+    // It reads as a message, not as small print.
+    expect(answer.querySelector('.wmux-bots-prose')?.textContent).toContain('END');
+    // The chat list shows it as the newest message.
+    expect(q(`[data-bots-row="bot:${LEAD}"]`)!.textContent).toContain('From Notes');
     const stop = document.querySelectorAll('[data-bots-card-stop-look]');
     expect(stop).toHaveLength(1);
     await act(async () => { (stop[0] as HTMLButtonElement).click(); });

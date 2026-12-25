@@ -3483,7 +3483,7 @@ export const zh = {
   'room.notice.app.connected': "已连接：{app} · {count} 个工具",
   'room.notice.app.declined': "未连接：{app}",
   'room.notice.app.declinedKept': "未连接：{app}。在“连接器”中断开之前，你的登录会一直保存",
-  'room.notice.app.first': "{bot} 现在可以用你授予的读取工具在 {app} 中查找你的问题。如需停止，请在“连接器”中从它那里移除该应用",
+  'room.notice.app.first': "{bot} 现在会自行在 {app} 中查找。如需停止，请在“连接器”中从它那里移除该应用",
   'room.notice.app.looking': "正在 {app} 中查找",
   'room.notice.app.answer': "来自 {app}",
   'room.notice.app.cut': "{app} 的内容过长，只包含了一部分。请缩小范围再问其余部分",
