@@ -36,13 +36,14 @@ type Tier = 'low' | 'medium' | 'high';
 
 interface RolePresetSpec {
   tier: Tier;
+  /** Short name: the installed Claude Code picks the version. */
   claudeModel: string;
   skipPermissions: boolean;
 }
 
 export const ROLE_PRESET_SPECS: Readonly<Record<RolePresetRole, RolePresetSpec>> = {
-  Builder: { tier: 'high', claudeModel: 'claude-sonnet-5-5', skipPermissions: true },
-  Tester: { tier: 'medium', claudeModel: 'claude-sonnet-5-5', skipPermissions: true },
+  Builder: { tier: 'high', claudeModel: 'sonnet', skipPermissions: true },
+  Tester: { tier: 'medium', claudeModel: 'sonnet', skipPermissions: true },
 };
 
 export const ROLE_PRESET_DEFAULT_AGENT = 'agy';
