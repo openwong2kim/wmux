@@ -178,7 +178,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['gate.skipped', false], ['gate.busy', true], ['gate.noBase', true], ['gate.refused', false],
   ['gate.notRunNoBot', true], ['gate.notRunNoWorktree', true], ['gate.notRunNoBaseRef', true],
   ['research.completed', true], ['research.unverified', true], ['research.notCompleted', false], ['task.merged', true],
-  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true],
+  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true], ['start.ask', true], ['message.ask', true], ['resume.ask', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
   ['task.apart', false], ['task.apartEmpty', false], ['task.apartWaiting', false], ['task.apartUnknown', false], ['wake.apart', false], ['routine.workersDropped', false],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
@@ -347,7 +347,7 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   const budget = budgetNoticeKeys(notice.code, args);
   if (budget) return { title: t(budget.title, vars), body: t(budget.body, vars) };
   // Its body sends the phone's reader to the computer, where this is.
-  if (notice.code === 'key.ask') return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
+  if (/^(key|start|message|resume)\.ask$/.test(notice.code)) return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
   // One title per whose slots are full.
   if (notice.code === 'workers.full') {
     if (args.scope === undefined) return null;

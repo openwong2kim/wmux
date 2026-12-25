@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { noticeBot } from './botNotices';
 import { getApprovalService } from './approvals';
+import { getBotStore } from './botStore';
 import { getConnectorStore } from './connectorStore';
 import { getFactLog } from './factLog';
 import { getHeldFanouts, onHeldFanoutsForgotten, releaseHeldFanouts } from './heldFanouts';
@@ -21,6 +22,10 @@ export function startKeyAsks(wmuxDir: string): () => void {
     store: getSecretStore,
     uses: getSecretUseLog,
     connectors: (botId) => getConnectorStore()?.forBot(botId) ?? [],
+    bot: (botId) => {
+      const p = getBotStore()?.get(botId);
+      return p ? { binding: { botId, workspaceId: p.workspaceId, role: p.role }, name: p.name } : null;
+    },
     hold: (input) => {
       const held = getHeldFanouts()?.hold({ ...input, requireArgs: true }) != null;
       // A slot is free already, most of the time.

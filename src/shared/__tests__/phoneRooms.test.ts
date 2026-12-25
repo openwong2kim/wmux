@@ -20,6 +20,12 @@ const card = (seq: number, over: Partial<RoomCard> = {}): RoomCard => ({
 });
 
 describe('phone room cards', () => {
+  it('leaves main\'s own notes on a card out: the routine\'s run, its marks', () => {
+    const out = phoneRoomCard(card(2, { routineRun: { routineId: 'r-1', wakeId: 'w-1', title: 'Morning report' }, marks: { botId: 'bot-1111bbbb', conversation: 'c', tainted: true } }), () => ({ role: 'lead', name: 'Lead' }));
+    expect(out).toMatchObject({ id: 'c-2' });
+    expect(JSON.stringify(out)).not.toMatch(/routineRun|Morning report|marks/);
+  });
+
   it('projects a card: bot role and name resolved, idempotency key and workspace left out', () => {
     const out = phoneRoomCard(card(3, { clientPostId: 'phone:abc:1', body: 'line 1\nline 2‮', refs: { pr: 7, url: 'javascript:alert(1)', check: 'ci' } }), () => ({ role: 'lead', name: 'Lead' }));
     expect(out).toEqual({

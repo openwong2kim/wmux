@@ -18,11 +18,11 @@ beforeEach(() => {
 describe('tasksOfRun', () => {
   it('lists what the bot\'s run started: a signed-in task without its report, outside text marked', () => {
     mocks.rows = [
-      row('plain'), row('mail', { gatewayConnectors: ['mail'] }, BOT, true), row('web', {}, BOT, true),
+      row('plain', { readFolders: ['/docs'] }), row('mail', { gatewayConnectors: ['mail'] }, BOT, true), row('web', {}, BOT, true),
       row('yesterday', { routineRun: { ...run, wakeId: 'w-0' } }), row('none', { routineRun: undefined }), row('foreign', {}, 'bot-2222bbbb'),
     ];
     expect(tasksOfRun(BOT, run)).toEqual([
-      { taskId: 'plain', title: 'plain', status: 'completed', summary: 'plain report' },
+      { taskId: 'plain', title: 'plain', status: 'completed', summary: 'plain report', readFolders: ['/docs'] },
       { taskId: 'mail', title: 'mail', status: 'completed' },
       { taskId: 'web', title: 'web', status: 'completed', summary: 'web report', tainted: true },
     ]);

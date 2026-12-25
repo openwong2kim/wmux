@@ -8,10 +8,11 @@ import type { RpcContext } from '../../../../shared/rpc';
 import { factDedupeKey, type FactDraft } from '../../../../shared/facts';
 
 vi.mock('../../../deck/taskLedgerHost', () => ({
-  getTaskLedger: () => ({ findByTaskWorkspace: () => null, onTransition: () => () => undefined }),
+  getTaskLedger: () => ({ get: (id: string) => (id === 't-docs' ? { dispatch: { readFolders: ['/docs'] } } : null), findByTaskWorkspace: () => null, onTransition: () => () => undefined }),
 }));
 
 import { handleFactEmit, handleFactPoll, parseFactDraft } from '../fact.rpc';
+import { __resetConversationMarksForTesting, conversationFolders, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 import { createFactLog, getFactLog, type FactLog } from '../../../factory/factLog';
 import { registerFactoryRpc, type FactoryHostDeps } from '../../../factory/factoryHost';
 import { RpcRouter } from '../../RpcRouter';
@@ -63,6 +64,23 @@ describe('fact.poll', () => {
     // a Coordinator (or is unknown) reads its own workspace only.
     expect(ids(await handleFactPoll(log, { sinceSeq: 0 }, bot(MOA), () => null, () => false))).toEqual([]);
     expect(ids(await handleFactPoll(log, { sinceSeq: 0 }, bot(MOA)))).toEqual([]);
+  });
+
+  it('a bot that reads what a task from a connected folder came to is noted as having it; without a save it gets nothing', async () => {
+    startConversation(LEAD.botId, { tainted: true, signedIn: false }, { fresh: true });
+    expect(parseFactDraft({ kind: 'bot.notice', payload: { readFolders: ['/x'] } }, 1)).toMatchObject({ ok: false });
+    try {
+      log.append(draft('t1', 'ws-a'));
+      log.append(draft('t-docs', 'ws-a'));
+      setConversationMarkSaver(async () => { throw new Error('disk full'); });
+      expect(await handleFactPoll(log, { sinceSeq: 0 }, bot(LEAD))).toMatchObject({ ok: false, code: 'not_now' });
+      setConversationMarkSaver(async () => undefined);
+      expect(await handleFactPoll(log, { sinceSeq: 0 }, bot(LEAD))).toMatchObject({ ok: true, facts: [{ ref: { taskId: 't1' } }, { ref: { taskId: 't-docs' } }] });
+      expect(conversationFolders(LEAD.botId)).toEqual(['/docs']);
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('no bot reads the owner\'s words in another bot\'s 1:1; the bot they were for, and the operator, do', async () => {

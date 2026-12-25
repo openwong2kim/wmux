@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { WakeItem } from '../../shared/wake';
 import { registerFactoryRpcModule } from './factoryHost';
 import { TAINT_FILENAME, WakeTaint, expectWakeTaint, guestTurnProbeOf, setWakeTaint } from './wakeTaint';
-import { expectGuestProbes, setFactGuestProbe, setGuestTurnProbe } from './roomWriter';
+import { expectGuestProbes, setFactGuestProbe, setGuestTurnProbe, setRoutineRunProbe } from './roomWriter';
 import { getBotWorkflowStore } from './botWorkflow';
 
 // Part of the app: until (or unless) the tracker runs, reads and stamps
@@ -46,11 +46,15 @@ registerFactoryRpcModule('wakeTaint', (_router, deps) => {
       setWakeTaint(taint, runningWake, wakeItemById);
       // The runtime marks a bot's conversation by the wakes run in it
       // (conversationMarks.ts).
-      setBotRuntimePorts({ wakeTainted: (item) => taint.wakeTainted(item), wakeSignedIn: (item) => taint.wakeSignedIn(item) });
+      setBotRuntimePorts({ wakeTainted: (item) => taint.wakeTainted(item), wakeSignedIn: (item) => taint.wakeSignedIn(item), wakeFolders: (item) => taint.wakeFolders(item) });
       // A bot's card written in its running wake is stamped (RoomCard.origin)
       // unless that wake is known clean; a write outside a wake passes its
       // origin itself.
       setGuestTurnProbe(guestTurnProbeOf(taint, runningWake));
+      setRoutineRunProbe((botId) => {
+        const wake = runningWake(botId);
+        return wake ? getBotRuntime()?.cardRoutineRun(wake.item) ?? null : null;
+      });
       // A fact's system cards (a handoff's title or answer, a notice) are
       // stamped the same way, from the fact's own record.
       setFactGuestProbe((f) => taint.factGuest(f) !== false);
@@ -61,6 +65,7 @@ registerFactoryRpcModule('wakeTaint', (_router, deps) => {
       off?.();
       off = null;
       setGuestTurnProbe(null);
+      setRoutineRunProbe(null);
       setFactGuestProbe(null);
       setWakeTaint(null);
     },

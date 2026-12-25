@@ -37,7 +37,7 @@
 // readers see it, the saved record never does.
 
 import { randomUUID } from 'node:crypto';
-import type { CardMarks } from '../../shared/room';
+import { CONVERSATION_FOLDERS_MAX, type CardMarks } from '../../shared/room';
 import type { RunNote } from '../../shared/wake';
 
 export interface ConversationMarks {
@@ -70,6 +70,11 @@ const notes = new Map<string, Set<ConversationNote>>();
 /** The same of a wake's own conversation: gone with it, never saved. */
 const wakeNotes = new Map<string, Set<ConversationNote>>();
 const notesOf = (botId: string): Map<string, Set<ConversationNote>> => (ofWake.has(botId) ? wakeNotes : notes);
+/** The connected folders a bot's own conversation has read, as `notes`; and a
+ *  wake's own. An older record names none. */
+const folders = new Map<string, Set<string>>();
+const wakeFolders = new Map<string, Set<string>>();
+const foldersOf = (botId: string): Map<string, Set<string>> => (ofWake.has(botId) ? wakeFolders : folders);
 /** Bots with a note that is not known to be on disk, by its latest change. */
 const unsavedNotes = new Map<string, number>();
 let noteChanges = 0;
@@ -88,7 +93,7 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  `ofWake`: one wake's own, thrown away with it; `routine`: a routine's, with
  *  a hand-read record of its own meanwhile. `maybeSignedIn`: as saved with a
  *  resumed one. */
-export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; routine?: boolean; maybeSignedIn?: boolean; notes?: readonly ConversationNote[] } = {}): void {
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; routine?: boolean; maybeSignedIn?: boolean; notes?: readonly ConversationNote[]; folders?: readonly string[] } = {}): void {
   endOwn(botId);
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
   ids.set(botId, opts.id ?? randomUUID());
@@ -101,6 +106,7 @@ export function startConversation(botId: string, init: ConversationMarks, opts: 
     maybeSignedIn.delete(botId);
     if (opts.maybeSignedIn) maybeSignedIn.add(botId);
     notes.set(botId, new Set(opts.notes ?? []));
+    folders.set(botId, new Set(opts.folders ?? []));
   }
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
@@ -111,6 +117,7 @@ function endOwn(botId: string): void {
   ofWake.delete(botId);
   maybeOfWake.delete(botId);
   wakeNotes.delete(botId);
+  wakeFolders.delete(botId);
   if (routineOwn.delete(botId)) handHooks?.back?.(botId);
 }
 
@@ -128,8 +135,9 @@ export function cardMarksOf(botId: string): CardMarks | undefined {
   const signedIn = m?.signedIn === true || heldForWake.has(botId);
   const maybe = maybeSignedInNoted(botId);
   const tainted = signedIn || m?.tainted === true;
-  if (!conversation || (!tainted && !maybe)) return undefined;
-  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}), ...(routineOwn.has(botId) ? { routine: true as const } : {}) };
+  const read = conversationNoted(botId, 'connectedRead') ? conversationFolders(botId) : undefined;
+  if (!conversation || (!tainted && !maybe && !read)) return undefined;
+  return { botId, conversation, ...(tainted ? { tainted: true as const } : {}), ...(signedIn ? { signedIn: true as const } : {}), ...(maybe ? { maybeSignedIn: true as const } : {}), ...(read ? { connectedRead: read } : {}), ...(ofWake.has(botId) ? { ofWake: true as const } : {}), ...(routineOwn.has(botId) ? { routine: true as const } : {}) };
 }
 
 /** The marks of what a bot asked wmux to write, once the wait before writing
@@ -246,8 +254,12 @@ export function signedInStaysOut(botId: string): boolean {
   }
 }
 
-/** The bot was shown words with these marks. */
+/** The bot was shown words with these marks: every way one conversation's
+ *  words reach another comes by here (room_read and room_search, the cards and
+ *  handoffs a wake's prompt holds). What a connected folder's text became
+ *  there goes on being that here, whoever wrote it. */
 export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
+  if (s?.connectedRead && s.conversation !== ids.get(botId)) noteFoldersShown(botId, s.connectedRead);
   // Left out wherever words are shown to it (cardMarkNews).
   if (signedInStaysOut(botId)) return;
   if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
@@ -269,27 +281,66 @@ export function conversationNotes(botId: string): ConversationNote[] {
   return ofWake.has(botId) ? [] : [...(notes.get(botId) ?? [])];
 }
 
-/** Note it on the bot's live conversation and resolve once that is on disk;
- *  rejects as markConversationSaved does. A wake's own conversation is never
- *  resumed, so there is nothing to save. */
-export async function noteConversationSaved(botId: string, add: readonly ConversationNote[]): Promise<void> {
-  const m = marks.get(botId);
-  if (!m) throw new Error('no live conversation');
-  const kept = notesOf(botId);
-  const had = kept.get(botId) ?? new Set<ConversationNote>();
-  kept.set(botId, had);
-  if (ofWake.has(botId)) {
-    for (const n of add) had.add(n);
-    return;
-  }
-  if (add.some((n) => !had.has(n))) unsavedNotes.set(botId, ++noteChanges);
+/** The connected folders the bot's live conversation has read, as far as they
+ *  are known. */
+export function conversationFolders(botId: string): string[] {
+  return [...(foldersOf(botId).get(botId) ?? [])];
+}
+
+/** Those its words to a worker come from (LedgerDispatch.readFolders); null:
+ *  it has read in none. */
+export function foldersOfWords(botId: string): string[] | null {
+  return conversationNoted(botId, 'connectedRead') ? conversationFolders(botId) : null;
+}
+
+/** The same for its saved record. */
+export function savedConversationFolders(botId: string): string[] {
+  return ofWake.has(botId) ? [] : conversationFolders(botId);
+}
+
+/** Words that came from connected folders are in the bot's live conversation
+ *  from now on. In memory at once; on disk by saveConversationNotes, which the
+ *  caller awaits before the words reach the bot. */
+export function noteFoldersShown(botId: string, read: readonly string[]): void {
+  if (!marks.has(botId)) return;
+  if (addNotes(botId, ['connectedRead'], read) && !ofWake.has(botId)) unsavedNotes.set(botId, ++noteChanges);
+}
+
+/** Add them; whether anything is new. */
+function addNotes(botId: string, add: readonly ConversationNote[], read: readonly string[]): boolean {
+  const had = notesOf(botId).get(botId) ?? new Set<ConversationNote>();
+  notesOf(botId).set(botId, had);
+  const known = foldersOf(botId).get(botId) ?? new Set<string>();
+  foldersOf(botId).set(botId, known);
+  const before = had.size + known.size;
   for (const n of add) had.add(n);
+  for (const f of read) if (known.size < CONVERSATION_FOLDERS_MAX) known.add(f);
+  return had.size + known.size > before;
+}
+
+/** Whether a note of the bot's conversation is not known to be on disk. */
+export function conversationNotesUnsaved(botId: string): boolean {
+  return unsavedNotes.has(botId) && !ofWake.has(botId);
+}
+
+/** Resolves once every note of the bot's conversation is on disk (at once when
+ *  they are); rejects when that failed. */
+export async function saveConversationNotes(botId: string): Promise<void> {
   const change = unsavedNotes.get(botId);
-  if (change === undefined) return;
+  if (change === undefined || ofWake.has(botId)) return;
   if (!saver) throw new Error('nothing saves conversations');
   await saver(botId);
   // A later change is still on its way: its own save says so.
   if (unsavedNotes.get(botId) === change) unsavedNotes.delete(botId);
+}
+
+/** Note it on the bot's live conversation and resolve once that is on disk;
+ *  rejects as markConversationSaved does. A wake's own conversation is never
+ *  resumed, so there is nothing to save. `read`: the folders it reads in. */
+export async function noteConversationSaved(botId: string, add: readonly ConversationNote[], read: readonly string[] = []): Promise<void> {
+  if (!marks.has(botId)) throw new Error('no live conversation');
+  if (addNotes(botId, add, read) && !ofWake.has(botId)) unsavedNotes.set(botId, ++noteChanges);
+  await saveConversationNotes(botId);
 }
 
 function tellListener(botId: string, m: ConversationMarks): void {
@@ -358,6 +409,18 @@ export function signedInHeldForWake(botId: string): boolean {
  *  with no live conversation reads as yes. */
 export function conversationTainted(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.tainted !== false;
+}
+
+export const FOLDERS_NOT_WRITTEN = 'wmux could not save that these words come from a conversation that read the owner\'s connected folders, so they were not sent; try again';
+
+/** Write the folders words come from to their task's row (TaskLedger.
+ *  recordReadFolders); false when that is not there or failed. */
+export async function wroteFolders(ports: { noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean> }, taskId: string, folders: readonly string[]): Promise<boolean> {
+  try {
+    return (await ports.noteFolders?.(taskId, folders)) === true;
+  } catch {
+    return false;
+  }
 }
 
 /** What a conversation may hold that refuses something: its marks, the web
@@ -432,6 +495,8 @@ export function __resetConversationMarksForTesting(): void {
   maybeSignedIn.clear();
   notes.clear();
   wakeNotes.clear();
+  folders.clear();
+  wakeFolders.clear();
   unsavedNotes.clear();
   refusedBy.clear();
   staysOut = null;

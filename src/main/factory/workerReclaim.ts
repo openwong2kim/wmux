@@ -59,6 +59,7 @@
 // turn ended, nothing typed into it) for RESUMED_IDLE_MS: then its agent is
 // stopped again the same way (createResumedIdleSweep), resumable once more.
 
+import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { holderInputsChanged } from './holderInputs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -73,7 +74,7 @@ import type { ResumedBy } from './secretGrants';
 import type { WorkerSlots } from './workerSlots';
 import { getAgentSlots, type AgentSlots } from './agentSlots';
 import type { BotNoticeInput } from './botNotices';
-import { noteMarkRefusal, signedInRefusal } from './conversationMarks';
+import { FOLDERS_NOT_WRITTEN, foldersOfWords, noteMarkRefusal, signedInRefusal, wroteFolders } from './conversationMarks';
 
 export const RECLAIMED_WORKERS_FILENAME = 'reclaimed-workers.json';
 export const RECLAIMED_WORKERS_VERSION = 1 as const;
@@ -1708,6 +1709,9 @@ export interface WorkerResumePorts {
    *  bot's message from such a wake goes only to a task recorded as started
    *  from outside text. */
   senderTainted?: (botId: string) => boolean;
+  /** The owner's yes a bot's words need (keyAsk.ts askWorkerWords). Absent: none. */
+  noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean>;
+  askWords?: (botId: string, taskId: string, text: string) => { permit: string } | { why: string } | null;
   /** Why the bot's own worker budget refuses one more worker now, or null
    *  (a bot's resume starts a worker like its fan-out does). `starting`:
    *  the bot's other resumes under way, not yet counted as resumed;
@@ -1780,6 +1784,7 @@ export async function resumeWorker(
     release = null;
   }
   const booking = { botId: '', done: true };
+  const yes: { permit: string | null } = { permit: null };
   const unbook = (): void => {
     if (booking.done) return;
     booking.done = true;
@@ -1788,15 +1793,23 @@ export async function resumeWorker(
     else botStarting.delete(booking.botId);
   };
   try {
-    return await resumeOnce(ports, taskId, by, message, () => {
+    // Before the words go: its result brings back the folders they come from.
+    const from = by.kind === 'bot' && message?.trim() && ports.store.get(taskId)?.botId === by.botId ? foldersOfWords(by.botId) : null;
+    if (from && !(await wroteFolders(ports, taskId, from))) return refuse('not_now', FOLDERS_NOT_WRITTEN);
+    const r = await resumeOnce(ports, taskId, by, message, () => {
       unbook();
       onLaunched?.();
     }, (botId) => {
       booking.botId = botId;
       booking.done = false;
       botStarting.set(botId, (botStarting.get(botId) ?? 0) + 1);
-    }, stillOk);
+    }, stillOk, yes);
+    // Spent by the words, not by the start: those that did not get in may go as
+    // a message under the same yes.
+    if (r.ok && r.messageDelivered === true) spendKeyPermit(yes.permit);
+    return r;
   } finally {
+    giveBackKeyPermit(yes.permit);
     unbook();
     release?.();
     resuming.delete(taskId);
@@ -1848,7 +1861,8 @@ async function resumeOnce(
   message: string | undefined,
   onLaunched: (() => void) | undefined,
   book: (botId: string) => void,
-  stillOk?: () => string | null,
+  stillOk: (() => string | null) | undefined,
+  yes: { permit: string | null },
 ): Promise<WorkerResumeResult> {
   const rec = ports.store.get(taskId);
   if (!rec) return refuse('not_reclaimed', 'this task\'s worker was not stopped by wmux, so there is nothing to resume');
@@ -1888,6 +1902,12 @@ async function resumeOnce(
       budget = `the worker budget could not be read: ${String(err)}`;
     }
     if (budget) return refuse('not_now', budget);
+    const asked = text ? ports.askWords?.(by.botId, taskId, text) ?? null : null;
+    if (asked && 'why' in asked) return refuse('not_now', asked.why);
+    if (asked) {
+      if (!useKeyPermit(asked.permit, `resume:${taskId}`)) return refuse('not_now', 'the owner\'s yes to these words is no longer good; try again and they are asked');
+      yes.permit = asked.permit;
+    }
     // Counted against the bot's budget from here, in this same tick.
     book(by.botId);
   }

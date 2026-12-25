@@ -32,7 +32,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { BotBudget } from '../../shared/bot';
-import { parseThreadId, type ThreadId } from '../../shared/room';
+import { parseThreadId, sanitizeConversationFolders, type ThreadId } from '../../shared/room';
 import { WAKE_LIMITS, isHeldWakeKind, sanitizeRoutineRun, type HeldFanoutArgs, type HeldWakeKind, type RoutineRun, type WakeItem } from '../../shared/wake';
 import { FANOUT_MAX_TASKS, FANOUT_PROMPT_MAX_BYTES } from '../../shared/workTask';
 import { workerSlotsFull } from './budget';
@@ -84,6 +84,8 @@ export interface HeldFanout {
   allowedAt?: number;
   /** The routine run it was asked in (LedgerDispatch.routineRun). */
   routineRun?: RoutineRun;
+  /** The connected folders the asking conversation had read (LedgerDispatch.readFolders). */
+  readFolders?: string[];
 }
 
 export type HoldInput = Omit<HeldFanout, 'id' | 'heldAt' | 'titles' | 'count' | 'fingerprint' | 'args'> & {
@@ -228,6 +230,7 @@ function parseHeld(raw: unknown): HeldFanout | null {
     ...(isHeldWakeKind(r.wakeKind) ? { wakeKind: r.wakeKind } : {}),
     ...(ok(r.askedBy) ? { askedBy: r.askedBy } : {}),
     ...(Number.isSafeInteger(r.allowedAt) ? { allowedAt: r.allowedAt as number } : {}),
+    ...(sanitizeConversationFolders(r.readFolders) ? { readFolders: sanitizeConversationFolders(r.readFolders) } : {}),
     ...(sanitizeRoutineRun(r.routineRun) ? { routineRun: sanitizeRoutineRun(r.routineRun) } : {}),
   };
 }
@@ -303,6 +306,7 @@ export class HeldFanouts {
       ...(input.askedBy ? { askedBy: input.askedBy } : {}),
       ...(input.allowedAt !== undefined ? { allowedAt: input.allowedAt } : {}),
       ...(input.routineRun ? { routineRun: input.routineRun } : {}),
+      ...(input.readFolders ? { readFolders: input.readFolders } : {}),
     };
     // The same request refused again (a retry from the same thread and
     // handoff) is held once, as the latest.
@@ -506,6 +510,7 @@ export class HeldFanouts {
           ...(h.askedBy ? { askedBy: h.askedBy } : {}),
           ...(h.allowedAt !== undefined ? { allowedAt: h.allowedAt } : {}),
           ...(h.routineRun ? { routineRun: h.routineRun } : {}),
+          ...(h.readFolders ? { readFolders: h.readFolders } : {}),
         },
         priority: 1,
         ...(h.threadId ? { threadId: h.threadId } : {}),

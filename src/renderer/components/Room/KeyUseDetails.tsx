@@ -108,6 +108,7 @@ export function KeyUseDetails({ use, pending, t }: { use: ApprovalKeyUse; pendin
             {t('room.approval.keyUse.preset')} {WORKER_KINDS.has(use.preset) ? t(`room.approval.keyUse.kind.${use.preset}`) : <span className="font-mono">{use.preset}</span>}
           </li>
         )}
+        {use.repo && <li data-key-use-repo className="break-all">{t('room.approval.keyUse.repo')} <span className="font-mono">{use.repo}</span></li>}
         {use.thread && <li className="break-all">{t('room.approval.keyUse.thread')} <span className="font-mono">{use.thread}</span></li>}
         {use.checkout && <li className="break-all">{t('room.approval.keyUse.checkout')} <span className="font-mono">{use.checkout}</span></li>}
       </ul>

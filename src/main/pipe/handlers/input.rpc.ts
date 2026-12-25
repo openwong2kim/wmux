@@ -89,7 +89,7 @@ import { eventBus } from '../../events/EventBus';
 import { isRemoteTaskId } from '../../../shared/a2aRemote';
 import { taskSignedIn } from '../../factory/wakeTaint';
 import { getHandGrants, getHandReads } from '../../factory/handGrants';
-import { conversationTainted, markConversation, signedInStaysOut } from '../../factory/conversationMarks';
+import { noteFoldersShown, saveConversationNotes, conversationTainted, markConversation, signedInStaysOut } from '../../factory/conversationMarks';
 import type { HandedPane } from '../../../shared/botHand';
 import { hasRedactedSecrets, redactStoredSecrets } from '../../factory/secretRedaction';
 import type { TaskLedger } from '../../../daemon/ledger/TaskLedger';
@@ -2110,6 +2110,18 @@ export function registerInputRpc(
     }
   };
 
+  /** What a pane shows of a task comes from the connected folders its row names
+   *  (LedgerDispatch.readFolders): noted, and saved before the text is
+   *  returned. */
+  const noteTaskFolders = async (botId: string, workspaceId: string, ptyId: string): Promise<void> => {
+    const ledger = ledgerOf();
+    const reclaimed = reclaimedTaskOf(workspaceId, ptyId);
+    for (const row of [ledger.findByTaskWorkspace(workspaceId), reclaimed ? ledger.get(reclaimed.taskId) : null]) {
+      if (row?.dispatch?.readFolders) noteFoldersShown(botId, row.dispatch.readFolders);
+    }
+    await saveConversationNotes(botId);
+  };
+
   /** Whether a pane the owner handed a bot belongs to a task that used a
    *  signed-in connection, whichever bot started it: the task of the grant's
    *  workspace, or the reclaimed worker's task whose recorded pane it is. A
@@ -2701,6 +2713,7 @@ export function registerInputRpc(
         if (screenTextOf(read)) {
           noteBotRead(bot.botId, handed.pane.ptyId, true);
           if (handedPaneSignedIn(handed.grant.workspaceId, handed.pane.ptyId)) markConversation(bot.botId, 'signedIn', { handRead: true });
+          await noteTaskFolders(bot.botId, handed.grant.workspaceId, handed.pane.ptyId);
         }
         return withLabel(read, botLabel);
       }
@@ -2733,7 +2746,10 @@ export function registerInputRpc(
         ...p,
         workspaceId: access.taskWorkspaceId,
       }, !!bot);
-      if (bot && screenTextOf(read)) noteBotRead(bot.botId, p['ptyId'], false);
+      if (bot && screenTextOf(read)) {
+        noteBotRead(bot.botId, p['ptyId'], false);
+        await noteTaskFolders(bot.botId, access.taskWorkspaceId, p['ptyId']);
+      }
       return withLabel(read, untrustedLabel(access));
     }
 
