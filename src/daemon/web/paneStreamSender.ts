@@ -68,6 +68,9 @@ export class PaneStreamSender {
     /** Writes one SSE frame. A throw means the viewer is gone; the response's `close` cleans up. */
     private readonly write: (event: string, data: string) => void,
     private readonly compress: boolean,
+    /** A frame could not be made: this stream has a hole and must end. Sending
+     *  runs from a timer and from `drain`, where a throw would end the daemon. */
+    private readonly failed: (err: unknown) => void,
   ) {}
 
   /** Bytes the viewer's link has not taken yet: queued on the response, or
@@ -110,7 +113,14 @@ export class PaneStreamSender {
     while (at < bytes.length && (all || this.res.writableLength <= STREAM_BUSY_BYTES)) {
       const batch = bytes.subarray(at, at + STREAM_BATCH_MAX_BYTES);
       at += batch.length;
-      const frame = encodeStreamFrame('data', batch, this.compress);
+      let frame: ReturnType<typeof encodeStreamFrame>;
+      try {
+        frame = encodeStreamFrame('data', batch, this.compress);
+      } catch (err) {
+        this.drop();
+        this.failed(err);
+        return;
+      }
       try {
         this.write(frame.event, frame.data);
       } catch {

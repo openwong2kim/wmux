@@ -1506,53 +1506,69 @@
   // ── stream ───────────────────────────────────────────────────────────────
   // ONE subscription implementation, used by the single-pane view and by every
   // split tile, so stream lifecycle (framing, the fleet-wide attention tee,
-  // teardown) can never drift between the two. The caller owns the returned
-  // EventSource and MUST close() it.
+  // teardown) can never drift between the two. The caller owns what it returns
+  // and MUST close() it.
   //
   // `sink.attention` must be true for EXACTLY ONE open stream: the daemon
   // broadcasts critical/notify to every connected client, so binding it on all
   // four tiles would show four copies of the same alert.
+  var STREAM_REOPEN_MS = 1000;
   function openStream(sessionId, sink) {
+    var src = null;
+    var retry = null;
     // Compressed frames (src/shared/terminal/paneStreamFrames.ts) where this
     // browser can inflate them. Inflating is asynchronous, so every pane event
     // goes through `order`; frames of a stream closed meanwhile are dropped.
-    var shared = window.wmuxTerminalShared;
-    var order = shared && shared.canInflateFrames && shared.canInflateFrames()
-      ? shared.createFrameOrder(function (err) { console.error('[wmux] pane stream frame', err); })
-      : null;
-    var src = new EventSource(streamUrl('/api/stream?session=' + encodeURIComponent(sessionId) + (order ? shared.PANE_STREAM_COMPRESS_QUERY : '')));
-    function inOrder(handle) {
-      var live = function () { if (src.readyState !== 2) handle(); };
-      if (order) order.run(live); else handle();
-    }
-    function onBytes(event, take) {
-      src.addEventListener(event, function (e) { inOrder(function () { take(b64ToBytes(e.data)); }); });
-      if (order) {
-        src.addEventListener('z' + event, function (e) {
-          order.inflate(b64ToBytes(e.data), function (bytes) { if (src.readyState !== 2) take(bytes); });
-        });
+    function open(compressed) {
+      var shared = window.wmuxTerminalShared;
+      var order = compressed && shared && shared.canInflateFrames && shared.canInflateFrames()
+        ? shared.createFrameOrder(unreadable)
+        : null;
+      var stream = new EventSource(streamUrl('/api/stream?session=' + encodeURIComponent(sessionId) + (order ? shared.PANE_STREAM_COMPRESS_QUERY : '')));
+      src = stream;
+      // A frame that could not be read leaves a hole in the screen: start over
+      // from a fresh snapshot, uncompressed so that it cannot happen again.
+      function unreadable(err) {
+        if (stream.readyState === 2) return;
+        console.error('[wmux] pane stream frame', err);
+        stream.close();
+        if (sink.error) sink.error();
+        retry = setTimeout(function () { open(false); }, STREAM_REOPEN_MS);
       }
+      function inOrder(handle) {
+        var live = function () { if (stream.readyState !== 2) handle(); };
+        if (order) order.run(live); else handle();
+      }
+      function onBytes(event, take) {
+        stream.addEventListener(event, function (e) { inOrder(function () { take(b64ToBytes(e.data)); }); });
+        if (order) {
+          stream.addEventListener('z' + event, function (e) {
+            order.inflate(b64ToBytes(e.data), function (bytes) { if (stream.readyState !== 2) take(bytes); });
+          });
+        }
+      }
+      stream.addEventListener('meta', function (e) {
+        var m;
+        try { m = JSON.parse(e.data); } catch (err) { return; }
+        inOrder(function () { if (sink.meta) sink.meta(m); });
+      });
+      onBytes('snapshot', function (bytes) { if (sink.snapshot) sink.snapshot(bytes); });
+      onBytes('data', function (bytes) { if (sink.data) sink.data(bytes); });
+      stream.addEventListener('exit', function () { inOrder(function () { if (sink.exit) sink.exit(); }); });
+      if (sink.attention) {
+        stream.addEventListener('critical', function (e) { handleAttention('critical', e.data); });
+        stream.addEventListener('notify', function (e) { handleAttention('notify', e.data); });
+      }
+      stream.onopen = function () { if (sink.open) sink.open(); };
+      stream.onerror = function () {
+        if (sink.error) sink.error();
+        // CLOSED means a non-200 and no further retry of its own — for a ticketed
+        // session, usually an expired ticket. renewStreams is a no-op otherwise.
+        if (stream.readyState === 2) renewStreams();
+      };
     }
-    src.addEventListener('meta', function (e) {
-      var m;
-      try { m = JSON.parse(e.data); } catch (err) { return; }
-      inOrder(function () { if (sink.meta) sink.meta(m); });
-    });
-    onBytes('snapshot', function (bytes) { if (sink.snapshot) sink.snapshot(bytes); });
-    onBytes('data', function (bytes) { if (sink.data) sink.data(bytes); });
-    src.addEventListener('exit', function () { inOrder(function () { if (sink.exit) sink.exit(); }); });
-    if (sink.attention) {
-      src.addEventListener('critical', function (e) { handleAttention('critical', e.data); });
-      src.addEventListener('notify', function (e) { handleAttention('notify', e.data); });
-    }
-    src.onopen = function () { if (sink.open) sink.open(); };
-    src.onerror = function () {
-      if (sink.error) sink.error();
-      // CLOSED means a non-200 and no further retry of its own — for a ticketed
-      // session, usually an expired ticket. renewStreams is a no-op otherwise.
-      if (src.readyState === 2) renewStreams();
-    };
-    return src;
+    open(true);
+    return { close: function () { clearTimeout(retry); src.close(); } };
   }
 
   /**

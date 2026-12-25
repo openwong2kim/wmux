@@ -19,9 +19,10 @@ const bytesOf = (f: { event: string; data: string }): Buffer => {
 function setup(compress = false) {
   const res = Object.assign(new EventEmitter(), { writableLength: 0 });
   const frames: Array<{ event: string; data: string }> = [];
+  const failures: unknown[] = [];
   let onWrite: () => void = () => undefined;
-  const sender = new PaneStreamSender(res as never, (event, data) => { onWrite(); frames.push({ event, data }); }, compress);
-  return { res, frames, sender, text: () => Buffer.concat(frames.map(bytesOf)).toString(), failWith: (fn: () => void) => { onWrite = fn; } };
+  const sender = new PaneStreamSender(res as never, (event, data) => { onWrite(); frames.push({ event, data }); }, compress, (err) => { failures.push(err); });
+  return { res, frames, sender, failures, text: () => Buffer.concat(frames.map(bytesOf)).toString(), failWith: (fn: () => void) => { onWrite = fn; } };
 }
 
 describe('PaneStreamSender', () => {
@@ -37,6 +38,21 @@ describe('PaneStreamSender', () => {
     vi.advanceTimersByTime(STREAM_BATCH_MS);
     sender.push(Buffer.from('d'));
     expect(frames.map((f) => bytesOf(f).toString())).toEqual(['a', 'bc', 'd']);
+  });
+
+  it('a frame that cannot be made ends this stream, from the timer too, and throws nowhere', () => {
+    const { frames, sender, failures } = setup(true);
+    sender.push(Buffer.from('a'));
+    const deflate = vi.spyOn(zlib, 'deflateRawSync').mockImplementation(() => { throw new Error('no memory'); });
+    try {
+      sender.push(Buffer.alloc(STREAM_COMPRESS_MIN_BYTES, 'x'));
+      vi.advanceTimersByTime(STREAM_BATCH_MS);
+    } finally {
+      deflate.mockRestore();
+    }
+    expect(failures).toHaveLength(1);
+    expect(frames).toHaveLength(1);
+    expect(sender.queuedBytes).toBe(0);
   });
 
   it('does not wait for the batch time once a batch is full', () => {

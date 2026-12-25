@@ -187,8 +187,12 @@ adds `z=1` to the URL. The server then sends `snapshot` and `data` frames of
 - Each frame is a complete deflate stream. Nothing carries over from the frame
   before, so a client needs no state and may inflate frames in parallel, as long
   as it handles them in order: plain and compressed frames mix freely.
-- Inflated, one `zdata` is at most 64 KB. A server that predates `z` ignores it
+- Inflated, one `zdata` is at most 64 KB and one `zsnapshot` at most 2 MB
+  (`snapshot` too), usually under 300 KB. A server that predates `z` ignores it
   and sends only the plain events, so handle both. Without `z` nothing changes.
+- A frame that does not inflate, or comes to more than that, leaves a hole in
+  the screen. Close the stream and open it again: it starts over with `meta` and
+  a snapshot. If it happens twice in a row, leave `z` out.
 - A character can be split between two frames, as between two `data` frames.
 - **Why frames are compressed one at a time, and small ones not at all.** The
   size of compressed text reveals repetition. A pane prints secrets next to text
@@ -201,6 +205,9 @@ adds `z=1` to the URL. The server then sends `snapshot` and `data` frames of
 
 Live output is **batched** for every client: the first bytes after a quiet
 12 ms go out at once, what follows within that time goes out as one frame.
+`exit` and a resize `meta` come after the output before them. `agent.liveness`,
+`critical` and `notify` are neither batched nor held back, so one of them can
+arrive ahead of output the pane printed earlier: do not order them against it.
 
 The first paint is **capped**, and never cut mid-character or mid-escape. When
 `truncated` is true, `omittedBytes` says how much history is above — surface it

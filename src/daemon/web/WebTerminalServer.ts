@@ -127,7 +127,7 @@ import { agentDisplayToSlug } from '../../shared/agentIdentity';
 import { isWslShell } from '../../shared/imagePaste';
 import { normalizeResumeCwd, type ResumeBinding } from '../../shared/agentResume';
 import { assistantPreview } from '../../shared/assistantPreview';
-import { capSnapshot, DEFAULT_SNAPSHOT_WINDOW_BYTES } from './snapshotWindow';
+import { capSnapshot, DEFAULT_SNAPSHOT_WINDOW_BYTES, STREAM_SNAPSHOT_MAX_BYTES } from './snapshotWindow';
 import { renderStreamScreen, type StreamScreen } from './streamScreen';
 import { revokeDeviceAndDisconnect } from './deviceRevoke';
 import type { DeviceActor } from './deviceAudit';
@@ -7935,7 +7935,10 @@ export class WebTerminalServer {
     // the ring), and the next drain repaints the viewer with a fresh meta +
     // snapshot pair, which every stream client takes as a start-over. An exit
     // seen meanwhile goes out after that frame.
-    const sender = new PaneStreamSender(res, (event, data) => writeSse(res, event, data), compress);
+    const sender = new PaneStreamSender(res, (event, data) => writeSse(res, event, data), compress, (err) => {
+      this.deps.log('warn', `[web] stream ${sessionId} ended: a frame could not be made: ${errMsg(err)}`);
+      res.destroy(); // the viewer opens it again
+    });
     let behind = false;
     let exitPending = false;
     let detached = false;
@@ -8126,11 +8129,13 @@ export class WebTerminalServer {
     // The bytes since the render are the ring's newest, located by its
     // lifetime counter. The screen is dropped for the raw window when more
     // arrived than the ring still holds, or when the pane was resized since
-    // (the screen describes a grid the pane no longer has).
+    // (the screen describes a grid the pane no longer has), or when it is more
+    // than a client has to take in one frame.
     const since = screen ? managed.ringBuffer.totalBytesWritten - screen.writtenAt : 0;
     const rendered =
       screen && since >= 0 && since <= raw.length
         && screen.cols === managed.meta.cols && screen.rows === managed.meta.rows
+        && screen.payload.length + since <= STREAM_SNAPSHOT_MAX_BYTES
         ? Buffer.concat([screen.payload, raw.subarray(raw.length - since)])
         : null;
     // Capped to a window — the ring is 8 MB by default and up to 64 MB, and
