@@ -784,7 +784,8 @@ internal static unsafe class Actions
             if ((styles & LvsExFullRowSelect) == 0)
             {
                 // Only the icon and the label of the first column take the click; a check box before them would be ticked.
-                x = frame.X + ((styles & LvsExCheckBoxes) != 0 ? 28 : 8) * PInvoke.GetDpiForWindow(list) / 96.0;
+                // Scaled as the screen is: a program that knows nothing of scaling says 96, and Windows stretches it.
+                x = frame.X + ((styles & LvsExCheckBoxes) != 0 ? 28 : 8) * Capture.MonitorDpi(list) / 96.0;
                 if (x < seen.X || x >= seen.Right) throw new HelperError("action_not_supported", "the start of that row, which takes the click, is out of view; scroll the list sideways and call getAppState again");
             }
         }
