@@ -344,8 +344,15 @@ public static class Background
     }
 
     /// <summary>Main passes it on to the agent when it names the field (ComputerService), so it says what works.</summary>
-    public const string RowNeedsRealClick =
+    public static string RowNeedsRealClick(string listClassName) =>
+        BaseClass(listClassName).Equals("ComboLBox", StringComparison.OrdinalIgnoreCase)
+            ? "an entry of an open combo box is chosen only by a real click"
+            : RowCanBeOpened;
+
+    public const string RowCanBeOpened =
         "a row of this list is chosen only by a real click; clickCount: 2 opens it while its window is in front, and to choose it ask the user to click it or to let you bring the window to the front";
+
+    public static bool IsListView(string className) => BaseClass(className).Equals("SysListView32", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Lists whose rows take Invoke for a double click (measured in MFC and

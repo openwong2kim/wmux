@@ -660,7 +660,9 @@ the app. It is left out while another agent works in the window.
   view "chosen, click, double click, activate"; WinForms list box "click,
   chosen, double click"; WinForms list view "chosen, activate".
   SelectionItem changes a list box without telling its program. So the click
-  is real input, in the middle of what shows of the row inside its list.
+  is real input on what shows of the row inside its list, and only if the
+  list itself is at that point. In a details view without full-row select
+  it goes to the start of the row, as only the icon and label there take it.
   Without the front (`neverFront`) a single click is refused and the answer
   says what works; `clickCount: 2` goes through Invoke while the list's
   window is in front.
