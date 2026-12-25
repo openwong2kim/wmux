@@ -158,6 +158,7 @@ export const ko = {
   "connectors.oauth.ended.unconfirmed": "여기서 삭제했습니다. 서비스에서도 취소되었는지는 확인하지 못했습니다. 확실히 하려면 해당 서비스 계정의 연결된 앱 목록에서 이 앱을 삭제하세요.",
   "connectors.oauth.ended.shared": "여기서 삭제했습니다. 다른 연결이 같은 OAuth 클라이언트를 쓰고 있거나 쓰고 있을 수 있어, 서비스에는 취소를 요청하지 않았습니다. 서비스에서 직접 취소하면 다른 컴퓨터를 포함해 그 클라이언트를 쓰는 연결이 모두 끊깁니다.",
   "connectors.oauth.leftAtService": "{name} 연결을 여기서 삭제했습니다. 서비스에서도 접근 권한이 취소되었는지는 확인하지 못했습니다. 확실히 하려면 해당 서비스 계정의 연결된 앱 목록에서 이 앱을 삭제하세요.",
+  "connectors.oauth.sharedAtService": "{name} 연결을 여기서 삭제했습니다. 다른 연결이 같은 OAuth 클라이언트를 쓰고 있거나 쓰고 있을 수 있어, 서비스에는 취소를 요청하지 않았습니다. 서비스에서 직접 취소하면 다른 컴퓨터를 포함해 그 클라이언트를 쓰는 연결이 모두 끊깁니다.",
   "connectors.oauth.changes": "변경 권한도 요청 (내 터미널에서 쓰는 도구용)",
   "connectors.oauth.wider": "wmux가 요청한 것보다 많은 권한을 서비스가 주었습니다: {rights}. 그래도 봇은 선택한 도구만 쓸 수 있습니다.",
   "connectors.oauth.widerMore": "wmux가 요청한 것보다 많은 권한을 서비스가 주었습니다: {rights} 외 {count}개. 그래도 봇은 선택한 도구만 쓸 수 있습니다.",
@@ -1683,6 +1684,8 @@ export const ko = {
   'browser.agent.takeOverHint': '이 탭을 직접 씁니다. 돌려줄 때까지 에이전트는 이 탭을 쓸 수 없습니다',
   'browser.agent.handBack': '돌려주기',
   'browser.agent.handBackHint': '에이전트가 이 탭을 다시 쓸 수 있게 합니다',
+  'browser.downloadStopped': '에이전트가 시작한 다운로드를 멈췄습니다: {name}. 저장하려면 직접 클릭하세요.',
+  'browser.downloadStopped.close': '닫기',
 
   // VI copy mode
   'viCopy.mode': '-- 복사 모드 --',
@@ -2908,8 +2911,8 @@ export const ko = {
   'googleGuide.swapped': "클라이언트 시크릿입니다. 아래 칸에 넣어 주세요.",
   'appRequest.title': "{bot} 봇이 {app} 사용을 요청합니다",
   'appRequest.what': "{bot} 봇의 워커가 {app} 계정에서 보이는 내용을 읽을 수 있게 됩니다. {app}에서 읽기 전용이라고 표시한 도구만 줍니다.",
-  'appRequest.account': "{bot} 봇만 쓸 수 있습니다. 계정은 브라우저에서 고릅니다. 바꾸지 않으면 브라우저에 로그인된 계정을 씁니다.",
-  'appRequest.accountThere': "{bot} 봇만 쓸 수 있습니다. 저장된 {app} 로그인을 씁니다.",
+  'appRequest.account': "연결하면 {bot} 봇이 쓸 수 있습니다. 계정은 브라우저에서 고릅니다. 바꾸지 않으면 브라우저에 로그인된 계정을 씁니다.",
+  'appRequest.accountThere': "연결하면 {bot} 봇이 쓸 수 있습니다. 저장된 {app} 로그인을 씁니다.",
   'appRequest.setup': "{app}에는 처음 한 번 설정이 필요합니다. 서비스에 wmux를 등록하고 받은 값을 입력해야 합니다. 커넥터 페이지에서 설정한 뒤, 그곳에서 로그인하고 도구를 골라 봇에게 주면 됩니다.",
   'appRequest.broad': "{app} 로그인 화면에는 {bot} 봇이 쓸 수 있는 것보다 많은 권한이 표시될 수 있습니다.",
   'appRequest.why': "{bot} 봇이 적은 이유",

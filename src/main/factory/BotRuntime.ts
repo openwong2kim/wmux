@@ -995,6 +995,11 @@ export class BotRuntime {
   }
 
   /** The bot's running turn, or null. */
+  /** Whether the owner stopped the turn that still runs. */
+  turnStopped(botId: string): boolean {
+    return this.running.get(botId)?.interrupted === true;
+  }
+
   currentTurn(botId: string): BotTurn | null {
     const run = this.running.get(botId);
     if (!run) return null;

@@ -46,11 +46,12 @@ export interface AppCardDeps {
   notice: (n: BotNoticeInput) => void;
   services?: readonly ConnectorService[];
   platform?: NodeJS.Platform;
-  now?: () => number;
 }
 
 type Refused = { ok: false; code: 'invalid' | 'not_now'; message: string };
 const no = (code: Refused['code'], message: string): Refused => ({ ok: false, code, message });
+/** The notices of a Not now. */
+const NOT_NOW: ReadonlySet<string> = new Set(['app.declined', 'app.declinedKept']);
 const REQUEST_KINDS: ReadonlySet<RoomCard['kind']> = new Set(['login_request']);
 
 /** `signedIn`: a sign-in was made from this card. `kept`: say that it stays. */
@@ -63,8 +64,6 @@ export class AppCards {
   private readonly clients = new Map<string, ConnectorOAuthClient>();
   /** The last try of each bot and app; settles once it stopped, never rejects. */
   private readonly tries = new Map<string, Promise<void>>();
-  /** When the owner said Not now, by bot and app. */
-  private readonly declined = new Map<string, number>();
 
   constructor(private readonly deps: AppCardDeps) {}
 
@@ -110,7 +109,8 @@ export class AppCards {
     const open = mine.find((c) => c.refs?.appId === service.id);
     if (open) return { ok: true, open };
     if (mine.length >= APP_CARD_LIMITS.OPEN_PER_BOT) return no('not_now', `the owner has ${mine.length} cards of yours for apps: wait for their answer`);
-    const said = this.declined.get(`${bot.botId} ${service.id}`);
+    // The last Not now to this bot for this app, as its card keeps it.
+    const said = writer.find(bot.workspaceId, (c) => c.actor.kind === 'system' && NOT_NOW.has(c.notice?.code ?? '') && c.refs?.appId === service.id && c.refs.botId === bot.botId)?.at;
     if (said !== undefined) {
       const words = this.deps.ownerCard(bot.botId);
       const at = words ? writer.get(bot.workspaceId, words)?.at : undefined;
@@ -166,16 +166,12 @@ export class AppCards {
       case 'cancel': this.cancel(card.id); break;
       case 'give': return this.give(card, botId, service, apps, req);
       case 'decline': {
-        const run = this.runs.get(card.id);
-        const kept = run?.signedIn === true || run?.kept === true || (run?.connecting === true && apps.progress(botId, service.id)?.signedIn === true);
         this.cancel(card.id);
-        const words = kept
+        const words = this.runs.get(card.id)?.kept
           ? { title: `Not connected: ${service.name}. Your sign-in stays stored until you disconnect it in Connectors`, code: 'app.declinedKept' }
           : { title: `Not connected: ${service.name}`, code: 'app.declined' };
-        const answer = this.settle(card, service, botId, { title: words.title, notice: { code: words.code, args: { app: service.name } } },
+        return this.settle(card, service, botId, { title: words.title, notice: { code: words.code, args: { app: service.name } } },
           `The owner does not want to connect ${service.name} now.`, 'Go on without it, or say what you cannot do without it. Do not ask for it again unless they bring it up.');
-        if (answer.ok) this.declined.set(`${botId} ${service.id}`, (this.deps.now ?? Date.now)());
-        return answer;
       }
       case 'state': break;
       default: return { ok: false, code: 'invalid', message: 'unknown act' };
@@ -210,7 +206,9 @@ export class AppCards {
   private cancel(cardId: string): void {
     const run = this.runs.get(cardId);
     if (!run) return;
-    this.runs.set(cardId, { botId: run.botId, service: run.service, ...(run.signedIn || run.kept ? { kept: true as const } : {}) });
+    // Read before the try is gone: its tools may still be listed.
+    const kept = run.signedIn || run.kept || (run.connecting && this.deps.apps()?.progress(run.botId, run.service)?.signedIn);
+    this.runs.set(cardId, { botId: run.botId, service: run.service, ...(kept ? { kept: true as const } : {}) });
     if (run.connecting) this.deps.apps()?.cancel(run.botId, run.service);
   }
 
@@ -305,7 +303,7 @@ export class AppCards {
     }
     this.runs.delete(card.id);
     this.clients.delete(card.id);
-    writer.append({ workspaceId: card.workspaceId, threadId: card.threadId, kind: 'fact', actor: { kind: 'system' }, ...done });
+    writer.append({ workspaceId: card.workspaceId, threadId: card.threadId, kind: 'fact', actor: { kind: 'system' }, refs: { appId: service.id, botId }, ...done });
     this.deps.notice({ botId, workspaceId: card.actor.kind === 'bot' ? card.actor.workspaceId : card.workspaceId, key: `app-card:${card.id}`, topic: 'app.answered', title, body, threadId: card.threadId, overCap: true });
     return this.view(card, service, { phase: 'done' });
   }

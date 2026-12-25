@@ -61,6 +61,7 @@ import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { getConnectorStore, isConnectionKey } from '../../factory/connectorStore';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeAttended, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { conversationSignedIn, conversationTainted, signedInRefusal } from '../../factory/conversationMarks';
+import { getBotRuntime } from '../../factory/BotRuntime';
 import { AppCards, getAppCards, setAppCards } from '../../factory/appCards';
 import { noticeBot } from '../../factory/botNotices';
 import { currentWakeItem, getWakeQueue } from '../../factory/wakeQueue';
@@ -346,6 +347,14 @@ async function requestApp(bot: BotBinding, p: Record<string, unknown>, writer: R
   if ('open' in r) return { ok: true, cardId: r.open.id, threadId: r.open.threadId, duplicate: true };
   if (!r.written.ok) return r.written;
   return { ok: true, cardId: r.written.card.id, threadId: r.written.card.threadId, next: 'End the turn: you are woken once the owner has answered.' };
+}
+
+/** The running wake a bot may ask for an app in: on the owner's words, clean,
+ *  and not stopped by them (a stopped turn's wake runs until its engine ends). */
+export function appRequestTurn(botId: string): string | null {
+  const wake = currentWakeItem(botId);
+  if (!wake || getBotRuntime()?.turnStopped(botId)) return null;
+  return runningWakeAttended(botId) || (turnOnOwnerWords(botId) && !runningWakeTainted(botId) && !conversationTainted(botId)) ? wake.id : null;
 }
 
 export function registerSecretHandlers(router: Pick<FactoryRouter, 'register'>, deps: SecretHandlerDeps): void {
@@ -777,10 +786,7 @@ export function createSecretModule(
         apps: getConnectApp,
         bot: (id) => getBotStore()?.get(id) ?? null,
         connectors: (id) => getConnectorStore()?.forBot(id) ?? [],
-        turn: (id) => {
-          const wake = currentWakeItem(id);
-          return wake && (runningWakeAttended(id) || (turnOnOwnerWords(id) && !runningWakeTainted(id) && !conversationTainted(id))) ? wake.id : null;
-        },
+        turn: appRequestTurn,
         tainted: conversationTainted,
         signedIn: conversationSignedIn,
         ownerCard: (id) => runningWake(resolveRoomPorts(), id)?.ownerCardId,

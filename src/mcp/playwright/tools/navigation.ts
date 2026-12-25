@@ -510,7 +510,7 @@ export function registerNavigationTools(server: McpServer, deps: BrowserToolDeps
               effect.success(),
             );
           },
-          { redundantNavigationUrl: () => finalUrl },
+          { redundantNavigationUrl: () => finalUrl, step: true },
         );
       } catch (error) {
         // Only a real network failure to the requested host is remembered —
@@ -616,7 +616,7 @@ export function registerNavigationTools(server: McpServer, deps: BrowserToolDeps
               effect.success(),
             );
           },
-          { redundantNavigationUrl: () => finalUrl },
+          { redundantNavigationUrl: () => finalUrl, step: true },
         );
       } catch (error) {
         const message = describeToolError(error);

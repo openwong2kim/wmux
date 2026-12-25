@@ -457,6 +457,19 @@ it.each(['cancel', 'disconnect', 'remove'] as const)('ends what the service gave
   expect(f.revoked.map((r) => r.token)).toEqual(['refresh-token-0', 'access-token-0']);
   expect(!!f.store.read(f.id, null)).toBe(!!again);
 });
+it.each([[200, 'yes'], [503, 'unconfirmed']] as const)('says what came of a code\'s tokens after the connection is gone (%s), and nothing when none came', async (status, ended) => {
+  const f = await fixture(undefined, { ...REVOKES, page: 'https://service.example/apps' }); f.setMode('delay'); f.setRevoke(() => ({ status }));
+  const pending = f.manager.connect(f.id);
+  await f.tokenRequest;
+  f.remove(); f.manager.reconcile();
+  expect(f.manager.disconnect(f.id)).toMatchObject({ ended: 'asking' });
+  f.setMode('ok'); f.release(); await pending;
+  expect(f.manager.status(f.id)).toEqual({ status: 'signed-out', ended, page: 'https://service.example/apps' });
+  const g = await fixture(undefined, REVOKES);
+  g.setOpen(async () => { g.manager.disconnect(g.id); });
+  await g.manager.connect(g.id);
+  expect(g.manager.status(g.id)).toEqual({ status: 'signed-out' });
+});
 it('counts a client a service gives to everyone as shared too', async () => {
   const f = await fixture(undefined, REVOKES); await f.manager.connect(f.id);
   f.store.write('con-87654321', { ...f.store.read(f.id, null)!, endpoint: 'https://other.example/mcp' });

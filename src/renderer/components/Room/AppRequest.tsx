@@ -203,7 +203,7 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
       <DialogFooter>
         {running
           ? <Button variant="ghost" size="md" disabled={busy} data-testid="app-request-cancel" onClick={() => void act('cancel')}>{t('appRequest.cancel')}</Button>
-          : <Button variant="ghost" size="md" disabled={busy} data-testid="app-request-not-now-dialog" onClick={() => void act('decline')}>{t('appRequest.notNow')}</Button>}
+          : <Button variant="secondary" size="md" disabled={busy} data-testid="app-request-not-now-dialog" onClick={() => void act('decline')}>{t('appRequest.notNow')}</Button>}
         {view.why === 'review' && !running && <Button variant="secondary" size="md" disabled={busy} data-testid="app-request-again" onClick={() => void act('connect')}>{t('appRequest.again')}</Button>}
         {primary}
       </DialogFooter>

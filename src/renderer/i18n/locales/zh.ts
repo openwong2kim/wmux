@@ -158,6 +158,7 @@ export const zh = {
   "connectors.oauth.ended.unconfirmed": "已在此处移除。该服务未确认已终止访问权限。为确保终止，请在该服务账户的已连接应用中移除此应用。",
   "connectors.oauth.ended.shared": "已在此处移除。由于另一个连接正在使用或可能使用同一个 OAuth 客户端，因此没有请求该服务终止访问。若在该服务中终止，使用该客户端的其他连接也会全部中断，包括其他电脑上的连接。",
   "connectors.oauth.leftAtService": "已在此处移除 {name}。该服务未确认已终止访问权限。为确保终止，请在该服务账户的已连接应用中移除此应用。",
+  "connectors.oauth.sharedAtService": "已在此处移除 {name}。由于另一个连接正在使用或可能使用同一个 OAuth 客户端，因此没有请求该服务终止访问。若在该服务中终止，使用该客户端的其他连接也会全部中断，包括其他电脑上的连接。",
   "connectors.oauth.changes": "同时允许在该服务中进行更改（用于你自己终端里的工具）",
   "connectors.oauth.wider": "该服务授予的权限多于 wmux 请求的：{rights}。机器人仍然只能使用你选择的工具。",
   "connectors.oauth.widerMore": "该服务授予的权限多于 wmux 请求的：{rights}，以及另外 {count} 项。机器人仍然只能使用你选择的工具。",
@@ -882,6 +883,8 @@ export const zh = {
 
   // Browser
   'browser.urlPlaceholder': '输入URL...',
+  'browser.downloadStopped': '已停止智能体开始的下载：{name}。如需保存，请自行点击。',
+  'browser.downloadStopped.close': '关闭',
   'browser.back': '后退',
   'browser.forward': '前进',
   'browser.reload': '刷新',
@@ -3642,8 +3645,8 @@ export const zh = {
   'googleGuide.swapped': "这是客户端密钥，请填到下面的输入框。",
   'appRequest.title': "{bot} 想使用 {app}",
   'appRequest.what': "{bot} 的工作进程将可以读取你的 {app} 账户能看到的内容。它只会获得 {app} 标明为只读的工具。",
-  'appRequest.account': "只有 {bot} 能使用。账户在浏览器中选择：如不更改，则使用浏览器中已登录的账户。",
-  'appRequest.accountThere': "只有 {bot} 能使用。将使用已保存的 {app} 登录。",
+  'appRequest.account': "连接后 {bot} 可以使用。账户在浏览器中选择：如不更改，则使用浏览器中已登录的账户。",
+  'appRequest.accountThere': "连接后 {bot} 可以使用。将使用已保存的 {app} 登录。",
   'appRequest.setup': "{app} 需要先做一次性设置：在该服务注册 wmux，并填入它提供的信息。请在“连接器”页面完成设置，然后在那里登录、选择工具并授予机器人。",
   'appRequest.broad': "{app} 的页面上列出的权限可能多于 {bot} 能使用的权限。",
   'appRequest.why': "{bot} 说明的原因",

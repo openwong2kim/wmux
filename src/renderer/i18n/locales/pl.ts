@@ -158,6 +158,7 @@ export const pl = {
   "connectors.oauth.ended.unconfirmed": "Usunięto tutaj. Usługa nie potwierdziła zakończenia dostępu. Aby mieć pewność, usuń tę aplikację z połączonych aplikacji na swoim koncie w tej usłudze.",
   "connectors.oauth.ended.shared": "Usunięto tutaj. Nie poproszono usługi o zakończenie dostępu, bo inne połączenie używa lub może używać tego samego klienta OAuth. Zakończenie go w usłudze zakończy też każde inne użycie tego klienta, także na innym komputerze.",
   "connectors.oauth.leftAtService": "Usunięto tutaj połączenie {name}. Usługa nie potwierdziła zakończenia dostępu. Aby mieć pewność, usuń tę aplikację z połączonych aplikacji na swoim koncie w tej usłudze.",
+  "connectors.oauth.sharedAtService": "Usunięto tutaj połączenie {name}. Nie poproszono usługi o zakończenie dostępu, bo inne połączenie używa lub może używać tego samego klienta OAuth. Zakończenie go w usłudze zakończy też każde inne użycie tego klienta, także na innym komputerze.",
   "connectors.oauth.changes": "Zezwól też na zmiany w tej usłudze (dla narzędzi używanych we własnych terminalach)",
   "connectors.oauth.wider": "Usługa przyznała więcej uprawnień, niż prosił wmux: {rights}. Bot nadal dostaje tylko wybrane narzędzia.",
   "connectors.oauth.widerMore": "Usługa przyznała więcej uprawnień, niż prosił wmux: {rights} i jeszcze {count}. Bot nadal dostaje tylko wybrane narzędzia.",
@@ -1847,6 +1848,8 @@ export const pl = {
   'browser.agent.takeOverHint': 'Używaj tej karty sam. Agenci nie mają do niej dostępu, dopóki jej nie oddasz',
   'browser.agent.handBack': 'Oddaj',
   'browser.agent.handBackHint': 'Pozwól agentom znów używać tej karty',
+  'browser.downloadStopped': 'Zatrzymano pobieranie rozpoczęte przez agenta: {name}. Aby zapisać plik, kliknij go samodzielnie.',
+  'browser.downloadStopped.close': 'Zamknij',
 
   // VI copy mode
   'viCopy.mode': '-- TRYB KOPIOWANIA --',
@@ -3468,8 +3471,8 @@ export const pl = {
   'googleGuide.swapped': "To jest tajny klucz klienta. Wpisz go w polu poniżej.",
   'appRequest.title': "{bot} chce używać {app}",
   'appRequest.what': "Workery bota {bot} mogłyby czytać to, co widać na Twoim koncie {app}. Dostają tylko narzędzia, które {app} oznacza jako tylko do odczytu.",
-  'appRequest.account': "Dostanie to tylko {bot}. Konto wybierasz w przeglądarce: użyte zostanie to, które jest tam zalogowane, chyba że je zmienisz.",
-  'appRequest.accountThere': "Dostanie to tylko {bot}. Zostanie użyte zapisane logowanie do {app}.",
+  'appRequest.account': "Dostęp dostanie {bot}. Konto wybierasz w przeglądarce: użyte zostanie to, które jest tam zalogowane, chyba że je zmienisz.",
+  'appRequest.accountThere': "Dostęp dostanie {bot}. Zostanie użyte zapisane logowanie do {app}.",
   'appRequest.setup': "{app} wymaga najpierw jednorazowej konfiguracji: rejestrujesz wmux w usłudze i wpisujesz to, co od niej dostaniesz. Robi się to na stronie Konektory; tam też zaloguj się, wybierz narzędzia i przydziel je botowi.",
   'appRequest.broad': "{app} może pokazać na swojej stronie więcej uprawnień, niż {bot} może użyć.",
   'appRequest.why': "Dlaczego, słowami bota {bot}",

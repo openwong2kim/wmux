@@ -50,18 +50,18 @@ describe('Connectors page', () => {
     expect(host.textContent).toContain('choose which tools and agents may use it');
     expect(host.textContent).not.toContain('Connected');
   });
-  it('tells, after a removal, when the service did not confirm that the access ended', async () => {
-    let ended: 'asking' | 'unconfirmed' = 'asking';
+  it.each([['unconfirmed', 'connectors.oauth.leftAtService'], ['shared', 'connectors.oauth.sharedAtService']] as const)('tells, after a removal, when the access may still stand at the service: %s', async (left, words) => {
+    let ended: 'asking' | typeof left = 'asking';
     vi.stubGlobal('electronAPI', { platform: 'darwin', connectorOAuth: { action: vi.fn(async () => ({ status: 'signed-out', ended, page: 'https://service.example/apps' })) }, shell: { openExternal: vi.fn(async () => undefined) } });
     useStore.getState().clearToasts();
     await mount(port());
     await act(async () => button(en['connectors.remove']).click());
     await act(async () => button(en['connectors.confirm']).click());
     expect(useStore.getState().toasts).toEqual([]);
-    ended = 'unconfirmed';
+    ended = left;
     await vi.waitFor(() => expect(useStore.getState().toasts).toHaveLength(1), { timeout: 5_000 });
     const [toast] = useStore.getState().toasts;
-    expect(toast).toMatchObject({ message: en['connectors.oauth.leftAtService'], persist: true });
+    expect(toast).toMatchObject({ message: en[words], persist: true });
     toast.action!.onClick();
     expect(window.electronAPI.shell.openExternal).toHaveBeenCalledWith('https://service.example/apps');
     useStore.getState().clearToasts();
