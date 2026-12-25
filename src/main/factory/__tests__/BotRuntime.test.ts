@@ -11,6 +11,8 @@ import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } fr
 import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntime, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
 import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from '../engineError';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
+import { appRequestTurn } from '../../pipe/handlers/botSecret.rpc';
+import { setWakeTaint } from '../wakeTaint';
 import { BotStore, botsFilePath } from '../botStore';
 import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
 import { WakeQueue, currentWakeItem, setWakeQueue, wakeQueuePath } from '../wakeQueue';
@@ -25,8 +27,7 @@ import { earlierWakes } from '../earlierRuns';
 import { runningOwnerCardProof, runningOwnerWords } from '../ownerAsked';
 import { setRoomWriter } from '../roomWriter';
 import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
-import { expectWakeTaint, setWakeTaint } from '../wakeTaint';
-import { appRequestTurn } from '../../pipe/handlers/botSecret.rpc';
+import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
 import type { WakeReason } from '../../../shared/wake';
