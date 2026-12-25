@@ -90,7 +90,7 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
-import { noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
+import { bringsFolders, noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -1748,8 +1748,11 @@ export class BotRuntime {
         // So do words that would only keep it off the web, when they are from
         // before a new conversation, or the bot's own from an earlier one.
         const renewedAt = this.deps.sessions.renewedAt(profile.id);
-        const bringsBack = (c: RoomCard): boolean => maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
-          && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake));
+        // And words from a connected folder it has not read itself, once the
+        // owner began a new conversation.
+        const bringsBack = (c: RoomCard): boolean => (maybeSignedInWords(profile.id, c.marks) && !maybeSignedInNoted(profile.id)
+          && (c.at < renewedAt || (c.marks?.botId === profile.id && !c.marks.ofWake)))
+          || (c.at < renewedAt && bringsFolders(profile.id, c.marks));
         // What a routine wrote after it went to the web: its title alone.
         const isBare = (c: RoomCard): boolean => c.actor.kind === 'bot' && routineWords(profile.id, c.marks) && !inRoutineOwn(profile.id) && !bringsBack(c);
         const shown = (tail?.cards.slice(-WAKE_THREAD_TAIL_CARDS) ?? []).flatMap((c) => (isBare(c) || (cardMarkNews(profile.id, c.marks) === null && !bringsBack(c)) ? [c]

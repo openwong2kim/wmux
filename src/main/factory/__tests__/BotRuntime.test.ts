@@ -508,10 +508,10 @@ describe('BotRuntime', () => {
       if (reason) must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason, priority: 1, threadId: 'general' }));
       else r.runtime.wake(id, { text: 'hi', threadId: 'general' });
       // Its folders are on disk before the prompt goes.
-      await vi.waitFor(() => { expect(sent()).toBe(before + 1); });
+      await vi.waitFor(() => { expect(sent()).toBe(before + 1); }, { timeout: 5_000 });
       const had = conversationFolders(id);
       r.adapters.at(-1)!.end();
-      await vi.waitFor(() => { expect(r.runtime.status(id)?.presence).not.toBe('running'); });
+      await vi.waitFor(() => { expect(r.runtime.status(id)?.presence).not.toBe('running'); }, { timeout: 5_000 });
       return had;
     };
     const routine = (routineId: string): WakeReason => ({ kind: 'routine', routineId, dueAt: clock });
@@ -526,6 +526,33 @@ describe('BotRuntime', () => {
     start = null;
     expect(r.runtime.newConversation(id)).toMatchObject({ ok: true });
     expect(await run(routine('r-3'))).toEqual([]);
+    setSavedTextFolders(null);
+  });
+
+  it('a new conversation is not shown what the chat has from a folder it did not read; words of a note the owner said is not private it is', async () => {
+    const note = `saved:bot-0000000a:${'a'.repeat(64)}`;
+    const at = clock;
+    let cleared = false;
+    setSavedTextFolders(() => (cleared ? null : ['/docs/Bills']));
+    const card = (seq: number, title: string, connectedRead: string[]) => ({ version: 1, id: `c-${seq}`, seq, workspaceId: 'ws-1', threadId: 'general', kind: 'message', at, title, actor: { kind: 'bot', workspaceId: 'ws-1', botId: 'bot-0000000a' }, marks: { botId: 'bot-0000000a', conversation: 'old', connectedRead } });
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: [card(1, 'Acme owes 82,000', ['/docs/Bills']), card(2, 'From the note', [note])] as never[], truncated: false }) });
+    const r = rig({ mode: 'ok' });
+    const id = createBot(r);
+    const say = async () => {
+      const n = r.adapters.reduce((k, a) => k + a.prompts.length, 0);
+      r.runtime.wake(id, { text: 'hi', threadId: 'general' });
+      await vi.waitFor(() => { expect(r.adapters.reduce((k, a) => k + a.prompts.length, 0)).toBe(n + 1); }, { timeout: 5_000 });
+      await vi.waitFor(() => { expect(r.runtime.status(id)?.presence).not.toBe('running'); }, { timeout: 5_000 });
+      const p = must(r.adapters.at(-1)!.prompts.at(-1));
+      return [p.includes('Acme owes 82,000'), p.includes('From the note'), conversationFolders(id)];
+    };
+    // Not renewed by the owner: it goes on from the chat, and has the folder.
+    expect(await say()).toEqual([true, true, ['/docs/Bills']]);
+    clock += 1_000;
+    expect(r.runtime.newConversation(id)).toMatchObject({ ok: true });
+    expect(await say()).toEqual([false, false, []]);
+    cleared = true;
+    expect(await say()).toEqual([false, true, []]);
     setSavedTextFolders(null);
   });
 

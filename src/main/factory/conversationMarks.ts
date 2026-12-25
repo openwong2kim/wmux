@@ -265,6 +265,12 @@ export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
   if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
 }
 
+/** Whether words with these marks would bring the bot's live conversation a
+ *  folder it does not have from there. */
+export function bringsFolders(botId: string, s: CardMarks | undefined): boolean {
+  return s?.connectedRead?.some((o) => !originsOf(botId).includes(o) && foldersOfOrigins([o]).length > 0) === true;
+}
+
 /** Whether noteMaybeSignedIn holds for the live conversation, for its saved
  *  record. */
 export function maybeSignedInNoted(botId: string): boolean {
