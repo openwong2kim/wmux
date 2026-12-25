@@ -173,7 +173,7 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
       <>
         {guide && !typo && why}
         {!guide && refused && why}
-        {!refused && <p className={TEXT}>{t('appRequest.what', { app, bot })} {t(view.signedIn && !guide ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>}
+        {!refused && <p className={TEXT}>{t(view.noWorkers ? 'appRequest.whatAlone' : 'appRequest.what', { app, bot })} {t(view.signedIn && !guide ? 'appRequest.accountThere' : 'appRequest.account', { app, bot })}</p>}
         {view.app.ownClient && !view.app.guide && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.setup', { app })}</p>}
         {!view.app.ownClient && !view.signedIn && view.app.broad && <p className={TEXT}>{t('appRequest.broad', { app, bot })}</p>}
         {view.app.guide && !guide && (

@@ -3660,6 +3660,7 @@ export const zh = {
   'googleGuide.swapped': "这是客户端密钥，请填到下面的输入框。",
   'appRequest.title': "{bot} 想使用 {app}",
   'appRequest.what': "{bot} 将可以在你的 {app} 账户中查找你的问题，它的工作进程也可以读取该账户能看到的内容。只会获得 {app} 标明为只读的工具。",
+  'appRequest.whatAlone': "{bot} 将可以在你的 {app} 账户中查找你的问题。只会获得 {app} 标明为只读的工具。",
   'appRequest.account': "连接后 {bot} 可以使用。账户在浏览器中选择：如不更改，则使用浏览器中已登录的账户。",
   'appRequest.accountThere': "连接后 {bot} 可以使用。将使用已保存的 {app} 登录。",
   'appRequest.setup': "{app} 需要先做一次性设置：在该服务注册 wmux，并填入它提供的信息。请在“连接器”页面完成设置，然后在那里登录、选择工具并授予机器人。",

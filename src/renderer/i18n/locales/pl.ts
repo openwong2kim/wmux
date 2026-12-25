@@ -3486,6 +3486,7 @@ export const pl = {
   'googleGuide.swapped': "To jest tajny klucz klienta. Wpisz go w polu poniżej.",
   'appRequest.title': "{bot} chce używać {app}",
   'appRequest.what': "{bot} będzie mógł szukać odpowiedzi na Twoje pytania na koncie {app}, a jego workery czytać to, co na nim widać. Dostają tylko narzędzia, które {app} oznacza jako tylko do odczytu.",
+  'appRequest.whatAlone': "{bot} będzie mógł szukać odpowiedzi na Twoje pytania na koncie {app}. Dostaje tylko narzędzia, które {app} oznacza jako tylko do odczytu.",
   'appRequest.account': "Dostęp dostanie {bot}. Konto wybierasz w przeglądarce: użyte zostanie to, które jest tam zalogowane, chyba że je zmienisz.",
   'appRequest.accountThere': "Dostęp dostanie {bot}. Zostanie użyte zapisane logowanie do {app}.",
   'appRequest.setup': "{app} wymaga najpierw jednorazowej konfiguracji: rejestrujesz wmux w usłudze i wpisujesz to, co od niej dostaniesz. Robi się to na stronie Konektory; tam też zaloguj się, wybierz narzędzia i przydziel je botowi.",

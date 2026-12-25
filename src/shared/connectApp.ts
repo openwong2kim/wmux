@@ -115,6 +115,8 @@ export interface AppCardView {
   client?: { from?: string };
   /** Connect opens no browser: that sign-in is stored. */
   signedIn?: true;
+  /** No worker of the bot can use an app now: only its questions are looked up. */
+  noWorkers?: true;
   phase: 'waiting' | AppProgress['phase'] | 'offer' | 'done';
   consent?: AppProgress['consent'];
   offer?: AppOffer;

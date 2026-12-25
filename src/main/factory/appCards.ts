@@ -64,6 +64,8 @@ export class AppCards {
   private readonly clients = new Map<string, ConnectorOAuthClient>();
   /** The last try of each bot and app; settles once it stopped, never rejects. */
   private readonly tries = new Map<string, Promise<void>>();
+  /** Whether a worker can run with an app here; undefined: not looked yet. */
+  private sandboxed: boolean | undefined;
 
   constructor(private readonly deps: AppCardDeps) {}
 
@@ -86,8 +88,28 @@ export class AppCards {
     if (turn === null || this.deps.turn(botId) !== turn) return no('not_now', 'an app is asked for only in a turn on the owner\'s own words: say in your report that you would need it');
     if (this.deps.locked()) return no('not_now', 'the owner has locked all keys and sign-ins for now');
     const has = this.given(botId, service);
-    if (has) return no('not_now', `you have ${service.name} already: call app_ask for a question of the owner's, or start a worker with connectors ["${has.name}"] and preset "research" for work that goes on from it`);
+    if (has) return no('not_now', `you have ${service.name} already: ${this.howTo(botId, service, has.name)}`);
     return null;
+  }
+
+  private async support(): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const support = await this.deps.sandbox().catch((err: unknown) => ({ ok: false as const, reason: String(err) }));
+    this.sandboxed = support.ok;
+    return support;
+  }
+
+  /** No worker of the bot can use an app here, as far as is known: the card
+   *  promises none, and the bot is not told to start one. */
+  private alone(botId: string): boolean {
+    if (this.sandboxed === undefined) void this.support();
+    return this.sandboxed === false || this.deps.bot(botId)?.budget.maxConcurrentWorkers === 0;
+  }
+
+  /** How the bot uses an app it has. */
+  private howTo(botId: string, service: ConnectorService, connector: string): string {
+    const worker = `start a worker with connectors ["${connector}"] and preset "research"`;
+    if (!botEngineGatesTools(this.deps.bot(botId)?.engine)) return worker;
+    return `when the owner's message asks for something in it, call app_ask with app "${service.id}"${this.alone(botId) ? '' : `; for work that goes on from what is there, ${worker}`}`;
   }
 
   /** Put this app to the owner when the bot may: `write` posts the card, in
@@ -100,8 +122,8 @@ export class AppCards {
     const turn = this.deps.turn(bot.botId);
     const first = this.refusal(bot.botId, service, turn);
     if (first) return first;
-    const support = botEngineGatesTools(this.deps.bot(bot.botId)?.engine) ? { ok: true as const } : await this.deps.sandbox().catch((err: unknown) => ({ ok: false as const, reason: String(err) }));
-    if (!support.ok) return no('not_now', `a worker with an app runs only in the command sandbox, which is not available here (${support.reason}): tell the owner`);
+    const support = await this.support();
+    if (!support.ok && !botEngineGatesTools(this.deps.bot(bot.botId)?.engine)) return no('not_now', `a worker with an app runs only in the command sandbox, which is not available here (${support.reason}): tell the owner`);
     const since = this.refusal(bot.botId, service, turn);
     if (since) return since;
     const writer = this.deps.writer();
@@ -191,7 +213,7 @@ export class AppCards {
     // Waiting for a canceled one to stop.
     if (run?.connecting) return { ok: true, view: { bot, app, phase: 'tools' } };
     if (run?.offer) return { ok: true, view: { bot, app, phase: 'offer', offer: run.offer } };
-    return { ok: true, view: { bot, app, phase: 'waiting', ...this.clientOf(card, botId, service), ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}), ...(run?.kept ? { kept: true as const } : {}) } };
+    return { ok: true, view: { bot, app, phase: 'waiting', ...(this.alone(botId) ? { noWorkers: true as const } : {}), ...this.clientOf(card, botId, service), ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}), ...(run?.kept ? { kept: true as const } : {}) } };
   }
 
   /** The client Connect would use, for an app that needs the owner's. */
@@ -291,7 +313,7 @@ export class AppCards {
   private connected(card: RoomCard, botId: string, service: ConnectorService, connector: string, tools: number): AppCardAnswer {
     return this.settle(card, service, botId, { title: `Connected: ${service.name} · ${tools} tool${tools === 1 ? '' : 's'}`, notice: { code: 'app.connected', args: { app: service.name, count: tools } } },
       `${service.name} is connected for you, with ${tools} tool${tools === 1 ? '' : 's'}.`,
-      `The next time the owner asks for something in it, call app_ask with app "${service.id}"; now, tell them that they can ask. For work that goes on from what is there, start a worker with connectors ["${connector}"] and preset "research".`);
+      `Go on with what you wanted it for: ${this.howTo(botId, service, connector)}.`);
   }
 
   /** Close the card, once, and tell the bot that asked. Not closed: nobody is

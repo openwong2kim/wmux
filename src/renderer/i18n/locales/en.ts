@@ -3541,6 +3541,7 @@ export const en = {
   'googleGuide.swapped': "That is the client secret. It goes in the field below.",
   'appRequest.title': "{bot} wants to use {app}",
   'appRequest.what': "{bot} could look up your questions in your {app} account, and its workers could read what it shows them. They get only tools that {app} marks as read-only.",
+  'appRequest.whatAlone': "{bot} could look up your questions in your {app} account. It gets only tools that {app} marks as read-only.",
   'appRequest.account': "This gives it to {bot}. You choose the account in your browser: the one signed in there is used unless you change it.",
   'appRequest.accountThere': "This gives it to {bot}. Your stored sign-in to {app} is used.",
   'appRequest.setup': "{app} needs a one-time setup first: you register wmux with the service and enter what it gives you. That is done on the Connectors page; then sign in, pick its tools and give it to the bot there.",

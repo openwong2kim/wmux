@@ -75,6 +75,13 @@ describe('a card for an app', () => {
     expect(acts()).toEqual(['connect', 'give']);
   });
 
+  it('promises no workers where none can run', async () => {
+    view = { bot: 'Ada', app: APP, phase: 'waiting', noWorkers: true };
+    await open();
+    expect(dialog()).toContain(t('appRequest.whatAlone', { app: 'Notes', bot: 'Ada' }));
+    expect(dialog()).not.toContain('worker');
+  });
+
   it('gives nothing with nothing ticked, and shows whose tools and rights they are', async () => {
     view = { bot: 'Ada', app: APP, phase: 'offer', offer: { ...OFFER, alsoFor: ['bot-0000000b'], mayChange: true, wider: ['admin'] } };
     await open();

@@ -2926,6 +2926,7 @@ export const ko = {
   'googleGuide.swapped': "클라이언트 시크릿입니다. 아래 칸에 넣어 주세요.",
   'appRequest.title': "{bot} 봇이 {app} 사용을 요청합니다",
   'appRequest.what': "{bot} 봇에게 물으면 {app} 계정에서 답을 찾아 줄 수 있고, 봇의 워커도 그 계정에서 보이는 내용을 읽을 수 있게 됩니다. {app}에서 읽기 전용이라고 표시한 도구만 줍니다.",
+  'appRequest.whatAlone': "{bot} 봇에게 물으면 {app} 계정에서 답을 찾아 줄 수 있게 됩니다. {app}에서 읽기 전용이라고 표시한 도구만 줍니다.",
   'appRequest.account': "연결하면 {bot} 봇이 쓸 수 있습니다. 계정은 브라우저에서 고릅니다. 바꾸지 않으면 브라우저에 로그인된 계정을 씁니다.",
   'appRequest.accountThere': "연결하면 {bot} 봇이 쓸 수 있습니다. 저장된 {app} 로그인을 씁니다.",
   'appRequest.setup': "{app}에는 처음 한 번 설정이 필요합니다. 서비스에 wmux를 등록하고 받은 값을 입력해야 합니다. 커넥터 페이지에서 설정한 뒤, 그곳에서 로그인하고 도구를 골라 봇에게 주면 됩니다.",

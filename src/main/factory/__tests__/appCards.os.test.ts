@@ -118,7 +118,21 @@ describe('who may ask', () => {
   it('a bot on Claude may ask with no worker limit and no sandbox left: it has the app looked up itself', async () => {
     deps.bot = () => ({ name: 'Ada', engine: { kind: 'claude-sdk' }, enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } });
     deps.sandbox = async () => ({ ok: false, reason: 'no bwrap' });
-    expect(await ask('notes')).toMatchObject({ ok: true });
+    const id = await card();
+    // Neither the owner nor the bot is told of workers then.
+    expect(act(id, 'state')).toMatchObject({ phase: 'waiting', noWorkers: true });
+    deps.connectors = () => [{ name: 'notes', secrets: [], remote: { url: 'https://notes.example/mcp', headers: {} }, tools: { mode: 'listed', allowed: ['search'] } } as unknown as Connector];
+    act(id, 'state');
+    expect(notices[0].body).toContain('app_ask');
+    expect(notices[0].body).not.toContain('worker');
+    expect((await ask('notes')).message).not.toContain('worker');
+  });
+
+  it('says both uses where a worker can run', async () => {
+    const id = await card();
+    const view = act(id, 'state');
+    expect(view.phase).toBe('waiting');
+    expect(view.noWorkers).toBeUndefined();
   });
 
   it('takes no address, and at most three open cards', async () => {
