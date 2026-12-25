@@ -1028,6 +1028,8 @@ interface WebTerminalServerDeps {
      *  `pty.list` carries. Only the snapshot meta reads it. */
     resumeAgent?: string;
   } | undefined;
+  /** Awaited before a list of the panes reads `resumeState`: asks what those answers go by. */
+  beforeResumeStates?: () => Promise<unknown> | null;
   /**
    * A pane's ring as plain-text rows — the `daemon.readSessionText` parse, on
    * the daemon's shared concurrency-1 snapshot queue — for the scrollback
@@ -3858,7 +3860,7 @@ export class WebTerminalServer {
    * fields (see `desktopSidebar`), merged onto rows this list already holds.
    */
   private async handleWorkspacesList(res: http.ServerResponse): Promise<void> {
-    const sidebar = await this.desktopSidebar();
+    const [sidebar] = await Promise.all([this.desktopSidebar(), this.deps.beforeResumeStates?.()]);
     const byId = new Map<string, { id: string; name: string; panes: (RemotePaneSummary & { lastActivity?: string })[] }>();
     // Workspaces holding a brain pane, so the empty rows below never list one.
     const brainWorkspaces = new Set<string>();

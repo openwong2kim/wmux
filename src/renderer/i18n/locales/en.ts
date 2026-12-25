@@ -1897,6 +1897,8 @@ export const en = {
   'browser.agent.takeOverHint': 'Use this tab yourself. Agents are kept out until you hand it back',
   'browser.agent.handBack': 'Hand back',
   'browser.agent.handBackHint': 'Let agents use this tab again',
+  'browser.downloadStopped': 'A download an agent began was stopped: {name}. Click it yourself to save it.',
+  'browser.downloadStopped.close': 'Close',
 
   // VI copy mode
   'viCopy.mode': '-- COPY MODE --',
