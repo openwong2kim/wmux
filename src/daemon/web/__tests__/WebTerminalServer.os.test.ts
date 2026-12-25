@@ -553,6 +553,7 @@ describe('WebTerminalServer', () => {
   let turnFailures: Record<string, { failure: TurnFailure; agentSessionId?: string }> = {};
   let agentStates: Record<string, { agentName: string | null; agentStatus: 'idle' | 'running' | 'awaiting_input'; agentVerified?: boolean }>;
   /** #1342 — the daemon's resume state per session, as the server reads it. */
+  let beforeResumeStates: () => Promise<unknown> | null;
   let resumeStates: Record<string, { binding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; resumeAgent?: string }>;
 
   beforeEach(() => {
@@ -567,6 +568,7 @@ describe('WebTerminalServer', () => {
     liveActivityPushEnabled = true;
     agentStates = {};
     resumeStates = {};
+    beforeResumeStates = () => null;
     const deps = makeDeps();
     bridge = deps.bridge;
     write = deps.write;
@@ -628,6 +630,7 @@ describe('WebTerminalServer', () => {
       setGateEnabled: (enabled) => { gateArmed = enabled; },
       agentState: (id) => agentStates[id],
       resumeState: (id) => resumeStates[id],
+      beforeResumeStates: () => beforeResumeStates(),
       turnFailure: (id) => turnFailures[id],
       // The first-paint wait, short so a "desktop does not answer" case costs little.
       desktopSidebarFirstPaintMs: 150,
@@ -10183,6 +10186,15 @@ describe('WebTerminalServer', () => {
       body = await read();
       byId = new Map(body.workspaces.flatMap((w) => w.panes).map((p) => [p.sessionId, p]));
       expect(byId.get('s1')).not.toHaveProperty('agentName');
+    });
+
+    it('reads the resume states only once what they go by has been asked', async () => {
+      const binding = { agent: 'claude', sessionId: 'conv-1', cwd: '/x', ts: 1 };
+      resumeStates = { s1: { binding } };
+      beforeResumeStates = async () => { await null; resumeStates = { s1: { binding: { ...binding, cwdMissing: true } } }; };
+      const info = await startRO();
+      const body = await (await fetch(`${base()}/api/workspaces`, { headers: bearer(info.token as string) })).json() as { workspaces: Array<{ panes: Array<{ sessionId: string; resume?: { cwdMatches: boolean } }> }> };
+      expect(body.workspaces.flatMap((w) => w.panes).find((p) => p.sessionId === 's1')?.resume?.cwdMatches).toBe(false);
     });
 
     // #1342 — the resume block for a remote resume chip. Additive-optional, and

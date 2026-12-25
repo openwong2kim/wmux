@@ -233,7 +233,8 @@ import { startLoopSaturationMonitor } from './loopSaturation';
 import { repairUnseenScreen } from './screenCheckpointRepair';
 import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './AgentProcessTracker';
 import { CustomAgentNames } from './customAgentNames';
-import { liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
+import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
+import { GoneFolders } from './goneFolders';
 import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher } from './wslAgentProcess';
 import { GateFlagFile } from './gateFlagFile';
 import { shouldArmGate } from './approvals/gateArming';
@@ -1247,6 +1248,7 @@ async function restoreWebServer(sessionManager: DaemonSessionManager): Promise<v
         agentState: (id) => readAgentStateForWeb?.(id),
         // #1342 — resume state for the same route, same lazy indirection.
         resumeState: (id) => readResumeStateForWeb?.(id),
+        beforeResumeStates: () => askConversationFolders(sessionManager.listSessions()),
         // The scrollback scope of GET /api/search.
         sessionText: sessionTextReader(sessionManager),
         // M3 — without this, /pair refuses (503) and nothing can be paired
@@ -1445,6 +1447,17 @@ const recoveredAgentShellIds = new Map<string, AgentSlug>();
 // pill can build `--resume <id>` for the EXACT conversation; cleared when the
 // agent relaunches (live again → no pill).
 const recoveredResumeBindings = new Map<string, ResumeBinding>();
+
+/** Which of the folders the panes' conversations ran in are gone. */
+const goneFolders = new GoneFolders();
+const folderKnown = (dir: string): boolean => !goneFolders.has(dir);
+/** How long a list of the panes waits for answers it does not have yet. */
+const FOLDER_LIST_WAIT_MS = 300;
+/** Asks about those folders again, for markCwdMissing; what a list has to wait for, or null. */
+const askConversationFolders = (sessions: readonly DaemonSession[]): Promise<unknown> | null => goneFolders.ask(
+  sessions.flatMap((s) => [recoveredResumeBindings.get(s.id), s.resumeBinding].flatMap((binding) => (binding && conversationFolder(binding, s)) ?? [])),
+  FOLDER_LIST_WAIT_MS,
+);
 
 // Parallel to recoveredAgentShellIds: panes recovered this boot whose agent was
 // mid-turn when the previous daemon died, read FROM THE PERSISTED session
@@ -3861,6 +3874,9 @@ function registerRpcHandlers(
   // a list finds the verdict ready instead of waiting on a render.
   sessionManager.on('session:idle', (payload: { sessionId: string }) => readRecoveredSighting(payload.sessionId));
 
+  // Before the pipe opens, so that the first list finds the answers.
+  void askConversationFolders(sessionManager.listSessions());
+
   // daemon.listSessions
   pipeServer.onRpc('daemon.listSessions', async (rawParams) => {
     const params = (rawParams ?? {}) as Record<string, unknown>;
@@ -3888,6 +3904,8 @@ function registerRpcHandlers(
         new Promise<void>((resolve) => { setTimeout(resolve, RECOVERED_SIGHTING_LIST_WAIT_MS).unref?.(); }),
       ]);
     }
+    const folderAnswers = askConversationFolders(sessionManager.listSessions());
+    if (folderAnswers) await folderAnswers;
     // X8: join the supervisor's volatile runtime (restart counts, pending
     // backoff) onto supervised sessions — additive field consumed by
     // `wmux list --json` and the sidebar badge.
@@ -4027,7 +4045,7 @@ function registerRpcHandlers(
       // A person-driven pane whose conversation folder is gone says so, instead
       // of the picker in a folder that cannot list that conversation.
       return surfacedBinding
-        ? { ...withAlive, resumeBinding: markCwdMissing(surfacedBinding, s, bindingTranscriptLives, fs.existsSync) }
+        ? { ...withAlive, resumeBinding: markCwdMissing(surfacedBinding, s, bindingTranscriptLives, folderKnown) }
         : withAlive;
     });
 
@@ -4330,6 +4348,7 @@ function registerRpcHandlers(
       agentState: (id) => readAgentStateForWeb?.(id),
       // #1342 — see the restore path.
       resumeState: (id) => readResumeStateForWeb?.(id),
+      beforeResumeStates: () => askConversationFolders(sessionManager.listSessions()),
       // See the restore path.
       sessionText: sessionTextReader(sessionManager),
       // M3 — see the restore path for why the roster is injected at both sites.
@@ -6786,7 +6805,7 @@ function registerRpcHandlers(
     // A gone folder is marked as for pty.list, so the host never calls a stale
     // pane cwd that still names it a match (resumeInfoOf).
     const binding = durable && bindingTranscriptLives(durable)
-      ? markCwdMissing(durable, managed.meta, bindingTranscriptLives, fs.existsSync)
+      ? markCwdMissing(durable, managed.meta, bindingTranscriptLives, folderKnown)
       : undefined;
     const commandRunning = managed.promptLog.commandRunningIfKnown();
     // Same three-state derivation as pty.list: an exec unit IS its agent
