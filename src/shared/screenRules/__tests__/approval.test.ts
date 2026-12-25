@@ -49,7 +49,7 @@ describe('approval rules', () => {
 
   it('is a frozen module that imports only the rule data, so it is in no import cycle', () => {
     expect(Object.isFrozen(APPROVAL_RULES)).toBe(true);
-    const valueImports = (file: string): string[] => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8').split('\n')
+    const valueImports = (file: string): string[] => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8').split(/\r?\n/)
       .filter((l) => l.startsWith('import ') && !l.startsWith('import type ')).map((l) => l.replace(/^.* from /, ''));
     expect(valueImports('approval.ts')).toEqual(["'./table';"]);
     expect(valueImports('table.ts')).toEqual(["'./rules.json';"]);
