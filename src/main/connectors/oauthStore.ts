@@ -13,6 +13,11 @@ export interface OAuthRecord {
   client: OAuthClientInformationMixed;
   tokens: OAuthTokens;
   expiresAt: number;
+  /** The rights asked for (space-separated); the granted ones are in
+   *  `tokens.scope` when the service names them. */
+  askedScope?: string;
+  /** Asked with the rights to change things (ConnectorService.readScopes). */
+  changes?: true;
 }
 /** One encrypted record per connection. No plaintext fallback or shared token file. */
 export class ConnectorOAuthStore {
