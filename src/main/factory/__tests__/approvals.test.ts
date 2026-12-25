@@ -1073,7 +1073,12 @@ describe('what main did for a bot, and what may have reached GitHub (sentFor)', 
   it('a refused release whose draft may be on GitHub is listed; one that is gone, or never sent, is not', async () => {
     const seed = await base();
     const act = (n: number, refusal: string): StoredApproval => ({ ...seed, requestId: `apr-0000000${n}`, clientRequestId: `c${n}`, action: 'release', state: 'refused', refusal, act: { kind: 'release', mode: 'release', tagName: 'v1', targetSha: HEAD, defaultBranch: 'main', title: '', notes: '', prerelease: false, workflows: [], draft: false } });
-    expect(sent(load([act(1, 'tag-taken, draft-kept-unchecked'), act(2, 'draft-not-deleted'), act(3, 'tag-taken, draft-gone'), act(4, 'head-moved'), act(5, 'approval-stale')]))).toEqual([['apr-00000001', true], ['apr-00000002', true], ['apr-00000005', true]]);
+    expect(sent(load([act(1, 'tag-taken, draft-kept-unchecked'), act(2, 'draft-not-deleted'), act(3, 'tag-taken, draft-gone'), act(4, 'head-moved'), act(5, 'approval-stale')]))).toEqual([['apr-00000001', true], ['apr-00000002', true]]);
+    // An outbox that is not up may hold any of them.
+    expect(load([act(4, 'head-moved')], { acts: () => null }).sentFor(DEV.id).unread).toBe(true);
+    const up = (effect: () => null) => load([act(4, 'head-moved')], { acts: () => ({ effect }) as never }).sentFor(DEV.id);
+    expect(up(() => null)).toEqual({ sent: [], lostUpTo: 0 });
+    expect(up(() => { throw new Error('unreadable'); }).unread).toBe(true);
   });
 
   it('remembers when it dropped a request for the count, over a restart', async () => {

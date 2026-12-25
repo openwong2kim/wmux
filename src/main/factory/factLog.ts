@@ -157,6 +157,7 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
   const dedupe = new Map<string, number>();
   let seq = 0;
   let gapAt = 0;
+  let gapSaved = 0;
   let fd: number | null = null;
   let size = 0;
   let lastOpenAttempt = 0;
@@ -224,14 +225,15 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
   }
 
   /** Parse one file's lines. `expired` counts valid facts past the window;
-   *  a line that cannot be read was written before the next one that can. */
-  function parseLines(text: string): { valid: Fact[]; expired: number; corrupt: number; maxSeq: number } {
+   *  one that cannot be read was written by `writtenBy` (the next readable
+   *  line may carry an older time: a fact is not always written as it
+   *  happens). */
+  function parseLines(text: string, writtenBy: number): { valid: Fact[]; expired: number; corrupt: number; maxSeq: number } {
     const limit = cutoff();
     const valid: Fact[] = [];
     let expired = 0;
     let corrupt = 0;
     let maxSeq = 0;
-    let torn = false;
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let parsed: unknown;
@@ -239,22 +241,18 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
         parsed = JSON.parse(line);
       } catch {
         corrupt++;
-        torn = true;
         continue;
       }
       if (!isStoredFact(parsed)) {
         corrupt++;
-        torn = true;
         continue;
       }
       // Expired lines still count for seq: a seq once written is never reused.
       maxSeq = Math.max(maxSeq, parsed.seq);
-      if (torn) lostUpTo(parsed.at);
-      torn = false;
       if (parsed.at < limit) expired++;
       else valid.push(parsed);
     }
-    if (torn) lostUpTo(now());
+    if (corrupt > 0) lostUpTo(writtenBy);
     return { valid, expired, corrupt, maxSeq };
   }
 
@@ -275,6 +273,7 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
     }
     if (!saved) return;
     lostUpTo(saved.gapAt ?? 0);
+    gapSaved = saved.gapAt ?? 0;
     seq = Math.max(seq, saved.seq);
     const limit = cutoff();
     for (const [key, at] of Object.entries(saved.dedupe)) {
@@ -289,8 +288,11 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
     }
     try {
       atomicWriteJSONSync(cursorFile, { version: 1, seq, dedupe: Object.fromEntries(dedupe), ...(gapAt > 0 ? { gapAt } : {}) } satisfies CursorFile);
+      gapSaved = gapAt;
     } catch (err) {
       log(`[facts] cursor write failed: ${String(err)}`);
+      // That something is missing is told once it can be written.
+      if (gapAt > gapSaved) scheduleCursorWrite();
     }
   }
 
@@ -436,6 +438,7 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
     if (fd === null || !writeLine(fd, `${JSON.stringify(fact)}\n`)) {
       stats.writeErrors++;
       lostUpTo(now());
+      scheduleCursorWrite();
       return { ok: false, code: 'write_failed' };
     }
     seq = fact.seq;
@@ -480,7 +483,7 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
       sweepRotated();
       for (const r of rotatedFiles()) {
         try {
-          const parsed = parseLines(fs.readFileSync(r.full, 'utf8'));
+          const parsed = parseLines(fs.readFileSync(r.full, 'utf8'), fs.statSync(r.full).mtimeMs);
           stats.corruptLines += parsed.corrupt;
           for (const f of parsed.valid) admit(f);
           seq = Math.max(seq, parsed.maxSeq);
@@ -503,12 +506,13 @@ export function createFactLog(dir: string, opts: FactLogOptions = {}): FactLog {
         }
       }
       if (text !== null) {
-        const parsed = parseLines(text);
+        const parsed = parseLines(text, now());
         stats.corruptLines += parsed.corrupt;
         if (parsed.corrupt > 0) log(`[facts] skipped ${parsed.corrupt} corrupt line(s) in ${FACTS_FILENAME}`);
         for (const f of parsed.valid) admit(f);
         seq = Math.max(seq, parsed.maxSeq);
-        if (parsed.expired > 0) {
+        // Once for a damaged line, too: read again, it would count as of then.
+        if (parsed.expired > 0 || parsed.corrupt > 0) {
           if (parsed.corrupt > 0) {
             // The compaction drops the lines that say something is missing.
             loadCursorFile();

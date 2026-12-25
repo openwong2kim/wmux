@@ -862,10 +862,9 @@ export class RoomWriter {
       }
       const card = parseCardLine(raw, workspaceId);
       if (card) byId.set(card.id, card);
-      // Written before the next card that can be read.
-      if (card && torn) lostUpTo = Math.max(lostUpTo, card.at);
-      torn = !card;
+      else torn = true;
     }
+    // Of when is not known: the next line may be an old card's newer version.
     if (torn) lostUpTo = this.now();
     const cutoff = this.now() - ROOM_LIMITS.RETAIN_DAYS * DAY_MS;
     let cards = [...byId.values()].filter((c) => c.at >= cutoff || c.state === 'open');
@@ -886,7 +885,8 @@ export class RoomWriter {
       lostUpTo,
       ...(unreadable ? { unreadable: true as const } : {}),
     };
-    if (state.lines - state.cards.length >= this.compactSlack || state.cards.length < byId.size) {
+    // Once for a damaged line, too: read again, it would count as of then.
+    if (torn || state.lines - state.cards.length >= this.compactSlack || state.cards.length < byId.size) {
       this.compact(workspaceId, state);
     }
     return state;

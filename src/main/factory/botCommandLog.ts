@@ -93,6 +93,8 @@ interface BotLog {
   entries: BotCommandLogEntry[];
   /** Null: the file could not be read as this version and is left alone. */
   persister: FilePersister | null;
+  /** Entries it could not read were left out. */
+  damaged?: true;
 }
 
 export class BotCommandLog {
@@ -108,15 +110,18 @@ export class BotCommandLog {
     if (!file) return null;
     let entries: BotCommandLogEntry[] = [];
     let writable = true;
+    let damaged = false;
     try {
       const raw = readVersionedFile(file, BOT_COMMAND_LOG_VERSION);
       const list = raw && Array.isArray(raw.entries) ? raw.entries : [];
-      entries = list.map(parseEntry).filter((e): e is BotCommandLogEntry => e !== null).slice(-BOT_COMMAND_LOG_LIMIT);
+      const read = list.map(parseEntry).filter((e): e is BotCommandLogEntry => e !== null);
+      damaged = raw !== null && (!Array.isArray(raw.entries) || read.length < list.length);
+      entries = read.slice(-BOT_COMMAND_LOG_LIMIT);
     } catch (err) {
       writable = false;
       console.warn(`[factory] bot command log of ${botId} not loaded (kept in memory only): ${String(err)}`);
     }
-    const log: BotLog = { entries, persister: null };
+    const log: BotLog = { entries, persister: null, ...(damaged ? { damaged: true as const } : {}) };
     if (writable) log.persister = createFilePersister(file, () => ({ version: BOT_COMMAND_LOG_VERSION, entries: log.entries }));
     this.bots.set(botId, log);
     return log;
@@ -164,14 +169,15 @@ export class BotCommandLog {
   }
 
   /** When the bot ran commands, newest first, without what they were.
-   *  `since`: older ones made room; `unread`: the file could not be read. */
+   *  `since`: older ones made room; `unread`: the file, or some of it,
+   *  could not be read. */
   ran(botId: string): { at: number[]; since?: number; unread?: true } {
     const log = this.open(botId);
     if (!log) return { at: [] };
     return {
       at: log.entries.filter((e) => e.tool === 'Bash' && e.decision === 'allow').map((e) => e.at).reverse(),
       ...(log.entries.length >= BOT_COMMAND_LOG_LIMIT ? { since: log.entries[0].at } : {}),
-      ...(log.persister ? {} : { unread: true as const }),
+      ...(log.persister && !log.damaged ? {} : { unread: true as const }),
     };
   }
 

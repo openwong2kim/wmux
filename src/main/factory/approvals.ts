@@ -1997,16 +1997,19 @@ export class ApprovalService {
 
   /** What main did on GitHub for a bot, and what may have reached it
    *  (`unconfirmed`), whatever its request says now. Requests of up to
-   *  `lostUpTo` may be missing. */
-  sentFor(botId: string): { sent: Array<{ request: ApprovalView; unconfirmed?: true }>; lostUpTo: number } {
+   *  `lostUpTo` may be missing; `unread`: an act's outbox could not be read,
+   *  so one of these may have reached it. */
+  sentFor(botId: string): { sent: Array<{ request: ApprovalView; unconfirmed?: true }>; lostUpTo: number; unread?: true } {
     this.expire();
     const sent: Array<{ request: ApprovalView; unconfirmed?: true }> = [];
+    let unread = false;
     for (const r of this.requests.values()) {
       if (r.botId !== botId) continue;
+      if (r.act && r.state !== 'executed' && !this.actsReadable(r)) unread = true;
       if (r.state === 'executed' && (r.action === 'merge' || r.act)) sent.push({ request: approvalView(r) });
       else if (r.act ? this.actMaybeSent(r) : r.action === 'merge' && this.mergeMaybeSent(r)) sent.push({ request: approvalView(r), unconfirmed: true });
     }
-    return { sent, lostUpTo: this.evictedAt };
+    return { sent, lostUpTo: this.evictedAt, ...(unread ? { unread: true as const } : {}) };
   }
 
   private mergeMaybeSent(r: StoredApproval): boolean {
@@ -2023,8 +2026,18 @@ export class ApprovalService {
   private actMaybeSent(r: StoredApproval): boolean {
     const row = this.actEffect(r);
     if (r.result || (row && (row.draftId !== undefined || !['pending', 'refused'].includes(row.status)))) return true;
-    // Its draft may be there still; one that stalled had been tried.
-    return r.state === 'refused' && laneRefusalCodes(r.refusal ?? '').some((c) => (isDraftCode(c) && c !== 'draft-gone') || c === 'approval-stale');
+    // Its draft may be there still. (`approval-stale`: nothing of it is.)
+    return r.state === 'refused' && laneRefusalCodes(r.refusal ?? '').some((c) => isDraftCode(c) && c !== 'draft-gone');
+  }
+
+  private actsReadable(r: Pick<StoredApproval, 'requestId'>): boolean {
+    try {
+      const host = this.ports.acts?.();
+      host?.effect(actEffectId(r.requestId));
+      return !!host;
+    } catch {
+      return false;
+    }
   }
 
   /** An act request's outbox row, or null. */
