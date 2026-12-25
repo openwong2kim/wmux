@@ -393,7 +393,7 @@ export class ConnectorOAuth {
           this.ending.get(id)?.(value, revocation());
           valid();
           if (!value.issuer || value.token_type.toLowerCase() !== 'bearer' || /[\r\n]/.test(value.access_token)) throw new Error('Invalid token');
-          tokens = { ...(value.scope === undefined && tokens?.scope !== undefined ? { scope: tokens.scope } : {}), ...value, ...(value.refresh_token ? {} : sameIssuer(tokens?.issuer, value.issuer) && tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}) };
+          tokens = { ...(value.scope === undefined && tokens?.scope !== undefined ? { scope: tokens.scope } : {}), ...value, ...(value.refresh_token ? {} : tokens && sameIssuer(tokens.issuer, value.issuer) && tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}) };
           expiresAt = Date.now() + Math.max(0, value.expires_in ?? 300) * 1000;
           if (!Number.isFinite(expiresAt)) throw new Error('Invalid token expiry');
         },
