@@ -7969,6 +7969,8 @@ export const ko = {
   'hand.dialog.noDrive.pointer': "입력 (입력 메시지를 받지 못함)",
   'hand.dialog.noDrive.app': "입력 (이 봇은 안 됨)",
   'hand.dialog.appsWhy': "이 패널의 에이전트가 쓸 수 있는 앱이 이 봇에는 없어요: {apps}",
+  'hand.dialog.noDrive.key': "입력 (먼저 물어보는 키)",
+  'hand.dialog.keysWhy': "이 패널의 에이전트가 쓸 때마다 먼저 물어보는 키를 가지고 있어요: {keys}",
   'hand.dialog.noDrive.unchecked': "입력 (실행 방식을 확인하지 못함)",
   'hand.dialog.driveWarning': "입력 단계의 에이전트는 자기 권한이 허용하는 일을 합니다. 패널 탭에서 언제든 돌려받을 수 있습니다.",
   'hand.dialog.submit': "맡기기",

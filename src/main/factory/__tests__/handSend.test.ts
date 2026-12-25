@@ -33,6 +33,7 @@ function rig(over: Partial<HandSendPorts> = {}, level: 'watch' | 'drive' = 'driv
     approvalPress: () => false,
     bypass: async () => false,
     apps: () => [],
+    askingKeys: async () => [],
     paneWorkspace: async () => 'ws-dev',
     submit,
     ...over,
@@ -195,15 +196,29 @@ describe('deliverHandSend', () => {
     expect(had.submit).not.toHaveBeenCalled();
   });
 
+  it('types nothing to an agent that holds a key the owner is asked about, or whose keys cannot be read', async () => {
+    const asks = rig({ askingKeys: async () => ['NPM_TOKEN'] });
+    expect(await deliverHandSend(asks.ports, A, { pane: '#api', text: 'publish it' })).toMatchObject({ ok: false, code: 'drive_refused', message: expect.stringContaining('holds NPM_TOKEN') });
+    for (const askingKeys of [async () => null, async () => { throw new Error('x'); }]) {
+      const r = rig({ askingKeys });
+      expect(await deliverHandSend(r.ports, A, { pane: '#api', text: 'publish it' })).toMatchObject({ ok: false, code: 'gate' });
+      expect(r.submit).not.toHaveBeenCalled();
+    }
+    expect(asks.submit).not.toHaveBeenCalled();
+  });
+
   it('stops before the paste when the turn changed or the agent switched to bypassed prompts during the wait', async () => {
-    for (const change of ['turn', 'bypass', 'app'] as const) {
+    for (const change of ['turn', 'bypass', 'app', 'key', 'unread'] as const) {
       let wake = 'w-1';
       let bypass = false;
       let app = false;
-      const r = rig({ wakeId: () => wake, bypass: async () => bypass, apps: () => (app ? ['Gmail'] : []) });
+      let keys: string[] | null = [];
+      const r = rig({ wakeId: () => wake, bypass: async () => bypass, apps: () => (app ? ['Gmail'] : []), askingKeys: async () => keys });
       r.submit.mockImplementation(async (_p: string, _t: string, opts: { guardKey: string }) => {
         if (change === 'turn') wake = 'w-2';
         else if (change === 'app') app = true;
+        else if (change === 'key') keys = ['NPM_TOKEN'];
+        else if (change === 'unread') keys = null;
         else bypass = true;
         const why = (await getDeliveryCheck(opts.guardKey)?.beforePaste?.()) ?? null;
         return (why ? { ok: false, reason: 'guard_refused', detail: why } : { ok: true }) as GatedSubmitResult;

@@ -54,6 +54,9 @@ export interface HandSendPorts {
   /** The connections its agent was given and the bot does not have
    *  (connectors/appPanes.ts). */
   apps: (ptyId: string, botId: string) => string[];
+  /** The keys its agent holds that ask the owner before each use; null: that
+   *  could not be read (refused). */
+  askingKeys: (ptyId: string) => Promise<string[] | null>;
   /** The gated submit (main/index.ts wires input.rpc's). */
   submit: (ptyId: string, text: string, opts: { guardKey: string; expectIncarnation: string }) => Promise<GatedSubmitResult>;
   now?: () => number;
@@ -117,6 +120,9 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   }
   const apps = ports.apps(pane.ptyId, botId).join(', ');
   if (apps) return refused('drive_refused', `the agent in that pane can use ${apps}, which you do not have; ask the owner to give you ${apps}, or to do it themselves`);
+  const keys = await ports.askingKeys(pane.ptyId).catch(() => null);
+  if (!keys) return refused('gate', 'the keys that pane\'s agent holds could not be checked right now; try again');
+  if (keys.length > 0) return refused('drive_refused', `the agent in that pane holds ${keys.join(', ')}, and the owner is asked before each use of it, which a message there cannot do; ask them to do it themselves, or start a worker with the key`);
   const bypass = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
   if (bypass === 'unknown') return refused('gate', 'that pane\'s agent could not be checked right now; try again');
   if (bypass) {
@@ -138,6 +144,8 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
     if (!w.ok) return w.message;
     if (ports.approvalPress(grant.workspaceId)) return 'that pane\'s workspace now lets automation answer approvals';
     if (ports.apps(pane.ptyId, botId).length > 0) return 'that pane\'s agent can use an app you do not have';
+    const asked = await ports.askingKeys(pane.ptyId).catch(() => null);
+    if (asked?.length !== 0) return 'that pane\'s agent may hold a key the owner is asked about before each use';
     // A switch to bypassed prompts during the wait stops it too.
     const b = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
     if (b !== false) return 'that pane\'s agent may now run with its permission prompts bypassed';

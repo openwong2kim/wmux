@@ -8343,6 +8343,8 @@ export const pl = {
   'hand.dialog.noDrive.pointer': "Pisanie (nie przyjmie wpisanej wiadomości)",
   'hand.dialog.noDrive.app': "Pisanie (nie dla tego bota)",
   'hand.dialog.appsWhy': "Jego agent może używać {apps}, a ten bot nie.",
+  'hand.dialog.noDrive.key': "Pisanie (najpierw pyta ciebie)",
+  'hand.dialog.keysWhy': "Jego agent ma {keys}, a wmux pyta cię przed każdym użyciem.",
   'hand.dialog.noDrive.unchecked': "Pisanie (nie udało się sprawdzić uruchomienia)",
   'hand.dialog.driveWarning': "Agent przy Pisaniu robi to, na co pozwalają jego uprawnienia. Możesz go odebrać w każdej chwili z karty panelu.",
   'hand.dialog.submit': "Przekaż",

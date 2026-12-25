@@ -8388,6 +8388,8 @@ export const en = {
   'hand.dialog.noDrive.pointer': "Drive (can't take a typed message)",
   'hand.dialog.noDrive.app': "Drive (not for this bot)",
   'hand.dialog.appsWhy': "Its agent can use {apps}, which this bot does not have.",
+  'hand.dialog.noDrive.key': "Drive (asks you first)",
+  'hand.dialog.keysWhy': "Its agent has {keys}, which asks you before each use.",
   'hand.dialog.noDrive.unchecked': "Drive (couldn't check its launch)",
   'hand.dialog.driveWarning': "An agent at Drive does what its own permissions allow. You can take it back any time from the pane's tab.",
   'hand.dialog.submit': "Hand over",

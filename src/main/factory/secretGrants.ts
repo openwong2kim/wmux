@@ -111,6 +111,13 @@ export function keysAskedAbout(ask: { botId: string; names: readonly string[]; c
   return source?.()?.asking(ask) ?? [];
 }
 
+/** Which of these keys the owner is asked about before a bot's use, whichever
+ *  bot. Null: their rules cannot be read. */
+export function askingKeys(names: readonly string[]): string[] | null {
+  const s = source?.() ?? null;
+  return !s || s.rulesRefusal() ? null : s.asking({ botId: '', names });
+}
+
 /** Why the bot's worker cannot get these keys now (the fan-out is refused
  *  before anything starts), or null. `allowed`: whether the owner said yes to
  *  a key that is asked about first (absent: no). */
