@@ -3236,7 +3236,7 @@ export const ko = {
   'bots.files.switch': "이 봇이 파일을 다루도록 허용",
   'bots.files.hint': "자기 작업 폴더의 파일을 읽고 써요. 끄면 이 도구들을 하나도 갖지 않아요.",
   'bots.connected.label': "연결한 폴더",
-  'bots.connected.hint': "봇이 이 폴더를 읽기만 하고 바꾸지 않습니다. 숨김 파일, 키, 비밀번호 목록은 읽지 않지만, 이름만으로 모두 걸러낼 수는 없습니다.",
+  'bots.connected.hint': "봇이 이 폴더를 읽기만 하고 바꾸지 않습니다. 숨김 파일, 키, 비밀번호 목록은 읽지 않지만, 이름만으로 모두 걸러낼 수는 없습니다. 봇이 직접 하는 웹 검색은 따로 묻지 않습니다. 검색어(최대 400자)는 검색 서비스로 갑니다.",
   'bots.connected.add': "폴더 연결…",
   'bots.connected.failed': "실패했습니다. 다시 시도하세요.",
   'bots.connected.unsaved.disconnected': "연결을 해제했지만 저장하지 못했습니다. 다시 시작하면 폴더가 다시 연결될 수 있습니다.",

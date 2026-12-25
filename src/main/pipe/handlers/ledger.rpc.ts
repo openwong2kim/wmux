@@ -22,6 +22,8 @@ import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { LEDGER_SUMMARY_MAX_BYTES, truncateHead, type TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import { reportOnEndedTask } from '../../factory/endedTaskReport';
 import type { NoChangesVerdict } from '../../factory/noChangesCheck';
+import { ownRepoOfTask } from '../../factory/ownRepo';
+import { workerIsGone } from '../../factory/workerMessage';
 import { GUEST_TURN_STARTS_NO_WORKERS, conversationHoldsBoth, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
 import { foldersOfWords, noteFoldersShown, saveConversationNotes, conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 
@@ -48,6 +50,8 @@ export interface LedgerRpcDeps {
   /** Whether a bot's live conversation holds data from a signed-in task
    *  (none: yes). Default: conversationMarks.ts. */
   signedIn?: (botId: string) => boolean;
+  /** Whether no worker reads the row any more. Default: workerMessage.ts. */
+  workerGone?: (row: LedgerEntry) => Promise<boolean>;
 }
 
 /** A row as a caller gets it. A worker is never told where the owner's folders
@@ -124,7 +128,8 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // workspace (resolved from its pane identity, never from params).
     const ownTask = actor.kind === 'worker' && !ctx?.bot ? ledgerOf().findOpenByTaskWorkspace(actor.workspaceId) : null;
     const taskId = str(params.taskId) || ownTask?.id || '';
-    const wordsFromBoth = (): boolean => !!ctx?.bot && (!!text(params.summary) || !!text(params.reason) || params.evidence !== undefined) && conversationHoldsBoth(ctx.bot.botId) !== null;
+    const wordsFromBoth = (): boolean => !!ctx?.bot && (!!text(params.summary) || !!text(params.reason) || params.evidence !== undefined)
+      && conversationHoldsBoth(ctx.bot.botId, ownRepoOfTask(ctx.bot.botId, ledgerOf().get(taskId)?.dispatch)) !== null;
     /** A worker's report refused on its own task once that task ended: told
      *  to the bot that started it, when its worker was resumed (endedTaskReport.ts). */
     const refusedOnOwnTask = (row: ReturnType<TaskLedger['get']>): void => {
@@ -180,8 +185,11 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     }
     // Its worker gets the row back on its next report, the bot's words with it:
     // from a conversation that read both outside text and a connected folder
-    // they go only where the owner is asked (worker_message). A bare status stays.
-    if (ctx?.bot && wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
+    // they go only where the owner is asked (worker_message). A bare status
+    // stays, and so do words on a task no worker comes back to.
+    const asked = ctx?.bot && wordsFromBoth() ? ledgerOf().get(taskId) : null;
+    const gone = asked !== null && await (deps.workerGone ?? workerIsGone)(asked);
+    if (ctx?.bot && !gone && wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
     // A no-changes skip vouches for nothing the worker did after it: the
     // completion asks the same check again (its HEAD, main's push record and
     // origin's task branch against the recorded base), at the HEAD the skip
@@ -206,7 +214,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     if (from && !(await ledgerOf().recordReadFolders(taskId, from).catch(() => false))) return deny('FAILED_PRECONDITION', 'ledger.update: wmux could not save that these words come from the owner\'s connected folders; try again');
     // Judged again after the awaits, in the tick that writes.
     if (ctx?.bot && guestWake(ctx.bot.botId) !== false) return deny('NOT_AUTHORIZED', `ledger.update: ${GUEST_TURN_STARTS_NO_WORKERS}`);
-    if (wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
+    if (!gone && wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
     const res = await ledgerOf().update({
       id: taskId,
       status,

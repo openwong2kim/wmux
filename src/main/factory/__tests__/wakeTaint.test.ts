@@ -10,8 +10,8 @@ import type { Handoff } from '../../../shared/handoff';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { WakeItem } from '../../../shared/wake';
 import { __resetGuestWorkspacesForTesting, noteGuestRecordWorkspaces } from '../guestWorkspaces';
-import { endConversation, setSignedInStaysOut, startConversation } from '../conversationMarks';
-import { GUEST_TURN_STARTS_NO_WORKERS, WakeTaint, expectWakeTaint, factVisibleToBot, guestTurnProbeOf, untrackedGuest, guestOfWake, guestTurnRefusal, runningWakeTainted, setWakeTaint, taskTainted, type WakeTaintPorts } from '../wakeTaint';
+import { __resetConversationMarksForTesting, endConversation, noteConversationSaved, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../conversationMarks';
+import { conversationHoldsBoth, GUEST_TURN_STARTS_NO_WORKERS, WakeTaint, expectWakeTaint, factVisibleToBot, guestTurnProbeOf, untrackedGuest, guestOfWake, guestTurnRefusal, runningWakeTainted, setWakeTaint, taskTainted, type WakeTaintPorts } from '../wakeTaint';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-taint-')); });
@@ -294,6 +294,28 @@ describe('a wake carrying a signed-in task\'s fact', () => {
     // Names only an owner's or another origin's task: not a bot's gateway task.
     const owner = make({}, [], [], [{ id: 'wtask-own', dispatch: { origin: { kind: 'human' }, gatewayConnectors: ['notion'] } } as unknown as LedgerEntry]);
     expect(owner.wakeSignedIn(wake(facts(['task.done:wtask-own@1'])))).toBe(false);
+  });
+
+  it('what a bot read in its own repository does not count for a worker that works there; anything else does', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      const both = async (read: string[]) => {
+        startConversation('bot-a', { tainted: true, signedIn: false }, { fresh: true });
+        await noteConversationSaved('bot-a', ['connectedRead'], read);
+        return [conversationHoldsBoth('bot-a', '/code/app'), conversationHoldsBoth('bot-a')];
+      };
+      expect(await both(['/code/app'])).toEqual([null, { folders: ['/code/app'] }]);
+      expect(await both(['/code/app/docs'])).toEqual([null, { folders: ['/code/app/docs'] }]);
+      expect(await both(['/code/app', '/letters'])).toEqual([{ folders: ['/letters'] }, { folders: ['/code/app', '/letters'] }]);
+      // The folder around it, a neighbour, and what is not known.
+      for (const read of [['/code'], ['/code/app2'], []]) expect((await both(read))[0]).toEqual({ folders: read });
+      startConversation('bot-a', { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved('bot-a', ['connectedRead'], ['/letters']);
+      expect(conversationHoldsBoth('bot-a')).toBeNull();
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('brings the connected folders its task was started from, by the fact or by its id alone; so does a held request', () => {

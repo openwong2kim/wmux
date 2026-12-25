@@ -350,6 +350,9 @@ describe('facts → system cards', () => {
     // A task started from a conversation that read connected folders: its card says so.
     const [told] = writeFactCards(w, fact('task.done', { workspaceId: 'ws1', ref: { taskId: 'wtask-1', botId: 'bot-0000000a' }, payload: { title: 'Acme figures' } }), bots, undefined, () => ({ dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, readFolders: ['/docs'] } }));
     expect(told.marks).toEqual({ botId: 'bot-0000000a', conversation: 'task:wtask-1', connectedRead: ['/docs'] });
+    // A verdict's words are its bot's, not its task's.
+    const [verdict] = writeFactCards(w, fact('verdict.recorded', { workspaceId: 'ws1', repoKey: 'github.com/o/r', ref: { pr: 3, headSha: 'a'.repeat(40), taskId: 'wtask-2', botId: 'bot-0000000a' }, payload: { verdict: 'pass', summary: 'owes 82,000', readFolders: ['/docs'] } }), bots, undefined, () => ({ dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' } } }));
+    expect(verdict.marks).toEqual({ botId: 'bot-0000000a', conversation: 'task:wtask-2', connectedRead: ['/docs'] });
     writeFactCards(w, fact('handoff.received', { workspaceId: 'ws2', ref: { handoffId: 'h-9' }, payload: { handoffKind: 'dispatch', title: 'x', threadId: 'handoff:h-9', toWorkspaceId: 'ws2', fromWorkspaceId: 'hq' } }), bots);
     expect(w.read('ws2').cards).toHaveLength(1);
     expect(w.read('hq').cards).toHaveLength(1);

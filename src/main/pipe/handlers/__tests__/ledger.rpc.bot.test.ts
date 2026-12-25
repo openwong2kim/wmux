@@ -99,6 +99,12 @@ describe('ledger.update — bot scope', () => {
       }
       expect(ledger.get('t-mine')).toMatchObject({ rev: 1 });
       expect(await call({})).toMatchObject({ ok: true });
+      // A task no worker comes back to: nobody reads the words there.
+      await ledger.register({ id: 't-over', taskWorkspaceId: 'ws-t7', ownerWorkspaceId: 'ws-bot', title: 'over', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' } } });
+      const gone = new Map<string, Handler>();
+      registerLedgerRpc({ register: (m: string, h: Handler) => gone.set(m, h) } as never, () => null, { getLedger: () => ledger, guestWake: () => false, signedIn: () => false, workerGone: async (r) => r.id === 't-over' });
+      expect(await (gone.get('ledger.update') as Handler)({ taskId: 't-over', status: 'failed', expectedRev: 1, summary: 'It owed 82,000' }, bot('bot-0000000a'))).toMatchObject({ ok: true });
+      expect(ledger.get('t-over')?.dispatch?.readFolders).toEqual(['/docs']);
     } finally {
       setConversationMarkSaver(null);
       __resetConversationMarksForTesting();

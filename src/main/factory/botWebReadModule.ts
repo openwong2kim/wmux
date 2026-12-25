@@ -9,11 +9,12 @@ import { getBotDirectory, getBotStore } from './botStore';
 import { getBotRuntime } from './BotRuntime';
 import { BOT_WEB_LIMITS, markBeforeWeb, noteWebPage, webRefusal } from './botWeb';
 import { takePage } from './budget';
-import { conversationId } from './conversationMarks';
+import { conversationId, conversationTainted } from './conversationMarks';
 import { registerFactoryRpcModule, type FactoryRouter } from './factoryHost';
 import { isWakeStoppedByOwner } from './factoryStop';
 import { redactStoredSecrets } from './secretRedaction';
 import { mayFollow, mayOpen, noteCutPage, notePageAddresses } from './webAddresses';
+import { conversationHoldsBoth } from './wakeTaint';
 import { fetchWebPage, webAddress, type WebLink } from './webPage';
 
 /** Links of a page shown to the bot: so many, and so many characters. With
@@ -37,6 +38,8 @@ export interface WebReadDeps {
 }
 
 const refuse = (code: string, message: string): { ok: false; code: string; message: string } => ({ ok: false, code, message: `web_read: ${message}` });
+
+const OWN_ADDRESS_REFUSAL = 'this conversation has read outside text and one of the owner\'s connected folders, so it opens no address it put together itself: only one the owner wrote in full, one a search found, or a link on a page it opened that way. The owner can paste the full address in the chat';
 
 /** Whether an address holds a stored secret: as written, or with each valid
  *  percent-code read (one bad code hides no other), `+` as itself or a space. */
@@ -67,6 +70,11 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (holdsSecret(url)) return refuse('not_authorized', 'the address holds a stored secret');
     const how = mayOpen(bot.botId, url);
     if (!how) return refuse('not_authorized', 'it opens an address a search found, a link on a page you read with it, an address the owner wrote, or a page of a site the owner named alone in a short message (without a query), and this is none of these. Search for it, or ask the owner for the address');
+    // The bot put a `site` address together itself: with outside text and a
+    // connected folder in the conversation, it could carry what the folder held.
+    const heldOutside = conversationTainted(bot.botId);
+    const carries = (): boolean => how === 'site' && heldOutside && conversationHoldsBoth(bot.botId) !== null;
+    if (carries()) return refuse('not_authorized', OWN_ADDRESS_REFUSAL);
     const read = (): number => { const had = pages.get(bot.botId); return had?.wakeId === wakeId ? had.n : 0; };
     const full = (peek: boolean): string | null => {
       if (read() >= BOT_WEB_LIMITS.PAGES_PER_TURN) return `a turn reads at most ${BOT_WEB_LIMITS.PAGES_PER_TURN} pages; say so if some are left`;
@@ -81,10 +89,11 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     const since = why();
     if (since) return refuse('not_authorized', since);
     // Counted once nothing else refuses it, with no wait before the request.
+    if (carries()) return refuse('not_authorized', OWN_ADDRESS_REFUSAL);
     const late = full(false);
     if (late) return refuse('too_many', late);
     pages.set(bot.botId, { wakeId, n: read() + 1 });
-    const r = await (deps.fetch ?? fetchWebPage)(url, { mayFollow: (next) => why() === null && !holdsSecret(next) && mayFollow(bot.botId, how, url, next) });
+    const r = await (deps.fetch ?? fetchWebPage)(url, { mayFollow: (next) => why() === null && !carries() && !holdsSecret(next) && mayFollow(bot.botId, how, url, next) });
     if (over()) return refuse('not_authorized', 'this turn is over');
     if (!r.ok) return refuse('unavailable', `${r.reason}. Do not guess what it says`);
     const { page } = r;

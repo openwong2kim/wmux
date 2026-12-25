@@ -131,6 +131,16 @@ describe('a read in a connected folder', () => {
     }
   });
 
+  it('names the bot\'s own repository for what is read in it, and the folder around it for the rest', async () => {
+    const repo = path.join(folder.path, 'app');
+    await noteCoveredFolders(path.join(repo, 'src', 'a.ts'), { ...ctx, repo });
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead'], [repo]);
+    await noteCoveredFolders(folder.path, { ...ctx, repo });
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead'], [folder.path]);
+    await noteCoveredFolders(path.join(folder.path, 'app2'), { ...ctx, repo });
+    expect(note).toHaveBeenLastCalledWith(BOT, ['connectedRead'], [folder.path]);
+  });
+
   it('marks where the owner said so, and where the content is known as outside text', async () => {
     marked('from the web');
     expect(await read(put('docs/moved.md', 'from the web'))).toMatchObject({ ok: true });

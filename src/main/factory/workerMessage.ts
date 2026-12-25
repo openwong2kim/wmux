@@ -26,6 +26,7 @@
 import { neutralName } from '../../shared/typedLineName';
 import { BOT_WORKER_MESSAGE_LIMITS, type BotWorkerMessageResult } from '../../shared/bot';
 import { isRemoteTask, type LedgerEntry } from '../../shared/ledger';
+import { getWorkerResumePorts, resumeLineFor } from './workerReclaim';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type GuestProvenance } from './wakeTaint';
 import { askWorkerWords } from './keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
@@ -222,6 +223,20 @@ export async function deliverWorkerMessage(
   } finally {
     limiter.done(taskId);
     if (asked) giveBackKeyPermit(asked.permit);
+  }
+}
+
+/** Whether no worker reads the task's row any more: none is at work in its
+ *  workspace, and there is no conversation to resume. False when that cannot
+ *  be told. */
+export async function workerIsGone(row: LedgerEntry): Promise<boolean> {
+  const store = getWorkerResumePorts()?.store;
+  if (!store || !livePaneLookup || isRemoteTask(row)) return false;
+  try {
+    if (await livePaneLookup(row.taskWorkspaceId) !== null) return false;
+    return !store.get(row.id)?.sessions.some((p) => resumeLineFor(p) !== null);
+  } catch {
+    return false;
   }
 }
 

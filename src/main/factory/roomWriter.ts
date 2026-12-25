@@ -1664,7 +1664,11 @@ const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'ha
 function taskWordMarks(fact: Fact, taskOf: ((taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined) | undefined): CardMarks | undefined {
   const taskId = fact.ref?.taskId;
   const d = taskId ? taskOf?.(taskId)?.dispatch : undefined;
-  return d?.readFolders && d.origin.botId ? { botId: d.origin.botId, conversation: `task:${taskId}`, connectedRead: d.readFolders } : undefined;
+  // A verdict's own words come from its bot's conversation (PrVerdictRecord).
+  const own = fact.kind === 'verdict.recorded' ? sanitizeConversationFolders(fact.payload?.readFolders) : undefined;
+  const botId = own ? fact.ref?.botId : d?.origin.botId;
+  const read = own ? [...new Set([...own, ...(d?.readFolders ?? [])])] : d?.readFolders;
+  return read && botId ? { botId, conversation: `task:${taskId}`, connectedRead: read } : undefined;
 }
 
 export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload'> | null | undefined, taskOf?: (taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined): RoomCard[] {

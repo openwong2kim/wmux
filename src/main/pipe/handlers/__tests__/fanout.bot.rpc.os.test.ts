@@ -445,6 +445,16 @@ describe('task.fanout.start — bot origin', () => {
         errorOf(await start(r, 8, { prompt: 'with a key' }));
         expect(q.cards.at(-1)).toMatchObject({ keys: [{ name: 'NPM_TOKEN' }], above: [{ code: 'messages' }, { code: 'both' }] });
         expect(q.cards).toHaveLength(4);
+
+        // Its own repository alone, which lies in a connected folder: no card for a
+        // worker that works there, one for a worker that reads the web.
+        startConversation(BOT_ID, { tainted: true, signedIn: false }, { fresh: true });
+        await noteConversationSaved(BOT_ID, ['connectedRead'], [REPO]);
+        expect(await start(r, 9, { ...plain, prompt: 'fix it' })).toMatchObject({ ok: true });
+        expect(q.cards).toHaveLength(4);
+        await r.flush();
+        expect(errorOf(await start(rig('lead', {}, { builtinPresets: true }), 10, { ...plain, prompt: 'look it up', preset: 'research' })).message).toContain('connected folders');
+        expect(q.cards).toHaveLength(5);
       } finally {
         setConversationMarkSaver(null);
         __resetConversationMarksForTesting();

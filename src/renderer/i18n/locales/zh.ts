@@ -3970,7 +3970,7 @@ export const zh = {
   'bots.files.switch': "允许此机器人处理文件",
   'bots.files.hint': "它读写自己工作文件夹中的文件。关闭后，它不持有这些工具。",
   'bots.connected.label': "已连接的文件夹",
-  'bots.connected.hint': "机器人只读取这些文件夹，不做任何更改。隐藏文件、密钥和密码列表不会被读取，但仅凭名称无法识别全部。",
+  'bots.connected.hint': "机器人只读取这些文件夹，不做任何更改。隐藏文件、密钥和密码列表不会被读取，但仅凭名称无法识别全部。机器人自己的网页搜索不会另行询问：搜索词（最多 400 个字符）会发送给搜索服务商。",
   'bots.connected.add': "连接文件夹…",
   'bots.connected.failed': "操作失败，请重试。",
   'bots.connected.unsaved.disconnected': "已断开连接，但 wmux 未能保存。重启后该文件夹可能会重新连接。",

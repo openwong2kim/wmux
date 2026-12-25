@@ -563,6 +563,14 @@ export async function handleVerdictRead(raw: unknown, ctx: RpcContext | undefine
     return refusal('read_failed', 'the verdict store could not be read');
   }
   const newest = [...all].sort((a, b) => b.at - a.at).slice(0, FACTORY_READ_LIMITS.VERDICTS);
+  if (caller.kind === 'bot') {
+    for (const v of newest) if (v.readFolders) noteFoldersShown(caller.bot.botId, v.readFolders);
+    try {
+      await saveConversationNotes(caller.bot.botId);
+    } catch {
+      return refusal('read_failed', 'wmux could not save that this conversation reads these verdicts; try again');
+    }
+  }
   return {
     ok: true,
     repoKey: scope.repoKey,

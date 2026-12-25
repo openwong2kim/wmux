@@ -3851,7 +3851,7 @@ export const en = {
   'bots.files.switch': "Let this bot keep files",
   'bots.files.hint': "It reads and writes files in its work folder. Off, it holds none of these tools.",
   'bots.connected.label': "Connected folders",
-  'bots.connected.hint': "The bot reads in these folders and changes nothing there. Files with hidden names, keys and password lists stay closed, though names cannot catch everything.",
+  'bots.connected.hint': "The bot reads in these folders and changes nothing there. Files with hidden names, keys and password lists stay closed, though names cannot catch everything. Its own web searches are not asked about: the words of a search, up to 400 characters, go to the search provider.",
   'bots.connected.add': "Connect a folder…",
   'bots.connected.failed': "That did not work. Try again.",
   'bots.connected.unsaved.disconnected': "Disconnected, but wmux could not save that. The folder may be connected again after a restart.",
