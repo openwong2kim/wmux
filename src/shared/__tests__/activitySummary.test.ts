@@ -106,6 +106,36 @@ describe('summarizeActivity — invalid tool_name', () => {
   });
 });
 
+describe('summarizeActivity: keys and passwords', () => {
+  const key = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+  it('are not in the line, also when the cut would fall inside one', () => {
+    expect(summarizeActivity('Bash', { command: `API_TOKEN=${key} npm test` })).toBe('$ API_TOKEN=[redacted] npm test');
+    // The key begins at character 31 of the 40 that are shown.
+    const cut = summarizeActivity('Bash', { command: `git clone --depth 1 --no-tags -c ${key} repo` });
+    expect(cut).not.toContain(key.slice(0, 5));
+    for (const [tool, input] of [['PowerShell', { command: `echo ${key}` }], ['Grep', { pattern: key }], ['WebSearch', { query: `what is ${key}` }], ['Task', { description: `use ${key}` }]] as const) {
+      expect(summarizeActivity(tool, input), tool).toContain('[redacted]');
+      expect(summarizeActivity(tool, input), tool).not.toContain(key.slice(0, 5));
+    }
+  });
+
+  it('take only their own line with them', () => {
+    expect(summarizeActivity('Task', { description: 'Cookie: sid=abc123def456\nRun regression tests' })).toBe('⇲ Cookie: [redacted] Run regression tests');
+  });
+
+  it('are not put together from the two sides of a control character', () => {
+    for (const code of [0, 7, 27, 127, 133]) {
+      const out = summarizeActivity('Grep', { pattern: `${key.slice(0, 12)}${String.fromCharCode(code)}${key.slice(12)}` });
+      expect(out, String(code)).not.toContain(key.slice(0, 13));
+      expect(out, String(code)).toContain(' ');
+    }
+  });
+
+  it('leave a file name with a long id as it is', () => {
+    expect(summarizeActivity('Read', { file_path: '/a/b75afaab-56c5-4b3c-9e02-d54b39a094f4.jsonl' })).toBe('→ b75afaab-56c5-4b3c-9e02-d54b39a094f4.jsonl');
+  });
+});
+
 describe('summarizeActivity — control-char / newline stripping', () => {
   it('strips newlines from a Bash command', () => {
     const out = summarizeActivity('Bash', { command: 'echo hi\nrm -rf /\nmore' });
