@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../../shared/bot';
+import { GOOGLE_CLIENT_SETUP, OWN_CLIENT_REDIRECT } from '../../../../shared/connectorServices';
 import type { AppCardRequest, AppCardView, AppOffer } from '../../../../shared/connectApp';
 import type { RoomCard } from '../../../../shared/room';
 import { en } from '../../../i18n/locales/en';
@@ -31,10 +32,13 @@ let host: HTMLDivElement;
 let root: Root;
 let view: AppCardView;
 let sent: AppCardRequest[];
+const looks = new Set<() => void>();
+/** Something about the bots changed: every card looks again. */
+const changed = () => looks.forEach((f) => f());
 beforeEach(() => {
   vi.useFakeTimers();
   view = { bot: 'Ada', app: APP, phase: 'waiting' }; sent = [];
-  setFactoryBotPort({ available: true, list: async () => [profile('bot-0000000a', 'Ada'), profile('bot-0000000b', 'Ben')].map((bot) => ({ bot, status: null }) as FactoryBotRow), subscribe: () => () => undefined, act: async () => ({ ok: true }) });
+  setFactoryBotPort({ available: true, list: async () => [profile('bot-0000000a', 'Ada'), profile('bot-0000000b', 'Ben')].map((bot) => ({ bot, status: null }) as FactoryBotRow), subscribe: (f: () => void) => { looks.add(f); return () => { looks.delete(f); }; }, act: async () => ({ ok: true }) });
   vi.stubGlobal('electronAPI', { factory: { secrets: { appCard: async (req: AppCardRequest) => { sent.push(req); return { ok: true, view }; } } } });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
@@ -51,8 +55,8 @@ describe('a card for an app', () => {
   it('goes from Connect over the browser to the ticked tools, and gives what is left ticked', async () => {
     await open();
     expect(dialog()).toContain('Ada wants to use Notes');
-    // The bot's words come last, marked as its own, as plain text.
-    expect(dialog().indexOf(t('appRequest.why', { bot: 'Ada' }))).toBeGreaterThan(dialog().indexOf(t('appRequest.account', { app: 'Notes', bot: 'Ada' })));
+    // The bot's words come first, marked as its own, as plain text.
+    expect(dialog().indexOf(t('appRequest.why', { bot: 'Ada' }))).toBeLessThan(dialog().indexOf(t('appRequest.account', { app: 'Notes', bot: 'Ada' })));
     expect(dialog()).toContain('to read **your** notes');
     view = { bot: 'Ada', app: APP, phase: 'sign_in' };
     await press('app-request-connect');
@@ -61,7 +65,7 @@ describe('a card for an app', () => {
     await goes({ phase: 'offer', offer: OFFER });
     const ticks = [...document.querySelectorAll('[data-app-tool]')];
     expect(ticks.map((x) => x.getAttribute('aria-checked'))).toEqual(['true', 'true']);
-    expect(at('app-request-left-out')?.textContent).toBe('12 tools that may change things are left out.');
+    expect(at('app-request-left-out')?.textContent).toBe('Tools left out because they may change things: 12.');
     expect(at('app-request-connection')?.textContent).toBe('Connection: notes');
     await act(async () => { (ticks[1] as HTMLElement).click(); });
     view = { bot: 'Ada', app: APP, phase: 'done' };
@@ -96,6 +100,81 @@ describe('a card for an app', () => {
     expect(acts()).toEqual([]);
   });
 
+  it('leads through the setup at Google with two values, sends them once and keeps no secret', async () => {
+    const openExternal = vi.fn(async () => undefined);
+    const writeText = vi.fn(async () => undefined);
+    Object.assign((globalThis as unknown as { electronAPI: object }).electronAPI, { shell: { openExternal } });
+    vi.stubGlobal('clipboardAPI', { writeText });
+    const google = { ...APP, ownClient: true as const, guide: true as const };
+    view = { bot: 'Ada', app: google, phase: 'waiting' };
+    await open();
+    expect(at('app-request-page')).toBeNull();
+    expect(at('app-request-try')?.textContent).toBe('After the sign-in, wmux makes one reading call to Notes to see that it works, and keeps nothing of the answer.');
+    await press('google-guide-open'); await press('google-guide-copy');
+    expect(openExternal).toHaveBeenCalledWith(GOOGLE_CLIENT_SETUP);
+    expect(writeText).toHaveBeenCalledWith(OWN_CLIENT_REDIRECT);
+    const connect = () => at('app-request-connect') as HTMLButtonElement;
+    expect(connect().disabled).toBe(true);
+    const type = async (id: string, text: string) => act(async () => { const input = at(id) as HTMLInputElement; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await type('google-guide-id', '1-a.apps.googleusercontent.com'); await type('google-guide-secret', 'GOCSPX-12345678');
+    expect(at('google-guide-secret')!.getAttribute('type')).toBe('password');
+    // A slip in the ID is said here: nothing is sent, and the secret stays.
+    await type('google-guide-id', '1-a.apps.googleusercontent');
+    const before = sent.length;
+    await press('app-request-connect');
+    expect(sent).toHaveLength(before);
+    expect(at('app-request-typo')).not.toBeNull();
+    expect((at('google-guide-secret') as HTMLInputElement).value).toBe('GOCSPX-12345678');
+    await type('google-guide-id', '1-a.apps.googleusercontent.com');
+    view = { bot: 'Ada', app: google, phase: 'waiting', why: 'not_signed_in', client: {} };
+    await press('app-request-connect');
+    expect(sent.at(-1)).toMatchObject({ act: 'connect', clientId: '1-a.apps.googleusercontent.com', clientSecret: 'GOCSPX-12345678' });
+    // Tried again with what main holds; the form opens empty of the secret.
+    expect(at('google-guide')).toBeNull();
+    await press('app-request-connect');
+    expect(sent.at(-1)).toEqual({ workspaceId: 'ws-1', cardId: 'c-1', act: 'connect' });
+    await press('app-request-other-values');
+    expect((at('google-guide-secret') as HTMLInputElement).value).toBe('');
+    // The next Google app: no setup, and whose client it is.
+    await goes({ app: google, client: { from: 'gmail' } });
+    view = { bot: 'Ada', app: google, phase: 'waiting', client: { from: 'gmail' } };
+  });
+
+  it('empties the form also when another look at the card overtakes the answer, and says a refusal first', async () => {
+    const google = { ...APP, ownClient: true as const, guide: true as const };
+    view = { bot: 'Ada', app: google, phase: 'waiting' };
+    await open();
+    const type = async (id: string, text: string) => act(async () => { const input = at(id) as HTMLInputElement; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await type('google-guide-id', '1-a.apps.googleusercontent.com'); await type('google-guide-secret', 'GOCSPX-12345678');
+    view = { bot: 'Ada', app: google, phase: 'waiting', why: 'client_refused', client: {}, signedIn: true };
+    // Two at once: the first answer is dropped (useAppCard).
+    await act(async () => { (at('app-request-connect') as HTMLButtonElement).click(); changed(); });
+    // Try again uses what main holds: nothing to paste, and nothing beside the way on.
+    expect(at('google-guide')).toBeNull();
+    expect((at('app-request-connect') as HTMLButtonElement).disabled).toBe(false);
+    for (const id of ['app-request-try', 'app-request-kept', 'app-request-setup']) expect(at(id)).toBeNull();
+    expect(dialog()).not.toContain('to read **your** notes');
+    await press('app-request-connect');
+    expect(sent.at(-1)).toEqual({ workspaceId: 'ws-1', cardId: 'c-1', act: 'connect' });
+    await press('app-request-other-values');
+    expect((at('google-guide-secret') as HTMLInputElement).value).toBe('');
+    expect(dialog().indexOf('does not let wmux read')).toBeLessThan(dialog().indexOf('Authorized redirect URIs'));
+    // A secret pasted into the readable field does not stay there.
+    await type('google-guide-id', 'GOCSPX-12345678');
+    expect((at('google-guide-id') as HTMLInputElement).value).toBe('');
+    expect(at('google-guide-swapped')).not.toBeNull();
+  });
+
+  it('names the connection whose Google client is used again', async () => {
+    view = { bot: 'Ada', app: { ...APP, ownClient: true, guide: true }, phase: 'waiting', client: { from: 'gmail' } };
+    await open();
+    expect(at('google-guide')).toBeNull();
+    expect(at('app-request-client')?.textContent).toBe('Uses the Google client you made for gmail.');
+    // It may be gone at Google by now.
+    await press('app-request-other-values');
+    expect(at('google-guide')).not.toBeNull();
+  });
+
   it('shows the addresses wmux does not know before the browser opens', async () => {
     view = { bot: 'Ada', app: APP, phase: 'confirm', consent: { id: 'x1', resource: 'https://notes.example/mcp', issuer: 'https://login.example', authorizationOrigin: 'https://auth.example' } };
     await open();
@@ -104,7 +183,7 @@ describe('a card for an app', () => {
     expect(sent.at(-1)).toMatchObject({ act: 'approve', consentId: 'x1' });
   });
 
-  it.each(['platform', 'unknown_app', 'own_client', 'review', 'has_it', 'busy', 'unavailable', 'canceled', 'not_signed_in', 'no_list', 'no_tools', 'no_offer', 'changed', 'bad_tools', 'locked'] as const)('has words for an end without a connection: %s', async (why) => {
+  it.each(['platform', 'unknown_app', 'own_client', 'review', 'has_it', 'busy', 'unavailable', 'canceled', 'not_signed_in', 'no_list', 'no_tools', 'no_offer', 'changed', 'bad_tools', 'locked', 'bad_client'] as const)('has words for an end without a connection: %s', async (why) => {
     view = { bot: 'Ada', app: APP, phase: 'waiting', why, kept: true, signedIn: true };
     await open();
     expect(at('app-request-why')?.textContent).toBe(t(`appRequest.why.${why}`, { app: 'Notes', bot: 'Ada' }));

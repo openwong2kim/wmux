@@ -6,7 +6,7 @@ import type { Connector } from '../../../shared/botConnector';
 
 const servers: Server[] = [];
 afterEach(async () => { for (const s of servers.splice(0)) { s.closeAllConnections(); await new Promise<void>((resolve) => s.close(() => resolve())); } });
-async function serve(mode: 'ok' | 'auth' | 'redirect' | 'slow' | 'cycle' | 'large' = 'ok') {
+async function serve(mode: 'ok' | 'busy' | 'argument' | 'argument400' | 'noanswer' | 'auth' | 'redirect' | 'slow' | 'cycle' | 'large' = 'ok') {
   const methods: string[] = [];
   const headers: Array<string | undefined> = [];
   const s = createServer(async (req, res) => {
@@ -18,6 +18,12 @@ async function serve(mode: 'ok' | 'auth' | 'redirect' | 'slow' | 'cycle' | 'larg
     const msg = JSON.parse(text);
     methods.push(msg.method); headers.push(req.headers.authorization);
     if (!('id' in msg)) { res.writeHead(202); res.end(); return; }
+    if (msg.method === 'tools/call') {
+      if (mode === 'noanswer') return;
+      if (mode === 'busy' || mode === 'argument400') { res.writeHead(mode === 'busy' ? 503 : 400); res.end(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...(mode === 'argument' ? { error: { code: -32602, message: 'missing' } } : { result: { content: [{ type: 'text', text: 'private' }] } }) })); return;
+    }
     const result = msg.method === 'initialize'
       ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'test', version: '1' } }
       : { tools: [{ name: 'read_mail', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }, { name: 'send_mail', inputSchema: { type: 'object' }, annotations: { readOnlyHint: false } }], ...(mode === 'cycle' ? { nextCursor: 'repeat' } : {}) };
@@ -28,6 +34,18 @@ async function serve(mode: 'ok' | 'auth' | 'redirect' | 'slow' | 'cycle' | 'larg
   return { c, methods, headers };
 }
 describe('MCP connector discovery against a live local HTTP server', () => {
+  it('calls the one tool it is asked to try, and only a tool marked as reading', async () => {
+    const { c, methods } = await serve();
+    const r = await checkConnector(c, {}, undefined, undefined, 'read_mail');
+    expect(r).toMatchObject({ status: 'ready', toolCount: 2 });
+    expect(JSON.stringify(r)).not.toContain('private');
+    expect(methods.filter((m) => m === 'tools/call')).toHaveLength(1);
+    for (const name of ['send_mail', 'unknown']) expect(await checkConnector(c, {}, undefined, undefined, name)).toMatchObject({ status: 'ready' });
+    expect(methods.filter((m) => m === 'tools/call')).toHaveLength(1);
+  });
+  it.each([['argument', 'ready'], ['argument400', 'ready'], ['busy', 'failed'], ['noanswer', 'timeout']] as const)('takes a tried tool\'s own error for an answer, and nothing else (%s)', async (mode, status) => {
+    expect(await checkConnector((await serve(mode)).c, {}, undefined, 500, 'read_mail')).toMatchObject({ status });
+  });
   it('initializes and lists tools without executing a tool', async () => {
     const { c, methods, headers } = await serve();
     const r = await checkConnector(c, { Authorization: 'Bearer local-test-only' });

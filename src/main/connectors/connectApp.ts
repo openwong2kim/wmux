@@ -25,9 +25,10 @@
 import { randomBytes } from 'node:crypto';
 import { CONNECTOR_LIMITS, CONNECTOR_TOOL_RE, type Connector } from '../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../shared/connectorCheck';
-import { CONNECTOR_SERVICES, serviceConnectorDraft, type ConnectorService } from '../../shared/connectorServices';
+import { CONNECTOR_SERVICES, serviceConnectorDraft, type ConnectorService, guidedByGoogle } from '../../shared/connectorServices';
 import type { ConnectorStore } from '../factory/connectorStore';
 import type { AppOffer, AppProgress, ConnectAppRefusal } from '../../shared/connectApp';
+import type { ConnectorOAuthClient } from '../../shared/connectorOAuth';
 import { checkConnector } from './checkConnector';
 import type { ConnectorOAuth } from './connectorOAuth';
 import { getConnectorStore } from '../factory/connectorStore';
@@ -46,11 +47,11 @@ export type GiveAppResult = { ok: true; connectorId: string; tools: number } | {
 
 export interface ConnectAppDeps {
   store: () => Pick<ConnectorStore, 'list' | 'get' | 'save' | 'remove' | 'writeRefusal'> | null;
-  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision' | 'refusedByService'> | null;
+  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'status' | 'connect' | 'approve' | 'cancel' | 'revision' | 'refusedByService' | 'ownerClients'> | null;
   /** The service's tools with the sign-in, recorded before it is used
    *  (vaultLog.ts); null when it may not be used now. `auth-required` only when
    *  the service takes the sign-in no more; a throw is a failure. */
-  listTools: (c: Connector) => Promise<ConnectorCheckResult | null>;
+  listTools: (c: Connector, tryTool?: string) => Promise<ConnectorCheckResult | null>;
   services?: readonly ConnectorService[];
   now?: () => number;
   platform?: NodeJS.Platform;
@@ -77,6 +78,9 @@ export class ConnectApp {
   private readonly offers = new Map<string, { offer: AppOffer; at: number; record: string; revision: number }>();
   /** By bot and service. */
   private readonly underWay = new Map<string, UnderWay>();
+  /** Ids of the owner's clients whose use a service refused: another one is
+   *  taken before them. */
+  private readonly refusedClients = new Set<string>();
 
   constructor(private readonly deps: ConnectAppDeps) {}
 
@@ -108,18 +112,42 @@ export class ConnectApp {
     return !!id && this.works(id) && !this.deps.oauth()?.status(id).older;
   }
 
-  /** Steps 1 to 3. Opens the browser only when no sign-in is stored. */
-  async connect(botId: string, serviceId: string): Promise<ConnectAppResult> {
+  /** The owner's client that Connect would use for a service that takes no
+   *  other: the name of the connection it was made for. */
+  clientFrom(botId: string, serviceId: string): string | undefined {
+    const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
+    const from = service && this.ownerClient(botId, service)?.from;
+    return from && this.deps.store()?.get(from)?.name;
+  }
+
+  private ownerClient(botId: string, service: ConnectorService): { client: ConnectorOAuthClient; from: string } | undefined {
+    if (!guidedByGoogle(service) || !service.signIn) return undefined;
+    const own = this.pick(botId, service).c?.id;
+    // One a service took, then this connection's own; one that was refused last.
+    const rank = (x: { client: ConnectorOAuthClient; from: string }): number => {
+      const c = this.deps.store()?.get(x.from);
+      return this.refusedClients.has(x.client.clientId) ? 3 : c && picked(c).length > 0 ? 0 : x.from === own ? 1 : 2;
+    };
+    return (this.deps.oauth()?.ownerClients(service.signIn.issuer) ?? []).sort((a, b) => rank(a) - rank(b))[0];
+  }
+
+  /** Steps 1 to 3. Opens the browser only when no sign-in is stored. `given`: the
+   *  owner's client, for a service that takes no other (Google); without it the
+   *  one of another connection there. */
+  async connect(botId: string, serviceId: string, given?: ConnectorOAuthClient): Promise<ConnectAppResult> {
     const service = (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === serviceId);
     if (!service) return refuse('unknown_app');
     if ((this.deps.platform ?? process.platform) === 'win32') return refuse('platform');
-    if (service.setup !== 'oauth') return refuse('own_client');
+    const client = given ?? this.ownerClient(botId, service)?.client;
+    if (service.setup !== 'oauth' && !(guidedByGoogle(service) && client)) return refuse('own_client');
     const key = `${botId} ${serviceId}`;
     if (this.underWay.has(key)) return refuse('busy');
     const run: UnderWay = { signingIn: false, canceled: false };
     this.underWay.set(key, run);
     try {
-      const r = await this.steps(botId, service, run);
+      const r = await this.steps(botId, service, run, service.setup === 'oauth' ? undefined : client, !!given);
+      if (client && r.ok) this.refusedClients.delete(client.clientId);
+      if (client && !r.ok && r.code === 'client_refused') this.refusedClients.add(client.clientId);
       const end: ConnectAppResult = run.canceled ? refuse('canceled') : r;
       return run.signedIn ? { ...end, signedIn: true } : end;
     } catch {
@@ -129,7 +157,7 @@ export class ConnectApp {
     }
   }
 
-  private async steps(botId: string, service: ConnectorService, run: UnderWay): Promise<ConnectAppResult> {
+  private async steps(botId: string, service: ConnectorService, run: UnderWay, client?: ConnectorOAuthClient, given = false): Promise<ConnectAppResult> {
     const store = this.deps.store();
     const oauth = this.deps.oauth();
     if (!store || !oauth || store.writeRefusal()) return refuse('unavailable');
@@ -155,7 +183,7 @@ export class ConnectApp {
       if (usedByOthers(now, botId)) return 'review';
       run.signingIn = true;
       try {
-        const r = await oauth.connect(id);
+        const r = await (client ? oauth.connect(id, client) : oauth.connect(id));
         if (r.status === 'authorized') { signedIn = true; run.signedIn = true; return null; }
         return r.status === 'busy' ? 'busy' : r.status === 'unavailable' ? 'unavailable' : 'not_signed_in';
       } finally { run.signingIn = false; }
@@ -164,17 +192,21 @@ export class ConnectApp {
       const record = oauth.hasRecord(id);
       if (record === 'unknown') return refuse('unavailable');
       // One of an earlier version that may read more than it should is renewed.
-      if (!record || oauth.status(id).older) {
+      // So is one with another client than the owner now gave.
+      const its = given && client?.issuer ? oauth.ownerClients(client.issuer).find((x) => x.from === id)?.client : undefined;
+      const another = given && (its?.clientId !== client?.clientId || its?.clientSecret !== client?.clientSecret);
+      if (!record || another || oauth.status(id).older) {
         const why = await signIn();
         if (why) return refuse(why);
       }
       const first = await this.offer(botId, service, id, run);
       if (first !== 'sign_in') return first;
-      // Ended at the service, or run out: once more, unless that was just now.
-      const why = signedIn ? 'no_list' : await signIn();
+      // Ended or refused at the service, or run out: once more, unless that was just now.
+      const refused = client ? 'client_refused' : 'no_list';
+      const why = signedIn ? refused : await signIn();
       if (why) return refuse(why);
       const second = await this.offer(botId, service, id, run);
-      return second === 'sign_in' ? refuse('no_list') : second;
+      return second === 'sign_in' ? refuse(refused) : second;
     } finally {
       // Nothing of a sign-in that did not happen stays in the library.
       if (made && !signedIn && JSON.stringify(store.get(id)) === JSON.stringify(made)) store.remove(id);
@@ -191,10 +223,12 @@ export class ConnectApp {
     const record = JSON.stringify(c);
     const revision = oauth.revision(id);
     let listed: ConnectorCheckResult | null;
-    try { listed = await this.deps.listTools(c); } catch { listed = { status: 'failed' }; }
+    try { listed = await this.deps.listTools(c, service.tryTool); } catch { listed = { status: 'failed' }; }
     if (run.canceled) return refuse('canceled');
     if (!this.same(id, record, revision)) return refuse('changed');
-    if (listed?.status === 'auth-required' && !listed.forbidden) return 'sign_in';
+    // Google says 403 for a right left unticked, a service that is off and a
+    // client without its mark: a new sign-in may mend it.
+    if (listed?.status === 'auth-required' && (!listed.forbidden || guidedByGoogle(service))) return 'sign_in';
     if (!listed || listed.status !== 'ready') return refuse('no_list');
     const reading = (listed.readOnlyToolNames ?? []).filter((n) => CONNECTOR_TOOL_RE.test(n) && !n.includes('.'));
     const has = picked(c);
@@ -276,7 +310,7 @@ export class ConnectApp {
 /** The tools a service lists, with the owner's sign-in: recorded before it is
  *  used, and ended by Lock all. Null when it may not be used now;
  *  `auth-required` when the service says the sign-in is over. */
-export async function listWithSignIn(oauth: Pick<ConnectorOAuth, 'accessToken' | 'refusedByService'>, c: Connector): Promise<ConnectorCheckResult | null> {
+export async function listWithSignIn(oauth: Pick<ConnectorOAuth, 'accessToken' | 'refusedByService'>, c: Connector, tryTool?: string): Promise<ConnectorCheckResult | null> {
   if (!recordSignInUse({ actor: 'owner', purpose: 'connection_check', signIns: [c.name] })) return null;
   const listing = new AbortController();
   const off = onVaultLocked(() => listing.abort());
@@ -287,7 +321,7 @@ export async function listWithSignIn(oauth: Pick<ConnectorOAuth, 'accessToken' |
     });
     if (listing.signal.aborted) return null;
     if (!token) return { status: 'auth-required' };
-    const listed = await checkConnector(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` }, listing.signal);
+    const listed = await checkConnector(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` }, listing.signal, undefined, tryTool);
     return listing.signal.aborted ? null : listed;
   } finally {
     off();
@@ -298,7 +332,7 @@ let running: ConnectApp | null = null;
 
 /** The app's own (main/index.ts), with the one sign-in service. */
 export function installConnectApp(oauth: ConnectorOAuth): void {
-  running = new ConnectApp({ store: getConnectorStore, oauth: () => oauth, listTools: (c) => listWithSignIn(oauth, c) });
+  running = new ConnectApp({ store: getConnectorStore, oauth: () => oauth, listTools: (c, tryTool) => listWithSignIn(oauth, c, tryTool) });
 }
 
 export function getConnectApp(): ConnectApp | null {

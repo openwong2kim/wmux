@@ -1,4 +1,5 @@
 import type { Connector, ConnectorDraft } from './botConnector';
+import type { ConnectorOAuthClient } from './connectorOAuth';
 
 /** Endpoint configuration authored from vendor documentation, checked 2026-10-20.
  * No vendor server code is bundled. Hosted services retain their own terms.
@@ -17,28 +18,37 @@ export interface ConnectorService {
   signIn?: { issuer: string; authorizationOrigin: string; tokenOrigin: string };
   /** Of the rights its metadata lists, the ones to ask for when nothing is to
    *  be changed there. Absent: it offers no such choice (Sentry lists none for
-   *  reading issues). Taken from the metadata, not tried with an account. */
+   *  reading issues). Taken from the metadata, not tried with an account.
+   *  Google's: its metadata and its setup pages, read 2026-12-25. */
   readScopes?: readonly string[];
   /** Its address serves reading only, so there are no changes to ask for:
    *  what it lists beyond `readScopes` is never asked for (Supabase:
    *  secrets:read, and environment:read, whose branch details hold the
    *  database password by its API description). */
   readsOnly?: true;
+  /** It lists its tools to anyone and checks the sign-in only when one is
+   *  used (Google, by its setup guide): the reading tool to call once, with
+   *  no arguments and its answer dropped, before the service is offered to a
+   *  bot. Names from its public list, read 2026-12-25. */
+  tryTool?: string;
+  /** Open only to members of the vendor's preview program, and not part of
+   *  its guided setup. */
+  preview?: true;
   /** The service's page for ending an app's access, or its help on that:
    *  only where the address was found in its own documentation or, for
    *  Google, in several guides (2026-12-25). */
   accessPage?: string;
 }
 export const CONNECTOR_SERVICES: readonly ConnectorService[] = [
-  {"id": "gmail", "name": "Gmail", "category": "communication", "url": "https://gmailmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
-  {"id": "google-calendar", "name": "Google Calendar", "category": "productivity", "url": "https://calendarmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
-  {"id": "google-drive", "name": "Google Drive", "category": "files", "url": "https://drivemcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
-  {"id": "google-docs", "name": "Google Docs", "category": "files", "url": "https://docsmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
-  {"id": "google-sheets", "name": "Google Sheets", "category": "files", "url": "https://sheetsmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
-  {"id": "google-slides", "name": "Google Slides", "category": "files", "url": "https://slidesmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
-  {"id": "google-chat", "name": "Google Chat", "category": "communication", "url": "https://chatmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
-  {"id": "google-contacts", "name": "Google Contacts", "category": "productivity", "url": "https://people.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
-  {"id": "google-classroom", "name": "Google Classroom", "category": "productivity", "url": "https://classroommcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "gmail", "name": "Gmail", "category": "communication", "url": "https://gmailmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/gmail.readonly"], "tryTool": "list_labels", "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "google-calendar", "name": "Google Calendar", "category": "productivity", "url": "https://calendarmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events.freebusy", "https://www.googleapis.com/auth/calendar.events.readonly"], "tryTool": "list_calendars", "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "google-drive", "name": "Google Drive", "category": "files", "url": "https://drivemcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/drive.readonly"], "tryTool": "list_recent_files", "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "google-docs", "name": "Google Docs", "category": "files", "url": "https://docsmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/documents.readonly", "https://www.googleapis.com/auth/drive.readonly"], "tryTool": "read_doc", "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "google-sheets", "name": "Google Sheets", "category": "files", "url": "https://sheetsmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/spreadsheets.readonly", "https://www.googleapis.com/auth/drive.readonly"], "tryTool": "get_spreadsheet", "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "google-slides", "name": "Google Slides", "category": "files", "url": "https://slidesmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/presentations.readonly", "https://www.googleapis.com/auth/drive.readonly"], "tryTool": "read_presentation", "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "google-chat", "name": "Google Chat", "category": "communication", "url": "https://chatmcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/chat.spaces.readonly", "https://www.googleapis.com/auth/chat.memberships.readonly", "https://www.googleapis.com/auth/chat.messages.readonly", "https://www.googleapis.com/auth/chat.users.readstate.readonly"], "tryTool": "search_conversations", "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "google-contacts", "name": "Google Contacts", "category": "productivity", "url": "https://people.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/contacts.readonly", "https://www.googleapis.com/auth/directory.readonly", "https://www.googleapis.com/auth/userinfo.profile"], "tryTool": "get_user_profile", "accessPage": "https://myaccount.google.com/connections"},
+  {"id": "google-classroom", "name": "Google Classroom", "category": "productivity", "url": "https://classroommcp.googleapis.com/mcp/v1", "documentation": "https://developers.google.com/workspace/guides/configure-mcp-servers", "setup": "google", "signIn": {"issuer": "https://accounts.google.com", "authorizationOrigin": "https://accounts.google.com", "tokenOrigin": "https://oauth2.googleapis.com"}, "readScopes": ["https://www.googleapis.com/auth/classroom.announcements.readonly", "https://www.googleapis.com/auth/classroom.courses.readonly", "https://www.googleapis.com/auth/classroom.coursework.me.readonly", "https://www.googleapis.com/auth/classroom.coursework.students.readonly", "https://www.googleapis.com/auth/classroom.rosters.readonly", "https://www.googleapis.com/auth/classroom.topics.readonly"], "preview": true, "accessPage": "https://myaccount.google.com/connections"},
   {"id": "slack", "name": "Slack", "category": "communication", "url": "https://mcp.slack.com/mcp", "documentation": "https://docs.slack.dev/ai/slack-mcp-server/", "setup": "slack", "signIn": {"issuer": "https://mcp.slack.com", "authorizationOrigin": "https://slack.com", "tokenOrigin": "https://slack.com"}},
   {"id": "notion", "name": "Notion", "category": "productivity", "url": "https://mcp.notion.com/mcp", "documentation": "https://developers.notion.com/guides/mcp/get-started-with-mcp", "setup": "oauth", "signIn": {"issuer": "https://mcp.notion.com", "authorizationOrigin": "https://mcp.notion.com", "tokenOrigin": "https://mcp.notion.com"}, "accessPage": "https://www.notion.com/help/notion-mcp"},
   {"id": "linear", "name": "Linear", "category": "development", "url": "https://mcp.linear.app/mcp", "documentation": "https://linear.app/docs/mcp", "setup": "oauth", "signIn": {"issuer": "https://mcp.linear.app", "authorizationOrigin": "https://mcp.linear.app", "tokenOrigin": "https://mcp.linear.app"}, "readScopes": ["read"], "accessPage": "https://linear.app/docs/security-and-access"},
@@ -79,4 +89,31 @@ export function serviceConnectorDraft(service: ConnectorService): ConnectorDraft
     scope: { kind: 'bots', botIds: [] },
     enabled: false,
   };
+}
+
+// ── A service that takes only a client of the owner's ──────────────────────
+
+/** The port an owner's client returns to: registered with the service. */
+export const OWN_CLIENT_PORT = 42813;
+export const OWN_CLIENT_REDIRECT = `http://127.0.0.1:${OWN_CLIENT_PORT}/oauth/callback`;
+
+/** Google's page that turns on its services and makes the client in one go,
+ *  marked for an agent, which Google requires (its setup guide for Gmail,
+ *  developers.google.com/workspace/gmail/api/guides/configure-mcp-server, read
+ *  2026-12-25; not tried with an account). */
+export const GOOGLE_CLIENT_SETUP = 'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true';
+
+/** Whether GOOGLE_CLIENT_SETUP is this service's setup. Pure. */
+export function guidedByGoogle(service: Pick<ConnectorService, 'setup' | 'preview'> | undefined): boolean {
+  return service?.setup === 'google' && !service.preview;
+}
+
+/** The owner's Google client from the two values Google shows; the rest is the
+ *  same for everyone. Undefined: they are not such values. Pure. */
+export function googleClient(clientId: unknown, clientSecret: unknown): ConnectorOAuthClient | undefined {
+  if (typeof clientId !== 'string' || typeof clientSecret !== 'string') return undefined;
+  const id = clientId.trim();
+  const secret = clientSecret.trim();
+  if (!/^[A-Za-z0-9_-]{1,200}\.apps\.googleusercontent\.com$/.test(id) || !/^[\x21-\x7e]{8,512}$/.test(secret)) return undefined;
+  return { clientId: id, clientSecret: secret, issuer: 'https://accounts.google.com', tokenEndpoint: 'https://oauth2.googleapis.com/token', callbackPort: OWN_CLIENT_PORT, tokenAuthMethod: 'client_secret_post', offlineAccess: true };
 }
