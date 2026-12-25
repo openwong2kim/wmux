@@ -162,7 +162,7 @@ describe('a file dropped on a pane', () => {
     drag('drop', pane('left'));
     await Promise.resolve();
     await Promise.resolve();
-    void write('pty-early', '\r');
+    void window.electronAPI.pty.write('pty-early', '\r');
     await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
     expect(typed()).toEqual([['pty-early', '"/tmp/a b.txt"'], ['pty-early', '\r']]);
   });
