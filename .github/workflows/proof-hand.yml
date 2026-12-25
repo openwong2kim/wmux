@@ -22,7 +22,8 @@ jobs:
         id: core
         continue-on-error: true
       - run: npm run build:terminal-core -- --profile dev-fast
-      - run: WMUX_TERMINAL_CORE_MODULE="$(cygpath -w "$PWD/dist/wmux-native/index.cjs")" npx vitest run --reporter=verbose src/shared/__tests__/terminalPty.handover.os.test.ts src/shared/__tests__/terminalPty.os.test.ts src/shared/__tests__/terminalPty.holds.os.test.ts
+      - run: node scripts/build-native-hooks.mjs
+      - run: WMUX_NATIVE_HOOKS_BIN="$(cygpath -w "$PWD/dist/native-hooks/wmux-native.exe")" WMUX_TERMINAL_CORE_MODULE="$(cygpath -w "$PWD/dist/wmux-native/index.cjs")" npx vitest run --reporter=verbose src/shared/__tests__/terminalPty.handover.os.test.ts src/shared/__tests__/terminalPty.os.test.ts src/shared/__tests__/terminalPty.holds.os.test.ts
         shell: bash
         env:
           WMUX_REQUIRE_RUST_CORE: '1'
