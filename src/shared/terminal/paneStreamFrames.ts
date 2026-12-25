@@ -12,6 +12,9 @@
 /** Appended to the stream's URL by a client that reads compressed frames. */
 export const PANE_STREAM_COMPRESS_QUERY = '&z=1';
 
+/** After this many frames of one pane that did not inflate, its stream is opened without `z`. */
+export const PANE_STREAM_UNREADABLE_LIMIT = 2;
+
 /** Whether this browser inflates raw deflate (Safari 16.4, Chrome 103, Firefox 113). */
 export function canInflateFrames(): boolean {
   try {

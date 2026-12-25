@@ -32,7 +32,7 @@ import type {
 } from '../../shared/remoteHosts';
 import { isRemoteAgentStatus, parseRemoteResumeInfo } from '../../shared/remoteHosts';
 import { isAgentSlug } from '../../shared/agentIdentity';
-import { PANE_STREAM_COMPRESS_QUERY } from '../../shared/terminal/paneStreamFrames';
+import { PANE_STREAM_COMPRESS_QUERY, PANE_STREAM_UNREADABLE_LIMIT } from '../../shared/terminal/paneStreamFrames';
 import { isCredentialSafeOriginString } from '../../shared/remotePairInput';
 import {
   REMOTE_LIMITS,
@@ -218,6 +218,9 @@ interface Attachment {
   // nothing at all.
   pendingMeta: { cols: number; rows: number; truncated?: boolean; omittedBytes?: number } | null;
   reconnectAttempt: number;
+  /** Compressed frames that did not inflate, over the whole attachment: the
+   *  frames before one reset `reconnectAttempt`, so that never counts them up. */
+  unreadableFrames: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   detached: boolean;
   /** Bumped by `refresh`: a stream opened under an older generation is
@@ -652,6 +655,7 @@ export class RemoteHostClient implements RemotePaneEvents {
       controller: new AbortController(),
       pendingMeta: null,
       reconnectAttempt: 0,
+      unreadableFrames: 0,
       reconnectTimer: null,
       detached: false,
       generation: 0,
@@ -909,11 +913,13 @@ export class RemoteHostClient implements RemotePaneEvents {
       for (const cb of this.errorCbs) cb({ attachId: attachment.attachId, message: err.message, reason: err.reason });
       return;
     }
+    // This side reads compressed frames, until they turn out not to be readable
+    // from this host. An older host ignores the query.
+    const compress = attachment.unreadableFrames < PANE_STREAM_UNREADABLE_LIMIT ? PANE_STREAM_COMPRESS_QUERY : '';
     let res: Response;
     try {
       res = await this.fetchImpl(
-        // z=1: this side reads compressed frames. An older host ignores it.
-        `${this.host.origin}/api/stream?session=${encodeURIComponent(attachment.sessionId)}${PANE_STREAM_COMPRESS_QUERY}`,
+        `${this.host.origin}/api/stream?session=${encodeURIComponent(attachment.sessionId)}${compress}`,
         // No timeout here — the SSE stream is long-lived by design. Still
         // refuse a redirect on this Bearer-credentialed request, same as
         // listWorkspaces/write.
@@ -1038,6 +1044,7 @@ export class RemoteHostClient implements RemotePaneEvents {
       } catch {
         // Not a frame this host writes: the rest of the stream cannot be trusted
         // to continue the screen, so start over.
+        attachment.unreadableFrames += 1;
         throw new Error('the host sent a compressed frame that does not inflate');
       }
       this.dispatchFrame(attachment, event.slice(1), inflated.toString('base64'));

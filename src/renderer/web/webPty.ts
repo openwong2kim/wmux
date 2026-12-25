@@ -44,7 +44,7 @@ import {
   STALE_REPLAY_DISPLAY_RESETS,
   staleReplayResetLevel,
 } from '../../shared/terminal/staleReplayModeReset';
-import { PANE_STREAM_COMPRESS_QUERY, canInflateFrames, createFrameOrder } from '../../shared/terminal/paneStreamFrames';
+import { PANE_STREAM_COMPRESS_QUERY, PANE_STREAM_UNREADABLE_LIMIT, canInflateFrames, createFrameOrder } from '../../shared/terminal/paneStreamFrames';
 import { isFocusReport } from './viewerParser';
 import { FOLDER_TRUST_LAUNCH_REFUSAL } from '../../shared/folderTrustWording';
 import { isRefused, requestInitFor, type WebCredential } from './webCredential';
@@ -198,6 +198,9 @@ export function createWebPty(deps: WebPtyDeps) {
   const viewerVisible = new Map<string, boolean>();
   const streams = new Map<string, Stream>();
   const failures = new Map<string, number>();
+  /** Frames of a pane that could not be read, over the life of the page: a
+   *  snapshot that arrives between two of them clears `failures`, not this. */
+  const unreadableFrames = new Map<string, number>();
   const failed = new Set<string>();
   const geometry = new Map<string, PaneGeometry>();
   const gates = new Map<string, SnapshotGate>();
@@ -251,7 +254,8 @@ export function createWebPty(deps: WebPtyDeps) {
   };
 
   const streamUrl = (ptyId: string): string => {
-    const base = `/api/stream?session=${encodeURIComponent(ptyId)}${canInflateFrames() ? PANE_STREAM_COMPRESS_QUERY : ''}`;
+    const compress = canInflateFrames() && (unreadableFrames.get(ptyId) ?? 0) < PANE_STREAM_UNREADABLE_LIMIT;
+    const base = `/api/stream?session=${encodeURIComponent(ptyId)}${compress ? PANE_STREAM_COMPRESS_QUERY : ''}`;
     switch (credential.kind) {
       // A device credential is durable: it never goes into a URL.
       case 'device': return `${base}&ticket=${encodeURIComponent(ticket)}`;
@@ -292,6 +296,8 @@ export function createWebPty(deps: WebPtyDeps) {
   const streamFailed = (ptyId: string, stream: Stream) => {
     const n = (failures.get(ptyId) ?? 0) + 1;
     failures.set(ptyId, n);
+    // Frames of this stream that are still waiting their turn come to nothing.
+    stream.gen = -1;
     stream.es = null;
     if (n >= STREAM_FAIL_LIMIT) {
       failed.add(ptyId);
@@ -326,6 +332,7 @@ export function createWebPty(deps: WebPtyDeps) {
         if (!current()) return;
         console.error('[wmux web] pane stream frame', err);
         try { es.close(); } catch { /* closed */ }
+        unreadableFrames.set(ptyId, (unreadableFrames.get(ptyId) ?? 0) + 1);
         streamFailed(ptyId, stream);
       });
       const onBytes = (event: 'snapshot' | 'data', take: (bytes: Uint8Array) => void) => {

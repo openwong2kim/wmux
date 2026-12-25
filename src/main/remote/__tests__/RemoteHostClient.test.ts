@@ -462,6 +462,24 @@ describe('RemoteHostClient', () => {
       }
     });
 
+    it('leaves compression out after two frames that do not inflate, though good frames came between them', async () => {
+      const urls: string[] = [];
+      const fetchImpl = vi.fn(async (url: string) => {
+        urls.push(url);
+        return url.includes('z=1')
+          ? sseResponse([`${META_SNAPSHOT}event: zdata\ndata: AAAA\n\n`])
+          : sseResponse([`${META_SNAPSHOT}event: data\ndata: aGVsbG8=\n\n`]);
+      });
+      const client = new RemoteHostClient(host, fetchImpl as unknown as typeof fetch);
+      const received: string[] = [];
+      client.onData((e) => received.push(e.dataB64));
+      client.attach('sess-1');
+      await vi.waitFor(() => expect(received.length).toBeGreaterThan(0), { timeout: 15_000 });
+      client.detachAll();
+      expect(urls.slice(0, 3).map((u) => u.includes('z=1'))).toEqual([true, true, false]);
+      expect(received[0]).toBe('aGVsbG8=');
+    }, 20_000);
+
     // ── geometry-only frames ─────────────────────────────────────────────
     //
     // The daemon answers a resize with `meta` and nothing else: re-sending the

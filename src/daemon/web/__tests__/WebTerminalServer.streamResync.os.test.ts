@@ -39,11 +39,14 @@ let ring: RingBuffer;
 let bridge: EventEmitter;
 let logs: string[];
 let assetsDir: string;
+/** Runs when the server looks the session up. */
+let onLookup: (() => void) | null;
 
 beforeEach(() => {
   ring = new RingBuffer(1024 * 1024, 'node');
   bridge = new EventEmitter();
   logs = [];
+  onLookup = null;
   assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-stream-resync-'));
   const managed = {
     meta: { id: 's1', incarnationId: 'i1', cols: 80, rows: 24, state: 'detached', cwd: '/x', spawnCwd: '/x' },
@@ -54,7 +57,10 @@ beforeEach(() => {
     ptyProcess: { write: () => undefined },
   };
   const sessionManager = Object.assign(new EventEmitter(), {
-    getSession: (id: string) => (id === 's1' ? managed : undefined),
+    getSession: (id: string) => {
+      onLookup?.();
+      return id === 's1' ? managed : undefined;
+    },
     listLiveSessions: () => [],
     activateDeferred: () => undefined,
   }) as unknown as DaemonSessionManager;
@@ -228,19 +234,26 @@ describe('pane stream frames', () => {
   it('a resize goes out after the output it follows', async () => {
     const info = await server.start({ port: 0, host: '127.0.0.1', allowInput: false, allowUpload: false });
     const { socket, received } = await openStream(info.token as string, info.port as number);
-    bridge.emit('resize');
-    const until = Date.now() + 5_000;
     let n = 0;
+    const write = (): void => paneWrites(`n${n++};`);
+    let owed: number | null = null;
+    write(); // goes out at once; what follows gathers
+    bridge.emit('resize');
+    // The server looks the session up when it is about to send the new size:
+    // one more write there is certain to be still gathered.
+    onLookup = () => { write(); owed ??= n; };
+    const until = Date.now() + 5_000;
     while (!received().includes('"resize":true') && Date.now() < until) {
-      paneWrites(`n${n++};`);
+      write();
       await tick();
     }
+    onLookup = null;
     const events = parseSse(received());
     const at = events.findIndex((e) => e.data.includes('"resize":true'));
     expect(at).toBeGreaterThan(0);
     const before = Buffer.concat(events.slice(0, at).filter(isPaneBytes).map(bytesOf)).toString();
-    const all = Array.from({ length: n }, (_, i) => `n${i};`).join('');
-    expect(all.startsWith(before)).toBe(true);
+    // Everything printed before the new size went out, and nothing after it.
+    expect(before).toBe(Array.from({ length: owed ?? 0 }, (_, i) => `n${i};`).join(''));
     socket.destroy();
   }, 60_000);
 });

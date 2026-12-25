@@ -192,7 +192,8 @@ adds `z=1` to the URL. The server then sends `snapshot` and `data` frames of
   and sends only the plain events, so handle both. Without `z` nothing changes.
 - A frame that does not inflate, or comes to more than that, leaves a hole in
   the screen. Close the stream and open it again: it starts over with `meta` and
-  a snapshot. If it happens twice in a row, leave `z` out.
+  a snapshot. If it happens a second time on the same pane, leave `z` out, even
+  when readable frames came in between.
 - A character can be split between two frames, as between two `data` frames.
 - **Why frames are compressed one at a time, and small ones not at all.** The
   size of compressed text reveals repetition. A pane prints secrets next to text

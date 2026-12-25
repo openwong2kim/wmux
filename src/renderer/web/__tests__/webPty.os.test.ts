@@ -300,6 +300,41 @@ describe('snapshot → replay contract', () => {
     expect(seen).toEqual([]);
   });
 
+  it('shows nothing that was queued behind an unreadable frame, and after two such frames opens the stream uncompressed', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const timers: Array<{ fn: () => void; ms: number }> = [];
+    const { hub } = make({ deps: { setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => undefined } });
+    const seen: string[] = [];
+    hub.pty.onData((_id, data) => seen.push(data));
+    await showLive(hub, 'a');
+    const streams = () => FakeEventSource.all.filter((e) => e.url.includes('session=a'));
+    for (let round = 0; round < 2; round++) {
+      const es = streams().at(-1)!;
+      expect(es.url).toContain('&z=1');
+      es.emit('meta', JSON.stringify({ cols: 80, rows: 24 }));
+      // A good snapshot in between does not start the count over.
+      es.emit('snapshot', b64('$ '));
+      es.emit('zdata', 'AAAA');
+      es.emit('zdata', 'AAAA');
+      es.emit('data', b64('late'));
+      es.emit('meta', JSON.stringify({ cols: 100, rows: 30, resize: true }));
+      es.emit('snapshot', b64('late too'));
+      await until(() => es.closed);
+      await deliberateSleep(50, 'the frames queued behind the failed one have had their turn');
+      const retries = timers.filter((t) => t.ms >= 1000 && t.ms < 10_000);
+      expect(retries.map((t) => t.ms)).toEqual([1000]);
+      timers.length = 0;
+      retries[0].fn();
+      await flush();
+    }
+    quiet.mockRestore();
+    expect(hub.geometryOf('a')).toEqual({ cols: 80, rows: 24 });
+    expect(streams()).toHaveLength(3);
+    expect(streams()[2].url).not.toContain('z=1');
+    streams()[2].emit('snapshot', b64('plain'));
+    expect(seen).toEqual(['\x1bc$ ', '\x1bc$ ', '\x1bcplain']);
+  });
+
   it('applies a mid-stream resize at once and keeps the snapshot gate', async () => {
     const applied: unknown[] = [];
     const { hub } = make({ deps: { applyGeometry: (id, g) => applied.push([id, g]) } });
