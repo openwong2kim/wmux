@@ -22,7 +22,7 @@ import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { LEDGER_SUMMARY_MAX_BYTES, truncateHead, type TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import { reportOnEndedTask } from '../../factory/endedTaskReport';
 import type { NoChangesVerdict } from '../../factory/noChangesCheck';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, conversationHoldsBoth, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
 import { noteFoldersShown, saveConversationNotes, conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 
 type GetWindow = () => BrowserWindow | null;
@@ -49,6 +49,8 @@ export interface LedgerRpcDeps {
    *  (none: yes). Default: conversationMarks.ts. */
   signedIn?: (botId: string) => boolean;
 }
+
+const BOTH_WRITES_NO_WORDS = 'ledger.update: this conversation has read both outside text and one of the owner\'s connected folders, and the task\'s worker reads what is written here: leave out summary, evidence and reason (the status alone is taken), and write to the worker with worker_message, which asks the owner first';
 
 function deny(code: string, message: string): { ok: false; error: { code: string; message: string } } {
   return { ok: false, error: { code, message } };
@@ -114,6 +116,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // workspace (resolved from its pane identity, never from params).
     const ownTask = actor.kind === 'worker' && !ctx?.bot ? ledgerOf().findOpenByTaskWorkspace(actor.workspaceId) : null;
     const taskId = str(params.taskId) || ownTask?.id || '';
+    const wordsFromBoth = (): boolean => !!ctx?.bot && (!!text(params.summary) || !!text(params.reason) || params.evidence !== undefined) && conversationHoldsBoth(ctx.bot.botId) !== null;
     /** A worker's report refused on its own task once that task ended: told
      *  to the bot that started it, when its worker was resumed (endedTaskReport.ts). */
     const refusedOnOwnTask = (row: ReturnType<TaskLedger['get']>): void => {
@@ -167,6 +170,10 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
         return deny('NOT_AUTHORIZED', `ledger.update: ${signedInRefusal('write a summary on a task that used no signed-in connection', ctx.bot.botId)}`);
       }
     }
+    // Its worker gets the row back on its next report, the bot's words with it:
+    // from a conversation that read both outside text and a connected folder
+    // they go only where the owner is asked (worker_message). A bare status stays.
+    if (ctx?.bot && wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
     // A no-changes skip vouches for nothing the worker did after it: the
     // completion asks the same check again (its HEAD, main's push record and
     // origin's task branch against the recorded base), at the HEAD the skip
@@ -187,6 +194,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     }
     // Judged again after the awaits, in the tick that writes.
     if (ctx?.bot && guestWake(ctx.bot.botId) !== false) return deny('NOT_AUTHORIZED', `ledger.update: ${GUEST_TURN_STARTS_NO_WORKERS}`);
+    if (wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
     const res = await ledgerOf().update({
       id: taskId,
       status,
