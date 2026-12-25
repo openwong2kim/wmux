@@ -28,7 +28,7 @@ import type { BotFolder } from '../../../shared/botFolder';
 import { buildBots, botsRooms, EMPTY_BOTS, latestThreadOf, roomCardsByWorkspace, type BotsModel, type RemovedBotRef } from './botsModel';
 import { useBotWorkflows, type WorkflowOwner } from './useBotWorkflows';
 import { selectBotTaskOwners } from '../Sidebar/botTasks';
-import { getLeafPanes } from '../../../shared/paneUtils';
+import { getWorkspaceLeafPanes } from '../../../shared/paneUtils';
 import { UNATTENDED_QUESTION } from '../../../shared/screenRules/unattended';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
 
@@ -53,7 +53,7 @@ export function selectBotFirstQuestions(state: StoreState): Record<string, true>
   const owners = selectBotTaskOwners(state);
   const out: Record<string, true> = {};
   for (const w of state.workspaces) {
-    if (owners[w.id] && getLeafPanes(w.rootPane).some((p) => p.surfaces.some((s) => asking.includes(s.ptyId)))) out[w.id] = true;
+    if (owners[w.id] && getWorkspaceLeafPanes(w).some((p) => p.surfaces.some((s) => asking.includes(s.ptyId)))) out[w.id] = true;
   }
   return out;
 }

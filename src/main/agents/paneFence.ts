@@ -133,7 +133,9 @@ export function paneFenceLaunch(line: string, cwd: string | undefined, launch: {
   if (unsafe) throw refusal(`the folder's Claude settings run programs outside the fence (${unsafe})`);
   const merged = mergeWorkerFenceSettings(attached.settings, [{ disableAllHooks: false, hooks: bridgeHookGroups(bridge) }]);
   if (!merged.ok) throw refusal(`wmux's hooks change the fence's ${merged.key}`);
-  // Its launch loads no user settings, where the owner's acceptance is.
+  // Its launch loads no user settings, where the owner's acceptance is. Read
+  // from the folder this pane runs with (its account's, when bound to one): the
+  // same claude without the fence would look there and nowhere else.
   const settings = ownerAcceptedUnattended(deps.fence?.home, deps.fence?.env) ? { ...merged.settings, [UNATTENDED_ACCEPTED]: true } : merged.settings;
   const settingsFile = writeContentFile(paneFenceFilesDir(dir), `${JSON.stringify(settings, null, 2)}\n`);
   // Only wmux's own server loads, as for a bot's worker (botWorkerMcp.ts).

@@ -30,6 +30,10 @@ describe('selectBotFirstQuestions', () => {
     const of = (questions: Record<string, string>) => selectBotFirstQuestions({ ...useStore.getState(), workspaces, fanoutOrigin, surfacePendingQuestion: questions } as never);
     expect(of({ 'pty-a': UNATTENDED_QUESTION, 'pty-b': 'Which one?', 'pty-mine': UNATTENDED_QUESTION })).toEqual({ a: true });
     expect(of({})).toBe(of({}));
+    // A stashed pane still stands there.
+    const away = ws('a');
+    workspaces[0] = { ...away, rootPane: { ...away.rootPane, id: 'other', surfaces: [] }, stashedPanes: [{ pane: away.rootPane }] } as never;
+    expect(of({ 'pty-a': UNATTENDED_QUESTION })).toEqual({ a: true });
   });
 });
 
