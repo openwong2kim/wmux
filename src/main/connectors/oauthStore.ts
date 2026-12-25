@@ -16,6 +16,10 @@ export interface OAuthRecord {
   /** The rights asked for (space-separated); the granted ones are in
    *  `tokens.scope` when the service names them. */
   askedScope?: string;
+  /** Where the service ends a sign-in (RFC 7009), as found at the sign-in:
+   *  on the host of its token address only, and with the client's proof its
+   *  token address took. */
+  revocation?: { url: string; auth: 'client_secret_basic' | 'client_secret_post' | 'none' };
   /** Asked with the rights to change things (ConnectorService.readScopes). */
   changes?: true;
 }
@@ -27,14 +31,15 @@ export class ConnectorOAuthStore {
     return path.join(this.directory, `${id}.json`);
   }
   available(): boolean { return this.crypto.state() === 'ok'; }
-  read(id: string, endpoint: string): OAuthRecord | undefined {
+  /** `endpoint` null: whichever the record is for (to end it). */
+  read(id: string, endpoint: string | null): OAuthRecord | undefined {
     if (!this.available()) throw new Error('Secure storage unavailable');
     let cipher: Buffer;
     try { cipher = fs.readFileSync(this.file(id)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw new Error('Cannot read authorization'); }
     if (cipher.length > 256 * 1024) throw new Error('Invalid authorization record');
     const record = JSON.parse(this.crypto.decrypt(cipher)) as OAuthRecord;
-    if (record.endpoint !== endpoint) return undefined;
+    if (endpoint !== null && record.endpoint !== endpoint) return undefined;
     if (!record.client?.client_id || !record.tokens?.access_token || !record.tokens.issuer || !Number.isFinite(record.expiresAt)) throw new Error('Invalid authorization record');
     return record;
   }

@@ -220,7 +220,7 @@
   "botProfiles": {
     "lead": {
       "maxListBytes": 44600,
-      "wireResultSha256": "999b232c4f8e82b2d0b33a4b2ac57fd4b8b7de8307f11ca80777446eb43513b8",
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
@@ -270,7 +270,7 @@
     },
     "triage": {
       "maxListBytes": 44600,
-      "wireResultSha256": "999b232c4f8e82b2d0b33a4b2ac57fd4b8b7de8307f11ca80777446eb43513b8",
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
@@ -320,7 +320,7 @@
     },
     "verifier": {
       "maxListBytes": 44600,
-      "wireResultSha256": "999b232c4f8e82b2d0b33a4b2ac57fd4b8b7de8307f11ca80777446eb43513b8",
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
@@ -370,7 +370,7 @@
     },
     "maintainer": {
       "maxListBytes": 44600,
-      "wireResultSha256": "999b232c4f8e82b2d0b33a4b2ac57fd4b8b7de8307f11ca80777446eb43513b8",
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
@@ -420,7 +420,7 @@
     },
     "moa": {
       "maxListBytes": 44600,
-      "wireResultSha256": "999b232c4f8e82b2d0b33a4b2ac57fd4b8b7de8307f11ca80777446eb43513b8",
+      "wireResultSha256": "82af05d201ebab64151944156f54e57bcda8f0dfcc2cf7736f0611a29267ea60",
       "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",

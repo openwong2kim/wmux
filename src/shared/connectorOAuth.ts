@@ -10,6 +10,15 @@ export interface ConnectorOAuthResult { status: ConnectorOAuthStatus; consent?: 
   /** Made by an earlier version, which asked a service that only reads for
    *  more (ConnectorService.readsOnly): signing in again drops that. */
   older?: true;
+  /** After Disconnect, until the next sign-in, whether the service ended the
+   *  access too: `asking`, not known yet (read again); `yes`, it accepted it;
+   *  `unconfirmed`, it names no address for that, did not say so, or may hold
+   *  newer tokens than wmux; `shared`, not asked, since another connection
+   *  uses, or may use, the same OAuth client and could lose its access too. */
+  ended?: 'asking' | 'yes' | 'unconfirmed' | 'shared';
+  /** With `ended`: the page, or the help, of the service it was for on ending
+   *  an app's access (ConnectorService.accessPage). */
+  page?: string;
   /** The stored sign-in was made to change things too. */
   changes?: true;
 }

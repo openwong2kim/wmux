@@ -2857,6 +2857,7 @@ listed `capabilities: ["botPromptPush"]`**. Sealed plaintext:
 - `body` is built from structured fields only, never from text the bot wrote:
   `Has a question for you`; `Asks you to sign in to GitHub` / `… to Claude`;
   `Asks you to log in to a website` (the URL stays on the card);
+  `Asks to use an app of yours` (its name stays on the card);
   `Asks for the secret <NAME>`. A secret request names the secret and never
   carries a value; the card holds none either.
 - A `secret_request` is answered on the computer only: no route takes the
@@ -2866,6 +2867,11 @@ listed `capabilities: ["botPromptPush"]`**. Sealed plaintext:
   the card (`refs.secretName` is the only field about the key, and the card
   does not change when the key's rules do), so word it for both, such as
   "Answer on your computer".
+- A `login_request` whose `refs.label` is `app` asks for an app of wmux's list
+  (Notion, Linear, …), named in the card's `title`. It is answered on the
+  computer only, where the sign-in returns to: show "Open wmux on your
+  computer". A daemon older than this drops the push of such a card; the card
+  itself is in the room.
 - No `risk`: presence holds these like a `normal` approval.
 - `botId` may be absent.
 - APNs collapse id: `botprompt-<botPromptId>`.
@@ -5199,7 +5205,7 @@ arrival order (`seq`, increasing; never sort by `at`).
     asks for a named secret, `refs.secretName`; answered on the desktop only, a
     value never appears in a room; see [Bot prompts](#bot-prompts--a-question-a-login-or-a-secret-a-bot-is-waiting-on)), `login_request` (a bot asks the
     owner to log in, `refs.label` the service and, for a website, `refs.url`
-    the login page), `routine` (a routine created or changed,
+    the login page; `app` for an app of wmux's list), `routine` (a routine created or changed,
     `refs.routineId`; `actor` may also be the owner or the system), `job_changed` (a bot's
     job changed; `actor` may also be the owner; Undo is on the desktop).
   - The owner: `human` (`actor.kind: "human"`), from the desktop or a phone.
@@ -5409,6 +5415,9 @@ worded (the values listed); a value not listed means the English `title`.
 | `secret.declined` | `name` string | `Key not available: {name}` | `name`: the key's name. The owner said on the computer that they do not have the key a bot asked for; the `secret_request` card (and the same bot's other open ones for that name) turns `resolved`, as when a key is saved. |
 | `secret.allowed` | `name` string | `Allowed to use the key: {name}` | `name`: the key's name. A key the bot asked for was already stored on the computer but not for that bot, and the owner let it use the key; the open `secret_request` cards of that bot for that name turn `resolved`. |
 | `secret.refused` | `name` string | `Not allowed to use the key: {name}` | `name`: the key's name. As above, but the owner did not let the bot use it. |
+| `app.connected` | `app` string, `count` number | `Connected: {app} · {count} tools` | `app`: the app's name in wmux's list. The owner answered a bot's `login_request` card for it on the computer; `count`: how many of its tools the bot has. |
+| `app.declined` | `app` string | `Not connected: {app}` | As above, but the owner said Not now. |
+| `app.declinedKept` | `app` string | `Not connected: {app}. Your sign-in stays stored until you disconnect it in Connectors` | As `app.declined`, after the owner had signed in to it from the card. |
 | `wake.refused` | `refusal` string | `My Hermes runs only routines you set for it yourself; a bot wrote this one, so it is paused.`<br>`My Hermes runs routines only in its 1:1 chat, so this one is paused.`<br>`wmux could not check that this conversation is clean, so this run of the routine was not sent to My Hermes.`<br>`This conversation has taken in outside text, so wmux paused this routine; start a new conversation with My Hermes, then resume it.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes. The routine is paused.`<br>`My Hermes answers only your own messages in its 1:1 chat, so this was not sent to it.`<br>`My Hermes talks with you one to one, so a message outside its 1:1 chat was not sent to it.`<br>`wmux could not confirm this message is yours alone, so it was not sent to My Hermes.`<br>`wmux could not read this chat to check who wrote in it, so this was not sent to My Hermes.`<br>`Another bot or a guest has written in this chat, so wmux no longer sends it to My Hermes.` | A bot on My Hermes was not sent a wake. One title per `refusal`, in this order: `routineBotWritten`, `routineOutsideDm`, `routineCleanUnknown`, `routineTainted`, `roomDirtyPaused`, `notOwnerMessage`, `outsideDm`, `notAttended`, `roomUnreadable`, `roomDirty`. |
 | `turn.unsettled` | — | `My Hermes did not stop the last turn cleanly, so wmux closed its connection to Hermes. Your next message reconnects, in a new conversation if this one cannot resume.` | A bot on My Hermes: its stopped turn did not end within wmux's bound, so wmux closed the Hermes process it started for the bot (never the owner's gateway). |
 

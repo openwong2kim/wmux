@@ -1155,7 +1155,15 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   enter it in Settings › Bots › Connections, and the one button is Close
   request, stored or not. A key stored for other bots has no Enter key
   either: one muted line says so, then **Allow this bot** (the primary)
-  and **Don't allow** (secondary); nothing is typed again. Settings › Bots ›
+  and **Don't allow** (secondary); nothing is typed again. A request for an
+  app takes **Connect…** (the primary; Go on… while a step runs, Pick tools…
+  once the list is there) and **Not now** (secondary, also in the dialog).
+  Its dialog (460px) says in wmux's words what the bot would get and which
+  account is used, follows the steps (the browser, the addresses wmux does
+  not know, reading the tools), then lists the reading tools with a tick each,
+  all ticked, and one sub line with the number left out; the bot's reason is
+  the last line, labelled as its own. An app that needs a setup first says so
+  there, and its primary is Open Connectors. Settings › Bots ›
   Keys starts with one switch, **Lock all keys**, which acts at once both
   ways; while it is on, one 12px sub line says how many workers already hold
   a key, with **Stop them** (confirmed in place). The dialog says what the key is
