@@ -305,7 +305,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
 
   // A link may lead to one section (an approval card's "Open its memory").
   useEffect(() => {
-    if (openAt?.section) goTo(openAt.section);
+    if (openAt?.section) goTo(openAt.section, 'auto');
   // Once, for each time it is asked.
   }, [openAt]);
 
@@ -323,9 +323,9 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
     }
     setActive(current);
   };
-  const goTo = (s: BotSettingsSection) => {
+  const goTo = (s: BotSettingsSection, behavior: ScrollBehavior = 'smooth') => {
     setActive(s);
-    scrollRef.current?.querySelector<HTMLElement>(`[data-bot-settings-section="${s}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    scrollRef.current?.querySelector<HTMLElement>(`[data-bot-settings-section="${s}"]`)?.scrollIntoView({ block: 'start', behavior });
   };
 
   const shownAvatar = form.picture === undefined ? bot.avatar : form.picture ?? undefined;
