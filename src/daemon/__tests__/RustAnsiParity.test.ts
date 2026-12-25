@@ -589,6 +589,25 @@ const wideEdges: Case[] = [
 const altWideEdge: Case = { ...resizedThrough('alt-wide-lead-at-the-edge', [20, 6], [[`\x1b[?1049h${cutAtNine}`, [10, 6]]], ''), backend: 'xterm' };
 wideEdges.push(altWideEdge);
 
+// Under ConPTY's rules (`windowsPty`) the cursor's paragraph reflows too.
+const PROMPT = 'PS C:\\Users\\someone\\a-long-folder-name> ';
+const conpty: Case[] = [
+  resizedThrough('conpty-prompt-narrowed', [60, 6], [[PROMPT, [20, 6]]], ''),
+  resizedThrough('conpty-prompt-narrowed-then-typed', [60, 6], [[PROMPT, [20, 6]]], '\x1b[3;5Hdir\r\nout'),
+  resizedThrough('conpty-prompt-narrowed-and-widened', [60, 6], [[PROMPT, [20, 6]], ['', [60, 6]]], ''),
+  resizedThrough('conpty-prompt-widened', [20, 6], [[PROMPT, [60, 6]]], 'x'),
+  resizedThrough('conpty-prompt-widened-in-part', [20, 6], [[PROMPT, [31, 6]]], 'x'),
+  resizedThrough('conpty-prompt-below-output', [60, 6], [[`${'word '.repeat(20)}\r\nok\r\n${PROMPT}`, [23, 6]], ['ls\r\nout\r\n', [60, 6]]], 'x'),
+  resizedThrough('conpty-prompt-with-history', [60, 6], [[`${longRows}\r\n${longRows}\r\n${PROMPT}`, [20, 6]], ['', [45, 6]]], 'x'),
+  resizedThrough('conpty-cursor-inside-the-line', [60, 6], [[`${PROMPT}echo one two three\x1b[1;30H`, [20, 6]]], 'X'),
+  resizedThrough('conpty-lines-below-the-cursor', [60, 8], [[`${PROMPT}\r\n${'b'.repeat(50)}\r\nc\x1b[1;10H`, [20, 8]]], 'X'),
+  resizedThrough('conpty-pending-wrap', [20, 6], [['p'.repeat(20), [12, 6]]], 'x'),
+  resizedThrough('conpty-pending-wrap-widened', [20, 6], [['p'.repeat(20), [30, 6]]], 'x'),
+  resizedThrough('conpty-wide-glyph-at-the-edge', [20, 6], [[cutAtNine, [10, 6]], ['', [20, 6]]], 'x'),
+  resizedThrough('conpty-korean-prompt', [40, 6], [['C:\\work\\\ud55c\uae00 \ud3f4\ub354\\\ub2e4\ub978 \ud3f4\ub354>', [13, 6]], ['', [27, 6]]], 'x'),
+  resizedThrough('conpty-narrow-and-short', [60, 10], [[`${longRows}\r\n${PROMPT}`, [20, 5]], ['', [60, 10]]], 'x'),
+].map((c) => ({ ...c, req: { ...c.req, windowsPty: { backend: 'conpty', buildNumber: 22621 } } }));
+
 const claude: Case = { name: 'claude-code-capture', backend: 'rust',
   req: { cols: 80, rows: 30, scrollback: 1000, initial: Buffer.from(CLAUDE_WRAPPED_REPLY_80x30, 'base64') } };
 
@@ -596,7 +615,7 @@ describe.skipIf(!available)('Rust ANSI snapshot rendered parity', { timeout: 30_
   beforeEach(() => vi.stubEnv('WMUX_RUST_SNAPSHOT_MODULE', modulePath));
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each([...accepted, ...refused, ...leftAlt, ...seams, ...lineFeeds, ...erases, ...others, ...resizes, ...wideEdges, ...corpus(), claude].map(c => [c.name, c] as const))('%s', async (_name, c) => {
+  it.each([...accepted, ...refused, ...leftAlt, ...seams, ...lineFeeds, ...erases, ...others, ...resizes, ...wideEdges, ...conpty, ...corpus(), claude].map(c => [c.name, c] as const))('%s', async (_name, c) => {
     await expectParity(c);
   });
 

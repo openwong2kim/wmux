@@ -16,7 +16,7 @@ import { isPrefixTrigger, resolveShortcut } from '../../shared/keymap';
 import { mentionKeyClaim } from '../utils/agentMention';
 import { activeShortcutBindings, defaultShortcutBindings, shortcutPressGuard } from '../utils/shortcutBindings';
 import { isPcRailAction, pcRailClaimsKey } from '../components/PcRail/pcRailModel';
-import { xtermWindowsPty } from '../../shared/conptyWindows';
+import { xtermConptyOptions, xtermWindowsPty } from '../../shared/conptyWindows';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { useStore } from '../stores';
 import { claimsBookmarkKey, keepAcrossRepaint as keepBookmarksAcrossRepaint } from '../components/Terminal/scrollbackBookmarks';
@@ -2043,9 +2043,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
       // comes from OpenConsole, not the kernel, so 22621 is a capability
       // token here, not an OS claim.
       // The daemon's restore snapshot takes the same value (ManagedSession.windowsPty).
-      ...(window.electronAPI.platform === 'win32'
-        ? { windowsPty: xtermWindowsPty(window.electronAPI.platform, window.electronAPI.windowsBuildNumber) }
-        : {}),
+      ...xtermConptyOptions(xtermWindowsPty(window.electronAPI.platform, window.electronAPI.windowsBuildNumber)),
     });
     } catch (err) {
       if (!wongtty) throw err;

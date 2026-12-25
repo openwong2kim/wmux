@@ -8,6 +8,8 @@
  * Seeded and deterministic. The rules only differ when the cursor is on the
  * bottom row with history above the screen at the moment the pane grows.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Terminal } from '@xterm/headless';
 import { generateSnapshotUnqueued } from '../HeadlessSnapshot';
@@ -15,7 +17,7 @@ import { getAnsiSnapshotBackendDiagnostics } from '../AnsiSnapshotBackend';
 import { RingBuffer } from '../RingBuffer';
 import { serializeSession } from '../sessionSerialize';
 import { snapshotTestTerminal, writeTerminal } from '../snapshotTestTerminal';
-import { xtermWindowsPty, type XtermWindowsPty } from '../../shared/conptyWindows';
+import { xtermConptyOptions, xtermWindowsPty, type XtermWindowsPty } from '../../shared/conptyWindows';
 import { available, modulePath } from './_rustParity';
 
 const CONPTY = xtermWindowsPty('win32', 26200) as XtermWindowsPty;
@@ -23,7 +25,7 @@ const CONPTY = xtermWindowsPty('win32', 26200) as XtermWindowsPty;
 /** A terminal configured like the renderer's (useTerminal), with or without the ConPTY mode. */
 function viewer(cols: number, rows: number, windowsPty: XtermWindowsPty | undefined): Terminal {
   const t = snapshotTestTerminal(cols, rows);
-  if (windowsPty) t.options.windowsPty = windowsPty;
+  Object.assign(t.options, xtermConptyOptions(windowsPty));
   return t;
 }
 
@@ -167,5 +169,31 @@ describe('daemon.serializeSession carries the session\'s ConPTY mode', () => {
     const b = viewer(c.cols, c.to, CONPTY);
     await writeTerminal(b, Buffer.from(out.payloadBase64, 'base64'));
     expect(view(b)).toEqual(view(await live(c, history, CONPTY)));
+  });
+});
+
+describe('a prompt that wraps, in a pane that changes its width', () => {
+  const recorded = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'conptyPromptResize.json'), 'utf8')) as {
+    cols: number; rows: number; steps: Array<{ cols: number } | { at: string; data: string; screen: string[] }>;
+  };
+  /** The last lines on screen, wrapped rows joined. */
+  const lastLines = (t: Terminal): string[] => {
+    const lines: string[] = [];
+    const b = t.buffer.active;
+    for (let i = 0; i < b.length; i++) {
+      const row = b.getLine(i);
+      if (row?.isWrapped && lines.length > 0) lines[lines.length - 1] += row.translateToString(true);
+      else lines.push(row?.translateToString(true) ?? '');
+    }
+    return lines.map((l) => l.trimEnd()).filter(Boolean).slice(-3);
+  };
+
+  it('keeps the whole prompt and puts typed text where Windows shows it', async () => {
+    const t = viewer(recorded.cols, recorded.rows, CONPTY);
+    for (const step of recorded.steps) {
+      if ('cols' in step) { t.resize(step.cols, recorded.rows); continue; }
+      await writeTerminal(t, step.data);
+      expect(lastLines(t), step.at).toEqual(step.screen);
+    }
   });
 });

@@ -142,7 +142,8 @@ pub struct Grid<T> {
     pub narrowing_clipped: bool,
 
     /// wmux: ConPTY's resize rules (xterm's `windowsPty`): a taller screen
-    /// adds blank rows below and never pulls history down (`grow_lines`).
+    /// adds blank rows below and never pulls history down (`grow_lines`), and
+    /// the cursor's paragraph reflows like any other (`reflowCursorLine`).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub conpty_rows: bool,
 

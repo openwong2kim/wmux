@@ -27,6 +27,7 @@
 import fs from 'node:fs';
 import { expect, vi } from 'vitest';
 import type { Terminal } from '@xterm/headless';
+import { xtermConptyOptions } from '../../shared/conptyWindows';
 import { nativeCorePath } from '../../shared/nativeTerminalCore';
 import { getAnsiSnapshotBackendDiagnostics } from '../AnsiSnapshotBackend';
 import { generateSnapshotUnqueued, type SnapshotRequest } from '../HeadlessSnapshot';
@@ -70,6 +71,7 @@ function capture(t: Terminal): State {
 async function replay(req: SnapshotRequest, payload?: Buffer): Promise<State[]> {
   const t = snapshotTestTerminal(payload ? req.cols : req.geometry?.start.cols ?? req.cols,
     payload ? req.rows : req.geometry?.start.rows ?? req.rows, req.scrollback ?? 5000);
+  Object.assign(t.options, xtermConptyOptions(req.windowsPty));
   try {
     if (payload) await writeTerminal(t, payload);
     else {

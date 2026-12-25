@@ -53,7 +53,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { applyUnicodeWidthModel } from '../shared/terminalUnicode';
 import { XTERM_60_VT_EXTENSIONS } from '../shared/terminal/replyParity';
 import { SNAPSHOT_MAX_SCROLLBACK } from '../shared/terminal/attachSnapshot';
-import type { XtermWindowsPty } from '../shared/conptyWindows';
+import { xtermConptyOptions, type XtermWindowsPty } from '../shared/conptyWindows';
 import type { ReplayGeometry } from './RingBuffer';
 import { selectAnsiSnapshot } from './AnsiSnapshotBackend';
 import { selectTextSnapshot } from './TextSnapshotBackend';
@@ -95,8 +95,9 @@ export interface SnapshotRequest {
   undimmed?: boolean;
   /**
    * The session's PTY is ConPTY: xterm's `windowsPty` option, as the viewer
-   * sets it (xtermWindowsPty). A resize then follows ConPTY's rules, e.g. a
-   * taller screen adds blank rows instead of pulling history down.
+   * sets it (xtermConptyOptions). A resize then follows ConPTY's rules: a
+   * taller screen adds blank rows instead of pulling history down, and the
+   * cursor's line reflows like any other.
    */
   windowsPty?: XtermWindowsPty;
 }
@@ -334,7 +335,7 @@ async function generateXtermTextInner(req: SnapshotRequest): Promise<TextSnapsho
     // Same grid as the renderer: xterm 6.1 would apply SGR 221/222, which the
     // renderer keeps off (shared/terminal/replyParity.ts).
     vtExtensions: { ...XTERM_60_VT_EXTENSIONS },
-    ...(req.windowsPty ? { windowsPty: req.windowsPty } : {}),
+    ...xtermConptyOptions(req.windowsPty),
   });
   try {
     applyUnicodeWidthModel(terminal);
@@ -456,7 +457,7 @@ async function generateXtermInner(req: SnapshotRequest): Promise<SnapshotOutcome
     // Same grid as the renderer: xterm 6.1 would apply SGR 221/222, which the
     // renderer keeps off (shared/terminal/replyParity.ts).
     vtExtensions: { ...XTERM_60_VT_EXTENSIONS },
-    ...(req.windowsPty ? { windowsPty: req.windowsPty } : {}),
+    ...xtermConptyOptions(req.windowsPty),
   });
   const serializer = new SerializeAddon();
   try {

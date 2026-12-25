@@ -225,6 +225,7 @@
   function applyWindowsPty(t, m) {
     if (!t || !m || !m.windowsPty || typeof m.windowsPty !== 'object') return;
     t.options.windowsPty = m.windowsPty;
+    t.options.reflowCursorLine = true; // as xtermConptyOptions (shared/conptyWindows.ts)
   }
 
   function inlineImagesFromMeta(m) {

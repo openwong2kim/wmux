@@ -112,6 +112,18 @@ export function xtermWindowsPty(platform: string, buildNumber: number | null): X
 }
 
 /**
+ * The xterm options of a terminal on a ConPTY session. `reflowCursorLine`:
+ * xterm leaves the cursor's line as it is when the width changes and cuts it,
+ * expecting the shell to draw it again. The bundled ConPTY reflows that line
+ * itself and sends nothing, so an untouched prompt lost its end for good and
+ * what was typed next landed beside it. The in-box one repaints everything,
+ * which looks the same either way.
+ */
+export function xtermConptyOptions(windowsPty: XtermWindowsPty | undefined): { windowsPty?: XtermWindowsPty; reflowCursorLine?: boolean } {
+  return windowsPty ? { windowsPty, reflowCursorLine: true } : {};
+}
+
+/**
  * Fragments that mean the BUNDLED conpty.dll itself could not be loaded —
  * missing or corrupt in this install (node-pty src/win/conpty.cc: the
  * module-handle / module-file-name lookups, "Cannot find conpty.dll at ...",

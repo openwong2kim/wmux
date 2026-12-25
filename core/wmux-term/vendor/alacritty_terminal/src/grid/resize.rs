@@ -13,7 +13,12 @@ use crate::wmux_alloc::{self, REFLOW, ROW};
 impl<T: GridCell + Default + PartialEq> Grid<T> {
     // wmux: xterm's default reflowCursorLine=false leaves the entire cursor
     // paragraph in place. Storage indices run from the bottom towards history.
+    // Under ConPTY's rules it is true, and no paragraph stays: an empty range.
     fn cursor_paragraph(&self) -> std::ops::RangeInclusive<usize> {
+        if self.conpty_rows {
+            #[allow(clippy::reversed_empty_ranges)]
+            return 1..=0;
+        }
         let mut first = self.cursor.point.line;
         let mut last = first;
         while first > self.topmost_line()
@@ -258,7 +263,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
             let cursor_buffer_line = self.lines - self.cursor.point.line.0 as usize - 1;
 
-            if i == cursor_buffer_line && reflow {
+            // wmux: under ConPTY's rules the cursor does not shape the reflow;
+            // its row is set by xterm's rule at the end.
+            if i == cursor_buffer_line && reflow && !self.conpty_rows {
                 // Resize cursor's line and reflow the cursor if necessary.
                 let mut target = self.cursor.point.sub(self, Boundary::Cursor, num_wrapped);
 
@@ -394,14 +401,14 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // narrowing drops rows of one it reflowed (`narrowing_plan`).
         let plan = if reflow {
             narrowing_plan(&rows, old_columns, columns, self.lines, self.max_scroll_limit,
-                cursor_line_before.0.max(0) as usize, &cursor_paragraph)
+                cursor_line_before.0.max(0) as usize, &cursor_paragraph, self.conpty_rows)
         } else {
             NarrowingPlan::default()
         };
         // xterm reflows the cursor's paragraph like any other once its cursor
         // row moved off it: the cursor does not shape the reflow then (its row
         // and column are set below, as xterm sets them).
-        if plan.cursor_reflowed {
+        if plan.cursor_reflowed || (reflow && self.conpty_rows) {
             self.cursor.point.column = Column(0);
         }
         let unreflowed = |i: usize| {
@@ -642,7 +649,7 @@ struct NarrowingPlan {
 }
 
 /// xterm walks the paragraphs from the bottom and leaves the one its cursor
-/// row is in unreflowed (`reflowCursorLine` false). Every row a lower
+/// row is in unreflowed (unless `reflow_cursor_line`). Every row a lower
 /// paragraph adds moves that row down first: with no history the cursor
 /// moves down while there is room, dropping the buffer's last row each time
 /// (`lines.pop()`); otherwise the viewport moves down (`ybase++`). So the row
@@ -659,6 +666,7 @@ fn narrowing_plan<T: GridCell>(
     max_scroll_limit: usize,
     cursor_line: usize,
     cursor_paragraph: &std::ops::RangeInclusive<usize>,
+    reflow_cursor_line: bool,
 ) -> NarrowingPlan {
     let mut plan = NarrowingPlan::default();
     let total = rows.len();
@@ -695,7 +703,7 @@ fn narrowing_plan<T: GridCell>(
         }
         if reflows(lo, hi) {
             let at = (total - 1) as isize - (ybase + y) as isize;
-            if (lo as isize..=hi as isize).contains(&at) {
+            if !reflow_cursor_line && (lo as isize..=hi as isize).contains(&at) {
                 wmux_alloc::push(&mut plan.skipped, lo..=hi, REFLOW);
             } else {
                 plan.cursor_reflowed |= cursor_paragraph.contains(&lo);
