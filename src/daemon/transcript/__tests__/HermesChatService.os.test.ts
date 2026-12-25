@@ -70,13 +70,44 @@ describe('HermesChatService', () => {
 
   it('binds nothing it cannot tell apart', async () => {
     expect((await rig({ sharesFolder: () => true }).service.read('p1'))?.status).toMatchObject({ available: false, reason: 'stale-session' });
+    expect((await rig({ sharesFolder: async () => true }).service.read('p1'))?.status).toMatchObject({ available: false, reason: 'stale-session' });
     expect((await rig({ launchAt: () => undefined }).service.read('p1'))?.status).toMatchObject({ available: false, reason: 'stale-session' });
     // A session from before this Hermes started is an earlier conversation.
     expect((await rig({ launchAt: () => Date.now() }).service.read('p1'))?.status).toMatchObject({ available: false, reason: 'stale-session' });
   });
 
-  it('looks up only the folders of panes that run Hermes too (index.ts)', () => {
-    expect(readSourceText(path.join(__dirname, '..', '..', 'index.ts'))).toContain('liveHermes(other.meta.id) && realCwd(other.meta.id) === cwd');
+  it('looks at no folder while the drive of its own does not answer, and what is shown stays', async () => {
+    vi.useFakeTimers();
+    const emit = vi.fn();
+    const sharesFolder = vi.fn(() => false);
+    let answers = true;
+    const { service, writer } = rig({ emit, sharesFolder, driveAnswers: async () => answers });
+    try {
+      service.subscribe('client', 'p1');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(emit).toHaveBeenCalledTimes(1);
+      answers = false;
+      sharesFolder.mockClear();
+      addMessage(writer, { session: '20261029_053840_ec122e', role: 'user', content: 'and now?' });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect((await service.read('p1'))?.status).toMatchObject({ available: false, agentAlive: true });
+      expect(await service.send('p1', '20261029_053840_ec122e', 'x', 'm1')).toEqual({ result: 'unavailable' });
+      expect(sharesFolder).not.toHaveBeenCalled();
+      answers = true;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(emit).toHaveBeenCalledTimes(2);
+    } finally {
+      service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  // index.ts runs main() at import, so what it hands over is read.
+  it('is compared with the panes whose drive answers: one that is silent takes no other chat with it', () => {
+    const src = readSourceText(path.join(__dirname, '..', '..', 'index.ts'));
+    expect(src).toMatch(/if \(meta\.id !== id && liveHermes\(meta\.id\) && await folderAnswers\(meta\.cwd\) && realCwd\(meta\.id\) === cwd\) return true;/);
+    expect(src).toContain("driveAnswers: (id) => folderAnswers(sessionManager.getSession(id)?.meta.cwd ?? ''),");
   });
 
   it('types a send into the prompt as one bracketed paste, then Enter', async () => {

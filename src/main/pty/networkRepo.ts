@@ -34,6 +34,8 @@ export async function networkRepoRefusal(startDir: string): Promise<RepoRefusal 
 
 /** What a drive gets that has to start up, or to connect, first. For something that waits alone, with nothing else held up. */
 export const DRIVE_PATIENCE_MS = 30_000;
+/** The same for the start of a chat: the app waits 30 s for its answer. */
+export const CHAT_DRIVE_PATIENCE_MS = 10_000;
 /** How soon it is asked again meanwhile. */
 const AGAIN_MS = 250;
 /** What a look fails with where the drive does answer. */

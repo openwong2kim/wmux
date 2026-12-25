@@ -35,6 +35,8 @@ import {
 } from '../../../shared/chatv2/limits';
 import { chatPaneStatus, chatPendingSummary, chatStatusAnnounced, type ChatPaneEdge, type ChatPaneState } from '../../../shared/chatv2/paneState';
 import { agentExecEnv } from '../../../shared/execEnv';
+import { DRIVE_SILENT_TEXT } from '../../../shared/driveLanes';
+import { CHAT_DRIVE_PATIENCE_MS, folderAnswers } from '../../../main/pty/networkRepo';
 import { newChatSession, sessionNeedsInput, type Attachment, type Block, type Session, type TurnOutcome } from '../../../shared/chatv2/session';
 import { CHAT_IMAGE_EXTENSIONS, CHAT_IMAGE_MAX_BYTES } from '../../../shared/transcript/chatAttachments';
 import type { DecisionForm, NativeDecisionOutcome, NativeDecisionRef, NativeDecisionReply } from '../../approvals/types';
@@ -1621,7 +1623,10 @@ class Host implements ChatV2Host {
       } catch (error) {
         return fail(error instanceof DriverEnvError ? error.message : String(error));
       }
+      // An agent started in a folder holds every pane up for as long as its drive is silent.
+      const answers = await folderAnswers(record.session.cwd, CHAT_DRIVE_PATIENCE_MS);
       if (superseded()) return chatV2Error('session-not-found', 'The chat was closed.');
+      if (!answers) return fail(DRIVE_SILENT_TEXT);
       const driver = this.drivers(record.agent);
       if (!driver) return chatV2Error('driver-unavailable', `${record.agent} cannot run in chat.`);
       live.driver = driver;

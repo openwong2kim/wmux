@@ -4,12 +4,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResumeBinding } from '../../../shared/agentResume';
 import {
-  CodexCwdBinder, codexLiveFor, describeCodexPane, findCodexRolloutByCwd, LAUNCH_WINDOW_MS, MAX_HEAD_READS, parseEtime,
+  CodexCwdBinder, type CodexPaneDecision, codexLiveFor, describeCodexPane, findCodexRolloutByCwd, LAUNCH_WINDOW_MS, MAX_HEAD_READS, parseEtime,
   type CodexCwdQuery, type CodexPaneFacts,
 } from '../codexRolloutByCwd';
+import { readSourceText } from '../../../test-utils/sourceText';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 
 const A = '01a0e700-0000-7000-8000-00000000000a';
@@ -164,6 +165,63 @@ describe('CodexCwdBinder', () => {
       await new Promise((r) => setTimeout(r, 5));
     }
   }
+
+  it('spends no attempt while the drive of the pane is silent, however long', async () => {
+    vi.useFakeTimers();
+    try {
+      rollout(A, {}, Date.now());
+      const bound: string[] = [];
+      let silent = true;
+      const pane = vi.fn(async (): Promise<CodexPaneDecision> => (silent ? { kind: 'drive-silent' }
+        : describeCodexPane({ id: 'pty-1', cwd, codexLive: true, launchAt: Date.now() - 5_000 }, [], env)));
+      const binder = new CodexCwdBinder({ pane, bind: (_pane, match) => bound.push(match.threadId) });
+      binder.arm('pty-1');
+      await vi.advanceTimersByTimeAsync(600_000);
+      // Now and then only: it may take hours.
+      expect(pane.mock.calls.length).toBeGreaterThan(5);
+      expect(pane.mock.calls.length).toBeLessThan(200);
+      silent = false;
+      vi.setSystemTime(Date.now());
+      rollout(A, {}, Date.now());
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(bound).toEqual([A]);
+      binder.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('binds nothing for a pane that went while its folder was looked at', async () => {
+    rollout(A, {}, Date.now());
+    let answer: ((is: CodexPaneDecision) => void) | undefined;
+    const bind = vi.fn();
+    const binder = new CodexCwdBinder({ pane: () => new Promise((r) => { answer = r; }), bind, delaysMs: [0, 10] });
+    binder.arm('pty-1');
+    await until(() => answer !== undefined);
+    binder.reset('pty-1');
+    answer!(describeCodexPane({ id: 'pty-1', cwd, codexLive: true, launchAt: Date.now() - 5_000 }, [], env));
+    await deliberateSleep(30, 'negative: nothing is bound for a pane that went');
+    expect(bind).not.toHaveBeenCalled();
+    binder.dispose();
+  });
+
+  it('takes a pane whose drive is silent for one in another folder, and still not its conversation', () => {
+    const self = { id: 'pty-1', cwd, codexLive: true, launchAt: 1 };
+    const other = { id: 'pty-2', cwd, codexLive: true, launchAt: 1 };
+    expect(describeCodexPane(self, [other], env)).toEqual({ kind: 'refuse', reason: 'shared-cwd' });
+    expect(describeCodexPane(self, [{ ...other, driveSilent: true }], env)).toMatchObject({ kind: 'query' });
+    const bound = { agent: 'codex' as const, sessionId: B, cwd, ts: 0 };
+    expect(describeCodexPane(self, [{ ...other, driveSilent: true, binding: bound }], env)).toMatchObject({ kind: 'query', query: { exclude: new Set([B]) } });
+  });
+
+  // index.ts runs main() at import, so what it hands over is read.
+  it('is told of silent drives by every folder that would be looked at', () => {
+    const src = readSourceText(path.join(__dirname, '..', '..', 'index.ts'));
+    const at = src.indexOf('codexCwdBinder = new CodexCwdBinder({');
+    const pane = src.slice(at, src.indexOf('bind: (id, match)', at));
+    expect(pane).toContain("if (!(await folderAnswers(managed.meta.cwd))) return { kind: 'drive-silent' };");
+    expect(pane).toContain('p.codexLive && !boundForCurrentRun(p) && !(await folderAnswers(p.cwd)) ? { ...p, driveSilent: true as const } : p');
+  });
 
   it('waits for a launch marker, retries until the rollout appears, then binds once', async () => {
     const bound: string[] = [];

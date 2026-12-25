@@ -25,6 +25,12 @@ vi.mock('../../../../shared/execEnv', () => ({
   agentExecEnv: async (env: NodeJS.ProcessEnv) => ({ ...env, PATH: `${env.PATH ?? ''}:/opt/login/bin` }),
 }));
 
+const drive = vi.hoisted(() => ({ answers: true, patience: [] as unknown[] }));
+vi.mock('../../../../main/pty/networkRepo', () => ({
+  CHAT_DRIVE_PATIENCE_MS: 10_000,
+  folderAnswers: async (_dir: string, patience: unknown) => { drive.patience.push(patience); return drive.answers; },
+}));
+
 const PANE = 'pty-chat-1';
 let dir: string;
 /** Every host a test made, so none is still writing into `dir` when it goes. */
@@ -686,6 +692,20 @@ describe('chat v2 host', () => {
     const r = rig({ paneEnv: { ...PANE_ENV, CLAUDE_CONFIG_DIR: path.join(dir, 'no-such-account') } });
     const res = await r.host.call('create', { paneId: PANE, agent: 'claude', mode: 'default' }, 'main');
     expect(res).toMatchObject({ ok: false, error: { code: 'driver-unavailable' } });
+    expect(r.fakes).toHaveLength(0);
+  });
+
+  it('starts no agent in a folder whose drive does not answer, and says so', async () => {
+    const r = rig();
+    drive.answers = false;
+    try {
+      const res = await r.host.call('create', { paneId: PANE, agent: 'claude', mode: 'default' }, 'main');
+      expect(res).toMatchObject({ ok: false, error: { code: 'driver-unavailable', message: 'The drive of this folder does not answer.' } });
+    } finally {
+      drive.answers = true;
+    }
+    // A drive that sleeps gets the time to start up.
+    expect(drive.patience.at(-1)).toBe(10_000);
     expect(r.fakes).toHaveLength(0);
   });
 

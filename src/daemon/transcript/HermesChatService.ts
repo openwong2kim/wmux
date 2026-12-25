@@ -29,7 +29,9 @@ export interface HermesChatDeps {
   /** When the pane's current agent started (epoch ms), when known. */
   launchAt(id: string): number | undefined;
   /** Another live Hermes pane runs in the same folder: which conversation is whose cannot be told. */
-  sharesFolder(id: string): boolean;
+  sharesFolder(id: string): boolean | Promise<boolean>;
+  /** Whether the drive of the pane's folder answers: a look at one that does not holds every pane up. */
+  driveAnswers?(id: string): Promise<boolean>;
   readScreen(id: string): Promise<readonly string[] | null>;
   /** The pane's program enabled bracketed paste (DECSET 2004). */
   bracketedPaste(id: string): boolean;
@@ -57,6 +59,9 @@ export interface HermesChatDeps {
   /** Tests: the database opener. */
   open?: (location: URL) => DatabaseSync;
 }
+
+/** Why a pane is not read: the drive of its folder does not answer. */
+const DRIVE_SILENT = 'drive-silent';
 
 interface Watch { clients: Set<string>; timer: ReturnType<typeof setInterval>; busy: boolean; seq: number; digest?: string; epoch?: string; ids?: Set<string> }
 
@@ -94,7 +99,9 @@ export class HermesChatService {
     // Without the launch edge a session from an earlier Hermes in this folder
     // could be taken for this one's; two Hermes panes in one folder cannot be
     // told apart at all.
-    if (!pane || launchedAt === undefined || this.deps.sharesFolder(id)) return unavailable('stale-session');
+    if (!pane || launchedAt === undefined) return unavailable('stale-session');
+    if (await this.deps.driveAnswers?.(id) === false) return unavailable(DRIVE_SILENT);
+    if (await this.deps.sharesFolder(id)) return unavailable('stale-session');
     const cwds = [...new Set([pane.cwd, realpath(pane.cwd)].filter((dir): dir is string => !!dir))];
     const db = path.join(hermesHome(pane.env), 'state.db');
     const found = withHermesDb(db, (conn) => {
@@ -243,7 +250,8 @@ export class HermesChatService {
     watch.busy = true;
     try {
       const read = await this.read(id) ?? { status: { available: false, reason: 'unavailable', agentAlive: false }, page: page([], '', false) };
-      if (this.watches.get(id) !== watch) return;
+      // What is shown stays while a drive is silent.
+      if (this.watches.get(id) !== watch || read.status.reason === DRIVE_SILENT) return;
       const digest = createHash('sha256').update(JSON.stringify([read.status, read.page])).digest('hex');
       if (digest === watch.digest) return;
       watch.digest = digest;

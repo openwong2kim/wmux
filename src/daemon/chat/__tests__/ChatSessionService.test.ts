@@ -5,6 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatSessionService } from '../ChatSessionService';
 import { BASE_CAPABILITIES, type ChatAdapter, type ChatAdapterContext } from '../adapter';
 
+const drive = vi.hoisted(() => ({ answers: true, asked: [] as unknown[][] }));
+vi.mock('../../../main/pty/networkRepo', () => ({
+  CHAT_DRIVE_PATIENCE_MS: 10_000,
+  folderAnswers: async (...args: unknown[]) => { drive.asked.push(args); return drive.answers; },
+}));
+
 const cleanup: (() => void)[] = [];
 afterEach(() => { cleanup.splice(0).reverse().forEach((fn) => fn()); });
 function fixture() {
@@ -28,6 +34,15 @@ function fixture() {
 }
 
 describe('managed chat session contract', () => {
+  it('starts no agent in a folder whose drive does not answer, and says so', async () => {
+    const f = fixture();
+    drive.answers = false;
+    cleanup.push(() => { drive.answers = true; });
+    expect(await f.service.start('pane', 'test')).toEqual({ ok: false, error: 'The drive of this folder does not answer.' });
+    // A drive that sleeps gets the time to start up.
+    expect(drive.asked).toEqual([[f.deps.pane('pane')!.cwd, 10_000]]);
+    expect(f.adapter.connect).not.toHaveBeenCalled();
+  });
   it('writes intent before dispatch and deduplicates request IDs including changed payloads', async () => {
     const f = fixture(); await f.service.start('pane', 'test');
     const dispatch = f.adapter.prompt;

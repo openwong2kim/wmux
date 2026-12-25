@@ -274,6 +274,7 @@ import { createBufferHibernation } from './BufferHibernation';
 import { RingBuffer } from './RingBuffer';
 import { readBufferDump, removeBufferDump } from './bufferDumpFile';
 import { GitContextWatcher, type Probe, type ProbeAnswer } from '../main/pty/gitContextWatch';
+import { folderAnswers } from '../main/pty/networkRepo';
 import { CommitOriginCapture } from './commitOrigin/CommitOriginCapture';
 import { CommitOriginStore } from './commitOrigin/CommitOriginStore';
 import { SHA_RE } from '../shared/commitOrigin';
@@ -340,7 +341,7 @@ import { TeammateWakes, turnEndAt } from './transcript/teammateWake';
 import { TranscriptDiscovery, DISCOVERABLE_AGENT } from './transcript/TranscriptDiscovery';
 import { admitCodexCapture, gateCodexStop } from './transcript/codexCapture';
 import { TURN_TEXT_READERS, turnIdOf } from './transcript/codexTurnText';
-import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, type CodexPaneFacts } from './transcript/codexRolloutByCwd';
+import { boundForCurrentRun, CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, type CodexPaneFacts } from './transcript/codexRolloutByCwd';
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
 import { PushSender } from './push/PushSender';
 import { RelayTransport } from './push/RelayTransport';
@@ -5401,10 +5402,13 @@ function registerRpcHandlers(
       };
     };
     codexCwdBinder = new CodexCwdBinder({
-      pane: (id) => {
+      pane: async (id) => {
         const managed = sessionManager.getSession(id);
         if (!managed || (managed.meta.state !== 'attached' && managed.meta.state !== 'detached')) return undefined;
-        const others = sessionManager.listLiveSessions().filter((s) => s.id !== id).map(paneFacts);
+        // The drives first: a look at a folder holds every pane up for as long as its drive is silent.
+        if (!(await folderAnswers(managed.meta.cwd))) return { kind: 'drive-silent' };
+        const others = await Promise.all(sessionManager.listLiveSessions().filter((s) => s.id !== id).map(paneFacts)
+          .map(async (p) => (p.codexLive && !boundForCurrentRun(p) && !(await folderAnswers(p.cwd)) ? { ...p, driveSilent: true as const } : p)));
         return describeCodexPane(paneFacts({ ...managed.meta, id }), others, managed.meta.env);
       },
       bind: (id, match) => {
@@ -5953,10 +5957,15 @@ function registerRpcHandlers(
           : undefined;
       },
       launchAt: paneAgentLaunchAt,
-      sharesFolder: (id) => {
+      sharesFolder: async (id) => {
         const cwd = realCwd(id);
-        return sessionManager.listManagedSessions().some((other) => other.meta.id !== id && liveHermes(other.meta.id) && realCwd(other.meta.id) === cwd);
+        for (const { meta } of sessionManager.listManagedSessions()) {
+          // A folder whose drive is silent is not looked at, and is not this one, which has answered.
+          if (meta.id !== id && liveHermes(meta.id) && await folderAnswers(meta.cwd) && realCwd(meta.id) === cwd) return true;
+        }
+        return false;
       },
+      driveAnswers: (id) => folderAnswers(sessionManager.getSession(id)?.meta.cwd ?? ''),
       readScreen: async (id) => {
         // Undimmed, so a dim placeholder in the prompt never reads as typed text. A cell the
         // read could not see keeps its UNKNOWN_CELL, so it never reads as an empty prompt either.

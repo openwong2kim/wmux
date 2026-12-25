@@ -134,11 +134,15 @@ export interface CodexPaneFacts {
   launchAt?: number;
   /** A Codex process runs in the pane (see codexLiveFor). */
   codexLive: boolean;
+  /** The drive of its folder does not answer. The folder is not looked at then, and is not one that has answered. */
+  driveSilent?: true;
 }
 
 export type CodexPaneDecision =
   | { kind: 'skip' }
   | { kind: 'wait' }
+  /** The drive of the pane's folder does not answer: nothing was compared. */
+  | { kind: 'drive-silent' }
   | { kind: 'refuse'; reason: 'shared-cwd' }
   | { kind: 'query'; query: CodexCwdQuery };
 
@@ -178,7 +182,7 @@ export function describeCodexPane(
   const want = canonicalDir(self.cwd);
   // A pane holding an older binding has started a new run whose rollout is not
   // bound yet; it competes for the same cwd until it is.
-  const conflict = others.some((o) => o.codexLive && !boundForCurrentRun(o) && canonicalDir(o.cwd) === want);
+  const conflict = others.some((o) => o.codexLive && !boundForCurrentRun(o) && !o.driveSilent && canonicalDir(o.cwd) === want);
   if (conflict) return { kind: 'refuse', reason: 'shared-cwd' };
   const exclude = new Set(others.flatMap((o) => (o.binding?.agent === 'codex' ? [o.binding.sessionId] : [])));
   return { kind: 'query', query: { cwd: self.cwd, notBefore: self.launchAt, ...(env ? { env } : {}), exclude } };
@@ -208,9 +212,11 @@ export function readProcessStartMs(pid: number): Promise<number | undefined> {
 
 /** Delays between attempts after the launch edge; the first runs at once. */
 export const CWD_BIND_DELAYS_MS: readonly number[] = [0, 2_000, 5_000, 15_000, 45_000];
+/** How soon the same attempt is made again while the drive of the pane is silent. */
+const DRIVE_AGAIN_MS = 5_000;
 
 export interface CodexCwdBinderDeps {
-  pane: (paneId: string) => CodexPaneDecision | undefined;
+  pane: (paneId: string) => CodexPaneDecision | undefined | Promise<CodexPaneDecision | undefined>;
   bind: (paneId: string, match: Extract<CodexCwdMatch, { ok: true }>) => void;
   log?: (level: 'info' | 'warn', message: string) => void;
   delaysMs?: readonly number[];
@@ -243,31 +249,34 @@ export class CodexCwdBinder {
     this.timers.clear();
   }
 
-  private schedule(paneId: string, attempt: number): void {
+  private schedule(paneId: string, attempt: number, delayMs?: number): void {
     const delays = this.deps.delaysMs ?? CWD_BIND_DELAYS_MS;
     if (attempt >= delays.length) {
       this.timers.delete(paneId);
       this.settled.add(paneId);
       return;
     }
-    const timer = setTimeout(() => {
-      if (this.attempt(paneId)) {
+    const timer = setTimeout(async () => {
+      let decision: CodexPaneDecision | undefined;
+      try { decision = await this.deps.pane(paneId); } catch { /* over, as for a pane that is gone */ }
+      if (this.timers.get(paneId) !== timer) return; // Reset meanwhile.
+      if (decision?.kind === 'drive-silent') {
+        this.schedule(paneId, attempt, DRIVE_AGAIN_MS);
+      } else if (this.attempt(paneId, decision)) {
         this.timers.delete(paneId);
         this.settled.add(paneId);
       } else {
         this.schedule(paneId, attempt + 1);
       }
-    }, delays[attempt]);
+    }, delayMs ?? delays[attempt]);
     timer.unref?.();
     this.timers.set(paneId, timer);
   }
 
   /** One attempt; true when the attempts for this launch are over. */
-  private attempt(paneId: string): boolean {
-    let decision: CodexPaneDecision | undefined;
-    try { decision = this.deps.pane(paneId); } catch { return true; }
+  private attempt(paneId: string, decision: CodexPaneDecision | undefined): boolean {
     if (!decision || decision.kind === 'skip') return true;
-    if (decision.kind === 'wait') return false;
+    if (decision.kind === 'wait' || decision.kind === 'drive-silent') return false;
     if (decision.kind === 'refuse') {
       this.deps.log?.('info', `[codex] cwd bind refused for ${paneId}: another live Codex pane shares its cwd`);
       return true;

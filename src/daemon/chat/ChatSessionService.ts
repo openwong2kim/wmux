@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { validStoredEvent } from './storedEvent';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { CHAT_DRIVE_PATIENCE_MS, folderAnswers } from '../../main/pty/networkRepo';
+import { DRIVE_SILENT_TEXT } from '../../shared/driveLanes';
 import type { ChatControlResult, ChatInteraction, ChatInteractionAnswer, ManagedChatStatus } from '../../shared/transcript/chatSession';
 import type { ChatSendResult, TranscriptPage, TranscriptStatus, TurnEvent } from '../../shared/transcript/turnEvents';
 import { BASE_CAPABILITIES, deadline, type ChatAdapter, type ChatProvider } from './adapter';
@@ -175,6 +177,9 @@ export class ChatSessionService {
     // Stage replay until connection + session identity have been validated.
     const replay = new Map<string, TurnEvent>(); let replayBytes = 0; let connected = false;
     try {
+      // An agent started in a folder holds every pane up for as long as its drive is silent.
+      if (!(await folderAnswers(pane.cwd, CHAT_DRIVE_PATIENCE_MS))) throw new Error(DRIVE_SILENT_TEXT);
+      if (epoch !== session.epoch) return { ok: false, error: 'Connection superseded' };
       const nativeId = await deadline(adapter.connect({ cwd: pane.cwd, env: { ...process.env, ...pane.env }, sessionId: session.saved.sessionId,
         emit: (event) => {
           if (epoch !== session.epoch) return;
