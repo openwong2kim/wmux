@@ -156,6 +156,20 @@ describe('factFromLedgerTransition', () => {
     expect(plain?.payload).toMatchObject({ summary: 'done' });
   });
 
+  it('says what kind of worker it was, without a connection\'s name; an unknown dispatch says nothing', () => {
+    const reach = (dispatch?: Record<string, unknown>) => {
+      const d = factFromLedgerTransition(transition('working', 'review_requested', (dispatch ? { dispatch: { origin: { kind: 'bot', botId: 'bot-lead1' }, ...dispatch } } : {}) as never));
+      expect(JSON.stringify(d)).not.toContain('notion');
+      return d?.payload.reach;
+    };
+    expect(reach({})).toEqual(['code']);
+    expect(reach({ preset: 'research' })).toEqual(['research']);
+    expect(reach({ preset: 'research', gatewayConnectors: ['notion'] })).toEqual(['connections']);
+    expect(reach({ connectors: ['notion'] })).toEqual(['connections', 'code']);
+    expect(reach({ preset: 'browser', browser: { kind: 'x' } })).toEqual(['web']);
+    expect([reach({ reconciled: true }), reach({ origin: { kind: 'pane' } }), reach()]).toEqual([undefined, undefined, undefined]);
+  });
+
   it('scopes to the owner workspace, keys on the task, and caps text', () => {
     const d = factFromLedgerTransition({
       ...transition('working', 'review_requested', {

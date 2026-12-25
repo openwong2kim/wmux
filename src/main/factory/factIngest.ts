@@ -26,7 +26,7 @@
 
 import type { WmuxEvent } from '../../shared/events';
 import type { Fact, FactDraft } from '../../shared/facts';
-import { taskSignedIn, type LedgerEntry, type LedgerStatus } from '../../shared/ledger';
+import { taskReach, taskSignedIn, type LedgerEntry, type LedgerStatus } from '../../shared/ledger';
 import type { LedgerTransition } from '../../daemon/ledger/TaskLedger';
 import type { PrVerdictRecord } from '../../shared/prVerdict';
 import type { MergeEffect } from '../../shared/moaDecision';
@@ -115,6 +115,7 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
   else return null;
   const e = t.entry;
   const botId = botOrigin(e);
+  const reach = taskReach(e);
   return {
     kind,
     at: e.updatedAt,
@@ -127,6 +128,8 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
       status: t.to,
       from: t.from,
       by: t.by.kind,
+      // The kinds only: other bots read this fact, so no connection's name.
+      ...(reach ? { reach } : {}),
       // A signed-in task's summary is what its worker read with the owner's
       // sign-in: it reaches its bot in that bot's own wake (the task's row),
       // never a fact every reader of the log, or a card, could carry on.
