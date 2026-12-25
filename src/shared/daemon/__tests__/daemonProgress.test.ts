@@ -41,6 +41,25 @@ describe('DaemonProgressTracker', () => {
     expect(t.observe(42, at(200), 40_000)).toBe('stalled');
   });
 
+  it('while a drive it may be waiting for is silent it is waiting, and has the whole budget once the drive answers', () => {
+    const t = new DaemonProgressTracker(cfg);
+    const silent = { ...at(500), silentDrive: true };
+    t.observe(42, silent, 0);
+    for (let s = 10; s <= 300; s += 10) expect(t.observe(42, silent, s * 1000)).toBe('waiting');
+    expect(t.observe(42, at(500), 310_000)).toBe('progressing');
+    expect(t.observe(42, at(500), 329_000)).toBe('progressing');
+    expect(t.observe(42, at(500), 330_000)).toBe('stalled');
+  });
+
+  it('a silent drive holds it no longer than the cap, and never one whose process is gone', () => {
+    const t = new DaemonProgressTracker(cfg);
+    const silent = { ...at(500), silentDrive: true };
+    t.observe(42, silent, 0);
+    expect(t.observe(42, silent, 15 * 60_000 - 1)).toBe('waiting');
+    expect(t.observe(42, silent, 15 * 60_000)).toBe('stalled');
+    expect(t.observe(42, { ...silent, alive: false }, 15 * 60_000 + 1)).toBe('gone');
+  });
+
   it('past the cap a daemon is stalled even while it burns CPU', () => {
     const t = new DaemonProgressTracker(cfg);
     t.observe(42, at(0), 0);
