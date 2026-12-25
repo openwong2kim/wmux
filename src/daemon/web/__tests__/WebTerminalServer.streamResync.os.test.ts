@@ -10,6 +10,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { WebTerminalServer, PANE_STREAM_RESYNC_BYTES } from '../WebTerminalServer';
 import { RingBuffer } from '../../RingBuffer';
 import type { DaemonSessionManager } from '../../DaemonSessionManager';
@@ -73,14 +74,14 @@ function paneWrites(text: string): void {
 }
 
 /** Open the pane stream on a raw socket; `received` collects everything read. */
-async function openStream(token: string, port: number): Promise<{ socket: net.Socket; received: () => string }> {
+async function openStream(token: string, port: number, query = ''): Promise<{ socket: net.Socket; received: () => string }> {
   const socket = net.connect(port, '127.0.0.1');
   let buf = '';
   socket.setEncoding('utf8');
   socket.on('data', (c: string) => { buf += c; });
   await new Promise<void>((r) => socket.once('connect', () => r()));
-  socket.write(`GET /api/stream?session=s1&token=${encodeURIComponent(token)} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n`);
-  await expect.poll(() => buf.includes('event: snapshot'), { timeout: 10_000 }).toBe(true);
+  socket.write(`GET /api/stream?session=s1&token=${encodeURIComponent(token)}${query} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n`);
+  await expect.poll(() => /event: z?snapshot/.test(buf), { timeout: 10_000 }).toBe(true);
   return { socket, received: () => buf };
 }
 
@@ -186,5 +187,60 @@ describe('pane stream with a viewer that stops reading', () => {
     expect(lastSnapshot).toBeGreaterThan(0);
     expect(exit).toBeGreaterThan(lastSnapshot);
     expect(decode(events[lastSnapshot].data)).toContain('last words');
+  }, 60_000);
+});
+
+describe('pane stream frames', () => {
+  const bytesOf = (e: SseEvent): Buffer => {
+    const raw = Buffer.from(e.data, 'base64');
+    return e.event.startsWith('z') ? zlib.inflateRawSync(raw) : raw;
+  };
+  const isPaneBytes = (e: SseEvent): boolean => /^z?(data|snapshot)$/.test(e.event);
+
+  it('a viewer that asks for compression gets every byte in order, in fewer; one that does not sees only the plain events', async () => {
+    const info = await server.start({ port: 0, host: '127.0.0.1', allowInput: false, allowUpload: false });
+    paneWrites('before\r\n'.repeat(300));
+    const plain = await openStream(info.token as string, info.port as number);
+    const packed = await openStream(info.token as string, info.port as number, '&z=1');
+    let expected = 'before\r\n'.repeat(300);
+    for (let i = 0; i < 2000; i++) {
+      const line = `\x1b[32m[build]\x1b[0m line ${i} src/module/${i % 97}/file.ts compiled\r\n`;
+      expected += line;
+      paneWrites(line);
+      if (i % 20 === 0) await tick();
+    }
+    bridge.emit('exit');
+    for (const viewer of [plain, packed]) {
+      await expect.poll(() => viewer.received().includes('event: exit'), { timeout: 10_000 }).toBe(true);
+      const events = parseSse(viewer.received());
+      expect(Buffer.concat(events.filter(isPaneBytes).map(bytesOf)).toString()).toBe(expected);
+      expect(events.at(-1)?.event).toBe('exit');
+    }
+    const plainEvents = parseSse(plain.received());
+    expect(plainEvents.some((e) => e.event.startsWith('z'))).toBe(false);
+    // Batched: far fewer frames than the pane had writes.
+    expect(plainEvents.length).toBeLessThan(1000);
+    expect(packed.received().length).toBeLessThan(plain.received().length / 2);
+    plain.socket.destroy();
+    packed.socket.destroy();
+  }, 60_000);
+
+  it('a resize goes out after the output it follows', async () => {
+    const info = await server.start({ port: 0, host: '127.0.0.1', allowInput: false, allowUpload: false });
+    const { socket, received } = await openStream(info.token as string, info.port as number);
+    bridge.emit('resize');
+    const until = Date.now() + 5_000;
+    let n = 0;
+    while (!received().includes('"resize":true') && Date.now() < until) {
+      paneWrites(`n${n++};`);
+      await tick();
+    }
+    const events = parseSse(received());
+    const at = events.findIndex((e) => e.data.includes('"resize":true'));
+    expect(at).toBeGreaterThan(0);
+    const before = Buffer.concat(events.slice(0, at).filter(isPaneBytes).map(bytesOf)).toString();
+    const all = Array.from({ length: n }, (_, i) => `n${i};`).join('');
+    expect(all.startsWith(before)).toBe(true);
+    socket.destroy();
   }, 60_000);
 });

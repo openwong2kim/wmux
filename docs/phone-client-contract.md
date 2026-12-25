@@ -175,6 +175,33 @@ comments carry no event; ignore them.
 | `exit` | `1` |
 | `agent.liveness` | `{sessionId, state, agent, at}` — what this pane's agent is doing right now |
 
+**Compressed frames (`&z=1`, optional).** A client that can inflate raw deflate
+adds `z=1` to the URL. The server then sends `snapshot` and `data` frames of
+1 KB or more under two other names, and everything else unchanged:
+
+| Event | Data |
+| --- | --- |
+| `zsnapshot` | base64 of a raw deflate stream (RFC 1951) of what `snapshot` carries |
+| `zdata` | the same for `data` |
+
+- Each frame is a complete deflate stream. Nothing carries over from the frame
+  before, so a client needs no state and may inflate frames in parallel, as long
+  as it handles them in order: plain and compressed frames mix freely.
+- Inflated, one `zdata` is at most 64 KB. A server that predates `z` ignores it
+  and sends only the plain events, so handle both. Without `z` nothing changes.
+- A character can be split between two frames, as between two `data` frames.
+- **Why frames are compressed one at a time, and small ones not at all.** The
+  size of compressed text reveals repetition. A pane prints secrets next to text
+  other people wrote, and a dictionary shared by the whole stream would let
+  someone who sees the encrypted traffic's sizes test guesses against a secret
+  printed long before (CRIME, BREACH). A frame here says something only about
+  output of the same few milliseconds, and typing and prompts are sent as they
+  are. A client that wants no part of the rest leaves `z` out. Do not put gzip
+  on `/api/stream` in a proxy.
+
+Live output is **batched** for every client: the first bytes after a quiet
+12 ms go out at once, what follows within that time goes out as one frame.
+
 The first paint is **capped**, and never cut mid-character or mid-escape. When
 `truncated` is true, `omittedBytes` says how much history is above — surface it
 rather than pretending the buffer starts there.

@@ -44,6 +44,7 @@ import {
   STALE_REPLAY_DISPLAY_RESETS,
   staleReplayResetLevel,
 } from '../../shared/terminal/staleReplayModeReset';
+import { PANE_STREAM_COMPRESS_QUERY, canInflateFrames, createFrameOrder } from '../../shared/terminal/paneStreamFrames';
 import { isFocusReport } from './viewerParser';
 import { FOLDER_TRUST_LAUNCH_REFUSAL } from '../../shared/folderTrustWording';
 import { isRefused, requestInitFor, type WebCredential } from './webCredential';
@@ -250,7 +251,7 @@ export function createWebPty(deps: WebPtyDeps) {
   };
 
   const streamUrl = (ptyId: string): string => {
-    const base = `/api/stream?session=${encodeURIComponent(ptyId)}`;
+    const base = `/api/stream?session=${encodeURIComponent(ptyId)}${canInflateFrames() ? PANE_STREAM_COMPRESS_QUERY : ''}`;
     switch (credential.kind) {
       // A device credential is durable: it never goes into a URL.
       case 'device': return `${base}&ticket=${encodeURIComponent(ticket)}`;
@@ -320,7 +321,27 @@ export function createWebPty(deps: WebPtyDeps) {
       const es = createEventSource(streamUrl(ptyId));
       stream.es = es;
       let snapshotGate: SnapshotGate | undefined;
-      es.addEventListener('meta', (ev) => {
+      // Compressed frames inflate asynchronously; every frame keeps its turn.
+      const order = createFrameOrder((err) => {
+        if (!current()) return;
+        console.error('[wmux web] pane stream frame', err);
+        try { es.close(); } catch { /* closed */ }
+        streamFailed(ptyId, stream);
+      });
+      const onBytes = (event: 'snapshot' | 'data', take: (bytes: Uint8Array) => void) => {
+        const read = (ev: MessageEvent): Uint8Array | null => {
+          try { return b64ToBytes(String(ev.data)); } catch { return null; }
+        };
+        es.addEventListener(event, (ev) => {
+          const bytes = read(ev);
+          if (bytes) order.run(() => { if (current()) take(bytes); });
+        });
+        es.addEventListener(`z${event}`, (ev) => {
+          const bytes = read(ev);
+          if (bytes) order.inflate(bytes, (inflated) => { if (current()) take(inflated); });
+        });
+      };
+      es.addEventListener('meta', (ev) => order.run(() => {
         if (!current()) return;
         let meta: Record<string, unknown>;
         try { meta = JSON.parse(String(ev.data)) as Record<string, unknown>; } catch { return; }
@@ -339,11 +360,8 @@ export function createWebPty(deps: WebPtyDeps) {
             ...(typeof meta.resumeAgent === 'string' ? { resumeAgent: meta.resumeAgent } : {}),
           };
         }
-      });
-      es.addEventListener('snapshot', (ev) => {
-        if (!current()) return;
-        let bytes: Uint8Array;
-        try { bytes = b64ToBytes(String(ev.data)); } catch { return; }
+      }));
+      onBytes('snapshot', (bytes) => {
         failures.delete(ptyId);
         // The snapshot starts the stream over; live bytes continue it through
         // the same decoder, so a character split across the boundary survives.
@@ -354,10 +372,7 @@ export function createWebPty(deps: WebPtyDeps) {
         emitData(ptyId, RIS + stream.decoder.decode(bytes, { stream: true }) + snapshotTail(snapshotGate), true);
         for (const l of [...flushListeners]) l(ptyId, bytes.length);
       });
-      es.addEventListener('data', (ev) => {
-        if (!current()) return;
-        let bytes: Uint8Array;
-        try { bytes = b64ToBytes(String(ev.data)); } catch { return; }
+      onBytes('data', (bytes) => {
         const text = stream.decoder.decode(bytes, { stream: true });
         if (text) emitData(ptyId, text, false);
       });

@@ -1513,15 +1513,34 @@
   // broadcasts critical/notify to every connected client, so binding it on all
   // four tiles would show four copies of the same alert.
   function openStream(sessionId, sink) {
-    var src = new EventSource(streamUrl('/api/stream?session=' + encodeURIComponent(sessionId)));
+    // Compressed frames (src/shared/terminal/paneStreamFrames.ts) where this
+    // browser can inflate them. Inflating is asynchronous, so every pane event
+    // goes through `order`; frames of a stream closed meanwhile are dropped.
+    var shared = window.wmuxTerminalShared;
+    var order = shared && shared.canInflateFrames && shared.canInflateFrames()
+      ? shared.createFrameOrder(function (err) { console.error('[wmux] pane stream frame', err); })
+      : null;
+    var src = new EventSource(streamUrl('/api/stream?session=' + encodeURIComponent(sessionId) + (order ? shared.PANE_STREAM_COMPRESS_QUERY : '')));
+    function inOrder(handle) {
+      var live = function () { if (src.readyState !== 2) handle(); };
+      if (order) order.run(live); else handle();
+    }
+    function onBytes(event, take) {
+      src.addEventListener(event, function (e) { inOrder(function () { take(b64ToBytes(e.data)); }); });
+      if (order) {
+        src.addEventListener('z' + event, function (e) {
+          order.inflate(b64ToBytes(e.data), function (bytes) { if (src.readyState !== 2) take(bytes); });
+        });
+      }
+    }
     src.addEventListener('meta', function (e) {
       var m;
       try { m = JSON.parse(e.data); } catch (err) { return; }
-      if (sink.meta) sink.meta(m);
+      inOrder(function () { if (sink.meta) sink.meta(m); });
     });
-    src.addEventListener('snapshot', function (e) { if (sink.snapshot) sink.snapshot(b64ToBytes(e.data)); });
-    src.addEventListener('data', function (e) { if (sink.data) sink.data(b64ToBytes(e.data)); });
-    src.addEventListener('exit', function () { if (sink.exit) sink.exit(); });
+    onBytes('snapshot', function (bytes) { if (sink.snapshot) sink.snapshot(bytes); });
+    onBytes('data', function (bytes) { if (sink.data) sink.data(bytes); });
+    src.addEventListener('exit', function () { inOrder(function () { if (sink.exit) sink.exit(); }); });
     if (sink.attention) {
       src.addEventListener('critical', function (e) { handleAttention('critical', e.data); });
       src.addEventListener('notify', function (e) { handleAttention('notify', e.data); });

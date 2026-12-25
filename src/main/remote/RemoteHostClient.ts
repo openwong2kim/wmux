@@ -22,6 +22,7 @@
 // session this client mints (see the method's own doc comment).
 
 import * as crypto from 'crypto';
+import * as zlib from 'zlib';
 import type {
   RemoteErrorReason,
   RemoteHost,
@@ -31,6 +32,7 @@ import type {
 } from '../../shared/remoteHosts';
 import { isRemoteAgentStatus, parseRemoteResumeInfo } from '../../shared/remoteHosts';
 import { isAgentSlug } from '../../shared/agentIdentity';
+import { PANE_STREAM_COMPRESS_QUERY } from '../../shared/terminal/paneStreamFrames';
 import { isCredentialSafeOriginString } from '../../shared/remotePairInput';
 import {
   REMOTE_LIMITS,
@@ -378,6 +380,9 @@ class ViewerStalledError extends Error {
     this.name = 'ViewerStalledError';
   }
 }
+
+/** The most one compressed frame may inflate to: the size of an uncompressed frame this side takes. */
+const MAX_INFLATED_FRAME_BYTES = REMOTE_LIMITS.streamBufferBytes;
 
 /** The pane stream sent a frame over REMOTE_LIMITS.streamBufferBytes. */
 class StreamFrameTooLargeError extends Error {
@@ -907,7 +912,8 @@ export class RemoteHostClient implements RemotePaneEvents {
     let res: Response;
     try {
       res = await this.fetchImpl(
-        `${this.host.origin}/api/stream?session=${encodeURIComponent(attachment.sessionId)}`,
+        // z=1: this side reads compressed frames. An older host ignores it.
+        `${this.host.origin}/api/stream?session=${encodeURIComponent(attachment.sessionId)}${PANE_STREAM_COMPRESS_QUERY}`,
         // No timeout here — the SSE stream is long-lived by design. Still
         // refuse a redirect on this Bearer-credentialed request, same as
         // listWorkspaces/write.
@@ -996,6 +1002,10 @@ export class RemoteHostClient implements RemotePaneEvents {
           throw new ViewerStalledError();
         }
       }
+    } catch (err) {
+      // A frame that could not be read ends this connection, not only its reader.
+      await reader.cancel().catch(() => { /* already closed */ });
+      throw err;
     } finally {
       reader.releaseLock();
     }
@@ -1021,7 +1031,18 @@ export class RemoteHostClient implements RemotePaneEvents {
   }
 
   private dispatchFrame(attachment: Attachment, event: string, data: string): void {
-
+    if (event === 'zdata' || event === 'zsnapshot') {
+      let inflated: Buffer;
+      try {
+        inflated = zlib.inflateRawSync(Buffer.from(data, 'base64'), { maxOutputLength: MAX_INFLATED_FRAME_BYTES });
+      } catch {
+        // Not a frame this host writes: the rest of the stream cannot be trusted
+        // to continue the screen, so start over.
+        throw new Error('the host sent a compressed frame that does not inflate');
+      }
+      this.dispatchFrame(attachment, event.slice(1), inflated.toString('base64'));
+      return;
+    }
     switch (event) {
       case 'meta': {
         let raw: unknown;

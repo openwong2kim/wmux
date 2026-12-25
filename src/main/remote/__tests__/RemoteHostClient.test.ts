@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as zlib from 'node:zlib';
 import { resumeGrammarFor } from '../../../shared/agentResume';
 import { RemoteHostClient } from '../RemoteHostClient';
 import type { RemoteHost } from '../../../shared/remoteHosts';
+import { REMOTE_LIMITS } from '../../../shared/remoteLimits';
+import { encodeStreamFrame } from '../../../daemon/web/paneStreamSender';
 
 function makeHost(overrides: Partial<RemoteHost> = {}): RemoteHost {
   return {
@@ -423,11 +426,40 @@ describe('RemoteHostClient', () => {
       }, { timeout: 5_000 });
 
       const [url, init] = fetchImpl.mock.calls[0];
-      expect(url).toBe(`${host.origin}/api/stream?session=sess-1`);
+      expect(url).toBe(`${host.origin}/api/stream?session=sess-1&z=1`);
       expect((init?.headers as Record<string, string>)?.Authorization).toBe(`Bearer ${host.token}`);
       // M2 — credentialed request, never follow a redirect. No timeout here
       // (long-lived by design) — the abort signal is the attach controller.
       expect(init?.redirect).toBe('error');
+    });
+
+    it('reads compressed frames as the plain ones they stand for, in order', async () => {
+      const snapshot = Buffer.from('screen '.repeat(400));
+      const live = Buffer.from('built ok\r\n'.repeat(300));
+      const wire = [encodeStreamFrame('snapshot', snapshot, true), encodeStreamFrame('data', live, true), encodeStreamFrame('data', Buffer.from('$ '), true)];
+      expect(wire.map((f) => f.event)).toEqual(['zsnapshot', 'zdata', 'data']);
+      const body = `event: meta\ndata: {"cols":80,"rows":24}\n\n${wire.map((f) => `event: ${f.event}\ndata: ${f.data}\n\n`).join('')}`;
+      const client = new RemoteHostClient(host, vi.fn(async () => sseResponse([body])) as unknown as typeof fetch);
+      const received: string[] = [];
+      client.onMeta((e) => received.push(Buffer.from(e.snapshotB64, 'base64').toString()));
+      client.onData((e) => received.push(Buffer.from(e.dataB64, 'base64').toString()));
+      client.attach('sess-1');
+      await vi.waitFor(() => expect(received).toEqual([snapshot.toString(), live.toString(), '$ ']), { timeout: 5_000 });
+      client.detachAll();
+    });
+
+    it('starts over on a compressed frame that does not inflate, or inflates past the frame limit', async () => {
+      const bomb = zlib.deflateRawSync(Buffer.alloc(REMOTE_LIMITS.streamBufferBytes + 1)).toString('base64');
+      for (const data of ['AAAA', bomb]) {
+        const fetchImpl = vi.fn(async () => sseResponse([`event: meta\ndata: {"cols":80,"rows":24}\n\nevent: zdata\ndata: ${data}\n\nevent: data\ndata: aGVsbG8=\n\n`]));
+        const client = new RemoteHostClient(host, fetchImpl as unknown as typeof fetch);
+        const received: string[] = [];
+        client.onData((e) => received.push(e.dataB64));
+        client.attach('sess-1');
+        await vi.waitFor(() => expect(fetchImpl.mock.calls.length).toBeGreaterThan(1), { timeout: 10_000 });
+        client.detachAll();
+        expect(received).toEqual([]);
+      }
     });
 
     // ── geometry-only frames ─────────────────────────────────────────────
