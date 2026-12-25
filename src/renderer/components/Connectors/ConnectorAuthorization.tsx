@@ -17,7 +17,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
   const [client, setClient] = useState(() => initialOAuthClient(endpoint));
   // Ask for the rights to change things too (null: as the stored sign-in).
   const [changes, setChanges] = useState<boolean | null>(null);
-  const [held, setHeld] = useState<Pick<ConnectorOAuthResult, 'wider' | 'widerMore' | 'older' | 'changes'>>({});
+  const [held, setHeld] = useState<Pick<ConnectorOAuthResult, 'wider' | 'widerMore' | 'older' | 'changes' | 'ended' | 'page'>>({});
   const service = connectorServiceAt(endpoint);
   const canNarrow = !!service?.readScopes && !service.readsOnly;
   const askChanges = canNarrow && (changes ?? held.changes === true);
@@ -27,7 +27,7 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
   const reported = useRef(false);
   const authorizedCallback = useRef(onAuthorized);
   authorizedCallback.current = onAuthorized;
-  const show = (r: ConnectorOAuthResult) => { setStatus(r.status); setConsent(r.consent); if (r.status === 'authorized' || r.status === 'expired' || r.status === 'signed-out') setHeld({ wider: r.wider, widerMore: r.widerMore, older: r.older, changes: r.changes }); };
+  const show = (r: ConnectorOAuthResult) => { setStatus(r.status); setConsent(r.consent); if (r.status === 'authorized' || r.status === 'expired' || r.status === 'signed-out') setHeld({ wider: r.wider, widerMore: r.widerMore, older: r.older, changes: r.changes, ended: r.ended, page: r.page }); };
   useEffect(() => {
     if (status === 'authorized' && !reported.current) { reported.current = true; authorizedCallback.current?.(); }
     if (status !== 'authorized') reported.current = false;
@@ -46,18 +46,23 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
     return () => { alive = false; generation.current++; };
   }, [id, fingerprint, statusRefresh]);
   useEffect(() => {
-    if (status !== 'authorizing') return;
+    // `asking`: the service has not said yet whether it ended the access.
+    const asking = status === 'signed-out' && held.ended === 'asking';
+    if (status !== 'authorizing' && !asking) return;
     let alive = true;
     const attempt = generation.current;
     const timer = setInterval(() => {
-      void window.electronAPI?.connectorOAuth?.action('status', id).then((r) => { if (alive && generation.current === attempt && settledAttempt.current !== attempt && r.status !== 'authorizing') { show(r); } }).catch(() => undefined);
+      void window.electronAPI?.connectorOAuth?.action('status', id).then((r) => { if (alive && generation.current === attempt && (asking || settledAttempt.current !== attempt) && r.status !== 'authorizing' && !(asking && r.ended === 'asking')) { show(r); } }).catch(() => undefined);
     }, 2000);
     return () => { alive = false; clearInterval(timer); };
-  }, [id, status]);
+  }, [id, status, held.ended]);
   const action = async (value: ConnectorOAuthAction) => {
     const supplied = value === 'connect' && manual ? parseConnectorOAuthClient(client) : undefined;
     if (value === 'connect' && manual && !supplied) { setStatus('failed'); return; }
     const attempt = value === 'approve' ? generation.current : ++generation.current;
+    if (value === 'connect') setHeld(({ ended: _gone, page: _page, ...rest }) => rest);
+    // Disconnect in the catalog is no reason to sign in again there.
+    if (value === 'disconnect') started.current = true;
     onChange();
     if (value === 'connect') setStatus('authorizing');
     try {
@@ -85,6 +90,10 @@ export default function ConnectorAuthorization({ id, fingerprint, onChange, endp
       {manual && <OAuthClientFields value={client} onChange={setClient} />}
     </details>}
     <span role="status">{t(`connectors.oauth.${status}`)}</span>
+    {held.ended && status === 'signed-out' && <div className="flex w-full flex-wrap items-center gap-2">
+      <p className="m-0" data-testid="connector-ended">{t(`connectors.oauth.ended.${held.ended}`)}</p>
+      {(held.ended === 'unconfirmed' || held.ended === 'shared') && held.page && <Button data-testid="connector-access-page" onClick={() => void window.electronAPI?.shell?.openExternal(held.page as string).catch(() => undefined)}>{t('connectors.oauth.accessPage')}</Button>}
+    </div>}
     {!!held.wider?.length && (status === 'authorized' || status === 'expired') && <p className="w-full break-words" data-testid="connector-wider">{t(held.widerMore ? 'connectors.oauth.widerMore' : 'connectors.oauth.wider', { rights: held.wider.join(', '), count: held.widerMore ?? 0 })}</p>}
     {held.older && (status === 'authorized' || status === 'expired') && <p className="w-full" data-testid="connector-older">{t('connectors.oauth.older')}</p>}
     {canNarrow && (!autoStart || held.changes) && status !== 'authorizing' && status !== 'confirm' && <label className="flex w-full cursor-pointer items-center gap-2"><Checkbox data-testid="connector-changes" aria-label={t('connectors.oauth.changes')} checked={askChanges} onCheckedChange={setChanges} />{t('connectors.oauth.changes')}</label>}

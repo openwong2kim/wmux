@@ -136,3 +136,22 @@ it('from the catalog, a sign-in that allows changes is renewed only after the ow
   await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === en['connectors.oauth.signIn'])!.click());
   expect(action).toHaveBeenLastCalledWith('connect', 'con-12345678');
 });
+it('shows a disconnected account as gone, then what the service said, with its page; and signs in nobody from the catalog', async () => {
+  vi.useFakeTimers();
+  try {
+    let ended: ConnectorOAuthResult['ended'] = undefined;
+    const action = vi.fn(async (value: string): Promise<ConnectorOAuthResult> => { if (value === 'disconnect') ended = 'asking'; return ended ? { status: 'signed-out', ended, page: 'https://service.example/apps' } : { status: 'authorized' }; });
+    vi.stubGlobal('electronAPI', { connectorOAuth: { action } });
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(<ConnectorAuthorization id="con-12345678" fingerprint="one" endpoint="https://mcp.linear.app/mcp" autoStart onChange={() => undefined} />));
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === en['connectors.oauth.disconnect'])!.click());
+    const line = () => host.querySelector('[data-testid="connector-ended"]')?.textContent;
+    expect(line()).toBe(en['connectors.oauth.ended.asking']);
+    expect(host.querySelector('[data-testid="connector-access-page"]')).toBeNull();
+    ended = 'unconfirmed';
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(line()).toBe(en['connectors.oauth.ended.unconfirmed']);
+    expect(host.querySelector('[data-testid="connector-access-page"]')).not.toBeNull();
+    expect(action.mock.calls.some(([v]) => v === 'connect')).toBe(false);
+  } finally { vi.useRealTimers(); }
+});

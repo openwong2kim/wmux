@@ -82,6 +82,7 @@ import {
   isRoomWorkspaceId,
   oneLine,
   resolveRoomPorts,
+  routineRunNow,
   runningWake,
   runningWakeThread,
   sanitizeRefs,
@@ -385,6 +386,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
     const asked = cardMarksOf(bot.botId);
+    const routineRun = routineRunNow(bot.botId) ?? null;
     const turn = sourcesTurn(bot.botId);
     const clientPostId = p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
@@ -426,6 +428,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       ...(sources ? { sources } : {}),
       origin: fromGuest ? 'guest' as const : 'clean' as const,
       marks: cardMarksAfter(bot.botId, asked) ?? null,
+      routineRun,
       ...(groupTurn ? { groupTurn: true as const } : {}),
     });
     // Copies no card took (a refused post, or one that found its card) go.

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { clearSources, noteSearchResults, placeSources } from '../botWeb';
 import { ROOM_FILE_RETAIN_MS, RoomFileStore, isWin32UnsafeName, namesWin32Stream, parseRoomFiles, roomFileMediaType, roomFileName, strictlyInside } from '../roomFiles';
-import { RoomWriter, setGuestTurnProbe } from '../roomWriter';
+import { RoomWriter, setGuestTurnProbe, setRoutineRunProbe } from '../roomWriter';
 import { botFileRoots, handleRoomPost, type BotFileRoots, type RoomHandlerDeps } from '../../pipe/handlers/room.rpc';
 import { __resetBotFileRecordsForTesting, getBotFileRecords } from '../botFileRecords';
 import { __resetConversationMarksForTesting, setConversationMarkSaver, startConversation } from '../conversationMarks';
@@ -325,6 +325,25 @@ describe('room_post files', () => {
     } finally {
       __resetConversationMarksForTesting();
       __resetBotFileRecordsForTesting();
+    }
+  });
+
+  it('a card with files belongs to the routine\'s run its post began in, not to the one running when the copy is done', async () => {
+    let now: { routineId: string; wakeId: string; title: string } | null = null;
+    const s = postSetup();
+    write(path.join(repo(), 'a.md'));
+    const post = (clientPostId: string, before: typeof now, after: typeof now) => {
+      now = before;
+      return handleRoomPost({ kind: 'report', title: 'All quiet', clientPostId, files: ['a.md'] }, AS_BOT, { ...s.deps, fileRoots: async () => { now = after; return { roots: [repo()], base: repo() }; } }) as Promise<{ ok: true; card: RoomCard }>;
+    };
+    const [morning, evening] = [{ routineId: 'r1', wakeId: 'w1', title: 'Morning' }, { routineId: 'r2', wakeId: 'w2', title: 'Evening' }];
+    setRoutineRunProbe(() => now);
+    try {
+      expect(s.writer.get(WS, (await post('r-1', morning, evening)).card.id)?.routineRun).toEqual(morning);
+      expect(s.writer.get(WS, (await post('r-2', morning, null)).card.id)?.routineRun).toEqual(morning);
+      expect(s.writer.get(WS, (await post('r-3', null, evening)).card.id)).not.toHaveProperty('routineRun');
+    } finally {
+      setRoutineRunProbe(null);
     }
   });
 
