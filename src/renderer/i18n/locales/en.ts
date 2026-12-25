@@ -2967,6 +2967,8 @@ export const en = {
   'room.folderChange.undoHint': "Until {until}. Moves go back, new files go to the Trash. A file changed since stays where it is.",
   'room.folderChange.undoHintTrash': "Until {until}. Moves go back, and files in the Trash come back while they are still there; new files go to the Trash. A file changed since stays where it is.",
   'room.folderChange.toTrash': "to the Trash",
+  'room.folderChange.unseen': "Gone from its place. wmux may not look into the Trash, so it keeps a copy for Undo.",
+  'room.folderChange.synced': "This folder looks synced or shared: what goes to the Trash here goes on the other devices and for the other people too.",
   'room.folderChange.countTrash': "To the Trash: {count}",
   'room.folderChange.gone': "This change is no longer kept. What was done stays.",
   'room.folderChange.failed': "That did not work. Try again.",

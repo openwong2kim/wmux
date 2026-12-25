@@ -400,7 +400,7 @@ describe('the owner\'s own save', () => {
 
   it.each([['with links', ''], ['without links', NO_LINKS]])('over a new file that an Undo copies out is never lost (%s)', async (_n, more) => {
     const to = path.join(docs, 'n.txt');
-    for (let k = -1; k < 8; k++) {
+    for (let k = -1; k < 10; k++) {
       const c = make({ trash: async () => { throw new Error('no Trash'); }, open: scripted('const at=()=>{};', more) });
       const v = await proposed(c, [{ put: put(path.join(work, 'n.txt'), 'n'), to }]);
       await c.approve(v.id, v.hash);
@@ -412,7 +412,8 @@ describe('the owner\'s own save', () => {
       await again.load();
       await again.putBack(v.id);
       await free(again);
-      expect(tree(), `${k}`).toEqual(k === 0 ? {} : { 'Documents/n.txt': 'newer' });
+      // The first two are at the copy that is kept, before anybody saved.
+      expect(tree(), `${k}`).toEqual(k >= 0 && k <= 2 ? {} : { 'Documents/n.txt': 'newer' });
       for (const d of [docs, path.join(dir, 'data')]) { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); }
       records = new BotFileRecords(path.join(dir, 'data'));
     }
@@ -637,12 +638,12 @@ describe('at work', () => {
 
   /** A Trash that gives what goes there a name of its own, as systems do, and
    *  the process looking for it there. */
-  const withTrash = (over: Partial<FolderChangeDeps> = {}, at = 'const at=()=>{};') => {
+  const withTrash = (over: Partial<FolderChangeDeps> = {}, at = 'const at=()=>{};', more = (script: string) => script) => {
     const bin = path.join(dir, 'Trash');
     fs.mkdirSync(bin, { recursive: true });
-    const script = APPLIER_SCRIPT.replace('const at=()=>{};', () => at).replace('of trashes(q.from)', () => `of [${JSON.stringify(bin)}]`);
+    const script = more(APPLIER_SCRIPT.replace('const at=()=>{};', () => at).replace('of trashes(q.to)', () => `of [${JSON.stringify(bin)}]`));
     if (!script.includes(JSON.stringify(bin))) throw new Error('the process does not look into the test\'s Trash');
-    const c = make({ open: ((id: string) => openApplier(id, script)) as typeof openApplier, trash: async (p) => { trashed.push(path.basename(p)); fs.renameSync(p, path.join(bin, `${path.parse(p).name} 2${path.extname(p)}`)); }, ...over });
+    const c = make({ trashHere: true, open: ((id: string) => openApplier(id, script)) as typeof openApplier, trash: async (p) => { trashed.push(path.basename(p)); fs.renameSync(p, path.join(bin, `${path.parse(p).name} 2${path.extname(p)}`)); }, ...over });
     return { c, bin };
   };
 
@@ -652,7 +653,7 @@ describe('at work', () => {
     put(path.join(down, 'keep.txt'), 'keep');
     const start = tree();
     const v = await proposed(c, [{ trash: old }, { move: path.join(down, 'keep.txt'), to: path.join(docs, 'keep.txt') }]);
-    expect(v.steps[0]).toMatchObject({ op: 'trash', from: old, to: old, size: 3, runs: false, done: false });
+    expect(v.steps[1]).toMatchObject({ op: 'trash', from: old, to: old, size: 3, runs: false, done: false });
     expect([tree(), trashed]).toEqual([start, []]);
     expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied' } });
     expect([tree(), trashed, fs.readdirSync(bin)]).toEqual([{ 'Documents/keep.txt': 'keep' }, ['old.txt'], ['old 2.txt']]);
@@ -693,6 +694,83 @@ describe('at work', () => {
     await free(c);
     expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
     expect(tree()).toEqual({ 'Downloads/a.txt': 'a' });
+  });
+
+  /** The Trash may not be looked into, as without Full Disk Access. */
+  const closed = (script: string) => `const F=require('fs');for(const k of ['readdirSync','lstatSync']){const f=F[k];F[k]=(p,...a)=>{if(String(p).includes(${JSON.stringify(path.join(dir, 'Trash')).slice(0, -1)}")){const e=new Error('no');e.code='EPERM';throw e}return f(p,...a)}};${script}`;
+  const copies = (id: string) => { try { return fs.readdirSync(path.join(dir, 'data', 'factory', 'folder-changes', id, 'old')); } catch { return []; } };
+
+  it('a file the system deletes instead, saying all went well, is put back; so is a new file that is undone', async () => {
+    const { c } = withTrash({ trash: async (p) => { trashed.push(path.basename(p)); fs.unlinkSync(p); } });
+    const file = put(path.join(down, 'big.iso'), 'big');
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('nothing was deleted') } });
+    expect([trashed, tree(), copies(v.id)]).toEqual([['big.iso'], { 'Downloads/big.iso': 'big' }, []]);
+    await free(c);
+    await c.putBack(v.id);
+    await free(c);
+    const w = await proposed(c, [{ put: put(path.join(work, 'n.txt'), 'new'), to: path.join(docs, 'n.txt') }]);
+    await c.approve(w.id, w.hash);
+    await free(c);
+    fs.unlinkSync(path.join(work, 'n.txt'));
+    expect(await c.putBack(w.id)).toMatchObject({ change: { state: 'undone' } });
+    expect([tree(), fs.readdirSync(work).map((n) => fs.readFileSync(path.join(work, n), 'utf8'))]).toEqual([{ 'Downloads/big.iso': 'big' }, ['new']]);
+  });
+
+  it('a Trash that may not be looked into: the card does not claim it is there, and Undo has a copy', async () => {
+    const { c } = withTrash({}, 'const at=()=>{};', closed);
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied', steps: [{ done: true, unseen: true }] } });
+    expect([tree(), copies(v.id)]).toEqual([{}, ['0']]);
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'undone' } });
+    expect([tree(), copies(v.id)]).toEqual([{ 'Downloads/a.txt': 'a' }, []]);
+  });
+
+  it('saved in the last moment: said, and the newer version is left in the Trash for the owner', async () => {
+    const bin = path.join(dir, 'Trash');
+    const { c } = withTrash({ trash: async (p) => { fs.writeFileSync(p, 'saved now'); fs.renameSync(p, path.join(bin, path.basename(p))); } });
+    const v = await proposed(c, [{ trash: put(path.join(down, 'a.txt'), 'a') }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('last moment') }] } });
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('last moment') }] } });
+    expect([tree(), fs.readFileSync(path.join(bin, 'a.txt'), 'utf8')]).toEqual([{}, 'saved now']);
+  });
+
+  it('the Trash comes last, so a step that fails before it leaves the old file; on a system not measured it is refused', async () => {
+    const { c } = withTrash();
+    const old = put(path.join(docs, 'old.txt'), 'old');
+    const v = await proposed(c, [{ trash: old }, { put: put(path.join(work, 'n.txt'), 'n'), to: path.join(docs, 'n.txt') }]);
+    expect(v.steps.map((s) => s.op)).toEqual(['put', 'trash']);
+    const none = withTrash({ trashHere: false }).c;
+    expect(await none.propose({ steps: [{ trash: old }] }, ctx)).toMatchObject({ ok: false, error: expect.stringContaining('on this system') });
+  });
+
+  it('killed at any step on the way to the Trash, no file is lost, and none the owner moved away is called trashed', async () => {
+    for (let k = 0; k < 4; k++) {
+      const file = put(path.join(down, `f${k}.txt`), `text ${k}`);
+      const cut = withTrash({}, `let k=0;const at=()=>{if(k++===${k})process.kill(process.pid,'SIGKILL')};`);
+      const v = await proposed(cut.c, [{ trash: file }]);
+      await cut.c.approve(v.id, v.hash);
+      await free(cut.c);
+      const { c, bin } = withTrash();
+      await c.load();
+      if (c.get(v.id)?.state === 'stopped') expect(await c.finish(v.id), String(k)).toMatchObject({ change: { state: 'applied' } });
+      await free(c);
+      expect([fs.readdirSync(down), fs.readdirSync(bin), copies(v.id)], String(k)).toEqual([[], [`f${k} 2.txt`], []]);
+      expect(await c.putBack(v.id), String(k)).toMatchObject({ change: { state: 'undone' } });
+      expect(fs.readFileSync(file, 'utf8')).toBe(`text ${k}`);
+      await free(c);
+      fs.unlinkSync(file);
+    }
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const { c } = withTrash({ trashMs: 20, trash: () => deliberateSleep(100, 'a Trash that answers late, and took nothing') });
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped' } });
+    await free(c);
+    fs.renameSync(file, path.join(docs, 'mine now.txt'));
+    expect(await c.finish(v.id)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('not there any more') } });
   });
 
   it('Undo leaves the Trash alone when it was emptied or the place is taken, and never takes another file from it', async () => {

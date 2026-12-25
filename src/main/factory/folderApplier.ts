@@ -42,7 +42,8 @@ export interface ApplierStep {
   /** trash: main asks the system for that; here it is only looked at, and taken
    *  back (`untrash`). `to` is where it is, as `from`. */
   op: 'put' | 'move' | 'trash';
-  /** put: the frozen copy, in wmux's own folder. */
+  /** put: the frozen copy, in wmux's own folder. trash: the one kept there
+   *  while it is not known to be in the Trash. */
   frozen?: string;
   from?: Place;
   to: Place;
@@ -57,7 +58,7 @@ export interface ApplierStep {
 export type StepState = 'before' | 'after' | 'other';
 
 export type ApplierAnswer =
-  | { ok: true; state?: StepState; id?: string; ino?: string; size?: number; from?: string[]; to?: string[]; dirs?: number; alike?: string; more?: boolean }
+  | { ok: true; state?: StepState; unseen?: true; changed?: true; id?: string; ino?: string; size?: number; from?: string[]; to?: string[]; dirs?: number; alike?: string; more?: boolean }
   | { ok: false; code: string; what?: string };
 
 export type ApplierCommand =
@@ -70,6 +71,13 @@ export type ApplierCommand =
   | { cmd: 'back'; step: ApplierStep }
   /** The Trash refused it: copy the unchanged file out, then remove it. */
   | { cmd: 'take'; step: ApplierStep; into: string }
+  /** Before main asks for the Trash: copy the file, whole and synced, to
+   *  `frozen`. */
+  | { cmd: 'save'; step: ApplierStep }
+  /** After it. 'before': the file is where it was. 'after': it is in the Trash
+   *  (`changed`: with other contents, saved in between), or its place is empty
+   *  and the Trash may not be looked into (`unseen`). 'other': neither. */
+  | { cmd: 'gone'; step: ApplierStep; ino: string }
   /** A file that went to the Trash comes back to its place, when it is the one
    *  that went (`ino`, or its content). */
   | { cmd: 'untrash'; step: ApplierStep; ino: string }
@@ -133,16 +141,16 @@ function trashes(p){let top=p.root;for(;;){const up=path.dirname(top);let s;try{
  if(process.platform==='darwin'){const cloud=/^(.*[/]Library[/]Mobile Documents)[/]/.exec(p.root+'/');return[...(cloud?[path.join(cloud[1],'.Trash')]:[]),...(home?[path.join(home,'.Trash')]:[]),path.join(top,'.Trashes',String(uid))]}
  return[path.join(process.env.XDG_DATA_HOME||path.join(home,'.local/share'),'Trash','files'),path.join(top,'.Trash',String(uid),'files'),path.join(top,'.Trash-'+uid,'files')]}
 const NOT_ALLOWED=e=>e.code==='EPERM'||e.code==='EACCES';
-// The file that went, in one of them: one with its content that is the same
-// file, has the start of its name, or, on Windows, was noted down as from there.
-function inTrash(q,ino){const f=abs(q.from),base=path.basename(f),stem=base.slice(0,base.length-path.extname(base).length);let closed=false;
- const is=(p,n)=>{let s;try{s=fs.lstatSync(p,{bigint:true})}catch(e){if(NOT_ALLOWED(e))closed=true;return false}
-  if(!s.isFile())return false;let its=String(s.ino)===ino||n.startsWith(stem);
-  if(!its&&n.startsWith('$R'))try{its=fs.readFileSync(path.join(path.dirname(p),'$I'+n.slice(2))).includes(Buffer.from(f,'utf16le'))}catch{}
-  return its&&idOf(p,s)===q.id};
- for(const dir of trashes(q.from)){if(is(path.join(dir,base),base))return{root:dir,rel:[base]};
-  let all;try{all=fs.readdirSync(dir)}catch(e){if(NOT_ALLOWED(e))closed=true;continue}
-  for(const n of all)if(n!==base&&is(path.join(dir,n),n))return{root:dir,rel:[n]}}
+// The file that went, in one of them: the same file first, then one with its
+// content and the start of its name; on Windows its note says where it was.
+function inTrash(q,ino){const f=abs(q.to),base=path.basename(f),stem=base.slice(0,base.length-path.extname(base).length).normalize('NFC'),all=[];let closed=false;
+ for(const dir of trashes(q.to)){const at=n=>{try{const s=fs.lstatSync(path.join(dir,n),{bigint:true});if(s.isFile())all.push({root:dir,rel:[n],s})}catch(e){if(NOT_ALLOWED(e))closed=true}};
+  let names;try{names=fs.readdirSync(dir)}catch(e){if(NOT_ALLOWED(e))closed=true;at(base);continue}
+  names.forEach(at)}
+ const its=e=>{const n=e.rel[0];if(n.normalize('NFC').startsWith(stem)||n===path.basename(aside(q,f)))return true;if(!n.startsWith('$R'))return false;try{return fs.readFileSync(path.join(e.root,'$I'+n.slice(2))).includes(Buffer.from(f,'utf16le'))}catch{return false}};
+ const holds=e=>idOf(path.join(e.root,e.rel[0]),e.s)===q.id;
+ const one=all.find(e=>String(e.s.ino)===ino&&its(e)),hit=one||all.find(e=>its(e)&&holds(e));
+ if(hit)return{root:hit.root,rel:hit.rel,changed:!holds(hit)};
  throw new No(closed&&process.platform!=='win32'?'trash-closed':'not-in-trash',base)}
 function where(q){const n=names(q);
  if(q.op==='trash'){parentOf(q.from);const s=stat(n.from);return!s||mine(q,n.from,s)?'after':s.isFile()&&idOf(n.from,s)===q.id?'before':'other'}
@@ -169,7 +177,7 @@ function carry(q){const n=names(q);
 function fill(q){const n=names(q),carried=n.from||n.tmp,s=stat(carried);if(!s||idOf(carried,s)!==q.id||!mine(q,n.to,stat(n.to)))throw new No('changed',path.basename(n.to));change('rename',()=>fs.renameSync(carried,n.to));return{ok:true,state:'after'}}
 const COMMANDS={
  open(m){roots=new Map();dev=null;for(const r of m.roots){let s;try{if(fs.realpathSync.native(r)!==r)throw new No('gone',r);s=fs.statSync(r,{bigint:true})}catch(e){if(e.no||e.code==='ENOENT')throw new No('gone',r);throw e}if(!s.isDirectory())throw new No('gone',r);if(dev!==null&&s.dev!==dev)throw new No('volume');dev=s.dev;roots.set(r,s.dev)}return{ok:true}},
- check(m){const q=m.step,out={ok:true};if(q.op==='trash'){const s=source(q.from);out.id=idOf(abs(q.from),s);out.ino=String(s.ino);out.size=Number(s.size);if(process.platform==='win32'&&s.size>BIG)throw new No('big-for-trash',path.basename(abs(q.from)));out.from=real(q.from);out.to=out.from;out.dirs=0;return out}
+ check(m){const q=m.step,out={ok:true};if(q.op==='trash'){const s=source(q.from);out.id=idOf(abs(q.from),s);out.ino=String(s.ino);out.size=Number(s.size);if(s.size>BIG)throw new No('big-for-trash',path.basename(abs(q.from)));out.from=real(q.from);out.to=out.from;out.dirs=0;return out}
   if(q.from){const s=source(q.from);out.id=idOf(abs(q.from),s);out.size=Number(s.size);out.from=real(q.from)}
   const p=parentOf(q.to);out.dirs=p.missing;if(stat(abs(q.to)))throw new No('taken',path.basename(abs(q.to)));
   const have=q.to.rel.slice(0,-1-p.missing),rest=q.to.rel.slice(have.length),up=fs.realpathSync.native(path.join(q.to.root,...have));out.to=[...path.relative(q.to.root,up).split(path.sep).filter(Boolean),...rest];return Object.assign(out,alike(up,rest[0],out.from&&path.join(q.from.root,...out.from)))},
@@ -187,10 +195,15 @@ const COMMANDS={
   for(let k=2;;k++)try{change('copy-out',()=>fs.copyFileSync(n.to,into,fs.constants.COPYFILE_EXCL));break}catch(x){if(x.code!=='EEXIST'||k>20)throw x;into=b+'-'+k+e}
   sync(into);if(hash(into)!==q.id)throw new No('changed',path.basename(n.to));
   away(q,n.to,(a,s)=>s.isFile()&&hash(a)===q.id);return{ok:true,state:'before'}},
- untrash(m){const q=m.step,to=abs(q.from),e=inTrash(q,m.ino),f=abs(e),t=stat(to);
+ save(m){const q=m.step,p=abs(q.to);source(q.to);try{drop('clean',q.frozen);change('save',()=>{fs.copyFileSync(p,q.frozen,fs.constants.COPYFILE_EXCL);sync(q.frozen);if(process.platform!=='win32'){const d=fs.openSync(path.dirname(q.frozen),'r');try{fs.fsyncSync(d)}finally{fs.closeSync(d)}}})}catch(e){throw e.code==='ENOSPC'||e.code==='EDQUOT'?new No('no-room',path.basename(p)):e}
+  if(hash(q.frozen)!==q.id){drop('clean',q.frozen);throw new No('changed',path.basename(p))}return{ok:true}},
+ gone(m){const q=m.step,p=abs(q.to),s=stat(p);if(s&&s.isFile()&&(String(s.ino)===m.ino||idOf(p,s)===q.id))return{ok:true,state:'before'};
+  try{const e=inTrash(q,m.ino);return{ok:true,state:'after',...(e.changed?{changed:true}:{})}}catch(e){if(!e.no)throw e;return e.no==='trash-closed'&&!s?{ok:true,state:'after',unseen:true}:{ok:true,state:'other'}}},
+ untrash(m){const q=m.step,to=abs(q.to),e=inTrash(q,m.ino),f=abs(e),t=stat(to);
+  if(e.changed)throw new No('trash-newer',path.basename(to));
   // Cut short before: it has its place again, and this is only a second name.
   if(t&&same(t,stat(f)))change('unlink',()=>fs.unlinkSync(f));
-  else{if(t&&!mine(q,to,t))throw new No('taken',path.basename(to));const step={op:'move',from:e,to:q.from,id:q.id,tmp:q.tmp};
+  else{if(t&&!mine(q,to,t))throw new No('taken',path.basename(to));const step={op:'move',from:{root:e.root,rel:e.rel},to:q.to,id:q.id,tmp:q.tmp};
    try{COMMANDS.do({step})}catch(x){try{COMMANDS.back({step})}catch{}throw x}}
   // What the system wrote down beside it.
   const n=e.rel[0];try{if(process.platform==='win32'&&n.startsWith('$R'))fs.unlinkSync(path.join(e.root,'$I'+n.slice(2)));if(process.platform==='linux')fs.unlinkSync(path.join(path.dirname(e.root),'info',n+'.trashinfo'))}catch{}

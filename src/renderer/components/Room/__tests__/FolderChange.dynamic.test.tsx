@@ -67,6 +67,9 @@ it('files for the Trash stand last, by the folder they are in, said in words and
   await show(make(change({ state: 'applied', undoUntil: 5, steps: [{ ...away, done: true }] })), { card: card({ changedSeq: 6 }) });
   expect($('[data-testid="folder-step-show"]')).toBeNull();
   expect(host.textContent).toContain('undoHintTrash');
+  expect([$('[data-folder-step-unseen]'), $('[data-folder-change-synced]')]).toEqual([null, null]);
+  await show(make(change({ state: 'applied', undoUntil: 5, synced: true, steps: [{ ...away, done: true, unseen: true }] })), { card: card({ changedSeq: 7 }) });
+  expect([$('[data-folder-step-unseen]')?.textContent, $('[data-folder-change-synced]')?.textContent]).toEqual(['room.folderChange.unseen', 'room.folderChange.synced']);
 });
 
 it('paused, nothing is approved or finished, but what stopped can be put back', async () => {

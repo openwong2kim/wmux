@@ -1576,7 +1576,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   one muted line on what Undo does and until when. Files for the Trash stand
   last, grouped by the folder they are in with "to the Trash" in words beside
   it, and are counted first in the main-text line above the steps; they have no
-  colour or icon of their own. Colour carries the state
+  colour or icon of their own. In a synced or shared folder one main-text line
+  says that they go for the others too. Colour carries the state
   only. What has no card any more (of a removed bot, or a record that cannot
   be read) is a stacked row in Settings › Bots, there only while there is one.
 - **Grant confirm (pending owner approval, 2026-12-07):** the connection

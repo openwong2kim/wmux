@@ -327,6 +327,13 @@ export function placeRefusal(real: string, ctx: PlaceContext): string | null {
   return null;
 }
 
+/** A folder that a program keeps the same elsewhere, as far as its path tells:
+ *  what goes from it goes there too. */
+export function looksSynced(real: string, home: string = os.homedir()): boolean {
+  return [path.join(home, 'Library', 'Mobile Documents'), path.join(home, 'Library', 'CloudStorage')].some((c) => within(c, real))
+    || real.split(/[\\/]+/).some((n) => /^(dropbox|onedrive|google drive|icloud ?drive|nextcloud|box|syncthing)( ?[-(].*)?$/i.test(n));
+}
+
 /** The owner's Downloads folder, whose files mostly come from elsewhere. */
 export function isDownloads(real: string, home: string = os.homedir()): boolean {
   return within(path.join(home, 'Downloads'), real);

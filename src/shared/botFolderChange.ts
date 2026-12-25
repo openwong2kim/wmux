@@ -58,6 +58,9 @@ export interface FolderChangeStepView {
   /** There are more names there than were compared. */
   moreNames?: true;
   done: boolean;
+  /** Of a `trash`: gone from its place, and wmux may not look into the Trash. A
+   *  copy is kept for Undo. */
+  unseen?: true;
   /** Why it is not as it should be, after an Undo or a stop. */
   why?: string;
 }
@@ -81,6 +84,8 @@ export interface FolderChangeView {
   message?: string;
   /** Where the steps of a stopped one can go on. */
   canFinish: boolean;
+  /** A file for the Trash is in a folder that is synced: it goes elsewhere too. */
+  synced?: true;
   /** Until when it can be undone. */
   undoUntil?: number;
 }

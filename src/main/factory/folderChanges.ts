@@ -12,8 +12,9 @@
 //   - only the owner approves, what they saw (`hash`), and everything is looked
 //     at again first: whatever changed since ends it before anything is done;
 //   - a file goes to the system's Trash as it was shown, one by one, never a
-//     folder, and never anywhere else: where there is no Trash it stays. An
-//     Undo takes it out again while it is there;
+//     folder, and never anywhere else: where there is no Trash it stays. A copy
+//     (`old/`) is kept until it is seen there; an Undo takes it out again, or,
+//     where wmux may not look into the Trash, uses that copy;
 //   - each step is in the journal, on disk, before it begins, and the process
 //     that does it (folderApplier.ts) waits for that. After a crash nothing
 //     goes on by itself: the owner chooses Finish or Put back, and each step is
@@ -42,7 +43,7 @@ import { BOT_SWITCHED_OFF } from './botExec';
 import { outsideNameRefusal, runsOnOpen, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
 import { readContentAsync, type BotFileRecords } from './botFileRecords';
 import { botFolderProtectedName, checkBotFolderPath } from './botFolderPath';
-import { closedNameOf, deepest, within } from './connectedFolders';
+import { closedNameOf, deepest, looksSynced, within } from './connectedFolders';
 import { APPLIER_LIMITS, APPLIER_MARK, openApplier, type Applier, type ApplierAnswer, type ApplierStep, type Place } from './folderApplier';
 import { isWin32UnsafeName, namesWin32Stream } from './roomFiles';
 
@@ -54,6 +55,8 @@ const MAKING = 'making-';
 const DISMISSED = 'dismissed-';
 /** Ended ones kept per bot. */
 const ENDED_MAX = 50;
+/** Where it was measured that a file the Trash does not take is not lost. */
+const TRASH_SYSTEMS: ReadonlySet<NodeJS.Platform> = new Set(['darwin']);
 /** How long the Trash may take to answer. */
 const TRASH_MS = 20_000;
 
@@ -62,6 +65,9 @@ interface Step extends ApplierStep {
   source?: string;
   /** trash: which file it is, for an Undo to know it by. */
   ino?: string;
+  /** trash: gone from its place, and wmux may not look into the Trash. `frozen`
+   *  is kept for Undo. */
+  unseen?: true;
   size: number;
   /** Folders on the way to `to` that were not there. */
   dirs: number;
@@ -116,6 +122,7 @@ export interface FolderChangeDeps {
   changed?: (view: FolderChangeView) => void;
   now?: () => number;
   /** Tests. */
+  trashHere?: boolean;
   trashMs?: number;
   open?: typeof openApplier;
   stillRuns?: (pid: number, id: string) => Promise<boolean>;
@@ -148,9 +155,10 @@ const DISK: Readonly<Record<string, string>> = {
   changed: 'it was changed since',
   aside: 'a version of the file is kept under this name, as its own name was taken',
   records: 'wmux could not save its records',
-  'no-trash': 'the system did not put it into the Trash (this drive may have none), so it stays where it is; nothing was deleted',
-  // Windows may delete a file its Recycle Bin has no room for.
-  'big-for-trash': `it is over ${APPLIER_LIMITS.HASH_BYTES / 1024 / 1024} MB, which may not fit in the Recycle Bin, so it stays`,
+  'no-trash': 'the system did not put it into the Trash (this drive may have none, or no room for it), so it stays where it is; nothing was deleted',
+  'big-for-trash': `it is over ${APPLIER_LIMITS.HASH_BYTES / 1024 / 1024} MB, too big for the copy wmux keeps until it is in the Trash, so it stays`,
+  'no-room': 'there is no room for the copy wmux keeps until it is in the Trash, so it stays',
+  'trash-newer': 'it was saved in the last moment, and that version is in the Trash; take it from there yourself',
   'not-in-trash': 'it is not in the Trash any more',
   'trash-closed': 'the system does not let wmux look into the Trash; put it back from there yourself',
   ENOSPC: 'the drive is full',
@@ -356,6 +364,7 @@ export class FolderChanges {
       if (typeof at === 'string') return no(`${from}: ${at}`);
       const tmp = `.wmux-${id.slice(4)}-${i}.tmp`;
       if (s.trash !== undefined && at) {
+        if (!(this.deps.trashHere ?? TRASH_SYSTEMS.has(process.platform))) return no('on this system wmux puts nothing of a connected folder into the Trash yet; list the files for the owner instead');
         const why = this.closedRefusal(at);
         if (why) return no(`${from}: ${why}`);
         steps.push({ op: 'trash', from: at, to: { root: at.root, rel: [...at.rel] }, id: '', tmp, size: 0, dirs: 0, status: 'todo' });
@@ -368,6 +377,8 @@ export class FolderChanges {
       if (why) return no(`${s.to}: ${why}`);
       steps.push({ op: at ? 'move' : 'put', ...(at ? { from: at } : { source: from }), to, id: '', tmp, size: 0, dirs: 0, status: 'todo' });
     }
+    // What cannot be done stops the change while the old files are still there.
+    steps.sort((a, b) => Number(a.op === 'trash') - Number(b.op === 'trash'));
     // Two steps never meet at one name.
     const names = steps.flatMap(ends).map((p) => keyOf(abs(p)));
     if (new Set(names).size !== names.length) return no('two steps name the same file');
@@ -708,26 +719,57 @@ export class FolderChanges {
     await fs.promises.rm(path.join(this.dir, c.id, 'new'), { recursive: true, force: true }).catch(() => undefined);
   }
 
-  /** Into the system's Trash, which main asks for, so only right after the
-   *  folder answered that the file is what the card showed. `begun`: it may be
-   *  there since a run that was cut short. */
+  /** One file of the owner's into the Trash. `begun`: a run before this one may
+   *  have asked for it already. */
   private async discard(c: Change, s: Step, applier: Applier, begun: boolean): Promise<ApplierAnswer> {
-    const step = wire(s);
     if (begun) {
-      const at = await applier.ask({ cmd: 'back', step });
-      if (!at.ok || at.state === 'after') return at;
+      const at = await applier.ask({ cmd: 'gone', step: wire(s), ino: s.ino ?? '' });
+      if (!at.ok) return at;
+      if (at.state === 'after' && !at.unseen) return this.isGone(c, s, at);
+      // Nobody can say who took it away: Put back has the copy.
+      if (at.state !== 'before') return { ok: false, code: 'missing' };
     }
-    const at = await applier.ask({ cmd: 'check', step });
+    const at = await applier.ask({ cmd: 'check', step: wire(s) });
     if (!at.ok) return at;
     if (at.id !== s.id) return { ok: false, code: 'changed' };
-    if (at.ino && at.ino !== s.ino) {
-      s.ino = at.ino;
-      await this.save(c);
-    }
+    s.ino = at.ino;
+    const r = await this.intoTrash(c, s, applier);
+    if (!r.ok) return r;
+    if (r.state === 'after') return this.isGone(c, s, r);
+    await this.dropCopy(c, s);
+    return { ok: false, code: 'no-trash' };
+  }
+
+  private async isGone(c: Change, s: Step, r: Extract<ApplierAnswer, { ok: true }>): Promise<ApplierAnswer> {
+    if (r.unseen) s.unseen = true;
+    else await this.dropCopy(c, s);
+    if (r.changed) s.why = DISK['trash-newer'];
+    return r;
+  }
+
+  /** Ask the system for its Trash, with a copy of the file kept: a system may
+   *  delete it and say that all went well. Then it is put back ('before'). Main
+   *  asks, so only right after the folder answered. */
+  private async intoTrash(c: Change, s: Step, applier: Applier): Promise<ApplierAnswer> {
+    const dir = path.join(this.dir, c.id, 'old');
+    await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+    s.frozen = path.join(dir, String(c.steps.indexOf(s)));
+    await this.save(c);
+    const saved = await applier.ask({ cmd: 'save', step: wire(s) });
+    if (!saved.ok) return saved;
     if (await this.toTrash(c.id, abs(s.to)) === 'late') return { ok: false, code: 'timeout' };
-    const after = await applier.ask({ cmd: 'back', step });
-    if (!after.ok || after.state === 'after') return after;
-    return { ok: false, code: after.state === 'before' ? 'no-trash' : 'changed' };
+    const r = await applier.ask({ cmd: 'gone', step: wire(s), ino: s.ino ?? '' });
+    if (!r.ok || r.state !== 'other') return r;
+    const again = await applier.ask({ cmd: 'do', step: { ...wire(s), op: 'put' } });
+    return again.ok ? { ok: true, state: 'before' } : again;
+  }
+
+  private async dropCopy(c: Change, s: Step): Promise<void> {
+    const at = s.frozen;
+    if (!at) return;
+    delete s.frozen;
+    await this.save(c);
+    await fs.promises.rm(at, { force: true }).catch(() => undefined);
   }
 
   private async takeBack(c: Change, applier: Applier): Promise<void> {
@@ -767,16 +809,22 @@ export class FolderChanges {
     if (s.op === 'trash') {
       const at = await applier.ask({ cmd: 'back', step });
       if (!at.ok) return at;
-      if (at.state === 'before') {
-        // An Undo that was cut short may have left it a second name in the Trash.
-        await applier.ask({ cmd: 'untrash', step, ino: s.ino ?? '' });
-        return at;
-      }
       if (at.state === 'other') return { ok: false, code: 'taken' };
-      s.status = 'undoing';
-      delete s.half;
-      await this.save(c);
-      return applier.ask({ cmd: 'untrash', step, ino: s.ino ?? '' });
+      if (at.state === 'after') {
+        s.status = 'undoing';
+        delete s.half;
+        await this.save(c);
+      }
+      // Also when it has its place again: an Undo that was cut short may have
+      // left it a second name.
+      let r = await applier.ask({ cmd: 'untrash', step, ino: s.ino ?? '' });
+      if (at.state === 'before') r = at;
+      else if (!r.ok && s.frozen && (r.code === 'trash-closed' || r.code === 'not-in-trash')) r = await applier.ask({ cmd: 'do', step: { ...step, op: 'put' } });
+      if (r.ok) {
+        delete s.unseen;
+        await this.dropCopy(c, s);
+      }
+      return r;
     }
     if (half) {
       const r = await applier.ask({ cmd: 'back', step });
@@ -796,10 +844,13 @@ export class FolderChanges {
     const at = await applier.ask({ cmd: 'back', step });
     if (!at.ok || at.state === 'before') return at;
     if (at.state === 'other') return { ok: false, code: 'changed', what: path.basename(abs(s.to)) };
-    const trashed = await this.toTrash(c.id, abs(s.to));
-    if (trashed === 'late') return { ok: false, code: 'timeout' };
-    const after = await applier.ask({ cmd: 'back', step });
-    if (!after.ok || after.state !== 'after') return after.ok && after.state === 'other' ? { ok: false, code: 'changed' } : after;
+    const seen = await applier.ask({ cmd: 'check', step: { ...step, op: 'trash', from: step.to } });
+    if (!seen.ok) return seen;
+    s.ino = seen.ino;
+    const trashed = await this.intoTrash(c, s, applier);
+    if (!trashed.ok) return trashed;
+    await this.dropCopy(c, s);
+    if (trashed.state === 'after') return trashed;
     // No Trash there: back into the bot's folder.
     const folder = this.deps.workFolder(c.botId);
     if (!folder) return { ok: false, code: 'EACCES' };
@@ -884,7 +935,8 @@ function view(c: Change): FolderChangeView {
   const folder = (p: string): string => homeShortPath(path.dirname(p), os.homedir());
   return {
     id: c.id, botId: c.botId, at: c.at, state: c.state, outside: c.outside, hash: c.hash,
-    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: s.op !== 'trash' && runsOnOpen(relOf(s.to)), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    steps: c.steps.map((s) => ({ op: s.op, from: s.from ? abs(s.from) : s.source ?? '', to: abs(s.to), fromFolder: s.from ? folder(abs(s.from)) : '', toFolder: folder(abs(s.to)), size: s.size, newFolder: s.dirs > 0, outside: s.outside === true, runs: s.op !== 'trash' && runsOnOpen(relOf(s.to)), ...(s.unseen ? { unseen: true as const } : {}), ...(s.alike ? { alike: s.alike } : {}), ...(s.moreNames ? { moreNames: true as const } : {}), done: s.status === 'done' || s.status === 'left', ...(s.why ? { why: s.why } : {}) })),
+    ...(c.steps.some((s) => s.op === 'trash' && looksSynced(abs(s.to))) ? { synced: true as const } : {}),
     ...(c.why ? { why: c.why } : {}),
     ...(c.reason ? { reason: c.reason } : {}),
     ...(c.message ? { message: c.message } : {}),

@@ -92,6 +92,7 @@ function StepRow({ step, t, onShow }: { step: FolderChangeStepView; t: T; onShow
         {step.alike && <div data-folder-step-alike className={flag}>{t(step.newFolder ? 'room.folderChange.alikeFolder' : 'room.folderChange.alike', { name: inWords(step.alike) })}</div>}
         {step.moreNames && !step.alike && <div className={line}>{t('room.folderChange.moreNames')}</div>}
         {step.outside && <div data-folder-step-outside className={line}>{t('room.folderChange.stepOutside')}</div>}
+        {step.unseen && <div data-folder-step-unseen className={line}>{t('room.folderChange.unseen')}</div>}
         {step.why && <div data-folder-step-why className="break-words text-[11px] text-[var(--accent-red)]"><bdi>{plainName(step.why)}</bdi></div>}
       </div>
       {onShow && (
@@ -145,6 +146,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           {[...(trash > 0 ? [t('room.folderChange.countTrash', { count: trash })] : []), ...(runs > 0 ? [t('room.folderChange.countRuns', { count: runs })] : []), ...(alike > 0 ? [t('room.folderChange.countAlike', { count: alike })] : [])].join(' · ')}
         </p>
       )}
+      {v.synced && <p data-folder-change-synced className="text-[12px] text-[var(--text-main)]">{t('room.folderChange.synced')}</p>}
       <div role="region" aria-label={t('room.folderChange.steps', { count: v.steps.length })} tabIndex={0} className={`max-h-[320px] overflow-y-auto pr-3 ${FOCUS_RING}`}>
         {stepGroups(v.steps).map((g) => (
           <section key={`${g.folder}:${g.trash}`} data-folder-change-group={g.trash ? 'trash' : 'stay'} className="mb-1.5">
