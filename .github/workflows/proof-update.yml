@@ -1,0 +1,49 @@
+name: Proof - panes move on an update (temporary)
+on:
+  push:
+    branches: ['claude/proof-update-moves-panes']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@11
+      - run: npm ci
+      - uses: ./.github/actions/terminal-core
+      - name: Build version A
+        run: npm version 90.0.1 --no-git-tag-version --allow-same-version && node scripts/build-native-hooks.mjs && npm run make && mkdir -p /d/setups && cp out/make/squirrel.windows/x64/*.Setup.exe /d/setups/A.exe && rm -rf out
+      - name: Build version B
+        run: npm version 90.0.2 --no-git-tag-version && node scripts/build-native-hooks.mjs && npm run make && cp out/make/squirrel.windows/x64/*.Setup.exe /d/setups/B.exe
+      - name: Install A
+        shell: pwsh
+        run: |
+          $p = Start-Process D:\setups\A.exe -ArgumentList '--silent' -Wait -PassThru; "exit $($p.ExitCode)"
+          Start-Sleep 15
+          Get-Process wmux -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-ChildItem $env:LOCALAPPDATA\wmux
+      - name: Install B over the running A
+        timeout-minutes: 12
+        env:
+          SETUP_A: D:\setups\A.exe
+          SETUP_B: D:\setups\B.exe
+        run: node scripts/proof-update.mjs --out out/proof
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kept-screen
+          path: out/kept.png
+          if-no-files-found: ignore
+      - if: always()
+        run: grep -h "handover\|recovery\|reaper" "$TEMP"/*/.wmux*/daemon*.log "$TEMP"/*/*/daemon*.log 2>/dev/null | tail -60 || true
