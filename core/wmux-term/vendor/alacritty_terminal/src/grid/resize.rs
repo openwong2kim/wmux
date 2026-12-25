@@ -903,6 +903,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         if column == 0 || column >= columns {
             return; // it begins a row already
         }
+        if from == cursor_line && cursor_column < column {
+            return; // the cursor is not in the input
+        }
 
         let history = self.history_size();
         let index = |line: Line| (line.0 + history as i32) as usize;

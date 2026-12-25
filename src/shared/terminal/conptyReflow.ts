@@ -230,6 +230,7 @@ function breakBeforeInput(buffer: XtermBuffer): void {
     from++;
   }
   if (column === 0 || column >= cols) return; // it begins a row already
+  if (from === cursorRow && buffer.x < column) return; // the cursor is not in the input
   let end = from;
   while (end + 1 < lines.length && at(end + 1).isWrapped) end++;
 

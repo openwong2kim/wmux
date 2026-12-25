@@ -232,6 +232,15 @@ describe('a ConPTY pane that changes its width', () => {
     expect(text(screen(t))).toEqual(whole);
   });
 
+  it('a cursor that was put in front of the input stays there', async () => {
+    const t = terminal(21, 8);
+    await write(t, `${PROMPT}\x1b[2;1H`);
+    t.resize(60, 8);
+    const before = screen(t);
+    await write(t, '\x1b[6n');
+    expect(screen(t)).toEqual(before);
+  });
+
   it('also when the height changes with the width, or in between', async () => {
     const t = terminal(23, 8);
     await write(t, 'some output\r\n'.repeat(12) + PROMPT);
