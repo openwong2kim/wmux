@@ -1328,7 +1328,35 @@ async function start(ptyId, mode, amount) {
   await waitFor('producer start', () => readStamps(file).length > 0, 30000, 20);
   return { file, tag, t0: readStamps(file)[0].t };
 }
+const counters = () => inst.page.evaluate(() => ({ ...(window.__flood ?? {}) }));
+async function profile(ptyId) {
+  const cdp = await inst.page.context().newCDPSession(inst.page);
+  const c0 = await counters();
+  const { file } = await start(ptyId, 'timed', 5);
+  await sleep(1000);
+  await inst.page.evaluate(() => { const o = window.__raf = { n: 0, on: true }; const f = () => { if (!o.on) return; o.n++; requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  const c1 = await counters(); const t1 = Date.now();
+  await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start');
+  await sleep(3000);
+  const { profile: p } = await cdp.send('Profiler.stop');
+  const ms = Date.now() - t1;
+  const c2 = await counters();
+  const frames = await inst.page.evaluate(() => { window.__raf.on = false; return window.__raf.n; });
+  await waitFor('producer end', () => readStamps(file).find((x) => x.k === 'done'), 60000, 10).catch(() => null);
+  await sleep(6000);
+  const c3 = await counters();
+  const self = new Map(p.nodes.map((n) => [n.id, 0])); let total = 0;
+  p.samples.forEach((id, i) => { const d = p.timeDeltas[i]; self.set(id, self.get(id) + d); total += d; });
+  const by = {};
+  for (const n of p.nodes) { const k = `${n.callFrame.functionName || 'anon'}:${n.callFrame.lineNumber}:${n.callFrame.columnNumber}`; by[k] = (by[k] ?? 0) + self.get(n.id); }
+  const pct = (us) => round((us / total) * 100);
+  const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${k}=${pct(v)}`);
+  const made = readStamps(file).at(-1).bytes / MiB;
+  await cdp.detach().catch(() => {});
+  return { ms, frames, parsedMiBps: round((c2.parsed - c1.parsed) / MiB / (ms / 1000)), idlePct: pct(by['(idle):-1:-1'] ?? 0), programPct: pct(by['(program):-1:-1'] ?? 0), gcPct: pct(by['(garbage collector):-1:-1'] ?? 0), top, madeMiB: round(made), lostMiB: round((c3.lost - c0.lost) / MiB), throws: c3.throws - c0.throws, why: c3.why };
+}
 async function flood(ptyId, mode, amount) {
+  const c0 = await counters();
   const m0 = await mem();
   const rx0 = await received(ptyId);
   const { file, tag, t0 } = await start(ptyId, mode, amount);
@@ -1343,10 +1371,12 @@ async function flood(ptyId, mode, amount) {
   let gaps = 0; for (let i = 1; i < nums.length; i++) if (nums[i] !== nums[i - 1] + 1) gaps++;
   const last = readStamps(file).at(-1);
   await sleep(2500);
+  const c1 = await counters();
   const m1 = await mem();
   const delta = Object.fromEntries(['holds', 'heldMs', 'deadlineReleases', 'wakeReleases'].map((k) => [k, (m1[k] ?? 0) - (m0[k] ?? 0)]));
   return { mode, amount, producerMs: done && done.t - t0, catchUpMs: shownAt && done ? shownAt - done.t : null, shownMs: shownAt && shownAt - t0,
     producedMiB: round(last.bytes / MiB), receivedMiB: rxMiB, MiBps: shownAt ? round(last.bytes / MiB / ((shownAt - t0) / 1000)) : null,
+    parsedMiB: round((c1.parsed - c0.parsed) / MiB), lostMiB: round((c1.lost - c0.lost) / MiB), parsedMiBps: round((c1.parsed - c0.parsed) / MiB / ((c1.last - t0) / 1000)), throws: c1.throws - c0.throws, why: c1.why,
     lastLineOk: nums.at(-1) === last.n, tailLines: nums.length, tailGaps: gaps, peak, delta };
 }
 async function ctrlC(pane, wsId, seconds) {
@@ -1414,6 +1444,7 @@ async function main() {
   await step('typingCalm', () => typing(p0, 10));
   await step('fixed128', () => flood(p0.ptyId, 'fixed', 128));
   for (let i = 0; i < 3; i++) await step(`timed5s_${i}`, () => flood(p0.ptyId, 'timed', 5));
+  if (process.env.FLOOD_MODE === 'speed') await step('profile', () => profile(p0.ptyId));
   for (let i = 0; i < 2; i++) await step(`ctrlC5s_${i}`, () => ctrlC(p0, wsId, 5));
   if (process.env.FLOOD_MODE === 'stop') {
     for (let i = 0; i < 3; i++) await step(`closeMid4s_${i}`, () => closeMidFlood(p0, wsId, 4));

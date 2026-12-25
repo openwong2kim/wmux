@@ -3,11 +3,11 @@ name: Measure flood (temporary)
 on:
   push:
     branches: ['claude/project-thread-jd7dtu']
-    paths: ['.github/workflows/measure-flood.yml', 'scripts/measure-flood.mjs', 'src/**']
+    paths: ['.github/workflows/measure-flood.yml', 'scripts/measure-*.mjs', 'src/**']
 permissions:
   contents: read
 concurrency:
-  group: measure-flood-jd7dtu-speed1
+  group: measure-flood-jd7dtu-why1
   cancel-in-progress: true
 jobs:
   flood:
@@ -37,21 +37,19 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y build-essential libxss1 xvfb
       - run: npm ci
       - uses: ./.github/actions/terminal-core
-      - name: Package after, then before
+      - name: Package
         run: |
           export NODE_OPTIONS=--max-old-space-size=4096
-          npm run package
-          mv out out-after
-          sed -i.bak 's/^const BACKLOG_MAX_WRITES_PER_DRAIN = 16;/const BACKLOG_MAX_WRITES_PER_DRAIN = 32;/' src/renderer/terminal/terminalOutputScheduler.ts
-          grep -n '^const BACKLOG_MAX_WRITES_PER_DRAIN = 32;' src/renderer/terminal/terminalOutputScheduler.ts
-          npm run package
-          mv out out-drain32
+          pack() { npm run package && mv out out-$1; }
+          node scripts/measure-patch.mjs && pack after
+          git checkout HEAD -- src
+          node scripts/measure-patch.mjs nodelay && pack nodelay
+          git checkout HEAD -- src
           git fetch --depth 1 origin "$(cat .github/measure-base)"
           git checkout "$(cat .github/measure-base)" -- src
-          npm run package
-          mv out out-before
+          node scripts/measure-patch.mjs && pack before
           git checkout HEAD -- src
-          if [ "$RUNNER_OS" = Linux ]; then for v in before after drain32; do sudo chown root:root out-$v/wmux-linux-x64/chrome-sandbox; sudo chmod 4755 out-$v/wmux-linux-x64/chrome-sandbox; done; fi
+          if [ "$RUNNER_OS" = Linux ]; then for v in before after nodelay; do sudo chown root:root out-$v/wmux-linux-x64/chrome-sandbox; sudo chmod 4755 out-$v/wmux-linux-x64/chrome-sandbox; done; fi
       - name: Measure
         env:
           FLOOD_MODE: speed
@@ -63,11 +61,9 @@ jobs:
           esac
           run1() { FLOOD_LABEL=$1 FLOOD_PAUSE_K=$3 FLOOD_RESUME_K=$4 eval "$run scripts/measure-flood.mjs --app out-$2/$app --out measure" || true; }
           for r in 1 2; do
-            run1 p1024r256-$r after 1024 256
-            run1 p1024r768-$r after 1024 768
-            run1 p2048r1536-$r after 2048 1536
-            run1 p1024r768d32-$r drain32 1024 768
             run1 before-$r before 1024 256
+            run1 pr-$r after 1024 256
+            run1 nodelay-$r nodelay 1024 768
           done
       - if: always()
         run: |
