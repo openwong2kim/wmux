@@ -10585,9 +10585,12 @@ function paneLiveAgent(sessionManager: DaemonSessionManager, agentProcessTracker
   return pane.promptLog.commandRunningIfKnown() === false && !live ? undefined : canonical.slug;
 }
 
+function toRecord(s: DaemonSession): DaemonSession {
+  return recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { ...s, resumeOffered: true } : s;
+}
+
 function sessionsToSave(sessionManager: DaemonSessionManager): DaemonSession[] {
-  const managed = sessionManager.listSessions().map((s) => (
-    recoveredAgentShellIds.has(s.id) || recoveredCustomAgents.has(s.id) ? { ...s, resumeOffered: true as const } : s));
+  const managed = sessionManager.listSessions().map(toRecord);
   diskOnlySessions = retireAdopted(managed, diskOnlySessions);
   return withDiskOnlySessions(managed, diskOnlySessions);
 }
@@ -13670,6 +13673,7 @@ async function main(): Promise<void> {
       if (!cachedBootId) cachedBootId = getBootIdSync();
       return cachedBootId;
     },
+    toRecord,
   });
   runSnapshotOnceRef = runSnapshotOnce;
   // Idle-pane buffer hibernation rides the same tick, after the dumps (it
