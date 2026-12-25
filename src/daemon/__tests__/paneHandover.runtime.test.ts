@@ -227,13 +227,17 @@ require(process.argv[1]);
       await until(() => rpc<{ spawnedByVersion: string }>('daemon.ping'), (p) => p.spawnedByVersion === '99.0.0', 'the next daemon answers');
     }
     expect(await panes()).toEqual(before);
-    if (win) return;
-    // An exited child nobody collected still counts as alive.
-    await until(() => alive(Number(read('helper'))), (up) => !up, 'the helper is collected');
-    // The shells were its children too, and their exits are still the panes' to report.
-    const shells = before.map(([, pid]) => pid);
-    expect(read('children').split(',').map(Number)).toEqual(expect.arrayContaining(shells));
-    process.kill(shells[0], 'SIGKILL');
-    await until(() => rpc<Array<{ id: string; state: string; exitCode?: number | null }>>('daemon.listSessions'), (all) => all.find((x) => x.id === 'offered')?.state !== 'detached', 'its exit is reported');
+    if (!win) {
+      // An exited child nobody collected still counts as alive.
+      await until(() => alive(Number(read('helper'))), (up) => !up, 'the helper is collected');
+      // The shells were its children too, and their exits are still the panes' to report.
+      const shells = before.map(([, pid]) => pid);
+      expect(read('children').split(',').map(Number)).toEqual(expect.arrayContaining(shells));
+      process.kill(shells[0], 'SIGKILL');
+      await until(() => rpc<Array<{ id: string; state: string; exitCode?: number | null }>>('daemon.listSessions'), (all) => all.find((x) => x.id === 'offered')?.state !== 'detached', 'its exit is reported');
+    }
+    // A killed daemon leaves its panes for a minute, and their shells stand in the folder that goes next.
+    await rpc('daemon.shutdown');
+    await until(() => daemons.at(-1)!.exitCode, (code) => code !== null, 'the last daemon ends');
   }, 120_000);
 });
