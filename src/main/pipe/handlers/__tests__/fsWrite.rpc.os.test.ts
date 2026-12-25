@@ -9,6 +9,7 @@ vi.mock('electron', () => ({
   BrowserWindow: { getFocusedWindow: vi.fn(), getAllWindows: vi.fn(() => []) },
 }));
 import { FsJobQueue } from '../fsWrite.rpc';
+import { TrashRefused } from '../../../systemTrash';
 let root: string;
 let src: string;
 let dest: string;
@@ -125,6 +126,12 @@ describe('filesystem write jobs', () => {
     const job = await finish(await queue.start('copy', { sources: [src], destDir: dest, conflict: 'fail' }));
     expect(job.state).toBe('failed');
     expect(fs.existsSync(path.join(dest, 'src'))).toBe(false);
+  });
+  it('says that a file larger than the Recycle Bin takes stays, or that it cannot tell', async () => {
+    for (const [code, reason] of [['too-large', 'too-large-for-trash'], ['unknown', 'trash-unknown']] as const) {
+      trash.mockRejectedValueOnce(new TrashRefused(code));
+      expect(await finish(await queue.start('trash', { paths: [path.join(src, 'a')] }))).toMatchObject({ state: 'failed', errors: [{ reason }] });
+    }
   });
   it('trashes canonical paths through the injected OS operation', async () => {
     const job = await finish(await queue.start('trash', { paths: [path.join(src, '..', 'src', 'a')] }));

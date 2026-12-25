@@ -16,12 +16,13 @@ import path from 'node:path';
 import { sameFileId } from '../../shared/sameFileId';
 import { FOLDER_MOVE_LIMITS, type FolderMoveResult } from '../../shared/botWorkFolder';
 import { FOLDER_MOVED, folderInPlace, noteOutside, outsideNameRefusal, overWakeLimit, sayRoutineRefusal, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
+import { TrashRefused } from '../systemTrash';
 import { checkBotFolderPath } from './botFolderPath';
 
 type Refusal = Extract<FolderMoveResult, { ok: false }>;
 
 export interface FolderMoveContext extends BotFilesContext {
-  /** shell.trashItem. */
+  /** systemTrash.ts trashItem. */
   trash: (abs: string) => Promise<void>;
   /** The wake that asked: a call that waited behind another never runs with
    *  a later wake's rights. */
@@ -191,8 +192,8 @@ export async function moveInFolder(raw: unknown, ctx: FolderMoveContext): Promis
       if (over) return stop(over);
       try {
         await ctx.trash(it.real);
-      } catch {
-        return stop(`${it.rel} could not be put into the Trash, so it stays`);
+      } catch (err) {
+        return stop(`${it.rel} could not be put into the Trash, so it stays${err instanceof TrashRefused ? `: ${err.message}` : ''}`);
       }
       trashed.push(it.rel);
     }
