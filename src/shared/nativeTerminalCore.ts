@@ -59,7 +59,10 @@ export interface NativeTerminalCore {
   NativeRing: new (capacity: number, compress?: boolean) => NativeRingStorage;
   NativeOutputDecoder?: new () => { feed(bytes: Uint8Array, finish: boolean): NativeOutputChunk };
   NativeOutputInterpreter?: new () => NativeOutputInterpreter;
-  NativeTransport: new (command: string, args: string[], cwd: string, env: Record<string, string>, cols: number, rows: number, wake: () => void, conptyDll?: string, parentWindow?: Uint8Array) => NativeTransport;
+  NativeTransport: (new (command: string, args: string[], cwd: string, env: Record<string, string>, cols: number, rows: number, wake: () => void, conptyDll?: string, parentWindow?: Uint8Array) => NativeTransport) & {
+    /** `pane-handover-v1` (Windows): go on with a pane another process holds. */
+    adopt?(holder: number, pane: HandedPane, cols: number, rows: number, wake: () => void, conptyDll: string): NativeTransport;
+  };
   /** Windows, macOS and Linux (`process-table-v1`); macOS reads the walk only (no created/cmdline). Linux
    *  (`process-table-linux-v1`) fills created, state, pgid and tpgid on every row, and cmdline with command lines. */
   processTable?(withCommandLines: boolean): Promise<Array<{
@@ -95,6 +98,9 @@ export interface NativeOutputInterpreter {
   skipBytes?(bytes: Uint8Array, end: number): void;
   dispose(): void;
 }
+/** A pane as another process holds it: its handles' values there, and the start of a
+ *  character whose rest is still unread. */
+export interface HandedPane { handles: string[]; partial: Buffer }
 export interface NativeTransport {
   readonly pid: number;
   readonly pendingInputBytes: number;
@@ -114,6 +120,11 @@ export interface NativeTransport {
   readonly readerBlockedMs?: number;
   /** Output bytes sent but not read yet (absent on cores before it). */
   readonly queuedOutputBytes?: number;
+  /** `pane-handover-v1` (Windows), see terminalPty's PtyHandover. */
+  leaveOutput?(): void;
+  resumeOutput?(): void;
+  handOver?(holder: number): HandedPane | null;
+  letGo?(): void;
   resize(cols: number, rows: number): void;
   kill(signal?: number): void;
   close(): void;
