@@ -50,7 +50,8 @@ export interface LedgerRpcDeps {
   signedIn?: (botId: string) => boolean;
 }
 
-/** A row as a caller gets it: where the owner's folders are is main's alone. */
+/** A row as a caller gets it. A worker is never told where the owner's folders
+ *  are; the bot they are connected to knows its own. */
 function withoutFolders(row: LedgerEntry): LedgerEntry {
   if (!row.dispatch?.readFolders) return row;
   const { readFolders: _own, ...dispatch } = row.dispatch;

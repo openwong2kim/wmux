@@ -566,11 +566,12 @@ export function registerBotRpcHandlers(
   });
 }
 
-/** The routine run a task fact's task was started in, or null. */
-function runOfTaskFact(factId: string): RoutineRun | null {
+/** The routine run a task fact's task was started in, or null (exported for
+ *  tests). */
+export function runOfTaskFact(factId: string): RoutineRun | null {
   // The owner's answer about words to a worker of a run goes back into the run.
   const decided = (): string | undefined => {
-    const f = factId.startsWith('bot.notice:') ? (getFactLog() as FactLog | null)?.readWhere?.(0, (x) => x.id === factId, 1).facts[0] : undefined;
+    const f = (getFactLog() as FactLog | null)?.readWhere?.(0, (x) => x.id === factId, 1).facts[0];
     return f?.payload?.topic === 'approval.decided' ? f.ref?.taskId : undefined;
   };
   const taskId = taskIdOfFactId(factId) ?? decided();

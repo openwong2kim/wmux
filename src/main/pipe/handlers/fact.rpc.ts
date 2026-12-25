@@ -41,6 +41,7 @@ import { eventBus } from '../../events/EventBus';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { noteFoldersShown, noteWordsShown, saveConversationNotes } from '../../factory/conversationMarks';
 import { getHandoffRouter } from '../../factory/handoffRouter';
+import { sanitizeConversationFolders } from '../../../shared/room';
 import { onPrVerdictRecorded } from '../../github/prVerdictStore';
 import { factVisibleToBot } from '../../factory/wakeTaint';
 import { factInIsland } from '../../factory/guestWorkspaces';
@@ -154,7 +155,7 @@ export async function handleFactPoll(
     // What a fact says of a task or a handoff may come from connected folders.
     for (const f of r.facts) {
       const read = [f.ref?.taskId ? getTaskLedger().get(f.ref.taskId)?.dispatch?.readFolders : undefined, f.payload?.readFolders];
-      for (const from of read) if (Array.isArray(from)) noteFoldersShown(ctx.bot.botId, from as string[]);
+      for (const from of read.map(sanitizeConversationFolders)) if (from) noteFoldersShown(ctx.bot.botId, from);
       if (f.ref?.handoffId) noteWordsShown(ctx.bot.botId, getHandoffRouter()?.get(f.ref.handoffId)?.marks);
     }
     try {
@@ -203,6 +204,8 @@ export function parseFactDraft(raw: Record<string, unknown>, now: number): { ok:
     actor = { kind: a.kind as FactActor['kind'], ...(a.id !== undefined ? { id: a.id as string } : {}) };
   }
   if (raw.payload !== undefined && !isRecord(raw.payload)) return { ok: false, message: 'payload must be an object' };
+  // Which connected folders a text comes from is main's word (botNotices.ts).
+  if (raw.payload?.readFolders !== undefined) return { ok: false, message: 'payload.readFolders is written by wmux only' };
   return {
     ok: true,
     draft: {

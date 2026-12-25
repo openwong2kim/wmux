@@ -68,6 +68,7 @@ describe('fact.poll', () => {
 
   it('a bot that reads what a task from a connected folder came to is noted as having it; without a save it gets nothing', async () => {
     startConversation(LEAD.botId, { tainted: true, signedIn: false }, { fresh: true });
+    expect(parseFactDraft({ kind: 'bot.notice', payload: { readFolders: ['/x'] } }, 1)).toMatchObject({ ok: false });
     try {
       log.append(draft('t1', 'ws-a'));
       log.append(draft('t-docs', 'ws-a'));

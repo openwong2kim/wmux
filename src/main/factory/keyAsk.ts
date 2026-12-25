@@ -27,6 +27,7 @@
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { BotBinding } from '../../shared/bot';
 import type { ApprovalKeyUse, KeyUseClosed } from '../../shared/botApproval';
@@ -43,6 +44,7 @@ import { connectionDigest, dropKeyPermits, findKeyPermit, grantKeyPermit, type P
 import { redactStoredSecretsDeep } from './secretRedaction';
 import type { SecretStore } from './secretStore';
 import type { SecretUseLog } from './vaultLog';
+import { homeShortPath } from './botCreate';
 import { conversationHoldsBoth, routineHoldsBoth } from './wakeTaint';
 
 export const KEY_ASKS_FILENAME = 'key-asks.json';
@@ -142,6 +144,8 @@ const LEAVE_WORDS: Readonly<Record<WorkerWords['tool'] | 'fanout_start', { what:
  *  question. `repoIn`: the connected folder the task's repository is or lies in. */
 export function leaveReason(a: { bot: { name: string }; folders: readonly string[]; repoIn?: string; tool?: WorkerWords['tool'] }): AskReason {
   const folders = [...a.folders].sort();
+  // As the bot's settings show them.
+  const shown = (f: string): string => homeShortPath(f, os.homedir());
   const { what, title, code } = LEAVE_WORDS[a.tool ?? 'fanout_start'];
   return {
     items: [{ kind: 'leave', id: JSON.stringify(folders) }],
@@ -149,7 +153,7 @@ export function leaveReason(a: { bot: { name: string }; folders: readonly string
     title: title(a.bot.name),
     notice: { code, args: { bot: a.bot.name } },
     keys: [],
-    above: [...(a.repoIn ? [{ code: 'repoIn' as const, folder: a.repoIn }] : []), { code: 'both', names: folders }],
+    above: [...(a.repoIn ? [{ code: 'repoIn' as const, folder: shown(a.repoIn) }] : []), { code: 'both', names: folders.map(shown) }],
     closedNow: () => null,
   };
 }

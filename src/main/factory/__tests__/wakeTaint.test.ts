@@ -1,5 +1,6 @@
 // Taint by origin: which wakes carried outside text, and how a mark travels
 // through a handoff.
+import { workflowReadyFactId } from '../../../shared/botWorkflow';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -304,6 +305,11 @@ describe('a wake carrying a signed-in task\'s fact', () => {
     expect(t.wakeFolders(wake({ kind: 'held_fanout', heldId: 'h', heldAt: 1, titles: ['x'], tainted: false, readFolders: [] }))).toEqual([]);
     expect(t.wakeFolders(wake({ kind: 'human', text: 'go', source: 'desktop', suggestion: 'sg-1', readFolders: ['/docs'] }))).toEqual(['/docs']);
     expect(t.wakeFolders(wake({ kind: 'human', text: 'hi', source: 'desktop' }))).toBeNull();
+    // A workflow's own wake, by the id main gives it, and a notice that names them itself.
+    const wf = { id: `wf-${'a'.repeat(24)}`, revision: 3 };
+    const w = make({ workflow: (id) => (id === wf.id ? { revision: 3, tainted: false, readFolders: ['/plans'] } : null) }, [{ ...fact('f-yes', 'bot.notice', {}), payload: { readFolders: ['/taxes', 7] } }]);
+    expect(w.wakeFolders(wake(facts([workflowReadyFactId(wf)])))).toEqual(['/plans']);
+    expect(w.wakeFolders(wake(facts(['f-yes'])))).toEqual(['/taxes']);
   });
 
   it('a task fact that cannot be told is signed in: its row gone or unreadable', () => {

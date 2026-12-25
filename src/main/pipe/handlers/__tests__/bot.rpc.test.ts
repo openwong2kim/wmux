@@ -30,10 +30,11 @@ vi.mock('../../../deck/taskLedgerHost', () => ({ getTaskLedger: () => ledgerMock
 
 import type { RpcContext } from '../../../../shared/rpc';
 import type { BrainAdapter, BrainEvent } from '../../../deck/BrainAdapter';
-import { registerBotRpcHandlers, botRuntimeModule, statusFor, wakeOnOwnerAnswer, wakeTaskFiles, type SetJobPorts } from '../bot.rpc';
+import { registerBotRpcHandlers, botRuntimeModule, runOfTaskFact, statusFor, wakeOnOwnerAnswer, wakeTaskFiles, type SetJobPorts } from '../bot.rpc';
 import { BOT_EVENT } from '../../../../shared/bot';
 import { DISMISSED_ANSWER } from '../../../factory/handoffRouter';
 import { WakeTaint } from '../../../factory/wakeTaint';
+import { createFactLog, getFactLog, setFactLog } from '../../../factory/factLog';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
 import { persisterWritesSettled } from '../../../factory/versionedFile';
 import type { Handoff } from '../../../../shared/handoff';
@@ -783,6 +784,31 @@ describe('wakeTaskFiles', () => {
     } finally {
       for (const id of [...ledgerMock.rows.keys()]) if (id.startsWith('wtask-')) ledgerMock.rows.delete(id);
       fs.rmSync(wmux, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('runOfTaskFact', () => {
+  it('a task\'s fact, and the owner\'s answer about words to its worker, belong to the routine run it was started in', () => {
+    const run = { routineId: 'r-1', wakeId: 'w-a' };
+    ledgerMock.rows.set('wtask-1', { id: 'wtask-1', dispatch: { routineRun: run } });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-runoffact-'));
+    const before = getFactLog();
+    const log = createFactLog(dir, { log: () => undefined });
+    log.start();
+    setFactLog(log);
+    try {
+      const notice = (topic: string, messageId: string) => log.append({ kind: 'bot.notice', at: Date.now(), workspaceId: 'ws-1', ref: { botId: 'bot-0000000a', messageId, taskId: 'wtask-1' }, payload: { topic, title: 'x' } });
+      const answer = notice('approval.decided', 'approval:apr-1:allowed');
+      const other = notice('worker.started', 'started:1');
+      expect(runOfTaskFact(answer?.id ?? '')).toEqual(run);
+      expect(runOfTaskFact(other?.id ?? '')).toBeNull();
+      expect(runOfTaskFact('task.done:wtask-1@2')).toEqual(run);
+      expect(runOfTaskFact('bot.notice:gone')).toBeNull();
+    } finally {
+      setFactLog(before);
+      log.dispose();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

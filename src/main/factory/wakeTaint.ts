@@ -71,6 +71,7 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
+import { sanitizeConversationFolders } from '../../shared/room';
 import { conversationFolders, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
@@ -442,7 +443,8 @@ export class WakeTaint {
     const tasks = new Set(ids.map(taskIdOfFactId));
     let out: Set<string> | null = null;
     const add = (read: unknown): void => {
-      if (Array.isArray(read)) out = new Set([...(out ?? []), ...(read as string[])]);
+      const from = sanitizeConversationFolders(read);
+      if (from) out = new Set([...(out ?? []), ...from]);
     };
     for (const id of ids) {
       const wf = /^workflow\.ready:(wf-[a-f0-9]{24})@/.exec(id)?.[1];
