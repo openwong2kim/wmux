@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 const [, , ...what] = process.argv;
 const f = 'src/renderer/terminal/terminalOutputScheduler.ts';
-let s = fs.readFileSync(f, 'utf8');
+let s = fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
 const r = (a, b) => { if (s.split(a).length !== 2) throw new Error(`not once: ${a}`); s = s.replace(a, () => b); };
 if (s.includes('function writeParsed(')) {
   r("  if (onParsed) terminal.write(data, () => onParsed(data.length));\n  else terminal.write(data);\n", "  floodWrite(terminal, data, onParsed ? () => onParsed(data.length) : undefined);\n");

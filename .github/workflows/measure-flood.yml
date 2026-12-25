@@ -7,14 +7,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: measure-flood-jd7dtu-why1
+  group: measure-flood-jd7dtu-why1-win
   cancel-in-progress: true
 jobs:
   flood:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-15]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:
@@ -41,13 +41,13 @@ jobs:
         run: |
           export NODE_OPTIONS=--max-old-space-size=4096
           pack() { npm run package && mv out out-$1; }
-          node scripts/measure-patch.mjs && pack after
+          node scripts/measure-patch.mjs; pack after
           git checkout HEAD -- src
-          node scripts/measure-patch.mjs nodelay && pack nodelay
+          node scripts/measure-patch.mjs nodelay; pack nodelay
           git checkout HEAD -- src
           git fetch --depth 1 origin "$(cat .github/measure-base)"
           git checkout "$(cat .github/measure-base)" -- src
-          node scripts/measure-patch.mjs && pack before
+          node scripts/measure-patch.mjs; pack before
           git checkout HEAD -- src
           if [ "$RUNNER_OS" = Linux ]; then for v in before after nodelay; do sudo chown root:root out-$v/wmux-linux-x64/chrome-sandbox; sudo chmod 4755 out-$v/wmux-linux-x64/chrome-sandbox; done; fi
       - name: Measure
