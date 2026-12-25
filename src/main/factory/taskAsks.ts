@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { withoutHiddenText } from '../../shared/botTextScan';
+import { LEDGER_TERMINAL_RETENTION_MS } from '../../shared/ledger';
 import { redactSecrets } from '../../shared/redactSecrets';
 import { TASK_ASKED_MAX, type TaskAsked } from '../../shared/taskAsked';
 import { redactStoredSecrets } from './secretRedaction';
@@ -54,8 +55,10 @@ export class TaskAsks {
     }
   }
 
-  /** Drop the files of tasks the ledger has no row of any more. */
-  sweep(has: (taskId: string) => boolean, now: number = Date.now()): void {
+  /** Drop the files of tasks the ledger has no row of any more. A row of up
+   *  to `lostUpTo` may be missing though its task goes on: those files stay
+   *  as long after it as an ended task's row would. */
+  sweep(has: (taskId: string) => boolean, lostUpTo = 0, now: number = Date.now()): void {
     let names: string[];
     try {
       names = fs.readdirSync(this.dir);
@@ -67,7 +70,9 @@ export class TaskAsks {
       if (!taskId || has(taskId)) continue;
       try {
         const file = path.join(this.dir, name);
-        if (now - fs.statSync(file).mtimeMs >= SETTLE_MS) fs.rmSync(file, { force: true });
+        const at = fs.statSync(file).mtimeMs;
+        if (now - at < SETTLE_MS || (at <= lostUpTo && now - lostUpTo < LEDGER_TERMINAL_RETENTION_MS)) continue;
+        fs.rmSync(file, { force: true });
       } catch { /* the next sweep */ }
     }
   }

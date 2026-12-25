@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const handled = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('electron', () => ({ ipcMain: { handle: (c: string, f: unknown) => handled.set(c, f), removeHandler: (c: string) => handled.delete(c) }, app: { getPath: () => '' }, dialog: {}, shell: {}, BrowserWindow: class {} }));
+import { LEDGER_TERMINAL_RETENTION_MS } from '../../../shared/ledger';
 import { TASK_ASKED_IPC, TASK_ASKED_MAX } from '../../../shared/taskAsked';
 import { workerFenceDataDirSecrets } from '../../agents/botWorkerFence';
 import { botSandboxDenyRead } from '../botExecSandbox';
@@ -80,7 +81,15 @@ describe('the kept words', () => {
     const has = (id: string) => id === T1;
     asks.sweep(has);
     expect(fs.readdirSync(dir)).toHaveLength(3);
-    asks.sweep(has, Date.now() + 2 * 3600_000);
+    const later = Date.now() + 2 * 3600_000;
+    // The ledger lost lines since: its row may be among them, for the days a row stays.
+    asks.sweep(has, later - 1, later);
+    expect(fs.readdirSync(dir)).toHaveLength(3);
+    asks.sweep(has, later - 1, later + LEDGER_TERMINAL_RETENTION_MS);
+    expect(fs.readdirSync(dir).sort()).toEqual(['notes.txt', `${T1}.json`]);
+    asks.keep('wtask-gone', 'words');
+    // Lost before it was written: not its row.
+    asks.sweep(has, Date.now() - 60_000, later);
     expect(fs.readdirSync(dir).sort()).toEqual(['notes.txt', `${T1}.json`]);
   });
 });

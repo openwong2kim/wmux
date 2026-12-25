@@ -23,10 +23,9 @@ export function taskAskedHandler(getWindow: () => BrowserWindow | null, asks: ()
 function sweep(): void {
   try {
     const ledger = getTaskLedger();
-    // With rows it could not read, a missing one says nothing.
-    if (ledger.skippedLines > 0) return;
+    if (ledger.unreadable) return;
     const rows = new Set(ledger.list({}).map((r) => r.id));
-    getTaskAsks()?.sweep((id) => rows.has(id));
+    getTaskAsks()?.sweep((id) => rows.has(id), ledger.lostUpTo);
   } catch (err) {
     console.warn(`[factory] kept words of ended tasks not looked through: ${String(err)}`);
   }
