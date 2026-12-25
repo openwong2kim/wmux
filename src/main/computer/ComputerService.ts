@@ -1021,8 +1021,8 @@ export class ComputerService {
       } catch (err) {
         if (!(err instanceof ComputerError && err.code === 'needs_foreground')) throw err;
         // The Windows helper names the field where it is a way on (Core
-        // Background.Describe).
-        wayOn = /\((.*tryBackground: true.*)\)/.exec(err.message)?.[1];
+        // Background.Describe and RowNeedsRealClick).
+        wayOn = /\((.*(?:tryBackground: true|clickCount: 2).*)\)/.exec(err.message)?.[1];
         // Re-sent only when the helper says nothing went out (protocol
         // ForegroundMode rule). Any other verdict ends here: a re-send could
         // deliver it twice.

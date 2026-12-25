@@ -343,6 +343,10 @@ public static class Background
         return end > winForms.Length ? className[winForms.Length..end] : className[winForms.Length..];
     }
 
+    /// <summary>Main passes it on to the agent when it names the field (ComputerService), so it says what works.</summary>
+    public const string RowNeedsRealClick =
+        "a row of this list is chosen only by a real click; clickCount: 2 opens it while its window is in front, and to choose it ask the user to click it or to let you bring the window to the front";
+
     /// <summary>
     /// Lists whose rows take Invoke for a double click (measured in MFC and
     /// WinForms programs: "chosen, click, double click, activate"), which opens

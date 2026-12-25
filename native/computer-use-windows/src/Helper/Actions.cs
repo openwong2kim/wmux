@@ -689,6 +689,30 @@ internal static unsafe class Actions
         return null;
     }
 
+    /// <summary>Invoke on a row; false when the row has none and nothing was sent.</summary>
+    private static bool OpenRow(ControlTarget target, IUIAutomationElement* el)
+    {
+        var invoke = (IUIAutomationInvokePattern*)Pattern(el, Uia.InvokePattern, IUIAutomationInvokePattern.IID_Guid);
+        if (invoke == null) return false;
+        try
+        {
+            Focus.RequireSemantic(target, el, refuseForeground: true);
+            Input.CountSemantic();
+            invoke->Invoke();
+            GiveBack.CallDone();
+            return true;
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            EndIfAmbiguous(e, "Invoke");
+            return false;
+        }
+        finally
+        {
+            invoke->Release();
+        }
+    }
+
     /// <summary>
     /// Where to click a row of a list whose rows take Invoke for a double
     /// click (Core Background.InvokeIsDoubleClick): the middle of what shows
@@ -855,8 +879,19 @@ internal static unsafe class Actions
         bool postedForPattern = false;
         if (element != 0 && RowPoint((IUIAutomationElement*)element) is { } row)
         {
-            // No accessibility call: see Background.InvokeIsDoubleClick.
+            // Never Invoke for a single click: Background.InvokeIsDoubleClick.
             (x, y) = row;
+            if (refuse && button == 0 && mods.Count == 0)
+            {
+                // Without the front, opening is what is left, and only where the window has it already.
+                if (count == 2 && Allowance(p).Toolkits && Focus.InFront(target) && OpenRow(target, (IUIAutomationElement*)element))
+                {
+                    BackgroundInput.ForgetClick(target);
+                    Overlay.Press(marker.Id, x, y);
+                    return Result("accessibility", false, "background", "opened through accessibility (Invoke), which these lists take for a double click");
+                }
+                throw new HelperError("needs_foreground", $"this needs real input ({Background.RowNeedsRealClick}); nothing was sent");
+            }
         }
         else if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
         {

@@ -661,6 +661,9 @@ the app. It is left out while another agent works in the window.
   chosen, double click"; WinForms list view "chosen, activate".
   SelectionItem changes a list box without telling its program. So the click
   is real input, in the middle of what shows of the row inside its list.
+  Without the front (`neverFront`) a single click is refused and the answer
+  says what works; `clickCount: 2` goes through Invoke while the list's
+  window is in front.
 - Foreground: the helper never uses `AttachThreadInput` or Alt-key tricks to
   take the foreground. A covered pointer target gets one UIA focus request;
   if the window still is not in front, the answer is `window_not_focused`.

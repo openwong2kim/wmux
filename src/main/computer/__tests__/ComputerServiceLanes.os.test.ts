@@ -691,6 +691,17 @@ describe.each(HELPER_OSES)('Settings › Bring windows to the front ($os helper)
     expect(controlCalls.map((c) => c.params.tryBackground)).toEqual([undefined, true]);
   });
 
+  it('never: says how a row of a list can still be opened', async () => {
+    const { service, pending, snapshotId } = await setUp('never');
+    const click = track(service.control(AGENT_A, { action: 'click', snapshotId, index: 1 }));
+    await settle();
+    // The text is Core Background.RowNeedsRealClick of the Windows helper.
+    const text = /RowNeedsRealClick =\s*"([^"]+)"/.exec(readFileSync(new URL('../../../../native/computer-use-windows/src/Core/Background.cs', import.meta.url), 'utf8'))![1];
+    oldest(pending).reject(new ComputerError('needs_foreground', `this needs real input (${text}); nothing was sent`, 'not_delivered'));
+    await settle();
+    expect(click.error).toMatchObject({ ...refused, message: expect.stringContaining(`Nothing was sent: ${text}`) });
+  });
+
   it('asks again when the request\'s turn has come, for real input only', async () => {
     const setting = { value: 'always' as 'always' | 'never' };
     const { service, helper, pending, done } = makeService(true, os, { bringToFront: () => setting.value });
