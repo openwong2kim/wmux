@@ -300,7 +300,7 @@ import { AutomationBridge, getAutomationUiLocale } from './automation/Automation
 import { AutomationClient } from './automation/AutomationClient';
 import { toastManager } from './notification/ToastManager';
 import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
-import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, stagedDaemonExe } from './daemon/launcher';
+import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, prepareNextDaemon, stagedDaemonExe } from './daemon/launcher';
 import { setWorkerFenceRuntime } from './agents/botWorkerFence';
 import { existsSync } from 'node:fs';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
@@ -3571,6 +3571,7 @@ app.on('ready', async () => {
         const r = await raceDaemonShutdown(client, timeoutMs);
         return { acked: r.ok, stateSaved: r.stateSaved };
       },
+      prepareHandOver: prepareNextDaemon,
       handOver: async (client, timeoutMs) => {
         const r = await raceDaemonShutdown(client, timeoutMs, 'daemon.handOver');
         return { acked: r.ok, stateSaved: r.stateSaved, reason: r.error };
