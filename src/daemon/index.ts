@@ -10794,7 +10794,8 @@ async function shutdown(
         log('info', `Suspended session ${managed.meta.id} (buffer: ${sizeAtDump} bytes)`);
       }).catch((err) => {
         log('warn', `Failed to dump buffer for ${managed.meta.id}:`, err);
-        managed.meta.state = 'dead';
+        // A pane left for the next daemon still runs: it goes on there without its scrollback.
+        managed.meta.state = opts.letGo ? 'suspended' : 'dead';
       }),
     );
   }
