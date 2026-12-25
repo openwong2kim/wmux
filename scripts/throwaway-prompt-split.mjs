@@ -110,6 +110,13 @@ async function split() {
     const rows = await page.locator('[data-sidebar-row]').count(); await page.keyboard.press(`${mod}+n`); await wait(4500);
     if (await page.locator('[data-sidebar-row]').count() === rows) { await page.getByRole('button', { name: 'New workspace' }).first().click(); await wait(4500); }
     await dismiss();
+    { // Whether this pane has its prompt, when, and if not, what its shell is doing.
+      const at = Date.now(); const now = JSON.parse(wmux('list-panes', '--json')).panes.map((q) => q.surfacePtyIds[0]).filter((x) => !seen.has(x)).at(-1); let text = ''; const has = () => /[A-Z]:.*>/.test(text.replace(/\r?\n/g, ''));
+      while (Date.now() - at < 60000) { text = wmux('read-screen', '--to', now, '--tail', '14'); if (has()) break; await wait(300); }
+      console.log(`START ${label} ${now}: ${has() ? `prompt ${((Date.now() - at) / 1000 + 4.5).toFixed(1)} s after the key` : 'BLANK for 60 s'} ${JSON.stringify(text.slice(0, 160))}`);
+      const look = () => console.log(execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-Process powershell,pwsh,OpenConsole,cmd -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1} cpu {2:n2} threads {3} waits {4} modules {5} started {6:HH:mm:ss}' -f $_.Id, $_.Name, $_.CPU, $_.Threads.Count, (($_.Threads | ForEach-Object { $_.WaitReason } | Group-Object | ForEach-Object { $_.Name + '*' + $_.Count }) -join ','), $_.Modules.Count, $_.StartTime }"], { encoding: 'utf8' }));
+      if (!has()) { look(); await shot(`${label} - blank`); await typeIn(0, 'echo woken'); await wait(6000); console.log('after a key:', JSON.stringify(wmux('read-screen', '--to', now, '--tail', '8'))); look(); }
+    }
     await typeIn(0, label === 'cmd' ? `cd /d "${long}"` : `cd "${long}"`); await wait(1200); await typeIn(0, 'cls'); await wait(1500);
     const all = () => JSON.parse(wmux('list-panes', '--json')).panes; const mine = all().map((q) => q.surfacePtyIds[0]).filter((id) => !seen.has(id)); const id = mine.at(-1); say(label, 'pane', id, 'of', mine);
     const look = async (name, want) => { await wait(1300); await shot(`${label} - ${name}`); const text = wmux('read-screen', '--to', id, '--tail', '14'); console.log(`\n==== ${label}, ${name}:\n${text}`); const joined = text.replace(/\r?\n/g, ''); check(joined.trimEnd().endsWith(want.trimEnd()), `${label}, ${name}: ends with ${JSON.stringify(want)} (${JSON.stringify(joined.slice(-150))})`); };

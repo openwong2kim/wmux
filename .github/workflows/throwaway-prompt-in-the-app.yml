@@ -53,11 +53,15 @@ jobs:
         id: split
         continue-on-error: true
         env:
-          MODE: blank
+          MODE: split
         run: |
-          node scripts/throwaway-prompt-split.mjs out/wmux-win32-x64/wmux.exe
-          $code = $LASTEXITCODE
-          Move-Item resume-restart-evidence evidence-split
+          $code = 0
+          foreach ($i in 1..4) {
+            Write-Output "ROUND $i"
+            $env:EVIDENCE = "evidence-split-$i"
+            node scripts/throwaway-prompt-split.mjs out/wmux-win32-x64/wmux.exe
+            if ($LASTEXITCODE) { $code = 1 }
+          }
           exit $code
       - name: Pictures and logs
         if: always()
