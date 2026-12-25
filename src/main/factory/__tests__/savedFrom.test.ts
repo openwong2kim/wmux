@@ -94,6 +94,40 @@ describe('SavedFrom', () => {
     }
   });
 
+  it('what a conversation has besides that text stays: a folder it read, another private text, and one whose record is gone', () => {
+    const s = new SavedFrom(dir);
+    setSavedTextFolders((o) => s.foldersOf(o));
+    try {
+      s.saving(BOT, 'note', ['/docs/Bills']);
+      s.saving(BOT, 'other', ['/docs/Letters']);
+      const [note, other] = ['note', 'other'].map((t) => s.of(BOT, [t]) ?? []);
+      const gone = `saved:${BOT}:${'f'.repeat(64)}`;
+      const with_ = (more: string[]) => {
+        startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+        noteFoldersShown(BOT, [...note, ...more]);
+        // What it writes then names all of it.
+        const text = `summary with ${more.join()}`;
+        s.saving(BOT, text, foldersOfWords(BOT));
+        s.setPrivate(BOT, ['note'], false);
+        const left = [conversationFolders(BOT), folders(s, text)];
+        s.setPrivate(BOT, ['note'], true);
+        return left;
+      };
+      expect(with_(['/docs/Bills'])).toEqual([['/docs/Bills'], ['/docs/Bills']]);
+      expect(with_(other)).toEqual([['/docs/Letters'], ['/docs/Letters']]);
+      expect(with_([gone])).toEqual([['?'], ['?']]);
+      expect(with_([])[0]).toEqual([]);
+      expect(conversationRemembers(BOT)).toBe(true);
+      // The record cannot be read: every saved text counts, and which folder is not known.
+      fs.writeFileSync(file(), '{"version":9}');
+      const broken = new SavedFrom(dir);
+      setSavedTextFolders((o) => broken.foldersOf(o));
+      expect([conversationFolders(BOT), broken.of(BOT, ['note'])]).toEqual([['?'], ['?']]);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('"Not private" ends it for exactly this text; one joined from it takes the folders, not the word', () => {
     const s = new SavedFrom(dir);
     s.saving(BOT, 'bills are in Bills', ['/docs/Bills']);
