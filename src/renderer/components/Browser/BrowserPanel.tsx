@@ -94,11 +94,23 @@ export function resolveHandoffTarget(
   return shown && agent ? [leaf.id, shown.id, shown.ptyId, agent.name] : null;
 }
 
+/** The page's id in main; undefined until it is attached. */
+function pageIdOf(webview: Electron.WebviewTag | null): number | undefined {
+  try { return webview?.getWebContentsId(); } catch { return undefined; }
+}
+
 export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, partition, isActive, visible, isZoomHidden, isWorkspaceVisible, occluded, onClose }: BrowserPanelProps) {
   const t = useT();
   const updateBrowserUrl = useStore((s) => s.updateBrowserUrl);
   const webviewRef = useRef<Electron.WebviewTag>(null);
   const [currentUrl, setCurrentUrl] = useState(initialUrl);
+  // A download an agent's step began, which main stopped: said here until the
+  // page changes or it is closed, so that the page does not seem broken.
+  const [stoppedDownload, setStoppedDownload] = useState<string | null>(null);
+  useEffect(() => window.electronAPI?.browser?.agentControl?.onDownloadStopped?.((id, name, pageId) => {
+    if (id === surfaceId || (id === null && pageIdOf(webviewRef.current) === pageId)) setStoppedDownload(name);
+  }), [surfaceId]);
+  useEffect(() => { setStoppedDownload(null); }, [currentUrl]);
   const [isLoading, setIsLoading] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
@@ -400,17 +412,23 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
     return () => document.removeEventListener(BROWSER_ZOOM_EVENT, onZoomEvent);
   }, [surfaceId, isReady]);
 
+  // From the tab's own bar: main cannot see that it was the person.
+  const personActs = useCallback(() => { void window.electronAPI?.browser?.agentControl?.personActs?.(surfaceId); }, [surfaceId]);
+
   const handleBack = useCallback(() => {
+    personActs();
     webviewRef.current?.goBack();
-  }, []);
+  }, [personActs]);
 
   const handleForward = useCallback(() => {
+    personActs();
     webviewRef.current?.goForward();
-  }, []);
+  }, [personActs]);
 
   const handleRefresh = useCallback(() => {
+    personActs();
     webviewRef.current?.reload();
-  }, []);
+  }, [personActs]);
 
   // Inspector: inject/remove highlight overlay into webview
   // `domReady`: called from a dom-ready listener, which can hold a closure from
@@ -692,7 +710,7 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
         inspecting={inspecting}
         surfaceId={surfaceId}
         agentStatusHidden={!!helpRequest}
-        onNavigate={handleNavigate}
+        onNavigate={(url) => { personActs(); handleNavigate(url); }}
         onBack={handleBack}
         onForward={handleForward}
         onRefresh={handleRefresh}
@@ -700,6 +718,28 @@ export default function BrowserPanel({ surfaceId, workspaceId, initialUrl, parti
         onOpenDevTools={handleOpenDevTools}
         onClose={onClose}
       />
+
+      {stoppedDownload !== null && (
+        <div
+          data-browser-download-stopped
+          role="status"
+          className="flex items-center gap-2 px-3 shrink-0"
+          style={{ minHeight: 30, backgroundColor: 'var(--bg-surface)', borderBottom: '1px solid color-mix(in srgb, var(--text-main) 6%, transparent)' }}
+        >
+          <span className="flex-1 truncate" style={{ fontSize: 13, color: 'var(--text-sub)' }} title={t('browser.downloadStopped', { name: stoppedDownload })}>
+            {t('browser.downloadStopped', { name: stoppedDownload })}
+          </span>
+          <button
+            type="button"
+            onClick={() => setStoppedDownload(null)}
+            className="shrink-0 ui-icon-btn w-6 h-6 flex items-center justify-center"
+            title={t('browser.downloadStopped.close')}
+            aria-label={t('browser.downloadStopped.close')}
+          >
+            <IconX size={12} />
+          </button>
+        </div>
+      )}
 
       {/* browser_request_help — the agent hands one step to the human.
           FIRST of the event's two renditions (the Fleet inbox row is the

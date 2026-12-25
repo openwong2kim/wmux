@@ -1677,6 +1677,8 @@ export const ko = {
   'browser.agent.takeOverHint': '이 탭을 직접 씁니다. 돌려줄 때까지 에이전트는 이 탭을 쓸 수 없습니다',
   'browser.agent.handBack': '돌려주기',
   'browser.agent.handBackHint': '에이전트가 이 탭을 다시 쓸 수 있게 합니다',
+  'browser.downloadStopped': '에이전트가 시작한 다운로드를 멈췄습니다: {name}. 저장하려면 직접 클릭하세요.',
+  'browser.downloadStopped.close': '닫기',
 
   // VI copy mode
   'viCopy.mode': '-- 복사 모드 --',
