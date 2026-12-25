@@ -119,7 +119,7 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/skill.rpc.ts#closeSkillLine': { kind: 'owner', why: 'main closes its own line by id; no text leaves the room' },
-  'src/main/factory/appAsks.ts#AppAsks.ask': { kind: 'one-workspace', why: 'whether the asking bot\'s own line about an app stands already' },
+  'src/main/factory/appAsks.ts#AppAsks.run': { kind: 'one-workspace', why: 'whether the asking bot\'s own line about an app stands already' },
   'src/main/factory/appAsks.ts#AppAsks.earlier': { kind: 'one-workspace', why: 'main\'s own answer cards in the asking bot\'s 1:1, for the closed look-up; not the bot' },
   'src/main/factory/appAsks.ts#AppAsks.sweep': { kind: 'not-bots', why: 'main closes its own open lines after a quit; no text leaves the room' },
   'src/main/factory/appCards.ts#AppCards.act': { kind: 'one-workspace', why: 'the request\'s own card' },
