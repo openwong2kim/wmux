@@ -260,12 +260,17 @@ export function installConptyReflow(terminal: object): void {
   proto.resize = function (this: XtermBuffer, cols: number, rows: number) {
     const { reflowCursorLine, windowsPty } = this._optionsService.rawOptions;
     if (!reflowCursorLine || windowsPty?.backend !== 'conpty' || (windowsPty.buildNumber ?? 21376) < 21376
-      || !this._hasScrollback || this._cols === cols || this.lines.length === 0) {
+      || !this._hasScrollback || this.lines.length === 0) {
       resize.call(this, cols, rows);
       return;
     }
-    if (this._rows !== rows) resize.call(this, this._cols, rows);
-    resizeLikeConpty(this, resize, cols);
+    if (this._rows !== rows || this._cols === cols) {
+      const input = inputs.get(this);
+      const untouched = input && isUntouched(this, input);
+      resize.call(this, this._cols, rows);
+      if (untouched) Object.assign(input, { x: this.x, y: this.y, ybase: this.ybase });
+    }
+    if (this._cols !== cols) resizeLikeConpty(this, resize, cols);
   };
 }
 

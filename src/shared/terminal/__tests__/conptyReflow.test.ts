@@ -203,6 +203,15 @@ describe('a ConPTY pane that changes its width', () => {
     expect(moved).toBeGreaterThan(40);
   });
 
+  it('also when the height changes with the width, or in between', async () => {
+    const t = terminal(23, 8);
+    await write(t, 'some output\r\n'.repeat(12) + PROMPT);
+    const promptEnd = t.buffer.active.cursorX;
+    for (const [cols, rows] of [[30, 6], [30, 9], [45, 5], [60, 8]]) t.resize(cols, rows);
+    await psReadLineTypes(t, promptEnd, 'dir');
+    expect(read(t).endsWith(`${PROMPT}dir`), read(t)).toBe(true);
+  });
+
   it('does not touch the rows for a cursor question after new output, or in a line that fits', async () => {
     const t = terminal(23, 8);
     await write(t, PROMPT);

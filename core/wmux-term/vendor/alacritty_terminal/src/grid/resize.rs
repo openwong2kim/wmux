@@ -75,11 +75,21 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         self.narrowing_added = 0;
         self.narrowing_clipped = false;
 
+        let pending_wrap = self.cursor.input_needs_wrap;
+        let input = self.input_row.filter(|input| self.is_untouched(input, pending_wrap));
+
         match self.lines.cmp(&lines) {
             Ordering::Less => self.grow_lines(lines),
             Ordering::Greater => self.shrink_lines(lines),
             Ordering::Equal => (),
         }
+
+        // wmux: a height change is no output (`break_before_input`).
+        self.input_row = input.map(|input| InputRow {
+            cursor: (self.cursor.point, pending_wrap),
+            history: self.history_size(),
+            ..input
+        });
 
         match self.columns.cmp(&columns) {
             Ordering::Less => self.grow_columns(reflow, columns),

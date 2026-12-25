@@ -616,6 +616,7 @@ const conpty: Case[] = [
   resizedThrough('conpty-asked-at-the-bottom', [31, 6], [[`${longRows}\r\n${PROMPT}`, [17, 6]]], '\x1b[6nx\r\nout'),
   resizedThrough('conpty-asked-after-two-widths', [31, 8], [[PROMPT, [23, 8]], ['', [60, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-asked-then-resized', [31, 8], [[PROMPT, [50, 8]], ['\x1b[6nx', [19, 8]], ['', [44, 8]]], 'y'),
+  resizedThrough('conpty-asked-after-other-heights', [31, 8], [[`${longRows}\r\n${PROMPT}`, [23, 5]], ['', [23, 9]], ['', [60, 7]]], '\x1b[6nx'),
   resizedThrough('conpty-asked-after-output', [31, 8], [[PROMPT, [50, 8]], ['z', [50, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-asked-korean', [21, 8], [['C:\\work\\\ud55c\uae00 \ud3f4\ub354\\\ub2e4\ub978 \ud3f4\ub354> \ud55c', [40, 8]]], '\x1b[6nx'),
   resizedThrough('conpty-narrow-and-short', [60, 10], [[`${longRows}\r\n${PROMPT}`, [20, 5]], ['', [60, 10]]], 'x'),
@@ -631,7 +632,7 @@ const conptyRandom: Case[] = Array.from({ length: 60 }, (_, seed) => {
   const output = (): string => [...Array.from({ length: pick(rows + 3) }, () => line(12)), line(9)].join('\r\n')
     + (pick(4) === 0 ? `\x1b[${1 + pick(rows)};${1 + pick(12)}H` : '');
   const steps = Array.from({ length: 2 + pick(4) }, (_step, i): [string, [number, number]] =>
-    [i === 0 || pick(2) === 0 ? output() : pick(2) === 0 ? '\x1b[6n' : '', [12 + pick(40), rows]]);
+    [i === 0 || pick(2) === 0 ? output() : pick(2) === 0 ? '\x1b[6n' : '', [12 + pick(40), pick(3) === 0 ? 4 + pick(8) : rows]]);
   const c = resizedThrough(`conpty-random-${seed}`, [12 + pick(40), rows], steps, `${pick(2) === 0 ? '\x1b[6n' : ''}typed`);
   return { ...c, req: { ...c.req, windowsPty: { backend: 'conpty', buildNumber: 22621 } } };
 });
