@@ -1060,6 +1060,8 @@ impl NativeTransport {
         );
         let master = self.master.take();
         self.receiver.take();
+        // It keeps Node running for as long as anything holds it.
+        self.wake.take();
         // A reader waiting for room sees `closed` (set above) under this lock.
         drop(self.state.queued.lock().unwrap_or_else(|p| p.into_inner()));
         self.state.room.notify_all();
