@@ -519,7 +519,7 @@ describe('BotRuntime', () => {
     expect(await run(null)).toEqual([['/docs/Bills', '/docs/Letters', '/docs/Taxes'], false]);
     start = null;
     expect(r.runtime.newConversation(id)).toMatchObject({ ok: true });
-    expect(await run(routine('r-2'))).toEqual([[], false]);
+    expect(await run(routine('r-3'))).toEqual([[], false]);
   });
 
   it('the result of a worker a web bot\'s routine started runs in a clean conversation of its own, told what the routine is for', async () => {
