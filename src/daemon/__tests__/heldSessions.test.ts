@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyLayoutHold, HOLD_RESTAMP_MS, stampHeld, suspendedClockMs } from '../heldSessions';
+import { applyLayoutHold, HOLD_RESTAMP_MS, stampHeld, storeCapSkipped, suspendedClockMs } from '../heldSessions';
 import type { DaemonSession } from '../types';
 
 function suspended(overrides: Partial<DaemonSession> = {}): DaemonSession {
@@ -73,5 +73,22 @@ describe('applyLayoutHold', () => {
     const before = structuredClone(records);
     expect(applyLayoutHold(records, new Set(['fresh', 'ended']), now)).toBe(false);
     expect(records).toEqual(before);
+  });
+});
+
+describe('a session the recovery cap skipped', () => {
+  const now = Date.parse('2026-10-20T12:00:00.000Z');
+
+  it.each(['attached', 'detached'] as const)('one a crash left %s is stored, and its TTL starts now', (state) => {
+    const record = suspended({ state });
+    expect(storeCapSkipped(record, now)).toBe(true);
+    expect(record.state).toBe('suspended');
+    expect(suspendedClockMs(record)).toBe(now);
+  });
+
+  it('one stored already keeps its clock', () => {
+    const record = suspended();
+    expect(storeCapSkipped(record, now)).toBe(false);
+    expect(record.heldAt).toBeUndefined();
   });
 });
