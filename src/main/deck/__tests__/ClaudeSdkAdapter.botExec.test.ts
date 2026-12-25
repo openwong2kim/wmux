@@ -38,7 +38,7 @@ import type { BrainEvent } from '../BrainAdapter';
 import type { BotBinding } from '../../../shared/bot';
 import type { BotClaudeAuth } from '../../factory/claudeApiKey';
 import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
-import { __resetConversationMarksForTesting, conversationNoted, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, conversationFolders, conversationNoted, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
 import { foldersRead, noteFolderRead } from '../../factory/lookReads';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath, getBotCommandRulesStore } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
@@ -170,6 +170,16 @@ describe('connected folders', () => {
     // One let go closes nothing.
     list = [];
     expect(await ls()).toMatchObject({ permissionDecision: 'allow' });
+  });
+
+  it('that hold the repository are noted by its git reads as by a Read, under the repository\'s own name', async () => {
+    const app = path.join(docs, 'app');
+    for (const [tool_name, tool_input] of [['mcp__wmux_repo__git_show', { rev: 'abc1234', path: 'a.md' }], ['mcp__wmux_repo__git_diff', { base: 'main', head: 'abc1234' }]] as const) {
+      startConversation(BINDING.botId, { tainted: false, signedIn: false }, { fresh: true });
+      const o = await botOptions({ repoRoot: app, connected: () => list });
+      expect(decision(await preHook(o)({ tool_name, tool_input, tool_use_id: `g-${tool_name}` }))).toMatchObject({ permissionDecision: 'allow' });
+      expect(conversationFolders(BINDING.botId), tool_name).toEqual([app]);
+    }
   });
 
   it('that hold the repository list no closed name in a Glob', async () => {

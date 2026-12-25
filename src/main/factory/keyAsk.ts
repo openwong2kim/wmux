@@ -45,6 +45,7 @@ import { redactStoredSecretsDeep } from './secretRedaction';
 import type { SecretStore } from './secretStore';
 import type { SecretUseLog } from './vaultLog';
 import { homeShortPath } from './botCreate';
+import { ownRepoOfTask } from './ownRepo';
 import { conversationHoldsBoth, routineHoldsBoth } from './wakeTaint';
 
 export const KEY_ASKS_FILENAME = 'key-asks.json';
@@ -237,9 +238,10 @@ export class KeyAsks {
    *  the owner's yes to exactly these, to be taken when they go; `why`, they do
    *  not go now (the owner is asked). */
   words(botId: string, w: WorkerWords, task: { title: string; preset?: string; repoKey?: string }): { permit: string } | { why: string } | null {
-    const refused = routineHoldsBoth(botId);
+    const ownRepo = ownRepoOfTask(botId, task);
+    const refused = routineHoldsBoth(botId, ownRepo);
     if (refused) return { why: refused };
-    const both = conversationHoldsBoth(botId);
+    const both = conversationHoldsBoth(botId, ownRepo);
     if (!both) return null;
     const bot = this.ports.bot?.(botId) ?? null;
     if (!bot) return { why: 'wmux cannot ask the owner about these words now' };
@@ -468,5 +470,5 @@ export function setKeyAsks(next: KeyAsks | null): void {
  *  need one do not go. */
 export function askWorkerWords(botId: string, w: WorkerWords, task: { title: string; preset?: string; repoKey?: string }): { permit: string } | { why: string } | null {
   if (current) return current.words(botId, w, task);
-  return conversationHoldsBoth(botId) ? { why: 'wmux cannot ask the owner about these words now' } : null;
+  return conversationHoldsBoth(botId, ownRepoOfTask(botId, task)) ? { why: 'wmux cannot ask the owner about these words now' } : null;
 }

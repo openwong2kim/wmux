@@ -211,6 +211,20 @@ describe('role reads — bounded answers', () => {
     expect(r).toMatchObject({ ok: true, ci: { branch: 'main', state: 'FAILURE', failing: ['validate'] } });
   });
 
+  it('verdict_read brings the connected folders a verdict came from, and their names stay with main', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation(VERIFIER.id, { tainted: true, signedIn: false }, { fresh: true });
+      const all = (await deps().verdicts('github.com/o/r', 7)).map((v, n) => (n === 24 ? { ...v, readFolders: ['/docs'] } : v));
+      const r = await handleVerdictRead({ prNumber: 7 }, ctxOf(VERIFIER), deps({ verdicts: async () => all }));
+      expect(conversationFolders(VERIFIER.id)).toEqual(['/docs']);
+      expect(JSON.stringify(r)).not.toContain('/docs');
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('verdict.read returns the newest 20', async () => {
     const r = (await handleVerdictRead({ prNumber: 7 }, ctxOf(VERIFIER), deps())) as { verdicts: Array<{ summary: string }>; truncated: boolean };
     expect(r.verdicts).toHaveLength(FACTORY_READ_LIMITS.VERDICTS);

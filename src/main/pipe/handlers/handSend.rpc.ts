@@ -17,7 +17,7 @@ import { getBotStore } from '../../factory/botStore';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
 import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInHeldForWake } from '../../factory/conversationMarks';
 import { currentWakeItem } from '../../factory/wakeQueue';
-import { runningWakeTainted } from '../../factory/wakeTaint';
+import { conversationHoldsBoth, runningWakeTainted } from '../../factory/wakeTaint';
 import { getRoutineStore } from '../../factory/routines';
 import { getHandGrants, getHandReads, setHandChangeListener, type HandChange } from '../../factory/handGrants';
 import { getRoomWriter } from '../../factory/roomWriter';
@@ -332,6 +332,7 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
         wake: handWakeVerdict,
         wakeId: (botId) => currentWakeItem(botId)?.id ?? null,
         conversationTainted,
+        holdsBoth: (botId) => conversationHoldsBoth(botId) !== null,
         approvalPress: (workspaceId) => {
           const entry = readWorkspaceAutonomyEntry(workspaceId);
           return !!entry?.mode && entry.mode !== 'off' && entry.approvalPress === true;

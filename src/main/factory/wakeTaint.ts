@@ -71,7 +71,8 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
-import { sanitizeConversationFolders } from '../../shared/room';
+import { CONVERSATION_FOLDERS_MAX, sanitizeConversationFolders } from '../../shared/room';
+import { within } from './connectedFolders';
 import { conversationFolders, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
@@ -968,8 +969,8 @@ function runningSuggestion(botId: string): boolean {
  *  further out (no web search, no web page, no new worker), or null: nobody watches the
  *  one, the other was asked for in outside words, and its conversation holds
  *  both outside text and what it read in a connected folder. */
-export function routineHoldsBoth(botId: string): string | null {
-  if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
+export function routineHoldsBoth(botId: string, ownRepo?: string): string | null {
+  if (!conversationHoldsBoth(botId, ownRepo)) return null;
   if (runningSuggestion(botId)) return 'this turn is on a suggestion, whose words came from what a look around read, and the conversation has read one of the owner\'s connected folders, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner, who can ask for it in their own words';
   return runningRoutineWake(botId) !== null
     ? 'this routine has read outside text and one of the owner\'s connected folders, and nobody watches it, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner'
@@ -979,9 +980,15 @@ export function routineHoldsBoth(botId: string): string | null {
 /** Whether the bot's conversation holds both outside text and what it read in
  *  the owner's connected folders: what it sends to a worker is then put to the
  *  owner first (keyAsk.ts leaveReason). The folders, as far as they are known;
- *  null: it does not. */
-export function conversationHoldsBoth(botId: string): { folders: string[] } | null {
-  return conversationNoted(botId, 'connectedRead') && conversationTainted(botId) ? { folders: conversationFolders(botId) } : null;
+ *  null: it does not. `ownRepo`: the bot's repository, for words to a worker
+ *  that works in it: what was read there does not count (ownRepo.ts). */
+export function conversationHoldsBoth(botId: string, ownRepo?: string): { folders: string[] } | null {
+  if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
+  const folders = conversationFolders(botId);
+  // Which ones is not known, or not of all of them.
+  if (!ownRepo || folders.length === 0 || folders.length >= CONVERSATION_FOLDERS_MAX) return { folders };
+  const others = folders.filter((f) => !within(ownRepo, f));
+  return others.length > 0 ? { folders: others } : null;
 }
 
 /** The id of the routine's wake `botId` is running now; null: none, or it

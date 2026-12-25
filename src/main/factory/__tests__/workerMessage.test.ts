@@ -1,11 +1,12 @@
 // worker_message: a bot writes only to the live worker of an open task it
 // started, through the gated pane delivery, at a bounded rate.
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BOT_RPC, BOT_WORKER_MESSAGE_LIMITS } from '../../../shared/bot';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { RpcContext } from '../../../shared/rpc';
-import { WorkerMessageLimiter, deliverWorkerMessage, workerMessageText, type WorkerMessagePorts } from '../workerMessage';
+import { WorkerMessageLimiter, deliverWorkerMessage, setWorkerLivePane, workerIsGone, workerMessageText, type WorkerMessagePorts } from '../workerMessage';
+import { setWorkerResumePorts } from '../workerReclaim';
 import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { __resetKeyPermitsForTesting, findKeyPermit, grantKeyPermit } from '../keyPermits';
 import { registerWorkerMessageRpc } from '../../pipe/handlers/workerMessage.rpc';
@@ -281,5 +282,29 @@ describe('worker_message from a guest-sourced wake', () => {
       submit: vi.fn(async (_pane: string, _text: string, stillOk: () => string | null) => { guest = 'unknown'; return stillOk() === null; }),
     });
     expect(await late.send('wtask-a1', 'hi')).toMatchObject({ ok: false, code: 'held' });
+  });
+});
+
+describe('workerIsGone', () => {
+  const row = { id: 'wtask-a1', taskWorkspaceId: 'ws-task' } as LedgerEntry;
+  const resumable = { panes: [{ sessionId: 'd-1', cwd: '/w', resumeSessionId: '0a1b2c3d-1111-4222-8333-444455556666', agent: 'claude' }] };
+  afterEach(() => { setWorkerLivePane(null); setWorkerResumePorts(null); });
+
+  it('only when no worker is at work there and none can be resumed; what cannot be told is no', async () => {
+    let rec: unknown = null;
+    expect(await workerIsGone(row)).toBe(false);
+    setWorkerResumePorts({ store: { get: () => rec } } as never);
+    expect(await workerIsGone(row)).toBe(false);
+    setWorkerLivePane(async () => null);
+    expect(await workerIsGone(row)).toBe(true);
+    rec = { panes: [{ sessionId: 'd-1', cwd: '/w' }] };
+    expect(await workerIsGone(row)).toBe(true);
+    rec = resumable;
+    expect(await workerIsGone(row)).toBe(false);
+    rec = null;
+    setWorkerLivePane(async () => 'pty-1');
+    expect(await workerIsGone(row)).toBe(false);
+    setWorkerLivePane(async () => { throw new Error('no daemon'); });
+    expect(await workerIsGone(row)).toBe(false);
   });
 });

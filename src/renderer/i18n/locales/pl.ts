@@ -3796,7 +3796,7 @@ export const pl = {
   'bots.files.switch': "Pozwól temu botowi trzymać pliki",
   'bots.files.hint': "Czyta i zapisuje pliki w swoim folderze roboczym. Gdy wyłączone, bot nie ma żadnego z tych narzędzi.",
   'bots.connected.label': "Połączone foldery",
-  'bots.connected.hint': "Bot czyta w tych folderach i niczego w nich nie zmienia. Pliki ukryte, klucze i listy haseł pozostają zamknięte, choć po nazwie nie da się wykryć wszystkiego.",
+  'bots.connected.hint': "Bot czyta w tych folderach i niczego w nich nie zmienia. Pliki ukryte, klucze i listy haseł pozostają zamknięte, choć po nazwie nie da się wykryć wszystkiego. O własne wyszukiwania bota w sieci wmux nie pyta: słowa wyszukiwania, do 400 znaków, trafiają do dostawcy wyszukiwarki.",
   'bots.connected.add': "Połącz folder…",
   'bots.connected.failed': "Nie udało się. Spróbuj ponownie.",
   'bots.connected.unsaved.disconnected': "Odłączono, ale wmux nie zdołał tego zapisać. Po ponownym uruchomieniu folder może być znów podłączony.",

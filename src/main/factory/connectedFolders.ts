@@ -187,8 +187,9 @@ export async function decideConnectedRead(toolName: string, input: Record<string
 
 /** A read or search by the repository's way that lies in connected folders or
  *  takes them in: what a read there leaves on the conversation, saved before it
- *  runs. Why it does not run, or null. */
-export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext, 'botId' | 'now' | 'mark' | 'note'>): Promise<string | null> {
+ *  runs. Why it does not run, or null. `repo`: the bot's repository; what lies
+ *  in it is named by it, not by the folder around it (ownRepo.ts). */
+export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext, 'botId' | 'now' | 'mark' | 'note'> & { repo?: string }): Promise<string | null> {
   try {
     const kept = { read: false, noSearch: false, outside: false };
     for (;;) {
@@ -200,7 +201,7 @@ export async function noteCoveredFolders(at: string, ctx: Pick<ConnectedContext,
         for (const f of covered) noteFolderRead(ctx.botId, f.path);
         return null;
       }
-      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(noSearch ? ['noSearch' as const] : [])], covered.map((f) => f.path));
+      await (ctx.note ?? noteConversationSaved)(ctx.botId, ['connectedRead', ...(noSearch ? ['noSearch' as const] : [])], covered.map((f) => (ctx.repo && within(f.path, ctx.repo) && within(ctx.repo, at) ? ctx.repo : f.path)));
       if (outside) await (ctx.mark ?? ((id) => markConversationSaved(id, 'tainted')))(ctx.botId);
       kept.read = true;
       kept.noSearch ||= noSearch;
