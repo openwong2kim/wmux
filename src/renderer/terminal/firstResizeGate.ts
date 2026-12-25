@@ -118,18 +118,36 @@ export function createFirstResizeGate(
   };
 }
 
+/** The CSS font shorthand of `fontFamily`'s first family, or null without one. */
+function primaryFont(fontFamily: string | undefined, fontSize: number | undefined): string | null {
+  const first = (fontFamily ?? '').split(',')[0]?.trim();
+  return first ? `${fontSize ?? 14}px ${first}` : null;
+}
+
 /**
  * Whether `fontFamily`'s first family is loaded at `fontSize`. Only the first
  * family counts: the rest of the chain is fallbacks that may never be used,
  * and so never loaded. A system font has no face to load and reads as loaded.
  */
 export function primaryFontLoaded(fonts: Pick<FontFaceSet, 'check'>, fontFamily: string | undefined, fontSize: number | undefined): boolean {
-  const first = (fontFamily ?? '').split(',')[0]?.trim();
-  if (!first) return true;
+  const font = primaryFont(fontFamily, fontSize);
+  if (!font) return true;
   try {
-    return fonts.check(`${fontSize ?? 14}px ${first}`);
+    return fonts.check(font);
   } catch {
     // An unparsable family: nothing to wait for.
     return true;
   }
+}
+
+/**
+ * Starts loading the font primaryFontLoaded waits for. The browser asks for a
+ * webfont only once something is drawn in it, which for the terminal's is the
+ * first pane opening, after the daemon has answered. Started as soon as the
+ * settings name it, it is in by then and the gate has nothing to wait for.
+ */
+export function preloadPrimaryFont(fonts: Pick<FontFaceSet, 'load'>, fontFamily: string | undefined, fontSize: number | undefined): void {
+  const font = primaryFont(fontFamily, fontSize);
+  // A face that does not load falls back, as it would have at the first pane.
+  if (font) fonts.load(font).catch(() => undefined);
 }
