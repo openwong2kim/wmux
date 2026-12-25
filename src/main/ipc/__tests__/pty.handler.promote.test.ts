@@ -347,7 +347,8 @@ describe('attach without promote (#2398)', () => {
   it('daemon.holdSession stamps the pending recovery or disk-only record and saves', () => {
     const start = daemon.indexOf("pipeServer.onRpc('daemon.holdSession'");
     expect(start).toBeGreaterThan(0);
-    const region = daemon.slice(start, start + 800);
+    const region = daemon.slice(start, start + 1300);
+    expect(region).toMatch(/applyLayoutHold\(/);
     expect(region).toMatch(/sessionManager\.getPendingRecovery\(id\) \?\? diskOnlySessions\.find/);
     expect(region).toMatch(/stampHeld\(record, now\)/);
     expect(region).toMatch(/stateWriter\.saveDebounced\(buildState\(sessionManager\)\)/);

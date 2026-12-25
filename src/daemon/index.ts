@@ -129,7 +129,7 @@ import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botProm
 import { readPendingToolUse } from './transcript/pendingToolUse';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
-import { StateWriter, scrubPersistedCredentials, detachedTtlHoursFor } from './StateWriter';
+import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
 import { sanitizeCredentialEnv, stripCredentialValues } from '../shared/envFilter';
 import { LanLinkInbox } from './lanlink/inbox';
 import { LanLinkController } from './lanlink/controller';
@@ -292,7 +292,7 @@ import { startHangWatchdog } from './hangWatchdog';
 import { newerTimestamp } from './util/idleAnchor';
 import type { DaemonSession, DaemonState } from './types';
 import { retireAdopted, withDiskOnlySessions } from './diskOnlySessions';
-import { releaseCoreHold, stampHeld } from './heldSessions';
+import { applyLayoutHold, releaseCoreHold, stampHeld } from './heldSessions';
 import { suspendedListEntry } from './suspendedListEntry';
 import { createPromoteOnce, type PromoteResult } from './promoteOnce';
 import type { DaemonEvent, DaemonCreateSessionParams, DaemonDestroySessionParams, DaemonDestroySessionTree, DaemonSessionIdParams, DaemonResizeParams, DaemonSetResumeBindingParams } from '../shared/rpc';
@@ -2865,6 +2865,7 @@ async function recoverSessions(
       if (persisted.handoffFrom && !managed.meta.handoffFrom) managed.meta.handoffFrom = persisted.handoffFrom;
       if (persisted.paneAccount && !managed.meta.paneAccount) managed.meta.paneAccount = persisted.paneAccount;
       if (persisted.remoteDurable) managed.meta.remoteDurable = true;
+      if (persisted.heldAt) managed.meta.heldAt = persisted.heldAt;
       // The dead daemon's last word on the turn, read off the OLD record (its
       // raw mid-turn mark is never carried), or a continue an earlier recovery
       // still owed. On the meta, so every save keeps it until spent.
@@ -3013,6 +3014,7 @@ async function restartSupervisedSession(
     if (meta.handoffFrom && !fresh.meta.handoffFrom) fresh.meta.handoffFrom = meta.handoffFrom;
     if (meta.paneAccount && !fresh.meta.paneAccount) fresh.meta.paneAccount = meta.paneAccount;
     if (meta.remoteDurable) fresh.meta.remoteDurable = true;
+    if (meta.heldAt) fresh.meta.heldAt = meta.heldAt;
   }
 
   // Same external-death safety net as the create/recovery paths.
@@ -3527,7 +3529,14 @@ function registerRpcHandlers(
       const record = sessionManager.getPendingRecovery(id) ?? diskOnlySessions.find((s) => s.id === id);
       if (stampHeld(record, now)) stamped++;
     }
-    if (stamped > 0) stateWriter.saveDebounced(buildState(sessionManager));
+    // `layout`: every terminal the app's layout holds, for the running ones.
+    const layout = params?.['layout'];
+    const layoutChanged = Array.isArray(layout) && applyLayoutHold(
+      sessionManager.listManagedSessions().map((m) => m.meta),
+      new Set(layout.filter((id): id is string => typeof id === 'string')),
+      now,
+    );
+    if (stamped > 0 || layoutChanged) stateWriter.saveDebounced(buildState(sessionManager));
     return Promise.resolve({ ok: true, stamped });
   });
 
@@ -4187,6 +4196,7 @@ function registerRpcHandlers(
         if (session.handoffFrom && !promotedSession.meta.handoffFrom) promotedSession.meta.handoffFrom = session.handoffFrom;
         if (session.paneAccount && !promotedSession.meta.paneAccount) promotedSession.meta.paneAccount = session.paneAccount;
         if (session.remoteDurable) promotedSession.meta.remoteDurable = true;
+        if (session.heldAt) promotedSession.meta.heldAt = session.heldAt;
         // A fresh start drops the binding outright. It names a conversation in
         // the directory that no longer exists, and the pane did not resume it —
         // keeping it would leave the pane advertising a resume offer for a
@@ -13420,7 +13430,8 @@ async function main(): Promise<void> {
         continue;
       }
       // #557: also reap idle DETACHED sessions (no client attached, shell still
-      // alive) past config.session.detachedTtlHours. lastActivity is bumped on
+      // alive) past config.session.detachedTtlHours, or a week for one a pane
+      // of the layout holds (heldSessions.ts). lastActivity is bumped on
       // PTY output, so this only catches shells that have gone silent while
       // detached — an active detached session (running build) is never touched.
       // `attached` is never reaped here: a client is connected and in use.
@@ -13431,9 +13442,7 @@ async function main(): Promise<void> {
         // StateWriter.load exemption). exec and supervision are independent
         // optional fields, so exempt on either.
         if (managed.meta.exec || managed.meta.supervision) continue;
-        const idleSince = new Date(managed.meta.lastActivity).getTime();
-        const ttlMs = detachedTtlHoursFor(managed.meta, config.session.detachedTtlHours) * 60 * 60 * 1000;
-        if (Date.now() - idleSince >= ttlMs) {
+        if (detachedExpired(managed.meta, config.session.detachedTtlHours, Date.now())) {
           // Mirror the dead branch: drop any leftover buffer dump from a prior
           // suspend cycle before destroying, or it leaks until the next boot.
           const bufPath = stateWriter.getBufferDumpPath(managed.meta.id);

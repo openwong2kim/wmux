@@ -7,6 +7,10 @@
 // WSL target, cwd, saved buffer and resume binding. A hold stamps `heldAt`,
 // which the TTL counts as use; a session whose pane is gone is never held
 // again and still ages out.
+//
+// A running session carries the same stamp while the app's layout holds its
+// pane (applyLayoutHold): with nobody connected it then stays for
+// LAYOUT_HELD_TTL_HOURS instead of the ordinary detached TTL.
 
 import type { DaemonSession } from './types';
 
@@ -23,13 +27,44 @@ export function stampHeld(
   nowMs: number,
 ): boolean {
   if (!record || record.state !== 'suspended') return false;
+  return restamp(record, nowMs);
+}
+
+function restamp(record: DaemonSession, nowMs: number): boolean {
   const last = Date.parse(record.heldAt ?? '');
   if (!Number.isNaN(last) && nowMs - last < HOLD_RESTAMP_MS) return false;
   record.heldAt = new Date(nowMs).toISOString();
   return true;
 }
 
-/** The time the suspended TTL measures from: its last activity, or its last hold if later. */
+/**
+ * How long a running session a pane of the layout holds may stay silent with
+ * nobody connected (wmux closed, or the pane stashed). A constant of its own:
+ * config.json has the ordinary detached TTL written in for everybody.
+ */
+export const LAYOUT_HELD_TTL_HOURS = 7 * 24;
+
+/**
+ * The app's list of terminals its layout holds, applied to the running
+ * sessions: those get `heldAt`, the others lose it. Only the open app reports,
+ * so after a quit the marks say what the layout held when it was last open.
+ * Returns whether anything changed (a save is due).
+ */
+export function applyLayoutHold(records: Iterable<DaemonSession>, layout: ReadonlySet<string>, nowMs: number): boolean {
+  let changed = false;
+  for (const record of records) {
+    if (record.state !== 'attached' && record.state !== 'detached') continue;
+    if (layout.has(record.id)) {
+      if (restamp(record, nowMs)) changed = true;
+    } else if (record.heldAt !== undefined) {
+      delete record.heldAt;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** The time a TTL measures from: the last activity, or the last hold if later. */
 export function suspendedClockMs(record: Pick<DaemonSession, 'lastActivity' | 'heldAt'>): number {
   const activity = new Date(record.lastActivity).getTime();
   const held = Date.parse(record.heldAt ?? '');
