@@ -51,6 +51,12 @@ export const CHATV2_RUNNING_REFRESH_MS = 60_000;
  * against memory: longer than a person takes to read an answer and reply.
  */
 export const CHATV2_IDLE_REST_MS = 10 * 60_000;
+
+/**
+ * How long the first message to a resumed agent waits for the agent's MCP
+ * servers to connect, so that the message has their tools.
+ */
+export const CHATV2_MCP_WAIT_MS = 10_000;
 /** The folded record is persisted at most this long after a change (sooner on turn end, decisions, handoff, close). */
 export const CHATV2_PERSIST_DEBOUNCE_MS = 1_000;
 /** clientMessageIds remembered per record for duplicate detection. */

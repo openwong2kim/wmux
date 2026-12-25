@@ -29,6 +29,7 @@ import { questionPromptTitle } from '../../../../shared/chatv2/userQuestion';
 import type { NativeDecisionOutcome, NativeDecisionReply } from '../../../approvals/types';
 import { whichOnPath } from '../../../web/agentLaunch';
 import { ChildBackend } from '../childBackend';
+import { McpGate } from '../mcpGate';
 import { asRecord, attachedFilesNote, parseJsonLine } from '../claude/claudeProtocol';
 import type { ChatV2Driver, ChatV2DriverSink, ChatV2DriverStart, ChatV2DriverTurn } from '../types';
 import {
@@ -57,6 +58,8 @@ import {
 
 /** initialize, thread/start and turn/start must each answer within this long. */
 export const CODEX_CALL_TIMEOUT_MS = 20_000;
+/** wmux's own MCP server keeps nothing itself: what its tools act on lives in the app. */
+const OWN_MCP_SERVER = 'wmux';
 /** What `daemon.chatv2.answer` can name; a request id outside it is declined at once. */
 const ANSWERABLE_REQUEST_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** Stderr kept for a failed start's message. */
@@ -138,6 +141,12 @@ export class CodexDriver implements ChatV2Driver {
   // threads with a turn open (a sub-agent runs in a thread of its own).
   private readonly openCommands = new Set<string>();
   private readonly activeThreads = new Set<string>();
+  /** MCP servers still connecting, by thread and name. */
+  private readonly startingServers = new Set<string>();
+  /** This process called a tool of an MCP server, which may keep something in memory (a browser's page): the server ends with it. */
+  private usedMcpServer = false;
+  /** The first message of a resumed thread waits here for its MCP servers. */
+  private readonly mcp = new McpGate();
   /** Where Codex saves the thread, or '' when it did not say or does not save it. */
   private savedAt = '';
 
@@ -209,6 +218,8 @@ export class CodexDriver implements ChatV2Driver {
         }
       }
       this.initialized = true;
+      // Codex names the servers it starts before it answers the resume.
+      if (resume && this.startingServers.size > 0) this.mcp.close();
     } catch (error) {
       const exited = await this.stop().then(() => true, () => false);
       const detail = this.stderrTail.trim().split('\n').pop()?.slice(0, 300);
@@ -223,6 +234,7 @@ export class CodexDriver implements ChatV2Driver {
   }
 
   async send(turn: ChatV2DriverTurn): Promise<void> {
+    await this.mcp.pass();
     if (!this.backend.alive || !this.initialized) throw new Error('Codex is not running.');
     if (this.activeTurn) throw new Error('A Codex turn is still running; stop it before sending another.');
     const files = turn.attachments.filter((attachment) => attachment.kind === 'file').map((attachment) => attachment.path);
@@ -292,7 +304,8 @@ export class CodexDriver implements ChatV2Driver {
 
   async canRest(spoken: boolean): Promise<boolean> {
     const quiet = (): boolean => this.backend.alive && this.initialized && !this.stopping && !this.activeTurn
-      && this.pending.size === 0 && this.calls.size === 0 && this.openCommands.size === 0 && this.activeThreads.size === 0;
+      && this.pending.size === 0 && this.calls.size === 0 && this.openCommands.size === 0 && this.activeThreads.size === 0
+      && !this.usedMcpServer && !this.mcp.ranOut;
     if (!quiet()) return false;
     if (spoken) {
       if (!path.isAbsolute(this.savedAt)) return false;
@@ -303,6 +316,7 @@ export class CodexDriver implements ChatV2Driver {
   }
 
   async interrupt(): Promise<boolean> {
+    if (this.mcp.stop()) return true;
     if (!this.activeTurn || !this.backend.alive) return false;
     // turn/start has not named the turn yet: wait for its id, then stop it.
     const turnId = this.turnId || await this.waitForTurnId();
@@ -411,6 +425,7 @@ export class CodexDriver implements ChatV2Driver {
     this.exitedOnce = true;
     for (const call of this.calls.values()) call.reject(new Error('Codex exited.'));
     this.calls.clear();
+    this.mcp.open();
     for (const requestId of this.pending.keys()) this.settled.add(requestId);
     this.pending.clear();
     this.activeTurn = false;
@@ -448,6 +463,14 @@ export class CodexDriver implements ChatV2Driver {
   private noteWork(method: string, params: Record<string, unknown>): void {
     const thread = str(params.threadId);
     const item = asRecord(params.item);
+    if (item?.type === 'mcpToolCall' && str(item.server) !== OWN_MCP_SERVER) this.usedMcpServer = true;
+    if (method === 'mcpServer/startupStatus/updated') {
+      const server = `${thread}:${str(params.name)}`;
+      if (params.status === 'starting') this.startingServers.add(server);
+      else this.startingServers.delete(server);
+      if (this.startingServers.size === 0) this.mcp.open();
+      return;
+    }
     if (method === 'item/started' && item?.type === 'commandExecution') this.openCommands.add(`${thread}:${str(item.id)}`);
     else if (method === 'item/completed' && item) this.openCommands.delete(`${thread}:${str(item.id)}`);
     else if (method === 'turn/started') this.activeThreads.add(thread);

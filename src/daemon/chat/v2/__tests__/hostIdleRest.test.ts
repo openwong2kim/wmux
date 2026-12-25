@@ -40,6 +40,8 @@ function rig(agent: 'claude' | 'codex' = 'claude', idleRestMs = IDLE_MS) {
   const pane = { free: true, runsAgent: false };
   const edges: Array<{ state: ChatPaneState; edge: ChatPaneEdge }> = [];
   const ref: { host?: ChatV2Host } = {};
+  /** MCP servers the next agent finds still connecting. */
+  const connecting: string[] = [];
   const configDir = path.join(dir, 'claude');
   fs.mkdirSync(configDir, { recursive: true });
   const registry = new ApprovalRegistry({
@@ -68,10 +70,12 @@ function rig(agent: 'claude' | 'codex' = 'claude', idleRestMs = IDLE_MS) {
     drivers: () => {
       if (agent === 'codex') {
         const fake = new FakeCodex();
+        fake.mcpServers = [...connecting];
         codexes.push(fake);
         return new CodexDriver({ command: 'codex', backend: fake.backend() });
       }
       const fake = new FakeClaude();
+      fake.mcpServers = Object.fromEntries(connecting.map((name) => [name, 'pending']));
       claudes.push(fake);
       return new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() });
     },
@@ -83,7 +87,7 @@ function rig(agent: 'claude' | 'codex' = 'claude', idleRestMs = IDLE_MS) {
   const binding = () => host.bindingForPane(PANE)!;
   let sends = 0;
   return {
-    host, pane, edges, claudes, codexes, registry,
+    host, pane, edges, claudes, codexes, registry, connecting,
     claude: () => claudes[claudes.length - 1],
     codex: () => codexes[codexes.length - 1],
     binding,
@@ -114,6 +118,10 @@ async function spoken(r: ReturnType<typeof rig>) {
   r.claude().out({ type: 'system', subtype: 'init', session_id: binding.providerSessionId, cwd: dir, permissionMode: 'default' });
   return binding;
 }
+
+const toolCall = (name: string, extra: Record<string, unknown> = {}) => (r: ReturnType<typeof rig>) => r.claude().out({
+  type: 'assistant', session_id: r.binding().providerSessionId, message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name, input: {} }] }, ...extra,
+});
 
 function finish(fake: FakeClaude, sessionId: string | undefined): void {
   fake.out({ type: 'result', subtype: 'success', session_id: sessionId, usage: { input_tokens: 10, output_tokens: 5 } });
@@ -200,7 +208,9 @@ describe('chat v2 host: an idle chat', () => {
   });
 
   it.each([
-    ['a scheduled prompt', (r: ReturnType<typeof rig>) => r.claude().out({ type: 'assistant', session_id: r.binding().providerSessionId, message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'CronCreate', input: { cron: '*/5 * * * *', prompt: 'ping' } }] } })],
+    ['a scheduled prompt', toolCall('CronCreate')],
+    ['an MCP server it used', toolCall('mcp__playwright__browser_navigate')],
+    ['an MCP server its sub-agent used', toolCall('mcp__playwright__browser_navigate', { parent_tool_use_id: 'agent-1' })],
     ['plan mode', (r: ReturnType<typeof rig>) => r.claude().out({ type: 'system', subtype: 'status', status: null, permissionMode: 'plan' })],
     ['a schedule an earlier process of the chat made', (r: ReturnType<typeof rig>) => r.save('{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"CronCreate","input":{}}]}}\n')],
     ['a conversation Claude did not save', () => fs.rmSync(path.join(dir, 'claude', 'projects'), { recursive: true })],
@@ -214,6 +224,62 @@ describe('chat v2 host: an idle chat', () => {
     await tick(KEPT_MS);
     expect(r.status()).toBe('idle');
     expect(r.claudes).toHaveLength(1);
+  });
+
+  it('stops an agent that used only the wmux tools, or an MCP server of an earlier process', async () => {
+    const r = rig();
+    const b = await spoken(r);
+    r.save('{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"mcp__playwright__browser_navigate","input":{}}]}}\n');
+    toolCall('mcp__wmux__pane_list')(r);
+    finish(r.claude(), b.providerSessionId);
+    await until(() => r.status() === 'stopped');
+  });
+
+  it('gives a resumed agent its message once its MCP servers are up', async () => {
+    const r = rig();
+    const b = await spoken(r);
+    finish(r.claude(), b.providerSessionId);
+    await until(() => r.status() === 'stopped');
+    r.connecting.push('github', 'docs');
+    const sent = r.send('again');
+    const told = () => r.claude().stdin.filter((line) => line.type === 'user').length;
+    await until(() => r.claudes.length === 2 && r.status() === 'running');
+    r.claude().mcpServers = { github: 'connected', docs: 'pending' };
+    await tick(KEPT_MS);
+    expect(told()).toBe(0);
+    r.claude().mcpServers = { github: 'connected', docs: 'failed' };
+    expect(await sent).toMatchObject({ ok: true });
+    expect(told()).toBe(1);
+  });
+
+  it('does not wait for the servers of a Claude that cannot name them', async () => {
+    const r = rig();
+    const b = await spoken(r);
+    finish(r.claude(), b.providerSessionId);
+    await until(() => r.status() === 'stopped');
+    const sent = r.send('again');
+    await until(() => r.claudes.length === 2);
+    r.claude().mcpServers = null;
+    expect(await sent).toMatchObject({ ok: true });
+  });
+
+  it('never sends a message that is stopped while it waits for the servers', async () => {
+    const r = rig();
+    const b = await spoken(r);
+    finish(r.claude(), b.providerSessionId);
+    await until(() => r.status() === 'stopped');
+    r.connecting.push('docs');
+    const sent = r.send('again');
+    await until(() => r.claudes.length === 2 && r.status() === 'running');
+    // The host hands the message over once it is on disk.
+    await until(() => (r.claude().stdin.filter((line) => (line.request as { subtype?: string } | undefined)?.subtype === 'mcp_status').length > 1));
+    expect(await r.host.call('interrupt', { paneId: PANE, chatSessionId: r.binding().chatSessionId }, 'main')).toMatchObject({ ok: true, interrupted: true });
+    expect(await sent).toMatchObject({ ok: false, error: { code: 'driver-failed' } });
+    r.claude().mcpServers = { docs: 'connected' };
+    // The agent is still there for the next one.
+    expect(await r.send('once more')).toMatchObject({ ok: true });
+    expect(r.claude().stdin.filter((line) => line.type === 'user')).toHaveLength(1);
+    expect(r.claudes).toHaveLength(2);
   });
 
   it('keeps an agent whose session a typed command changed', async () => {
@@ -278,6 +344,36 @@ describe('chat v2 host: an idle Codex chat', () => {
     expect(await r.send('again')).toMatchObject({ ok: true });
     expect(r.codexes).toHaveLength(2);
     expect(r.codex().calls('thread/resume')[0].params).toMatchObject({ threadId: THREAD_ID });
+  });
+
+  it.each([['playwright', 'idle'], ['wmux', 'stopped']])('that used the MCP server %s ends up %s', async (server, status) => {
+    const r = rig('codex');
+    fs.writeFileSync(saved(), '{}\n');
+    FakeCodex.savedAt = saved();
+    await finished(r);
+    r.codex().note('item/started', { item: { type: 'mcpToolCall', id: 'call-1', server, tool: 'open' } });
+    r.codex().note('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+    await until(() => r.status() !== 'running');
+    await tick(KEPT_MS);
+    expect(r.status()).toBe(status);
+  });
+
+  it('gives a resumed thread its message once its MCP servers are up', async () => {
+    const r = rig('codex');
+    fs.writeFileSync(saved(), '{}\n');
+    FakeCodex.savedAt = saved();
+    await finished(r);
+    r.codex().note('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+    await until(() => r.status() === 'stopped');
+    r.connecting.push('github', 'docs');
+    const sent = r.send('again');
+    await until(() => r.codexes.length === 2 && r.status() === 'running');
+    r.codex().note('mcpServer/startupStatus/updated', { name: 'github', status: 'ready' });
+    await tick(KEPT_MS);
+    expect(r.codex().calls('turn/start')).toHaveLength(0);
+    r.codex().note('mcpServer/startupStatus/updated', { name: 'docs', status: 'failed' });
+    expect(await sent).toMatchObject({ ok: true });
+    expect(r.codex().calls('turn/start')).toHaveLength(1);
   });
 
   it('keeps one with a background terminal, a sub-agent at work or no saved thread', async () => {

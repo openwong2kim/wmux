@@ -8,6 +8,8 @@
 //   - prompts it scheduled: a cron or wakeup fires only while the process is
 //     up. Claude restores them on a resume, so the saved conversation is read
 //     for them too, not only this process's calls;
+//   - what an MCP server keeps in memory: its servers end with the process (a
+//     browser server's page and sign-in), so one this process has used stays;
 //   - state a start resets: a permission mode or folder other than the
 //     chat's, and what a typed `/model` or the like changed.
 // Measured on Claude Code 2.1.358 over stream-json.
@@ -29,6 +31,8 @@ import {
 
 /** Tools whose effect lives only as long as the process, or moves the session elsewhere. */
 const HOLDING_TOOLS: readonly string[] = ['CronCreate', 'ScheduleWakeup', 'EnterWorktree', 'TeamCreate'];
+/** wmux's own MCP server keeps nothing itself: what its tools act on lives in the app. */
+const OWN_MCP_PREFIX = 'mcp__wmux__';
 /** Commands that change the running session and not the chat's own settings. */
 const SESSION_COMMAND = /^\s*\/(?:model|effort|fast|add-dir|cd|permissions|config|output-style)\b/;
 
@@ -52,7 +56,7 @@ export class ClaudeRestGuard {
   note(rec: Record<string, unknown>): void {
     const type = stringField(rec, 'type');
     if (type === 'assistant') {
-      if (madeHoldingCall(rec)) this.held = true;
+      if (madeHoldingCall(rec) || usedMcpServer(rec)) this.held = true;
       return;
     }
     if (type === 'result') {
@@ -139,4 +143,9 @@ async function holdsCall(file: string): Promise<boolean> {
 
 function madeHoldingCall(rec: Record<string, unknown>): boolean {
   return stringField(rec, 'type') === 'assistant' && assistantToolUses(rec).some((use) => HOLDING_TOOLS.includes(use.name));
+}
+
+/** A call to an MCP server other than wmux's own. Only this process's calls count: servers of an earlier one are gone. */
+function usedMcpServer(rec: Record<string, unknown>): boolean {
+  return assistantToolUses(rec).some((use) => use.name.startsWith('mcp__') && !use.name.startsWith(OWN_MCP_PREFIX));
 }

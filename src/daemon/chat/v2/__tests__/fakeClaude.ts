@@ -20,6 +20,8 @@ export class FakeClaude {
   handshake = true;
   /** How other control requests (set_model, apply_flag_settings) are answered; undefined = never. */
   controlAnswer: ((subtype: string) => 'success' | 'error' | 'unsupported' | undefined) | null = null;
+  /** What `mcp_status` lists (status by server name); undefined = never answered, null = a CLI without that request. */
+  mcpServers: Record<string, string> | null | undefined = {};
   /** Ignore stdin EOF and kills (a process that will not die). */
   stubborn = false;
   /** Ignore stdin EOF but die on a kill (a hung agent). */
@@ -58,6 +60,7 @@ export class FakeClaude {
           if (line.type === 'control_request' && request?.subtype === 'initialize' && this.handshake) {
             this.out({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response: {} } });
           }
+          else if (line.type === 'control_request' && request?.subtype === 'mcp_status') this.answerMcpStatus(line.request_id);
           else if (line.type === 'control_request' && request && request.subtype !== 'initialize' && request.subtype !== 'interrupt') {
             const answer = this.controlAnswer?.(String(request.subtype));
             if (answer === 'success') this.out({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response: {} } });
@@ -73,6 +76,14 @@ export class FakeClaude {
     this.child = child;
     setImmediate(() => { child.emit('spawn'); if (this.exitOnSpawn) this.exit(1, null); });
     return child as unknown as ChildProcessWithoutNullStreams;
+  }
+
+  private answerMcpStatus(requestId: unknown): void {
+    if (this.mcpServers === undefined) return;
+    const response = this.mcpServers === null
+      ? { subtype: 'error', request_id: requestId, error: 'Unsupported control request subtype: mcp_status', error_code: 'unsupported_request' }
+      : { subtype: 'success', request_id: requestId, response: { mcpServers: Object.entries(this.mcpServers).map(([name, status]) => ({ name, status })) } };
+    this.out({ type: 'control_response', response });
   }
 
   get pid(): number | undefined {

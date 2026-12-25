@@ -15,6 +15,8 @@ export class FakeCodex {
   /** The file every fake reports its thread is saved in (undefined: it names none). */
   static savedAt: string | undefined;
   readonly stdin: Array<Record<string, unknown>> = [];
+  /** MCP servers it reports as starting when a thread is resumed. */
+  mcpServers: string[] = [];
   args: string[] = [];
   /** The version initialize reports in its userAgent. */
   version = '0.162.1';
@@ -49,6 +51,7 @@ export class FakeCodex {
     } else if (line.method === 'thread/start') {
       this.out({ id: line.id, result: { thread: { id: THREAD_ID, turns: [], path: FakeCodex.savedAt } } });
     } else if (line.method === 'thread/resume') {
+      for (const name of this.mcpServers) this.out({ method: 'mcpServer/startupStatus/updated', params: { threadId: params.threadId, name, status: 'starting', error: null } });
       this.out({ id: line.id, result: { thread: { id: params.threadId, turns: this.resumeTurns, path: FakeCodex.savedAt } } });
     } else if (line.method === 'turn/start') {
       this.turns += 1;
