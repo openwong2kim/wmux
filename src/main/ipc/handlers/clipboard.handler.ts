@@ -263,8 +263,8 @@ export function registerClipboardHandlers(
         // 이 값을 소비하는 렌더러 호출부는 전부 터미널 붙여넣기 사이트라 문자열을
         // 그대로 pty에 쓴다(Terminal.tsx handlePaste, useTerminal.ts의 Cmd+V/
         // Ctrl+V/Ctrl+Shift+V/우클릭). 파일 해석 분기에서만 인용한다.
-        const quoted = quotePathForPane(filePath, process.platform);
-        if (quoted !== null) return quoted;
+        // Nothing for a name that cannot be pasted: never the bare name below.
+        return quotePathForPane(filePath, process.platform) ?? '';
       }
       // 해석 실패(비파일 furl, 타임아웃, 빈 출력 등) → 아래 readText() 폴백.
     }

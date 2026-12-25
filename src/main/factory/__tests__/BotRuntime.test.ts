@@ -8,24 +8,28 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } from '../../deck/BrainAdapter';
-import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
+import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntime, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
 import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from '../engineError';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
 import { BotStore, botsFilePath } from '../botStore';
 import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
-import { WakeQueue, wakeQueuePath } from '../wakeQueue';
+import { WakeQueue, setWakeQueue, wakeQueuePath } from '../wakeQueue';
 import { RoutineStore, routinesPath } from '../routines';
 import { persisterWritesSettled } from '../versionedFile';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettings';
 import { __resetBotHooksForTesting, onBotHook, type BotHookEvent } from '../botHooks';
 import { HOUR_MS } from '../budget';
 import { getHandReads } from '../handGrants';
-import { __resetWebAddressesForTesting, mayOpen } from '../webAddresses';
-import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationMaybeSignedIn, conversationId, conversationMarks, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, signedInRefusal, startConversation } from '../conversationMarks';
+import { __resetWebAddressesForTesting, cutPages, mayOpen, noteCutPage } from '../webAddresses';
+import { earlierWakes } from '../earlierRuns';
+import { runningOwnerCardProof, runningOwnerWords } from '../ownerAsked';
+import { setRoomWriter } from '../roomWriter';
+import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
 import type { WakeReason } from '../../../shared/wake';
+import type { RoutineRun } from '../../../shared/wake';
 
 /** A scripted engine session: each send waits for the test to end the turn. */
 class FakeAdapter implements BrainAdapter {
@@ -35,6 +39,11 @@ class FakeAdapter implements BrainAdapter {
   sendOpts: Array<BrainSendOptions | undefined> = [];
   interrupted = 0;
   disposed = false;
+  added: Array<{ id: string; text: string }> = [];
+  /** Answers add(); null: this engine takes no message. */
+  takes: boolean | null = null;
+  resumeAt: string | null = null;
+  private live: Array<(ev: BrainEvent) => void> = [];
   private ends: Array<(ev: BrainEvent[]) => void> = [];
   constructor(private readonly mode: 'manual' | 'ok' | 'error' | 'hang' = 'manual') {}
   start(opts: BrainStartOptions): void {
@@ -48,11 +57,30 @@ class FakeAdapter implements BrainAdapter {
     if (this.mode === 'ok') events = [{ type: 'turn-end', sessionId: 'sess-1' }];
     else if (this.mode === 'error') events = [{ type: 'error', message: 'boom' }];
     else if (this.mode === 'hang') events = await new Promise<BrainEvent[]>(() => undefined);
-    else events = await new Promise<BrainEvent[]>((resolve) => this.ends.push(resolve));
+    else {
+      const queued: Array<BrainEvent | BrainEvent[]> = [];
+      let wake = (): void => undefined;
+      this.live.push((ev) => { queued.push(ev); wake(); });
+      this.ends.push((evs) => { queued.push(evs); wake(); });
+      for (;;) {
+        const next = queued.shift();
+        if (Array.isArray(next)) { events = next; break; }
+        if (next) yield next;
+        else await new Promise<void>((r) => { wake = r; });
+      }
+    }
     for (const ev of events) {
       if (ev.type === 'turn-end' && ev.sessionId) this.sessionId = ev.sessionId;
       yield ev;
     }
+  }
+  /** Tell something of the latest turn while it runs. */
+  tell(ev: BrainEvent): void {
+    this.live.at(-1)?.(ev);
+  }
+  add(id: string, text: string): boolean {
+    if (this.takes) this.added.push({ id, text });
+    return this.takes === true;
   }
   /** End the oldest pending turn. */
   end(events: BrainEvent[] = [{ type: 'turn-end', sessionId: 'sess-1' }]): void {
@@ -105,7 +133,7 @@ interface Rig {
   spawns: BotEngineSpawnInput[];
 }
 
-function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; onStatus?: BotRuntimeDeps['onStatus']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles'] } = {}): Rig {
+function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; load?: boolean; timers?: Array<{ fn: () => void; at: number }>; claudeQuota?: BotRuntimeDeps['claudeQuota']; workerLoad?: BotRuntimeDeps['workerLoad']; claudeAccountName?: BotRuntimeDeps['claudeAccountName']; onStatus?: BotRuntimeDeps['onStatus']; resolveTasks?: BotRuntimeDeps['resolveTasks']; resolveTaskFiles?: BotRuntimeDeps['resolveTaskFiles']; runOfFact?: BotRuntimeDeps['runOfFact']; runTasks?: BotRuntimeDeps['runTasks'] } = {}): Rig {
   const store = new BotStore(botsFilePath(dir), { now: () => clock });
   const sessions = new BotSessionStore(botSessionsPath(dir));
   let runtime: BotRuntime | null = null;
@@ -113,6 +141,7 @@ function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; loa
     now: () => clock,
     isBotEnabled: (id) => store.get(id)?.enabled === true,
     onChange: () => runtime?.kick(),
+    ...(opts.runOfFact ? { runOfFact: opts.runOfFact } : {}),
   });
   if (opts.load) {
     store.load();
@@ -135,6 +164,8 @@ function rig(opts: { mode?: FakeAdapter['mode']; engines?: BotEngineFactory; loa
     ...(opts.claudeAccountName ? { claudeAccountName: opts.claudeAccountName } : {}),
     ...(opts.resolveTasks ? { resolveTasks: opts.resolveTasks } : {}),
     ...(opts.resolveTaskFiles ? { resolveTaskFiles: opts.resolveTaskFiles } : {}),
+    ...(opts.runOfFact ? { runOfFact: opts.runOfFact } : {}),
+    ...(opts.runTasks ? { runTasks: opts.runTasks } : {}),
     ...(timers ? {
       setTimer: (fn: () => void, ms: number) => { timers.push({ fn, at: clock + ms }); return timers.length; },
       clearTimer: () => undefined,
@@ -455,6 +486,113 @@ describe('BotRuntime', () => {
     await settle(10);
   });
 
+  it('the result of a worker a web bot\'s routine started runs in a clean conversation of its own, told what the routine is for', async () => {
+    const tasks: Record<string, RoutineRun> = { news: { routineId: 'r-1', wakeId: 'w-a' }, other: { routineId: 'r-1', wakeId: 'w-b', notes: ['noSearch'] } };
+    const runOfFact = (id: string) => tasks[/^task\.done:(.+)@/.exec(id)?.[1] ?? ''] ?? null;
+    let paused = false;
+    const noteStopped = vi.fn();
+    const runTasks = vi.fn(() => [{ taskId: 'news', title: 'Task news', status: 'completed' }, { taskId: 'two', title: 'The second one', status: 'working' }, { taskId: 'three', title: 'The third one', status: 'completed', summary: 'found by the third', tainted: true as const }]);
+    setBotRuntimePorts({
+      wakeTainted: (item) => item.reason.kind === 'facts' && !item.reason.factIds[0].startsWith('task.done:other'), wakeSignedIn: () => false,
+      resolveRoutine: (routineId) => ({ routineId, title: 'Morning news', prompt: 'Post three lines.', schedule: 'daily at 09:00', ...(paused ? { paused: true } : {}) }) as never,
+      runOfAnswer: (h) => (h === 'h-answer' ? tasks.news : null), routineStopped: () => paused, noteRoutineStopped: noteStopped,
+      resolveHandoff: (h) => ({ handoffId: h, kind: 'answer', from: 'the owner', title: 'Which one?', body: 'The first', about: { taskId: 'two', question: 'Which of the two?' } }),
+    });
+    const r = rig({ runOfFact, runTasks, resolveTasks: (ids) => ids.map((taskId) => ({ taskId, title: `Task ${taskId}`, status: 'completed', summary: 'words from a page' })) });
+    const id = createBot(r);
+    const facts = (factId: string) => must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'facts', factIds: [factId], trigger: { kind: 'task.done' } }, priority: 1, threadId: 'general' }));
+    const end = async () => { r.adapters.at(-1)!.end(); await settle(10); };
+    r.runtime.wake(id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    await end();
+    const own = r.sessions.get(id);
+    // Search off: as it always was, in the bot's own.
+    facts('task.done:news@1');
+    await settle(10);
+    expect(r.adapters).toHaveLength(1);
+    expect(r.runtime.currentRoutineRun(id)).toBeNull();
+    await end();
+    r.sessions.set(id, { ...must(own) });
+    expect(r.store.update(id, { web: true }).ok).toBe(true);
+    r.runtime.newConversation(id);
+    r.runtime.wake(id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    await end();
+    // Alone: the bot's own conversation is as it was.
+    const saved = r.sessions.get(id);
+    expect(saved).toMatchObject({ tainted: false });
+    facts('task.done:news@8');
+    await settle(10);
+    await end();
+    expect(r.sessions.get(id)).toEqual(saved);
+    r.runtime.wake(id, { text: 'still there?', threadId: 'general' });
+    await settle(10);
+    expect(r.adapters.at(-1)!.started?.resumeSessionId).toBe(saved?.sessionId);
+    // Waiting together, but never in one wake: another task's is the bot's own, another run's that run's.
+    const [mine, plain, others] = [facts('task.done:news@2'), facts('task.done:code@2'), facts('task.done:other@2')];
+    expect(new Set([mine.id, plain.id, others.id]).size).toBe(3);
+    await end();
+    expect(r.queue.running(id)?.id).toBe(mine.id);
+    expect(r.adapters.at(-1)!.started?.resumeSessionId).toBeUndefined();
+    const prompt = must(r.adapters.at(-1)!.prompts.at(-1));
+    expect(prompt).toContain('A run of your routine "Morning news"');
+    expect(prompt).toContain('Post three lines.');
+    expect(prompt).toContain('words from a page');
+    // And what else the run started, so nothing is started twice and the last one sees them all.
+    expect(runTasks).toHaveBeenLastCalledWith(id, tasks.news);
+    expect(prompt).toContain('What else that run started (2)');
+    expect(prompt).toContain('found by the third');
+    expect(prompt).toContain('Some of it is still being worked on');
+    // What it starts from here belongs to the routine as well, and its card reads as one.
+    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    expect(cardMarksOf(id)).toMatchObject({ tainted: true, routine: true });
+    await end();
+    // The plain one marks the bot's own, as before.
+    expect(r.queue.running(id)?.id).toBe(plain.id);
+    expect(r.runtime.currentRoutineRun(id)).toBeNull();
+    expect(conversationNoted(id, 'noSearch')).toBe(false);
+    expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Morning news');
+    await end();
+    expect(r.sessions.get(id)).toMatchObject({ tainted: true });
+    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.other);
+    // It goes on with what the run's conversation had read.
+    expect(conversationNoted(id, 'noSearch')).toBe(true);
+    // Clean itself, but told what a tainted one reported.
+    expect(conversationMarks(id)).toEqual({ tainted: true, signedIn: false });
+    await end();
+    // The owner's answer about a worker of the run comes to the run, with the question, not to the bot's own.
+    const answer = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'handoff', handoffId: 'h-answer' }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect(r.queue.running(id)?.id).toBe(answer.id);
+    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    const told = must(r.adapters.at(-1)!.prompts.at(-1));
+    expect(told).toContain('your worker\'s task two');
+    expect(told).toContain('Which of the two?');
+    expect(told).toContain('What else that run started (3)');
+    expect(conversationMarks(id)?.tainted).toBe(true);
+    await end();
+    // Workers that waited for a slot start in a conversation of the run's too; a paused routine goes no further.
+    const held = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'h', heldAt: 1, titles: ['x'], tainted: false, guest: false, routineRun: tasks.news }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect(r.queue.running(id)?.id).toBe(held.id);
+    expect(r.runtime.currentRoutineRun(id)).toEqual(tasks.news);
+    await end();
+    // A paused routine: its result is posted, nothing more is started, and workers that waited run no turn.
+    paused = true;
+    facts('task.done:news@9');
+    await settle(10);
+    const last = must(r.adapters.at(-1)!.prompts.at(-1));
+    expect(last).toContain('which is paused now');
+    expect(last).not.toContain('Post three lines.');
+    await end();
+    const turns = r.adapters.reduce((n, a) => n + a.prompts.length, 0);
+    const dropped = must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'h2', heldAt: 1, titles: ['x'], tainted: false, guest: false, routineRun: tasks.news }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect(r.queue.get(dropped.id)?.state).toBe('done');
+    expect(r.adapters.reduce((n, a) => n + a.prompts.length, 0)).toBe(turns);
+    expect(noteStopped).toHaveBeenCalledTimes(1);
+  });
+
   it('a routine\'s card that holds a signed-in worker\'s report is left out of the bot\'s own prompt and marks it when read', () => {
     const id = 'bot-0000000a';
     const card = { botId: id, conversation: 'r', tainted: true as const, signedIn: true as const, ofWake: true as const, routine: true as const };
@@ -465,6 +603,248 @@ describe('BotRuntime', () => {
     // A mail's card stays as it was.
     expect(cardMarkNews(id, { ...card, routine: undefined })).toBeNull();
     __resetConversationMarksForTesting();
+  });
+
+  describe('Add now', () => {
+    const dm = (id: string) => `dm:${id}` as const;
+    /** A bot whose turn on the owner's first message takes messages. */
+    async function running(open = true) {
+      setBotRuntimePorts({ addNow: (_p, i) => (i.reason.kind === 'human' ? { message: i.reason.text.startsWith('photo') ? null : i.reason.text } : null) });
+      const r = rig();
+      const id = createBot(r);
+      const say = (text: string) => must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'human', text, source: 'desktop', clientMessageId: `card-${text}` }, priority: 0, threadId: dm(id) }));
+      const first = say('one');
+      await settle(10);
+      const a = must(r.adapters.at(-1));
+      a.takes = true;
+      if (open) a.tell({ type: 'input-open' });
+      await settle(10);
+      const status = () => must(r.runtime.status(id));
+      return { r, id, say, first, a, status };
+    }
+
+    it('writes the waiting messages into the turn, oldest first, and they end with it', async () => {
+      const { r, id, say, first, a, status } = await running();
+      expect(a.sendOpts[0]).toMatchObject({ addable: true });
+      const [two, three] = [say('two'), say('three')];
+      expect(status().ownerMessages).toEqual([{ ahead: 0, threadId: dm(id), addable: true }, { ahead: 1, threadId: dm(id), addable: true }]);
+      expect(r.runtime.addNow(id, 'w-other')).toMatchObject({ ok: false, code: 'turn_changed' });
+      expect(r.runtime.addNow(id, first.id).ok).toBe(true);
+      expect(a.added.map((m) => m.text.split('\n\n')[1])).toEqual(['two', 'three']);
+      // Written, not taken in: Stop and send now still stands for it, Add now does not, and it is not written twice.
+      expect(status().addedMessages).toEqual([{ cardId: 'card-two', state: 'adding' }, { cardId: 'card-three', state: 'adding' }]);
+      expect(status().ownerMessages).toEqual([{ ahead: 0, threadId: dm(id) }, { ahead: 1, threadId: dm(id) }]);
+      expect(r.runtime.addNow(id, first.id)).toMatchObject({ ok: false, code: 'not_addable' });
+      for (const m of a.added) a.tell({ type: 'input-taken', id: m.id });
+      await settle(10);
+      expect(status()).toMatchObject({ queueDepth: 0, addedMessages: [{ cardId: 'card-two', state: 'added' }, { cardId: 'card-three', state: 'added' }] });
+      expect(status().ownerMessages).toBeUndefined();
+      a.end();
+      await settle(10);
+      expect([two, three].map((i) => r.queue.get(i.id)?.state)).toEqual(['done', 'done']);
+      expect(a.prompts).toHaveLength(1);
+      expect(status().addedMessages).toBeUndefined();
+    });
+
+    it('one that asks for a skill brings the lines on how to write it', async () => {
+      const { r, id, say, first, a } = await running();
+      say('two');
+      must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason: { kind: 'human', text: 'keep this', source: 'desktop', clientMessageId: 'card-keep', learn: true }, priority: 0, threadId: dm(id) }));
+      expect(r.runtime.addNow(id, first.id).ok).toBe(true);
+      expect(a.added.map((m) => m.text.includes('learn this as a skill (skill_propose)'))).toEqual([false, true]);
+    });
+
+    it('one that came too late runs next, once, and says so while it waits', async () => {
+      const { r, id, say, first, a, status } = await running();
+      const [two, three] = [say('two'), say('three')];
+      r.runtime.addNow(id, first.id);
+      a.tell({ type: 'input-taken', id: a.added[0].id });
+      await settle(10);
+      a.resumeAt = 'msg-7';
+      a.end();
+      await settle(10);
+      expect(r.queue.get(two.id)?.state).toBe('done');
+      expect(r.queue.running(id)?.id).toBe(three.id);
+      expect(status().addedMessages).toBeUndefined();
+      expect(r.sessions.get(id)?.resumeAt).toBe('msg-7');
+      a.resumeAt = null;
+      a.end();
+      await settle(10);
+      expect(a.prompts).toHaveLength(2);
+      expect(r.sessions.get(id)?.resumeAt).toBeUndefined();
+    });
+
+    it('the owner\'s Stop ends what the turn took in; a usage limit gives it back to wait', async () => {
+      const stop = await running();
+      const [two, three] = [stop.say('two'), stop.say('three')];
+      stop.r.runtime.addNow(stop.id, stop.first.id);
+      stop.a.tell({ type: 'input-taken', id: stop.a.added[0].id });
+      await settle(10);
+      stop.r.runtime.interrupt(stop.id, stop.first.id);
+      await settle(10);
+      expect([stop.first, two].map((i) => stop.r.queue.get(i.id)?.state)).toEqual(['interrupted', 'interrupted']);
+      expect(stop.r.queue.running(stop.id)?.id).toBe(three.id);
+
+      const limit = await running();
+      const late = limit.say('two');
+      limit.r.runtime.addNow(limit.id, limit.first.id);
+      limit.a.tell({ type: 'input-taken', id: limit.a.added[0].id });
+      await settle(10);
+      limit.a.end([{ type: 'error', message: "You've hit your session limit · resets 11:59pm" }]);
+      await settle(10);
+      expect(limit.r.queue.get(late.id)?.state).toBe('queued');
+      expect(limit.status().addedMessages).toEqual([{ cardId: 'card-two', state: 'next' }]);
+      // It is an ordinary queued wake on disk all along.
+      await limit.r.queue.flush();
+      expect(rig({ load: true }).queue.get(late.id)).toMatchObject({ state: 'queued', reason: { kind: 'human', text: 'two' } });
+    });
+
+    it('what the bot writes and is refused after it took a message in is for that message', async () => {
+      const { r, id, say, first, a } = await running();
+      const [two, three] = [say('two'), say('three')];
+      const postTurnText = vi.fn();
+      const offerFreshRun = vi.fn();
+      const onTurnDone = vi.fn();
+      setBotRuntimePorts({ postTurnText, offerFreshRun, onTurnDone });
+      markConversation(id, 'tainted');
+      a.tell({ type: 'text-delta', text: 'For one.' });
+      r.runtime.addNow(id, first.id);
+      clock += 1_000;
+      const since = clock;
+      for (const m of a.added) a.tell({ type: 'input-taken', id: m.id });
+      await settle(10);
+      clock += 1_000;
+      noteMarkRefusal(id, 'tainted');
+      a.end([{ type: 'text-delta', text: 'For two and three.' }, { type: 'turn-end', sessionId: 'sess-1' }]);
+      await settle(10);
+      expect(postTurnText).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: three.id }), 'For two and three.', since, dm(id));
+      // A chat message of the owner's closes the question it answers, added or not.
+      expect(onTurnDone.mock.calls.map((c) => c[1].id)).toEqual([two.id, three.id, first.id]);
+      expect(offerFreshRun).not.toHaveBeenCalled();
+    });
+
+    it('offers in a new conversation the message something was refused for, not the one before it', async () => {
+      const offerFreshRun = vi.fn();
+      const { r, id, say, first, a } = await running();
+      a.end();
+      await settle(10);
+      // The next turn starts in a conversation that holds something back.
+      markConversation(id, 'tainted');
+      setBotRuntimePorts({ offerFreshRun });
+      const [two, three] = [say('two'), say('three')];
+      await settle(10);
+      expect(r.queue.running(id)?.id).toBe(two.id);
+      a.tell({ type: 'input-open' });
+      await settle(10);
+      r.runtime.addNow(id, two.id);
+      a.tell({ type: 'input-taken', id: a.added.at(-1)!.id });
+      await settle(10);
+      noteMarkRefusal(id, 'tainted');
+      a.end();
+      await settle(10);
+      expect(offerFreshRun.mock.calls.map((c) => c[1].id)).toEqual([three.id]);
+      expect(first.id).not.toBe(three.id);
+    });
+
+    it('a message a failed turn took in knows that turn when it runs itself, also after a restart', async () => {
+      const { r, id, say, first, a } = await running();
+      const two = say('two');
+      r.runtime.addNow(id, first.id);
+      a.tell({ type: 'input-taken', id: a.added[0].id });
+      await settle(10);
+      a.end([{ type: 'error', message: "You've hit your session limit · resets 11:59pm" }]);
+      await settle(10);
+      await r.queue.flush();
+      expect(rig({ load: true }).queue.get(two.id)?.reason).toMatchObject({ takenBy: first.id });
+      expect(earlierWakes([{ id: first.id, botId: id, reason: first.reason }], { ...two, reason: { ...two.reason, runId: 'run-two', takenBy: first.id } as never })).toEqual(new Set([first.id]));
+    });
+
+    it('a message taken in is known as such at once, so a quit in that turn does not start its work twice', async () => {
+      const { r, id, say, first, a } = await running();
+      const [two, three] = [say('two'), say('three')];
+      r.runtime.addNow(id, first.id);
+      a.tell({ type: 'input-taken', id: a.added[0].id });
+      await settle(10);
+      // The turn has not ended.
+      await r.queue.flush();
+      const again = rig({ load: true });
+      expect(again.queue.get(two.id)).toMatchObject({ state: 'queued', reason: { takenBy: first.id } });
+      expect(again.queue.get(three.id)?.reason).not.toHaveProperty('takenBy');
+    });
+
+    it('one the engine reports taken in only after the owner\'s Stop waits, and runs', async () => {
+      const { r, id, say, first, a } = await running();
+      const two = say('two');
+      r.runtime.addNow(id, first.id);
+      // The interrupted engine still reports it before it ends.
+      a.interrupt = () => { a.tell({ type: 'input-taken', id: a.added[0].id }); a.end([]); };
+      r.runtime.interrupt(id, first.id);
+      await settle(10);
+      expect(r.queue.get(first.id)?.state).toBe('interrupted');
+      expect(r.queue.running(id)).toMatchObject({ id: two.id, reason: { takenBy: first.id } });
+    });
+
+    it('the saved resume point goes with the first content of the turn that used it, not with its end', async () => {
+      const { r, id, say, a } = await running();
+      a.resumeAt = 'msg-7';
+      a.end();
+      await settle(10);
+      expect(r.sessions.get(id)?.resumeAt).toBe('msg-7');
+      say('two');
+      await settle(10);
+      expect(r.sessions.get(id)?.resumeAt).toBe('msg-7');
+      a.resumeAt = null;
+      a.tell({ type: 'text-delta', text: 'On it.' });
+      await settle(10);
+      expect(r.queue.running(id)).not.toBeNull();
+      expect(r.sessions.get(id)?.resumeAt).toBeUndefined();
+      a.end();
+      await settle(10);
+    });
+
+    it('the owner\'s words and card are those of the last message taken in, never of one still waiting', async () => {
+      const { r, id, say, first, a } = await running();
+      const cards = new Map(['one', 'two', 'three'].map((w) => [`card-${w}`, { id: `card-${w}`, kind: 'human', actor: { kind: 'human' }, threadId: dm(id), title: `${w} https://${w}.example.com` }]));
+      setBotRuntime(r.runtime);
+      setWakeQueue(r.queue);
+      setRoomWriter({ get: (_ws: string, c: string) => cards.get(c) ?? null } as never);
+      try {
+        say('two');
+        say('three');
+        r.runtime.addNow(id, first.id);
+        expect(runningOwnerCardProof(id)).toMatchObject({ wakeId: first.id, cardId: 'card-one' });
+        a.tell({ type: 'input-taken', id: a.added[0].id });
+        await settle(10);
+        // The running wake's id: the turn is still the one it began as.
+        expect(runningOwnerCardProof(id)).toMatchObject({ wakeId: first.id, cardId: 'card-two', excerpt: 'two https://two.example.com' });
+        // The words are all of them, the quoted card the last one's.
+        expect(runningOwnerWords(id)).toContain('one.example.com');
+        expect(runningOwnerWords(id)).toContain('two.example.com');
+        expect(runningOwnerWords(id)).not.toContain('three');
+      } finally {
+        setBotRuntime(null);
+        setWakeQueue(null);
+        setRoomWriter(null);
+      }
+    });
+
+    it('is not offered before the engine takes messages, past one that cannot be added, or in a turn the owner did not start', async () => {
+      const closed = await running(false);
+      closed.say('two');
+      expect(closed.status().ownerMessages?.[0]).not.toHaveProperty('addable');
+      expect(closed.r.runtime.addNow(closed.id, closed.first.id)).toMatchObject({ ok: false, code: 'not_addable' });
+      const photo = await running();
+      photo.say('photo');
+      photo.say('three');
+      expect(photo.status().ownerMessages?.some((m) => m.addable)).toBe(false);
+      expect(photo.a.added).toEqual([]);
+      setBotRuntimePorts({ addNow: () => null });
+      const r = rig();
+      const id = createBot(r);
+      r.runtime.wake(id, { text: 'x', threadId: 'general' });
+      await settle(10);
+      expect(r.adapters[0].sendOpts[0]?.addable).toBeUndefined();
+    });
   });
 
   it('a routine held by the budget waits as its newest firing only', async () => {
@@ -1392,6 +1772,24 @@ describe('BotRuntime', () => {
     expect(later.maybe).toBe(true);
   });
 
+  it('a conversation that read only the start of a page still says so after a restart', async () => {
+    const r = rig();
+    const id = createBot(r);
+    must(r.runtime.wake(id, { threadId: 'general' }));
+    await vi.waitFor(() => expect(r.adapters.at(-1)?.prompts).toHaveLength(1), { timeout: 10_000 });
+    noteCutPage(id, 'https://example.com/long');
+    r.adapters.at(-1)!.end();
+    await vi.waitFor(() => expect(r.sessions.get(id)?.cutPages).toEqual(['https://example.com/long']), { timeout: 10_000 });
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    __resetWebAddressesForTesting();
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await vi.waitFor(() => expect(again.adapters.at(-1)?.prompts).toHaveLength(1), { timeout: 10_000 });
+    expect(cutPages(id)).toEqual(['https://example.com/long']);
+  });
+
   it('a conversation shown a mail\'s card with a signed-in task\'s data searches nothing, also after a restart, and is marked with nothing else', async () => {
     let id = '';
     let shown = false;
@@ -1421,6 +1819,67 @@ describe('BotRuntime', () => {
     again.runtime.wake(id, { threadId: 'general' });
     await settle(10);
     expect(conversationMaybeSignedIn(id)).toBe(false);
+  });
+
+  it('what a conversation read in a connected folder is on disk before the read goes on, and comes back with it', async () => {
+    setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    r.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    r.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    await noteConversationSaved(id, ['connectedRead', 'noSearch']);
+    // Not one tick later: another store reads the file as it is now.
+    const now = new BotSessionStore(botSessionsPath(dir));
+    now.load();
+    expect(now.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead', 'noSearch'] });
+    r.runtime.dispose();
+    await Promise.all([r.store.flush(), r.queue.flush(), r.sessions.flush()]);
+    __resetConversationMarksForTesting();
+    const again = rig({ load: true });
+    again.runtime.wake(id, { threadId: 'general' });
+    await settle(10);
+    expect(conversationNoted(id, 'noSearch')).toBe(true);
+    again.adapters.at(-1)!.end();
+    await settle(10);
+  });
+
+  it('a suggestion of a look that read a folder kept out of web searches notes the conversation before the bot reads it', async () => {
+    setBotRuntimePorts({ wakeTainted: () => true, wakeSignedIn: () => false });
+    const r = rig();
+    const id = createBot(r);
+    r.runtime.wake(id, { text: 'hello' });
+    await settle(10);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    setPendingSuggestion(id, 'sg-1', 'Summarise the receipts', Date.now(), true);
+    const before = r.adapters.at(-1)!.prompts.length;
+    const heard = () => r.adapters.flatMap((a) => a.prompts).join('\n').includes('Summarise the receipts');
+    // The record's own write, then the one that is waited for: both fail.
+    const flush = r.sessions.flush.bind(r.sessions);
+    const heardAt: boolean[] = [];
+    vi.spyOn(r.sessions, 'flush').mockImplementation(() => { heardAt.push(heard()); return heardAt.length <= 2 ? Promise.reject(new Error('disk')) : flush(); });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    r.runtime.wake(id, { text: 'Summarise the receipts' });
+    await vi.waitFor(() => expect(heard()).toBe(true), { timeout: 5_000 });
+    // Not saved: the words did not reach the engine; saved by the next attempt, they do.
+    expect(heardAt.length).toBeGreaterThan(3);
+    expect(heardAt.slice(0, 4)).toEqual([false, false, false, false]);
+    const saved = new BotSessionStore(botSessionsPath(dir));
+    saved.load();
+    expect(saved.get(id)).toMatchObject({ notes: ['noSearch'] });
+    expect(conversationNoted(id, 'noSearch')).toBe(true);
+    expect(before).toBeGreaterThan(0);
+    clearPendingSuggestion(id);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    vi.restoreAllMocks();
   });
 
   it('a new conversation is not shown what the bot wrote in a marked one, and still is shown the owner\'s words and another bot\'s', async () => {
@@ -2394,6 +2853,162 @@ describe('conversation marks and removal', () => {
     expect(r.runtime.remove(id)).toBe(true);
     off();
     expect(seen).toEqual([id]);
+  });
+});
+
+describe('BotRuntime: a bot on Hermes whose web use is marked', () => {
+  const HERMES = { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes' };
+  function apartRig(web = true) {
+    const taken: Array<{ ids: readonly string[]; files: number }> = [];
+    const notes: string[] = [];
+    const told: number[] = [];
+    const offers: string[] = [];
+    const ended: string[] = [];
+    const prompted: string[][] = [];
+    const r = rig({ resolveTasks: (ids) => { prompted.push([...ids]); return []; }, resolveTaskFiles: async (_b, ids) => new Map(ids.map((i) => [i, { files: ['/f'] }])) });
+    const res = r.store.create({ workspaceId: 'ws-1', name: 'Hermes', engine: HERMES });
+    if (!res.ok) throw new Error(res.message);
+    // Every new one is marked; one from before is as it was.
+    expect(res.bot.web).toBe(true);
+    if (!web) (r.store as unknown as { bots: Map<string, unknown> }).bots.set(res.bot.id, { ...res.bot, web: undefined });
+    setBotRuntimePorts({
+      wakeTainted: () => false,
+      wakeSignedIn: (item) => item.reason.kind === 'facts' && (item.reason.factIds.some((f) => f.includes('mail')) ? true : item.reason.factIds.some((f) => f === 'gone') ? 'unknown' : false),
+      postApartResults: (_p, _i, ids, files) => { taken.push({ ids, files: files.size }); },
+      noteWebApart: (_p, _i, conversation, facts) => { notes.push(conversation); told.push(facts.length); },
+      offerFreshRun: (_p, item) => { offers.push(item.id); },
+      onTurnDone: (_p, item) => { ended.push(item.id); },
+    });
+    const facts = (...factIds: string[]) => must(r.queue.enqueue({ botId: res.bot.id, workspaceId: 'ws-1', reason: { kind: 'facts', factIds, trigger: { kind: 'task.done' } }, priority: 1, threadId: `dm:${res.bot.id}` }));
+    return { ...r, id: res.bot.id, taken, notes, told, offers, ended, facts, prompted };
+  }
+
+  it('is not told what a signed-in task reported: the owner is, and the bot gets the rest of the wake', async () => {
+    const r = apartRig();
+    const only = r.facts('task.done:mail@2');
+    await settle(10);
+    expect(r.taken).toEqual([{ ids: ['task.done:mail@2'], files: 1 }]);
+    expect(r.adapters.flatMap((a) => a.prompts)).toEqual([]);
+    // Handled: no retry, no parked bot, no turn counted, nothing marked.
+    expect(r.queue.get(only.id)?.state).toBe('done');
+    expect(r.store.get(r.id)?.parked).toBeUndefined();
+    expect(r.store.usageOf(r.id).turns).toEqual([]);
+    expect(conversationMarks(r.id)).toEqual({ tainted: false, signedIn: false });
+    r.facts('task.done:mail@3', 'gone', 'task.done:code@1');
+    await settle(10);
+    expect(r.taken[1].ids).toEqual(['task.done:mail@3', 'gone']);
+    expect(r.prompted).toEqual([['code']]);
+    // Everything that asks what the turn is about gets the same answer.
+    expect(r.queue.running(r.id)?.reason).toMatchObject({ factIds: ['task.done:code@1'] });
+    expect(r.queue.list({ botId: r.id, states: ['running'] })[0].reason).toMatchObject({ factIds: ['task.done:mail@3', 'gone', 'task.done:code@1'] });
+    expect(conversationMarks(r.id)).toEqual({ tainted: false, signedIn: false });
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.notes).toEqual([]);
+  });
+
+  it('a conversation that may hold signed-in data gets no wake, and a new one is offered for the owner\'s message', async () => {
+    const r = apartRig();
+    r.runtime.wake(r.id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    markConversation(r.id, 'signedIn');
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    const again = must(r.runtime.wake(r.id, { text: 'search for it', threadId: 'general' }));
+    await settle(10);
+    expect(r.adapters.flatMap((a) => a.prompts)).toHaveLength(1);
+    expect(r.notes).toEqual([conversationId(r.id)]);
+    expect(r.offers).toEqual([again.id]);
+    // Words it never read settle none of its questions.
+    expect(r.ended).not.toContain(again.id);
+    expect(r.ended).toHaveLength(1);
+    expect(r.queue.get(again.id)?.state).toBe('done');
+    expect(r.store.get(r.id)?.parked).toBeUndefined();
+  });
+
+  it('a routine runs in a conversation of its own, and what it reads online leaves the bot\'s own unmarked', async () => {
+    const r = apartRig();
+    r.runtime.wake(r.id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    const main = r.sessions.get(r.id);
+    const item = must(r.queue.enqueue({ botId: r.id, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-1', dueAt: clock }, priority: 1, threadId: 'general' }));
+    await settle(10);
+    expect(r.adapters.at(-1)!.started?.resumeSessionId).toBeUndefined();
+    markConversation(r.id, 'tainted');
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.queue.get(item.id)?.state).toBe('done');
+    expect(r.sessions.get(r.id)).toEqual(main);
+    expect(r.notes).toEqual([]);
+  });
+
+  it('starts a new conversation once it is marked, by the button or by a move, when the present one may hold signed-in data', async () => {
+    const r = apartRig(false);
+    const rec = (over: Record<string, unknown>) => r.sessions.set(r.id, { sessionId: 's-old', tainted: false, signedIn: false, updatedAt: clock, ...over });
+    const press = () => { r.store.update(r.id, { web: true }); r.runtime.profileChanged(r.id); };
+    // Not marked: left as it is.
+    rec({ signedIn: true });
+    r.runtime.profileChanged(r.id);
+    expect(r.sessions.get(r.id)?.sessionId).toBe('s-old');
+    press();
+    expect(r.sessions.get(r.id)).toBeNull();
+    rec({ maybeSignedIn: true });
+    r.runtime.profileChanged(r.id);
+    expect(r.sessions.get(r.id)).toBeNull();
+    // One that read outside text only goes on.
+    rec({ tainted: true });
+    r.runtime.profileChanged(r.id);
+    expect(r.sessions.get(r.id)?.sessionId).toBe('s-old');
+    // A bot that moves to Hermes, in a turn: at its end.
+    r.store.update(r.id, { engine: { kind: 'claude-sdk' } });
+    r.sessions.delete(r.id);
+    r.runtime.wake(r.id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    markConversation(r.id, 'signedIn');
+    const old = conversationId(r.id);
+    r.store.update(r.id, { engine: HERMES });
+    r.runtime.profileChanged(r.id);
+    expect(conversationId(r.id)).toBe(old);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    expect(r.sessions.get(r.id)).toBeNull();
+    r.runtime.wake(r.id, { text: 'and now', threadId: 'general' });
+    await settle(10);
+    expect(conversationMarks(r.id)).toEqual({ tainted: false, signedIn: false });
+    expect(r.notes).toEqual([]);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+  });
+
+  it('is not shown even the title of its own routine\'s card that may hold signed-in data', async () => {
+    const r = apartRig();
+    const card = (title: string, more: Record<string, true>) => ({ version: 1, id: `c-${title}`, seq: title.length, workspaceId: 'ws-1', threadId: 'general', kind: 'status', at: clock, title, actor: { kind: 'bot', workspaceId: 'ws-1', botId: r.id }, marks: { botId: r.id, conversation: 'r', tainted: true, ofWake: true, routine: true, ...more } });
+    setSignedInStaysOut((id) => id === r.id);
+    setBotRuntimePorts({ readThreadTail: () => ({ cards: [card('Release news', {}), card('Invoice 4411', { signedIn: true }), card('Maybe a mail', { maybeSignedIn: true })] as never[], truncated: false }) });
+    r.runtime.wake(r.id, { text: 'hello', threadId: 'general' });
+    await settle(10);
+    const prompt = must(r.adapters.at(-1)!.prompts.at(-1));
+    setSignedInStaysOut(null);
+    expect(prompt).toContain('Release news');
+    expect(prompt).not.toMatch(/Invoice 4411|Maybe a mail/);
+    r.adapters.at(-1)!.end();
+    await settle(10);
+  });
+
+  it('one from before is told as it always was, until its owner has it marked: then its saved conversation is', async () => {
+    const r = apartRig(false);
+    r.facts('task.done:mail@2');
+    await settle(10);
+    expect(r.taken).toEqual([]);
+    expect(conversationMarks(r.id)).toEqual({ tainted: true, signedIn: true });
+    r.adapters.at(-1)!.end();
+    await settle(10);
+    const other = apartRig(false);
+    other.sessions.set(other.id, { sessionId: 's-old', tainted: false, signedIn: false, updatedAt: clock });
+    await other.runtime.markOwnConversation(other.id);
+    expect(other.sessions.get(other.id)).toMatchObject({ sessionId: 's-old', tainted: true, signedIn: false });
   });
 });
 

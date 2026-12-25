@@ -15,6 +15,7 @@ import {
   __clearBotExecSupportCacheForTesting,
   botExecUnsetEnv,
   markBotExecFailed,
+  botSandboxDenyRead,
   botSandboxSettings,
   probeBotExecSupport,
 } from '../botExecSandbox';
@@ -688,6 +689,21 @@ describe('home is denied by default', () => {
     }) as { filesystem: { denyRead: string[] } };
     expect(s.filesystem.denyRead).toEqual(expect.arrayContaining([home, path.join(home, 'Library', 'Application Support', 'wmux')]));
     expect(s.filesystem.denyRead).not.toContain(path.join(home, 'Library', 'Application Support', 'Other'));
+  });
+});
+
+describe('other drives', () => {
+  const home = '/Users/someone';
+
+  it('are not read, but for a work folder there', () => {
+    const rules = (work: string) => (botSandboxSettings({ botDir: work, wmuxDir: path.join(home, '.wmux'), home, platform: 'darwin', env: {}, listDir: () => [] }) as { filesystem: { denyRead: string[]; allowRead: string[] } }).filesystem;
+    expect(rules('/Users/someone/wmux/bots/Desk').denyRead).toEqual(expect.arrayContaining(['/Volumes', '/mnt', '/media', '/run/media']));
+    expect(rules('/Volumes/Disk/wmux-bots/Desk').allowRead).toEqual(['/Volumes/Disk/wmux-bots/Desk']);
+  });
+
+  it('are no part of the list the workers\' fences use', () => {
+    const list = botSandboxDenyRead({ botDir: '/w', wmuxDir: path.join(home, '.wmux'), home, platform: 'darwin', env: {}, listDir: () => [] });
+    for (const d of ['/Volumes', '/mnt', '/media', '/run/media']) expect(list).not.toContain(d);
   });
 });
 

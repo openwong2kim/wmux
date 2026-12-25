@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { setVaultLocked } from '../../factory/vaultLock';
 import type { SecretUse } from '../../factory/vaultLog';
 import type { AddressInfo } from 'node:net';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // The SDK's subpath exports resolve under vitest but not under the import plugin.
@@ -561,6 +562,14 @@ describe('accepting a task with signed-in connections', () => {
 });
 
 describe('the worker sandbox and the bot notices', () => {
+  it('closes the folders connected to bots to the worker\'s commands', () => {
+    const { filesystem } = workerGatewaySandbox({ cwd: '/tmp/research/t1', closed: ['/srv/Inbox'], wmuxDir: '/home/u/.wmux', env: {} }) as { filesystem: { denyRead: string[]; allowRead: string[] } };
+    expect(filesystem.denyRead).toContain('/srv/Inbox');
+    expect(filesystem.allowRead).toEqual([path.resolve('/tmp/research/t1')]);
+    const src = fs.readFileSync(path.join(__dirname, '../../ipc/handlers/pty.handler.ts'), 'utf8');
+    expect(src).toContain('workerGatewaySandbox({ cwd, tmpDir, closed: everyConnectedFolder(),');
+  });
+
   it('denies the network and unsets the bearer for the worker\'s commands', () => {
     const sandbox = workerGatewaySandbox({ cwd: '/tmp/research/t1', tmpDir: '/tmp/wtmp/t1', wmuxDir: '/home/u/.wmux', env: { PATH: '/usr/bin', CONNECTOR_1A2B3C4D_TOKEN: '', GH_TOKEN: 'x' } }) as {
       enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean;

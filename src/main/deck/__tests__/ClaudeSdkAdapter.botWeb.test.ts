@@ -32,8 +32,8 @@ import type { BotBinding } from '../../../shared/bot';
 import { BOT_WEB_LIMITS, BotWebGate, checkWebSearchInput, clearSources, linkedSources, noteCardAfterSearch, noteSearchResults, placeSources } from '../../factory/botWeb';
 import { sanitizeUsage, takeSearch, type BotUsage } from '../../factory/budget';
 import { setRedactedSecrets } from '../../factory/secretRedaction';
-import { WakeTaint, setWakeTaint } from '../../factory/wakeTaint';
-import { __resetConversationMarksForTesting, conversationMarks, conversationTainted, holdSignedInForWake, markConversation, maybeSignedInNoted, noteWordsShown, releaseWakeHold, setConversationMarkSaver, startConversation } from '../../factory/conversationMarks';
+import { WakeTaint, routineHoldsBoth, setWakeTaint } from '../../factory/wakeTaint';
+import { __resetConversationMarksForTesting, conversationMarks, conversationTainted, holdSignedInForWake, markConversation, maybeSignedInNoted, noteConversationSaved, noteWordsShown, releaseWakeHold, setConversationMarkSaver, startConversation, takeMarkRefusals } from '../../factory/conversationMarks';
 import { BotCommandRulesStore, __setBotCommandRulesStoreForTesting, botCommandRulesPath } from '../../factory/botCommandRules';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 
@@ -108,6 +108,57 @@ async function turn(opts: { web?: () => boolean; exec?: boolean } = {}) {
 const query = { query: 'wmux release notes' };
 
 describe('a bot\'s web search', () => {
+  it('ends after a read in a folder kept out of it, also when resumed, and in a routine that holds both', async () => {
+    setConversationMarkSaver(async () => undefined);
+    const t = await turn({ web: () => true });
+    await noteConversationSaved(BINDING.botId, ['connectedRead']);
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    // The owner's turn goes on after the first search; a routine's does not.
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    expect(routineHoldsBoth(BINDING.botId)).toBeNull();
+    running = wake({ kind: 'routine', routineId: 'r' } as unknown as WakeReason);
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('nobody watches it') });
+    running = wake({ kind: 'human', text: 'run it', source: 'desktop' });
+    await noteConversationSaved(BINDING.botId, ['noSearch']);
+    takeMarkRefusals(BINDING.botId);
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('keeps out of web searches') });
+    expect([...takeMarkRefusals(BINDING.botId)]).toEqual(['noSearch']);
+    // As its saved record brings it back; a new conversation has none of it.
+    startConversation(BINDING.botId, { tainted: false, signedIn: false }, { notes: ['noSearch'] });
+    expect(await t.ask(query)).toMatchObject({ ok: false });
+    startConversation(BINDING.botId, { tainted: false, signedIn: false }, { fresh: true });
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    // A wake's own conversation (a routine's, say) holds its notes too, with
+    // nothing to save, and leaves the bot's own as it was.
+    setConversationMarkSaver(async () => { throw new Error('nothing of it is saved'); });
+    startConversation(BINDING.botId, { tainted: false, signedIn: false }, { ofWake: true });
+    running = wake({ kind: 'routine', routineId: 'r' } as unknown as WakeReason);
+    await noteConversationSaved(BINDING.botId, ['connectedRead']);
+    markConversation(BINDING.botId, 'tainted');
+    expect(routineHoldsBoth(BINDING.botId)).toContain('nobody watches it');
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('nobody watches it') });
+    await noteConversationSaved(BINDING.botId, ['noSearch']);
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('keeps out of web searches') });
+    startConversation(BINDING.botId, { tainted: false, signedIn: false }, { ofWake: true });
+    expect(routineHoldsBoth(BINDING.botId)).toBeNull();
+    await t.finish();
+  });
+
+  it('ends in a turn on a suggestion once it read a connected folder, and not in the owner\'s own words after it', async () => {
+    setConversationMarkSaver(async () => undefined);
+    const t = await turn({ web: () => true });
+    running = wake({ kind: 'human', text: 'Summarise the receipts', source: 'desktop', suggestion: 'sg-1' });
+    markConversation(BINDING.botId, 'tainted');
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    await noteConversationSaved(BINDING.botId, ['connectedRead']);
+    expect(routineHoldsBoth(BINDING.botId)).toContain('on a suggestion');
+    expect(await t.ask(query)).toMatchObject({ ok: false, reason: expect.stringContaining('starts no worker') });
+    running = wake({ kind: 'human', text: 'look it up', source: 'desktop' });
+    expect(routineHoldsBoth(BINDING.botId)).toBeNull();
+    expect(await t.ask(query)).toMatchObject({ ok: true });
+    await t.finish();
+  });
+
   it('the pages it returned go to the turn\'s next card, the ones it links first', () => {
     const page = (n: number) => ({ title: `Page ${n}`, url: `https://s${n}.example.com/a` });
     noteSearchResults(BINDING.botId, { query: 'q', results: ['words', { tool_use_id: 't', content: [...Array.from({ length: 10 }, (_, i) => page(i)), page(0), { title: 'x', url: 'javascript:alert(1)' }] }] });

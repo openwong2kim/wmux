@@ -202,7 +202,7 @@ function ChatThread({ ptyId, data, onTerminal }: { ptyId: string; data: ReturnTy
     try {
       const files = attachments.filter((item) => item.kind === 'file').map((item) => item.path);
       // A WSL agent finds a Windows drive under /mnt only.
-      const shell = files.length ? await ptyShell(ptyId) : undefined;
+      const shell = files.length ? (await ptyShell(ptyId)).shell : undefined;
       const seen = files.map((file) => imagePathForPane(file, { platform: window.electronAPI.platform, shellPath: shell }));
       const message = files.length ? `${text}\n\n${attachedFilesNote(seen)}` : text;
       // The time prefix lets the daemon refuse this id once its receipt is pruned.

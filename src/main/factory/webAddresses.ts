@@ -26,10 +26,10 @@ export interface OwnerAddresses { hosts: string[]; urls: string[] }
 /** What a routine is to keep, or why it cannot. */
 export type RoutineWeb = OwnerAddresses | { tooMany: string } | undefined;
 
-export const WEB_ADDRESS_LIMITS = { SEEN: 2_000, OWNER: 200, ROUTINE: 20, CONVERSATIONS: 200 } as const;
+export const WEB_ADDRESS_LIMITS = { SEEN: 2_000, OWNER: 200, ROUTINE: 20, CUT: 30, CONVERSATIONS: 200 } as const;
 
 /** `near`: same-site links on a page whose path the bot composed. */
-interface Book { hosts: Set<string>; urls: Set<string>; seen: Set<string>; near: Set<string> }
+interface Book { hosts: Set<string>; urls: Set<string>; seen: Set<string>; near: Set<string>; cut: Set<string> }
 const books = new Map<string, Book>();
 
 const bare = (host: string): string => host.replace(/^www\./, '');
@@ -121,7 +121,7 @@ function book(botId: string): Book | null {
   const id = conversationId(botId);
   if (!id) return null;
   const had = books.get(id);
-  const b = had ?? { hosts: new Set(), urls: new Set(), seen: new Set(), near: new Set() };
+  const b = had ?? { hosts: new Set(), urls: new Set(), seen: new Set(), near: new Set(), cut: new Set() };
   // Newest last, so the oldest conversations go first.
   books.delete(id);
   books.set(id, b);
@@ -176,6 +176,20 @@ export function notePageAddresses(botId: string, how: 'listed' | 'site', page: {
   if (how === 'listed') { noteSeenAddresses(botId, all); return; }
   const b = book(botId);
   if (b) add(b.near, all.flatMap((r) => webAddress(r) ?? []).filter((u) => hostOf(u) === hostOf(page.url)), WEB_ADDRESS_LIMITS.SEEN);
+}
+
+/** The pages this conversation read only the start of (web_read `cut`),
+ *  newest last: a skill made here says so (skill.rpc.ts). One read whole
+ *  later is none. Saved with the conversation (BotSessionRecord.cutPages),
+ *  which still holds that part after a restart. */
+export function noteCutPage(botId: string, url: string, cut = true): void {
+  const b = book(botId);
+  if (cut && b) add(b.cut, [url], WEB_ADDRESS_LIMITS.CUT);
+  else b?.cut.delete(url);
+}
+export function cutPages(botId: string): string[] {
+  const id = conversationId(botId);
+  return [...((id && books.get(id)?.cut) || [])];
 }
 
 /** Why the bot may open `url` (as webAddress gives it), or null: `listed`,

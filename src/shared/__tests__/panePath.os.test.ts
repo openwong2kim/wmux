@@ -37,7 +37,21 @@ describe('a path as text for a pane', () => {
   it('is the /mnt path in a WSL pane, which sees a Windows drive only there', () => {
     for (const wsl of ['C:\\Windows\\System32\\wsl.exe', 'ubuntu2404.exe']) {
       expect(quotePathForPane('C:\\a b\\c.txt', 'win32', wsl)).toBe('"/mnt/c/a b/c.txt"');
-      expect(quotePathForPane('\\\\server\\x', 'win32', wsl)).toBe("'\\\\server\\x'");
+    }
+  });
+
+  it('is the Linux path for a file from Explorer\'s WSL folder, and nothing for one of another distribution', () => {
+    const wsl = 'C:\\Windows\\System32\\wsl.exe';
+    for (const root of ['\\\\wsl.localhost\\Ubuntu', '\\\\wsl$\\ubuntu']) {
+      expect(quotePathForPane(`${root}\\home\\me\\a.txt`, 'win32', wsl, 'Ubuntu')).toBe('/home/me/a.txt');
+      expect(quotePathForPane(`${root}\\home\\me\\보고서(최종).pdf`, 'win32', wsl)).toBe('"/home/me/보고서(최종).pdf"');
+      expect(quotePathForPane(`${root}\\home\\me\\a.txt`, 'win32', wsl, 'Debian')).toBeNull();
+    }
+  });
+
+  it('has the backslashes of any other share outside the quotes, where fish reads them too', () => {
+    for (const shell of ['C:\\Windows\\System32\\wsl.exe', GIT_BASH]) {
+      expect(quotePathForPane('\\\\server\\x', 'win32', shell)).toBe("''\\\\''\\\\'server'\\\\'x'");
     }
   });
 

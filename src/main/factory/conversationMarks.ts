@@ -38,6 +38,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { CardMarks } from '../../shared/room';
+import type { RunNote } from '../../shared/wake';
 
 export interface ConversationMarks {
   tainted: boolean;
@@ -61,6 +62,17 @@ const maybeOfWake = new Set<string>();
 /** Bots whose own conversation ran such a wake, or was shown a card of one
  *  (noteMaybeSignedIn): read by the web gate only (conversationMaybeSignedIn). */
 const maybeSignedIn = new Set<string>();
+/** What a bot's own conversation did, besides its marks: `connectedRead`, it
+ *  read in a folder the owner connected (connectedFolders.ts); `noSearch`, in
+ *  one after which it searches the web no more. Saved with it. */
+export type ConversationNote = RunNote;
+const notes = new Map<string, Set<ConversationNote>>();
+/** The same of a wake's own conversation: gone with it, never saved. */
+const wakeNotes = new Map<string, Set<ConversationNote>>();
+const notesOf = (botId: string): Map<string, Set<ConversationNote>> => (ofWake.has(botId) ? wakeNotes : notes);
+/** Bots with a note that is not known to be on disk, by its latest change. */
+const unsavedNotes = new Map<string, number>();
+let noteChanges = 0;
 let saver: ((botId: string) => Promise<void>) | null = null;
 let listener: ((botId: string, marks: ConversationMarks) => void) | null = null;
 /** The hand-read record (handGrants.ts HandReads): told when a fresh
@@ -76,7 +88,7 @@ let handHooks: { otherTaint: (botId: string) => void; fresh: (botId: string) => 
  *  `ofWake`: one wake's own, thrown away with it; `routine`: a routine's, with
  *  a hand-read record of its own meanwhile. `maybeSignedIn`: as saved with a
  *  resumed one. */
-export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; routine?: boolean; maybeSignedIn?: boolean } = {}): void {
+export function startConversation(botId: string, init: ConversationMarks, opts: { fresh?: boolean; other?: boolean; id?: string; ofWake?: boolean; routine?: boolean; maybeSignedIn?: boolean; notes?: readonly ConversationNote[] } = {}): void {
   endOwn(botId);
   marks.set(botId, { tainted: init.tainted || init.signedIn, signedIn: init.signedIn });
   ids.set(botId, opts.id ?? randomUUID());
@@ -88,6 +100,7 @@ export function startConversation(botId: string, init: ConversationMarks, opts: 
   if (!opts.ofWake) {
     maybeSignedIn.delete(botId);
     if (opts.maybeSignedIn) maybeSignedIn.add(botId);
+    notes.set(botId, new Set(opts.notes ?? []));
   }
   if (opts.fresh) handHooks?.fresh(botId);
   else if (opts.other) handHooks?.other?.(botId);
@@ -97,6 +110,7 @@ export function startConversation(botId: string, init: ConversationMarks, opts: 
 function endOwn(botId: string): void {
   ofWake.delete(botId);
   maybeOfWake.delete(botId);
+  wakeNotes.delete(botId);
   if (routineOwn.delete(botId)) handHooks?.back?.(botId);
 }
 
@@ -146,6 +160,8 @@ export function answerWithoutQuestion(body: string, marks: CardMarks | undefined
  *  went to the web (routineWords), or from a signed-in worker's report. */
 export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof ConversationMarks | null {
   if (!s) return null;
+  // Such words never reach this bot, whichever conversation it is in.
+  if ((s.signedIn || s.maybeSignedIn) && signedInStaysOut(botId)) return 'signedIn';
   const m = marks.get(botId);
   if (s.botId !== botId) return s.signedIn && !m?.signedIn ? 'signedIn' : null;
   if (s.conversation === ids.get(botId)) return null;
@@ -157,10 +173,12 @@ export function cardMarkNews(botId: string, s: CardMarks | undefined): keyof Con
 
 /** Whether these are the bot's own words from a routine's conversation that
  *  had read the web, and this is not that one: a prompt shows only their
- *  title, and reading them (room_read, room_search) marks. */
+ *  title, and reading them (room_read, room_search) marks. Not for a bot kept
+ *  from signed-in data when they may hold some: it gets not even the title. */
 export function routineWords(botId: string, s: CardMarks | undefined): boolean {
   // What a signed-in worker of its reported is not even titled.
-  return s?.routine === true && s.tainted === true && s.signedIn !== true && s.botId === botId && s.conversation !== ids.get(botId);
+  if (s?.signedIn || (s?.maybeSignedIn && signedInStaysOut(botId))) return false;
+  return s?.routine === true && s.tainted === true && s.botId === botId && s.conversation !== ids.get(botId);
 }
 
 /** Whether the bot's live conversation is a routine's own. */
@@ -212,8 +230,26 @@ export function wordsHeldBack(botId: string, s: CardMarks | undefined): boolean 
   return cardMarkNews(botId, s) !== null || (maybeSignedInWords(botId, s) && !maybeSignedInNoted(botId));
 }
 
+let staysOut: ((botId: string) => boolean) | null = null;
+
+/** Which bots are kept from a signed-in task's data altogether: those whose
+ *  engine searches the web by itself (shared/bot.ts botWebApart). */
+export function setSignedInStaysOut(fn: ((botId: string) => boolean) | null): void {
+  staysOut = fn;
+}
+
+export function signedInStaysOut(botId: string): boolean {
+  try {
+    return staysOut?.(botId) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The bot was shown words with these marks. */
 export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
+  // Left out wherever words are shown to it (cardMarkNews).
+  if (signedInStaysOut(botId)) return;
   if (maybeSignedInWords(botId, s)) noteMaybeSignedIn(botId);
 }
 
@@ -221,6 +257,39 @@ export function noteWordsShown(botId: string, s: CardMarks | undefined): void {
  *  record. */
 export function maybeSignedInNoted(botId: string): boolean {
   return (ofWake.has(botId) ? maybeOfWake : maybeSignedIn).has(botId);
+}
+
+/** Whether the bot's live conversation has the note. */
+export function conversationNoted(botId: string, note: ConversationNote): boolean {
+  return notesOf(botId).get(botId)?.has(note) === true;
+}
+
+/** All of them, for its saved record. */
+export function conversationNotes(botId: string): ConversationNote[] {
+  return ofWake.has(botId) ? [] : [...(notes.get(botId) ?? [])];
+}
+
+/** Note it on the bot's live conversation and resolve once that is on disk;
+ *  rejects as markConversationSaved does. A wake's own conversation is never
+ *  resumed, so there is nothing to save. */
+export async function noteConversationSaved(botId: string, add: readonly ConversationNote[]): Promise<void> {
+  const m = marks.get(botId);
+  if (!m) throw new Error('no live conversation');
+  const kept = notesOf(botId);
+  const had = kept.get(botId) ?? new Set<ConversationNote>();
+  kept.set(botId, had);
+  if (ofWake.has(botId)) {
+    for (const n of add) had.add(n);
+    return;
+  }
+  if (add.some((n) => !had.has(n))) unsavedNotes.set(botId, ++noteChanges);
+  for (const n of add) had.add(n);
+  const change = unsavedNotes.get(botId);
+  if (change === undefined) return;
+  if (!saver) throw new Error('nothing saves conversations');
+  await saver(botId);
+  // A later change is still on its way: its own save says so.
+  if (unsavedNotes.get(botId) === change) unsavedNotes.delete(botId);
 }
 
 function tellListener(botId: string, m: ConversationMarks): void {
@@ -293,7 +362,7 @@ export function conversationTainted(botId: string): boolean {
 
 /** What a conversation may hold that refuses something: its marks, the web
  *  gate's note (conversationMaybeSignedIn), or panes it read (handGrants.ts). */
-export type HeldBack = keyof ConversationMarks | 'maybeSignedIn' | 'reads';
+export type HeldBack = keyof ConversationMarks | 'maybeSignedIn' | 'reads' | 'noSearch';
 
 /** What refused each bot something in its running turn, when it was what its
  *  conversation holds and nothing else: a new conversation offered for a
@@ -319,6 +388,7 @@ export function heldBack(botId: string): ReadonlySet<HeldBack> {
   if (m.tainted) out.add('tainted');
   if (m.signedIn) out.add('signedIn');
   if (maybeSignedIn.has(botId)) out.add('maybeSignedIn');
+  if (conversationNoted(botId, 'noSearch')) out.add('noSearch');
   if (handHooks?.blocked?.(botId) !== false) out.add('reads');
   return out;
 }
@@ -360,7 +430,11 @@ export function __resetConversationMarksForTesting(): void {
   ids.clear();
   ofWake.clear();
   maybeSignedIn.clear();
+  notes.clear();
+  wakeNotes.clear();
+  unsavedNotes.clear();
   refusedBy.clear();
+  staysOut = null;
   routineOwn.clear();
   maybeOfWake.clear();
   listener = null;

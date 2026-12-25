@@ -98,7 +98,7 @@ beforeEach(() => {
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     platform: 'darwin',
     pty: { write, list: async () => useStore.getState().workspaces.flatMap((w) => (w.rootPane as { children: PaneLeaf[] }).children)
-      .flatMap((p) => p.surfaces.map((s) => ({ id: s.ptyId, shell }))) },
+      .flatMap((p) => p.surfaces.map((s) => ({ id: s.ptyId, shell, wslDistro: 'Ubuntu' }))) },
     onFileDrop: (cb: (typeof callbacks)[number]) => { callbacks.push(cb); return () => { callbacks.length = 0; }; },
   };
   // What preload does, on `document`.
@@ -143,6 +143,28 @@ describe('a file dropped on a pane', () => {
     await drop(pane('right'));
     expect(typed()).toEqual([['pty-git', "'C:\\a\\report(1).txt' 'C:\\b.txt'"]]);
     expect(useStore.getState().toasts.at(-1)?.message).toContain('%PATH%.txt');
+  });
+
+  it('is typed by its Linux path in a WSL pane of the same distribution, and named in one of another', async () => {
+    (window as unknown as { electronAPI: { platform: string } }).electronAPI.platform = 'win32';
+    show(workspace('w', [leaf('left', [surface('wsl')])]));
+    shell = 'C:\\Windows\\System32\\wsl.exe';
+    paths = ['\\\\wsl.localhost\\Ubuntu\\home\\me\\a.txt', '\\\\wsl.localhost\\Debian\\home\\me\\b.txt'];
+    await drop(pane('left'));
+    expect(typed()).toEqual([['pty-wsl', '/home/me/a.txt']]);
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('b.txt');
+  });
+
+  it('knows the shell before the drop, so a key pressed right after it comes after the path', async () => {
+    show(workspace('w', [leaf('left', [surface('early')])]));
+    drag('dragover', pane('left'));
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+    drag('drop', pane('left'));
+    await Promise.resolve();
+    await Promise.resolve();
+    void window.electronAPI.pty.write('pty-early', '\r');
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+    expect(typed()).toEqual([['pty-early', '"/tmp/a b.txt"'], ['pty-early', '\r']]);
   });
 
   it('counts the header as part of the pane, and moves the mark with the pointer', () => {

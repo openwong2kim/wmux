@@ -6,6 +6,7 @@
  * the form Claude Code and Codex take a picture in.
  */
 import { isWslShell, toWslPath } from './imagePaste';
+import { wslShareToLinux } from './wslPaths';
 
 export type PaneShellKind = 'posix' | 'powershell' | 'cmd' | 'unknown';
 
@@ -45,13 +46,13 @@ export function paneShellKind(platform: string | undefined, shell: string | unde
   return 'unknown';
 }
 
-function quotePosix(p: string, windowsPath: boolean): string {
+function quotePosix(p: string, drivePath = false): string {
   if (BARE_POSIX_RE.test(p)) return p;
   if (!POSIX_DOUBLE_QUOTE_UNSAFE_RE.test(p)) return `"${p}"`;
-  // A backslash in a file name goes outside the quotes, where fish reads it
-  // like bash and zsh. In a Windows path it is the separator and stays, so the
-  // path is one quoted word for an agent too.
-  return `'${p.replace(windowsPath ? /'/g : /['\\]/g, (c) => (c === "'" ? `'\\''` : `'\\\\'`))}'`;
+  // A backslash goes outside the quotes, where fish reads it like bash and zsh.
+  // After a drive letter it is only the separator and stays, so the path is one
+  // quoted word for an agent too.
+  return `'${p.replace(drivePath ? /'/g : /['\\]/g, (c) => (c === "'" ? `'\\''` : `'\\\\'`))}'`;
 }
 
 /** Null: this shell cannot read the path literally, or it is not known and the two Windows rules disagree. */
@@ -63,13 +64,26 @@ function quoteWindows(p: string, kind: PaneShellKind): string | null {
   return null;
 }
 
-/** `p` as one word for the pane's shell, or null when it cannot be typed there as it is. */
-export function quotePathForPane(p: string, platform: string | undefined, shell?: string): string | null {
+/**
+ * `p` as one word for the pane's shell, or null when it cannot be typed there
+ * as it is. `wslDistro`: the distribution a WSL pane runs, when known.
+ */
+export function quotePathForPane(p: string, platform: string | undefined, shell?: string, wslDistro?: string): string | null {
   if (!p || CONTROL_CHAR_RE.test(p)) return null;
   const kind = paneShellKind(platform, shell);
   if (kind !== 'posix') return quoteWindows(p, kind);
-  if (platform !== 'win32') return quotePosix(p, false);
-  // WSL sees a Windows drive under /mnt only, as for a pasted picture.
-  const mounted = isWslShell(shell) ? toWslPath(p) : null;
-  return mounted ? quotePosix(mounted, false) : quotePosix(p, true);
+  if (platform !== 'win32') return quotePosix(p);
+  if (isWslShell(shell)) {
+    // Explorer names a file inside WSL by its share; the pane by its Linux
+    // path, unless the file is in another distribution, which it cannot see.
+    const share = wslShareToLinux(p);
+    if (share) {
+      const other = wslDistro && wslDistro.toLowerCase() !== share.distro.toLowerCase();
+      return other ? null : quotePosix(share.linuxPath);
+    }
+    // WSL sees a Windows drive under /mnt only, as for a pasted picture.
+    const mounted = toWslPath(p);
+    if (mounted) return quotePosix(mounted);
+  }
+  return quotePosix(p, !p.startsWith('\\\\'));
 }

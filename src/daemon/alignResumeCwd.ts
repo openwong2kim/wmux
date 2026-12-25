@@ -17,8 +17,13 @@ export function alignResumeCwd<T extends { cwd?: unknown }>(
 ): T {
   const cwd = binding.cwd;
   const paneCwd = pane.cwd;
-  if (typeof cwd !== 'string' || !cwd || !paneCwd || normalizeResumeCwd(cwd) === normalizeResumeCwd(paneCwd)) return binding;
-  if (pane.wslTarget || isWslShell(pane.cmd)) return binding;
+  if (typeof cwd !== 'string' || !cwd || !paneCwd) return binding;
+  const [a, b] = [normalizeResumeCwd(cwd), normalizeResumeCwd(paneCwd)];
+  if (a === b || pane.wslTarget || isWslShell(pane.cmd)) return binding;
+  // An agent that went into a folder below the pane's, or above it. A look holds the
+  // daemon's thread, on Windows for minutes when a network drive has stopped answering.
+  // Elsewhere a link below may lead back up.
+  if (process.platform === 'win32' && (a.startsWith(`${b}/`) || b.startsWith(`${a}/`))) return binding;
   try {
     return realpath(cwd) === realpath(paneCwd) ? { ...binding, cwd: paneCwd } : binding;
   } catch {
