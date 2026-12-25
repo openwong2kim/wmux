@@ -79,13 +79,16 @@ async function foundIn(dir: string): Promise<Found> {
     if (text === null) return 'unknown';
     // git goes no further than a `.git` file, whether it can use it or not.
     if (!text.startsWith('gitdir: ')) return 'here';
-    const target = path.resolve(dir, text.slice('gitdir: '.length).replace(/[\r\n]+$/, ''));
+    const target = placeIn(text.slice('gitdir: '.length).replace(/[\r\n]+$/, ''), dir);
     const found = await refusalOf(target, dir) ?? await asRepository(target);
     return found === 'none' ? 'here' : found;
   }
   const inDotGit = kind === 'missing' ? 'none' : await asRepository(dotGit);
   return inDotGit === 'none' ? asRepository(dir) : inDotGit;
 }
+
+/** The place that a file in the folder `from` names: as it is written, as git takes it, and from there where it is relative. */
+const placeIn = (named: string, from: string): string => (isUncOrDevicePath(named) ? named : path.resolve(from, named));
 
 /** Why `gitDir`, named by a file in `from`, is not opened; null when it is. */
 async function refusalOf(gitDir: string, from: string): Promise<RepoRefusal | null> {
@@ -111,7 +114,7 @@ async function asRepository(gitDir: string): Promise<Found> {
   if ((await ask({ op: 'stat', path: file })) !== 'missing') {
     const named = await ask({ op: 'read', path: file });
     if (named === null) return 'unknown';
-    common = path.resolve(gitDir, named.replace(/[\r\n]+$/, ''));
+    common = placeIn(named.replace(/[\r\n]+$/, ''), gitDir);
     const refusal = await refusalOf(common, gitDir);
     if (refusal) return refusal;
   }
