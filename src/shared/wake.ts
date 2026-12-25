@@ -51,7 +51,7 @@ export type WakeReason =
    *  owner sent the message again to a new conversation, in place of the one
    *  with this id (main/factory/freshRun.ts). `takenBy`: the message was added
    *  to the turn of that wake (BotRuntime.ts addNow), which did not finish. */
-  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string; noSearch?: true; drafted?: true; learn?: true; fresh?: string; takenBy?: string }
+  | { kind: 'human'; text: string; source: 'desktop' | 'phone'; clientMessageId?: string; runId?: string; room?: true; lead?: true; roomWide?: true; roomAnswerer?: string; suggestion?: string; noSearch?: true; readFolders?: string[]; drafted?: true; learn?: true; fresh?: string; takenBy?: string }
   | { kind: 'schedule'; scheduleId: string }
   | { kind: 'manual'; by: 'human' }
   /** One firing of the bot's own routine (shared/botRoutine.ts). `dueAt`
@@ -78,7 +78,7 @@ export type WakeReason =
    *  guest provenance (wakeTaint.ts); absent reads as unknown unless clean.
    *  `wakeKind`: a signed-in request's (fanout.rpc.ts), the reason kind of
    *  the wake that asked for it. */
-  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedBy?: string; allowedAt?: number; routineRun?: RoutineRun }
+  | { kind: 'held_fanout'; heldId: string; heldAt: number; titles: string[]; args?: HeldFanoutArgs; fingerprint?: string; tainted: boolean; guest?: boolean; handoffId?: string; wakeKind?: HeldWakeKind; askedBy?: string; allowedAt?: number; routineRun?: RoutineRun; readFolders?: string[] }
   /** An outside agent's message named this bot (shared/guestBots.ts):
    *  `cardId` is its `guest` card, `text` what it said (redacted). Always
    *  tainted (wakeTaint.ts): nothing this wake starts merges without the

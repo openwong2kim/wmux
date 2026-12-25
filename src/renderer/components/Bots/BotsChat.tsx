@@ -68,6 +68,7 @@ import { DictationButton, dictationAvailable } from '../Dictation/DictationButto
 import { getBotWorkFolderPort, putDrop, putSaid } from './BotWorkFolder';
 import { CardPhotos, ROOM_PHOTO_LIMIT, isRoomPhotoPath, photoOnlyCard, registerBotsDropTarget } from './BotsPhotos';
 import BotsFilePanel, { CardFiles, type OpenRoomFile } from './BotsFiles';
+import BotsFilesPanel, { SideTabs, type SideView } from './BotsFilesList';
 import { CardSources } from './CardSources';
 import { renderBrainMarkdown, type MarkdownOptions } from '../shared/BrainMarkdown';
 import { getLocale } from '../../i18n';
@@ -2579,7 +2580,13 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // The file a bot attached that the side panel shows.
   const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
   // A bot's work items in the side panel (a 1:1 only).
-  const [workOpen, setWorkOpen] = useState(false);
+  const [side, setSide] = useState<SideView | null>(null);
+  const workOpen = side === 'items';
+  /** The Files list's filter: kept while a file of it is shown. */
+  const [filesFilter, setFilesFilter] = useState('');
+  const filesReturn = useRef<string | null>(null);
+  // Whether the panel's own control was used to change it: the focus stays there.
+  const byTabs = useRef(false);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number; suggested?: true } | undefined>(undefined);
   // The draft's bot, while paused too: its draft is still cleared.
   const lookBotId = conversation.kind === 'bot' && !removedBot ? conversation.row.bot.id : null;
@@ -2775,28 +2782,30 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const openWorker = useCallback((workspaceId: string) => {
     setOpenThread(null);
     setOpenFile(null);
-    setWorkOpen(false);
+    setSide(null);
     useStore.getState().setBotsWorkerPanel({ workspaceId, conversationId });
   }, [conversationId]);
   const onThread = useCallback((workspaceId: string, threadId: ThreadId) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenFile(null);
-    setWorkOpen(false);
+    setSide(null);
     setOpenThread({ workspaceId, threadId });
   }, []);
   // Another file replaces the one shown.
   const onOpenFile = useCallback((open: OpenRoomFile) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
-    setWorkOpen(false);
+    setSide(null);
     setOpenFile(open);
   }, []);
-  const toggleWork = useCallback(() => {
+  const toggleSide = useCallback((want: SideView) => {
     setItemAsk(null);
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
     setOpenFile(null);
-    setWorkOpen((v) => !v);
+    byTabs.current = false;
+    filesReturn.current = null;
+    setSide((v) => (v === want ? null : want));
   }, []);
   // The chat and its side panel share the width by the splitter.
   const areaRef = useRef<HTMLDivElement>(null);
@@ -2844,7 +2853,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
     setOpenFile(null);
-    setWorkOpen(true);
+    setSide('items');
   }, [workNonce]);
   // A worker picked in the list while a thread, a file or the work items are
   // open takes the side.
@@ -2852,10 +2861,10 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     if (!shownId) return;
     setOpenThread(null);
     setOpenFile(null);
-    setWorkOpen(false);
+    setSide(null);
   }, [shownId]);
   const tree = conversation.kind === 'bot' ? conversation.tree : EMPTY_TREE;
-  const shown = shownId && !openThread && !openFile && !workOpen ? workerPanelView(shownId, workers, tree, tasks, t) : null;
+  const shown = shownId && !openThread && !openFile && !side ? workerPanelView(shownId, workers, tree, tasks, t) : null;
   // A group chat has no tree: the live worker and its bot's tasks say the same.
   const shownRow = shown ? tree.find((r) => r.workspaceId === shownId) : undefined;
   const shownLive = shown ? workers.find((w) => w.workspaceId === shownId) : undefined;
@@ -2907,7 +2916,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     setOpenThread(null);
     setOpenFile(null);
     setItemAsk({ n, nonce: Date.now() });
-    setWorkOpen(true);
+    setSide('items');
   }, []);
   const itemsCtx = useMemo((): RowCtx['items'] => (itemBot ? {
     held: heldItems,
@@ -2932,6 +2941,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [openThread]);
   const threadShown = openThread ? threadCards(roomCards, openThread.workspaceId, openThread.threadId) : null;
   const workPanel = workOpen && conversation.kind === 'bot' && !removedBot;
+  const filesPanel = side === 'files' && conversation.kind === 'bot';
+  const sideTabs = removedBot || !side ? undefined : <SideTabs value={side} focus={byTabs.current} t={t} onChange={(v) => { setItemAsk(null); byTabs.current = true; filesReturn.current = null; setSide(v); }} />;
   // An item's question: its thread opens in the side panel; a question asked
   // in the 1:1 itself is scrolled to in the chat, the Work panel staying.
   // One older than the mounted rows is revealed first, then scrolled to
@@ -2960,7 +2971,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const empty = shownItems.length === 0;
 
   return (
-    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={shownId || openThread || openFile || workPanel ? 'true' : undefined}>
+    <div ref={areaRef} className="wmux-bots-chat-area" data-worker-open={shownId || openThread || openFile || workPanel || filesPanel ? 'true' : undefined}>
     <section className="wmux-bots-chat" data-bots-chat={conversation.id} aria-label={title}>
       <div className="wmux-bots-chat-head">
         <button type="button" data-bots-back onClick={onBack} aria-label={t('botsPage.back')} title={t('botsPage.back')} className={`wmux-bots-back ${FOCUS_RING}`}>
@@ -2987,11 +2998,24 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
               type="button"
               data-bots-work-open
               aria-pressed={workOpen}
-              onClick={toggleWork}
+              onClick={() => toggleSide('items')}
               title={t('botsPage.items.openDesc', { name: title })}
               className={`wmux-bots-icon-button wmux-bots-head-text ${workOpen ? 'is-open' : ''} ${FOCUS_RING}`}
             >
               {t('botsPage.items.open')}
+            </button>
+          )}
+          {conversation.kind === 'bot' && (
+            <button
+              type="button"
+              data-bots-files-open
+              data-alone={removedBot ? 'true' : undefined}
+              aria-pressed={side === 'files'}
+              onClick={() => toggleSide('files')}
+              title={t('botsPage.files.openDesc', { name: title })}
+              className={`wmux-bots-icon-button wmux-bots-head-text ${side === 'files' ? 'is-open' : ''} ${FOCUS_RING}`}
+            >
+              {t('botsPage.files.open')}
             </button>
           )}
           {conversation.kind === 'bot' && !removedBot && onOpenSettings && (
@@ -3082,7 +3106,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         )}
       </div>
     </section>
-    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
+    {((openThread && threadShown) || (shownId && shown) || openFile || workPanel || filesPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
     {openThread && threadShown && (
       <BotsThreadPanel
         key={`${openThread.workspaceId}:${openThread.threadId}`}
@@ -3107,6 +3131,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         api={api}
         t={t}
         onClose={() => setOpenFile(null)}
+        {...(openFile.listed && { onBack: () => { filesReturn.current = openFile.file.id; setOpenFile(null); byTabs.current = false; setSide('files'); } })}
         style={sideStyle}
       />
     )}
@@ -3119,9 +3144,26 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
         name={title}
         t={t}
         readOnly={readOnly}
-        onClose={() => { setItemAsk(null); setWorkOpen(false); }}
+        onClose={() => { setItemAsk(null); setSide(null); }}
         onOpenAsk={openAsk}
         {...(itemAsk ? { itemAsk } : {})}
+        tabs={sideTabs}
+        style={sideStyle}
+      />
+    )}
+    {filesPanel && conversation.kind === 'bot' && (
+      <BotsFilesPanel
+        key={conversation.row.bot.id}
+        botId={conversation.row.bot.id}
+        workspaceId={conversation.row.bot.workspaceId}
+        name={title}
+        t={t}
+        tabs={sideTabs}
+        filter={filesFilter}
+        onFilter={setFilesFilter}
+        onOpen={onOpenFile}
+        returnTo={filesReturn.current}
+        onClose={() => setSide(null)}
         style={sideStyle}
       />
     )}

@@ -38,6 +38,8 @@ export interface BotWorkflow {
   /** The creating wake's guest provenance (wakeTaint.ts); absent reads as
    *  unknown unless the workflow is clean. */
   guest?: boolean;
+  /** The connected folders the creating conversation had read. */
+  readFolders?: string[];
   title: string;
   steps: WorkflowStep[];
   state: 'active' | 'completed' | 'blocked';

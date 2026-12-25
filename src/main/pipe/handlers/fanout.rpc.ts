@@ -144,12 +144,14 @@ import { getBotStore } from '../../factory/botStore';
 import { withBotWorkerAgent } from '../../../shared/botWorkerAgent';
 import { keysAskedAbout, parseSecretNames, secretNamesRefusal } from '../../factory/secretGrants';
 import { getSecretStore } from '../../factory/secretStore';
-import { getKeyAsks, keyReason, type KeyAskInput } from '../../factory/keyAsk';
+import { within } from '../../factory/connectedFolders';
+import { ownRepoFor } from '../../factory/ownRepo';
+import { getKeyAsks, joinReasons, keyReason, leaveReason, type AskReason, type KeyAskInput } from '../../factory/keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../../factory/keyPermits';
 import { recordSignInUse } from '../../factory/vaultLog';
 import { getConnectorStore, isConnectionKey, type ConnectorStore } from '../../factory/connectorStore';
 import { gatewayConnectorsOf, gatewayReadyRefusal, gatewayShapeRefusal, workerGatewayOAuth, type GatewayOAuth } from '../../connectors/workerGateway';
-import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
+import { foldersOfWords, conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInRefusal } from '../../factory/conversationMarks';
 import { probeBotExecSupport } from '../../factory/botExecSandbox';
 import { checkConnector } from '../../connectors/checkConnector';
 import type { ConnectorCheckResult } from '../../../shared/connectorCheck';
@@ -176,7 +178,7 @@ import { getFactorySettings } from '../../factory/factorySettings';
 import { getBotFanoutReceipts } from '../../factory/botFanoutReceipts';
 import { routineRunRefusal } from '../../factory/routineRuns';
 import { noticeWorkerStarts, plainStartFailure, type BotWorkerStartOutcome } from '../../factory/botNotices';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, lookGate, routineHoldsBoth, runningWakeTainted } from '../../factory/wakeTaint';
+import { GUEST_TURN_STARTS_NO_WORKERS, conversationHoldsBoth, guestOfWake, lookGate, routineHoldsBoth, runningWakeTainted } from '../../factory/wakeTaint';
 import { botThreadRefusal, resolveRoomPorts, runningWake } from '../../factory/roomWriter';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { emitBotHook } from '../../factory/botHooks';
@@ -2063,7 +2065,7 @@ export function registerFanOutRpc(
       if (checkout && (params['files'] !== undefined || params['dependsOn'] !== undefined)) {
         return deny('INVALID_ARGUMENT', 'checkout cannot be combined with files or dependsOn');
       }
-      const both = bot ? routineHoldsBoth(bot.botId) : null;
+      const both = bot ? routineHoldsBoth(bot.botId, ownRepoFor(botProfile, { repoKey: botProfile?.repo?.repoKey, worktree })) : null;
       if (both) return deny('FAILED_PRECONDITION', both);
       // Every preset that changes code needs the bot's repository; research
       // runs in a scratch folder and needs none.
@@ -2097,6 +2099,7 @@ export function registerFanOutRpc(
     // SHA. A signed-in request keeps the asking wake's own mark (its
     // connections taint its tasks, not the wake): a held one forced tainted
     // would be refused on its retry. It keeps the asking wake's kind with it.
+    const readFolders = (workflow ? workflow.readFolders : bot ? foldersOfWords(bot.botId) : null) ?? undefined;
     const heldRequest: HeldFanoutRequest | undefined = bot && !workflow ? {
       args: heldFanoutArgs(params),
       threadId: botNoticeThread,
@@ -2106,6 +2109,7 @@ export function registerFanOutRpc(
       ...(gatewayConnectors.length > 0 && botWakeKind ? { wakeKind: botWakeKind } : {}),
       askedBy: botWakeId,
       ...(botRoutineRun ? { routineRun: botRoutineRun } : {}),
+      ...(readFolders ? { readFolders } : {}),
     } : undefined;
     const requested = bot ? heldFanoutFingerprint(heldFanoutArgs(params)) : undefined;
     const before = bot && requested ? botPort?.fanoutBefore?.(bot.botId, requested) ?? null : null;
@@ -2160,15 +2164,30 @@ export function registerFanOutRpc(
       // ask. A workflow carries no keys, and its start could not wait.
       const connectionKeys = (connectors ?? []).flatMap((c) => c.secrets.map((x) => x.secret));
       const askedKeys = keysAskedAbout({ botId: bot.botId, names: secretNames ?? [], connectionNames: connectionKeys });
-      if (askedKeys.length > 0) {
+      const reasons: AskReason[] = [];
+      const named = { botId: bot.botId, name: botProfile.name };
+      if (askedKeys.length > 0) reasons.push(keyReason({ bot: named, keys: [...new Set(askedKeys)], all: [...(secretNames ?? []), ...connectionKeys], connectors: connectors ?? [], readOutside: botReadOutside }, getSecretStore));
+      // What the bot read in the owner's folders could go out in the task's
+      // text because outside text said so. A workflow's step has its text from
+      // when it was set up, which such a conversation cannot do.
+      const both = workflow ? null : conversationHoldsBoth(bot.botId, ownRepoFor(botProfile, { repoKey: botProfile.repo?.repoKey, worktree }));
+      if (both) {
+        const repoPath = botResearch ? undefined : botProfile.repo?.repoPath;
+        const repoIn = repoPath ? botProfile.connected?.find((f) => within(f.path, repoPath))?.path : undefined;
+        reasons.push(leaveReason({ bot: named, folders: both.folders, ...(repoIn ? { repoIn } : {}) }));
+      }
+      const [first, ...more] = reasons;
+      if (first) {
+        const reason = joinReasons(first, ...more);
         const asks = getKeyAsks();
-        if (!asks || !heldRequest) return deny('FAILED_PRECONDITION', `the owner is asked before each use of ${askedKeys.join(', ')}, which is not possible here`);
+        if (!asks || !heldRequest) return deny('FAILED_PRECONDITION', `the owner is asked before ${reason.subject}, which is not possible here`);
         // The card shows all of what the bot asked for, so nothing else is taken.
         const unshown = Object.keys(params).filter((p) => !KEY_ASK_PARAMS.has(p));
-        if (unshown.length > 0) return deny('INVALID_ARGUMENT', `a task with ${askedKeys.join(', ')} is shown to the owner first, and takes no ${unshown.join(', ')}`);
+        if (unshown.length > 0) return deny('INVALID_ARGUMENT', `the owner is asked before ${reason.subject} and sees the whole task, which takes no ${unshown.join(', ')}`);
         const question: KeyAskInput = {
           bot, request: { ...heldRequest, tainted: botReadOutside },
-          reason: keyReason({ bot: { botId: bot.botId, name: botProfile.name }, keys: [...new Set(askedKeys)], all: [...(secretNames ?? []), ...connectionKeys], connectors: connectors ?? [], readOutside: botReadOutside }, getSecretStore),
+          reason,
+          ...(!botResearch && botProfile.repo ? { repo: botProfile.repo.repoKey } : {}),
           connectors: connectors ?? [],
           tasks: parsed.titles.map((title, k) => ({
             title, text: [sharedPrompt, parsed.taskPrompts[k]].filter((p) => p.length > 0).join('\n\n'),
@@ -2443,6 +2462,7 @@ export function registerFanOutRpc(
       ...(bot && botWakeHandoff ? { handoffId: botWakeHandoff } : {}),
       // A workflow goes on in the bot's own conversation, step after step.
       ...(bot && botRoutineRun && !workflow ? { routineRun: botRoutineRun } : {}),
+      ...(readFolders ? { readFolders } : {}),
       ...(bot && workflow ? { workflow: { id: workflow.id, step: workflow.step }, ...(workflow.baseSha ? { workflowBaseSha: workflow.baseSha } : {}) } : {}),
       // The repository a bot's code task runs in: a merged PR ends only a task
       // of its own repository (factory/taskGate.ts), whatever the bot's

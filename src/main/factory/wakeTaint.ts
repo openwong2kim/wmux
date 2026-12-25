@@ -71,7 +71,8 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
-import { conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
+import { CONVERSATION_FOLDERS_MAX, sanitizeConversationFolders } from '../../shared/room';
+import { conversationFolders, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
@@ -125,7 +126,7 @@ export interface WakeTaintPorts {
   /** A fan-out task's ledger row. */
   taskRow: (taskId: string) => LedgerEntry | null;
   /** Main's persisted workflow provenance, absent when its store is unavailable. */
-  workflow?: (workflowId: string) => Pick<BotWorkflow, 'revision' | 'tainted' | 'guest'> | null;
+  workflow?: (workflowId: string) => Pick<BotWorkflow, 'revision' | 'tainted' | 'guest' | 'readFolders'> | null;
   /** The wake `botId` is running now and when its turn started, or null. */
   runningWake: (botId: string) => { item: WakeItem; startedAt: number } | null;
   /** A bot's profile (its template and workspace), or null when it is not known. */
@@ -428,6 +429,40 @@ export class WakeTaint {
       if (!/^workflow\.ready:wf-[a-f0-9]{24}@[1-9][0-9]*$/.test(id)) unknown = true;
     }
     return unknown ? 'unknown' : false;
+  }
+
+  /** The connected folders that what this wake brings came from: a task's
+   *  facts, or a request held for the bot (LedgerDispatch.readFolders). Null:
+   *  none. A task whose row cannot be read, a bot's own from before this was
+   *  kept, brings none: its taint alone. */
+  wakeFolders(item: Pick<WakeItem, 'reason'>): string[] | null {
+    const reason = item.reason;
+    if (reason.kind === 'held_fanout' || reason.kind === 'human') return reason.readFolders ?? null;
+    if (reason.kind !== 'facts') return null;
+    const ids = Array.isArray(reason.factIds) ? reason.factIds : [];
+    const tasks = new Set(ids.map(taskIdOfFactId));
+    let out: Set<string> | null = null;
+    const add = (read: unknown): void => {
+      const from = sanitizeConversationFolders(read);
+      if (from) out = new Set([...(out ?? []), ...from]);
+    };
+    for (const id of ids) {
+      const wf = /^workflow\.ready:(wf-[a-f0-9]{24})@/.exec(id)?.[1];
+      if (wf) add(this.ports.workflow?.(wf)?.readFolders);
+    }
+    try {
+      for (const f of this.ports.facts(ids)) {
+        tasks.add(f.ref?.taskId ?? null);
+        add(f.payload?.readFolders);
+      }
+    } catch { /* the ids alone */ }
+    for (const id of tasks) {
+      if (!id) continue;
+      try {
+        add(this.ports.taskRow(id)?.dispatch?.readFolders);
+      } catch { /* as above */ }
+    }
+    return out ? [...(out as Set<string>)] : null;
   }
 
   private taskIdSignedIn(taskId: string): boolean {
@@ -933,12 +968,27 @@ function runningSuggestion(botId: string): boolean {
  *  further out (no web search, no web page, no new worker), or null: nobody watches the
  *  one, the other was asked for in outside words, and its conversation holds
  *  both outside text and what it read in a connected folder. */
-export function routineHoldsBoth(botId: string): string | null {
-  if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
+export function routineHoldsBoth(botId: string, ownRepo?: string): string | null {
+  if (!conversationHoldsBoth(botId, ownRepo)) return null;
   if (runningSuggestion(botId)) return 'this turn is on a suggestion, whose words came from what a look around read, and the conversation has read one of the owner\'s connected folders, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner, who can ask for it in their own words';
   return runningRoutineWake(botId) !== null
     ? 'this routine has read outside text and one of the owner\'s connected folders, and nobody watches it, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner'
     : null;
+}
+
+/** Whether the bot's conversation holds both outside text and what it read in
+ *  the owner's connected folders: what it sends to a worker is then put to the
+ *  owner first (keyAsk.ts leaveReason). The folders, as far as they are known;
+ *  null: it does not. `ownRepo`: the bot's repository, for words to a worker
+ *  that works in it: what was read there does not count (ownRepo.ts), but a
+ *  folder of its own inside it does: git may not have it. */
+export function conversationHoldsBoth(botId: string, ownRepo?: string): { folders: string[] } | null {
+  if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
+  const folders = conversationFolders(botId);
+  // Which ones is not known, or not of all of them.
+  if (!ownRepo || folders.length === 0 || folders.length >= CONVERSATION_FOLDERS_MAX) return { folders };
+  const others = folders.filter((f) => f !== ownRepo);
+  return others.length > 0 ? { folders: others } : null;
 }
 
 /** The id of the routine's wake `botId` is running now; null: none, or it

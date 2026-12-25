@@ -33,6 +33,7 @@ import type { FactoryRefusal } from '../../../shared/botSurface';
 import { parseThreadId, type ThreadId } from '../../../shared/room';
 import { botHalted } from '../../factory/botHalts';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
+import { getFactLog, type FactLog } from '../../factory/factLog';
 import { BotStore, botsFilePath, setBotStore } from '../../factory/botStore';
 import { GuestWorkspaceStore, crossesGuestBoundary, expectGuestWorkspaces, guestWorkspacesPath, setGuestWorkspaceStore } from '../../factory/guestWorkspaces';
 import type { RoutineRun } from '../../../shared/wake';
@@ -574,9 +575,15 @@ export function registerBotRpcHandlers(
   });
 }
 
-/** The routine run a task fact's task was started in, or null. */
-function runOfTaskFact(factId: string): RoutineRun | null {
-  const taskId = taskIdOfFactId(factId);
+/** The routine run a task fact's task was started in, or null (exported for
+ *  tests). */
+export function runOfTaskFact(factId: string): RoutineRun | null {
+  // The owner's answer about words to a worker of a run goes back into the run.
+  const decided = (): string | undefined => {
+    const f = (getFactLog() as FactLog | null)?.readWhere?.(0, (x) => x.id === factId, 1).facts[0];
+    return f?.payload?.topic === 'approval.decided' ? f.ref?.taskId : undefined;
+  };
+  const taskId = taskIdOfFactId(factId) ?? decided();
   return (taskId && getTaskLedger().get(taskId)?.dispatch?.routineRun) || null;
 }
 

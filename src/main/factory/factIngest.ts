@@ -156,6 +156,7 @@ export function factFromVerdict(r: PrVerdictRecord): FactDraft | null {
       summary: cap(r.summary, TEXT_CAP),
       agent: r.principal.agent,
       ...(r.evidence ? { gateHeadSha: r.evidence.gateHeadSha } : {}),
+      ...(r.readFolders ? { readFolders: r.readFolders } : {}),
     },
   };
 }

@@ -21,6 +21,7 @@ export function tasksOfRun(botId: string, run: RoutineRun): RunTask[] {
     taskId: e.id, title: e.title, status: e.status,
     ...(e.summary && !taskSignedIn(e) ? { summary: e.summary } : {}),
     ...(e.dispatch?.origin.tainted !== false && !taskSignedIn(e) ? { tainted: true as const } : {}),
+    ...(e.dispatch?.readFolders ? { readFolders: e.dispatch.readFolders } : {}),
     ...(e.dispatch?.routineRun?.notes ? { notes: e.dispatch.routineRun.notes } : {}),
   }));
 }

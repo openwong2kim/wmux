@@ -293,7 +293,13 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
+  /** Main-written, bot cards only: written in a routine's run (or on what a
+   *  task of that run brought back), with the routine's title then. From the
+   *  run itself, never from the bot's words. Not shown to a bot. */
+  routineRun?: CardRoutineRun;
 }
+
+export interface CardRoutineRun { routineId: string; wakeId: string; title: string }
 
 export interface RoomSource { url: string; title: string }
 
@@ -312,6 +318,15 @@ export function sanitizeRoomSources(raw: unknown, max: number = ROOM_SOURCES.MAX
   return out.size > 0 ? [...out.values()] : undefined;
 }
 
+export const CONVERSATION_FOLDERS_MAX = 20;
+
+/** The connected folders a conversation read, as a record holds them;
+ *  undefined: none is recorded. Empty: it read in one, not known which. Pure. */
+export function sanitizeConversationFolders(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return [...new Set((raw as unknown[]).filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 4096))].slice(0, CONVERSATION_FOLDERS_MAX);
+}
+
 /** RoomCard.marks: whose conversation, and what it had taken in. */
 export interface CardMarks {
   botId: string;
@@ -322,6 +337,9 @@ export interface CardMarks {
   /** It may have held a signed-in task's data (conversationMarks.ts
    *  conversationMaybeSignedIn). */
   maybeSignedIn?: true;
+  /** It had read in the owner's connected folders: which, as far as they are
+   *  known (conversationMarks.ts conversationFolders). */
+  connectedRead?: string[];
   /** One wake's own conversation (a mail, a mention, a look around), thrown
    *  away with it. */
   ofWake?: true;
@@ -345,6 +363,7 @@ export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };
   delete out.marks;
   delete out.sources;
+  delete out.routineRun;
   return out;
 }
 

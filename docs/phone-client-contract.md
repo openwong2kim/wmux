@@ -5325,7 +5325,7 @@ bot-authored), checked before anything else; no input grant. Every answer is
 
 #### Room card notice codes
 
-A system card's `notice.code`, and an approval card's (`key.ask`), is one of these. The desktop words the card's
+A system card's `notice.code`, and an approval card's (`key.ask`, `start.ask`, `message.ask`, `resume.ask`), is one of these. The desktop words the card's
 title from the code with the English template below, `{name}` being the
 card's arg of that name; it carries the same templates in every language it
 ships. A card's `body` is served as written: show it as is. A code a later
@@ -5382,6 +5382,9 @@ worded (the values listed); a value not listed means the English `title`.
 | `workers.full` | `bot` string, `scope` string, `inUse` number, `cap` number, `held` number | `{bot} is waiting for a worker slot: {inUse} of its {cap} are in use`<br>`{bot} is waiting for a worker slot: the bots use {inUse} of {cap}`<br>`{bot} is waiting: all {cap} tasks that can run at once are in use (including yours)` | One title per `scope`, in this order: `bot` (the bot's own worker slots), `factory` (every bot's workers counted), `wmux` (every live fan-out task across wmux, the owner's included). Not a budget limit: a slot frees when a running worker ends. `held`: 1 when the request is held and starts by itself (body `It will start automatically when one finishes. This is not a budget limit.`); absent when it was refused unheld (a batch larger than the bot's slots). |
 | `workers.off` | `bot` string | `{bot} started no workers: its worker limit is 0` | A bot with no worker slots (the first run's) asked for workers: nothing was started and nothing waits. Body `Nothing was started, pushed or opened as a pull request. Allow workers in its settings, then ask it again.` |
 | `key.ask` | `bot` string, `keys` string | `Let {bot}'s task use {keys}?` | `keys`: names joined by `, `; a list too long for a notice ends in `+n`, the number of names left out. Card kind `approval` (its approval's action is `key_use`): a bot wants to start tasks with keys the owner is asked about before each use. It is answered on the computer, where the whole task is shown; the phone's decision is refused with `not_on_phone`. |
+| `start.ask` | `bot` string | `Let {bot} start this task?` | The same card for a start from a conversation that read both outside text and the owner's connected folders. Answered on the computer only. |
+| `message.ask` | `bot` string | `Let {bot} send this to its worker?` | As `start.ask`, for a message to a running worker. |
+| `resume.ask` | `bot` string | `Let {bot} resume its worker with this?` | As `start.ask`, for resuming a stopped worker with words. |
 | `budget.held` | `bot` string, `until` number | `Queued: {bot} is out of turns` | `until`: when it has turns again. |
 | `bot.usageLimit` | `bot` string, `until` number | `{bot} hit its usage limit; it picks up again at {time}` | `{time}` is `until`. |
 | `bot.error` | `bot` string | `{bot} hit an error` | — |

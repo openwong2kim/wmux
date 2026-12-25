@@ -10,7 +10,8 @@ import type { Connector } from '../../../shared/botConnector';
 import { ApprovalService, KEY_ASKS_PER_BOT, type ApprovalWake } from '../approvals';
 import type { BotNoticeInput } from '../botNotices';
 import { setConnectorStore, type ConnectorStore } from '../connectorStore';
-import { KeyAsks, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { KeyAsks, joinReasons, keyAskFingerprint, keyReason, setKeyAsks, type KeyAskInput } from '../keyAsk';
 import { PERMIT_MS, __resetKeyPermitsForTesting, giveBackKeyPermit, spendKeyPermit, useKeyPermit } from '../keyPermits';
 import { RoomWriter } from '../roomWriter';
 import { __resetSecretGrantsForTesting, heldKeysRefusal, keysAskedAbout, mintSecretGrant, resolveSecretGrant, secretNamesRefusal, setSecretGrantSource } from '../secretGrants';
@@ -77,7 +78,7 @@ function rig() {
       keyUse: () => asks,
     });
     asks = new KeyAsks({
-      file: path.join(dir, 'factory', 'key-asks.json'), approvals: () => svc, store: () => store, uses: () => uses, connectors: () => state.library,
+      file: path.join(dir, 'factory', 'key-asks.json'), approvals: () => svc, store: () => store, uses: () => uses, connectors: () => state.library, bot: () => ({ binding: BOT, name: 'Desk' }),
       hold: (i) => { if (state.holds) held.push(i as unknown as Record<string, unknown>); return state.holds; },
       notice: (n) => { notices.push(n); }, now, log: () => undefined,
     });
@@ -323,7 +324,7 @@ describe('a key that asks first', () => {
     const second = r.start();
     expect(r.rooms.get(WS, card.cardId as string)?.state).toBe('resolved');
     expect(second.svc.get(card.requestId)).toMatchObject({ state: 'expired', keyUse: { closed: 'restart' } });
-    expect(r.notices).toMatchObject([{ botId: BOT.botId, body: expect.stringContaining('asked again') }]);
+    expect(r.notices).toMatchObject([{ botId: BOT.botId, body: expect.stringContaining('ask again with fanout_start') }]);
     expect(r.lines().at(-1)).toMatchObject({ outcome: 'lapsed', items: ['NPM_TOKEN'] });
     // Told once: the next start finds nothing.
     r.start();
@@ -525,6 +526,67 @@ describe('a key that asks first', () => {
     asks.sync();
     expect(pending(svc)).toEqual([]);
     expect(r.lines()).toEqual([]);
+  });
+
+  it('two reasons are one question: one yes covers both, neither alone is enough, and either can end it', () => {
+    const r = rig();
+    r.store.setRule('NPM_TOKEN', { ask: true });
+    const { svc, asks } = r.start();
+    let over = false;
+    const key = r.input();
+    const leave: KeyAskInput['reason'] = { items: [{ kind: 'leave', id: 'notes' }], subject: 'this start', title: 'Start it?', notice: { code: 'key.ask', args: { bot: 'Desk', keys: 'x' } }, keys: [], above: [{ code: 'messages' }, { code: 'outside' }], closedNow: () => (over ? 'stopped' : null) };
+    const both: KeyAskInput = { ...key, reason: joinReasons(key.reason, leave) };
+    expect(asks.ask(both)).toContain('the use of NPM_TOKEN and this start');
+    const [card] = pending(svc);
+    expect(card.keyUse).toMatchObject({ keys: [{ name: 'NPM_TOKEN' }], above: [{ code: 'messages' }, { code: 'outside' }] });
+    svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+    expect(asks.permitFor(key)).toBeNull();
+    expect(asks.permitFor({ ...key, reason: leave })).toBeNull();
+    const permit = asks.permitFor(both) as string;
+    useKeyPermit(permit, 'k');
+    expect(launch(permit)).toMatchObject({ ok: true, env: { NPM_TOKEN: VALUE } });
+    for (const end of [() => { over = true; asks.sync(); }, () => { over = false; r.store.delete('NPM_TOKEN'); }]) {
+      asks.ask({ ...both, request: { ...both.request, args: { titles: [String(over)] } } });
+      expect(pending(svc)).toHaveLength(1);
+      end();
+      expect(pending(svc)).toEqual([]);
+    }
+  });
+
+  it('words to a worker from a conversation that read both are asked about as they are, and other words again', async () => {
+    const r = rig();
+    const { svc, asks } = r.start();
+    setConversationMarkSaver(async () => undefined);
+    const say = (text: string) => asks.words(BOT.botId, { tool: 'worker_message', taskId: 'wtask-1', text }, { title: 'Read the page', preset: 'research' });
+    try {
+      startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
+      expect(say('go on')).toBeNull();
+      await noteConversationSaved(BOT.botId, ['connectedRead'], ['/docs']);
+      expect(say('the figures are 82,000')).toEqual({ why: expect.stringContaining('End the turn') });
+      const [card] = pending(svc);
+      expect(card.keyUse).toMatchObject({ keys: [], tasks: [{ title: 'Read the page', text: 'the figures are 82,000' }], above: [{ code: 'both', names: ['/docs'] }], preset: 'research' });
+      expect(r.rooms.get(WS, card.cardId as string)?.notice).toEqual({ code: 'message.ask', args: { bot: 'Desk' } });
+      svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
+      expect(r.held).toEqual([]);
+      // Another conversation may hear of it: it gets the text, its task and where it comes from.
+      expect(r.notices.at(-1)).toMatchObject({ topic: 'approval.decided', tainted: true, body: expect.stringContaining('worker_message'), detail: 'the figures are 82,000', taskId: 'wtask-1', readFolders: ['/docs'] });
+      expect(say('the figures are 82,000')).toEqual({ permit: expect.any(String) });
+      // The same words to the same worker with a resume: the same yes.
+      expect(asks.words(BOT.botId, { tool: 'worker_resume', taskId: 'wtask-1', text: 'the figures are 82,000' }, { title: 'x' })).toEqual({ permit: expect.any(String) });
+      // Other words, or the same to another worker: another question.
+      expect(say('the figures are 82,001')).toEqual({ why: expect.any(String) });
+      expect(asks.words(BOT.botId, { tool: 'worker_message', taskId: 'wtask-2', text: 'the figures are 82,000' }, { title: 'x' })).toEqual({ why: expect.any(String) });
+      expect(pending(svc)).toHaveLength(2);
+      svc.decide({ requestId: pending(svc)[0].requestId, decision: 'deny' }, 'desktop');
+      expect(r.notices.at(-1)?.body).toContain('still answer the owner in the chat');
+      // After a restart it is told to send them, not to start a worker.
+      __resetKeyPermitsForTesting(() => r.state.now);
+      r.start();
+      expect(r.notices.at(-1)?.body).toContain('ask again with worker_message');
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('the fingerprint moves with every part of the request, and not with the white space around a text', () => {
