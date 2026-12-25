@@ -106,10 +106,10 @@ function resizeLikeConpty(buffer: XtermBuffer, resize: XtermBuffer['resize'], co
   let input = inputs.get(buffer);
   if (!input || !isUntouched(buffer, input)) {
     const prompt = prompts.get(buffer);
-    let row = 0; // where the row begins that the input begins in
-    if (prompt) {
+    let row = 0; // where the row begins that the input begins in; 0, no break, with the cursor in front of it
+    if (prompt && offset >= prompt.cell) {
       for (let y = start; continues(y) && row + cellsOf(at(y), at(y + 1), old) <= prompt.cell; y++) row += cellsOf(at(y), at(y + 1), old);
-    } else row = offset - buffer.x;
+    } else if (!prompt) row = offset - buffer.x;
     input = { offset: row, x: 0, y: 0, ybase: 0 };
     inputs.set(buffer, input);
   }
@@ -230,7 +230,6 @@ function breakBeforeInput(buffer: XtermBuffer): void {
     from++;
   }
   if (column === 0 || column >= cols) return; // it begins a row already
-  if (from === cursorRow && buffer.x < column) return; // the cursor is not in the input
   let end = from;
   while (end + 1 < lines.length && at(end + 1).isWrapped) end++;
 

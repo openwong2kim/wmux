@@ -1084,7 +1084,11 @@ impl<T> Term<T> {
             }
 
             // Remove leading spacers.
-            if point.column <= 1 && point.line != self.topmost_line() {
+            // wmux: on ConPTY not when another fullwidth glyph takes the place
+            // (PowerShell redraws its input at every key): the gap above it
+            // still is one for the next reflow.
+            let keeps = self.grid.conpty_rows && point.column == 0 && flags.contains(Flags::WIDE_CHAR);
+            if point.column <= 1 && point.line != self.topmost_line() && !keeps {
                 let column = self.last_column();
                 self.grid[point.line - 1i32][column].flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
             }

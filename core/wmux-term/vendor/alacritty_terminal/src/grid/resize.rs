@@ -732,6 +732,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         let untouched = self.input_row.filter(|input| self.is_untouched(input, pending_wrap));
         let input = match (untouched, self.prompt) {
             (Some(input), _) => input.offset,
+            // The cursor is in front of the input: no break.
+            (None, Some((line, cell)))
+                if line == start.0 + self.history_size() as i32 && offset < cell => 0,
             // The row the prompt ended in.
             (None, Some((line, cell))) if line == start.0 + self.history_size() as i32 => {
                 let (mut line, mut row) = (start, 0);
@@ -902,9 +905,6 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         }
         if column == 0 || column >= columns {
             return; // it begins a row already
-        }
-        if from == cursor_line && cursor_column < column {
-            return; // the cursor is not in the input
         }
 
         let history = self.history_size();
