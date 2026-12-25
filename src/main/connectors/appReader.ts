@@ -532,25 +532,27 @@ export class AppReader {
       if (!token) throw new Ended('sign_in');
       return token;
     };
-    // Once per app and question: a service that always says 401 is not asked on.
-    let renewed = false;
+    // Once per app and question, shared by the calls under way: a service that
+    // always says 401 is not asked on.
+    let renewal: Promise<string> | undefined;
     const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
       reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 100, maxReconnectionDelay: 100, reconnectionDelayGrowFactor: 1 },
       fetch: async (input, init) => {
         if (new URL(input instanceof Request ? input.url : String(input)).href !== endpoint) throw new Error('Unexpected endpoint');
         const ask = (token: string): Promise<Response> => {
+          valid();
           const headers = new Headers(init?.headers);
           for (const [k, v] of Object.entries(c.remote!.headers ?? {})) headers.set(k, v);
           headers.set('Authorization', `Bearer ${token}`);
           return send(input, { ...init, headers, redirect: 'error', signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
         };
-        let token = await bearer();
+        const asked = renewal !== undefined;
+        let token = await (renewal ?? bearer());
         let res = await ask(token);
-        if (res.status === 401 && !renewed) {
+        if (res.status === 401 && !asked) {
           // Its time was not over: renewed, and this same request once more.
-          renewed = true;
           await res.body?.cancel().catch(() => undefined);
-          token = await bearer(token);
+          token = await (renewal ??= bearer(token));
           res = await ask(token);
         }
         if (res.status === 401) oauth.notTakenAgain(c.id, token);

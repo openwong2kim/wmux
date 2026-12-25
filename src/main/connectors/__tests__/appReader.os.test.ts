@@ -48,13 +48,13 @@ async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
   });
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
   cleanups.push(() => { server.closeAllConnections(); server.close(); });
-  const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true as boolean | 'unknown', refused: false, offline: false, token: 'the-token', renewals: 0, init: { type: 'system', subtype: 'init', tools: ['mcp__app__list_events', 'mcp__app__get_event'], mcp_servers: [{ name: 'app', status: 'connected' }], plugins: [] } as Record<string, unknown> };
+  const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true as boolean | 'unknown', refused: false, offline: false, token: 'the-token', renewals: 0, both: null as (() => Promise<unknown>) | null, init: { type: 'system', subtype: 'init', tools: ['mcp__app__list_events', 'mcp__app__get_event'], mcp_servers: [{ name: 'app', status: 'connected' }], plugins: [] } as Record<string, unknown> };
   const uses: SecretUse[] = [];
   const options: Array<Record<string, unknown>> = [];
   const prompts: string[] = [];
   const reader = new AppReader({
     connector: () => state.connector,
-    oauth: () => ({ hasRecord: () => state.record, accessToken: async (_id, notTaken) => { if (state.offline) throw new Error('offline'); if (notTaken === state.token) { state.renewals++; state.token = `renewed-${state.renewals}`; } return state.token; }, notTakenAgain: (_id, token) => { if (token === state.token) state.refused = true; }, revision: () => state.revision, refusedByService: () => state.refused }),
+    oauth: () => ({ hasRecord: () => state.record, accessToken: async (_id, notTaken) => { if (state.offline) throw new Error('offline'); if (notTaken === state.token) { state.renewals++; await state.both?.(); state.token = `renewed-${state.renewals}`; } return state.token; }, notTakenAgain: (_id, token) => { if (token === state.token) state.refused = true; }, revision: () => state.revision, refusedByService: () => state.refused }),
     recordUse: (u) => { uses.push(u); return true; }, noteUse: (u) => { uses.push(u); },
     base: () => ({ cwd: '/tmp', disallowedTools: ['Bash'], model: 'some-model', env: { A: '1' } }),
     query: () => ({ prompt, options: o }) => {
@@ -250,6 +250,18 @@ describe('a token the service does not take', () => {
     expect(r.state.renewals).toBe(1);
     expect(r.state.refused).toBe(true);
     expect(r.seen.filter((x) => x.method === 'tools/call')).toHaveLength(2);
+  });
+
+  it('is renewed once for two calls at a time, and ends no sign-in', async () => {
+    const r = await rig(async (call) => { const two = await Promise.all([call('list_events'), call('list_events')]); return two[1]; });
+    // The renewal ends only after the service refused both.
+    let refusals = 0;
+    r.setTakes((auth, m) => { const takes = m !== 'tools/call' || auth !== 'Bearer the-token'; if (!takes) refusals++; return takes; });
+    r.state.both = () => vi.waitFor(() => expect(refusals).toBe(2), { timeout: 5_000 });
+    expect(await r.ask()).toMatchObject({ ok: true, text: expect.stringContaining('Standup'), calls: 2 });
+    expect(r.state.renewals).toBe(1);
+    expect(r.state.refused).toBe(false);
+    expect(r.seen.filter((x) => x.method === 'tools/call')).toHaveLength(4);
   });
 
   it('of one app of several: missing only when it gave nothing, and not asked again', async () => {
