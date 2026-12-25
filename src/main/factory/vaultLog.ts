@@ -223,6 +223,12 @@ export function recordSignInUse(use: SecretUse): boolean {
   return !isVaultLocked() && !!current && current.record(use) !== null;
 }
 
+/** What a recorded use came to, once it is over: gives nothing out, so it is
+ *  written after Lock all too. Best effort. */
+export function noteSignInUsed(use: SecretUse): void {
+  current?.record(use);
+}
+
 /** Why a sign-in is not used: the owner's lock, else its record. */
 export function signInNotUsed(): string {
   return isVaultLocked() ? KEYS_LOCKED : SIGN_IN_USE_UNRECORDED;

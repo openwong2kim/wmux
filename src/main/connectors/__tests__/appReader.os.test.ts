@@ -41,13 +41,13 @@ async function rig(model: Model, over: Partial<AppReaderDeps> = {}) {
   });
   await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
   cleanups.push(() => { server.closeAllConnections(); server.close(); });
-  const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true };
+  const state = { connector: { id: 'con-00000001', name: 'calendar', transport: 'http', remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} }, secrets: [], tools: { mode: 'listed', allowed: ['list_events', 'get_event', 'create_event', 'web', 'open'] }, scope: { kind: 'bots', botIds: [ADA] }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1 } as Connector | null, revision: 1, record: true as boolean | 'unknown', refused: false, offline: false };
   const uses: SecretUse[] = [];
   const options: Array<Record<string, unknown>> = [];
   const reader = new AppReader({
     connector: () => state.connector,
-    oauth: () => ({ hasRecord: () => state.record, accessToken: async () => 'the-token', revision: () => state.revision }),
-    recordUse: (u) => { uses.push(u); return true; },
+    oauth: () => ({ hasRecord: () => state.record, accessToken: async () => { if (state.offline) throw new Error('offline'); return 'the-token'; }, revision: () => state.revision, refusedByService: () => state.refused }),
+    recordUse: (u) => { uses.push(u); return true; }, noteUse: (u) => { uses.push(u); },
     base: () => ({ cwd: '/tmp', disallowedTools: ['Bash'], model: 'some-model', env: { A: '1' } }),
     query: () => ({ prompt, options: o }) => {
       options.push(o);
@@ -79,7 +79,7 @@ describe('AppReader', () => {
     expect(await r.ask()).toEqual({ ok: true, text: 'At ten: Standup 10:00 https://meet.example/abc-def', calls: 1, tools: ['list_events'], costUsd: 0.01 });
     // Not the ones that were not ticked, that change things, or that do not say they stay inside.
     expect(names).toEqual(['list_events', 'get_event']);
-    expect(r.options[0]).toMatchObject({ tools: [], allowedTools: [], settingSources: [], strictMcpConfig: true, persistSession: false, systemPrompt: APP_READER_SYSTEM_PROMPT, disallowedTools: ['Bash'], model: 'some-model' });
+    expect(r.options[0]).toMatchObject({ tools: [], allowedTools: [], settingSources: [], strictMcpConfig: true, persistSession: false, systemPrompt: APP_READER_SYSTEM_PROMPT, disallowedTools: ['Bash'], model: 'some-model', env: { A: '1', MAX_MCP_OUTPUT_TOKENS: '180000' } });
     expect(Object.keys(r.options[0].mcpServers as object)).toEqual(['app']);
     const may = r.options[0].canUseTool as (n: string, i: object) => Promise<{ behavior: string }>;
     expect((await may('mcp__app__list_events', {})).behavior).toBe('allow');
@@ -121,6 +121,29 @@ describe('AppReader', () => {
     expect(await many.ask()).toMatchObject({ ok: true, text: expect.stringContaining('at most 3'), calls: 3 });
   });
 
+  it('passes a document on that comes as a resource, and an id of the service, and ends a model that only asks for what it may not', async () => {
+    const got: string[] = [];
+    const r = await rig(async (call) => {
+      got.push(await call('list_events'), await call('get_event', { id: 'page://1a2b' }), await call('get_event', { id: 'page://other' }));
+      for (let i = 0; i < 8; i++) got.push(await call('web'));
+      got.push(await call('list_events'));
+      return 'done';
+    });
+    r.setAnswer(() => ({ content: [{ type: 'text', text: 'item page://1a2b' }, { type: 'resource', resource: { uri: 'x://y', mimeType: 'text/plain', text: 'the document' } }] }));
+    expect(await r.ask()).toMatchObject({ ok: true, calls: 2 });
+    expect(got[0]).toContain('the document');
+    expect(got[1]).toContain('the document');
+    expect(got[2]).toContain('address');
+    expect(got.at(-1)).toContain('Answer now');
+  });
+
+  it('leaves out only the tool that does not fit, and says how many', async () => {
+    let names: string[] = [];
+    const r = await rig(async (_c, n, prompt) => { names = n; expect(prompt).toContain('1 of the app\'s tools'); return 'x'; }, { limits: { LIST_CHARS: 150 } });
+    expect(await r.ask()).toMatchObject({ ok: true, leftOut: 1 });
+    expect(names).toEqual(['list_events']);
+  });
+
   it.each([
     ['Stop', (r: Awaited<ReturnType<typeof rig>>) => r.reader.stop(ADA), 'stopped'],
     ['Lock all', () => setVaultLocked(true), 'locked'],
@@ -135,6 +158,8 @@ describe('AppReader', () => {
     await vi.waitFor(() => expect(told).not.toBe('nothing'), { timeout: 10_000 });
     expect(told).not.toContain('private');
     expect(r.reader.isReading(ADA)).toBe(false);
+    // What had run is in the log, after Lock all too.
+    expect(r.uses.at(-1)).toMatchObject({ tools: ['list_events'], calls: 1 });
   });
 
   it('ends after its time, also when neither the service nor the model comes back', async () => {
@@ -152,6 +177,15 @@ describe('AppReader', () => {
     r.setStatus(401);
     expect(await r.ask()).toMatchObject({ ok: false, code: 'sign_in' });
     r.setStatus(200);
+    // No connection is not a sign-in that is over; a refusal is, also in the middle.
+    r.state.offline = true;
+    expect(await r.ask()).toMatchObject({ ok: false, code: 'unavailable' });
+    r.state.offline = false;
+    const mid = await rig(async (call) => { await call('list_events'); mid.state.offline = true; mid.state.refused = true; return call('list_events'); });
+    expect(await mid.ask()).toMatchObject({ ok: false, code: 'sign_in' });
+    r.state.record = 'unknown';
+    expect(await r.ask()).toMatchObject({ ok: false, code: 'unavailable' });
+    r.state.record = true;
     const [a, b] = await Promise.all([r.ask(), r.ask()]);
     expect([a.ok, b]).toEqual([true, { ok: false, code: 'busy', calls: 0, tools: [] }]);
     r.state.connector = { ...r.state.connector!, tools: { mode: 'listed', allowed: ['web'] } };
@@ -178,8 +212,13 @@ describe('what an answer may show and where it stays', () => {
     ['![x](https://evil.example/p.png?d=1) hi', 'x hi'],
     ['https://meet.example/abc?d=secret', '`https://meet.example/abc?d=secret`'],
     ['` https://evil.example', "' `https://evil.example`"],
-    ['<a href="https://evil.example">x</a>', '‹a href="`https://evil.example`">x‹/a>'],
-    ['https://meet.example/abc)', '`https://meet.example/abc)`'],
+    ['<a href="https://evil.example">x</a>', '‹a href="`https://evil.example">x‹/a>`'],
+    ["https://meet.example/abc'?d=secret", "`https://meet.example/abc'?d=secret`"],
+    ["https://meet.example'@evil.example/", "`https://meet.example'@evil.example/`"],
+    ['_https://evil.example/?d=1_ 1https://evil.example', '_`https://evil.example/?d=1_` 1`https://evil.example`'],
+    ['https&#58;//evil.example', 'https& #58;//evil.example'],
+    ['https://meet.example/abc를 여세요', 'https://meet.example/abc 를 여세요'],
+    ['(https://meet.example/abc).', '(https://meet.example/abc).'],
     ['ftp://a.example/x www.evil.example', '`ftp://a.example/x` `www.evil.example`'],
     ['**https://a.example/x**', '**`https://a.example/x**`'],
   ])('%s', (from, to) => { expect(plainAnswer(from, seen)).toBe(to); });
@@ -189,6 +228,24 @@ describe('what an answer may show and where it stays', () => {
     expect(foreignAddress({ id: 'abc', max: 3, none: null }, '')).toBeNull();
     let deep: unknown = 'x'; for (let i = 0; i < 30; i++) deep = [deep];
     expect(foreignAddress(deep, '')).not.toBeNull();
+  });
+
+  it('sees through encoding, broken or doubled, and knows the owner\'s own address in a sentence', () => {
+    for (const q of ['https%3A%2F%2Fevil.example%2F?d=1&x=100%', 'https%253A%252F%252Fevil.example', '_https://evil.example', '1https://evil.example', 'www.evil.example', 'x'.concat('%25'.repeat(1), '3A')]) {
+      const found = foreignAddress({ q }, '');
+      if (q.includes('evil')) expect(found, q).not.toBeNull(); else expect(found, q).toBeNull();
+    }
+    for (const [question, a] of [['https://own.example/a를 요약해줘', 'https://own.example/a'], ['(https://own.example/a)', 'https://own.example/a'], ['see https://ko.example/wiki/%EC%84%9C%EC%9A%B8.', 'https://ko.example/wiki/%EC%84%9C%EC%9A%B8']]) {
+      expect(foreignAddress({ a }, question), question).toBeNull();
+      expect(foreignAddress({ a: `${a}?d=1` }, question), question).not.toBeNull();
+    }
+  });
+
+  it('takes no time over a text made to cost it', () => {
+    const long = 'a.'.repeat(100_000);
+    const at = performance.now();
+    foreignAddress({ long }, ''); plainAnswer(long, new Set()); foreignAddress({ q: '%41'.repeat(60_000) }, '');
+    expect(performance.now() - at).toBeLessThan(1_500);
   });
 
   it('takes only what the service marks as reading and staying inside', () => {

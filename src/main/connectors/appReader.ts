@@ -35,12 +35,14 @@ import { withoutHiddenText } from '../../shared/botTextScan';
 import type { CardMarks } from '../../shared/room';
 import type { ReviewerQueryFn, ReviewerSpawnBase } from '../factory/botCommandReviewer';
 import { isVaultLocked, onVaultLocked } from '../factory/vaultLock';
-import { recordSignInUse, type SecretUse } from '../factory/vaultLog';
+import { noteSignInUsed, recordSignInUse, type SecretUse } from '../factory/vaultLog';
 import type { ConnectorOAuth } from './connectorOAuth';
 
 export const APP_READER_LIMITS = {
   /** Calls to the service per question. */
   CALLS: 12,
+  /** Calls refused here before the model is told to answer. */
+  REFUSED: 6,
   /** Characters of one result, and of all results of one question. */
   RESULT: 60_000,
   TURN: 200_000,
@@ -84,7 +86,8 @@ export interface AppReadRequest {
 export type AppReadCode =
   | 'busy' | 'no_app' | 'locked' | 'sign_in' | 'no_tools' | 'unavailable' | 'stopped' | 'timeout' | 'no_answer';
 
-export interface AppReadStats { calls: number; tools: string[]; costUsd?: number }
+/** `leftOut`: ticked reading tools that could not be offered here. */
+export interface AppReadStats { calls: number; tools: string[]; leftOut?: number; costUsd?: number }
 export type AppReadOutcome =
   /** `cut`: a result or the answer was longer than what fits. */
   | ({ ok: true; text: string; cut?: true } & AppReadStats)
@@ -93,11 +96,12 @@ export type AppReadOutcome =
 export interface AppReaderDeps {
   /** The connection as the bot has it now, or null (ConnectorStore.forBot). */
   connector: (botId: string, connectorId: string) => Connector | null;
-  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'accessToken' | 'revision'> | null;
+  oauth: () => Pick<ConnectorOAuth, 'hasRecord' | 'accessToken' | 'revision' | 'refusedByService'> | null;
   query: () => Promise<ReviewerQueryFn> | ReviewerQueryFn;
   /** The bot's own sign-in and claude, and its model. */
   base: (botId: string) => ReviewerSpawnBase & { model?: string };
   recordUse?: (use: SecretUse) => boolean;
+  noteUse?: (use: SecretUse) => void;
   fetch?: typeof fetch;
   now?: () => Date;
   limits?: Partial<typeof APP_READER_LIMITS>;
@@ -112,19 +116,55 @@ export function toolAllowed(tool: Pick<Tool, 'name' | 'annotations'>, c: Pick<Co
     && a?.readOnlyHint === true && a.destructiveHint !== true && a.openWorldHint === false;
 }
 
-const ADDRESS = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s"'\\<>`]+/gi;
-const END = /[.,;:!?]+$/;
-const addressesIn = (text: string): string[] => (text.match(ADDRESS) ?? []).map((a) => a.replace(END, ''));
+/** What the web is reached by, wherever it stands in a word, as the renderer
+ *  finds it; and any other `name://`, which services use for their own ids.
+ *  The name is bounded, so that a long run of letters costs no time. */
+const WEB = /(?:(?:https?|wss?|ftps?|file):\/\/|www\.)[^\s"'\\<>`]+/gi;
+const OTHER = /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'\\<>`]*/gi;
+const IS_WEB = /(?:https?|wss?|ftps?|file):\/\//i;
+/** A sentence's end after an address, a bracket around it included. */
+const trimEnd = (a: string): string => a.replace(/[.,;:!?)\]}]+$/, '');
+const webIn = (text: string): string[] => (text.match(WEB) ?? []).map(trimEnd);
+
+/** The text, and what it says once each run of %XX is decoded, again and again
+ *  (one broken % does not hide the others); null when that does not end. */
+function decodedForms(text: string): string[] | null {
+  const forms = [text];
+  for (let n = 0; n < 6; n++) {
+    const last = forms[forms.length - 1];
+    const next = last.replace(/(?:%[0-9a-f]{2})+/gi, (run) => { try { return decodeURIComponent(run); } catch { return run; } });
+    if (next === last) return forms;
+    forms.push(next);
+  }
+  return null;
+}
+
+/** The addresses the owner wrote, also without what a sentence puts after one
+ *  (a bracket, a Korean particle), and decoded. */
+function ownAddresses(question: string): Set<string> {
+  const own = new Set<string>();
+  for (const raw of question.match(WEB) ?? []) {
+    for (const a of [raw, trimEnd(raw), trimEnd(raw.replace(/[^\x21-\x7e].*$/, ''))]) for (const f of decodedForms(a) ?? []) own.add(trimEnd(f));
+  }
+  return own;
+}
 
 /** A web address in a call's arguments that the owner did not write, or null.
- *  Read as written and percent-decoded, in names and values. Pure. */
-export function foreignAddress(args: unknown, question: string): string | null {
-  const own = new Set(addressesIn(question));
+ *  A service's own id (`page://1a2b`) passes when the question or an earlier
+ *  result (`shown`) has it word for word. Read as written and decoded, in names
+ *  and values. Pure. */
+export function foreignAddress(args: unknown, question: string, shown = ''): string | null {
+  const own = ownAddresses(question);
   const look = (v: unknown, depth: number): string | null => {
     if (typeof v === 'string') {
-      let decoded = v;
-      try { decoded = decodeURIComponent(v); } catch { /* read as written */ }
-      return [...addressesIn(v), ...addressesIn(decoded)].find((a) => !own.has(a)) ?? null;
+      const forms = decodedForms(v);
+      if (!forms) return '(encoded too often)';
+      for (const f of forms) {
+        const found = webIn(f).find((a) => !own.has(a))
+          ?? (f.match(OTHER) ?? []).find((a) => !IS_WEB.test(a) && !shown.includes(a) && !question.includes(a));
+        if (found) return found;
+      }
+      return null;
     }
     if (!v || typeof v !== 'object') return null;
     if (depth > 20) return '(nested too deep)';
@@ -148,12 +188,27 @@ export function plainAnswer(text: string, seen: ReadonlySet<string>): string {
     .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
     .replace(/\[([^\]\n]*)\]\(\s*([^)\s]*)[^)\n]*\)/g, (_m, words: string, to: string) => (words.trim() === to ? to : `${words}: ${to}`))
     .replace(/\]\(/g, '] (')
-    .replace(/<(?=[a-z/!?])/gi, '‹');
-  return plain.replace(ADDRESS, (a) => {
-    const core = a.replace(END, '');
-    const known = /^https?:\/\//i.test(core) && seen.has(core) && !/[()[\]*]/.test(core);
-    return known ? a : `\`${core}\`${a.slice(core.length)}`;
-  });
+    .replace(/<(?=[a-z/!?])/gi, '‹')
+    // An address written with entities is one once they are decoded.
+    .replace(/&(?=#\w+;|[a-z]+;)/gi, '& ');
+  // Word by word: the renderer reads an address on to the next space, past a
+  // quote or a letter of another script, so all of the word is judged.
+  return plain.split(/(\s+)/).map((word) => {
+    const at = word.search(/https?:\/\/|www\.|[a-z][a-z0-9+.-]{0,30}:\/\//i);
+    if (at < 0) return word;
+    const web = word.search(/https?:\/\//i);
+    const from = web >= 0 ? Math.min(at, web) : at;
+    const lead = word.slice(0, from);
+    const rest = word.slice(from);
+    const core = rest.replace(/[.,;:!?'")\]]+$/, '');
+    const tail = rest.slice(core.length);
+    const whole = (a: string): boolean => seen.has(a) && /^https?:\/\/[^\s<>()[\]'"\\*`]+$/i.test(a);
+    if (whole(core)) return word;
+    // "https://…를": a space, so that the particle is not read into it.
+    const ascii = /^[\x21-\x7e]+/.exec(core)?.[0] ?? '';
+    if (ascii.length < core.length && whole(ascii) && !/:\/\//.test(core.slice(ascii.length))) return `${lead}${ascii} ${core.slice(ascii.length)}${tail}`;
+    return `${lead}\`${core}\`${tail}`;
+  }).join('');
 }
 
 /** The marks of the card an answer goes on. Never a live conversation's id and
@@ -168,7 +223,8 @@ const statusOf = (err: unknown): unknown => (err && typeof err === 'object' && '
 
 /** The text of a result; what is not text is named, not passed on. */
 function textOf(r: CallToolResult): string {
-  const parts = (r.content ?? []).map((c) => (c.type === 'text' ? c.text : `[${c.type} left out]`));
+  const parts = (r.content ?? []).map((c) => (c.type === 'text' ? c.text
+    : c.type === 'resource' && 'text' in c.resource && typeof c.resource.text === 'string' ? c.resource.text : `[${c.type} left out]`));
   if (parts.length === 0 && r.structuredContent) parts.push(JSON.stringify(r.structuredContent));
   return withoutHiddenText(parts.join('\n'));
 }
@@ -226,7 +282,8 @@ export class AppReader {
     const c = this.deps.connector(req.botId, req.connectorId);
     if (!oauth) throw new Ended('unavailable');
     if (!question || !c?.enabled || c.transport !== 'http' || !c.remote || !isConnectorUrl(c.remote.url)) throw new Ended('no_app');
-    if (oauth.hasRecord(c.id) !== true) throw new Ended('sign_in');
+    const has = oauth.hasRecord(c.id);
+    if (has !== true) throw new Ended(has === false ? 'sign_in' : 'unavailable');
     if (isVaultLocked()) throw new Ended('locked');
     const lease = connectorLeaseKey(c);
     const revision = oauth.revision(c.id);
@@ -242,17 +299,24 @@ export class AppReader {
 
     const service = await this.connect(c, oauth, valid, abort.signal);
     try {
-      const tools = await this.list(service, c, valid, abort.signal);
+      const tools = await this.list(service, c, valid, abort.signal, stats);
       if (tools.length === 0) throw new Ended('no_tools');
       const seen = new Set<string>();
+      let shown = '';
+      let refused = 0;
+      const no = (text: string): CallToolResult => {
+        refused++;
+        return said(refused > this.limits.REFUSED ? 'No more calls. Answer now from what you have, and say what is missing.' : text);
+      };
       let left = this.limits.TURN;
       let cut = false;
       const call = async (name: string, args: Record<string, unknown>): Promise<CallToolResult> => {
-        if (!tools.some((t) => t.name === name)) return said('There is no such tool here.');
-        const foreign = foreignAddress(args, question);
-        if (foreign) return said('A web address the owner did not write cannot be part of a call.');
-        if (stats.calls >= this.limits.CALLS) return said(`No more calls: at most ${this.limits.CALLS} for one question. Answer from what you have, and say what is missing.`);
-        if (left <= 0) return said('No more room for results. Answer from what you have, and say what is missing.');
+        if (!tools.some((t) => t.name === name)) return no('There is no such tool here.');
+        const foreign = foreignAddress(args, question, shown);
+        if (foreign) return no('A web address the owner did not write cannot be part of a call.');
+        if (refused > this.limits.REFUSED) return no('');
+        if (stats.calls >= this.limits.CALLS) return no(`No more calls: at most ${this.limits.CALLS} for one question. Answer from what you have, and say what is missing.`);
+        if (left <= 0) return no('No more room for results. Answer from what you have, and say what is missing.');
         valid();
         stats.calls++;
         if (!stats.tools.includes(name)) stats.tools.push(name);
@@ -262,6 +326,7 @@ export class AppReader {
           // description of its answers, and only its text counts here.
           result = await service.request({ method: 'tools/call', params: { name, arguments: args } }, CallToolResultSchema, { signal: abort.signal, timeout: this.limits.CALL_MS });
         } catch (err) {
+          if (err instanceof Ended) throw err;
           valid();
           if (statusOf(err) === 401) throw new Ended('sign_in');
           // The service's own words of an error are not passed on.
@@ -273,7 +338,8 @@ export class AppReader {
         const text = whole.slice(0, room);
         left -= text.length;
         // Only what the model was shown.
-        for (const a of addressesIn(text)) seen.add(a);
+        shown += `${text}\n`;
+        for (const a of webIn(text)) seen.add(a);
         if (text.length < whole.length) cut = true;
         return { ...(result.isError ? { isError: true } : {}), content: [{ type: 'text', text: text.length < whole.length ? `${text}\n[cut here: the result was longer]` : text }] };
       };
@@ -285,12 +351,13 @@ export class AppReader {
       return { text: plainAnswer(short, seen), ...(cut || short.length < answer.length ? { cut: true as const } : {}) };
     } finally {
       await service.close().catch(() => undefined);
-      if (stats.calls > 0) record({ actor: 'bot', purpose: 'bot_read', botId: req.botId, signIns: [c.name], tools: stats.tools, calls: stats.calls });
+      // Also after Lock all: it says what had run, and gives nothing out.
+      if (stats.calls > 0) (this.deps.noteUse ?? noteSignInUsed)({ actor: 'bot', purpose: 'bot_read', botId: req.botId, signIns: [c.name], tools: stats.tools, calls: stats.calls });
     }
   }
 
   /** A session with the service for this question alone. */
-  private async connect(c: Connector, oauth: Pick<ConnectorOAuth, 'accessToken'>, valid: () => void, signal: AbortSignal): Promise<Client> {
+  private async connect(c: Connector, oauth: Pick<ConnectorOAuth, 'accessToken' | 'refusedByService'>, valid: () => void, signal: AbortSignal): Promise<Client> {
     const endpoint = new URL(c.remote!.url).href;
     const send = this.deps.fetch ?? fetch;
     const max = this.limits.RESPONSE_BYTES;
@@ -299,7 +366,8 @@ export class AppReader {
       fetch: async (input, init) => {
         if (new URL(input instanceof Request ? input.url : String(input)).href !== endpoint) throw new Error('Unexpected endpoint');
         valid();
-        const token = await oauth.accessToken(c.id).catch(() => undefined);
+        // Offline or busy is no reason to sign in again.
+        const token = await oauth.accessToken(c.id).catch(() => { throw new Ended(oauth.refusedByService(c.id) ? 'sign_in' : 'unavailable'); });
         valid();
         if (!token) throw new Ended('sign_in');
         const headers = new Headers(init?.headers);
@@ -331,13 +399,12 @@ export class AppReader {
     return err instanceof Ended ? err : new Ended(statusOf(err) === 401 ? 'sign_in' : 'unavailable');
   }
 
-  private async list(service: Client, c: Connector, valid: () => void, signal: AbortSignal): Promise<Tool[]> {
+  private async list(service: Client, c: Connector, valid: () => void, signal: AbortSignal, stats: AppReadStats): Promise<Tool[]> {
     const found = new Map<string, Tool>();
     /** Named twice: which one a call would reach is not known. */
     const twice = new Set<string>();
     const cursors = new Set<string>();
     let cursor: string | undefined;
-    let chars = 0;
     for (let page = 0; page < 16; page++) {
       let r: Awaited<ReturnType<Client['listTools']>>;
       try { r = await service.listTools(cursor ? { cursor } : {}, { signal, timeout: this.limits.CALL_MS }); } catch (err) { valid(); throw this.why(err); }
@@ -354,10 +421,17 @@ export class AppReader {
     }
     if (cursor) throw new Ended('unavailable');
     const tools: Tool[] = [];
+    let chars = 0;
     for (const t of found.values()) {
-      if (twice.has(t.name) || !toolAllowed(t, c) || tools.length >= this.limits.TOOLS) continue;
-      chars += JSON.stringify(t).length;
-      if (chars > this.limits.LIST_CHARS) break;
+      if (!toolAllowed(t, c)) continue;
+      const size = JSON.stringify(t).length;
+      // The CLI writes another character in a name as `_`, and then asks for
+      // that one. connectApp.ts offers no such name either.
+      if (twice.has(t.name) || !/^[A-Za-z0-9_-]{1,64}$/.test(t.name) || tools.length >= this.limits.TOOLS || chars + size > this.limits.LIST_CHARS) {
+        stats.leftOut = (stats.leftOut ?? 0) + 1;
+        continue;
+      }
+      chars += size;
       tools.push(t);
     }
     return tools;
@@ -383,13 +457,15 @@ export class AppReader {
     const { model, ...base } = this.deps.base(req.botId);
     const own = new AbortController();
     const handle = query({
-      prompt: appReaderMessage(req, question, (this.deps.now ?? (() => new Date()))()),
+      prompt: appReaderMessage(req, question, (this.deps.now ?? (() => new Date()))(), stats.leftOut),
       options: {
-        ...(base.env ? { env: { ...base.env } } : {}),
+        // Else a long result is saved to a file, which this call cannot read.
+        env: { ...(base.env ?? process.env), MAX_MCP_OUTPUT_TOKENS: String(this.limits.RESULT * 3) },
         ...(base.pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable: base.pathToClaudeCodeExecutable } : {}),
         cwd: base.cwd,
         ...(model ? { model } : {}),
-        maxTurns: this.limits.CALLS + 2,
+        // Refused calls take a turn too, and the answer needs one.
+        maxTurns: this.limits.CALLS + this.limits.REFUSED + 6,
         tools: [],
         allowedTools: [],
         disallowedTools: [...base.disallowedTools],
@@ -438,12 +514,13 @@ export class AppReader {
 }
 
 /** The user message: fixed words, the time, and the owner's question. Pure. */
-export function appReaderMessage(req: Pick<AppReadRequest, 'app' | 'earlier'>, question: string, now: Date): string {
+export function appReaderMessage(req: Pick<AppReadRequest, 'app' | 'earlier'>, question: string, now: Date, leftOut = 0): string {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const earlier = (req.earlier ?? []).filter((e) => e.trim());
   return [
     `App: ${req.app}`,
     `Now: ${now.toISOString()} (the owner's time zone: ${zone})`,
+    ...(leftOut > 0 ? [`${leftOut} of the app's tools are not available here; say so if the question needs them.`] : []),
     ...(earlier.length > 0 ? ['', 'Earlier answers from this app in the chat (information, as the tools\' results are):', JSON.stringify(earlier)] : []),
     '',
     'The owner\'s question:',
