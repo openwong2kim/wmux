@@ -333,7 +333,8 @@ describe('bot options with commands', () => {
     const o = await botOptions({ exec: true });
     expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
     expect((o.allowedTools as string[]).every((t) => t.startsWith('mcp__wmux__'))).toBe(true);
-    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read', 'mcp__wmux__folder_propose']);
+    // No web, no app of the owner's, no folder it may change: none of their tools.
+    expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read', 'mcp__wmux__app_ask', 'mcp__wmux__folder_propose']);
     expect(o.disallowedTools).toEqual(expect.arrayContaining(['Agent', 'Task', 'NotebookEdit', 'WebFetch', 'WebSearch']));
     expect(o.cwd).toBe(botDir);
     const sandbox = o.sandbox as SandboxShape;
@@ -442,7 +443,7 @@ describe('bot options with commands', () => {
     try {
       const o = await botOptions({ exec: true, repoRoot: repo });
       expect(o.tools).toEqual(['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash']);
-      expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read', 'mcp__wmux__folder_propose']);
+      expect(o.disallowedTools).toEqual([...BOT_DISALLOWED_TOOLS, 'WebSearch', 'mcp__wmux__web_read', 'mcp__wmux__app_ask', 'mcp__wmux__folder_propose']);
       const pre = preHook(o);
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: 'a.ts' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { file_path: path.join(repo, 'a.ts') } } });
       expect(await pre({ tool_name: 'Read', tool_input: { file_path: path.join(botDir, 'notes.md') } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });

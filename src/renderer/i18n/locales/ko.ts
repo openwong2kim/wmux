@@ -2757,7 +2757,7 @@ export const ko = {
   'room.notice.app.notAnswered.no_app': "{app} 답변 없음: 그사이 봇의 사용 권한이 바뀌었습니다",
   'room.notice.app.notAnswered.locked': "{app} 답변 없음: 모든 키와 로그인이 잠겨 있습니다",
   'room.notice.app.notAnswered.sign_in': "{app} 답변 없음: 로그인이 만료되었습니다. 커넥터에서 다시 로그인하세요",
-  'room.notice.app.notAnswered.no_tools': "{app} 답변 없음: 앱이 도구의 성격을 충분히 표시하지 않아 여기서는 읽을 수 없습니다. 워커는 쓸 수 있습니다",
+  'room.notice.app.notAnswered.no_tools': "{app} 답변 없음: 앱이 도구의 성격을 충분히 표시하지 않아 여기서는 읽을 수 없습니다",
   'room.notice.app.notAnswered.unavailable': "{app} 답변 없음: 앱에 연결할 수 없습니다",
   'room.notice.app.notAnswered.stopped': "{app} 답변 없음: 직접 중지했습니다",
   'room.notice.app.notAnswered.timeout': "{app} 답변 없음: 시간이 너무 오래 걸렸습니다",

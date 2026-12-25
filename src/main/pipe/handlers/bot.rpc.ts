@@ -589,7 +589,7 @@ export function registerBotRpcHandlers(
     const wakeId = params['wakeId'];
     if (wakeId !== undefined && typeof wakeId !== 'string') return refuse('invalid_argument', 'wakeId must be the id of a turn\'s wake');
     // The owner's Stop, not wmux's own (BotRuntime.ts pump).
-    botHalted(botId);
+    botHalted(botId, wakeId);
     return l.runtime.interrupt(botId, wakeId);
   });
 

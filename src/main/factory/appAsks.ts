@@ -60,7 +60,7 @@ export function appsGiven(connectors: readonly Connector[], services: readonly C
 
 /** What a bot with apps is told of them. Pure. */
 export function appsPrompt(apps: readonly { id: string; name: string }[]): string {
-  return `Your owner gave you these apps: ${apps.map((a) => `${a.name} (${a.id})`).join(', ')}. When their message asks for something that is in one of them, such as an appointment, a mail or a note, call app_ask with its id. wmux looks the message up there and gives them the answer in your 1:1. You do not see it, so never guess what it says; do not start a worker for a question alone. A worker with the connection is for work that goes on from what is there.`;
+  return `Your owner gave you these apps: ${apps.map((a) => `${a.name} (${a.id})`).join(', ')}. When their message asks for something that is in one of them, such as an appointment, a mail or a note, call app_ask with its id. wmux looks the message up there and gives them the answer in your 1:1. You do not see it, so never guess what it says; do not start a worker for a question alone. When you can start workers, one with the connection is for work that goes on from what is there.`;
 }
 
 const LOOKING = 'app.looking';
@@ -73,7 +73,7 @@ const WHY: Readonly<Record<AppReadCode | 'quit', string>> = {
   no_app: 'its access changed meanwhile',
   locked: 'you locked all keys and sign-ins',
   sign_in: 'the sign-in is over; sign in again on the Connectors page',
-  no_tools: 'it does not mark its tools clearly enough to be read here; a worker can use them',
+  no_tools: 'it does not mark its tools clearly enough to be read here',
   unavailable: 'the app could not be reached',
   stopped: 'you stopped it',
   timeout: 'it took too long',
@@ -82,12 +82,15 @@ const WHY: Readonly<Record<AppReadCode | 'quit', string>> = {
   quit: 'wmux was closed meanwhile',
 };
 
+/** A line ends once: with its answer, or with why there is none. */
+const endOf = (line: Pick<RoomCard, 'id'>): string => `app-answer:${line.id}`;
+
 export class AppAsks {
   /** The wake and the owner's words each bot last asked with (a turn can take
    *  in another message), and the apps it asked. */
   private readonly asked = new Map<string, { on: string; apps: Set<string> }>();
-  /** The open line of each bot that looks something up. */
-  private readonly lines = new Map<string, string>();
+  /** The open line of each bot that looks something up, and the turn it is of. */
+  private readonly lines = new Map<string, { id: string; wake: string }>();
 
   constructor(private readonly deps: AppAskDeps) {}
 
@@ -124,7 +127,7 @@ export class AppAsks {
     });
     if (!line) return no('not_now', 'the room could not be written: try again');
     this.asked.set(bot.botId, { on, apps: new Set([...(before?.on === on ? before.apps : []), service.id]) });
-    this.lines.set(bot.botId, line.id);
+    this.lines.set(bot.botId, { id: line.id, wake });
     void this.run(bot, profile.workspaceId, service, c, question, line).catch((err) => {
       console.warn(`[factory] app_ask of ${bot.botId}: ${err instanceof Error ? err.message : 'failed'}`);
       this.notAnswered(profile.workspaceId, line, service.name, 'unavailable');
@@ -146,7 +149,7 @@ export class AppAsks {
       if (!r.ok) { this.notAnswered(workspaceId, line, service.name, r.code); return; }
       const posted = writer.post({
         workspaceId, threadId, kind: 'fact', actor: { kind: 'system' },
-        title: `From ${service.name}`, body: r.text, refs, notice: { code: APP_ANSWER, args: { app: service.name } }, marks: appAnswerMarks(bot.botId, randomUUID()), clientPostId: `app-answer:${line.id}`,
+        title: `From ${service.name}`, body: r.text, refs, notice: { code: APP_ANSWER, args: { app: service.name } }, marks: appAnswerMarks(bot.botId, randomUUID()), clientPostId: endOf(line),
       });
       if (!posted.ok) { this.notAnswered(workspaceId, line, service.name, 'unavailable'); return; }
       if (r.cut) {
@@ -165,17 +168,19 @@ export class AppAsks {
       }
       writer.setState(workspaceId, line.id, 'resolved');
     } finally {
-      if (this.lines.get(bot.botId) === line.id) this.lines.delete(bot.botId);
+      if (this.lines.get(bot.botId)?.id === line.id) this.lines.delete(bot.botId);
     }
   }
 
   private notAnswered(workspaceId: string, line: RoomCard, app: string, why: AppReadCode | 'quit'): void {
     const writer = this.deps.writer();
-    writer?.append({
-      workspaceId, threadId: line.threadId, kind: 'fact', actor: { kind: 'system' }, refs: { appId: line.refs?.appId, botId: line.refs?.botId },
+    // One that has its answer keeps it. What could not be saved is said at the
+    // next start: its line stays open.
+    const said = writer?.post({
+      workspaceId, threadId: line.threadId, kind: 'fact', actor: { kind: 'system' }, clientPostId: endOf(line), refs: { appId: line.refs?.appId, botId: line.refs?.botId },
       title: `No answer from ${app}: ${WHY[why]}`, notice: { code: 'app.notAnswered', args: { app, why } },
     });
-    writer?.setState(workspaceId, line.id, 'resolved');
+    if (said?.ok) writer?.setState(workspaceId, line.id, 'resolved');
   }
 
   /** The latest answers of the same vendor in this 1:1, oldest first: another
@@ -196,16 +201,18 @@ export class AppAsks {
     for (const botId of [...this.lines.keys()]) this.stop(botId);
   }
 
-  /** Stop: of the bot or its turn, or on the line itself. Whether one ran. */
-  stop(botId: string): boolean {
-    if (!this.lines.has(botId)) return false;
+  /** Stop: of the bot, of its turn `wake` alone, or on the line itself.
+   *  Whether one ran. */
+  stop(botId: string, wake?: string): boolean {
+    const line = this.lines.get(botId);
+    if (!line || (wake !== undefined && line.wake !== wake)) return false;
     this.deps.reader()?.stop(botId);
     return true;
   }
 
   /** The owner pressed Stop on a line. */
   stopLine(cardId: unknown): boolean {
-    for (const [botId, id] of this.lines) if (id === cardId) return this.stop(botId);
+    for (const [botId, line] of this.lines) if (line.id === cardId) return this.stop(botId);
     return false;
   }
 
@@ -213,7 +220,7 @@ export class AppAsks {
   sweep(): void {
     for (const ws of new Set(this.deps.workspaces())) {
       for (const card of this.deps.writer()?.openCards(ws, LINE_KINDS) ?? []) {
-        if (card.actor.kind === 'system' && card.notice?.code === LOOKING && ![...this.lines.values()].includes(card.id)) this.notAnswered(ws, card, String(card.notice?.args?.app ?? 'the app'), 'quit');
+        if (card.actor.kind === 'system' && card.notice?.code === LOOKING && ![...this.lines.values()].some((l) => l.id === card.id)) this.notAnswered(ws, card, String(card.notice?.args?.app ?? 'the app'), 'quit');
       }
     }
   }

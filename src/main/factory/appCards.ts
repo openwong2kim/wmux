@@ -69,8 +69,8 @@ export class AppCards {
     return (this.deps.services ?? CONNECTOR_SERVICES).find((s) => s.id === id);
   }
 
-  /** Why the bot may not ask for this app now. Asked before and after the wait
-   *  in `ask`: outside text, Stop or Lock all may have come in between. `turn`:
+  /** Why the bot may not ask for this app now. Asked after the wait
+   *  in `ask`: outside text, Stop or Lock all may have come meanwhile. `turn`:
    *  the wake that asks. */
   private refusal(botId: string, service: ConnectorService, turn: string | null): Refused | null {
     if ((this.deps.platform ?? process.platform) === 'win32') return no('not_now', 'apps do not reach workers on Windows yet: say so to the owner');
@@ -84,7 +84,7 @@ export class AppCards {
     if (turn === null || this.deps.turn(botId) !== turn) return no('not_now', 'an app is asked for only in a turn on the owner\'s own words: say in your report that you would need it');
     if (this.deps.locked()) return no('not_now', 'the owner has locked all keys and sign-ins for now');
     const has = this.given(botId, service);
-    if (has) return no('not_now', `you have ${service.name} already: ${this.howTo(botId, service, has.name)}`);
+    if (has) return no('not_now', `you have ${service.name} already: ${this.howTo(botId, service, has.name, has.byKey)}`);
     return null;
   }
 
@@ -94,17 +94,17 @@ export class AppCards {
     return support;
   }
 
-  /** No worker of the bot can use an app here, as far as is known: the card
+  /** No worker of the bot can use an app here, or it is not known yet: the card
    *  promises none, and the bot is not told to start one. */
   private alone(botId: string): boolean {
-    if (this.sandboxed === undefined) void this.support();
-    return this.sandboxed === false || this.deps.bot(botId)?.budget.maxConcurrentWorkers === 0;
+    return this.sandboxed !== true || this.deps.bot(botId)?.budget.maxConcurrentWorkers === 0;
   }
 
   /** How the bot uses an app it has. */
-  private howTo(botId: string, service: ConnectorService, connector: string): string {
+  private howTo(botId: string, service: ConnectorService, connector: string, byKey: boolean): string {
     const worker = `start a worker with connectors ["${connector}"] and preset "research"`;
-    if (!botEngineGatesTools(this.deps.bot(botId)?.engine)) return worker;
+    // A connection with a key is not looked up in (appAsks.ts isAppOf).
+    if (byKey || !botEngineGatesTools(this.deps.bot(botId)?.engine)) return worker;
     return `when the owner's message asks for something in it, call app_ask with app "${service.id}"${this.alone(botId) ? '' : `; for work that goes on from what is there, ${worker}`}`;
   }
 
@@ -116,12 +116,10 @@ export class AppCards {
     const service = this.service(appId);
     if (!service) return no('invalid', `app is one of: ${services.map((s) => s.id).join(', ')}`);
     const turn = this.deps.turn(bot.botId);
-    const first = this.refusal(bot.botId, service, turn);
-    if (first) return first;
     const support = await this.support();
+    const refused = this.refusal(bot.botId, service, turn);
+    if (refused) return refused;
     if (!support.ok && !botEngineGatesTools(this.deps.bot(bot.botId)?.engine)) return no('not_now', `a worker with an app runs only in the command sandbox, which is not available here (${support.reason}): tell the owner`);
-    const since = this.refusal(bot.botId, service, turn);
-    if (since) return since;
     const writer = this.deps.writer();
     if (!writer) return no('not_now', 'rooms are not running yet');
     const mine = writer.openCards(bot.workspaceId, REQUEST_KINDS).filter((c) => c.refs?.label === 'app' && c.actor.kind === 'bot' && c.actor.botId === bot.botId);
@@ -136,6 +134,13 @@ export class AppCards {
       if (at === undefined || at <= said) return no('not_now', `the owner does not want to connect ${service.name} now: go on without it, and ask again only when they bring it up`);
     }
     return { ok: true, written: write(service) };
+  }
+
+  /** `act`, once it is known whether a worker can run here: a card of before a
+   *  restart is read first of all, and says what the app is for. */
+  async answer(req: AppCardRequest): Promise<AppCardAnswer> {
+    if (this.sandboxed === undefined) await this.support();
+    return this.act(req);
   }
 
   /** What the owner pressed on a card, or how it stands. */
@@ -161,7 +166,7 @@ export class AppCards {
     const has = this.given(botId, service);
     if (has) {
       this.cancel(card.id);
-      return this.connected(card, botId, service, has.name, has.tools);
+      return this.connected(card, botId, service, has.name, has.tools, has.byKey);
     }
     switch (req.act) {
       case 'connect': if (service.setup === 'oauth') this.connect(card, botId, service, apps); break;
@@ -249,10 +254,10 @@ export class AppCards {
 
   /** The bot's connection to the app that it can use: with tools, and with a
    *  sign-in that works or a key of its own. Null when it has none. */
-  private given(botId: string, service: ConnectorService): { name: string; tools: number } | null {
+  private given(botId: string, service: ConnectorService): { name: string; tools: number; byKey: boolean } | null {
     for (const c of this.deps.connectors(botId)) {
       if (c.remote?.url === service.url && c.tools.mode === 'listed' && c.tools.allowed.length > 0
-        && (c.secrets.length > 0 || this.deps.apps()?.works(c.id))) return { name: c.name, tools: c.tools.allowed.length };
+        && (c.secrets.length > 0 || this.deps.apps()?.works(c.id))) return { name: c.name, tools: c.tools.allowed.length, byKey: c.secrets.length > 0 };
     }
     return null;
   }
@@ -275,10 +280,10 @@ export class AppCards {
     return this.connected(card, botId, service, name, r.tools);
   }
 
-  private connected(card: RoomCard, botId: string, service: ConnectorService, connector: string, tools: number): AppCardAnswer {
+  private connected(card: RoomCard, botId: string, service: ConnectorService, connector: string, tools: number, byKey = false): AppCardAnswer {
     return this.settle(card, service, botId, { title: `Connected: ${service.name} · ${tools} tool${tools === 1 ? '' : 's'}`, notice: { code: 'app.connected', args: { app: service.name, count: tools } } },
       `${service.name} is connected for you, with ${tools} tool${tools === 1 ? '' : 's'}.`,
-      `Go on with what you wanted it for: ${this.howTo(botId, service, connector)}.`);
+      `Go on with what you wanted it for: ${this.howTo(botId, service, connector, byKey)}.`);
   }
 
   /** Close the card, once, and tell the bot that asked. Not closed: nobody is
