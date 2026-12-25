@@ -612,7 +612,7 @@ describe('the sandbox settings', () => {
     for (const wmuxDir of ['/Users/someone/.wmux', '/Volumes/data/wmux']) {
       const { filesystem: f } = botSandboxSettings({ botDir: '/Users/someone/wmux/bots/Desk', wmuxDir, home: '/Users/someone', platform: 'darwin', env: {} }) as { filesystem: { denyRead: string[]; allowRead: string[]; allowWrite: string[] } };
       const copy = path.join(wmuxDir, 'factory', 'folder-changes', 'chg-00000000000000aa', 'old', '0');
-      const holds = (dirs: string[]) => dirs.some((d) => copy.startsWith(d + path.sep));
+      const holds = (dirs: string[]) => dirs.some((d) => copy.startsWith(path.normalize(d) + path.sep));
       expect([holds(f.denyRead), holds(f.allowRead), holds(f.allowWrite)]).toEqual([true, false, false]);
     }
   });

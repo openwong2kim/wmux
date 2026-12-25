@@ -83,6 +83,7 @@ import { RoutineRunAgain } from '../Room/RoutineRunAgain';
 import { RunInNewConversation } from '../Room/RunInNewConversation';
 import { isNotStartedCard } from '../../../shared/botRoutine';
 import { ApprovePendingChip } from '../Room/ApprovalAnswers';
+import { openConnectors, stopAppLook } from '../Room/AppRequest';
 import { pendingForChip, useApprovals } from '../Room/approvalsStore';
 import { PresenceDot, botPresence } from '../Room/BotChips';
 import { deliveryLine, deliveryTaken, photoPostParams, roomLead, roomPostParams, sentFrom, useMentionPicks, type SentTo } from '../Room/RoomComposer';
@@ -730,10 +731,17 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
 /** Consecutive system cards of one thread: one line naming each (a
  *  refusal's or a budget's word kept in its colour) and how many, which
  *  opens into the cards themselves. A lone card is its own line. */
-function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
+/** The line of an app that is no longer being looked up: its answer, or why
+ *  there is none, stands below it. */
+const lookedUp = (c: RoomCardData): boolean => c.actor.kind === 'system' && c.notice?.code === 'app.looking' && c.state !== 'open';
+/** What the owner asked an app for is never one of "3 events". */
+const APP_LINES: ReadonlySet<string> = new Set(['app.looking', 'app.answer', 'app.cut', 'app.notAnswered']);
+
+function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; thread?: ThreadView; ctx: RowCtx }) {
   const [open, setOpen] = useState(false);
   const { t } = ctx;
-  const onThread = (th: ThreadId) => ctx.onThread(cards[0].workspaceId, th);
+  const cards = all.filter((c) => !lookedUp(c));
+  const onThread = (th: ThreadId) => ctx.onThread(all[0].workspaceId, th);
   // A task's start roots its thread: its replies open from here, and the
   // line names no chip the summary already opens.
   const summary = thread && thread.replies > 0 ? (
@@ -741,6 +749,7 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
       <ThreadSummaryLine thread={thread} ctx={ctx} />
     </div>
   ) : null;
+  if (cards.length === 0) return summary;
   const hide = summary ? thread!.threadId : ctx.hideThread;
   const resume = ctx.resume;
   const resumeOf = (c: RoomCardData): string | null => (resume ? cardResumeTaskId(c, resume.resumable) : null);
@@ -753,7 +762,7 @@ function SystemGroup({ cards, thread, ctx }: { cards: RoomCardData[]; thread?: T
   const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
   // So does one with a skill to read: its window opens from its line.
   const toRead = (c: RoomCardData): boolean => !ctx.readOnly && skillToReadBot(c) !== null;
-  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c))) {
+  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c) || (c.actor.kind === 'system' && APP_LINES.has(c.notice?.code ?? '')))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
         {cards.map((c) => {
@@ -1361,9 +1370,14 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const skillPort = card.actor.kind === 'system' && card.notice?.code === 'skill.toRead' && card.state !== 'resolved' && !readOnly ? skillWindowPort() : null;
   const skillReview = skillPort && typeof card.notice?.args?.review === 'string' ? card.notice.args.review : null;
   const [reviewing, setReviewing] = useState(false);
+  // An app being looked up: its line has Stop, and goes once the answer is there.
+  const looking = card.actor.kind === 'system' && card.notice?.code === 'app.looking';
+  // The line under a bot's first answer from an app leads to where it is taken away.
+  const appAccess = card.actor.kind === 'system' && card.notice?.code === 'app.first' && !readOnly;
   const { title, body } = ownerCardText(card, botNames, undefined, t);
   // What the button of a held-back bot's card does shows whole.
-  const foldable = !isRerunCard(card) && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
+  // So does what the owner asked an app for.
+  const foldable = !isRerunCard(card) && card.notice?.code !== 'app.answer' && (body.length > SYSTEM_FOLD_CHARS || body.includes('\n'));
   const word = card.kind === 'refusal' || card.kind === 'budget' ? kindLabel(card.kind, t) : null;
   const chip = !isConversationThread(card.threadId) && card.threadId !== hideThread;
   // One alignment per line: a bare line is centred; one with evidence under
@@ -1375,15 +1389,25 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
         <div className={`flex min-w-0 items-baseline ${align} gap-1`}>
           {word && <span className={card.kind === 'refusal' ? 'shrink-0 text-[var(--accent-red)]' : 'shrink-0 text-[var(--accent-yellow)]'}>{word}</span>}
           <span className="min-w-0 break-words text-[var(--text-sub)]">{title}</span>
+          {appAccess && (
+            <button type="button" data-bots-app-access onClick={openConnectors} className={`shrink-0 underline underline-offset-2 hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+              {t('botsPage.chat.appAccess')}
+            </button>
+          )}
           <span className="shrink-0 tabular-nums" title={fullTime(card.at)}>· {clockTime(card.at)}</span>
         </div>
         {body && (
-          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={`mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
+          <div data-card-body data-clamped={foldable && !expanded ? 'true' : undefined} className={card.notice?.code === 'app.answer' ? 'wmux-bots-prose mt-1 text-left' : `mt-0.5 text-left text-[12px] leading-relaxed text-[var(--text-sub)] break-words ${foldable && !expanded ? 'max-h-[39px] overflow-hidden' : ''}`}>
             {renderBrainMarkdown(body, { links: true, richCode: true, strictEmphasis: true })}
           </div>
         )}
-        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview) && (
+        {(foldable || chip || onResume || onApply || tidyBot || signInBot || skillReview || (looking && !readOnly)) && (
           <div className={`mt-0.5 flex items-center ${align} gap-2`}>
+            {looking && !readOnly && (
+              <Button size="sm" variant="secondary" data-bots-card-stop-look onClick={() => { void stopAppLook(card); }}>
+                {t('botsPage.chat.stopTurn')}
+              </Button>
+            )}
             {signInBot && (
               <Button size="sm" variant="secondary" data-bots-card-signin onClick={() => { void signIn(signInBot, t); }}>
                 {t('room.signIn')}

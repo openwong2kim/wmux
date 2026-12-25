@@ -401,6 +401,7 @@ export const FIRST_PARTY_METHODS: ReadonlySet<RpcMethod> = new Set<RpcMethod>([
   'botSecret.request',
   'botSecret.list',
   'botLogin.request',
+  'botApp.ask',
   'skill.propose',
   'skill.read',
   'memory.update',

@@ -6,6 +6,10 @@
 // folderChanges.ts). Nothing that is there is ever changed or overwritten, and
 // nothing is deleted: where a drive has no Trash, the file stays.
 
+/** Where it was measured that a file the Trash does not take is not lost: only
+ *  there files of connected folders go to the Trash. */
+export const trashesInFolders = (platform: string): boolean => platform === 'darwin' || platform === 'win32';
+
 export const FOLDER_CHANGE_LIMITS = Object.freeze({
   STEPS: 50,
   /** One new file, and all of a proposal's together. */

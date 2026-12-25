@@ -494,6 +494,9 @@ export function sanitizeParty(value: unknown): Party | null {
   return null;
 }
 
+const sameParty = (a: Party, b: Party | null): boolean => a.kind === b?.kind
+  && (a.kind !== 'bot' || (b.kind === 'bot' && a.botId === b.botId && a.workspaceId === b.workspaceId));
+
 const REF_STRING_KEYS = [
   'taskId', 'botId', 'handoffId', 'check', 'ptyId', 'label', 'scheduleId', 'method', 'messageId', 'factId', 'decisionId',
   'approvalId', 'routineId', 'requestCardId',
@@ -1002,13 +1005,16 @@ export class RoomWriter {
     const clientPostId = isClientId(input.clientPostId) ? input.clientPostId : undefined;
     if (clientPostId) {
       const prior = state.byId.get(state.byClientId.get(clientPostId) ?? '');
+      const used = { ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' } as const;
+      // Another's card is no duplicate of this post, and its text not an answer to it.
+      if (prior && !sameParty(prior.actor, sanitizeParty(input.actor))) return used;
       // A guest-sourced card is returned only to a post of the same kind
       // (a guest's, or a bot's in a guest-sourced turn): any other reader
       // gets it only by asking (read's `guests`).
       if (prior && isGuestSourcedCard(prior)) {
         const actor = sanitizeParty(input.actor);
         const sameSource = prior.kind === 'guest' ? input.kind === 'guest' : input.origin === 'guest' || (input.origin === undefined && !!actor && guestSourcedTurn(actor));
-        if (!sameSource) return { ok: false, code: 'invalid', message: 'that clientPostId is already used in this room' };
+        if (!sameSource) return used;
       }
       if (prior) return { ok: true, card: prior, duplicate: true };
     }

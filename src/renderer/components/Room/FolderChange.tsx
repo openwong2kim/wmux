@@ -54,7 +54,7 @@ const WORDED: ReadonlySet<string> = new Set([
   'no-trash', 'big-for-trash', 'locked', 'beside', 'no-room', 'trash-newer', 'not-in-trash', 'trash-closed',
   'ENOSPC', 'EROFS', 'EBUSY', 'ended', 'wmux-ended', 'journal', 'off', 'disconnected',
   'folders-changed', 'no-search', 'not-shown', 'no-card', 'not-waiting', 'look-again', 'unfinished', 'busy',
-  'drive-waits', 'nothing-to-finish', 'being-put-back', 'nothing-to-put-back', 'nothing-to-delete', 'not-saved',
+  'drive-waits', 'nothing-to-finish', 'being-put-back', 'nothing-to-put-back', 'nothing-to-delete', 'copy-stays', 'not-saved',
 ]);
 
 /** Why something was not done. `own`: the file it is said under. Pure. */
@@ -159,6 +159,10 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
   const trash = v.steps.filter((s) => s.op === 'trash').length;
   // Why is said under the file already.
   const at = v.steps.some((s) => s.why && nameOf(s.to) === v.messageCode?.at) ? v.messageCode?.at : undefined;
+  const unseen = v.steps.filter((s) => s.unseen);
+  // Once for all of them: without Full Disk Access it is so for every file.
+  const kinds = (['copy', 'gone'] as const).map((u) => ({ u, n: unseen.filter((s) => s.unseen === u).length })).filter((k) => k.n > 0);
+  const notSeen = kinds.map(({ u, n }) => <p key={u} data-folder-change-unseen={u} className="text-[12px] text-[var(--text-muted)]">{kinds.length > 1 ? t('room.folderChange.unseen.some', { count: n, total: unseen.length, text: t(`room.folderChange.unseen.${u}`) }) : t(`room.folderChange.unseen.${u}`)}</p>);
   const copies = v.steps.reduce((n, s) => n + (s.unseen === 'copy' ? s.size : 0), 0);
   const settled = v.state === 'denied' || v.state === 'expired' || v.state === 'replaced' || v.state === 'refused' || v.state === 'undone';
   return (
@@ -197,6 +201,7 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
       {v.state === 'stopped' && (
         <>
           <p data-folder-change-message className="break-words text-[12px] text-[var(--accent-red)]">{at ? t('room.folderChange.state.stoppedAt', { name: inWords(at) }) : t('room.folderChange.state.stopped', { reason: v.messageCode ? reasonText(t, v.messageCode, v.message ?? '') : `${plainName(v.message ?? '')}.` })}</p>
+          {notSeen}
           {port && (
             <div className="flex flex-wrap items-center gap-1.5">
               {button('putBack', 'secondary', () => port.putBack(v.id))}
@@ -210,13 +215,12 @@ export function FolderChangeBody({ change: v, t, port, readOnly = false, onChang
           <p data-folder-change-message className={v.message ? 'text-[12px] text-[var(--text-sub)]' : 'text-[12px] text-[var(--accent-green)]'}>
             {v.message ? t('room.folderChange.state.part', { count: v.steps.filter((s) => s.done).length, total: v.steps.length }) : t('room.folderChange.state.applied')}
           </p>
-          {/* Once: without Full Disk Access it is so for every file. */}
-          {(['copy', 'gone'] as const).filter((u) => v.steps.some((s) => s.unseen === u)).map((u) => <p key={u} data-folder-change-unseen={u} className="text-[12px] text-[var(--text-muted)]">{t(`room.folderChange.unseen.${u}`)}</p>)}
+          {notSeen}
           {port && (
             <div className="flex flex-wrap items-center gap-1.5">
               {button('undo', 'secondary', () => port.putBack(v.id))}
-              {copies > 0 && <Button size="sm" variant="ghost" disabled={busy} data-testid="folder-change-release" onClick={() => void run(() => port.release(v.id))}>{t('room.folderChange.release', { size: sizeText(copies) })}</Button>}
-              <span className="min-w-0 flex-1 text-[11px] text-[var(--text-muted)]">{t(trash > 0 ? 'room.folderChange.undoHintTrash' : 'room.folderChange.undoHint', { until: formatCardTime(v.undoUntil ?? 0) })}</span>
+              {kinds.some((k) => k.u === 'copy') && <Button size="sm" variant="ghost" disabled={busy} data-testid="folder-change-release" onClick={() => void run(() => port.release(v.id))}>{t('room.folderChange.release', { size: sizeText(copies) })}</Button>}
+              <span className="min-w-0 flex-1 text-[11px] text-[var(--text-muted)]">{t(trash > 0 ? kinds.some((k) => k.u === 'gone') ? 'room.folderChange.undoHintGone' : 'room.folderChange.undoHintTrash' : 'room.folderChange.undoHint', { until: formatCardTime(v.undoUntil ?? 0) })}</span>
             </div>
           )}
         </>

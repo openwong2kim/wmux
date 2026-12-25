@@ -37,14 +37,14 @@ import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
 import { BOT_ID_RE } from '../../shared/bot';
 import type { ConnectedFolder } from '../../shared/botConnectedFolder';
 import { withoutHiddenText } from '../../shared/botTextScan';
-import { FOLDER_CHANGE_LIMITS, type FolderChangeReason, type FolderChangeResult, type FolderChangeState, type FolderChangeView } from '../../shared/botFolderChange';
+import { FOLDER_CHANGE_LIMITS, type FolderChangeReason, type FolderChangeResult, type FolderChangeState, type FolderChangeView, trashesInFolders } from '../../shared/botFolderChange';
 import { homeShortPath } from './botCreate';
 import { BOT_SWITCHED_OFF } from './botExec';
 import { outsideNameRefusal, runsOnOpen, strict, wakeWrites, workPath, type BotFilesContext } from './botFiles';
 import { readContentAsync, type BotFileRecords } from './botFileRecords';
 import { botFolderProtectedName, checkBotFolderPath } from './botFolderPath';
 import { closedNameOf, deepest, looksSynced, within } from './connectedFolders';
-import { APPLIER_LIMITS, APPLIER_MARK, openApplier, type Applier, type ApplierAnswer, type ApplierStep, type Place } from './folderApplier';
+import { APPLIER_LIMITS, APPLIER_MARK, openApplier, type Applier, type ApplierAnswer, type ApplierStep, type InTrash, type Place } from './folderApplier';
 import { isWin32UnsafeName, namesWin32Stream } from './roomFiles';
 
 const VERSION = 1;
@@ -55,8 +55,6 @@ const MAKING = 'making-';
 const DISMISSED = 'dismissed-';
 /** Ended ones kept per bot. */
 const ENDED_MAX = 50;
-/** Where it was measured that a file the Trash does not take is not lost. */
-const TRASH_SYSTEMS: ReadonlySet<NodeJS.Platform> = new Set(['darwin', 'win32']);
 /** How long the Trash may take to answer. */
 const TRASH_MS = 20_000;
 
@@ -65,6 +63,10 @@ interface Step extends ApplierStep {
   source?: string;
   /** trash: which file it is, for an Undo to know it by. */
   ino?: string;
+  /** trash: what was in the Trash by its name before it was asked for, and
+   *  where the file was found there afterwards. */
+  names?: string[];
+  bin?: InTrash;
   /** trash: gone from its place, and wmux may not look into the Trash. `frozen`
    *  is kept for Undo. */
   unseen?: true;
@@ -191,6 +193,7 @@ const REASONS: Readonly<Record<string, string>> = {
   'being-put-back': 'it was being put back; put it back',
   'nothing-to-put-back': 'there is nothing to put back',
   'nothing-to-delete': 'there is nothing to delete now',
+  'copy-stays': 'not every copy could be deleted; try again',
   'not-saved': 'wmux could not save that; try again',
 };
 interface Reason extends FolderChangeReason { text: string }
@@ -226,6 +229,8 @@ const isPlace = (v: unknown): v is Place => {
 const isCode = (v: unknown): boolean => v === undefined || (!!v && typeof v === 'object' && ['code', 'name', 'at'].every((k) => { const x = (v as Record<string, unknown>)[k]; return typeof x === 'string' || (k !== 'code' && x === undefined); }));
 
 /** null: not one this build can read. */
+const isBin = (b: InTrash): boolean => !!b && typeof b === 'object' && typeof b.root === 'string' && path.isAbsolute(b.root) && typeof b.name === 'string' && b.name !== '' && b.name !== '..' && !/[\\/]/.test(b.name) && typeof b.ino === 'string';
+
 function parse(raw: unknown, id: string): Change | null {
   const c = raw as Partial<Change> | null;
   if (!c || typeof c !== 'object' || c.version !== VERSION || c.id !== id || typeof c.botId !== 'string' || !BOT_ID_RE.test(c.botId)) return null;
@@ -233,7 +238,7 @@ function parse(raw: unknown, id: string): Change | null {
   if (!['pending', 'applying', 'stopped', 'applied', 'undoing'].includes(c.state as string) && !FINAL.has(c.state as FolderChangeState)) return null;
   if (!isCode(c.messageCode)) return null;
   for (const s of c.steps as Array<Partial<Step> | null>) {
-    if (!s || !isCode(s.whyCode) || !['put', 'move', 'trash'].includes(s.op as string) || !isPlace(s.to) || (s.op !== 'put') !== isPlace(s.from) || (s.ino !== undefined && typeof s.ino !== 'string') || typeof s.id !== 'string' || !/^\.wmux-[0-9a-f]{16}-\d+\.tmp$/.test(s.tmp ?? '')) return null;
+    if (!s || !isCode(s.whyCode) || !['put', 'move', 'trash'].includes(s.op as string) || !isPlace(s.to) || (s.op !== 'put') !== isPlace(s.from) || (s.ino !== undefined && typeof s.ino !== 'string') || (s.names !== undefined && !(Array.isArray(s.names) && s.names.every((n) => typeof n === 'string'))) || (s.bin !== undefined && !isBin(s.bin)) || typeof s.id !== 'string' || !/^\.wmux-[0-9a-f]{16}-\d+\.tmp$/.test(s.tmp ?? '')) return null;
     if (![s.to, ...(s.from ? [s.from] : [])].every((p) => (c.roots as string[]).includes(p.root)) || !Number.isSafeInteger(s.dirs) || !Number.isSafeInteger(s.size)) return null;
     if (!['todo', 'doing', 'done', 'undoing', 'undone', 'left'].includes(s.status as string)) return null;
   }
@@ -398,7 +403,7 @@ export class FolderChanges {
       if (typeof at === 'string') return no(`${from}: ${at}`);
       const tmp = `.wmux-${id.slice(4)}-${i}.tmp`;
       if (s.trash !== undefined && at) {
-        if (!(this.deps.trashHere ?? TRASH_SYSTEMS.has(process.platform))) return no('on this system wmux puts nothing of a connected folder into the Trash yet; list the files for the owner instead');
+        if (!(this.deps.trashHere ?? trashesInFolders(process.platform))) return no('on this system wmux puts nothing of a connected folder into the Trash yet; list the files for the owner instead');
         const why = this.closedRefusal(at);
         if (why) return no(`${from}: ${why}`);
         steps.push({ op: 'trash', from: at, to: { root: at.root, rel: [...at.rel] }, id: '', tmp, size: 0, dirs: 0, status: 'todo' });
@@ -655,10 +660,12 @@ export class FolderChanges {
   async release(id: string): Promise<FolderChangeResult> {
     const c = this.all.get(id);
     if (c?.state !== 'applied' || this.busy.has(id)) return not('nothing-to-delete');
-    return this.settle(async () => {
-      for (const s of c.steps) if (s.op === 'trash' && (s.status === 'done' || s.status === 'left')) await this.dropCopy(c, s);
+    let stays = false;
+    const r = await this.settle(async () => {
+      for (const s of c.steps) if (s.op === 'trash' && (s.status === 'done' || s.status === 'left') && !await this.dropCopy(c, s)) stays = true;
       this.tell(c);
     }, c);
+    return r.ok && stays ? not('copy-stays') : r;
   }
 
   /** The bot is gone: nothing of it waits any more. What was done stays
@@ -772,7 +779,7 @@ export class FolderChanges {
    *  have asked for it already. */
   private async discard(c: Change, s: Step, applier: Applier, begun: boolean): Promise<ApplierAnswer> {
     if (begun) {
-      const at = await applier.ask({ cmd: 'gone', step: wire(s), ino: s.ino ?? '' });
+      const at = await applier.ask({ cmd: 'gone', step: wire(s), ino: s.ino ?? '', ...(s.names ? { names: s.names } : {}) });
       if (!at.ok) return at;
       if (at.state === 'after' && !at.unseen) return this.isGone(c, s, at);
       // Nobody can say who took it away: Put back has the copy.
@@ -794,6 +801,8 @@ export class FolderChanges {
   }
 
   private async isGone(c: Change, s: Step, r: Extract<ApplierAnswer, { ok: true }>): Promise<ApplierAnswer> {
+    if (r.bin) s.bin = r.bin;
+    delete s.names;
     if (r.unseen) s.unseen = true;
     else await this.dropCopy(c, s);
     if (r.changed) say(s, because('trash-newer'));
@@ -815,6 +824,10 @@ export class FolderChanges {
       return saved;
     }
     s.status = back;
+    // On disk before it is asked for: what is there by then is not this file.
+    if (saved.names) s.names = saved.names;
+    else delete s.names;
+    delete s.bin;
     await this.save(c);
     let over = false;
     let moved: ApplierAnswer | null = null;
@@ -861,16 +874,17 @@ export class FolderChanges {
   }
 
   /** Its path is forgotten only once the copy is gone. */
-  private async dropCopy(c: Change, s: Step): Promise<void> {
-    if (!s.frozen) return;
+  private async dropCopy(c: Change, s: Step): Promise<boolean> {
+    if (!s.frozen) return true;
     try {
       await fs.promises.rm(s.frozen, { force: true });
     } catch (err) {
       console.warn(`[factory] folder change ${c.id}: a copy stays: ${String(err)}`);
-      return;
+      return false;
     }
     delete s.frozen;
     await this.save(c);
+    return true;
   }
 
   private async takeBack(c: Change, applier: Applier): Promise<void> {
@@ -924,7 +938,7 @@ export class FolderChanges {
       }
       // Also when it has its place again: an Undo that was cut short may have
       // left it a second name.
-      let r = await applier.ask({ cmd: 'untrash', step, ino: s.ino ?? '' });
+      let r = await applier.ask({ cmd: 'untrash', step, ino: s.ino ?? '', ...(s.names ? { names: s.names } : {}), ...(s.bin ? { bin: s.bin } : {}) });
       if (at.state === 'before') r = at;
       else if (!r.ok && s.frozen && ['trash-closed', 'not-in-trash', 'EPERM', 'EACCES'].includes(r.code)) r = await applier.ask({ cmd: 'do', step: { ...step, op: 'put', keep: true } });
       if (r.ok) {

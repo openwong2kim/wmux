@@ -17,6 +17,7 @@
 // Anything else is a worker launch.
 
 import fs from 'node:fs';
+import { answerProbe } from './probes.mjs';
 
 const argv = process.argv.slice(2);
 if (argv[0] === '--version') {
@@ -57,5 +58,7 @@ if (argv[0] === 'execpolicy' && argv[1] === 'check') {
   process.stdout.write(`${JSON.stringify({ matchedRules: matched, ...(decision ? { decision } : {}) })}\n`);
   process.exit(0);
 }
+const code = answerProbe('codex', argv);
+if (code !== null) process.exit(code);
 process.env.FACTORY_E2E_WORKER_AGENT = 'codex';
 await import('./fake-claude.mjs');
