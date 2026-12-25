@@ -14,6 +14,14 @@ import { isPlausibleCwd, isUncOrDevicePath } from '../../shared/cwdShape';
 const PROMPT_CWD_RE = /(?:PS\s+([A-Za-z]:\\[^>]*?)>)|(?:\w+@[\w.-]+:([^$]+?)\$)/g;
 
 /**
+ * An OSC 7 payload written by cmd.exe's PROMPT (shared/cmdPrompt.ts): the only
+ * one with backslashes after the drive.
+ */
+export function isCmdCwdReport(data: string): boolean {
+  return /^file:\/\/[^/]*\/[A-Za-z]:\\/.test(data);
+}
+
+/**
  * Normalize an OSC 7 payload (`file://<host>/<path>`) into a native path.
  *
  * The shell hook emits `file://COMPUTERNAME/C:/Users/me` on Windows and
@@ -39,6 +47,8 @@ export function parseOsc7Cwd(data: string, localHosts: readonly string[] | null 
   const host = /^file:\/\/([^/]*)/.exec(data)?.[1] ?? '';
   if (localHosts && !localHosts.includes(host.toLowerCase())) return null;
   let p = data.replace(/^file:\/\/[^/]*/, '');
+  // cmd.exe's own path is not percent-encoded: `%20` is part of the name.
+  if (isCmdCwdReport(data)) return p.slice(1);
   try {
     p = decodeURIComponent(p);
   } catch {

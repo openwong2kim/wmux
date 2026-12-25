@@ -83,6 +83,17 @@ describe('DaemonPTYBridge OSC 7 cwd dedup (app-weight P1-4)', () => {
     feed(osc7('//server/share', 'ubuntu-dev'));
     expect(cwdEvents.map((e) => e.cwd)).toEqual(['/home/me']);
   });
+
+  it('follows a cmd pane, and a shell without the hook started in it, there and back', () => {
+    const cmd = (cwd: string) => feed(`\x1b]7;file:///${cwd}\x1b\\${cwd}>`);
+    cmd('C:\\a%20b');
+    cmd('D:\\w');
+    feed('bash\r\nme@box:/w$ ');
+    feed('cd /x\r\nme@box:/x$ ');
+    cmd('D:\\w');
+    const seen = cwdEvents.map((e) => e.cwd);
+    expect(seen.filter((c, i) => c !== seen[i - 1])).toEqual(['C:\\a%20b', 'D:\\w', '/w', '/x', 'D:\\w']);
+  });
 });
 
 // OSC 7-sticky (2026-07-21): once the shell has proven it runs the integration

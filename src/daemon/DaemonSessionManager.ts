@@ -48,6 +48,8 @@ import { createDefaultConfig } from './config';
 import { ringBytes } from './ringLimits';
 import { getProcessCreatedAtFt, getProcessStartTime, isPhantomExit, isPidAlive } from './phantomExit';
 import { kernelStartOf } from '../shared/processStartTime';
+import { reportCmdCwd } from '../shared/cmdPrompt';
+import { isCmdShellPath } from '../shared/promptFileArgument';
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
@@ -964,8 +966,10 @@ export class DaemonSessionManager extends EventEmitter {
       spawnArgs = execArgs;
     } else {
       // Shell integration: dot-source our OSC 133 init script when the shell
-      // is a supported family (pwsh/bash). Unknown shells (cmd.exe, zsh, etc.)
-      // get a plain spawn with no args and silently skip integration.
+      // is a supported family (pwsh/bash). Unknown shells get a plain spawn
+      // with no args and silently skip integration; cmd.exe can only report
+      // its folder.
+      if (isCmdShellPath(cmd)) reportCmdCwd(env);
       try {
         const injection = buildSpawnInjection(cmd);
         if (injection) {
