@@ -72,7 +72,6 @@ import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
 import { CONVERSATION_FOLDERS_MAX, sanitizeConversationFolders } from '../../shared/room';
-import { within } from './connectedFolders';
 import { conversationFolders, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut } from './conversationMarks';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
@@ -981,13 +980,14 @@ export function routineHoldsBoth(botId: string, ownRepo?: string): string | null
  *  the owner's connected folders: what it sends to a worker is then put to the
  *  owner first (keyAsk.ts leaveReason). The folders, as far as they are known;
  *  null: it does not. `ownRepo`: the bot's repository, for words to a worker
- *  that works in it: what was read there does not count (ownRepo.ts). */
+ *  that works in it: what was read there does not count (ownRepo.ts), but a
+ *  folder of its own inside it does: git may not have it. */
 export function conversationHoldsBoth(botId: string, ownRepo?: string): { folders: string[] } | null {
   if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
   const folders = conversationFolders(botId);
   // Which ones is not known, or not of all of them.
   if (!ownRepo || folders.length === 0 || folders.length >= CONVERSATION_FOLDERS_MAX) return { folders };
-  const others = folders.filter((f) => !within(ownRepo, f));
+  const others = folders.filter((f) => f !== ownRepo);
   return others.length > 0 ? { folders: others } : null;
 }
 

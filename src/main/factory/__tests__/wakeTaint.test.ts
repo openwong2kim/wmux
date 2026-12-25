@@ -305,10 +305,10 @@ describe('a wake carrying a signed-in task\'s fact', () => {
         return [conversationHoldsBoth('bot-a', '/code/app'), conversationHoldsBoth('bot-a')];
       };
       expect(await both(['/code/app'])).toEqual([null, { folders: ['/code/app'] }]);
-      expect(await both(['/code/app/docs'])).toEqual([null, { folders: ['/code/app/docs'] }]);
       expect(await both(['/code/app', '/letters'])).toEqual([{ folders: ['/letters'] }, { folders: ['/code/app', '/letters'] }]);
-      // The folder around it, a neighbour, and what is not known.
-      for (const read of [['/code'], ['/code/app2'], []]) expect((await both(read))[0]).toEqual({ folders: read });
+      // One the owner connected inside it (git may not have it), the folder
+      // around it, a neighbour, and what is not known.
+      for (const read of [['/code/app/private'], ['/code'], ['/code/app2'], []]) expect((await both(read))[0]).toEqual({ folders: read });
       startConversation('bot-a', { tainted: false, signedIn: false }, { fresh: true });
       await noteConversationSaved('bot-a', ['connectedRead'], ['/letters']);
       expect(conversationHoldsBoth('bot-a')).toBeNull();

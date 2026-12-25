@@ -2065,7 +2065,7 @@ export function registerFanOutRpc(
       if (checkout && (params['files'] !== undefined || params['dependsOn'] !== undefined)) {
         return deny('INVALID_ARGUMENT', 'checkout cannot be combined with files or dependsOn');
       }
-      const both = bot ? routineHoldsBoth(bot.botId, botResearch ? undefined : ownRepoFor(botProfile, { repoKey: botProfile?.repo?.repoKey })) : null;
+      const both = bot ? routineHoldsBoth(bot.botId, ownRepoFor(botProfile, { repoKey: botProfile?.repo?.repoKey, worktree })) : null;
       if (both) return deny('FAILED_PRECONDITION', both);
       // Every preset that changes code needs the bot's repository; research
       // runs in a scratch folder and needs none.
@@ -2170,7 +2170,7 @@ export function registerFanOutRpc(
       // What the bot read in the owner's folders could go out in the task's
       // text because outside text said so. A workflow's step has its text from
       // when it was set up, which such a conversation cannot do.
-      const both = workflow ? null : conversationHoldsBoth(bot.botId, botResearch ? undefined : ownRepoFor(botProfile, { repoKey: botProfile.repo?.repoKey }));
+      const both = workflow ? null : conversationHoldsBoth(bot.botId, ownRepoFor(botProfile, { repoKey: botProfile.repo?.repoKey, worktree }));
       if (both) {
         const repoPath = botResearch ? undefined : botProfile.repo?.repoPath;
         const repoIn = repoPath ? botProfile.connected?.find((f) => within(f.path, repoPath))?.path : undefined;
