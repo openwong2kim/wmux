@@ -24,7 +24,7 @@ import { __resetWebAddressesForTesting, cutPages, mayOpen, noteCutPage } from '.
 import { earlierWakes } from '../earlierRuns';
 import { runningOwnerCardProof, runningOwnerWords } from '../ownerAsked';
 import { setRoomWriter } from '../roomWriter';
-import { __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationFolders, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
+import { conversationRemembers, __resetConversationMarksForTesting, cardMarkNews, cardMarksOf, conversationFolders, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationSignedIn, conversationTainted, markConversation, markConversationSaved, noteConversationSaved, noteMarkRefusal, noteWordsShown, routineWords, setSignedInStaysOut, signedInRefusal, startConversation } from '../conversationMarks';
 import { expectWakeTaint } from '../wakeTaint';
 import { USAGE_LIMIT_RESUME_GRACE_MS, USAGE_LIMIT_UNKNOWN_HOLD_MS, parseUsageLimitReset } from '../../../shared/usageLimit';
 import { HERMES_TOOLS_CHANGED_LEAD } from '../engineError';
@@ -484,6 +484,42 @@ describe('BotRuntime', () => {
     expect([open('kept'), open('one'), open('evil')]).toEqual([true, false, false]);
     r.adapters.at(-1)!.end();
     await settle(10);
+  });
+
+  it('a conversation holds the folders its saved words come from: what it starts with, its routine\'s words, another bot\'s job; over a restart too', async () => {
+    let start: string[] | null = ['/docs/Bills'];
+    setBotRuntimePorts({
+      wakeTainted: () => false, wakeSignedIn: () => false,
+      rememberedFolders: () => start,
+      routineFolders: (_b, rid) => (rid === 'r-1' ? ['/docs/Letters'] : null),
+      jobFolders: (b) => (b === other ? ['/docs/Taxes'] : null),
+      resolveRoutine: (routineId) => ({ routineId, title: 'Look', prompt: 'Look at it.', schedule: 'daily' }) as never,
+    });
+    const r = rig();
+    const id = createBot(r);
+    const other: string = createBot(r);
+    r.store.setJob(other, 'Files the taxes of Acme.');
+    const sent = () => r.adapters.reduce((n, a) => n + a.prompts.length, 0);
+    const run = async (reason: WakeReason | null) => {
+      const before = sent();
+      if (reason) must(r.queue.enqueue({ botId: id, workspaceId: 'ws-1', reason, priority: 1, threadId: 'general' }));
+      else r.runtime.wake(id, { text: 'hi', threadId: 'general' });
+      // Its folders are on disk before the prompt goes.
+      await vi.waitFor(() => { expect(sent()).toBe(before + 1); });
+      const had = [conversationFolders(id), conversationRemembers(id)];
+      r.adapters.at(-1)!.end();
+      await vi.waitFor(() => { expect(r.runtime.status(id)?.presence).not.toBe('running'); });
+      return had;
+    };
+    const routine = (routineId: string): WakeReason => ({ kind: 'routine', routineId, dueAt: clock });
+    expect(await run(routine('r-2'))).toEqual([['/docs/Bills'], true]);
+    expect(r.sessions.get(id)).toMatchObject({ notes: ['connectedRead'], folders: ['/docs/Bills'], remembered: true });
+    expect(await run(routine('r-1'))).toEqual([['/docs/Bills', '/docs/Letters'], true]);
+    // The prompt of an owner's message tells of the other bots' jobs.
+    expect(await run(null)).toEqual([['/docs/Bills', '/docs/Letters', '/docs/Taxes'], false]);
+    start = null;
+    expect(r.runtime.newConversation(id)).toMatchObject({ ok: true });
+    expect(await run(routine('r-2'))).toEqual([[], false]);
   });
 
   it('the result of a worker a web bot\'s routine started runs in a clean conversation of its own, told what the routine is for', async () => {

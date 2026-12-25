@@ -68,7 +68,7 @@ import { getBotRuntime, onBotRemoved, setBotRuntimePorts } from '../../factory/B
 import { expireRemovedNotes, readRemovedNotes, removedTexts } from '../../factory/botMemoryRemoved';
 import { noteFoldersRemembered, saveConversationNotes, conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
 import { getSavedFrom, savingFromConversation, setRememberedTexts } from '../../factory/savedFrom';
-import { foldersAtStart, foldersOfRoutine, savedTextsOf } from '../../factory/rememberedTexts';
+import { foldersAtStart, foldersOfJob, foldersOfRoutine, savedTextsOf } from '../../factory/rememberedTexts';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
@@ -545,7 +545,7 @@ export function createMemoryModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getM
       state.dir = deps.wmuxDir();
       const dir = state.dir;
       setRememberedTexts(dir ? (botId) => savedTextsOf(dir, botId) : null);
-      setBotRuntimePorts({ rememberedFolders: (bot) => (dir ? foldersAtStart(dir, bot) : null), routineFolders: (botId, id) => (dir ? foldersOfRoutine(dir, botId, id) : null) });
+      setBotRuntimePorts({ jobFolders: (botId) => (dir ? foldersOfJob(dir, botId) : null), rememberedFolders: (bot) => (dir ? foldersAtStart(dir, bot) : null), routineFolders: (botId, id) => (dir ? foldersOfRoutine(dir, botId, id) : null) });
       // Removed notes and history rows past their 30 days go even for a bot that writes
       // nothing: now, then every hour.
       const expire = (): void => {

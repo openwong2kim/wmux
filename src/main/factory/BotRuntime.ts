@@ -444,6 +444,8 @@ export interface BotRuntimePorts {
   /** The connected folders the texts every session of the bot starts with come
    *  from, or null (savedFrom.ts). */
   rememberedFolders?: (profile: BotProfile) => string[] | null;
+  /** The same of a bot's job alone, which other bots' prompts may tell. */
+  jobFolders?: (botId: string) => string[] | null;
   /** The same of a routine's own words, which its runs are given. */
   routineFolders?: (botId: string, routineId: string) => string[] | null;
   /** The connected folders what the wake brings came from (wakeTaint.ts wakeFolders). */
@@ -1810,7 +1812,13 @@ export class BotRuntime {
       }
     }
     const runTasks = this.otherRunTasks(profile.id, item);
-    return buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), ...(runTasks && this.wakeSignedIn(item) !== false ? { runSignedIn: true as const } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    const prompt = buildWakePrompt({ ...extras, ...(runTasks ? { runTasks } : {}), ...(runTasks && this.wakeSignedIn(item) !== false ? { runSignedIn: true as const } : {}), item, profile, facts, tasks, handoff, taskParent, thread, routine, roster, guestCards: this.wakeGuest(item) === true, ...(look !== undefined ? { look } : {}) });
+    // The other bots' jobs, where it tells of them, may be from a folder.
+    for (const b of roster) {
+      const from = b.job && prompt.includes(b.job) ? ports.jobFolders?.(b.botId) : null;
+      if (from) noteFoldersShown(profile.id, from);
+    }
+    return prompt;
   }
 
   private async runTurn(profile: BotProfile, item: WakeItem): Promise<void> {

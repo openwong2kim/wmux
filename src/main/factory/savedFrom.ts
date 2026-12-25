@@ -2,8 +2,7 @@
 //
 // A conversation that read a folder the owner connected can save text that
 // comes back in a later one: a note, a work item's words, a routine's prompt,
-// the bot's job. Main records beside them, by the hash of the text as it is
-// stored, the folders that conversation had read; whoever is given the text
+// the bot's job. Main records beside them, by the hash of the text, the folders that conversation had read; whoever is given the text
 // again has read in those folders too (conversationMarks.ts noteFoldersShown).
 // One entry per text and bot, wherever the text is kept.
 //
@@ -41,7 +40,8 @@ interface Entry { folders: string[]; notPrivate?: true; via?: string[] }
 type Data = Map<string, Map<string, Entry>>;
 
 const HASH_RE = /^[0-9a-f]{64}$/;
-const hashOf = (text: string): string => createHash('sha256').update(text.trim()).digest('hex');
+/** A store may put a text's line ends and spaces in order as it saves it. */
+const hashOf = (text: string): string => createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex');
 
 function parse(raw: unknown): Data | null {
   const d = raw as { version?: unknown; bots?: unknown } | null;

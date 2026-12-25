@@ -20,6 +20,8 @@ describe('SavedFrom', () => {
     expect(later.of(BOT, ['tea at four'])).toBeNull();
     expect(later.of(BOT, ['tea at four', ' Acme owes 82,000\n'])).toEqual(['/docs/Bills']);
     expect(later.of('bot-0000000b', ['Acme owes 82,000'])).toBeNull();
+    // Put in order as it was stored.
+    expect(later.of(BOT, ['Acme  owes\r\n82,000'])).toEqual(['/docs/Bills']);
     // Its text is not in the record.
     expect(fs.readFileSync(file(), 'utf8')).not.toContain('Acme');
   });

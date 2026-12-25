@@ -1,5 +1,5 @@
 import type { BotProfile } from '../../shared/bot';
-import { WORK_ITEM_TEXT_KEYS, type WorkItem } from '../../shared/botWorkItem';
+import { WORK_ITEM_TEXT_KEYS, type WorkItem, type WorkItemTextKey } from '../../shared/botWorkItem';
 import { storedNotes } from './botMemory';
 import { getBotStore } from './botStore';
 import { getBotWorkItemStore } from './botWorkItems';
@@ -7,7 +7,7 @@ import { getRoutineStore } from './routines';
 import { getSavedFrom } from './savedFrom';
 
 /** An item's words, which its bot is given whenever it reads the item. */
-export function itemTexts(item: Pick<WorkItem, (typeof WORK_ITEM_TEXT_KEYS)[number]>): string[] {
+export function itemTexts(item: Partial<Pick<WorkItem, WorkItemTextKey>>): string[] {
   return WORK_ITEM_TEXT_KEYS.flatMap((k) => (typeof item[k] === 'string' ? [item[k] as string] : []));
 }
 
@@ -20,6 +20,12 @@ function startTexts(wmuxDir: string, bot: Pick<BotProfile, 'id' | 'job' | 'engin
 /** The connected folders those come from, or null. */
 export function foldersAtStart(wmuxDir: string, bot: Pick<BotProfile, 'id' | 'job' | 'engine'>): string[] | null {
   return getSavedFrom(wmuxDir).of(bot.id, startTexts(wmuxDir, bot));
+}
+
+/** Those of a bot's job, or null. */
+export function foldersOfJob(wmuxDir: string, botId: string): string[] | null {
+  const job = getBotStore()?.get(botId)?.job;
+  return job ? getSavedFrom(wmuxDir).of(botId, [job]) : null;
 }
 
 /** Those of a routine's words, or null. */
