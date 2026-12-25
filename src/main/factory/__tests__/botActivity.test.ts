@@ -16,6 +16,7 @@ const AFTER = NOW - 30 * DAY;
 type Ok = Extract<BotActivityList, { ok: true }>;
 
 const PLAIN: BotActivitySources['bot'] = { id: BOT, engine: { kind: 'claude-sdk' }, createdAt: 1 };
+const WEB = { from: 1, searches: [], pages: [] };
 const PR7 = new Map([['a', { number: 7, repo: 'github.com/o/r' }]]);
 
 const had = (repo: string, from = 1, until = Infinity) => ({ repo, from, until });
@@ -36,7 +37,7 @@ const card = (more: Partial<RoomCard>): RoomCard =>
 function sources(over: Partial<BotActivitySources> & { room?: RoomCard[]; whole?: boolean; lostUpTo?: number } = {}): BotActivitySources {
   const { room = [], whole = true, lostUpTo = 0, ...rest } = over;
   return {
-    now: NOW, bot: PLAIN, could: { from: 1 }, repos: HAD, facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true }, prs: new Map(), pushed: () => null, pushedAt: () => undefined, acts: { sent: [], lostUpTo: 0 }, merges: [],
+    now: NOW, bot: PLAIN, could: { from: 1, webUses: WEB }, repos: HAD, facts: { facts: [], since: AFTER }, tasks: { rows: [], whole: true }, prs: new Map(), pushed: () => null, pushedAt: () => undefined, acts: { sent: [], lostUpTo: 0 }, merges: [],
     keys: { uses: [] }, commands: { at: [] }, made: [], sizeOf: async () => 5, guests: { list: [], kept: 16, since: 0 },
     cards: (_ws, match) => ({ cards: room.filter(match), whole, lostUpTo }), ...rest,
   };
@@ -66,22 +67,23 @@ describe('Nothing went out', () => {
     ['a task at work now with a connection', { tasks: { rows: [row('a', { origin: { kind: 'bot', botId: BOT }, preset: 'research', connectors: ['Notion'] })], whole: true } }, { tasks: ['connections'] }],
     ['a code task without a known pull request', { facts: { facts: [task('a', ['code'])], since: AFTER } }, { tasks: ['code'] }],
     ['a task of before its reach was kept', { facts: { facts: [task('a')], since: AFTER } }, { unknownBefore: NOW - DAY }],
-    ['a bot that searches the web itself', { bot: { ...PLAIN, web: true } }, { search: true }],
-    ['a bot that did, and may no longer', { could: { from: 1, web: NOW - DAY } }, { search: true }],
+    ['a bot whose searches are counted only since yesterday', { bot: { ...PLAIN, web: true }, could: { from: 1, webUses: { ...WEB, from: NOW - DAY } } }, { searchBefore: NOW - DAY }],
+    ['one of before they were counted', { bot: { ...PLAIN, web: true }, could: { from: 1 } }, { searchBefore: NOW }],
+    ['a bot that did, and may no longer', { could: { from: 1, web: NOW - 2 * DAY, webUses: { ...WEB, from: NOW - DAY } } }, { searchBefore: NOW - DAY }],
     ['a bot on an engine with its own tools', { bot: { ...PLAIN, engine: { kind: 'acp', command: 'hermes', args: [], preset: 'hermes' } } }, { ownTools: true }],
     ['a bot that left such an engine', { could: { from: 1, ownTools: NOW - DAY } }, { ownTools: true }],
     ['a bot whose doings are kept only since yesterday', { could: { from: NOW - DAY } }, { unknownBefore: NOW - DAY }],
     ['panes the owner handed it', { could: { from: 1, panes: NOW - DAY } }, { panes: true }],
     ['facts that do not go back 30 days', { facts: { facts: [], since: NOW - DAY } }, { cut: [{ what: 'tasks', since: NOW - DAY }] }],
     ['a ledger with lines that could not be read', { tasks: { rows: [], whole: false } }, { cut: [{ what: 'tasks' }] }],
-    ['a worker that ran again after its task was forgotten', { could: { from: 1, workers: [{ taskId: 'old', at: NOW - DAY }] } }, { tasks: [] }],
+    ['a worker that ran again after its task was forgotten', { could: { from: 1, webUses: WEB, workers: [{ taskId: 'old', at: NOW - DAY }] } }, { tasks: [] }],
     ['a push record that could not be read', { facts: { facts: [task('a', ['code'])], since: AFTER }, pushed: () => 'unknown' }, { tasks: ['code'], cut: [{ what: 'pushes' }] }],
     ['no fact log', { facts: null }, { cut: [{ what: 'tasks' }] }],
     ['approvals that could not be read', { acts: null }, { cut: [{ what: 'acts' }] }],
     ['an act outbox that could not be read', { acts: { sent: [], lostUpTo: 0, unread: true } }, { cut: [{ what: 'acts' }] }],
-    ['pushes and pull requests dropped for their number', { could: { from: 1, lostUpTo: NOW - DAY } }, { cut: [{ what: 'tasks', since: NOW - DAY }] }],
-    ['a worker that ran again and pushed, of when is not known', { could: { from: 1, workers: [{ taskId: 'old', at: NOW - DAY }] }, pushed: () => 'c'.repeat(40) }, { tasks: [], cut: [{ what: 'pushes' }] }],
-    ['a worker that ran again and had pushed long before', { could: { from: 1, workers: [{ taskId: 'old', at: NOW - DAY }] }, pushed: () => 'c'.repeat(40), pushedAt: () => AFTER - 1 }, { tasks: [] }],
+    ['pushes and pull requests dropped for their number', { could: { from: 1, webUses: WEB, lostUpTo: NOW - DAY } }, { cut: [{ what: 'tasks', since: NOW - DAY }] }],
+    ['a worker that ran again and pushed, of when is not known', { could: { from: 1, webUses: WEB, workers: [{ taskId: 'old', at: NOW - DAY }] }, pushed: () => 'c'.repeat(40) }, { tasks: [], cut: [{ what: 'pushes' }] }],
+    ['a worker that ran again and had pushed long before', { could: { from: 1, webUses: WEB, workers: [{ taskId: 'old', at: NOW - DAY }] }, pushed: () => 'c'.repeat(40), pushedAt: () => AFTER - 1 }, { tasks: [] }],
     ['a merge outbox that is not up', { merges: null }, { cut: [{ what: 'acts' }] }],
     ['requests dropped for their number', { acts: { sent: [], lostUpTo: NOW - DAY } }, { cut: [{ what: 'acts', since: NOW - DAY }] }],
     ['a guest list that was damaged', { guests: { list: [], kept: 16, since: NOW - DAY } }, { cut: [{ what: 'guests', since: NOW - DAY }] }],
@@ -107,6 +109,18 @@ describe('Nothing went out', () => {
   });
 });
 
+describe('its own searches and opened pages', () => {
+  it('are one row a day with their numbers, gone out, and no note stands once they cover the 30 days', async () => {
+    const r = await list({ bot: { ...PLAIN, web: true }, could: { from: 1, web: NOW - 1000, webUses: { from: AFTER - DAY, searches: [AFTER - 1, NOW - 2 * DAY, NOW - 3000, NOW - 1000], pages: [NOW - 2000] } } });
+    expect(r.rows).toEqual([
+      { id: expect.any(String), at: NOW - 1000, out: true, kind: 'web', searches: 2, pages: 1 },
+      { id: expect.any(String), at: NOW - 2 * DAY, out: true, kind: 'web', searches: 1, pages: 0 },
+    ]);
+    expect(r.notes).toEqual({});
+    expect((await list({ bot: { ...PLAIN, web: true } })).notes).toEqual({});
+  });
+});
+
 describe('what went out', () => {
   it('a task whose pull request wmux saw is a row with it, and no longer unknown', async () => {
     const r = await list({
@@ -119,7 +133,7 @@ describe('what went out', () => {
 
   it('a branch main pushed is a row, with no pull request seen, also of a task long forgotten', async () => {
     const pushed = (id: string) => (id === 'none' ? null : 'c'.repeat(40));
-    const r = await list({ facts: { facts: [task('a', ['code'])], since: AFTER }, could: { from: 1, workers: [{ taskId: 'a', at: NOW - 9 }, { taskId: 'old', at: NOW - 5 }, { taskId: 'older', at: AFTER - 1 }] }, pushed, pushedAt: (id) => (id === 'old' ? NOW - 6 : undefined) });
+    const r = await list({ facts: { facts: [task('a', ['code'])], since: AFTER }, could: { from: 1, webUses: WEB, workers: [{ taskId: 'a', at: NOW - 9 }, { taskId: 'old', at: NOW - 5 }, { taskId: 'older', at: AFTER - 1 }] }, pushed, pushedAt: (id) => (id === 'old' ? NOW - 6 : undefined) });
     expect(r.rows).toMatchObject([{ kind: 'act', act: 'push', at: NOW - 6, out: true }, { kind: 'task', taskId: 'a', out: true, pushed: true }]);
     expect(r.rows).toHaveLength(2);
     // What the forgotten one sent besides is not known; the code of `a` is.

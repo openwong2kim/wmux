@@ -95,12 +95,12 @@ describe('Went out', () => {
 
   it('says nothing went out only when main knows it, else one sentence and the strongest reason', async () => {
     expect(note((await mount(ok([ROWS[8]]), { out: true })).el, 'out')).toBe('nothing');
-    const m = await mount(ok([], { tasks: ['web', 'code'], search: true, unknownBefore: NOW }), { out: true });
+    const m = await mount(ok([], { tasks: ['web', 'code'], searchBefore: NOW, unknownBefore: NOW }), { out: true });
     expect(m.el.querySelectorAll('[data-bots-activity-note]')).toHaveLength(1);
     expect(note(m.el, 'out')).toBe('nothing mayTasks.web_code');
     const line = async (notes: BotActivityNotes) => note((await mount(ok([], notes), { out: true })).el, 'out');
-    expect(await line({ search: true })).toBe('nothing search');
-    expect(await line({ search: true, panes: true, cut: [{ what: 'acts' }, { what: 'keys' }] })).toBe('unread(record.acts)');
+    expect(await line({ searchBefore: NOW })).toMatch(/^nothing search\(/);
+    expect(await line({ searchBefore: NOW, panes: true, cut: [{ what: 'acts' }, { what: 'keys' }] })).toBe('unread(record.acts)');
     expect(await line({ tasks: [] })).toBe('nothing mayTasks.any');
     expect(await line({ cut: [{ what: 'keys' }] })).toBe('nothing');
     // With a row of it, only what stays unknown.
@@ -114,6 +114,13 @@ it('has a sentence for every combination of what a task worked with, in every la
   for (const words of [en, ko, pl, zh]) for (const c of all) expect((words as Record<string, string>)[`botsPage.activity.mayTasks.${c}`], c).toBeTruthy();
 });
 
+it('its searches and opened pages of a day are one row, one of them in the singular', async () => {
+  const web = (id: string, searches: number, pages: number): BotActivityRow => ({ id, at: at(1), kind: 'web', searches, pages, out: true });
+  const m = await mount(ok([web('a', 6, 3), web('b', 1, 0), web('c', 0, 1)]), { out: true });
+  expect(rowsOf(m.el).map((r) => [r.tagName, r.firstElementChild?.textContent, r.lastElementChild?.textContent?.split(' · ')[0]])).toEqual([
+    ['DIV', 'searched(6)', 'pages(3)'], ['DIV', 'searchedOne(1)', expect.not.stringContaining('pages')], ['DIV', 'pagesOne(1)', expect.not.stringContaining('pages')]]);
+});
+
 it('a branch that was pushed says so under its task, or alone', async () => {
   const m = await mount(ok([{ id: 'a', at: at(1), kind: 'task', taskId: 'x', title: 'Fix', ended: 'done', out: true, pushed: true }, { id: 'b', at: at(2), kind: 'act', act: 'push', out: true }]), { out: true });
   expect(rowsOf(m.el).map((r) => r.textContent)).toEqual([expect.stringMatching(/^task\.done\(Fix\)pushed · /), expect.stringMatching(/^act\.push\(\)/)]);
@@ -123,7 +130,7 @@ it('an empty list, a record cut short, and one that could not be read', async ()
   expect(note((await mount(ok([]))).el, 'empty')).toBe('empty(Webby)');
   const cut = (await mount(ok([], { cut: [{ what: 'tasks' }] }))).el;
   expect([note(cut, 'empty'), note(cut, 'limits')]).toEqual([null, 'unread(record.tasks)']);
-  expect(note((await mount(ok([ROWS[8]], { search: true, cut: [{ what: 'commands', since: NOW }] }))).el, 'limits')).toMatch(/^since\(record\.commands,/);
+  expect(note((await mount(ok([ROWS[8]], { searchBefore: NOW, cut: [{ what: 'commands', since: NOW }] }))).el, 'limits')).toMatch(/^since\(record\.commands,/);
   expect(note((await mount({ ok: false, error: 'x' })).el, 'failed')).toBe('failed(x)');
   expect(note((await mount(undefined)).el, 'failed')).toBe('failed()');
 });

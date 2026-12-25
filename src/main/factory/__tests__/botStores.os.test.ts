@@ -20,6 +20,7 @@ import {
   recordWorkerEnd,
   recordWorkerStart,
   recordWorkerStateChange,
+  takePage,
   takeSearch,
   workerHoursDay,
   HOUR_MS,
@@ -59,6 +60,25 @@ function newStore(): BotStore {
 }
 
 describe('BotStore', () => {
+  it('counts its own searches and pages by their times for 31 days, those it only asked about not', () => {
+    const s = newStore();
+    const r = s.create({ workspaceId: 'ws-1', name: 'Looker' });
+    if (!r.ok) throw new Error('create');
+    const change = (fn: Parameters<BotStore['mutateUsage']>[1]) => s.mutateUsage(r.bot.id, fn);
+    change((u) => { takeSearch(u, clock); takeSearch(u, clock + 1, true); takePage(u, clock + 2); });
+    expect(s.usageOf(r.bot.id).sent?.webUses).toEqual({ from: 1_000_000, searches: [1_000_000], pages: [1_000_002] });
+    clock += 31 * 24 * 3600_000 + 1;
+    change((u) => { takePage(u, clock); });
+    expect(s.usageOf(r.bot.id).sent?.webUses).toEqual({ from: 1_000_000, searches: [], pages: [1_000_002, clock] });
+    // A damaged count is whole only from now on, and a damaged list says so.
+    const start = Date.now();
+    change((u) => { u.sent = { from: 1, webUses: { from: 1, searches: ['x', 5] as never, pages: [6] }, prs: [{}] as never }; });
+    const sent = s.usageOf(r.bot.id).sent;
+    expect(sent).toMatchObject({ webUses: { searches: [5], pages: [6] } });
+    expect(sent?.webUses?.from).toBeGreaterThanOrEqual(start);
+    expect(sent?.lostUpTo).toBeGreaterThanOrEqual(start);
+  });
+
   it('keeps when a worker of each task last ran, a resume long after its task included', () => {
     const s = newStore();
     const r = s.create({ workspaceId: 'ws-1', name: 'Runner' });
@@ -85,17 +105,40 @@ describe('BotStore', () => {
     const s = newStore();
     const r = s.create({ workspaceId: 'ws-1', name: 'Mover', engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' }, repo: { repoKey: 'o/old', repoPath: '/old' } });
     if (!r.ok) throw new Error('create');
-    expect(s.usageOf(r.bot.id).sent).toEqual({ from: 1_000_000 });
+    expect(s.usageOf(r.bot.id).sent).toEqual({ from: 1_000_000, webUses: { from: 1_000_000, searches: [], pages: [] }, repo: { repo: 'github.com/o/old', from: 1_000_000 } });
     clock += 5;
     expect(s.update(r.bot.id, { engine: { kind: 'claude-sdk' }, repo: null }).ok).toBe(true);
     clock += 5;
     s.mutateUsage(r.bot.id, (u) => { takeSearch(u, clock); u.sent = { ...u.sent, prs: [{ taskId: 't', number: 7, repo: 'github.com/o/old', at: clock }] }; });
-    const kept = { from: 1_000_000, ownTools: 1_000_005, repos: [{ repo: 'github.com/o/old', until: 1_000_005 }], web: 1_000_010, prs: [{ taskId: 't', number: 7, repo: 'github.com/o/old', at: 1_000_010 }] };
+    const kept = { from: 1_000_000, ownTools: 1_000_005, repos: [{ repo: 'github.com/o/old', from: 1_000_000, until: 1_000_005 }], web: 1_000_010, webUses: { from: 1_000_000, searches: [1_000_010], pages: [] }, prs: [{ taskId: 't', number: 7, repo: 'github.com/o/old', at: 1_000_010 }] };
     expect(s.usageOf(r.bot.id).sent).toEqual(kept);
     await s.flush();
     const again = new BotStore(botsFilePath(dir), { now, platform: 'darwin' });
     again.load();
     expect(again.usageOf(r.bot.id).sent).toEqual(kept);
+  });
+
+  it('a repository is the bot\'s from when it came: none, then one; and one, none, another', async () => {
+    const s = newStore();
+    const r = s.create({ workspaceId: 'ws-1', name: 'Late' });
+    if (!r.ok) throw new Error('create');
+    const sent = () => s.usageOf(r.bot.id).sent;
+    const set = (repoKey: string | null) => { clock += 10; expect(s.update(r.bot.id, { repo: repoKey ? { repoKey, repoPath: '/r' } : null }).ok).toBe(true); };
+    expect(sent()?.repo).toBeUndefined();
+    set('o/a');
+    expect(sent()).toMatchObject({ repo: { repo: 'github.com/o/a', from: 1_000_010 } });
+    // Any other change leaves it.
+    clock += 10;
+    s.update(r.bot.id, { name: 'Later' });
+    expect(sent()?.repo).toEqual({ repo: 'github.com/o/a', from: 1_000_010 });
+    set(null);
+    set('o/b');
+    const kept = { repos: [{ repo: 'github.com/o/a', from: 1_000_010, until: 1_000_030 }], repo: { repo: 'github.com/o/b', from: 1_000_040 } };
+    expect(sent()).toMatchObject(kept);
+    await s.flush();
+    const again = new BotStore(botsFilePath(dir), { now, platform: 'darwin' });
+    again.load();
+    expect(again.usageOf(r.bot.id).sent).toMatchObject(kept);
   });
 
   it('a bot brought over from another app keeps where it came from through turn-on and a reload', async () => {

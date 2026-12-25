@@ -26,6 +26,8 @@ const listed = (words: string[]): string => new Intl.ListFormat(getLocale(), { t
 const time = (at: number): string => new Date(at).toLocaleString(getLocale(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const day = (at: number): string => new Date(at).toLocaleDateString(getLocale(), { month: 'long', day: 'numeric' });
 
+const countOf = (key: 'searched' | 'pages', count: number, t: T): string => t(`botsPage.activity.${key}${count === 1 ? 'One' : ''}`, { count });
+
 /** A row in words. Pure. */
 export function activityWords(r: BotActivityRow, t: T): string {
   switch (r.kind) {
@@ -33,6 +35,7 @@ export function activityWords(r: BotActivityRow, t: T): string {
     case 'routine': return t('botsPage.activity.routine', { title: r.title });
     case 'file': return t('botsPage.activity.file', { name: r.name });
     case 'keys': return t('botsPage.activity.keys', { names: listed([...r.keys, ...r.signIns]) });
+    case 'web': return r.searches > 0 ? countOf('searched', r.searches, t) : countOf('pages', r.pages, t);
     case 'commands': return t('botsPage.activity.commands');
     case 'guest': return t('botsPage.activity.guest', { name: r.name });
     case 'act': {
@@ -45,6 +48,7 @@ export function activityWords(r: BotActivityRow, t: T): string {
 function under(r: BotActivityRow, t: T): string {
   const more = r.kind === 'task' && r.pr ? t('botsPage.activity.opened', { subject: `#${r.pr}` })
     : r.kind === 'task' && r.pushed ? t('botsPage.activity.pushed')
+    : r.kind === 'web' && r.searches > 0 && r.pages > 0 ? countOf('pages', r.pages, t)
     : r.kind === 'keys' && r.title ? t('botsPage.activity.for', { title: r.title })
     : r.kind === 'act' ? (r.repo ?? '').replace(/^github\.com\//, '')
     : r.kind === 'file' && !r.file ? t('botsPage.activity.gone') : '';
@@ -86,7 +90,7 @@ function reason(notes: BotActivityNotes, t: T): string {
   if (notes.tasks) return t(`botsPage.activity.mayTasks.${notes.tasks.join('_') || 'any'}`);
   if (notes.unknownBefore) return t('botsPage.activity.unknownBefore', { date: day(notes.unknownBefore) });
   if (notes.panes) return t('botsPage.activity.panes');
-  return notes.search ? t('botsPage.activity.search') : '';
+  return notes.searchBefore ? t('botsPage.activity.search', { date: day(notes.searchBefore) }) : '';
 }
 
 /** The line over Went out: what is known, and at most one reason. */

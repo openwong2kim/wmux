@@ -32,6 +32,8 @@ export type BotActivityWhat =
   | { kind: 'file'; path: string; /** As it is shown. */ name: string; file?: { mediaType: string; bytes: number } }
   /** Keys, and connections whose sign-in was used, by name. */
   | { kind: 'keys'; keys: string[]; signIns: string[]; title?: string }
+  /** Its own searches and the pages it opened that day: how many, not what. */
+  | { kind: 'web'; searches: number; pages: number }
   /** It ran commands that day: how many is not known. */
   | { kind: 'commands' }
   /** Messages of the bot in a conversation a guest reads along in. */
@@ -47,9 +49,9 @@ export interface BotActivityNotes {
   /** What it could reach before this time is not known: a task did not say,
    *  or wmux did not keep it yet. */
   unknownBefore?: number;
-  /** The bot may search the web itself, or did; what it searched for is not
-   *  recorded. */
-  search?: true;
+  /** The bot may have searched the web itself before this time, when its
+   *  searches were not counted yet. */
+  searchBefore?: number;
   /** It runs on an engine with tools of its own. */
   ownTools?: true;
   /** It had panes of the owner's to write to. */
