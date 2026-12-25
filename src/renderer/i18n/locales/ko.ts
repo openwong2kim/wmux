@@ -1458,6 +1458,7 @@ export const ko = {
   'remote.hubPairedWith': '{origin}와(과) 페어링됨',
   'terminal.copyFailed': '복사 실패 — 선택 영역 유지됨',
   'terminal.imagePasteRemote': '이미지를 붙여넣지 않았습니다: 이 판은 원격 {program} 세션이고 이미지는 이 컴퓨터에 있습니다',
+  'terminal.pathNotTyped': '입력하지 않았습니다: {name}. 이 판의 셸이 이 파일 이름을 다르게 읽습니다',
   'terminal.copyPendingGesture': '눌러서 복사 마치기',
   'terminal.mouseOwnedSelectHint': '이 앱이 마우스를 사용 중 — Shift를 누른 채 드래그하면 선택됩니다',
   'terminal.mouseOwnedSelectHintMac': '이 앱이 마우스를 사용 중 — Option을 누른 채 드래그하면 선택됩니다',
