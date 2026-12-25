@@ -3363,6 +3363,7 @@ export const pl = {
   'botSecret.noKeyring': "Brak pęku kluczy (np. GNOME Keyring lub KWallet), więc wmux nie może szyfrować kluczy i ich nie zapisuje.",
   'botSecret.noEncryption': "Ten system nie daje wmux szyfrowanego magazynu, więc klucze nie są zapisywane.",
   'botSecret.loginAskedBy': "{bot} prosi o zalogowanie.",
+  'appRequest.card': "Połącz {app}",
   'appRequest.title': "{bot} chce używać {app}",
   'appRequest.what': "Workery bota {bot} mogłyby czytać to, co widać na Twoim koncie {app}. Nie dostają żadnego narzędzia, które coś zmienia, wysyła lub usuwa.",
   'appRequest.account': "Dostanie to tylko {bot}. Konto wybierasz w przeglądarce: użyte zostanie to, które jest tam zalogowane, chyba że je zmienisz.",

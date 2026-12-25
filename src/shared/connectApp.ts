@@ -85,6 +85,8 @@ export interface AppCardRequest {
 /** Where a card stands. `waiting`: Connect not pressed, or it ended without a
  *  connection (`why`). */
 export interface AppCardView {
+  /** The bot's name. */
+  bot: string;
   app: {
     id: string;
     name: string;

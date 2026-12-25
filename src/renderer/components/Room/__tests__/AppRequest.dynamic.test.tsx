@@ -11,6 +11,7 @@ import { en } from '../../../i18n/locales/en';
 import { useStore } from '../../../stores';
 import { setFactoryBotPort, type FactoryBotRow } from '../factoryPorts';
 import { OwnerRequestAnswers } from '../OwnerRequestAnswers';
+import { ownerCardText } from '../roomFormat';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const words = en as Record<string, string>;
@@ -32,7 +33,7 @@ let view: AppCardView;
 let sent: AppCardRequest[];
 beforeEach(() => {
   vi.useFakeTimers();
-  view = { app: APP, phase: 'waiting' }; sent = [];
+  view = { bot: 'Ada', app: APP, phase: 'waiting' }; sent = [];
   setFactoryBotPort({ available: true, list: async () => [profile('bot-0000000a', 'Ada'), profile('bot-0000000b', 'Ben')].map((bot) => ({ bot, status: null }) as FactoryBotRow), subscribe: () => () => undefined, act: async () => ({ ok: true }) });
   vi.stubGlobal('electronAPI', { factory: { secrets: { appCard: async (req: AppCardRequest) => { sent.push(req); return { ok: true, view }; } } } });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -41,7 +42,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); setFactoryBotPort(nu
 
 const at = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const press = async (id: string) => { await act(async () => { at(id)!.click(); }); };
-const goes = async (next: Partial<AppCardView>) => { view = { app: APP, phase: 'waiting', ...next }; await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); };
+const goes = async (next: Partial<AppCardView>) => { view = { bot: 'Ada', app: APP, phase: 'waiting', ...next }; await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); };
 const open = async () => { await act(async () => { root.render(<OwnerRequestAnswers card={card} t={t} />); }); await press('app-request-open'); };
 const dialog = () => at('app-request-dialog')?.textContent ?? '';
 const acts = () => sent.map((s) => s.act).filter((a) => a !== 'state');
@@ -53,7 +54,7 @@ describe('a card for an app', () => {
     // The bot's words come last, marked as its own, as plain text.
     expect(dialog().indexOf(t('appRequest.why', { bot: 'Ada' }))).toBeGreaterThan(dialog().indexOf(t('appRequest.account', { app: 'Notes', bot: 'Ada' })));
     expect(dialog()).toContain('to read **your** notes');
-    view = { app: APP, phase: 'sign_in' };
+    view = { bot: 'Ada', app: APP, phase: 'sign_in' };
     await press('app-request-connect');
     expect(at('app-request-step')?.textContent).toBe(t('appRequest.browser', { app: 'Notes' }));
     expect(at('app-request-cancel')).not.toBeNull();
@@ -63,7 +64,7 @@ describe('a card for an app', () => {
     expect(at('app-request-left-out')?.textContent).toBe('12 tools that may change things are left out.');
     expect(at('app-request-connection')?.textContent).toBe('Connection: notes');
     await act(async () => { (ticks[1] as HTMLElement).click(); });
-    view = { app: APP, phase: 'done' };
+    view = { bot: 'Ada', app: APP, phase: 'done' };
     await press('app-request-give');
     expect(sent.at(-1)).toEqual({ workspaceId: 'ws-1', cardId: 'c-1', act: 'give', offerId: 'app-1', tools: ['search'] });
     expect(at('app-request-dialog')).toBeNull();
@@ -71,7 +72,7 @@ describe('a card for an app', () => {
   });
 
   it('gives nothing with nothing ticked, and shows whose tools and rights they are', async () => {
-    view = { app: APP, phase: 'offer', offer: { ...OFFER, alsoFor: ['bot-0000000b'], mayChange: true, wider: ['admin'] } };
+    view = { bot: 'Ada', app: APP, phase: 'offer', offer: { ...OFFER, alsoFor: ['bot-0000000b'], mayChange: true, wider: ['admin'] } };
     await open();
     expect(dialog()).toContain('Also used by Ben.');
     expect(at('app-request-may-change')).not.toBeNull();
@@ -79,14 +80,14 @@ describe('a card for an app', () => {
     for (const x of document.querySelectorAll<HTMLElement>('[data-app-tool]')) await act(async () => { x.click(); });
     expect((at('app-request-give') as HTMLButtonElement).disabled).toBe(true);
     await goes({});
-    view = { app: APP, phase: 'offer', offer: { ...OFFER, fixed: true } };
+    view = { bot: 'Ada', app: APP, phase: 'offer', offer: { ...OFFER, fixed: true } };
     await press('app-request-not-now-dialog');
     expect(document.querySelector('[data-app-tool]')).toBeNull();
     expect((at('app-request-give') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('says before the press that an app needs a setup, and leads to the page for it', async () => {
-    view = { app: { ...APP, ownClient: true }, phase: 'waiting' };
+    view = { bot: 'Ada', app: { ...APP, ownClient: true }, phase: 'waiting' };
     await open();
     expect(at('app-request-setup')).not.toBeNull();
     expect(at('app-request-connect')).toBeNull();
@@ -96,7 +97,7 @@ describe('a card for an app', () => {
   });
 
   it('shows the addresses wmux does not know before the browser opens', async () => {
-    view = { app: APP, phase: 'confirm', consent: { id: 'x1', resource: 'https://notes.example/mcp', issuer: 'https://login.example', authorizationOrigin: 'https://auth.example' } };
+    view = { bot: 'Ada', app: APP, phase: 'confirm', consent: { id: 'x1', resource: 'https://notes.example/mcp', issuer: 'https://login.example', authorizationOrigin: 'https://auth.example' } };
     await open();
     for (const a of ['https://notes.example/mcp', 'https://login.example', 'https://auth.example']) expect(dialog()).toContain(a);
     await press('app-request-approve');
@@ -104,16 +105,21 @@ describe('a card for an app', () => {
   });
 
   it.each(['platform', 'unknown_app', 'own_client', 'review', 'has_it', 'busy', 'unavailable', 'canceled', 'not_signed_in', 'no_list', 'no_tools', 'no_offer', 'changed', 'bad_tools', 'locked'] as const)('has words for an end without a connection: %s', async (why) => {
-    view = { app: APP, phase: 'waiting', why, kept: true, signedIn: true };
+    view = { bot: 'Ada', app: APP, phase: 'waiting', why, kept: true, signedIn: true };
     await open();
     expect(at('app-request-why')?.textContent).toBe(t(`appRequest.why.${why}`, { app: 'Notes', bot: 'Ada' }));
     expect(at('app-request-kept')).not.toBeNull();
     expect(dialog()).toContain(t('appRequest.accountThere', { app: 'Notes', bot: 'Ada' }));
   });
 
+  it('words the card itself in the reader\'s language, and leaves the bot\'s reason alone', () => {
+    expect(ownerCardText(card, [], undefined, (k, v) => `${k} ${v?.app}`)).toEqual({ title: 'appRequest.card Notes', body: 'to read **your** notes' });
+    expect(ownerCardText({ ...card, title: 'Log in to example.com' }, [], undefined, (k) => k).title).toBe('Log in to example.com');
+  });
+
   it('Not now answers from the card itself', async () => {
     await act(async () => { root.render(<OwnerRequestAnswers card={card} t={t} />); });
-    view = { app: APP, phase: 'done' };
+    view = { bot: 'Ada', app: APP, phase: 'done' };
     await press('app-request-not-now');
     expect(acts()).toEqual(['decline']);
     expect(host.querySelector('[data-card-answers]')).toBeNull();

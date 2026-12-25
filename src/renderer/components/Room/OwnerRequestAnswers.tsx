@@ -46,7 +46,7 @@ export function secretErrorText(r: { code: string; message: string }, t: T): str
   return r.message;
 }
 
-export function useBotName(card: RoomCard, t: T): string {
+function useBotName(card: RoomCard, t: T): string {
   const bots = useFactoryBots(null);
   const id = card.actor.kind === 'bot' ? card.actor.botId : '';
   return bots.find((b) => b.bot.id === id)?.bot.name || t('botSecret.unknownBot');
@@ -277,7 +277,7 @@ export function LoginRequestDialog({ card, t, onClose, port = getBotSecretPort()
     primary = opened
       ? <Button variant="primary" size="md" disabled={busy} data-testid="login-request-done" onClick={() => void check(true)}>{t('botSecret.loginDone')}</Button>
       : <Button variant="primary" size="md" data-testid="login-request-open" onClick={() => { openUrlInBrowserPane(url); setOpened(true); }}>{t('botSecret.loginOpen')}</Button>;
-  } else if (service === 'claude') {
+  } else if (service && service !== 'website' && service !== 'app') {
     // Claude Code (the remaining service).
     body = (
       <>

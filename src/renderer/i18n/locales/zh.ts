@@ -3537,6 +3537,7 @@ export const zh = {
   'botSecret.noKeyring': "没有可用的密钥环（如 GNOME Keyring 或 KWallet），wmux 无法加密密钥，因此不会保存。",
   'botSecret.noEncryption': "此系统没有可供 wmux 使用的加密存储，因此不会保存密钥。",
   'botSecret.loginAskedBy': "{bot} 请你登录。",
+  'appRequest.card': "请求连接 {app}",
   'appRequest.title': "{bot} 想使用 {app}",
   'appRequest.what': "{bot} 的工作进程将可以读取你的 {app} 账户能看到的内容。不会给它任何能更改、发送或删除内容的工具。",
   'appRequest.account': "只有 {bot} 能使用。账户在浏览器中选择：如不更改，则使用浏览器中已登录的账户。",

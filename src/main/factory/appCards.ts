@@ -29,7 +29,7 @@ export const APP_CARD_LIMITS = { OPEN_PER_BOT: 3 } as const;
 export interface AppCardDeps {
   writer: () => Pick<RoomWriter, 'get' | 'find' | 'openCards' | 'setState' | 'append'> | null;
   apps: () => Pick<ConnectApp, 'connect' | 'approve' | 'cancel' | 'give' | 'progress' | 'signedIn' | 'works'> | null;
-  bot: (botId: string) => Pick<BotProfile, 'enabled' | 'template' | 'role' | 'budget'> | null;
+  bot: (botId: string) => Pick<BotProfile, 'name' | 'enabled' | 'template' | 'role' | 'budget'> | null;
   /** The bot's connections now (connectorsForBot). */
   connectors: (botId: string) => readonly Connector[];
   /** The running turn is the owner's own, and clean (runningWakeAttended). */
@@ -152,15 +152,16 @@ export class AppCards {
 
   private view(card: RoomCard, service: ConnectorService, fixed?: Pick<AppCardView, 'phase'>): AppCardAnswer {
     const app = { id: service.id, name: service.name, ...(service.setup !== 'oauth' ? { ownClient: true as const } : {}), ...(!service.readScopes ? { broad: true as const } : {}) };
-    if (fixed) return { ok: true, view: { app, ...fixed } };
-    const run = this.runs.get(card.id);
     const botId = card.actor.kind === 'bot' ? card.actor.botId : '';
+    const bot = this.deps.bot(botId)?.name ?? '';
+    if (fixed) return { ok: true, view: { bot, app, ...fixed } };
+    const run = this.runs.get(card.id);
     const progress = run?.connecting ? this.deps.apps()?.progress(botId, service.id) : null;
-    if (progress) return { ok: true, view: { app, phase: progress.phase, ...(progress.consent ? { consent: progress.consent } : {}) } };
+    if (progress) return { ok: true, view: { bot, app, phase: progress.phase, ...(progress.consent ? { consent: progress.consent } : {}) } };
     // Waiting for a canceled one to stop.
-    if (run?.connecting) return { ok: true, view: { app, phase: 'tools' } };
-    if (run?.offer) return { ok: true, view: { app, phase: 'offer', offer: run.offer } };
-    return { ok: true, view: { app, phase: 'waiting', ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}), ...(run?.kept ? { kept: true as const } : {}) } };
+    if (run?.connecting) return { ok: true, view: { bot, app, phase: 'tools' } };
+    if (run?.offer) return { ok: true, view: { bot, app, phase: 'offer', offer: run.offer } };
+    return { ok: true, view: { bot, app, phase: 'waiting', ...(this.deps.apps()?.signedIn(botId, service.id) ? { signedIn: true as const } : {}), ...(run?.why ? { why: run.why } : {}), ...(run?.kept ? { kept: true as const } : {}) } };
   }
 
   /** Stop what runs for a card. Its sign-in may just have been made: then the

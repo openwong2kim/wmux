@@ -17,7 +17,7 @@ import Checkbox from '../ui/Checkbox';
 import { CONNECTORS_ROW } from '../Plugins/connectorsRow';
 import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
-import { Detail, useBotName } from './OwnerRequestAnswers';
+import { Detail } from './OwnerRequestAnswers';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 type Press = (act: AppCardRequest['act'], more?: Pick<AppCardRequest, 'consentId' | 'offerId' | 'tools'>) => Promise<AppCardView | null>;
@@ -101,7 +101,7 @@ function OfferList({ offer, off, setOff, app, bot, t }: { offer: AppOffer; off: 
 }
 
 export function AppRequestDialog({ card, view, error, press, t, onClose }: { card: RoomCard; view: AppCardView; error: string | null; press: Press; t: T; onClose: () => void }): React.ReactElement {
-  const bot = useBotName(card, t);
+  const { bot } = view;
   const app = view.app.name;
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);

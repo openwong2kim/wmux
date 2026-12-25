@@ -2803,6 +2803,7 @@ export const ko = {
   'botSecret.noKeyring': "키링(GNOME Keyring, KWallet 등)이 없어 wmux가 키를 암호화할 수 없으므로 저장하지 않습니다.",
   'botSecret.noEncryption': "이 시스템에는 wmux가 쓸 암호화 저장소가 없어 키를 저장하지 않습니다.",
   'botSecret.loginAskedBy': "{bot}이(가) 로그인을 요청했습니다.",
+  'appRequest.card': "{app} 연결 요청",
   'appRequest.title': "{bot} 봇이 {app} 사용을 요청합니다",
   'appRequest.what': "{bot} 봇의 워커가 {app} 계정에서 보이는 내용을 읽을 수 있게 됩니다. 무언가를 변경하거나 보내거나 삭제하는 도구는 주지 않습니다.",
   'appRequest.account': "{bot} 봇만 쓸 수 있습니다. 계정은 브라우저에서 고릅니다. 바꾸지 않으면 브라우저에 로그인된 계정을 씁니다.",

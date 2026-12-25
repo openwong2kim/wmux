@@ -405,6 +405,13 @@ export function skillCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t
   return { title: t(m[1] === 'Add' ? 'room.approval.skill.addTitle' : 'room.approval.skill.updateTitle', { skill: m[2], version: m[3] }), body: lines.join('\n') };
 }
 
+/** The card of a bot that asks for an app: main's title (botSecret.rpc.ts
+ *  requestApp) in the reader's language, the bot's reason as it wrote it. */
+function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  const m = card.kind === 'login_request' ? /^Connect (.+)$/.exec(card.title) : null;
+  return m ? { title: t('appRequest.card', { app: m[1] }), body: card.body ?? '' } : null;
+}
+
 /** A card's title and body as the owner reads them: a factory system card
  *  in the reader's language (`t`, noticeText; a skill's approval card's own
  *  words too), a routine's schedule (not the
@@ -412,7 +419,7 @@ export function skillCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t
  *  role tag after a bot's name in what main wrote, and in a bot's own words
  *  the ids it cites shown as what they stand for (`labels`). Pure. */
 export function ownerCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, botNames: readonly string[], labels?: IdLabels, t?: T): { title: string; body: string } {
-  const worded = t ? noticeText(card, t) ?? skillCardText(card, t) : null;
+  const worded = t ? noticeText(card, t) ?? skillCardText(card, t) ?? appCardText(card, t) : null;
   let title = worded?.title ?? card.title;
   let body = (worded?.body ?? card.body ?? '').trim();
   if (card.kind === 'routine') body = routineCardBody(body);

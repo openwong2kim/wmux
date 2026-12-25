@@ -46,7 +46,7 @@ beforeEach(() => {
       signedIn: () => signedIn, works: () => works,
       progress: () => ({ phase: 'sign_in' as const }), approve: () => undefined, cancel: (b, s) => { canceled.push(`${b} ${s}`); }, give: () => given,
     }),
-    bot: () => ({ enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
+    bot: () => ({ name: 'Ada', enabled: true, template: 'custom', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }),
     connectors: () => [], attended: () => true, tainted: () => false, signedIn: () => false, ownerCard: () => undefined,
     locked: () => false, sandbox: async () => ({ ok: true }), notice: (n) => { notices.push(n); },
     services: [service('notes', 'Notes'), service('tasks', 'Tasks'), service('files', 'Files'), service('plans', 'Plans'), service('mail', 'Mail', 'google')],
@@ -79,8 +79,8 @@ describe('who may ask', () => {
   it.each([
     ['an app that is not on the list', 'nowhere', {}, /^app is one of: notes, tasks, files, plans, mail$/],
     ['Windows', 'notes', { platform: 'win32' }, /Windows/],
-    ['a researcher', 'notes', { bot: () => ({ enabled: true, template: 'researcher', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }) }, /researcher/],
-    ['a bot that may start no workers', 'notes', { bot: () => ({ enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } }) }, /worker limit is 0/],
+    ['a researcher', 'notes', { bot: () => ({ name: 'Ada', enabled: true, template: 'researcher', role: 'lead', budget: DEFAULT_BOT_BUDGETS.lead }) }, /researcher/],
+    ['a bot that may start no workers', 'notes', { bot: () => ({ name: 'Ada', enabled: true, template: 'custom', role: 'lead', budget: { ...DEFAULT_BOT_BUDGETS.lead, maxConcurrentWorkers: 0 } }) }, /worker limit is 0/],
     ['a turn nobody is there for', 'notes', { attended: () => false }, /only in a turn the owner started/],
     ['a conversation with outside text', 'notes', { tainted: () => true, attended: () => false }, /new conversation/],
     ['a conversation with signed-in data', 'notes', { signedIn: () => true, attended: () => false }, /new conversation/],
@@ -143,7 +143,7 @@ describe('the owner\'s answer', () => {
     act(id, 'cancel');
     answer({ ok: true, offer: OFFER }); await settled();
     // What a canceled try brings is not offered.
-    expect(act(id, 'state')).toEqual({ app: { id: 'notes', name: 'Notes', broad: true }, phase: 'waiting' });
+    expect(act(id, 'state')).toEqual({ bot: 'Ada', app: { id: 'notes', name: 'Notes', broad: true }, phase: 'waiting' });
     act(id, 'connect'); await settled(); answer({ ok: true, offer: OFFER }); await settled();
     given = { ok: false, code: 'bad_tools' };
     expect(act(id, 'give', { offerId: 'app-1', tools: [] }).phase).toBe('offer');

@@ -3418,6 +3418,7 @@ export const en = {
   'botSecret.noKeyring': "No keyring (such as GNOME Keyring or KWallet) is available, so wmux cannot encrypt keys and does not save them.",
   'botSecret.noEncryption': "This system offers wmux no encrypted storage, so keys are not saved.",
   'botSecret.loginAskedBy': "{bot} asked you to log in.",
+  'appRequest.card': "Connect {app}",
   'appRequest.title': "{bot} wants to use {app}",
   'appRequest.what': "{bot}'s workers could read what your {app} account shows them. They get no tool that changes, sends or deletes anything.",
   'appRequest.account': "Only {bot} gets it. You choose the account in your browser: the one signed in there is used unless you change it.",
