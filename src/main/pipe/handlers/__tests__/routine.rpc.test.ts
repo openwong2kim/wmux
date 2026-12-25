@@ -111,7 +111,7 @@ describe('a routine that reads apps', () => {
     startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
     noteFoldersShown(A, ['/v/Bills']);
     const saver = rig();
-    expect(await saver.call(ROUTINE_RPC.set, params, bot)).toMatchObject({ ok: true });
+    expect(await saver.call(ROUTINE_RPC.set, { ...params, title: 'Due dates', prompt: 'Which bill is due, as the folder says?' }, bot)).toMatchObject({ ok: true });
     // A new one, which reads that routine and no folder.
     startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
     expect(await saver.call(ROUTINE_RPC.list, {}, bot)).toMatchObject({ ok: true });
