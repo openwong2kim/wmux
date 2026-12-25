@@ -552,6 +552,9 @@ describe('BotRuntime', () => {
     // The plain one marks the bot's own, as before.
     expect(r.queue.running(id)?.id).toBe(plain.id);
     expect(r.runtime.currentRoutineRun(id)).toBeNull();
+    // A card written now says which run it belongs to; one of the bot's own work says none.
+    expect(r.runtime.cardRoutineRun(plain)).toBeNull();
+    expect(r.runtime.cardRoutineRun(mine)).toEqual({ ...tasks.news, title: 'Morning news' });
     expect(conversationNoted(id, 'noSearch')).toBe(false);
     expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Morning news');
     await end();

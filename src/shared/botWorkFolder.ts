@@ -54,6 +54,12 @@ export const BOT_WORK_FOLDER_IPC = {
   chooseRoot: 'factory:work-folder:choose-root',
   /** Back to the default place. */
   resetRoot: 'factory:work-folder:reset-root',
+  /** The files the bot made (shared/botFilesList.ts BotFilesListRequest → BotFilesList), */
+  files: 'factory:work-folder:files',
+  /** one of them (BotFileRequest → BotFileReadResult), */
+  fileRead: 'factory:work-folder:file-read',
+  /** and a file of the folder shown in Finder or Explorer (BotFileRequest). */
+  fileReveal: 'factory:work-folder:file-reveal',
 } as const;
 
 /** The owner's version of a file, kept before a bot changed it. */

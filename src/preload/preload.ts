@@ -2001,6 +2001,9 @@ const electronAPI = {
       root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
       resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      files: (req: import('../shared/botFilesList').BotFilesListRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.files, req) as Promise<import('../shared/botFilesList').BotFilesList>,
+      fileRead: (req: import('../shared/botFilesList').BotFileRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.fileRead, req) as Promise<import('../shared/botFilesList').BotFileReadResult>,
+      fileReveal: (req: import('../shared/botFilesList').BotFileRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.fileReveal, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
     },
     // Proposed changes in connected folders (renderer/components/Room/FolderChange.tsx).
     folderChange: {

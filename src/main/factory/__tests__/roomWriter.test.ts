@@ -4,7 +4,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
 import type { Fact, FactKind } from '../../../shared/facts';
-import { ROOM_LIMITS, type RoomCard } from '../../../shared/room';
+import { ROOM_LIMITS, cardForBot, type RoomCard } from '../../../shared/room';
 import { STOPPED_BY_OWNER } from '../factoryStop';
 import {
   RoomWriter,
@@ -14,6 +14,7 @@ import {
   sanitizeRefs,
   setFactGuestProbe,
   setGuestTurnProbe,
+  setRoutineRunProbe,
   expectGuestProbes,
   systemCardForFact,
   writeFactCards,
@@ -663,5 +664,30 @@ describe('RoomWriter — external guests\' cards', () => {
     expect(w.read('ws', { sinceSeq: 1, limit: 1 })).toMatchObject({ cards: [{ title: 'three' }], hasMore: false });
     expect(w.find('ws', (c) => c.kind === 'guest')).toBeNull();
     expect(w.find('ws', (c) => c.kind === 'guest', { guests: true })?.title).toBe('External guest: G');
+  });
+});
+
+describe('a routine\'s run on a bot\'s card', () => {
+  const run = { routineId: 'r1', wakeId: 'wake-1', title: 'Morning\nreport' };
+  const asBot = { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000000a' } as const;
+  afterEach(() => setRoutineRunProbe(null));
+
+  it('comes from the turn main runs, stays over a restart, and is no one else\'s to set', () => {
+    setRoutineRunProbe((botId) => (botId === asBot.botId ? run : null));
+    const w = writer();
+    const card = w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'All quiet', body: 'nothing new' });
+    expect(card?.routineRun).toEqual({ ...run, title: 'Morning report' });
+    expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: { ...asBot, botId: 'bot-0000000b' }, title: 'x' })).not.toHaveProperty('routineRun');
+    // A post that began earlier brings the run it began in; the owner's card never has one.
+    expect(w.append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'x', routineRun: null })).not.toHaveProperty('routineRun');
+    expect(w.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'x', routineRun: run })).not.toHaveProperty('routineRun');
+    expect(w.append({ workspaceId: 'ws1', kind: 'fact', actor: SYS, title: 'x' })).not.toHaveProperty('routineRun');
+    expect(writer().get('ws1', card!.id)?.routineRun).toEqual({ ...run, title: 'Morning report' });
+    expect(cardForBot(card!)).not.toHaveProperty('routineRun');
+  });
+
+  it('a probe that fails leaves the card as it is', () => {
+    setRoutineRunProbe(() => { throw new Error('no'); });
+    expect(writer().append({ workspaceId: 'ws1', kind: 'status', actor: asBot, title: 'x' })).not.toHaveProperty('routineRun');
   });
 });

@@ -49,6 +49,7 @@ import {
   taskOriginThread,
   type CardKind,
   type CardNotice,
+  type CardRoutineRun,
   type RoomCard,
   type RoomSearchHit,
   type ThreadId,
@@ -265,6 +266,31 @@ export function setGuestTurnProbe(probe: ((botId: string) => boolean) | null): v
  *  (false without one). */
 export function isGuestSourcedTurn(botId: string): boolean {
   return guestSourcedTurn({ kind: 'bot', workspaceId: '', botId });
+}
+
+/** The routine's run a bot's running turn belongs to; set by the taint module.
+ *  Its cards then say so (RoomCard.routineRun). */
+let routineRunProbe: ((botId: string) => CardRoutineRun | null) | null = null;
+
+export function setRoutineRunProbe(probe: ((botId: string) => CardRoutineRun | null) | null): void {
+  routineRunProbe = probe;
+}
+
+/** The routine's run bot `botId`'s turn belongs to now, as the probe says. */
+export function routineRunNow(botId: string): CardRoutineRun | undefined {
+  try {
+    return sanitizeRoutineRun(redactStoredSecretsDeep(routineRunProbe?.(botId)));
+  } catch {
+    return undefined;
+  }
+}
+
+/** RoomCard.routineRun, or undefined. */
+function sanitizeRoutineRun(value: unknown): CardRoutineRun | undefined {
+  const v = value && typeof value === 'object' ? (value as Partial<CardRoutineRun>) : {};
+  const title = oneLine(v.title, ROOM_LIMITS.TITLE_MAX);
+  if (typeof v.routineId !== 'string' || !v.routineId || v.routineId.length > 80 || typeof v.wakeId !== 'string' || !v.wakeId || v.wakeId.length > 200 || !title) return undefined;
+  return { routineId: v.routineId, wakeId: v.wakeId, title };
 }
 
 /** Whether a fact is not known clean of a guest's words (wakeTaint.ts
@@ -560,6 +586,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
   if (c.kind === 'guest' && !guest) return null;
   const reactions = sanitizeReactions(c.reactions, (id) => BOT_ID_RE.test(id));
   const marks = sanitizeCardMarks(c.marks);
+  const routineRun = actor.kind === 'bot' ? sanitizeRoutineRun(c.routineRun) : undefined;
   return {
     version: 1,
     id: c.id,
@@ -589,6 +616,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
     ...(marks ? { marks } : {}),
+    ...(routineRun ? { routineRun } : {}),
   };
 }
 
@@ -664,6 +692,9 @@ export interface RoomCardInput {
   /** RoomCard.marks of the bot's words this card repeats, or null when they
    *  had none. Absent on a bot's card: its live conversation's. */
   marks?: CardMarks | null;
+  /** RoomCard.routineRun as it was when the post began, or null when there
+   *  was none. Absent on a bot's card: its running turn's. */
+  routineRun?: CardRoutineRun | null;
 }
 
 /** A post from a bot or the owner: idempotent by clientPostId, and a replyTo
@@ -909,6 +940,7 @@ export class RoomWriter {
     // A system card derived from a guest-sourced item passes its origin too.
     const fromGuestTurn = input.origin === 'guest' || (input.origin === undefined && actor.kind === 'bot' && guestSourcedTurn(actor));
     const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
+    const routineRun = actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -937,6 +969,7 @@ export class RoomWriter {
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
       ...(marks ? { marks } : {}),
+      ...(routineRun ? { routineRun } : {}),
       ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
       ...(extra?.clientPostId ? { clientPostId: extra.clientPostId } : {}),
     };

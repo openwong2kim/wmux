@@ -1359,7 +1359,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   window. A drag moves a guide and applies the width on release, so the
   terminal is resized once. A bot worker's launch line clears the screen
   before it runs, so the panel starts at the agent's own screen. Under a 720px chat area the panel covers the chat until Close.
-  One side panel at a time: a worker's, a thread's or the bot's Work.
+  One side panel at a time: a worker's, a thread's, or the bot's Work or
+  Files.
   A file a bot attached opens in that side panel from its chip (44px header:
   the name, "· its size", Save a copy, Close). An HTML file opens as Preview,
   the same Preview / Code control in the header before Save a copy, the page
@@ -1411,6 +1412,22 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   (waiting or stale); a snoozed one shows Unsnooze. A move refused because
   the item changed meanwhile reads the list again and says so in one
   muted line. Read on open and on every bot event.
+- **Files (2026-12-25):** what a bot made, in one list in the same side
+  panel, opened by a **Files** text button beside Work. The panel's head
+  holds a segmented control, **Items | Files**, in the title's place (an
+  item's detail and a file keep their Back and title). In a chat
+  column under 560px (a side panel open, or a narrow window) one of the two
+  buttons stays: Work, or Files while the files show; the control leads to
+  the other. A removed bot has Files alone. Under the head a 28px filter (name or
+  folder), then groups: Today, Yesterday, Last 7 days, then by month (12px/500
+  `--text-sub`, no counts). A row: the file glyph, the name in 13px, the size
+  muted at the right; under it in 11px muted where it is ("In the chat", "In a
+  group chat", "In its folder", "In <folder>", "Report") and when. A
+  routine's report that is a message shows under its routine's name. A row
+  opens the file in the panel's place with a back chevron; a file of the
+  bot's folder has **Show in folder** where a message's file has Save a copy.
+  A last muted line says how far back it goes. No count or dot on either
+  button: nothing here waits for the owner. Not on the phone.
 - **Work items in the chat (owner decision 2026-12-22):** each item also
   shows in the bot's 1:1 as one card at the time the bot added it, drawn as
   the item stands now, so a change updates the same card in place and adds
