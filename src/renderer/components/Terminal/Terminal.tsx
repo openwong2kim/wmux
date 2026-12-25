@@ -271,11 +271,14 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
   // from the message because it is what decides whether a second action exists,
   // and the message is agent/distro text that must never be parsed for it.
   const [recoveryCwdMissing, setRecoveryCwdMissing] = useState(false);
+  /** Its drive does not answer: useTerminal tries again until it does. */
+  const [recoveryDriveSilent, setRecoveryDriveSilent] = useState(false);
   const [retryingRecovery, setRetryingRecovery] = useState(false);
   useEffect(() => { setRecoveryError(null); setRecoveryCwdMissing(false); }, [ptyId]);
-  const handleRecoveryError = useCallback((message: string | null, info?: { cwdMissing?: boolean }) => {
+  const handleRecoveryError = useCallback((message: string | null, info?: { cwdMissing?: boolean; driveSilent?: boolean }) => {
     setRecoveryError(message);
     setRecoveryCwdMissing(message !== null && info?.cwdMissing === true);
+    setRecoveryDriveSilent(info?.driveSilent === true);
   }, []);
   const retryRecovery = async () => {
     if (!ptyId || retryingRecovery) return;
@@ -534,7 +537,7 @@ export default function TerminalComponent({ chatView = false, ptyId: externalPty
       {recoveryError && (
         <div role="alert" className="absolute inset-x-2 top-2 z-20 rounded border border-[var(--border)] bg-[var(--bg-base)] p-3 text-sm text-[var(--text-primary)]">
           <p className="break-words">{recoveryError}</p>
-          <p className="mt-1 text-[var(--text-muted)]">Your session and saved scrollback are retained.</p>
+          <p className="mt-1 text-[var(--text-muted)]">Your session and saved scrollback are retained.{recoveryDriveSilent && ' This pane starts by itself once the drive answers.'}</p>
           {/* Two neutral actions, never an accent one: the banner is already an
               alert, and a filled warm button here would spend the surface's one
               primary on the riskier of the two (DESIGN.md — amber diet, one

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { heldReconnectAnswer, promoteOutcome, promoteStartedSession, recoversInBackground, suspendedReconnectAction } from '../suspendedSession';
+import { failedStart, heldReconnectAnswer, promoteOutcome, promoteStartedSession, recoversInBackground, suspendedReconnectAction } from '../suspendedSession';
 import { recoversInBackground as daemonRecoversInBackground } from '../../daemon/recoverySelector';
 
 // #2398 — one predicate decides which suspended sessions start on their own:
@@ -69,5 +69,13 @@ describe('pty:reconnect on the promote answer', () => {
     expect(heldReconnectAnswer({})).toEqual({ success: false, deferred: true });
     expect(heldReconnectAnswer({ resumeAgent: 'claude', resumeBinding: binding }))
       .toEqual({ success: false, deferred: true, resumeAgent: 'claude', resumeBinding: binding });
+  });
+});
+
+describe('failedStart', () => {
+  it('offers the home folder where the pane\'s own cannot be entered, and another try by itself for a silent drive', () => {
+    expect(failedStart({ code: 'CWD_MISSING' })).toEqual({ cwdMissing: true });
+    expect(failedStart({ code: 'DRIVE_SILENT' })).toEqual({ cwdMissing: true, driveSilent: true });
+    for (const error of [{ code: 'SPAWN_FAILED' }, {}, undefined]) expect(failedStart(error)).toEqual({ cwdMissing: false });
   });
 });

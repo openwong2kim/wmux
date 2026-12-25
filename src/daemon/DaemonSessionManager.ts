@@ -45,6 +45,7 @@ import { getWindowsDefaultShell, resolveBareShellName, resolveLaunchableWindowsE
 import { ENV_KEYS } from '../shared/constants';
 import { containsControlChars } from '../shared/cwdShape';
 import { createDefaultConfig } from './config';
+import { PaneDriveSilent } from './paneDrive';
 import { ringBytes } from './ringLimits';
 import { getProcessCreatedAtFt, getProcessStartTime, isPhantomExit, isPidAlive } from './phantomExit';
 import { kernelStartOf } from '../shared/processStartTime';
@@ -412,6 +413,16 @@ export class DaemonSessionManager extends EventEmitter {
     this.claudeFileSend = fn;
   }
 
+  /**
+   * Whether the drive of the folder a pane starts in answers (paneDrive.ts).
+   * Injected by daemon/index.ts; asked before every start. Default: it does.
+   */
+  private driveAnswers: (pane: { cmd: string; cwd: string }) => Promise<boolean> = async () => true;
+
+  setDriveAnswers(fn: (pane: { cmd: string; cwd: string }) => Promise<boolean>): void {
+    this.driveAnswers = fn;
+  }
+
   private spawnCwdRefusalOf(prepared: PreparedSpawn): string | null {
     return this.spawnCwdRefusal(prepared.cwd, prepared.params.wslTarget ? { wslTarget: prepared.params.wslTarget } : {});
   }
@@ -608,15 +619,17 @@ export class DaemonSessionManager extends EventEmitter {
   async createSessionAsync(params: Parameters<DaemonSessionManager['prepareSpawn']>[0]): Promise<DaemonSession> {
     const cmd = this.resolveShellPath(params.cmd) || this.getDefaultShell();
     if (this.pendingCreates.has(params.id)) throw new Error(`Session '${params.id}' creation is already pending`);
-    // Every create now has an await (a WSL cwd probe, and on Windows the
-    // ConPTY pid), so every create can be cancelled by destroySession while
-    // it is pending.
+    // Every create now has an await (a WSL cwd probe, the drive of the cwd, and
+    // on Windows the ConPTY pid), so every create can be cancelled by
+    // destroySession while it is pending.
     const token = Symbol(params.id);
     this.pendingCreates.set(params.id, token);
     try {
       const wsl = isWslShell(cmd)
         ? await resolveWslCwd(cmd, params.cwd, params.wslTarget, undefined, params.args)
         : undefined;
+      if (params.cwd && !(await this.driveAnswers({ cmd, cwd: params.cwd }))) throw new PaneDriveSilent(params.cwd);
+      await params.beforeSpawn?.();
       if (this.pendingCreates.get(params.id) !== token) throw new Error('Session creation cancelled');
       const prepared = this.prepareSpawn({ ...params, cmd }, wsl);
       const cwdRefusal = this.spawnCwdRefusalOf(prepared);
@@ -773,6 +786,8 @@ export class DaemonSessionManager extends EventEmitter {
     paneAccount?: { vendor: PaneAccountVendor };
     /** Created through the web API: the longer detached retention applies. */
     remoteDurable?: true;
+    /** The caller's last check, made right before the spawn. Throws to refuse it. */
+    beforeSpawn?: () => Promise<void>;
     /**
      * X8 supervision policy + sticky status. Fresh creates pass
      * status:'armed'; recovery replays the persisted value so a

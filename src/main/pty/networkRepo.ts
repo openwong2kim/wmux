@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { containsControlChars, isUncOrDevicePath } from '../../shared/cwdShape';
 import { askInTurn, SilentDrive } from '../../shared/driveLanes';
@@ -30,9 +31,50 @@ export async function networkRepoRefusal(startDir: string): Promise<RepoRefusal 
   return found === 'none' || found === 'here' ? null : found;
 }
 
+/** What a drive gets that has to start up, or to connect, first. For something that waits alone, with nothing else held up. */
+export const DRIVE_PATIENCE_MS = 30_000;
+/** How soon it is asked again meanwhile, and how soon where the wait has no end. */
+const AGAIN_MS = 250;
+const AGAIN_LONG_MS = 5_000;
+/** What a look fails with where the drive does answer. */
+const OF_THE_FOLDER = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 'ENAMETOOLONG', 'EINVAL']);
+
+/**
+ * Whether the drive `dir` is really on answers, asked off this thread. It comes
+ * before wmux looks at a folder directly, or starts a program in it: both hold
+ * this thread up for as long as the drive is silent. True for a folder that is
+ * not there, or may not be read, as well; and for a network address, which is
+ * not asked about. A drive that does not answer, or cannot be reached, is asked
+ * again for `patience` milliseconds, or for as long as that says so.
+ */
+export async function folderAnswers(dir: string, patience: number | (() => boolean) = 0): Promise<boolean> {
+  if (process.platform !== 'win32' || isUncOrDevicePath(dir)) return true;
+  const end = typeof patience === 'number' ? Date.now() + patience : 0;
+  const goesOn = typeof patience === 'number' ? () => Date.now() < end : patience;
+  for (;;) {
+    const answers = await withoutLinks(path.resolve(dir))
+      .then((at) => askInTurn(driveOf(at), () => fs.promises.stat(at)))
+      .then(() => true, (err: NodeJS.ErrnoException) => OF_THE_FOLDER.has(err.code ?? ''));
+    if (answers) return true;
+    if (!goesOn()) return false;
+    await new Promise((resolve) => setTimeout(resolve, end ? AGAIN_MS : AGAIN_LONG_MS));
+  }
+}
+
+/** The drive or share a path is on. */
+const driveOf = (at: string): string => path.parse(at).root.toLowerCase();
+
+/** The questions of the looks that are under way. Looks at once share the ones about the folders above. */
+const asking = new Map<string, Promise<ProbeAnswer>>();
+
 /** Asked in the lane of the drive or share the path is on. */
-const ask = (probe: Probe): Promise<ProbeAnswer> =>
-  askInTurn(path.parse(probe.path).root.toLowerCase(), () => answerAsync(probe));
+const ask = (probe: Probe): Promise<ProbeAnswer> => {
+  const what = `${probe.op} ${probe.path}`;
+  const answer = asking.get(what)
+    ?? askInTurn(driveOf(probe.path), () => answerAsync(probe)).finally(() => { asking.delete(what); });
+  asking.set(what, answer);
+  return answer;
+};
 
 /** From `startDir` up, through the folders it is really in, as far as git goes. */
 async function lookUp(startDir: string): Promise<Found> {
@@ -59,7 +101,7 @@ export async function withoutLinks(dir: string): Promise<string> {
     }
     if (to === null) return dir;
   }
-  throw new Error('too many links');
+  throw Object.assign(new Error('too many links'), { code: 'ELOOP' });
 }
 
 /** From this length of a folder's path on, git does not see all files of a repository in it, and may go on up. */

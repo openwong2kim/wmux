@@ -244,6 +244,7 @@ import { runWslAccountCopy } from './wslAccountCopy';
 import { CommandStartAgentProbe } from './commandStartAgentProbe';
 import { resolveCanonicalAgentIdentity, detectorSuppressedBy, reportedAgentName, provesLiveAgent, type CanonicalAgentIdentity, recordPaneIdentity } from './canonicalAgent';
 import { inspectLaunchPresence } from './launchPresence';
+import { PaneDriveSilent, paneDriveAnswers } from './paneDrive';
 import { promptLineState } from '../shared/promptLineState';
 import { parseWriteExpectation, writeIfUnchanged } from './writeIfUnchanged';
 import { Watchdog } from './Watchdog';
@@ -2609,6 +2610,22 @@ async function recoverSessions(
       continue;
     }
 
+    // A look at its folder, or a start in it, would hold every pane up for as
+    // long as the drive is silent. The pane waits instead, as a WSL one does,
+    // with its folder and its conversation.
+    const keepForDrive = (): void => {
+      session.bufferDumpPath ??= stateWriter.getBufferDumpPath(session.id);
+      session.state = 'suspended';
+      sessionManager.keepPendingRecovery(session, session.recoveryError);
+      log('warn', `[recovery] ${session.id}: the drive of ${JSON.stringify(session.cwd)} does not answer; kept until it does`);
+      changed = true;
+    };
+    if (!(await paneDriveAnswers(session))) {
+      await leftoverShells.get(session.id);
+      keepForDrive();
+      continue;
+    }
+
     if (session.state === 'suspended' && session.bufferDumpPath) {
       // Attempt to recover suspended session
       try {
@@ -2719,6 +2736,10 @@ async function recoverSessions(
         changed = true;
         log('info', `Recovered session ${session.id} in ${cwd}`);
       } catch (err) {
+        if (err instanceof PaneDriveSilent) {
+          keepForDrive();
+          continue;
+        }
         log('error', `Failed to recover session ${session.id}:`, err);
         session.state = 'dead';
         session.exitCode = null;
@@ -2828,6 +2849,10 @@ async function recoverSessions(
         changed = true;
         log('info', `Recovered session ${session.id} without scrollback in ${cwd}`);
       } catch (err) {
+        if (err instanceof PaneDriveSilent) {
+          keepForDrive();
+          continue;
+        }
         log('error', `Failed to recover session ${session.id}:`, err);
         session.state = 'dead';
         session.exitCode = null;
@@ -2962,6 +2987,12 @@ async function restartSupervisedSession(
   }
 
   const meta = managed.meta;
+  // It waits for its drive however long that takes: a start meanwhile would
+  // hold every pane up, and one that fails counts against the unit.
+  const wanted = (): boolean => !shuttingDown && sessionManager.getSession(id) === managed
+    && meta.state === 'dead' && meta.supervision?.status !== 'stopped';
+  await paneDriveAnswers(meta, wanted);
+  if (!wanted()) throw new Error(`restart: session '${id}' is not to be started any more`);
   const replay = {
     id: meta.id,
     cmd: meta.cmd,
@@ -3098,7 +3129,7 @@ function registerRpcHandlers(
   // (see sessionLifecycle below). A phone-spawned pane must be the same kind of
   // object as a GUI-spawned one — process-monitored, supervised, persisted,
   // snapshotted — and the only way to guarantee that is for both to run this.
-  const createSessionRpc = async (params: Record<string, unknown>, local?: {execLaunchCommand?:string;handoffFrom?:StoredHandoffFrom;paneAccount?:{vendor:PaneAccountVendor};remoteDurable?:true}): Promise<unknown> => {
+  const createSessionRpc = async (params: Record<string, unknown>, local?: {execLaunchCommand?:string;handoffFrom?:StoredHandoffFrom;paneAccount?:{vendor:PaneAccountVendor};remoteDurable?:true;beforeSpawn?:()=>Promise<void>}): Promise<unknown> => {
     // B′ auto-replace (Codex #1): shutdown() snapshots the managed-session
     // list once, so a session created AFTER that snapshot would be disposed
     // without any durable suspended record — silent data loss. shutdown()
@@ -3142,6 +3173,7 @@ function registerRpcHandlers(
       ...(local?.handoffFrom ? { handoffFrom: local.handoffFrom } : {}),
       ...(local?.paneAccount ? { paneAccount: local.paneAccount } : {}),
       ...(local?.remoteDurable ? { remoteDurable: true as const } : {}),
+      ...(local?.beforeSpawn ? { beforeSpawn: local.beforeSpawn } : {}),
       supervision: p.supervision
         ? {
             restart: p.supervision.restart,
@@ -3409,11 +3441,14 @@ function registerRpcHandlers(
         // the workspace account environment, the installed-CLI lookup and the
         // Codex relay reservation are each a round trip to another process —
         // and a device revoked inside that window would still get its shell.
+        // The start makes it, once it waits for nothing more itself.
         // The enclosing catch releases the relay reservation prepared above.
-        if (authorized && !await authorized()) throw new SessionAuthorizationExpiredError();
-        // The account was resolved several round trips ago: the desktop that
-        // resolved it must still be attached and its directory still there.
-        if (account) assertPaneAccountUsable(desktopPhoneBridge, account);
+        const beforeSpawn = async (): Promise<void> => {
+          if (authorized && !await authorized()) throw new SessionAuthorizationExpiredError();
+          // The account was resolved several round trips ago: the desktop that
+          // resolved it must still be attached and its directory still there.
+          if (account) assertPaneAccountUsable(desktopPhoneBridge, account);
+        };
         await createSessionRpc({
           id,
           ...(agentCommand ? {exec:{command:agentCommand}} : {}),
@@ -3438,6 +3473,7 @@ function registerRpcHandlers(
           ...(account ? {paneAccount:{vendor:account.vendor}} : {}),
           // A remote client's pane outlives the ordinary detached TTL (bounded).
           remoteDurable: true,
+          beforeSpawn,
         });
         // The agent now runs in that mode: the desktop is told, as for chat/launch
         // (a security toast), even if the pane closes again below.
@@ -4114,6 +4150,13 @@ function registerRpcHandlers(
     // createSession enforces the same cap as boot recovery and throws
     // RESOURCE_EXHAUSTED when it is already full.
     try {
+      const stored = (): boolean => !shuttingDown
+        && (sessionManager.getPendingRecovery(sessionId) !== undefined || diskOnlySessions.some((s) => s.id === sessionId));
+      const wasStored = stored();
+      if (!startFresh && !(await paneDriveAnswers(session))) throw new PaneDriveSilent(session.cwd);
+      if (wasStored && !stored()) {
+        return { ok: false, error: { code: 'NOT_FOUND', message: `Session ${sessionId} was closed meanwhile` } };
+      }
       let scrollbackData: Buffer | undefined;
       if (session.bufferDumpPath && fs.existsSync(session.bufferDumpPath)) {
         scrollbackData = readBufferDump(session.bufferDumpPath);
@@ -4235,7 +4278,10 @@ function registerRpcHandlers(
       return { ok: true, alreadyActive: false, ...(credentialEnv ? { credentialsApplied: true as const } : {}) };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      log('error', `[promote] Failed to promote session ${sessionId}: ${msg}`);
+      const silent = err instanceof PaneDriveSilent;
+      // The window asks again every few seconds while the drive is silent.
+      const told = silent && session.recoveryError === msg;
+      if (!told) log('error', `[promote] Failed to promote session ${sessionId}: ${msg}`);
       // No terminal core: the placeholder stays held (no clock, no TTL), with
       // its scrollback, whatever kind of session it was. The pane shows why.
       if (isTerminalCoreMissing(err)) {
@@ -4245,7 +4291,7 @@ function registerRpcHandlers(
         }
         return { ok: false, error: { code: TERMINAL_CORE_MISSING, message: msg } };
       }
-      if (isWslShell(session.cmd) && !shuttingDown && sessionManager.getPendingRecovery(sessionId)) {
+      if ((isWslShell(session.cmd) || silent) && !told && !shuttingDown && sessionManager.getPendingRecovery(sessionId)) {
         sessionManager.keepPendingRecovery(session, msg);
         stateWriter.saveImmediate(buildState(sessionManager));
       }
@@ -4263,8 +4309,8 @@ function registerRpcHandlers(
       }
       // #1305 — CWD_MISSING is not SPAWN_FAILED with a different sentence: it
       // is the one failure Retry cannot clear, and the renderer offers the
-      // start-fresh action on it alone.
-      return { ok: false, error: { code: isWslCwdMissingError(err) ? 'CWD_MISSING' : 'SPAWN_FAILED', message: msg } };
+      // start-fresh action on it, and on DRIVE_SILENT, which may take long.
+      return { ok: false, error: { code: isWslCwdMissingError(err) ? 'CWD_MISSING' : silent ? 'DRIVE_SILENT' : 'SPAWN_FAILED', message: msg } };
     }
   };
   // #2398 — answers `joined` to a caller that joined the background start.
@@ -4320,7 +4366,11 @@ function registerRpcHandlers(
       });
       const selected = selectRecoverableSessions(pending, Math.min(loadConfig().session.maxSessions, MAX_RECOVER_SESSIONS));
       for (const session of pending.filter(s => selected.recoverableIds.has(s.id))) {
-        promotions.push(promoteOnce(session.id, false, 'background').catch(err => log('error', `WSL background recovery ${session.id}:`, err)));
+        // Nobody has to look at it, so nobody asks again: it waits for its drive.
+        const kept = (): boolean => !shuttingDown && sessionManager.getPendingRecovery(session.id) !== undefined;
+        promotions.push(paneDriveAnswers(session, kept)
+          .then((answers) => (answers && kept() ? promoteOnce(session.id, false, 'background') : undefined))
+          .catch(err => log('error', `WSL background recovery ${session.id}:`, err)));
       }
     } catch (err) {
       log('error', 'WSL background recovery could not start:', err);
@@ -13034,6 +13084,7 @@ async function main(): Promise<void> {
   // #2388: a task folder whose removal did not finish takes no new pane,
   // whoever asks (the desktop, a phone, an automation, a recovery).
   sessionManager.setSpawnCwdRefusal((cwd, session) => pendingRemovalRefusalAt(getWmuxDir(), cwd, session));
+  sessionManager.setDriveAnswers(paneDriveAnswers);
   sessionManager.setClaudeFileSend(() => readClaudeFileSend(getWmuxDir()));
 
   // Forward reference — initialised at step 8c after the snapshot runner is

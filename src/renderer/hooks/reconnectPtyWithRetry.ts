@@ -42,13 +42,19 @@ export interface ReconnectResult {
    * banner offers a fresh start in the home directory alongside Retry.
    */
   cwdMissing?: boolean;
+  /** The pane stayed pending because the drive of its folder does not answer: it may try again by itself. */
+  driveSilent?: boolean;
   recovery?: DeadPaneRecovery;
   /**
    * #2398 — asked without promote (the pane is hidden) and the session is
    * suspended: it stays suspended and the id is kept until the pane is shown.
    */
   deferred?: boolean;
-  /** With `deferred`: the suspended session's agent resume binding, if it has one. */
+  /**
+   * With `deferred`: the suspended session's agent resume binding, if it has
+   * one. On success: the daemon's offer to resume the agent of a pane it
+   * started again.
+   */
   resumeAgent?: string;
   resumeBinding?: ResumeBinding;
   /** The session's stored PTY geometry, reported on success. */
@@ -66,6 +72,7 @@ export interface ReconnectSettleInfo {
    */
   promoted?: boolean;
   cwdMissing?: boolean;
+  driveSilent?: boolean;
   rateLimited?: boolean;
   /** Retries ran out; the id is kept unconfirmed (#2398). */
   unconfirmed?: boolean;
@@ -104,6 +111,8 @@ export interface ReconnectDeps {
   setDeferred?: (id: string, deferred: boolean) => void;
   /** #3443 — tell the pane once that its folder was gone and it started in home. */
   onLostCwd?: (id: string, folder: string) => void;
+  /** The daemon offers to resume this agent in the pane. */
+  onResumeOffer?: (id: string, agent: string, binding?: ResumeBinding) => void;
   /** Sleep between retries. Injectable so tests don't wait real time. */
   sleep?: (ms: number) => Promise<void>;
   /** Optional structured logger. Defaults to console. */
@@ -165,6 +174,7 @@ export async function reconnectPtyWithRetry(
       deps.setUnconfirmed?.(ptyId, false);
       deps.setDeferred?.(ptyId, false);
       if (result.lostCwd) deps.onLostCwd?.(ptyId, result.lostCwd);
+      if (result.resumeAgent) deps.onResumeOffer?.(ptyId, result.resumeAgent, result.resumeBinding);
       if (started) deps.onRecoveryError?.(null, { promoted: true });
       else deps.onRecoveryError?.(null);
       return result.cols && result.rows ? { cols: result.cols, rows: result.rows } : null;
@@ -173,7 +183,7 @@ export async function reconnectPtyWithRetry(
       if (isCurrent()) {
         deps.onRecoveryError?.(
           result.error || 'WSL recovery failed. Check the target and retry.',
-          { cwdMissing: result.cwdMissing === true, ...(started ? { promoted: true } : {}) },
+          { cwdMissing: result.cwdMissing === true, ...(result.driveSilent ? { driveSilent: true } : {}), ...(started ? { promoted: true } : {}) },
         );
       }
       return null; // Keep the original id, binding and scrollback. Retry is explicit.

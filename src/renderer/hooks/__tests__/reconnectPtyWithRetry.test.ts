@@ -193,6 +193,14 @@ describe('reconnectPtyWithRetry (RCA A1 non-destructive contract)', () => {
    expect(clearPtyId).not.toHaveBeenCalled();
  });
 
+ it('says of a silent drive that the pane may try again by itself', async () => {
+   const onRecoveryError = vi.fn(); const clearPtyId = vi.fn();
+   const reconnect = vi.fn(async () => ({ success: false, recoveryPending: true, cwdMissing: true, driveSilent: true, error: 'Z:\\repo is not available: its drive does not answer.' }));
+   await reconnectPtyWithRetry('saved-pane', alwaysCurrent, { reconnect, clearPtyId, onRecoveryError, sleep: noSleep });
+   expect(onRecoveryError).toHaveBeenLastCalledWith('Z:\\repo is not available: its drive does not answer.', { cwdMissing: true, driveSilent: true });
+   expect(clearPtyId).not.toHaveBeenCalled();
+ });
+
  // #1305 — the one pending failure Retry cannot clear. The flag rides the
  // result rather than being read out of the message: that text is the
  // distro's, and parsing it would be wrong in every language but one.

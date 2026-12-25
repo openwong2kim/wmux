@@ -837,6 +837,7 @@ function reconnectPtyWithRetry(ptyId: string, isCurrent: () => boolean, onRecove
     reconnect: (id) => window.electronAPI.pty.reconnect(id, joinOnly ? { promote, joinOnly } : { promote }),
     setDeferred: (id, deferred) => useStore.getState().setPtyDeferred?.(id, deferred),
     onLostCwd: noticeMissingCwd,
+    onResumeOffer: (id, agent, binding) => useStore.getState().setResumeHint?.(id, agent as AgentSlug, binding),
     onRecoveryError,
     clearPtyId: (id, recovery) => useStore.getState().clearSurfacePtyIdByPty(id, recovery),
     setUnconfirmed: (id, unconfirmed) => useStore.getState().setPtysUnconfirmed([id], unconfirmed),
@@ -1024,7 +1025,7 @@ interface UseTerminalOptions {
   scrollbackFile?: string;
   /** Called once when the first chunk of PTY data is received (useful for hiding restore overlays) */
   onFirstData?: () => void;
-  onRecoveryError?: (message: string | null, info?: { cwdMissing?: boolean }) => void;
+  onRecoveryError?: (message: string | null, info?: { cwdMissing?: boolean; driveSilent?: boolean }) => void;
   /** Called on right-click to show context menu */
   onContextMenu?: (e: ContextMenuEvent) => void;
   /**
@@ -4907,7 +4908,8 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     deferredAttachRef.current = false;
     // A rate-limited (or, #2398, an exhausted) give-up keeps the session but no
     // daemon:connected is coming (the daemon never disconnected), so try again
-    // on a slow timer until it attaches or this effect is torn down.
+    // on a slow timer until it attaches or this effect is torn down. So does a
+    // pane whose drive does not answer: nothing tells that it is back.
     let slowRetry: ReturnType<typeof setTimeout> | null = null;
     // #2398 — the attempt in flight, and how a settle records a session left
     // suspended while hidden (deferred): the first show promotes it, as does
@@ -5007,7 +5009,7 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
         noteDeferred(info?.deferred === true, info?.resume, !stopKey || paneOwed);
         lastAttemptStarted = info?.promoted === true;
         if (stopKey) stopKeyFoundNotRunning = info?.deferred === true || awaitingRetry || lastAttemptStarted;
-        if ((info?.rateLimited || info?.unconfirmed || info?.awaitingReconcile) && slowRetry === null) {
+        if ((info?.rateLimited || info?.unconfirmed || info?.awaitingReconcile || info?.driveSilent) && slowRetry === null) {
           slowRetry = setTimeout(() => { slowRetry = null; void reattach('rate-limit-retry'); }, 8000 + Math.random() * 4000);
         }
         onRecoveryErrorRef.current?.(message, info);

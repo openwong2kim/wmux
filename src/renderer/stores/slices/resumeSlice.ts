@@ -82,8 +82,12 @@ export interface ResumeSlice {
   /** Replace the custom hints from a `pty.list` snapshot, skipping consumed ptys. */
   hydrateResumeCustom: (snapshot: Record<string, { stem: string; name: string }>) => void;
 
-  /** Offer a resume for a recovered agent pane. */
-  setResumeHint: (ptyId: string, agent: AgentSlug) => void;
+  /**
+   * Offer a resume for a recovered agent pane, as the answer to its start says.
+   * hydrateResume runs once per connection, and misses a pane that starts
+   * later. One that was used or dismissed is not offered again.
+   */
+  setResumeHint: (ptyId: string, agent: AgentSlug, binding?: ResumeBinding) => void;
 
   /** Drop one pane's hint — clicked, dismissed, typed-into, or agent relaunched. */
   clearResumeHint: (ptyId: string) => void;
@@ -228,8 +232,10 @@ export const createResumeSlice: StateCreator<
     });
   },
 
-  setResumeHint: (ptyId, agent) => set((draft: StoreState) => {
+  setResumeHint: (ptyId, agent, binding) => set((draft: StoreState) => {
+    if (draft.resumeConsumedByPtyId[ptyId]) return;
     draft.resumeHintByPtyId[ptyId] = agent;
+    if (binding) draft.resumeBindingByPtyId[ptyId] = binding;
   }),
 
   clearResumeHint: (ptyId) => set((draft: StoreState) => {

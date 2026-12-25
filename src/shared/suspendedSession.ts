@@ -67,6 +67,16 @@ export function promoteOutcome(result: { ok: boolean; notInFlight?: boolean }): 
 }
 
 /**
+ * What the pane of a failed start does with it: whether it offers the home
+ * folder beside Retry, as its own cannot be entered, and whether it tries again
+ * by itself, as it does until a silent drive is back.
+ */
+export function failedStart(error: { code?: string } | undefined): { cwdMissing: boolean; driveSilent?: true } {
+  const driveSilent = error?.code === 'DRIVE_SILENT';
+  return { cwdMissing: driveSilent || error?.code === 'CWD_MISSING', ...(driveSilent ? { driveSilent } : {}) };
+}
+
+/**
  * pty:reconnect's answer for a suspended session it holds: not attached,
  * not failed, with the session's guarded resume binding (the daemon
  * surfaces it only while its transcript lives), so the renderer can promote

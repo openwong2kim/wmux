@@ -60,16 +60,24 @@ describe('pty.handler PTY_PROMOTE — renderer→daemon hop', () => {
   // #1305 — the start-fresh action. `fresh` only ever travels when the user
   // pressed it (never a default), and the renderer decides whether to OFFER it
   // from the daemon's error code, never by reading the distro's message.
-  it('sends the fresh flag only when asked, and normalizes CWD_MISSING for the renderer', () => {
+  it('sends the fresh flag only when asked, and normalizes the code for the renderer', () => {
     const region = promoteRegion();
     expect(region).toMatch(/const fresh = opts\?\.fresh === true;/);
-    expect(region).toMatch(/cwdMissing: res\.error\?\.code === 'CWD_MISSING'/);
+    expect(region).toMatch(/\.\.\.failedStart\(res\.error\)/);
   });
 
   it('carries the same code out of the reconnect path, where the banner is actually raised', () => {
     const start = source.indexOf("ipcMain.handle(IPC.PTY_RECONNECT");
     const region = source.slice(start, start + 7000);
-    expect(region).toMatch(/recoveryPending: true[\s\S]*?cwdMissing: result\.error\?\.code === 'CWD_MISSING'/);
+    expect(region).toMatch(/recoveryPending: true[\s\S]*?\.\.\.failedStart\(result\.error\)/);
+  });
+
+  // The window takes the offers of all panes once per connection: a pane that
+  // starts after that brings its own.
+  it('answers a reconnect with the offer to resume the agent of the pane', () => {
+    const start = source.indexOf("ipcMain.handle(IPC.PTY_RECONNECT");
+    const region = source.slice(start, source.indexOf('ipcMain.removeHandler(IPC.PTY_RESYNC)', start));
+    expect(region).toMatch(/return \{ success: true, id: session\.id,[^\n]*\.\.\.\(session\.resumeAgent \? \{ resumeAgent: session\.resumeAgent, resumeBinding: session\.resumeBinding \} : \{\}\)/);
   });
 
   it('removes the handler on cleanup so a daemon reconnect cannot double-register', () => {
@@ -144,7 +152,7 @@ describe('daemon.promoteSession — guards', () => {
   // the renderer offers the start-fresh action on this code alone. Classified
   // from the probe's own marker (see shared/wsl.ts), never from the message.
   it('separates a missing working directory from every other spawn failure', () => {
-    expect(promoteRegion()).toMatch(/code: isWslCwdMissingError\(err\) \? 'CWD_MISSING' : 'SPAWN_FAILED'/);
+    expect(promoteRegion()).toMatch(/code: isWslCwdMissingError\(err\) \? 'CWD_MISSING' : silent \? 'DRIVE_SILENT' : 'SPAWN_FAILED'/);
   });
 
   it('a fresh start drops the directory AND the resume, and never happens by default', () => {
@@ -308,7 +316,7 @@ describe('attach without promote (#2398)', () => {
     const start = handler.indexOf('ipcMain.handle(IPC.PTY_RECONNECT');
     const region = handler.slice(start, start + 2500);
     expect(region).toMatch(/exec\?: unknown;\s*supervision\?: unknown;/);
-    expect(handler).toMatch(/import \{ heldReconnectAnswer, promoteOutcome, promoteStartedSession, suspendedReconnectAction \} from '\.\.\/\.\.\/\.\.\/shared\/suspendedSession';/);
+    expect(handler).toMatch(/import \{ failedStart, heldReconnectAnswer, promoteOutcome, promoteStartedSession, suspendedReconnectAction \} from '\.\.\/\.\.\/\.\.\/shared\/suspendedSession';/);
   });
 
   // Review item 1 — a held session is in use: every hold tells the daemon,

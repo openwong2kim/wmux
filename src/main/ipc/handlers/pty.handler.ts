@@ -2,7 +2,7 @@ import { applyWmuxToolsToCommand, isWmuxToolsHint, locateWmuxMcpEntry } from '..
 import { codexConfigPath, codexHasWmuxServer, codexWmuxLauncher } from '../../../shared/mcpRegistration';
 import { customAgentLaunchCheck, launchLineStem } from '../../worktask/customAgentApprovals';
 import { WSL_RPC_TIMEOUT_MS } from '../../../shared/wsl';
-import { heldReconnectAnswer, promoteOutcome, promoteStartedSession, suspendedReconnectAction } from '../../../shared/suspendedSession';
+import { failedStart, heldReconnectAnswer, promoteOutcome, promoteStartedSession, suspendedReconnectAction } from '../../../shared/suspendedSession';
 import { app, ipcMain, BrowserWindow } from 'electron';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -2318,7 +2318,7 @@ export function registerPTYHandlers(
       if (res.ok) return { success: true };
       // The renderer branches on this: CWD_MISSING is the one failure Retry
       // cannot clear, so it is the one that offers starting fresh.
-      return { success: false, error: res.error?.message ?? 'promote failed', cwdMissing: res.error?.code === 'CWD_MISSING' };
+      return { success: false, error: res.error?.message ?? 'promote failed', ...failedStart(res.error) };
     }));
 
     // #2398 — pty:hold: the suspended sessions the renderer's panes hold
@@ -2414,7 +2414,7 @@ export function registerPTYHandlers(
             // #1305 — carry WHY it stayed pending, not just that it did. The
             // banner's Retry is the right and only offer for every other
             // failure; a missing directory additionally gets "start fresh".
-            if (outcome === 'failed') return { success: false, recoveryPending: true, error: result.error?.message || 'WSL recovery failed. Check the target and retry.', cwdMissing: result.error?.code === 'CWD_MISSING' };
+            if (outcome === 'failed') return { success: false, recoveryPending: true, error: result.error?.message || 'WSL recovery failed. Check the target and retry.', ...failedStart(result.error) };
             // From what the daemon did, not why this call was made: a join of
             // the daemon's own background start did not start the unit (a
             // stop key to it is a real stop request and is delivered), but a
@@ -2499,7 +2499,7 @@ export function registerPTYHandlers(
         recordPtyShell(session.id, session.cmd);
         // The session's stored geometry: a hidden pane cannot measure its own,
         // so it adopts this one instead (see the reattach in useTerminal).
-        return { success: true, id: session.id, shell: session.cmd, cols: session.cols, rows: session.rows, ...(typeof session.lostCwd === 'string' && session.lostCwd ? { lostCwd: session.lostCwd } : {}), ...startedHere() };
+        return { success: true, id: session.id, shell: session.cmd, cols: session.cols, rows: session.rows, ...(typeof session.lostCwd === 'string' && session.lostCwd ? { lostCwd: session.lostCwd } : {}), ...(session.resumeAgent ? { resumeAgent: session.resumeAgent, resumeBinding: session.resumeBinding } : {}), ...startedHere() };
       } catch (err) {
         // RCA A1 — RPC threw (timeout, ECONNRESET, handler swap mid-call).
         // This is a transient infrastructure failure, NOT proof the session is

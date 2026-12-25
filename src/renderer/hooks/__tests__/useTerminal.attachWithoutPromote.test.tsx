@@ -7,7 +7,7 @@
 // Mounts the REAL useTerminal against a real xterm under jsdom (as
 // useTerminal.hiddenGeometry.test.tsx).
 
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { installCanvas2dStub } from '../../../test-utils/canvas2dStub';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -21,7 +21,7 @@ vi.mock('@xterm/addon-webgl', () => ({
   WebglAddon: class { constructor() { throw new Error('no WebGL in jsdom'); } },
 }));
 
-type ReconnectAnswer = { success: boolean; promoted?: boolean; deferred?: boolean; recoveryPending?: boolean; transient?: boolean; error?: string; resumeAgent?: string; resumeBinding?: { agent: string; sessionId: string; cwd: string } };
+type ReconnectAnswer = { success: boolean; promoted?: boolean; deferred?: boolean; recoveryPending?: boolean; driveSilent?: boolean; transient?: boolean; error?: string; resumeAgent?: string; resumeBinding?: { agent: string; sessionId: string; cwd: string } };
 const reconnect = vi.fn<(id: string, opts?: { promote?: boolean; joinOnly?: boolean }) => Promise<ReconnectAnswer>>(async () => ({ success: true }));
 const unsub = () => () => undefined;
 // The pane's own triggers, fired by hand: a supervised restart, its Retry.
@@ -554,5 +554,73 @@ describe('resume on start for a hidden suspended session (#2398 §6-4 option B)'
     await render('p-guess', false);
     expect(promoteFlags()).toEqual([false]);
     expect(useStore.getState().ptyDeferredById['p-guess']).toBe(true);
+  });
+});
+
+// The daemon keeps a pane whose drive does not answer. No event tells that it
+// is back, so the pane asks again by itself, beside its Retry.
+describe('a pane that is kept until its drive answers', { timeout: 60_000 }, () => {
+  const binding = { agent: 'claude', sessionId: '0c8f6a52-6c1b-4b6e-9a51-2f0d3c4b5a69', cwd: 'Z:\\repo' };
+  const silent: ReconnectAnswer = { success: false, recoveryPending: true, driveSilent: true, error: 'Z:\\repo is not available: its drive does not answer.' };
+  const back: ReconnectAnswer = { success: true, promoted: true, resumeAgent: 'claude', resumeBinding: binding };
+  let isBack = false;
+  beforeEach(() => {
+    isBack = false;
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    setDaemonModeActive(true);
+    useStore.setState({ resumeHintByPtyId: {}, resumeBindingByPtyId: {}, resumeConsumedByPtyId: {} });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it('starts by itself once it does, with the offer to resume its agent', async () => {
+    reconnect.mockImplementation(async () => (isBack ? back : silent));
+    await render('p-kept', true);
+    expect(promoteFlags()).toEqual([true]);
+    await pass(30_000);
+    const asked = reconnect.mock.calls.length;
+    expect(asked).toBeGreaterThan(2);
+    expect(useStore.getState().resumeHintByPtyId['p-kept']).toBeUndefined();
+    isBack = true;
+    await pass(12_000);
+    expect(reconnect).toHaveBeenCalledTimes(asked + 1);
+    expect(useStore.getState().resumeHintByPtyId['p-kept']).toBe('claude');
+    expect(useStore.getState().resumeBindingByPtyId['p-kept']).toEqual(binding);
+    // Attached: nothing more is asked.
+    await pass(60_000);
+    expect(reconnect).toHaveBeenCalledTimes(asked + 1);
+  });
+
+  it('starts while hidden when its agent is resumed on start, and only then', async () => {
+    reconnect.mockImplementation(async (_id, opts) => (opts?.promote === false ? { success: false, deferred: true, resumeBinding: binding } : isBack ? back : silent));
+    await render('p-hidden', false);
+    await pass(30_000);
+    expect(promoteFlags()).toEqual([false]);
+
+    useStore.setState({ claudeResumeOnStart: true });
+    await render('p-hidden-resumed', false);
+    await pass(30_000);
+    expect(promoteFlags().slice(1)).toContain(true);
+    expect(useStore.getState().resumeHintByPtyId['p-hidden-resumed']).toBeUndefined();
+    isBack = true;
+    await pass(24_000);
+    expect(useStore.getState().resumeHintByPtyId['p-hidden-resumed']).toBe('claude');
+  });
+
+  it('is not asked again for any other failure: that waits for Retry', async () => {
+    reconnect.mockImplementation(async () => ({ success: false, recoveryPending: true, error: 'WSL recovery failed' }));
+    await render('p-wsl', true);
+    await pass(60_000);
+    expect(reconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not bring an offer back that was used or dismissed', async () => {
+    reconnect.mockImplementation(async () => back);
+    await render('p-used', true);
+    expect(useStore.getState().resumeHintByPtyId['p-used']).toBe('claude');
+    act(() => useStore.getState().clearResumeHint('p-used'));
+    await act(async () => { await retryConnection?.(); });
+    expect(reconnect).toHaveBeenCalledTimes(2);
+    expect(useStore.getState().resumeHintByPtyId['p-used']).toBeUndefined();
   });
 });
