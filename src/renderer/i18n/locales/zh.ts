@@ -871,6 +871,8 @@ export const zh = {
 
   // Browser
   'browser.urlPlaceholder': '输入URL...',
+  'browser.downloadStopped': '已停止智能体开始的下载：{name}。如需保存，请自行点击。',
+  'browser.downloadStopped.close': '关闭',
   'browser.back': '后退',
   'browser.forward': '前进',
   'browser.reload': '刷新',

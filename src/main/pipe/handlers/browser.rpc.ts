@@ -157,7 +157,7 @@ import { isLocalExternalWireContext } from '../../mcp/rpcProvenance';
 import { paneOfPeer } from './peerPidShadow';
 import type { BrowserAgentControl } from '../../browser-session/BrowserAgentControl';
 import { heldBrowserSurfaceRefusal } from './surface.rpc';
-import { agentControlRefusal } from '../../../shared/browserAgentControl';
+import { BROWSER_AGENT_CONTROL_IPC, agentControlRefusal } from '../../../shared/browserAgentControl';
 import { getWmuxDir } from '../../../daemon/config';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
@@ -2757,6 +2757,14 @@ export function registerBrowserRpc(
   // dom-ready re-registration is a no-op. Fire-and-forget: registration must
   // not wait on (or fail with) the CDP domain enable.
   webviewCdpManager.setDialogNoteSink?.((webContentsId, note) => captureManager.noteDialog(webContentsId, note));
+  webviewCdpManager.setDownloadHooks?.({
+    // Also while an agent waits for them: that call holds the tab all the time.
+    personHas: (surfaceId) => !!agentControl?.refusal(surfaceId, 'browser.lease.acquire') || helpRequests.listPending().some((r) => r.surfaceId === surfaceId),
+    stopped: (surfaceId, webContentsId, download) => {
+      captureManager.noteDownload(webContentsId, download);
+      getWindow()?.webContents.send(BROWSER_AGENT_CONTROL_IPC.downloadStopped, surfaceId, download.name);
+    },
+  });
   webviewCdpManager.setCaptureAttach((webContentsId) => {
     void captureManager.ensure(webContentsId).catch(() => {
       // A guest that cannot be captured still automates fine; the drain
@@ -3558,7 +3566,7 @@ export function registerBrowserRpc(
       const resolvedForAuth = await resolveTargetSurface(surfaceId, scope, 'browser.lease.acquire');
       const userHold = resolvedForAuth ? agentControl?.refusal(resolvedForAuth, 'browser.lease.acquire') : null;
       if (userHold) throw userHold;
-      return { token: resolvedForAuth ? webviewCdpManager.acquireRpcLease(resolvedForAuth) : null, policy };
+      return { token: resolvedForAuth ? webviewCdpManager.acquireRpcLease(resolvedForAuth, params['download'] === true) : null, policy };
     }
     // Wake a discarded guest so out-of-process (Playwright) automation gets a
     // live target under its lease (#517 slice C). Without surfaceId this

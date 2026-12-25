@@ -1,0 +1,72 @@
+// Which downloads of an in-app tab are an agent's, and are stopped.
+import { describe, expect, it, vi } from 'vitest';
+import type { WebContents } from 'electron';
+import { AFTER_ACTION_MS, GuestDownloads, type StoppedDownload } from '../guestDownloads';
+
+function rig(over: { asked?: boolean; person?: boolean } = {}) {
+  const on: Record<string, (...args: never[]) => void> = {};
+  const onSession: Record<string, (...args: never[]) => void> = {};
+  const page = { id: 7, on: (n: string, f: never) => { on[n] = f; }, session: { on: vi.fn((n: string, f: never) => { onSession[n] = f; }) } } as unknown as WebContents;
+  let now = 100_000;
+  const stopped: StoppedDownload[] = [];
+  const downloads = new GuestDownloads({ tabOf: (p) => (p === page ? 's' : undefined), askedFor: () => !!over.asked, personHas: () => !!over.person, stopped: (_s, _p, d) => stopped.push(d), now: () => now });
+  downloads.watch('s', page);
+  const begins = (url = 'https://files.example/a/report.zip', name = 'report.zip', from: WebContents | null = page) => {
+    const event = { preventDefault: vi.fn() };
+    onSession['will-download'](event as never, { getURL: () => url, getFilename: () => name } as never, from as never);
+    return event.preventDefault.mock.calls.length > 0;
+  };
+  return { page, downloads, stopped, begins, pass: (ms: number) => { now += ms; }, input: (type: string) => on['input-event']({} as never, { type } as never), acts: () => { downloads.noteActions('s', 1); downloads.noteActions('s', 0); } };
+}
+
+describe('a download in an in-app tab', () => {
+  it('is stopped while an agent acts there and just after', () => {
+    const r = rig();
+    r.downloads.noteActions('s', 1);
+    r.input('mouseDown'); // the agent's own click
+    expect(r.begins()).toBe(true);
+    r.downloads.noteActions('s', 0);
+    r.pass(AFTER_ACTION_MS - 1);
+    expect(r.begins()).toBe(true);
+    expect(r.stopped).toEqual([{ name: 'report.zip', host: 'files.example' }, { name: 'report.zip', host: 'files.example' }]);
+    r.pass(1);
+    expect(r.begins()).toBe(false);
+  });
+
+  it('is the person\'s when no agent acts, or when they click or press a key after it did', () => {
+    expect(rig().begins()).toBe(false);
+    for (const type of ['mouseDown', 'rawKeyDown']) {
+      const r = rig();
+      r.acts();
+      r.pass(200);
+      r.input('mouseMove');
+      expect(r.begins()).toBe(true);
+      r.input(type);
+      expect(r.begins(), type).toBe(false);
+      r.acts();
+      expect(r.begins()).toBe(true);
+    }
+  });
+
+  it('goes on when a download tool asked for it, when the person has the tab, and in a tab these rules are not for', () => {
+    for (const r of [rig({ asked: true }), rig({ person: true })]) {
+      r.downloads.noteActions('s', 1);
+      expect(r.begins()).toBe(false);
+    }
+    const r = rig();
+    r.downloads.noteActions('s', 1);
+    expect(r.begins(undefined, undefined, { id: 8 } as WebContents)).toBe(false);
+    expect(r.begins(undefined, undefined, null)).toBe(false);
+  });
+
+  it('is named in one plain line, and its session is watched once', () => {
+    const r = rig();
+    r.downloads.watch('s', r.page);
+    expect(vi.mocked(r.page.session.on)).toHaveBeenCalledTimes(1);
+    r.downloads.noteActions('s', 1);
+    r.begins('blob:https://a.example/1', `in"voice\u202egpj.\n${'x'.repeat(100)}`);
+    expect(r.stopped[0].name).toMatch(/^invoicegpj\. x+…$/);
+    expect(Array.from(r.stopped[0].name)).toHaveLength(80);
+    expect(r.stopped[0].host).toBe('');
+  });
+});

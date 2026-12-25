@@ -1491,6 +1491,11 @@ const electronAPI = {
         ipcRenderer.on(BROWSER_AGENT_CONTROL_IPC.changed, listener);
         return () => { ipcRenderer.removeListener(BROWSER_AGENT_CONTROL_IPC.changed, listener); };
       },
+      onDownloadStopped: (callback: (surfaceId: string, name: string) => void) => {
+        const listener = (_e: Electron.IpcRendererEvent, surfaceId: string, name: string) => callback(surfaceId, name);
+        ipcRenderer.on(BROWSER_AGENT_CONTROL_IPC.downloadStopped, listener);
+        return () => { ipcRenderer.removeListener(BROWSER_AGENT_CONTROL_IPC.downloadStopped, listener); };
+      },
       // Live Chrome: the user's own tabs lent to a workspace, and Return to me.
       lentTabs: (workspaceId: string): Promise<{ ok: boolean; tabs?: LentLiveTab[]; error?: string }> =>
         ipcRenderer.invoke(BROWSER_AGENT_CONTROL_IPC.lentTabs, { workspaceId }),

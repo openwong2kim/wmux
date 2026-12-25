@@ -324,11 +324,13 @@ function untilCancelled<T>(run: () => Promise<T>, cancel: CancelSignal): Promise
 // ---------------------------------------------------------------------------
 
 interface LifecycleEventWire {
-  type: 'navigated' | 'loaded' | 'closed' | 'dialog';
+  type: 'navigated' | 'loaded' | 'closed' | 'dialog' | 'download';
   url?: string;
   ts: number;
   /** type 'dialog': one main answered on the RPC lane. */
   dialog?: DialogNote;
+  /** type 'download': one this agent's step began; main stopped it. */
+  download?: { name: string; host: string };
 }
 
 async function collectLifecycleEvents(scope: BrowserTargetScope): Promise<LifecycleEventWire[]> {
@@ -411,7 +413,9 @@ function prependBrowserEvents<T>(result: T, allEvents: LifecycleEventWire[]): T 
   // credential in a query string or in `scheme://user:pass@host` is masked here
   // too. The self-echo match above runs on the RAW url and is unaffected.
   const lines = events.map(
-    (e) => `- ${e.type}${e.url ? `: ${redactPasswordParams(e.url)}` : ''} (${formatAgo(e.ts)})`,
+    (e) => (e.type === 'download'
+      ? `- the page began a download${e.download?.name ? `, "${e.download.name}"` : ''}${e.download?.host ? ` from ${e.download.host}` : ''}; it was not saved. If the user needs the file, ask them to click it in the tab (${formatAgo(e.ts)})`
+      : `- ${e.type}${e.url ? `: ${redactPasswordParams(e.url)}` : ''} (${formatAgo(e.ts)})`),
   );
   shaped.content.unshift({
     type: 'text',
@@ -594,6 +598,8 @@ export interface AutomationLeaseOpts<T> {
    * keeps A visible, and a mismatching final URL suppresses nothing.
    */
   redundantNavigationUrl?: (result: T) => string | undefined;
+  /** A download tool: main lets the tab's downloads through while it runs. */
+  download?: boolean;
 }
 
 /**
@@ -661,7 +667,7 @@ export async function withAutomationLease<T>(
     const res = await sendScopedBrowserRpc<{ token: string | null }>(
       'browser.lease.acquire',
       routed,
-      { authorize: true },
+      { authorize: true, ...(opts?.download && { download: true }) },
     );
     protection = readAuthorization(res);
     if (protection) rememberProtection(routed.workspaceId, protection.protected);
@@ -701,7 +707,7 @@ export async function withAutomationLease<T>(
     const lateWatch: { stop: (() => void) | null } = { stop: null };
     const lateTimer = setInterval(() => {
       if (done || lateToken) return;
-      sendScopedBrowserRpc<{ token: string | null }>('browser.lease.acquire', scope, { authorize: true })
+      sendScopedBrowserRpc<{ token: string | null }>('browser.lease.acquire', scope, { authorize: true, ...(opts?.download && { download: true }) })
         .then((r) => {
           // The protection answer is re-read on every late acquire: a pane
           // that became protected (or changed epoch) under this operation

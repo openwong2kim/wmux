@@ -1,5 +1,6 @@
 import { webContents } from 'electron';
 import type { GuestDialogNote } from './guestDialogs';
+import type { StoppedDownload } from './guestDownloads';
 
 // ---------------------------------------------------------------------------
 // Main-process CDP event capture for MCP browser_console / browser_network /
@@ -72,10 +73,12 @@ interface NetEntry extends NetworkEntry {
 // loop compression): main-frame navigations, load completion, guest closure,
 // and page dialogs answered while an agent drove the tab.
 export interface LifecycleEntry {
-  type: 'navigated' | 'loaded' | 'closed' | 'dialog';
+  type: 'navigated' | 'loaded' | 'closed' | 'dialog' | 'download';
   url?: string;
   ts: number;
   dialog?: GuestDialogNote;
+  /** One an agent's step began, and which was not saved (guestDownloads.ts). */
+  download?: StoppedDownload;
 }
 
 // Lifecycle ring bound: these are drained on nearly every browser_* tool call,
@@ -455,6 +458,12 @@ export class BrowserCaptureManager {
   noteDialog(webContentsId: number, dialog: GuestDialogNote): void {
     const state = this.states.get(webContentsId);
     if (state) this.pushLifecycle(state, { type: 'dialog', ts: dialog.at, dialog });
+  }
+
+  /** Report a stopped download in the next tool result, if this guest is captured. */
+  noteDownload(webContentsId: number, download: StoppedDownload): void {
+    const state = this.states.get(webContentsId);
+    if (state) this.pushLifecycle(state, { type: 'download', ts: Date.now(), download });
   }
 
   private pushLifecycle(state: CaptureState, entry: LifecycleEntry): void {

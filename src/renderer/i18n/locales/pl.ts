@@ -1836,6 +1836,8 @@ export const pl = {
   'browser.agent.takeOverHint': 'Używaj tej karty sam. Agenci nie mają do niej dostępu, dopóki jej nie oddasz',
   'browser.agent.handBack': 'Oddaj',
   'browser.agent.handBackHint': 'Pozwól agentom znów używać tej karty',
+  'browser.downloadStopped': 'Zatrzymano pobieranie rozpoczęte przez agenta: {name}. Aby zapisać plik, kliknij go samodzielnie.',
+  'browser.downloadStopped.close': 'Zamknij',
 
   // VI copy mode
   'viCopy.mode': '-- TRYB KOPIOWANIA --',
