@@ -106,6 +106,7 @@ describe('a card for an app', () => {
     view = { bot: 'Ada', app: google, phase: 'waiting' };
     await open();
     expect(at('app-request-page')).toBeNull();
+    expect(at('app-request-try')?.textContent).toBe('After the sign-in, wmux makes one reading call to Notes to see that it works, and keeps nothing of the answer.');
     await press('google-guide-open'); await press('google-guide-copy');
     expect(openExternal).toHaveBeenCalledWith(GOOGLE_CLIENT_SETUP);
     expect(writeText).toHaveBeenCalledWith(OWN_CLIENT_REDIRECT);

@@ -165,6 +165,7 @@ export function AppRequestDialog({ card, view, error, press, t, onClose }: { car
             <Button size="sm" variant="secondary" data-testid="app-request-other-values" onClick={() => setOtherValues(true)}>{t('appRequest.otherValues')}</Button>
           </div>
         )}
+        {view.app.guide && <p className={TEXT} data-testid="app-request-try">{t('appRequest.tryCall', { app })}</p>}
         {guide && <p className={TEXT} data-testid="app-request-setup">{t('appRequest.googleSetup', { app })}</p>}
         {guide && <GoogleClientGuide value={values} onChange={setValues} />}
         {view.kept && <p className={TEXT} data-testid="app-request-kept">{t('appRequest.kept', { app })}</p>}

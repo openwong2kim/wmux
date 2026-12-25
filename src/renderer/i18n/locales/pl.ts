@@ -3364,6 +3364,7 @@ export const pl = {
   'botSecret.noEncryption': "Ten system nie daje wmux szyfrowanego magazynu, więc klucze nie są zapisywane.",
   'botSecret.loginAskedBy': "{bot} prosi o zalogowanie.",
   'appRequest.card': "Połącz {app}",
+  'appRequest.tryCall': "Po zalogowaniu wmux wysyła do {app} jedno zapytanie odczytu, aby sprawdzić, czy działa, i nie zachowuje nic z odpowiedzi.",
   'appRequest.googleSetup': "{app} wymaga najpierw jednorazowej konfiguracji w Google, około 5 minut. Potem korzystają z niej wszystkie aplikacje Google.",
   'appRequest.clientFrom': "Używa klienta Google utworzonego dla {name}.",
   'appRequest.clientPasted': "Używa dwóch wklejonych wartości.",

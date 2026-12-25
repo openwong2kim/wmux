@@ -3419,6 +3419,7 @@ export const en = {
   'botSecret.noEncryption': "This system offers wmux no encrypted storage, so keys are not saved.",
   'botSecret.loginAskedBy': "{bot} asked you to log in.",
   'appRequest.card': "Connect {app}",
+  'appRequest.tryCall': "After the sign-in, wmux makes one reading call to {app} to see that it works, and keeps nothing of the answer.",
   'appRequest.googleSetup': "{app} needs a one-time setup at Google first, about 5 minutes. After that, all Google apps use it.",
   'appRequest.clientFrom': "Uses the Google client you made for {name}.",
   'appRequest.clientPasted': "Uses the two values you pasted.",

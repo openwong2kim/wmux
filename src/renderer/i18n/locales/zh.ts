@@ -3538,6 +3538,7 @@ export const zh = {
   'botSecret.noEncryption': "此系统没有可供 wmux 使用的加密存储，因此不会保存密钥。",
   'botSecret.loginAskedBy': "{bot} 请你登录。",
   'appRequest.card': "请求连接 {app}",
+  'appRequest.tryCall': "登录后，wmux 会向 {app} 发出一次读取请求以确认其可用，不保留任何返回内容。",
   'appRequest.googleSetup': "{app} 需要先在 Google 做一次性设置，大约 5 分钟。之后所有 Google 应用都会使用它。",
   'appRequest.clientFrom': "使用你为 {name} 创建的 Google 客户端。",
   'appRequest.clientPasted': "使用你粘贴的两个值。",

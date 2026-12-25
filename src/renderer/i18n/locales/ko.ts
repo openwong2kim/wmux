@@ -2804,6 +2804,7 @@ export const ko = {
   'botSecret.noEncryption': "이 시스템에는 wmux가 쓸 암호화 저장소가 없어 키를 저장하지 않습니다.",
   'botSecret.loginAskedBy': "{bot}이(가) 로그인을 요청했습니다.",
   'appRequest.card': "{app} 연결 요청",
+  'appRequest.tryCall': "로그인한 뒤 wmux가 {app}에 읽기 요청을 한 번 보내 제대로 되는지 확인합니다. 받은 내용은 저장하지 않습니다.",
   'appRequest.googleSetup': "{app} 연결에는 먼저 Google에서 한 번 설정이 필요합니다. 약 5분 걸리며, 이후에는 모든 Google 앱에 함께 쓰입니다.",
   'appRequest.clientFrom': "{name} 연결 때 만든 Google 클라이언트를 씁니다.",
   'appRequest.clientPasted': "붙여 넣은 두 값을 씁니다.",
