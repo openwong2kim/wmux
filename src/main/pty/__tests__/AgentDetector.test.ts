@@ -163,8 +163,11 @@ describe('AgentDetector', () => {
         const det = new AgentDetector(); det.feed('╭─── Claude Code v2.1.358 ───╮\r\n');
         const seen: string[] = []; det.onEvent((e) => seen.push(e.status));
         det.feed(footer(mode, running)); det.feed(`  ⏵⏵ ${mode} (shift+tab to cycle) · esc to interrupt · ← 2 agents\r\n`);
+        // Cut by a narrow pane.
+        for (const cut of ['esc to inte…', 'esc to i…', 'esc to …', 'esc t…', 'esc…', 'es…', 'e…']) det.feed(`  ⏵⏵ ${mode} · 3 shells · /tasks to see subagents · ${cut}\r\n`);
         expect(seen, mode).not.toContain('waiting');
-        det.feed(footer(mode, ' · ← 2 agents'));
+        // Idle, with other text behind it on the same line.
+        det.feed(footer(mode, ' · ← 2 agents   order by created_at desc id'));
         expect(seen, mode).toContain('waiting');
       }
     });

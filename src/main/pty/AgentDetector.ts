@@ -333,13 +333,14 @@ const AGENT_PATTERNS: AgentPattern[] = [
       // cancel), not when the agent is idle. Including it produced
       // false-positive "waiting" notifications mid-turn. Removed.
       // The same footer ends in `· esc to interrupt` while a turn runs (Claude
-      // Code 2.1.358, which repaints it mid-turn): not idle then.
-      { rule: 'claude.detector.bypassFooter', regex: /bypass\s*permissions\s*on(?!.*esc\s*to\s*interrupt)/, status: 'waiting',          message: 'Ready for input' },
+      // Code 2.1.358, which repaints it mid-turn): not idle then. A narrow pane
+      // cuts it (`· esc to inte…`).
+      { rule: 'claude.detector.bypassFooter', regex: /bypass\s*permissions\s*on(?!.*·\s*(?:esc\s*to\s*i|e(?:sc?)?\s*(?:to?)?\s*…))/, status: 'waiting',          message: 'Ready for input' },
       // Not the mid-turn tip Claude Code 2.1.289 prints under a running tool
       // ("Tip: Hit shift+tab to cycle between manual mode, …"): read as idle,
       // it ended a turn that was still running, and woke Moa on a worker that
       // was about to ask for permission.
-      { rule: 'claude.detector.shiftTabFooter', regex: /(?<![Hh]it\s*)shift\+tab\s*to\s*cycle(?!.*esc\s*to\s*interrupt)/, status: 'waiting',          message: 'Ready for input' },
+      { rule: 'claude.detector.shiftTabFooter', regex: /(?<![Hh]it\s*)shift\+tab\s*to\s*cycle(?!.*·\s*(?:esc\s*to\s*i|e(?:sc?)?\s*(?:to?)?\s*…))/, status: 'waiting',          message: 'Ready for input' },
       // Approval prompts — Claude Code is paused mid-turn waiting for the user
       // to pick an option. Orchestrators can react to 'awaiting_input' to feed
       // pre-approved answers without waiting for the full turn to end.
