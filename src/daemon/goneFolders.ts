@@ -43,7 +43,7 @@ export class GoneFolders {
   private askAbout(dir: string): Promise<void> {
     const answered = (gone: boolean) => { this.answers.set(dir, { gone, at: performance.now() }); };
     // In turn per drive (driveLanes.ts): a silent one holds one file thread, not all of them.
-    const answer = askInTurn(`folders on ${driveOf(dir)}`, () => fs.promises.stat(dir)).then(
+    const answer = askInTurn(driveOf(dir), () => fs.promises.stat(dir)).then(
       () => answered(false),
       (err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT' || err.code === 'ENOTDIR') answered(true); },
     ).finally(() => { this.asking.delete(dir); });

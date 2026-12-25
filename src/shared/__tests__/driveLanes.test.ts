@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { askInTurn, SILENT_DRIVE_MS, SilentDrive } from '../driveLanes';
 
@@ -69,6 +71,48 @@ describe('askInTurn', () => {
     await soon();
     expect(back.value).toBe('a3');
     expect(d.asked).not.toContain('a2');
+  });
+
+  it('gives a slow drive the time it needs: the clock runs for the question that is open', async () => {
+    const d = drives();
+    const names = Array.from({ length: 40 }, (_, i) => `a${i}`);
+    const waiting = names.map((name) => outcome(d.ask('a', name)));
+    for (const name of names) {
+      await vi.advanceTimersByTimeAsync(SILENT_DRIVE_MS / 10);
+      d.answer(name);
+    }
+    await soon();
+    expect(waiting.map((q) => q.value)).toEqual(names);
+    // It falls silent with more to come: all of them are over.
+    const last = ['x1', 'x2', 'x3'].map((name) => outcome(d.ask('a', name)));
+    await vi.advanceTimersByTimeAsync(SILENT_DRIVE_MS - 100);
+    d.answer('x1');
+    await vi.advanceTimersByTimeAsync(SILENT_DRIVE_MS - 100);
+    expect(last.map((q) => q.value)).toEqual(['x1', undefined, undefined]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(last.map((q) => q.value)).toEqual(['x1', 'silent', 'silent']);
+    d.answer('x2');
+    await soon();
+  });
+
+  it('keeps a place for the drive wmux itself is on', async () => {
+    const d = drives();
+    const own = path.parse(os.homedir()).root.toLowerCase();
+    const others = ['a', 'b', 'c', 'd'].map((name) => outcome(d.ask(name, name)));
+    const here = outcome(d.ask(own, 'own'));
+    await soon();
+    expect(d.asked).toEqual(['a', 'b', 'c', 'own']);
+    d.answer('own');
+    await vi.advanceTimersByTimeAsync(SILENT_DRIVE_MS);
+    expect([here.value, ...others.map((q) => q.value)]).toEqual(['own', 'silent', 'silent', 'silent', 'silent']);
+    // Also while the three are silent.
+    const again = outcome(d.ask(own, 'own again'));
+    await soon();
+    d.answer('own again');
+    await soon();
+    expect(again.value).toBe('own again');
+    d.answer('a', 'b', 'c');
+    await soon();
   });
 
   it('has three questions open at most, to all drives together', async () => {
