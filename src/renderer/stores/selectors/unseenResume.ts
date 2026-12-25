@@ -10,7 +10,7 @@ import { isTerminalSurfaceType, splitShownTerminal } from '../../components/Pane
 import { selectWorkerPanelHost } from '../slices/roomSlice';
 import { resumesOnStart, type ResumeHint } from './surfaceShown';
 
-type MountState = Pick<StoreState, 'activeWorkspaceId' | 'multiviewIds' | 'parkedWorkspaceIds' | 'appRoute' | 'botsWorkerPanel'>;
+type MountState = Pick<StoreState, 'workspaces' | 'activeWorkspaceId' | 'multiviewIds' | 'parkedWorkspaceIds' | 'appRoute' | 'botsWorkerPanel'>;
 
 /** Whether the workspace's panes are mounted, shown or not (WorkspaceViewport's own rule). */
 export function isWorkspaceMounted(state: MountState, workspaceId: string): boolean {
@@ -28,7 +28,7 @@ export interface UnseenPane {
 }
 
 /** Every pane with a local terminal that nothing mounts. */
-export function unseenPanes(state: MountState & Pick<StoreState, 'workspaces'>): UnseenPane[] {
+export function unseenPanes(state: MountState): UnseenPane[] {
   return state.workspaces.filter((ws) => !isShadowWorkspaceId(ws.id)).flatMap((workspace) => {
     const leaves = isWorkspaceMounted(state, workspace.id) ? [] : getLeafPanes(workspace.rootPane);
     for (const entry of workspace.stashedPanes ?? []) if (entry?.pane?.type === 'leaf') leaves.push(entry.pane);
