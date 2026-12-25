@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HOLD_RESTAMP_MS, stampHeld, storeCapSkipped, suspendedClockMs } from '../heldSessions';
+import { applyLayoutHold, HOLD_RESTAMP_MS, stampHeld, storeCapSkipped, suspendedClockMs } from '../heldSessions';
 import type { DaemonSession } from '../types';
 
 function suspended(overrides: Partial<DaemonSession> = {}): DaemonSession {
@@ -51,6 +51,28 @@ describe('held suspended sessions', () => {
     expect(suspendedClockMs(suspended({ heldAt: new Date(now).toISOString() }))).toBe(now);
     expect(suspendedClockMs(suspended({ heldAt: '2026-09-01T00:00:00.000Z' }))).toBe(activity);
     expect(suspendedClockMs(suspended({ heldAt: 'garbage' }))).toBe(activity);
+  });
+});
+
+describe('applyLayoutHold', () => {
+  const now = Date.parse('2026-10-01T00:00:00.000Z');
+  const running = (id: string, extra: Partial<DaemonSession> = {}): DaemonSession => ({ ...suspended(extra), id, state: extra.state ?? 'detached' });
+
+  it('marks the running sessions the layout holds and clears the others', () => {
+    const shown = running('shown', { state: 'attached' });
+    const stashed = running('stashed');
+    const orphan = running('orphan', { heldAt: '2026-09-30T00:00:00.000Z' });
+    expect(applyLayoutHold([shown, stashed, orphan], new Set(['shown', 'stashed', 'unknown']), now)).toBe(true);
+    expect([shown.heldAt, stashed.heldAt]).toEqual([new Date(now).toISOString(), new Date(now).toISOString()]);
+    expect(orphan).not.toHaveProperty('heldAt');
+  });
+
+  it('leaves suspended and ended records alone, and changes nothing for a fresh mark', () => {
+    const heldAt = new Date(now - HOLD_RESTAMP_MS + 1).toISOString();
+    const records = [suspended({ heldAt }), running('ended', { state: 'dead' }), running('fresh', { heldAt })];
+    const before = structuredClone(records);
+    expect(applyLayoutHold(records, new Set(['fresh', 'ended']), now)).toBe(false);
+    expect(records).toEqual(before);
   });
 });
 
