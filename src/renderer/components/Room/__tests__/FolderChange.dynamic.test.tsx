@@ -119,3 +119,15 @@ it('Settings lists what stopped, of a removed bot too, and records that cannot b
   expect(port.dismiss).toHaveBeenCalledWith('chg-00000000000000dd');
   expect(host.innerHTML).toBe('');
 });
+
+it('says of how many files there is a copy, on a stopped card too, and does not promise the others back', async () => {
+  const gone = step({ op: 'trash', done: true, unseen: 'gone' });
+  const steps = [step({ op: 'trash', done: true, unseen: 'copy', size: 0 }), gone];
+  await show(make(change({ state: 'applied', undoUntil: 5, steps })));
+  expect([...host.querySelectorAll('[data-folder-change-unseen]')].map((e) => e.textContent)).toEqual(['copy', 'gone'].map((u) => `room.folderChange.unseen.some{"count":1,"total":2,"text":"room.folderChange.unseen.${u}"}`));
+  expect(host.textContent).toContain('undoHintGone');
+  // Also the copy of an empty file can be deleted.
+  expect($('[data-testid="folder-change-release"]')).not.toBeNull();
+  await show(make(change({ state: 'stopped', message: 'x', steps: [gone] })), { card: card({ changedSeq: 9 }) });
+  expect($('[data-folder-change-unseen]')?.textContent).toBe('room.folderChange.unseen.gone');
+});

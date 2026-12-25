@@ -773,6 +773,60 @@ describe('at work', () => {
     expect([tree(), copies(v.id)]).toEqual([{ 'Downloads/a.txt': 'the owner\'s' }, []]);
   });
 
+  it.each([['its content', 'content'], ['its number', 'number']])('an older file in the Trash is never taken for the one that went, by %s', async (_, how) => {
+    const bin = path.join(dir, 'Trash');
+    const file = put(path.join(down, 'a.txt'), 'a');
+    // The older one: the same content, or, on another disk, the same number.
+    put(path.join(bin, 'a.txt'), how === 'number' ? 'another' : 'a');
+    const ino = String(fs.statSync(file, { bigint: true }).ino);
+    const other = `const F=require('fs'),L=F.lstatSync;F.lstatSync=(p,o)=>{const s=L(p,o);if(s&&String(p).endsWith('Trash/a.txt')){s.ino=BigInt(${JSON.stringify(ino)});s.dev+=1n}return s};`;
+    // The system deletes the file and says that all went well.
+    const { c } = withTrash({ trash: async (p, before) => { await before(); fs.unlinkSync(p); } }, 'const at=()=>{};', (script) => (how === 'number' ? other + script : script));
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'stopped', message: expect.stringContaining('nothing was deleted') } });
+    expect([tree(), fs.readdirSync(bin)]).toEqual([{ 'Downloads/a.txt': 'a' }, ['a.txt']]);
+  });
+
+  it('with an older file of the same content there, a late save is still said, and Undo takes the one that went', async () => {
+    const bin = path.join(dir, 'Trash');
+    put(path.join(bin, 'a.txt'), 'a');
+    let late = true;
+    const { c } = withTrash({ trash: async (p, before) => { await before(); if (late) saveOver(p, 'newest'); fs.renameSync(p, path.join(bin, 'a 2.txt')); } });
+    const file = put(path.join(down, 'a.txt'), 'a');
+    const v = await proposed(c, [{ trash: file }]);
+    expect(await c.approve(v.id, v.hash)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('last moment') }] } });
+    await free(c);
+    expect(await c.putBack(v.id)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('last moment') }] } });
+    expect(fs.readdirSync(bin).sort()).toEqual(['a 2.txt', 'a.txt']);
+    await free(c);
+    fs.unlinkSync(path.join(bin, 'a 2.txt'));
+    late = false;
+    const w = await proposed(c, [{ trash: put(file, 'a') }]);
+    await c.approve(w.id, w.hash);
+    await free(c);
+    expect(await c.putBack(w.id)).toMatchObject({ change: { state: 'undone' } });
+    expect([tree(), fs.readdirSync(bin)]).toEqual([{ 'Downloads/a.txt': 'a' }, ['a.txt']]);
+    await free(c);
+    // The owner emptied the Trash of it: the older one is not a stand-in.
+    const x = await proposed(c, [{ trash: file }]);
+    await c.approve(x.id, x.hash);
+    await free(c);
+    fs.unlinkSync(path.join(bin, 'a 2.txt'));
+    expect(await c.putBack(x.id)).toMatchObject({ change: { state: 'applied', steps: [{ why: expect.stringContaining('not in the Trash') }] } });
+    expect(fs.readdirSync(bin)).toEqual(['a.txt']);
+  });
+
+  it('says it when a copy could not be deleted', async () => {
+    const { c } = withTrash({}, 'const at=()=>{};', closed);
+    const v = await proposed(c, [{ trash: put(path.join(down, 'a.txt'), 'a') }]);
+    await c.approve(v.id, v.hash);
+    await free(c);
+    const rm = vi.spyOn(fs.promises, 'rm').mockRejectedValue(new Error('no'));
+    expect(await c.release(v.id)).toMatchObject({ ok: false, error: expect.stringContaining('not every copy') });
+    rm.mockRestore();
+    expect(await c.release(v.id)).toMatchObject({ change: { steps: [{ unseen: 'gone' }] } });
+  });
+
   it('a new file named like a download can be undone', async () => {
     const { c, bin } = withTrash();
     const v = await proposed(c, [{ put: put(path.join(work, 'report.part'), 'r'), to: path.join(docs, 'report.part') }]);

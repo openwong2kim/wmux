@@ -32,7 +32,7 @@ registerToolModule({
     );
     host.tool(
       'folder_propose',
-      'Propose new files, moves and files for the Trash in the folders the owner connected. Nothing happens before the owner approves the whole proposal on a card, so say in the chat that it waits there. '
+      'Propose new files, moves and, on macOS and Windows, files for the Trash in the folders the owner connected. Nothing happens before the owner approves the whole proposal on a card, so say in the chat that it waits there. '
         + 'It never overwrites or changes a file: put a changed file beside the original under a new name. Moves stay on one drive. A new proposal in the same folder replaces your waiting one.',
       {
         steps: z.array(z.object({

@@ -62,8 +62,11 @@ export interface ApplierStep {
 /** Where a step stands on the disk. 'other': neither before nor after it. */
 export type StepState = 'before' | 'after' | 'other';
 
+/** Where in the Trash a file went, and `changed`: with other contents. */
+export interface InTrash { root: string; name: string; ino: string; changed?: true }
+
 export type ApplierAnswer =
-  | { ok: true; names?: string[]; state?: StepState; unseen?: true; changed?: true; id?: string; ino?: string; size?: number; from?: string[]; to?: string[]; dirs?: number; alike?: string; more?: boolean }
+  | { ok: true; names?: string[]; bin?: InTrash; state?: StepState; unseen?: true; changed?: true; id?: string; ino?: string; size?: number; from?: string[]; to?: string[]; dirs?: number; alike?: string; more?: boolean }
   | { ok: false; code: string; what?: string };
 
 export type ApplierCommand =
@@ -85,7 +88,7 @@ export type ApplierCommand =
   | { cmd: 'gone'; step: ApplierStep; ino: string; names?: string[] }
   /** A file that went to the Trash comes back to its place, when it is the one
    *  that went (`ino`, or its content). */
-  | { cmd: 'untrash'; step: ApplierStep; ino: string }
+  | { cmd: 'untrash'; step: ApplierStep; ino: string; names?: string[]; bin?: InTrash }
   /** Remove folders this change made, while they are empty: the last `dirs`
    *  names of the target's own. */
   | { cmd: 'tidy'; step: ApplierStep; dirs: number };
@@ -155,10 +158,12 @@ function trashes(p){let top=p.root;for(;;){const up=path.dirname(top);let s;try{
 // is in no other one.
 function cloudTrashes(){if(process.platform!=='darwin')return[];const c=path.join(require('os').userInfo().homedir,'Library','Mobile Documents');return[path.join(c,'.Trash'),path.join(c,'com~apple~CloudDocs','.Trash')]}
 const NOT_ALLOWED=e=>e.code==='EPERM'||e.code==='EACCES';
-// The file that went, in one of them: the same file first, then one with its
-// content and the start of its name; on Windows its note says where it was.
-// names: what was there before, so that another one by its name now is what
-// went: saved in between by a program that puts a new file in its place.
+// The file that went, in one of them, by the start of its name; on Windows its
+// note says where it was. names: what was there before, which is never it,
+// whatever it holds: an older copy would say that a deleted file is safe. Then:
+// the same file (device and inode); a new one with its content; a new one by its
+// name, saved in between by a program that puts a new file in its place. Where
+// it is not known what was there before, only the same file counts.
 function inTrash(q,ino,names){const f=abs(q.to),base=path.basename(f),stem=base.slice(0,base.length-path.extname(base).length).normalize('NFC');let closed=false,seen=[];
  const its=e=>{const n=e.rel[0];if(n.normalize('NFC').startsWith(stem)||n===path.basename(aside(q,f)))return true;if(!n.startsWith('$R'))return false;try{return fs.readFileSync(path.join(e.root,'$I'+n.slice(2))).includes(Buffer.from(f,'utf16le'))}catch{return false}};
  const holds=e=>{try{return idOf(path.join(e.root,e.rel[0]),e.s)===q.id}catch(x){if(!NOT_ALLOWED(x))throw x;closed=true;return null}};
@@ -168,12 +173,16 @@ function inTrash(q,ino,names){const f=abs(q.to),base=path.basename(f),stem=base.
    there.forEach(at)}
   const mine=all.filter(its);seen.push(...mine.map(e=>path.join(e.root,e.rel[0])));
   if(ino===null)continue;
-  const hit=mine.find(e=>String(e.s.ino)===ino)||mine.find(e=>holds(e))||(names&&mine.find(e=>!names.includes(path.join(e.root,e.rel[0]))));
-  const same=hit?holds(hit):null;if(same!==null)return{root:hit.root,rel:hit.rel,changed:!same}}
- if(ino===null)return seen;
+  const fresh=mine.filter(e=>!names||!names.includes(path.join(e.root,e.rel[0])));
+  const hit=fresh.find(e=>e.s.dev===dev&&String(e.s.ino)===ino)||(names&&(fresh.find(e=>holds(e))||fresh[0]));
+  const same=hit?holds(hit):null;if(same!==null)return{root:hit.root,rel:hit.rel,ino:String(hit.s.ino),changed:!same}}
+ if(ino===null)return closed?undefined:seen;
  // The programs that sync a folder may have a Trash of their own.
  if(process.platform==='darwin'&&/[/]Library[/](Mobile Documents|CloudStorage)([/]|$)/.test(q.to.root))closed=true;
  throw new No(closed&&process.platform!=='win32'?'trash-closed':'not-in-trash',base)}
+// The one that was found when it went, and no other.
+function known(q,b){const at={root:b.root,rel:[b.name]},f=abs(at),base=path.basename(abs(q.to));settle({op:'move',from:at,to:q.to,tmp:q.tmp});const s=stat(f);
+ if(!s||!s.isFile())throw new No('not-in-trash',base);const same=!b.changed&&idOf(f,s)===q.id;if(!same&&!b.changed&&String(s.ino)!==b.ino)throw new No('not-in-trash',base);return{...at,changed:!same}}
 function where(q){const n=names(q);
  if(q.op==='trash'){parentOf(q.from);const s=stat(n.from);return!s||mine(q,n.from,s)?'after':s.isFile()&&idOf(n.from,s)===q.id?'before':'other'}
  parentOf(q.to);if(q.from)parentOf(q.from);settle(q);const t=stat(n.to),c=q.op==='put'?null:stat(n.from);
@@ -218,10 +227,10 @@ const COMMANDS={
   sync(into);if(hash(into)!==q.id)throw new No('changed',path.basename(n.to));
   away(q,n.to,(a,s)=>s.isFile()&&hash(a)===q.id);return{ok:true,state:'before'}},
  save(m){const q=m.step,p=abs(q.to),z=source(q.to,q.op==='put').size;try{const v=fs.statfsSync(path.dirname(q.frozen),{bigint:true});if(v.bavail*v.bsize<z+(64n<<20n))throw new No('no-room',path.basename(p));drop('clean',q.frozen);change('save',()=>{twin(p,q.frozen);if(process.platform!=='win32'){const d=fs.openSync(path.dirname(q.frozen),'r');try{fs.fsyncSync(d)}finally{fs.closeSync(d)}}})}catch(e){throw e.code==='ENOSPC'||e.code==='EDQUOT'?new No('no-room',path.basename(p)):e}
-  if(hash(q.frozen)!==q.id){drop('clean',q.frozen);throw new No('changed',path.basename(p))}return{ok:true,names:inTrash(q,null)}},
+  if(hash(q.frozen)!==q.id){drop('clean',q.frozen);throw new No('changed',path.basename(p))}const names=inTrash(q,null);return{ok:true,...(names?{names}:{})}},
  gone(m){const q=m.step,p=abs(q.to),s=stat(p);if(s&&s.isFile()&&(String(s.ino)===m.ino||idOf(p,s)===q.id))return{ok:true,state:'before'};
-  try{const e=inTrash(q,m.ino,m.names);return{ok:true,state:'after',...(e.changed?{changed:true}:{})}}catch(e){if(!e.no)throw e;return e.no==='trash-closed'&&!s?{ok:true,state:'after',unseen:true}:{ok:true,state:'other'}}},
- untrash(m){const q=m.step,to=abs(q.to),e=inTrash(q,m.ino),f=abs(e),t=stat(to);
+  try{const e=inTrash(q,m.ino,m.names);return{ok:true,state:'after',bin:{root:e.root,name:e.rel[0],ino:e.ino,...(e.changed?{changed:true}:{})},...(e.changed?{changed:true}:{})}}catch(e){if(!e.no)throw e;return e.no==='trash-closed'&&!s?{ok:true,state:'after',unseen:true}:{ok:true,state:'other'}}},
+ untrash(m){const q=m.step,to=abs(q.to),e=m.bin?known(q,m.bin):inTrash(q,m.ino,m.names),f=abs(e),t=stat(to);
   if(e.changed)throw new No('trash-newer',path.basename(to));
   // Cut short before: it has its place again, and this is only a second name.
   if(t&&same(t,stat(f)))change('unlink',()=>fs.unlinkSync(f));
