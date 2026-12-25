@@ -29,7 +29,10 @@ export type SecretUsePurpose =
   /** The tools of a signed-in connection, listed before its task starts. */
   | 'tool_list'
   /** A signed-in connection's gateway opened for a worker. */
-  | 'worker_connection';
+  | 'worker_connection'
+  /** A question a bot's owner asked, looked up in a connected app
+   *  (connectors/appReader.ts): once before it, once after with what ran. */
+  | 'bot_read';
 
 export interface SecretUse {
   actor: 'bot' | 'owner';
@@ -42,6 +45,9 @@ export interface SecretUse {
   items?: readonly string[];
   /** Connections whose sign-in is used, by name. */
   signIns?: readonly string[];
+  /** The tools that ran, by name, and how many calls. */
+  tools?: readonly string[];
+  calls?: number;
 }
 
 type Fs = Pick<typeof fs, 'mkdirSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'ftruncateSync' | 'closeSync' | 'renameSync' | 'lstatSync' | 'readFileSync'>;
@@ -67,6 +73,7 @@ export class SecretUseLog {
       v: 1, id, at: this.now(), actor: use.actor, purpose: use.purpose,
       ...(use.botId ? { botId: use.botId } : {}), ...(use.taskId ? { taskId: use.taskId } : {}), ...(title ? { title } : {}),
       ...(use.items?.length ? { items: [...use.items] } : {}), ...(use.signIns?.length ? { signIns: [...use.signIns] } : {}),
+      ...(use.tools?.length ? { tools: [...use.tools] } : {}), ...(use.calls !== undefined ? { calls: use.calls } : {}),
     }) ? id : null;
   }
 
