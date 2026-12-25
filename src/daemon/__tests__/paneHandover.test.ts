@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HandedPane } from '../../shared/nativeTerminalCore';
 import type { PtyHandover } from '../../shared/terminalPty';
-import { leavePanes, takePanes, type LeavingPane } from '../paneHandover';
+import { leavePanes, paneHolding, parseNextDaemon, takePanes, type LeavingPane } from '../paneHandover';
 
 const HOLDER = { pid: 77, created: '133', event: '412' };
 let dir: string;
@@ -100,5 +100,24 @@ describe('takePanes', () => {
     fs.writeFileSync(file, JSON.stringify({ version: 1, holder: HOLDER, panes: [] }));
     expect(takePanes({ file, open: () => { throw new Error('PANE_HOLDER_GONE'); }, log })).toBeNull();
     expect(log).toHaveBeenLastCalledWith('warn', expect.stringContaining('PANE_HOLDER_GONE'));
+  });
+});
+
+describe('macOS and Linux', () => {
+  it('this process holds its own panes', () => {
+    const holding = paneHolding({}, 'linux');
+    expect(holding.paneReaperPid!()).toBe(process.pid);
+    expect(holding.holdPanes!(1).pid).toBe(process.pid);
+    const core = native();
+    expect(paneHolding(core, 'win32')).toBe(core);
+  });
+
+  it('takes only a whole description of the next daemon', () => {
+    const file = path.resolve('/bin/node');
+    const next = { file, args: ['daemon.js'], env: { A: '1' } };
+    expect(parseNextDaemon(next)).toEqual(next);
+    for (const bad of [undefined, null, {}, { ...next, file: 'node' }, { ...next, args: [1] }, { ...next, args: 'x' }, { ...next, env: { A: 1 } }, { ...next, env: undefined }, { ...next, args: ['a\0b'] }]) {
+      expect(parseNextDaemon(bad)).toBeNull();
+    }
   });
 });

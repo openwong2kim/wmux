@@ -1,12 +1,15 @@
 /**
- * Panes that move to the next daemon (docs/internal/pane-handover.md, Windows).
+ * Panes that move to the next daemon (docs/internal/pane-handover.md).
  *
- * The daemon that ends stops reading its panes, copies them into the pane
- * reaper, which outlives it, and writes down where they are. The next daemon
- * reads that once, takes the panes and tells the reaper so. All panes move, or
- * none: a daemon that cannot move them all goes on as it was.
+ * The daemon that ends stops reading its panes and writes down where they are.
+ * On Windows it copies them into the pane reaper, which outlives it; the next
+ * daemon takes them there and tells the reaper so. On macOS and Linux the next
+ * daemon is the same process: the daemon calls execve, and its panes stay its
+ * children. All panes move, or none: a daemon that cannot move them all goes
+ * on as it was.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import type { HandedPane, NativePaneHolder, NativeTerminalCore, PanesHeld } from '../shared/nativeTerminalCore';
 import type { PtyHandover } from '../shared/terminalPty';
 
@@ -17,6 +20,28 @@ export const HANDOVER_GRACE_MS = 60_000;
 const LEAVE_TIMEOUT_MS = 3_000;
 
 type Native = Pick<NativeTerminalCore, 'holdPanes' | 'unholdPanes' | 'paneReaperPid'>;
+
+/** Who holds the panes between the two daemons: the reaper, or this process itself. */
+export function paneHolding(core: Native, platform: NodeJS.Platform = process.platform): Native {
+  if (platform === 'win32') return core;
+  return {
+    paneReaperPid: () => process.pid,
+    holdPanes: () => ({ pid: process.pid, created: '', event: '' }),
+    unholdPanes: () => undefined,
+  };
+}
+
+/** What a daemon turns into on macOS and Linux. */
+export interface NextDaemon { file: string; args: string[]; env: Record<string, string> }
+
+/** The caller's description of the next daemon, or null when it is not a whole one. */
+export function parseNextDaemon(raw: unknown): NextDaemon | null {
+  const next = raw as Partial<NextDaemon> | null | undefined;
+  const text = (v: unknown): v is string => typeof v === 'string' && !v.includes('\0');
+  if (!next || !text(next.file) || !path.isAbsolute(next.file) || !Array.isArray(next.args) || !next.args.every(text)) return null;
+  if (!next.env || typeof next.env !== 'object' || !Object.values(next.env).every(text)) return null;
+  return { file: next.file, args: next.args, env: next.env };
+}
 
 export interface LeavingPane {
   id: string;

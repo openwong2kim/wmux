@@ -1078,6 +1078,16 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
       expect(older.disconnectCalls).toBe(1);
     });
 
+    it('is waited for, not ended, when its own process becomes the new one', async () => {
+      const waitInPlace = vi.fn(async () => true);
+      const { installed, older, fresh, hooks } = await start(KEPT_PONG, { handOver: async () => ({ acked: true, samePid: true as const }), waitInPlace });
+      expect(waitInPlace).toHaveBeenCalledWith(4242);
+      expect(installed).toBe(fresh);
+      expect(older.disconnectCalls).toBe(1);
+      expect(hooks.killCalls).toEqual([]);
+      expect(hooks.raceShutdownCalls).toBe(0);
+    });
+
     it('is kept when it refuses to hand them over', async () => {
       const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, reason: 'refused: a chat is working' }) });
       expect(installed).toBe(older);

@@ -320,6 +320,18 @@ struct UnixMasterPty {
     tty_name: Option<PathBuf>,
 }
 
+/// The master of a pty this process image was started with, open across an
+/// exec. `fd` must be a pty master nothing else closes.
+pub fn adopt_master(fd: RawFd) -> Result<Box<dyn MasterPty + Send>, Error> {
+    let master = UnixMasterPty {
+        fd: PtyFd(unsafe { FileDescriptor::from_raw_fd(fd) }),
+        took_writer: RefCell::new(false),
+        tty_name: None,
+    };
+    cloexec(fd)?;
+    Ok(Box::new(master))
+}
+
 /// Represents the slave end of a pty.
 /// The file descriptor will be closed when the Pty is dropped.
 struct UnixSlavePty {

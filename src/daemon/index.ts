@@ -25,7 +25,7 @@ import { CodexRelayUnavailableError } from './web/codexTuiRelay';
 import { paneCodexSettings } from './web/paneCodexSettings';
 import { createPaneJob } from './paneJob';
 import { createNativePaneStop } from './nativePaneStop';
-import { leavePanes, takePanes, type PanesToTake } from './paneHandover';
+import { leavePanes, paneHolding, parseNextDaemon, takePanes, type NextDaemon, type PanesToTake } from './paneHandover';
 import { adoptTerminalPty } from '../shared/terminalPty';
 import { loadNativeTerminalCore } from '../shared/nativeTerminalCore';
 import { CodexPaneRelays, paneCodexHome } from './web/codexPaneRelays';
@@ -2245,7 +2245,9 @@ async function acquireLock(): Promise<boolean> {
       // Lock file exists — check if the owning process is still alive
       try {
         const existingPid = parseInt(fs.readFileSync(LOCK_FILE, 'utf-8').trim(), 10);
-        if (!isNaN(existingPid)) {
+        // Our own pid: this process was the last daemon and is now the next
+        // one (paneHandover.ts), or a dead daemon had the pid before us.
+        if (!isNaN(existingPid) && existingPid !== process.pid) {
           // 3-state liveness (Defect-1 fix): a probe FAILURE is `unknown`, never
           // `dead`. The lock is reclaimable ONLY on positive confirmation of
           // death — `alive` OR `unknown` (a flaky tasklist) means "assume a live
@@ -2349,6 +2351,25 @@ let writtenPipeName: string | null = null;
 /** Remove the files this daemon wrote, and only those (releaseDaemonFiles). */
 function releaseLock(): void {
   releaseDaemonFiles(wmuxDir, process.pid, writtenPipeName);
+}
+
+/**
+ * Turn into the next daemon, panes and all (paneHandover.ts). Returns only
+ * when that failed: the caller then exits, and the panes end with it.
+ */
+function becomeNextDaemon(next: NextDaemon): void {
+  try {
+    // Until it is up, nobody may take the silence for a dead daemon and start another.
+    fs.writeFileSync(LOCK_FILE, String(process.pid));
+    fs.writeFileSync(PID_FILE, String(process.pid));
+    fs.writeFileSync(BOOT_MARKER_FILE, String(process.pid));
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries({ ...process.env, ...next.env })) if (value !== undefined) env[key] = value;
+    process.execve!(next.file, [next.file, ...next.args], env);
+  } catch (err) {
+    log('error', `[handover] could not start ${next.file} in place:`, err);
+    releaseLock();
+  }
 }
 
 // === Session recovery ===
@@ -8999,7 +9020,8 @@ function registerRpcHandlers(
   // process.exit to setImmediate so the RPC ack actually flushes back to
   // the caller. Callers (e.g., main before-quit / WM_ENDSESSION) can
   // await this with a per-call timeoutMs override (DaemonClient.rpc opt).
-  const shutdownForRpc = async (signal: string, letGo?: () => void): Promise<{ status: 'ok'; stateSaved: boolean }> => {
+  // `next` (macOS, Linux): this process goes on as that daemon instead of ending.
+  const shutdownForRpc = async (signal: string, letGo?: () => void, next?: NextDaemon): Promise<{ status: 'ok'; stateSaved: boolean }> => {
     const { stateSaved } = await shutdown(
       signal,
       sessionManager,
@@ -9024,10 +9046,14 @@ function registerRpcHandlers(
     // daemon users saw survive every Quit. Guard with a force-exit timer that
     // is deliberately NOT unref()'d, so it keeps the event loop alive until it
     // fires and guarantees the process dies even when stop() hangs.
+    const end = (): void => {
+      if (next) becomeNextDaemon(next);
+      process.exit(0);
+    };
     setImmediate(() => {
       const forceExit = setTimeout(() => {
         log('warn', 'daemon.shutdown: pipeServer.stop() did not finalize in 1s — forcing process.exit(0)');
-        process.exit(0);
+        end();
       }, 1000);
       // Delay stop()+exit by a tick so the `{status:'ok'}` ack flushes to the
       // caller's socket FIRST. pipeServer.stop() destroys every connected
@@ -9042,7 +9068,7 @@ function registerRpcHandlers(
           clearTimeout(forceExit);
           // Issue #545 — last line before control leaves us. See logExitHandoff.
           logExitHandoff(signal);
-          process.exit(0);
+          end();
         });
       }, 50);
     });
@@ -9071,8 +9097,10 @@ function registerRpcHandlers(
   // daemon.handOver — daemon.shutdown for a restart that keeps the panes: they
   // go to the daemon the caller starts next (paneHandover.ts). `refused`: this
   // daemon goes on as it was, and nothing was lost.
-  pipeServer.onRpc('daemon.handOver', async () => {
+  pipeServer.onRpc('daemon.handOver', async (params) => {
     if (shuttingDown) return { status: 'refused', reason: 'the daemon is stopping' };
+    const next = process.platform === 'win32' ? undefined : parseNextDaemon(params['next']);
+    if (next === null || (next && typeof process.execve !== 'function')) return { status: 'refused', reason: 'no next daemon to become' };
     const live = () => sessionManager.listManagedSessions()
       .filter(({ meta }) => meta.state === 'attached' || meta.state === 'detached')
       .map(({ meta, ptyProcess }) => ({ id: meta.id, pid: meta.pid, handover: (ptyProcess as TerminalPty).handover }));
@@ -9081,10 +9109,10 @@ function registerRpcHandlers(
       let native;
       try { native = loadNativeTerminalCore('pane-handover-v1'); } catch { reason = 'this build cannot move panes'; }
       if (native) {
-        const left = await leavePanes({ panes: live, native, file: HANDOVER_FILE });
+        const left = await leavePanes({ panes: live, native: paneHolding(native), file: HANDOVER_FILE });
         if (left.ok) {
           log('info', `[handover] left ${left.panes} pane(s) for the next daemon`);
-          return { ...(await shutdownForRpc('rpc.handOver', left.letGo)), panes: left.panes };
+          return { ...(await shutdownForRpc('rpc.handOver', left.letGo, next)), panes: left.panes, ...(next ? { samePid: true } : {}) };
         }
         reason = left.reason;
       }

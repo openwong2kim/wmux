@@ -240,9 +240,8 @@ struct State {
     /// past QUEUE_BYTES, so a deep channel of large reads stays bounded.
     queued: Mutex<usize>,
     room: Condvar,
-    /// The reader stops, leaving what it has not read in the pipe for the
-    /// process that takes the pane over (pane_handover_win.rs).
-    #[cfg(windows)]
+    /// The reader stops, leaving what it has not read in the PTY for the
+    /// process that takes the pane over (docs/internal/pane-handover.md).
     leave: AtomicBool,
 }
 #[derive(Default)]
@@ -270,7 +269,6 @@ impl State {
             blocked: Mutex::new(Blocked::default()),
             queued: Mutex::new(0),
             room: Condvar::new(),
-            #[cfg(windows)]
             leave: AtomicBool::new(false),
         };
         // A std mutex on macOS allocates its pthread mutex at its first lock,
@@ -441,9 +439,10 @@ pub struct NativeTransport {
     /// The reader thread, to interrupt its read and to know that it stopped.
     #[cfg(windows)]
     reader: Option<std::thread::JoinHandle<()>>,
-    /// For a reader started again (`resume_reading`).
-    #[cfg(windows)]
+    /// For a reader started again (`resume_output`).
     wake: Option<Arc<Wake>>,
+    #[cfg(unix)]
+    io: Option<Arc<UnixIo>>,
     receiver: Option<Receiver<Vec<u8>>>,
     state: Arc<State>,
     pid: u32,
@@ -535,8 +534,6 @@ impl NativeTransport {
         wake: Arc<Wake>,
         launch: impl FnOnce() -> Result<Box<dyn Child + Send + Sync>>,
     ) -> Result<Self> {
-        #[cfg(unix)]
-        let mut reader = master.try_clone_reader().map_err(error)?;
         let mut writer = master.take_writer().map_err(error)?;
         #[cfg_attr(windows, allow(unused_mut))]
         let mut state = State::new();
@@ -558,8 +555,9 @@ impl NativeTransport {
             reaper_id: None,
             #[cfg(windows)]
             reader: None,
-            #[cfg(windows)]
             wake: Some(wake.clone()),
+            #[cfg(unix)]
+            io: Some(unix_io.clone()),
             receiver: Some(rx),
             state: state.clone(),
             pid: 0,
@@ -568,29 +566,7 @@ impl NativeTransport {
             carry: VecDeque::with_capacity(2),
             capped: false,
         };
-        #[cfg(windows)]
         let reader_start = result.start_reader(tx);
-        #[cfg(unix)]
-        let reader_state = state.clone();
-        #[cfg(unix)]
-        let reader_wake = wake.clone();
-        #[cfg(unix)]
-        let reader_io = unix_io.clone();
-        #[cfg(unix)]
-        let reader_start = std::thread::Builder::new()
-            .name("wmux-pty-reader".into())
-            .spawn(move || {
-                let _worker = Worker::enter();
-                run_reader(
-                    &mut reader,
-                    tx,
-                    &reader_state,
-                    &|| reader_wake.notify(),
-                    &|| reader_io.wait(libc::POLLIN, -1),
-                    &SystemClock,
-                );
-            })
-            .map_err(error);
         if let Err(e) = reader_start {
             result.close();
             return Err(e);
@@ -645,6 +621,12 @@ impl NativeTransport {
                         }
                         break;
                     }
+                }
+                // Dropping it types an end of input, which a pane that goes on
+                // in the next daemon must not get.
+                #[cfg(unix)]
+                if writer_state.leave.load(Ordering::Acquire) {
+                    std::mem::forget(writer);
                 }
             });
         if let Err(e) = writer_start {
@@ -813,7 +795,6 @@ impl NativeTransport {
         Ok(result)
     }
 
-    #[cfg(windows)]
     fn start_reader(&mut self, tx: SyncSender<Vec<u8>>) -> Result<()> {
         let closed = || Error::from_reason("PTY_CLOSED");
         let mut reader = self
@@ -824,22 +805,32 @@ impl NativeTransport {
             .map_err(error)?;
         let state = self.state.clone();
         let wake = self.wake.clone().ok_or_else(closed)?;
-        self.reader = Some(
-            std::thread::Builder::new()
-                .name("wmux-pty-reader".into())
-                .spawn(move || {
-                    let _worker = Worker::enter();
-                    run_reader(
-                        &mut reader,
-                        tx,
-                        &state,
-                        &|| wake.notify(),
-                        &|| Ok(()),
-                        &SystemClock,
-                    );
-                })
-                .map_err(error)?,
-        );
+        #[cfg(unix)]
+        let io = self.io.clone().ok_or_else(closed)?;
+        let started = std::thread::Builder::new()
+            .name("wmux-pty-reader".into())
+            .spawn(move || {
+                let _worker = Worker::enter();
+                #[cfg(unix)]
+                let wait_readable = || io.wait(libc::POLLIN, -1);
+                #[cfg(windows)]
+                let wait_readable = || Ok(());
+                run_reader(
+                    &mut reader,
+                    tx,
+                    &state,
+                    &|| wake.notify(),
+                    &wait_readable,
+                    &SystemClock,
+                );
+            })
+            .map_err(error)?;
+        #[cfg(windows)]
+        {
+            self.reader = Some(started);
+        }
+        #[cfg(unix)]
+        drop(started);
         Ok(())
     }
 }
@@ -902,7 +893,6 @@ impl NativeTransport {
             return false;
         }
         let mut holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
-        #[cfg(windows)]
         if self.state.leave.load(Ordering::Acquire) {
             return false;
         }
@@ -1105,7 +1095,6 @@ impl NativeTransport {
     }
 }
 /// A pane as `hand_over` leaves it with another process.
-#[cfg(windows)]
 #[napi(object)]
 pub struct HandedPane {
     /// The handles' values in that process.
@@ -1130,11 +1119,7 @@ impl NativeTransport {
             fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
         }
         let Some(reader) = &self.reader else { return };
-        // A viewer that holds the output must not keep it from ending here.
-        let mut holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
-        self.state.leave.store(true, Ordering::Release);
-        holds.clear();
-        drop(holds);
+        self.leave();
         let Ok(thread) = std::os::windows::io::AsHandle::as_handle(reader).try_clone_to_owned()
         else {
             return;
@@ -1152,15 +1137,7 @@ impl NativeTransport {
     /// Read on after `leave_output` and `eof`.
     #[napi(catch_unwind)]
     pub fn resume_output(&mut self) -> Result<()> {
-        if !self.output_left() {
-            return Err(Error::from_reason("The output is still being read"));
-        }
-        self.state.leave.store(false, Ordering::Release);
-        let (tx, rx) = sync_channel::<Vec<u8>>(CHANNEL_READS);
-        self.start_reader(tx)?;
-        self.receiver = Some(rx);
-        self.eof = false;
-        Ok(())
+        self.read_on()
     }
 
     /// Copy the pane's handles into the process `holder`.
@@ -1239,10 +1216,130 @@ impl NativeTransport {
         adopted.decoder = NativeOutputDecoder::after(&pane.partial);
         Ok(adopted)
     }
+}
 
+impl NativeTransport {
     /// The reader stopped at `leave_output` and all it had read was returned.
     fn output_left(&self) -> bool {
         self.state.leave.load(Ordering::Acquire) && self.ended()
+    }
+    /// Nothing reads from here on but what was read already. A viewer that
+    /// holds the output must not keep it from ending.
+    fn leave(&self) {
+        let mut holds = self.state.holds.lock().unwrap_or_else(|p| p.into_inner());
+        self.state.leave.store(true, Ordering::Release);
+        holds.clear();
+    }
+    fn read_on(&mut self) -> Result<()> {
+        if !self.output_left() {
+            return Err(Error::from_reason("The output is still being read"));
+        }
+        self.state.leave.store(false, Ordering::Release);
+        let (tx, rx) = sync_channel::<Vec<u8>>(CHANNEL_READS);
+        self.start_reader(tx)?;
+        self.receiver = Some(rx);
+        self.eof = false;
+        Ok(())
+    }
+}
+
+/// The same on Unix, where the pane goes to this process's next image: the
+/// daemon calls execve, and its panes stay its children. A pane is then its
+/// PTY's descriptor and its shell's pid.
+#[cfg(unix)]
+#[napi]
+impl NativeTransport {
+    /// Stop reading: what the pane prints from here on waits in the PTY. The
+    /// reads go on until `eof` returns the last of what was taken out of it.
+    #[napi(catch_unwind)]
+    pub fn leave_output(&self) {
+        self.leave();
+        // Wakes a reader waiting on the terminal, which then sees `leave`.
+        if let Some(cancel) = &*self.state.cancel.lock().unwrap_or_else(|p| p.into_inner()) {
+            let _ = (&*cancel).write(&[0]);
+        }
+    }
+
+    /// Read on after `leave_output` and `eof`.
+    #[napi(catch_unwind)]
+    pub fn resume_output(&mut self) -> Result<()> {
+        if let (true, Some(io)) = (self.output_left(), &self.io) {
+            let _ = (&io.cancel).read(&mut [0]);
+            self.state.reader_done.store(false, Ordering::Release);
+        }
+        self.read_on()
+    }
+
+    /// Keep the pane's PTY open across an exec of this process (`holder` is
+    /// its own pid). Null when the pane cannot move: its shell exited, or
+    /// input is still waiting for its program.
+    #[napi(catch_unwind)]
+    pub fn hand_over(&self, holder: u32) -> Result<Option<HandedPane>> {
+        if holder != std::process::id() {
+            return Err(Error::from_reason("A pane stays in its process here"));
+        }
+        if !self.output_left() {
+            return Err(Error::from_reason("The output is still being read"));
+        }
+        let exited = self.state.exited.lock().map_err(error)?;
+        if exited.is_some() || self.pending_input_bytes() > 0 {
+            return Ok(None);
+        }
+        let Some(fd) = self.master.as_ref().and_then(|m| m.as_raw_fd()) else {
+            return Ok(None);
+        };
+        // Not close-on-exec, unlike every descriptor this module opens.
+        let kept = unsafe { libc::fcntl(fd, libc::F_DUPFD, 3) };
+        if kept < 0 {
+            return Err(error(std::io::Error::last_os_error()));
+        }
+        Ok(Some(HandedPane {
+            handles: vec![kept.to_string(), self.pid.to_string()],
+            partial: self.decoder.pending().to_vec().into(),
+        }))
+    }
+
+    /// Undo `hand_over`, before `resume_output`.
+    #[napi(catch_unwind)]
+    pub fn take_back(&self, _holder: u32, pane: HandedPane) -> Result<()> {
+        let (fd, _) = crate::pane_handover_unix::parse(&pane.handles)
+            .ok_or_else(|| Error::from_reason("Not a kept pane"))?;
+        unsafe { libc::close(fd) };
+        Ok(())
+    }
+
+    /// Forget a pane that was handed over: `close` no longer stops it. The
+    /// copy that crosses the exec keeps its terminal from hanging up.
+    #[napi(catch_unwind)]
+    pub fn let_go(&mut self) {
+        // A pid of 0 is what kill() and close() take for "no child".
+        self.pid = 0;
+        self.close();
+    }
+
+    /// Go on with a pane that `hand_over` kept open before the exec.
+    #[napi(factory, catch_unwind)]
+    pub fn adopt(
+        _holder: &crate::pane_handover_unix::PaneHolder,
+        pane: HandedPane,
+        cols: u32,
+        rows: u32,
+        notify: Function<(), ()>,
+        _conpty_dll: Option<String>,
+    ) -> Result<Self> {
+        let size = size(cols, rows)?;
+        let (master, child) =
+            crate::pane_handover_unix::take(&pane.handles).map_err(Error::from_reason)?;
+        let _ = master.resize(size);
+        let io = UnixIo::new(
+            master
+                .as_raw_fd()
+                .ok_or_else(|| Error::from_reason("PTY has no file descriptor"))?,
+        )
+        .map_err(error)?;
+        let mut adopted = Self::start(master, io, wake_of(notify)?, move || Ok(Box::new(child)))?;
+        adopted.decoder = NativeOutputDecoder::after(&pane.partial);
+        Ok(adopted)
     }
 }
 
@@ -1592,7 +1689,6 @@ fn read_loop(
         if state.closed.load(Ordering::Acquire) {
             return false;
         }
-        #[cfg(windows)]
         if state.leave.load(Ordering::Acquire) {
             return false;
         }
@@ -1638,7 +1734,7 @@ fn read_loop(
                     return false;
                 }
                 if let Err(e) = wait_readable() {
-                    if state.closed.load(Ordering::Acquire) {
+                    if state.closed.load(Ordering::Acquire) || state.leave.load(Ordering::Acquire) {
                         return false;
                     }
                     // Stopped while waiting: read what is pending first.
@@ -1986,8 +2082,9 @@ mod tests {
             reaper_id: None,
             #[cfg(windows)]
             reader: None,
-            #[cfg(windows)]
             wake: None,
+            #[cfg(unix)]
+            io: None,
             receiver: Some(rx),
             state,
             pid: 0,

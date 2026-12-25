@@ -67,7 +67,8 @@ describe('raceDaemonShutdown', () => {
     const rpc = vi.fn(async (): Promise<unknown> => ({ status: 'refused', reason: 'a chat is working' }));
     expect(await raceDaemonShutdown({ rpc }, 100, 'daemon.handOver')).toEqual({ ok: false, error: 'refused: a chat is working' });
     expect(rpc).toHaveBeenCalledWith('daemon.handOver', {}, { timeoutMs: 100 });
-    rpc.mockResolvedValue({ status: 'ok', stateSaved: true, panes: 2 });
-    expect(await raceDaemonShutdown({ rpc }, 100, 'daemon.handOver')).toEqual({ ok: true, stateSaved: true });
+    rpc.mockResolvedValue({ status: 'ok', stateSaved: true, panes: 2, samePid: true });
+    expect(await raceDaemonShutdown({ rpc }, 100, 'daemon.handOver', { next: {} })).toEqual({ ok: true, stateSaved: true, samePid: true });
+    expect(rpc).toHaveBeenLastCalledWith('daemon.handOver', { next: {} }, { timeoutMs: 100 });
   });
 });

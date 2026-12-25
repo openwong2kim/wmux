@@ -1,7 +1,7 @@
 import { DaemonClient } from '../DaemonClient';
 import type { DaemonInfo, DaemonPingResult } from './launcher';
 import type { ProcessLiveness } from '../../shared/processLiveness';
-import { isDaemonOlder, REPLACEMENT_SHUTDOWN_BUDGET_MS, runDaemonReplacement, type ShutdownRpcResult } from './daemonReplacement';
+import { isDaemonOlder, REPLACEMENT_SHUTDOWN_BUDGET_MS, runDaemonReplacement, type ReplacementOutcome, type ShutdownRpcResult } from './daemonReplacement';
 import { keepOlderDaemon } from '../../shared/daemon/daemonCompat';
 import type { DaemonExitWatch } from './daemonExitWatch';
 import { hangDumpForPid } from '../../daemon/hangEvidence';
@@ -100,6 +100,8 @@ export interface DaemonReplacementHooks {
    * goes on as it was, or it predates the call.
    */
   handOver?: (client: DaemonClient, timeoutMs: number) => Promise<ShutdownRpcResult & { reason?: string }>;
+  /** After a handover that kept the pid: waits until that process answers as this app's daemon, or is gone. */
+  waitInPlace?: (pid: number) => Promise<boolean>;
   checkLiveness: (pid: number) => ProcessLiveness;
   /** Verified SIGKILL against an explicit pid (definitiveOnly mode). */
   killVerifiedPid: (pid: number) => boolean;
@@ -506,7 +508,7 @@ export class DaemonRespawnController {
     this.deps.emit({ type: 'replacing' });
 
     const sleep = rep.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    const outcome = await runDaemonReplacement({
+    const outcome = handed?.samePid ? await this.settleInPlace(oldClient, oldInfo.pid, rep) : await runDaemonReplacement({
       oldPid: oldInfo.pid,
       shutdownRpc: (timeoutMs) => (handed ? Promise.resolve(handed) : rep.raceShutdown(oldClient, timeoutMs)),
       isClientConnected: () => oldClient.isConnected,
@@ -600,6 +602,14 @@ export class DaemonRespawnController {
     this.connectedDaemon = { pid: answered.pid, spawned: answered.spawned, ownRuntime: freshPong?.ownRuntime === true };
     this.bindDaemonIdentity(answered.pid);
     return freshClient;
+  }
+
+  /** The old daemon's process turns into this app's: nothing to end, only to wait for. */
+  private async settleInPlace(oldClient: DaemonClient, pid: number, rep: DaemonReplacementHooks): Promise<ReplacementOutcome> {
+    await oldClient.disconnect().catch(() => { /* best-effort */ });
+    const settled = await rep.waitInPlace?.(pid);
+    if (this.disposed) return 'cancelled';
+    return settled ? 'old-daemon-dead' : 'dead-end';
   }
 
   /**
