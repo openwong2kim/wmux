@@ -117,7 +117,7 @@ internal static unsafe class Capture
     }
 
     /// <summary>The effective DPI of the monitor the window is on; 0 when it cannot be read.</summary>
-    private static uint MonitorDpi(HWND hwnd)
+    internal static uint MonitorDpi(HWND hwnd)
     {
         var monitor = PInvoke.MonitorFromWindow(hwnd, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
         if (monitor.IsNull) return 0;

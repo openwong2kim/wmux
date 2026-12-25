@@ -11,9 +11,11 @@ import type { BrainAdapter, BrainEvent, BrainSendOptions, BrainStartOptions } fr
 import { BOT_SESSIONS_VERSION, BotRuntime, BotSessionStore, savedMarks, type BotRuntimeDeps, CONTEXT_WAIT_MS, onBotRemoved, isImageApiError, ROOM_RUN_STAGGER_MS, TRANSIENT_RETRY_BASE_MS, TRANSIENT_RETRY_MAX, botSessionsPath, isTransientEngineError, roomRunOf, setBotRuntime, setBotRuntimePorts, usageLimitNoticeOf, usageLimitParkUntil, USAGE_LIMIT_MIN_PARK_MS, __resetBotRuntimePortsForTesting } from '../BotRuntime';
 import { HERMES_NOT_READY_LEAD, HERMES_NOT_YET_LEAD } from '../engineError';
 import type { BotEngineFactory, BotEngineSpawnInput } from '../botEngines';
+import { appRequestTurn } from '../../pipe/handlers/botSecret.rpc';
+import { setWakeTaint } from '../wakeTaint';
 import { BotStore, botsFilePath } from '../botStore';
 import { clearPendingSuggestion, setPendingSuggestion } from '../lookPending';
-import { WakeQueue, setWakeQueue, wakeQueuePath } from '../wakeQueue';
+import { WakeQueue, currentWakeItem, setWakeQueue, wakeQueuePath } from '../wakeQueue';
 import { RoutineStore, routinesPath } from '../routines';
 import { persisterWritesSettled } from '../versionedFile';
 import { DEFAULT_FACTORY_SETTINGS, type FactorySettings } from '../factorySettings';
@@ -622,6 +624,9 @@ describe('BotRuntime', () => {
     // The plain one marks the bot's own, as before.
     expect(r.queue.running(id)?.id).toBe(plain.id);
     expect(r.runtime.currentRoutineRun(id)).toBeNull();
+    // A card written now says which run it belongs to; one of the bot's own work says none.
+    expect(r.runtime.cardRoutineRun(plain)).toBeNull();
+    expect(r.runtime.cardRoutineRun(mine)).toEqual({ ...tasks.news, title: 'Morning news' });
     expect(conversationNoted(id, 'noSearch')).toBe(false);
     expect(r.adapters.at(-1)!.prompts.at(-1)).not.toContain('Morning news');
     await end();
@@ -897,6 +902,25 @@ describe('BotRuntime', () => {
         setBotRuntime(null);
         setWakeQueue(null);
         setRoomWriter(null);
+      }
+    });
+
+    it('Stop ends the turn an app may be asked for in, while its engine still runs', async () => {
+      setBotRuntimePorts({ wakeTainted: () => false, wakeSignedIn: () => false });
+      const { r, id, first } = await running();
+      setBotRuntime(r.runtime);
+      setWakeQueue(r.queue);
+      setWakeTaint({ wakeTainted: () => false } as never, () => ({ item: first }) as never);
+      try {
+        expect(appRequestTurn(id)).toBe(first.id);
+        r.runtime.interrupt(id);
+        // The queue still has it running: only the runtime knows.
+        expect(currentWakeItem(id)?.id).toBe(first.id);
+        expect(appRequestTurn(id)).toBeNull();
+      } finally {
+        setBotRuntime(null);
+        setWakeQueue(null);
+        setWakeTaint(null);
       }
     });
 

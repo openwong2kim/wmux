@@ -83,6 +83,7 @@ import { clearEphemeralClipboard } from './ipc/handlers/clipboard.handler';
 import { registerConnectorTerminalHandlers } from './ipc/handlers/connectorTerminal.handler';
 import { registerConnectorOAuthHandlers } from './ipc/handlers/connectorOAuth.handler';
 import { setWorkerGatewayOAuth } from './connectors/workerGateway';
+import { installConnectApp } from './connectors/connectApp';
 import { registerConnectorCatalogHandlers } from './ipc/handlers/connectorCatalog.handler';
 import { registerSecurityNoticeHandlers } from './notification/securityNotices';
 import { registerConnectorCheckHandlers } from './ipc/handlers/connectorCheck.handler';
@@ -1196,6 +1197,7 @@ registerSessionHandlers(() => daemonClient?.isConnected === true);
 const connectorOAuth = registerConnectorOAuthHandlers(() => mainWindow);
 // Bots' workers reach signed-in connections only through main's gateway.
 setWorkerGatewayOAuth(connectorOAuth.service);
+installConnectApp(connectorOAuth.service);
 const cleanupConnectorTerminal = registerConnectorTerminalHandlers(() => mainWindow, connectorOAuth.service, () => daemonClient);
 const cleanupConnectorChecks = registerConnectorCheckHandlers(() => mainWindow, connectorOAuth.service);
 const cleanupConnectorCatalog = registerConnectorCatalogHandlers(() => mainWindow);
@@ -2319,6 +2321,7 @@ registerBrowserConsentRpc(rpcRouter, {
 registerBrowserAgentControlIpc(ipcMain, {
   getWindow: () => mainWindow,
   control: browserAgentControl,
+  personActs: (surfaceId) => webviewCdpManager.personActs(surfaceId),
   live: {
     list: (workspaceId) => chromeRegistry.listLiveBorrows(workspaceId),
     returnTab: (workspaceId, surfaceId) => chromeRegistry.returnLiveBorrow(workspaceId, surfaceId),
@@ -3881,6 +3884,7 @@ app.on('ready', async () => {
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview' || isHtmlPreviewContents(contents)) return;
   applyGuestRules(contents);
+  webviewCdpManager.watchDownloads(contents);
 });
 
 app.on('window-all-closed', () => {

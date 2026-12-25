@@ -26,7 +26,7 @@ export type BotPromptKind = (typeof BOT_PROMPT_KINDS)[number];
 /** Main sends at most this many; anything beyond is dropped by the daemon. */
 export const BOT_PROMPT_PUSH_MAX_ROWS = 200;
 
-const LOGIN_SERVICES: readonly LoginService[] = ['github', 'claude', 'website'];
+const LOGIN_SERVICES: readonly LoginService[] = ['github', 'claude', 'website', 'app'];
 /** Room card ids (`c-…`); short enough for `botprompt-<id>` to fit APNs' 64. */
 const CARD_ID_RE = /^[A-Za-z0-9_-]{1,54}$/;
 const LINE_MAX = 200;

@@ -14,7 +14,7 @@ vi.mock('../../wmux-client', () => ({
   sendRpc: (...args: unknown[]) => mockSendRpc(...args),
 }));
 
-import { withAutomationLease } from '../automationLease';
+import { leasedMutation, withAutomationLease } from '../automationLease';
 import { __resetSurfaceRoutingForTesting } from '../surfaceRouting';
 import { getSnapshotBaseline, setSnapshotBaseline, snapshotSurfaceKey } from '../snapshotCache';
 
@@ -55,6 +55,42 @@ beforeEach(() => {
 });
 
 describe('withAutomationLease lifecycle injection', () => {
+  it('says that a download its step began was not saved', async () => {
+    const queue: unknown[] = [];
+    mockSendRpc.mockImplementation(queueRouter(queue));
+    const result = await withAutomationLease(deps, undefined, async () => {
+      queue.push({ type: 'download', ts: Date.now(), download: { name: 'report.zip', host: 'files.example' } });
+      return { content: [{ type: 'text', text: 'Clicked' }] };
+    });
+    expect(result.content[0].text).toContain('- the page began a download, "report.zip" from files.example; it was not saved.');
+    expect(result.content.at(-1)?.text).toBe('Clicked');
+  });
+
+  it('keeps a stopped download for the next call when this one fails', async () => {
+    const queue: unknown[] = [{ type: 'download', ts: Date.now(), download: { name: 'report.zip', host: 'files.example' } }, { type: 'loaded', ts: Date.now() }];
+    mockSendRpc.mockImplementation(queueRouter(queue));
+    await expect(withAutomationLease(deps, 's1', async () => { throw new Error('no'); })).rejects.toThrow('no');
+    const ok = async () => ({ content: [{ type: 'text', text: 'ok' }] });
+    expect((await withAutomationLease(deps, 's2', ok)).content).toHaveLength(1);
+    const { content } = await withAutomationLease(deps, 's1', ok);
+    expect(content[0].text).toContain('"report.zip"');
+    expect(content[0].text).not.toContain('loaded');
+    expect((await withAutomationLease(deps, 's1', ok)).content).toHaveLength(1);
+  });
+
+  it('tells main when a download tool holds the tab, and only then', async () => {
+    mockSendRpc.mockImplementation(queueRouter([]));
+    const body = async () => ({ content: [] });
+    await withAutomationLease(deps, undefined, body);
+    await withAutomationLease(deps, undefined, body, { download: true });
+    await leasedMutation(deps, undefined, body);
+    const steps = mockSendRpc.mock.calls.filter(([m]) => m === 'browser.lease.acquire').map(([, q]) => (q as { step?: boolean }).step);
+    // A look at the page is no step: a download then is not the agent's.
+    expect(steps).toEqual([undefined, undefined, true]);
+    const asked = mockSendRpc.mock.calls.filter(([m]) => m === 'browser.lease.acquire').map(([, q]) => (q as { download?: boolean }).download);
+    expect(asked).toEqual([undefined, true, undefined]);
+  });
+
   it('reports a dialog main answered as a [modal] note, not a browser event', async () => {
     const at = Date.now() - 1000;
     const queue: unknown[] = [

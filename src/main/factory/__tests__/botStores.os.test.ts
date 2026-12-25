@@ -994,6 +994,14 @@ describe('WakeQueue', () => {
     expect(q.depth('bot-1')).toBe(WAKE_LIMITS.PER_BOT_QUEUE_CAP + OVER_CAP_RESERVE.handoff!);
   });
 
+  it('a facts wake that takes one fact is joined by no other notice and joins none', () => {
+    const q = newQueue();
+    const put = (id: string, alone: boolean) => q.enqueue({ botId: 'bot-1', workspaceId: 'ws', reason: { kind: 'facts', factIds: [id], trigger: { kind: 'bot.notice', ...(alone ? { batch: { windowMs: 0, max: 1 } } : {}) } }, priority: 1 })!;
+    const [a, b, c, d] = [put('f1', false), put('f2', true), put('f3', false), put('f4', true)];
+    expect(c.id).toBe(a.id);
+    expect(new Set([a.id, b.id, d.id]).size).toBe(3);
+  });
+
   it('expires facts wakes past the TTL but never a human message', () => {
     const q = newQueue();
     const f = q.enqueue({ botId: 'bot-1', workspaceId: 'ws', reason: { kind: 'facts', factIds: ['f1'], trigger: { kind: 'ci.failed' } }, priority: 2 });

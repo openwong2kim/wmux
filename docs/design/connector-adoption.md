@@ -192,7 +192,8 @@ random state and authorization issuer, and consumes a callback once. Discovery
 requires metadata issuer matching the discovered authorization server. Remote
 servers cannot direct HTTP discovery to a local service. Requests refuse
 redirects, have a 10-second network deadline and a 1 MiB response limit. An
-interactive attempt expires after two minutes; refresh has a 15-second deadline.
+interactive attempt expires after ten minutes (two with a registered client,
+which holds its fixed callback port); refresh has a 15-second deadline.
 
 The catalog (src/shared/connectorServices.ts) holds where each service signs in:
 its issuer and the origins of its sign-in page and token endpoint, from the
@@ -203,6 +204,19 @@ Dropbox), a sign-in asks for those only, unless the owner ticks "Also allow
 changes there". The rights asked for are stored with the sign-in, and rights the
 service gave beyond them are named on its row. None of this was tried with an
 account at these services.
+
+Disconnecting, removing a connection or changing its address removes the stored
+sign-in here first. Then wmux asks the service once to end it (RFC 7009): only at
+the revocation address found at the sign-in and only on the token address's
+host, the refresh token before the access token, 10 seconds in all, no redirect.
+A refresh under way runs out first, so that its new tokens are the ones ended.
+The row says whether the service accepted it, and a removed connection's notice
+says when it did not confirm. A yes does not count when the last refresh was sent
+and brought no answer, since the service may hold newer tokens then. Canceling
+during the code exchange waits for its answer and ends what it brings. A service
+is not asked when another connection signs in with the same client, since that
+may end both. A sign-in started meanwhile waits for the ending. Signing in
+again without disconnecting does not end the earlier sign-in there.
 
 Client information and tokens remain in main and are saved together using the
 existing Electron safeStorage crypto adapter in one 0600 encrypted file per

@@ -63,16 +63,15 @@ import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationSignedIn, conversationT
 import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
-import { runningOwnerCardProof, runningOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
+import { runningOwnerCardProof, runningOwnerWords, turnOnOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
 import { getBotDirectory } from '../../factory/botStore';
-import { getWakeQueue, currentWakeItem, onWakeDropped } from '../../factory/wakeQueue';
+import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
 import { getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
 import { cardWords, ownerAddresses, routineAddresses, routineWeb } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
-import { summarizeHandoff } from '../../factory/handoffRouter';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getFactoryStopPorts, stopFactoryWork } from '../../factory/factoryStop';
 
@@ -86,6 +85,8 @@ function obj(raw: unknown): Record<string, unknown> {
   return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 }
 
+export { turnOnOwnerWords };
+
 const NOT_STARTED = refuse('not_started', 'routines are not running yet');
 
 /** What a bot hears when its routine waits on the owner's card. */
@@ -96,23 +97,6 @@ export const ROUTINE_CHANGE_REFUSED = 'this conversation has taken in outside te
 
 /** Why a routine from such a conversation does not run in that thread. */
 export const ROUTINE_THREAD_REFUSED = 'a routine proposed from a conversation that has read outside text runs in your 1:1 or in the thread the owner asked in; leave thread_id out (it runs where the owner asked) or name your 1:1';
-
-/** The running turn of a bot is on the owner's words: their message, or an
- *  answer to the bot's question (not one closed without an answer). Never
- *  throws. */
-export function turnOnOwnerWords(botId: string, deps: { wake?: typeof currentWakeItem; handoff?: typeof summarizeHandoff } = {}): boolean {
-  try {
-    const item = (deps.wake ?? currentWakeItem)(botId);
-    if (!item) return false;
-    if (item.reason.kind === 'human') return true;
-    if (item.reason.kind !== 'handoff') return false;
-    const h = (deps.handoff ?? summarizeHandoff)(item.reason.handoffId);
-    // A question the owner closed without an answer gave no instruction.
-    return h?.ownerWords === true && h.dismissed !== true;
-  } catch {
-    return false;
-  }
-}
 
 export interface RoutineHandlerDeps {
   store: () => RoutineStore | null;

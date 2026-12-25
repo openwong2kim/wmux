@@ -222,16 +222,22 @@ export interface RemovePorts {
  *  waiting expire (their cards close), its skills and work items are
  *  dropped, and its browser profile is cleared. */
 export async function forgetRemovedBot(botId: string): Promise<void> {
-  const [{ getApprovalService }, { getBotSkillStore }, { getBotWorkItemStore }, { getBotBrowserClearer }] = await Promise.all([
+  const [{ getApprovalService }, { getBotSkillStore }, { getBotWorkItemStore }, { getBotBrowserClearer }, { getAppCards }] = await Promise.all([
     import('../../factory/approvals'),
     import('../../factory/botSkills'),
     import('../../factory/botWorkItems'),
     import('../../browser-session/botBrowserSession'),
+    import('../../factory/appCards'),
   ]);
   try {
     getApprovalService()?.botRemoved(botId);
   } catch (err) {
     console.warn(`[factory] bot.remove: ${botId}'s approval requests not closed: ${String(err)}`);
+  }
+  try {
+    getAppCards()?.botRemoved(botId);
+  } catch (err) {
+    console.warn(`[factory] bot.remove: what it connects not stopped: ${String(err)}`);
   }
   try {
     getBotSkillStore()?.removeBot(botId);

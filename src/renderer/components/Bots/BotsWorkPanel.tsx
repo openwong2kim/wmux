@@ -152,7 +152,7 @@ function failureText(code: OwnerWorkItemFailure['code'], t: T): string {
   return t('botsPage.items.failed');
 }
 
-export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, onClose, onOpenAsk, itemAsk, style, tasks }: {
+export default function BotsWorkPanel({ botId, workspaceId, name, t, tabs, readOnly, onClose, onOpenAsk, itemAsk, style, tasks }: {
   botId: string;
   /** The bot's tasks: an item's task names the worker whose pane may hold it. */
   tasks?: readonly BotTaskView[];
@@ -160,6 +160,8 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
   /** The bot's name. */
   name: string;
   t: T;
+  /** Items | Files, in the head's place while the list shows. */
+  tabs?: React.ReactNode;
   /** The bots are off: read only. */
   readOnly: boolean;
   onClose: () => void;
@@ -222,9 +224,11 @@ export default function BotsWorkPanel({ botId, workspaceId, name, t, readOnly, o
             <IconChevronDir dir="left" size={14} />
           </button>
         )}
-        <span className="min-w-0 flex-1 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">
-          {open ? `#${open.n}` : t('botsPage.items.title')}
-        </span>
+        {!open && tabs ? tabs : (
+          <span className="min-w-0 flex-1 truncate text-[13px] font-[var(--title-weight,500)] text-[var(--text-main)]">
+            {open ? `#${open.n}` : t('botsPage.items.title')}
+          </span>
+        )}
         <button type="button" data-bots-work-close onClick={onClose} aria-label={t('botsPage.items.close')} title={t('botsPage.items.close')} className={`wmux-bots-icon-button ${FOCUS_RING}`}>
           <IconX size={14} />
         </button>

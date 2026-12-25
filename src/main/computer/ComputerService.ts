@@ -1020,9 +1020,10 @@ export class ComputerService {
         return await send('refuse');
       } catch (err) {
         if (!(err instanceof ComputerError && err.code === 'needs_foreground')) throw err;
-        // The Windows helper names the field where it is a way on (Core
-        // Background.Describe).
-        wayOn = /\((.*tryBackground: true.*)\)/.exec(err.message)?.[1];
+        // The Windows helper names the field where it is a way on, and says
+        // what works for a row of a list (Core Background.Describe and
+        // RowNeedsRealClick).
+        wayOn = /\((.*(?:tryBackground: true|only by a real click).*)\)/.exec(err.message)?.[1];
         // Re-sent only when the helper says nothing went out (protocol
         // ForegroundMode rule). Any other verdict ends here: a re-send could
         // deliver it twice.

@@ -118,6 +118,8 @@ const BOT_LIST_CALLERS: Record<string, Why> = {
 
 const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/skill.rpc.ts#closeSkillLine': { kind: 'owner', why: 'main closes its own line by id; no text leaves the room' },
+  'src/main/factory/appCards.ts#AppCards.act': { kind: 'one-workspace', why: 'the request\'s own card' },
+  'src/main/factory/appCards.ts#AppCards.ask': { kind: 'one-workspace', why: 'the asking bot\'s own open cards, and the owner\'s card its wake runs on' },
   'src/main/factory/approvals.ts#ApprovalService.closeCard': { kind: 'one-workspace', why: 'the request\'s own card' },
   'src/main/factory/triggerEngine.ts#close': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },
   'src/main/factory/triggerEngine.ts#refresh': { kind: 'one-workspace', why: 'an access request\'s own card, in its bot\'s own room' },
