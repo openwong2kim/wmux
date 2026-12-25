@@ -14,6 +14,7 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } fr
 import { getFactorySettings, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { getBotRuntime } from '../../factory/BotRuntime';
 import { getBotStore } from '../../factory/botStore';
+import { noteSent } from '../../factory/budget';
 import { isWakeStoppedByOwner } from '../../factory/factoryStop';
 import { conversationMarks, conversationSignedIn, conversationTainted, noteMarkRefusal, signedInHeldForWake } from '../../factory/conversationMarks';
 import { currentWakeItem } from '../../factory/wakeQueue';
@@ -292,9 +293,10 @@ export function handLine(grant: HandGrant | null, change: HandChange, endedPanes
 /**
  * Told of every grant change: the window reads the grants again
  * (BOT_EVENT hands-changed) and a hand-off made or ended leaves a line in
- * the bot's 1:1, as does an extension. `known` remembers each grant's panes, so an end names them.
+ * the bot's 1:1, as does an extension; `drives`: with a pane it may type
+ * into. `known` remembers each grant's panes, so an end names them.
  */
-export function handChangeReporter(deps: { send: (payload: BotEventPayload) => void; post: (botId: string, line: string) => void }) {
+export function handChangeReporter(deps: { send: (payload: BotEventPayload) => void; post: (botId: string, line: string, drives: boolean) => void }) {
   const known = new Map<string, HandedPane[]>();
   return (botId: string, grant: HandGrant | null, change: HandChange): void => {
     let ended: HandedPane[] = [];
@@ -311,7 +313,7 @@ export function handChangeReporter(deps: { send: (payload: BotEventPayload) => v
     const line = handLine(grant, change, ended);
     if (line) {
       try {
-        deps.post(botId, line);
+        deps.post(botId, line, (change.kind === 'ended' ? ended : grant?.panes ?? []).some((p) => p.level === 'drive'));
       } catch (err) {
         console.warn(`[factory] hand line for ${botId} not posted: ${String(err)}`);
       }
@@ -354,10 +356,12 @@ registerFactoryRpcModule('hand-send', (router, hostDeps) => {
           const win = hostDeps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, payload);
         },
-        post: (botId, line) => {
+        post: (botId, line, drives) => {
           const bot = getBotStore()?.get(botId);
           if (!bot) return;
           getRoomWriter()?.append({ workspaceId: bot.workspaceId, threadId: dmThreadId(bot.id), kind: 'fact', actor: { kind: 'system' }, title: line });
+          // Made, extended or ended: it could write to a pane until now.
+          if (drives) getBotStore()?.mutateUsage(botId, (u) => noteSent(u, { panes: Date.now() }));
         },
       }));
       // Ends fire at their time, not only at the next use, so the window's

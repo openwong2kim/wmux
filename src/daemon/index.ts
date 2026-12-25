@@ -4760,7 +4760,7 @@ function registerRpcHandlers(
     await afterRestore();
     try {
       const store = getGuestBotStore();
-      return { ok: true, guests: store.list(), gates: { enabled: store.enabled(), ...webServer.guestGates() } };
+      return { ok: true, guests: store.list(), wholeSince: store.wholeSince(), gates: { enabled: store.enabled(), ...webServer.guestGates() } };
     } catch {
       return { ok: false, code: 'unavailable' };
     }
