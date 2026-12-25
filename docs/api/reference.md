@@ -26,7 +26,7 @@ returns `EPERM`. Wire framing: newline-delimited JSON, one object per line.
 
 ## RPC methods
 
-Total: **343** methods (`ALL_RPC_METHODS` in
+Total: **346** methods (`ALL_RPC_METHODS` in
 `src/shared/rpc.ts`). Capability and risk class are read from
 `src/main/mcp/methodCapabilityMap.ts`:
 
@@ -340,7 +340,6 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `daemon.phone.keepAwake` | `wmux.internal` |  |
 | `daemon.paneClose.set` | `wmux.internal` |  |
 | `daemon.phone.browserStream` | `wmux.internal` |  |
-| `daemon.workspaceFacts.set` | `wmux.internal` |  |
 | `daemon.botApprovals.set` | `wmux.internal` |  |
 | `daemon.botPrompts.set` | `wmux.internal` |  |
 | `daemon.moa.set` | `wmux.internal` |  |
@@ -411,6 +410,7 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `bot.park` | `wmux.internal` |  |
 | `bot.resume` | `wmux.internal` |  |
 | `bot.interrupt` | `wmux.internal` |  |
+| `bot.addNow` | `wmux.internal` |  |
 | `room.post` | `wmux.internal` |  |
 | `room.read` | `wmux.internal` |  |
 | `room.search` | `wmux.internal` |  |
@@ -430,6 +430,7 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `bot.stopMyWork` | `wmux.internal` |  |
 | `bot.resumeWorker` | `wmux.internal` |  |
 | `bot.workerMessage` | `wmux.internal` |  |
+| `bot.webRead` | `wmux.internal` |  |
 | `bot.paneSend` | `wmux.internal` |  |
 | `bot.questionClose` | `wmux.internal` |  |
 | `routine.set` | `wmux.internal` |  |
@@ -451,6 +452,8 @@ Total: **343** methods (`ALL_RPC_METHODS` in
 | `skill.propose` | `wmux.internal` |  |
 | `skill.read` | `wmux.internal` |  |
 | `memory.update` | `wmux.internal` |  |
+| `folder.move` | `wmux.internal` |  |
+| `folder.propose` | `wmux.internal` |  |
 | `look.suggest` | `wmux.internal` |  |
 | `task.gate.run` | `task.write` | `a2a` |
 | `task.gate.cancel` | `task.write` | `a2a` |

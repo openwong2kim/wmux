@@ -64,7 +64,7 @@ process.on('uncaughtException', (err) => {
 import { markBoot, emitBootSummary } from './util/bootTrace';
 import * as path from 'path';
 import * as os from 'os';
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, screen, shell } from 'electron';
 import { checkUserDataIsolation, claimPortableDataNotice, mayInstallDarwinCliShim, PORTABLE_DATA_SUFFIX, shouldUsePortableData } from './dataIsolation';
 import { createWindow, loadMainRenderer } from './window/createWindow';
 import { attachDesktopPresenceReporter, reportDesktopPresence } from './window/desktopPresence';
@@ -83,6 +83,7 @@ import { clearEphemeralClipboard } from './ipc/handlers/clipboard.handler';
 import { registerConnectorTerminalHandlers } from './ipc/handlers/connectorTerminal.handler';
 import { registerConnectorOAuthHandlers } from './ipc/handlers/connectorOAuth.handler';
 import { setWorkerGatewayOAuth } from './connectors/workerGateway';
+import { installConnectApp } from './connectors/connectApp';
 import { registerConnectorCatalogHandlers } from './ipc/handlers/connectorCatalog.handler';
 import { registerSecurityNoticeHandlers } from './notification/securityNotices';
 import { registerConnectorCheckHandlers } from './ipc/handlers/connectorCheck.handler';
@@ -97,6 +98,8 @@ import { registerWorkspaceRpc } from './pipe/handlers/workspace.rpc';
 import { registerSurfaceRpc } from './pipe/handlers/surface.rpc';
 import { registerPaneRpc } from './pipe/handlers/pane.rpc';
 import { registerInputRpc, makeRoleBindingResolver } from './pipe/handlers/input.rpc';
+import { UnsentBoxes } from './pipe/handlers/unsentBoxes';
+import type { HeldDeliveryCount } from '../shared/heldDelivery';
 import { gatedSubmitSenders, gatedSubmitTaskContext } from './pipe/handlers/a2aOpenTasks';
 import { registerGitHandoffHandlers } from './ipc/handlers/gitHandoff.handler';
 import { registerHandOutHandlers } from './ipc/handlers/handOut.handler';
@@ -150,6 +153,7 @@ import { appAccountVault } from './account/accountVault';
 import { IPC, getWmuxHomeDir, dataSuffix } from '../shared/constants';
 import { HookSignalRouter } from './hooks/HookSignalRouter';
 import { sampleDaemonProcess } from '../shared/daemon/daemonProgress';
+import { aDriveIsSilent } from './daemon/silentDrive';
 import { SignalLatencyMeter } from './hooks/SignalLatencyMeter';
 import { activeDevicePreset, registerBrowserRpc, resetDevicePreset, type CallerBrowserProtection } from './pipe/handlers/browser.rpc';
 import { registerA2aRpc } from './pipe/handlers/a2a.rpc';
@@ -165,7 +169,7 @@ import { setPrFixCycleCap } from './metadata/prFixCycleSetting';
 import { setReviewNudgeHoldMinutes } from './deck/reviewNudgeHold';
 import { registerPreviewProtocol } from './preview/previewProtocol';
 import { isHtmlPreviewContents, registerHtmlPreview } from './preview/previewHtml';
-import { pageZoomKey, stepPageZoom } from '../shared/browserZoom';
+import { applyGuestRules } from './browser-session/guestPage';
 import { registerPluginHostHandlers } from './ipc/handlers/pluginHost.handler';
 import { registerProjectConfigHandlers } from './ipc/handlers/projectConfig.handler';
 import { getWorkspacePrepCards } from './worktask/workspacePrepCards';
@@ -202,7 +206,7 @@ import { TaskAdoptService } from './worktask/TaskAdoptService';
 import { TaskGateRunner, setSharedTaskGateRunner } from './worktask/TaskGateRunner';
 import { createHostedLedgerPort } from './worktask/ledgerPort';
 import { getProjectConfigStore } from './project/ProjectConfigStore';
-import { createWorkspaceFactsPublisher, invalidateAutonomyCache } from './workspace/workspaceFactsFeed';
+import { invalidateAutonomyCache } from './workspace/workspaceAutonomy';
 import { reconcileOwnerDowngrades } from './worktask/taskAutonomy';
 import { paneOwnCwdOf } from './workspace/paneCwd';
 import { getTaskLedger } from './deck/taskLedgerHost';
@@ -248,9 +252,13 @@ import { identitySummary, notePeerReadCheck, setBrokerIdentitySource, setBrokerS
 import { WebviewCdpManager } from './browser-session/WebviewCdpManager';
 import { claimCdpPort, dropDebuggingSwitches, probeCdpEndpointWithRetry, releaseCdpPortOnExit } from './browser-session/cdpPort';
 import { clearPrivateBrowserSession, trackPrivateBrowserContents } from './browser-session/privateSession';
+import { browserWorkerAnswer } from './browser-session/botBrowserAccess';
+import { clearBotBrowserData, clearDeletedBotBrowsers, setBotBrowserClearer } from './browser-session/botBrowserSession';
 import { BrowserBackendStore } from './browser-session/BrowserBackendStore';
 import { registerBrowserPrivateNetworkIpc } from './ipc/handlers/browserPrivateNetwork.handler';
 import { ChromeLauncherRegistry, closeRelayClients, setRelayAdmission } from './browser-session/ChromeLauncher';
+import { windowPlacerWhen } from './browser-session/windowBehind.win32';
+import { readComputerUseBringToFront } from '../shared/computer/config';
 import { wireRelayClientTriggers } from './browser-session/relayClientTriggers';
 import { onPaneClaimChange } from './workspace/workspaceClaimTrust';
 import { ChromeProfileStore, LIVE_CHROME_PROFILE, reconcilePaneBindingsFromMirror } from './browser-session/ChromeProfileStore';
@@ -309,7 +317,7 @@ import { FirstRunOrchestrator } from './firstRun/FirstRunOrchestrator';
 import { registerFirstRunHandlers } from './firstRun';
 import { isSquirrelInstallerEvent } from './squirrel';
 import { FIRSTRUN_RELAUNCH_ENV, hookShouldRelaunch, relaunchWaitMs, relaunchWithoutInheritance } from './squirrelRelaunch';
-import { terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
+import { hookTimeLeftMs, terminateRunningAppInstances, terminateStagedDaemons } from './squirrelTeardown';
 import { STOPPED_DAEMON_EXIT_WAIT_MS, daemonStageRootIn, removeDaemonRuntimeStagesAfterExit } from './daemon/daemonRuntimeStage';
 // Static imports (NOT require('./...')) so rollup inlines these into the
 // single .vite/build/index.js bundle. A dynamic require left literal in the
@@ -350,12 +358,12 @@ import { metadataStore } from './metadata/MetadataStore';
 import { collectLegacyMetadata } from './metadata/legacyMigration';
 import { sessionManager, registerSessionHandlers } from './ipc/handlers/session.handler';
 import { eventBus } from './events/EventBus';
-import { broadcastMetadataUpdate, currentPrOfPty, getCwd, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
+import { broadcastMetadataUpdate, currentPrOfPty, getCwd, paneFolders, resetPollCacheOnRendererLoad } from './ipc/handlers/metadata.handler';
 import { broadcastSettledIdle } from './notification/turnSettle';
 import { readOrchRole } from '../shared/orchestratorRole';
 import { selfCheckPeerPid } from '../shared/peerPid';
 import { initLogSink, isBrokenPipeError, logLine, stdioErrorsConsumed } from './util/logSink';
-import { isBotWorkerLaunchSession, isFencedBotWorkerSession } from './agents/botWorkerMergeGuard';
+import { botWorkerTaskOf, isFencedBotWorkerSession } from './agents/botWorkerMergeGuard';
 import { startScreenReaderMonitor } from './screenReaderService';
 
 markBoot('imports-done');
@@ -387,7 +395,7 @@ let isSquirrelEvent = false;
 /** The uninstall hook's time, counted from process start: Squirrel cancels it
  *  at 10 s, and this leaves room for Electron's boot and a slow machine. */
 const UNINSTALL_HOOK_BUDGET_MS = 8_000;
-/** Kept back from the staged daemon's exit wait for the PATH edit after it. */
+/** Kept back from the staged daemon's stop for the shortcut and PATH steps after it. */
 const UNINSTALL_PATH_EDIT_RESERVE_MS = 2_000;
 /**
  * #3280: the install and updated hooks' last step. Relaunch the app through
@@ -537,7 +545,7 @@ if (process.platform === 'win32') {
       // Menu link and a running daemon behind. So every step fits inside
       // UNINSTALL_HOOK_BUDGET_MS of process start, and one that doesn't is
       // logged as skipped instead of running into the cancel.
-      const hookTimeLeft = (): number => UNINSTALL_HOOK_BUDGET_MS - process.uptime() * 1000;
+      const hookTimeLeft = (): number => hookTimeLeftMs(UNINSTALL_HOOK_BUDGET_MS, process.uptime());
 
       // Remove startup registry entry
       try { autostart.disableAutostart(); } catch { /* best-effort */ }
@@ -565,23 +573,14 @@ if (process.platform === 'win32') {
       } catch { /* best-effort */ }
 
       // The daemon runs from a copy outside the install (daemonRuntimeStage.ts),
-      // which Squirrel's uninstall neither stops nor deletes: stop its daemon,
-      // then remove the copies. Its exit wait leaves time for the PATH edit.
+      // which Squirrel's uninstall neither stops nor deletes: stop its daemon
+      // here, and remove the copies last. Each step of the stop is bounded, so
+      // a slow one cannot eat the time the shortcut and PATH steps need.
+      let stagedDaemons: number[] | null = null;
       try {
         const stageRoot = daemonStageRootIn(getWmuxDir());
-        // Listing and kills are bounded too, so a slow query cannot eat the
-        // time the shortcut and PATH steps need.
-        const found = terminateStagedDaemons(stageRoot, Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-        if (found === null) {
-          // Not knowing whether a daemon runs from a copy is not "none": keep them.
-          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
-        } else {
-          if (found.length > 0) console.log(`[Squirrel] stopping the staged daemon(s) before uninstall: ${found.join(', ')}`);
-          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
-          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, found, { liveness: checkProcessLiveness, waitMs });
-          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
-          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
-        }
+        stagedDaemons = terminateStagedDaemons(stageRoot, { liveness: checkProcessLiveness }, () => Math.max(1_000, hookTimeLeft() - UNINSTALL_PATH_EDIT_RESERVE_MS));
+        if (stagedDaemons && stagedDaemons.length > 0) console.log(`[Squirrel] stopped the staged daemon(s) before uninstall: ${stagedDaemons.join(', ')}`);
       } catch { /* best-effort */ }
 
       // Update.exe removes its own shortcuts. The hook waits for it here and
@@ -598,8 +597,8 @@ if (process.platform === 'win32') {
 
       // #2971: the Start Menu entry and the toast activator classes Electron's
       // toast setup wrote are not Update.exe's, so --removeShortcut leaves
-      // them. Done while Update.exe works, so it never delays --removeShortcut.
-      try { shortcutHygiene.removeToastEntries(process.execPath); } catch { /* best-effort */ }
+      // them.
+      try { shortcutHygiene.removeToastEntries(process.execPath, undefined, Math.max(1_000, hookTimeLeft())); } catch { /* best-effort */ }
 
       // X4: remove the CLI shim + strip <root>\bin from the user PATH. The
       // WM_SETTINGCHANGE broadcast runs detached: it alone can outlast the hook.
@@ -608,6 +607,23 @@ if (process.platform === 'win32') {
       } else {
         console.warn('[Squirrel] out of time before the PATH edit; <root>\\bin stays on the user PATH');
       }
+
+      // Last: how long some 450 MB take to delete is the disk's to say, so
+      // every other step is done by then.
+      try {
+        const stageRoot = daemonStageRootIn(getWmuxDir());
+        if (stagedDaemons === null) {
+          // Not knowing whether a daemon runs from a copy is not "none": keep them.
+          console.warn(`[Squirrel] could not list the staged daemons; ${stageRoot} is left for the next run`);
+        } else if (hookTimeLeft() <= 0) {
+          console.warn(`[Squirrel] out of time before deleting ${stageRoot}; it stays`);
+        } else {
+          const waitMs = Math.max(0, Math.min(STOPPED_DAEMON_EXIT_WAIT_MS, hookTimeLeft()));
+          const { exiting, removed } = removeDaemonRuntimeStagesAfterExit(stageRoot, stagedDaemons, { liveness: checkProcessLiveness, waitMs });
+          if (exiting.length > 0) console.warn(`[Squirrel] staged daemon(s) ${exiting.join(', ')} still exiting; ${stageRoot} is left for the next run`);
+          else if (!removed) console.warn(`[Squirrel] could not remove ${stageRoot} completely`);
+        }
+      } catch { /* best-effort */ }
       console.log(`[Squirrel] uninstall hook done at ${Math.round(process.uptime() * 1000)} ms`);
       // Ends the process at once. In this hook process neither process.exit()
       // nor app.exit() returns or emits 'exit': runner probes of both stayed
@@ -759,7 +775,7 @@ if (cdpEnabled) {
 } else if (cdpOffForUnusableConfig) {
   console.log('[WinMux] CDP off — config.json could not be used (see the warning above); fix it and restart wmux');
 } else {
-  console.log('[WinMux] CDP disabled — browser automation will be unavailable (enable via ~/.wmux/config.json browser.cdp.enabled)');
+  console.log('[WinMux] CDP disabled — in-app browser tools go through wmux; those that need the port are unavailable (enable via ~/.wmux/config.json browser.cdp.enabled)');
 }
 
 let isQuitting = false;
@@ -1181,6 +1197,7 @@ registerSessionHandlers(() => daemonClient?.isConnected === true);
 const connectorOAuth = registerConnectorOAuthHandlers(() => mainWindow);
 // Bots' workers reach signed-in connections only through main's gateway.
 setWorkerGatewayOAuth(connectorOAuth.service);
+installConnectApp(connectorOAuth.service);
 const cleanupConnectorTerminal = registerConnectorTerminalHandlers(() => mainWindow, connectorOAuth.service, () => daemonClient);
 const cleanupConnectorChecks = registerConnectorCheckHandlers(() => mainWindow, connectorOAuth.service);
 const cleanupConnectorCatalog = registerConnectorCatalogHandlers(() => mainWindow);
@@ -1333,6 +1350,16 @@ localCompletionAlarm = new CompletionAlarm({
 registerWorkspaceRpc(rpcRouter, () => mainWindow, { agentControl: browserAgentControl });
 registerSurfaceRpc(rpcRouter, () => mainWindow, browserAgentControl);
 registerPaneRpc(rpcRouter, () => mainWindow, { agentControl: browserAgentControl }, () => daemonClient);
+const unsentBoxes = new UnsentBoxes(
+  () => { sendHeld(); },
+  // Submitted or erased: a stored message that sat there is dropped, or waits to be typed again, now.
+  (ptyId) => { void inputRpc.retryPendingDeliveries(ptyId); },
+);
+/** What the held chips show: the stored messages, and the panes whose input box holds wmux's unsent text. */
+const heldList = (): HeldDeliveryCount[] => unsentBoxes.merge(inputRpc.heldCounts(), inputRpc.heldInBox);
+function sendHeld(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.HELD_DELIVERIES_CHANGED, heldList());
+}
 const inputRpc = registerInputRpc(
   rpcRouter,
   ptyManager,
@@ -1344,12 +1371,14 @@ const inputRpc = registerInputRpc(
     readTurnStartedAt: (ptyId) => hookSignalRouter?.promptSubmitAtFor(ptyId),
     readSessionStart: (ptyId) => hookSignalRouter?.sessionStartFor(ptyId),
     // The held chips: the whole list each time what is held changes.
-    onHeldChange: (counts) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.HELD_DELIVERIES_CHANGED, counts);
-    },
+    onHeldChange: () => { sendHeld(); },
   },
 );
-ipcMain.handle(IPC.HELD_DELIVERIES_LIST, () => inputRpc.heldCounts());
+ipcMain.handle(IPC.HELD_DELIVERIES_LIST, () => {
+  // Asked on mount and on each daemon connect: what the daemon holds by now follows as a push.
+  if (daemonClient) void unsentBoxes.refresh(daemonClient).then((changed) => { if (changed) sendHeld(); });
+  return heldList();
+});
 // Non-operator deliveries (A2A, channel mention nudges) are pasted
 // and submitted here, behind the same approval guard as `input.send`, checked
 // again right before the Enter. Registered once, beside the router, so
@@ -1486,6 +1515,24 @@ const chromeRegistry = new ChromeLauncherRegistry({
   downloadsDir: () => app.getPath('downloads'),
   // The operator's file setting that lets WMUX_CHROME_TRANSPORT=port apply to a protected profile.
   protectedPortAllowed: () => browserBackendStore.protectedPortTransport(),
+  // "Only when I'm away" too: main cannot tell whether the person is there, and
+  // a window behind theirs costs an agent nothing.
+  liveWindowBehind: windowPlacerWhen(
+    () => process.platform === 'win32' && readComputerUseBringToFront() !== 'always',
+    () => {
+      const { workArea } = screen.getPrimaryDisplay();
+      const px = screen.dipToScreenRect(null, workArea);
+      return {
+        left: Math.min(...screen.getAllDisplays().map((d) => d.bounds.x)),
+        main: { left: workArea.x, top: workArea.y, width: workArea.width, height: workArea.height },
+        mainPixels: { left: px.x, top: px.y, right: px.x + px.width, bottom: px.y + px.height },
+        toUnits: (r) => {
+          const at = screen.screenToDipRect(null, { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top });
+          return { left: at.x, top: at.y, width: at.width, height: at.height };
+        },
+      };
+    },
+  ),
 });
 browserPolicyStore.onChange(() => {
   // #2063: every policy change (an Allow included) starts the recently-blocked
@@ -1796,28 +1843,6 @@ registerWorktaskHandlers(() => daemonClient, (services: WorktaskServices) => {
     })(),
   });
 });
-// ── Press-scope fact feed (main → daemon) ───────────────────────────────────
-// The daemon decides whether an AUTOMATED approval press may land in a pane,
-// and the two facts that decision needs — is this a WorkTask task workspace,
-// what is its deck autonomy mode — are main's. Push the whole table whenever
-// either can have changed: a ledger transition (a task opened, finished or was
-// cancelled) and an autonomy write. Until the first push lands the daemon
-// answers `scope-unavailable` and refuses, which is the safe direction.
-// See workspace/workspaceFactsFeed.ts.
-// No rule presses a worker's approval: the publisher's default tells the
-// daemon the HQ approval lane is shut beside every table.
-const workspaceFactsPublisher = createWorkspaceFactsPublisher({
-  push: async (facts, seq, lane) => {
-    if (!daemonClient) throw new Error('Daemon not connected');
-    const result = (await daemonClient.rpc('daemon.workspaceFacts.set', { facts, seq, lane })) as
-      | { ok?: boolean; error?: string }
-      | undefined;
-    // Refused outright (not merely raced by a newer table): the daemon does
-    // not hold this, so the publisher must not count it as acknowledged.
-    if (result?.ok === false) throw new Error(result.error ?? 'workspace fact table refused');
-    return result;
-  },
-});
 // A bot's approval requests waiting on the owner, pushed to the phone by the
 // daemon (phone/BotApprovalPushFeed.ts). The whole table on every change, and
 // again on each daemon connect.
@@ -1865,17 +1890,8 @@ const trackRecordFeed = createTrackRecordFeed({
 });
 setTrackRecordFeed(trackRecordFeed);
 onFactorySettingsChanged(() => trackRecordFeed.sync());
-getWorkspaceMirror().onSnapshot(() => workspaceFactsPublisher.publishIfLaneChanged());
-getTaskLedger().onTransition(() => {
-  workspaceFactsPublisher.schedule();
-});
 onAutonomyWritten(() => {
-  // The store this feed reads was just rewritten, so the cached copy is stale
-  // before the debounce fires — invalidate first, then schedule.
   invalidateAutonomyCache();
-  // Not debounced: a lowered mode must reach the daemon before the next
-  // automated approve is judged (and the publisher reads unsettled until it has).
-  void workspaceFactsPublisher.publishNow();
   // An owner lowered after a fan-out lowers its open tasks too (taskAutonomy.ts).
   void reconcileOwnerDowngrades(() => getTaskLedger().list({ openOnly: true }));
 });
@@ -2219,7 +2235,11 @@ const legacyTrafficCounter = new LegacyTrafficCounter({
 });
 rpcRouter.setLegacyTrafficCounter(legacyTrafficCounter);
 rpcRouter.setFencedWorkerPty((ptyId) => isFencedBotWorkerSession(ptyId));
-rpcRouter.setBotWorkerPty((ptyId) => isBotWorkerLaunchSession(ptyId));
+rpcRouter.setBrowserWorkerCheck((call) => browserWorkerAnswer(call, {
+  taskOf: (ptyId) => botWorkerTaskOf(ptyId),
+  row: (taskId) => getTaskLedger().get(taskId),
+  bot: (botId) => getBotStore()?.get(botId) ?? null,
+}));
 
 // Phase 2.2 pre-commit 6: enforcement mode + approval queue.
 // (`isDevEnvironment` / `enforcementMode` are resolved above, before the RPC
@@ -2301,6 +2321,7 @@ registerBrowserConsentRpc(rpcRouter, {
 registerBrowserAgentControlIpc(ipcMain, {
   getWindow: () => mainWindow,
   control: browserAgentControl,
+  personActs: (surfaceId) => webviewCdpManager.personActs(surfaceId),
   live: {
     list: (workspaceId) => chromeRegistry.listLiveBorrows(workspaceId),
     returnTab: (workspaceId, surfaceId) => chromeRegistry.returnLiveBorrow(workspaceId, surfaceId),
@@ -2368,6 +2389,8 @@ registerElementShotHandler(() => mainWindow);
 // Private browser tabs: the renderer asks once the last one has closed. The
 // clear waits for the closed tabs' guests to be destroyed (tracked here).
 trackPrivateBrowserContents();
+setBotBrowserClearer((botId) => clearBotBrowserData(botId, (partition) => sendToRenderer(() => mainWindow, 'browser.bot.closeTabs', { partition })),
+  (botId) => getBotStore()?.listRemoved().some((b) => b.id === botId) ?? false);
 denyMediaOutsideMainWindow();
 // Settings › Spell check, from session.json before the first window: off
 // means no session's spellchecker starts (no dictionary download).
@@ -2516,6 +2539,11 @@ getWorkspaceMirror().onSnapshot(() => {
   reconcileBrowserPoliciesFromMirror(browserPolicyStore, getWorkspaceMirror()).catch((err) => {
     console.warn('[browser-policy] reconcile failed:', err);
   });
+  if (getWorkspaceMirror().isSessionLoadSettled()) {
+    chromeRegistry.closeLiveWindowsExcept(new Set((getWorkspaceMirror().getEntries() ?? []).map((e) => e.id))).catch((err) => {
+      console.warn('[live-chrome] closing the windows of a closed workspace failed:', err);
+    });
+  }
   // A pane that moved or closed takes its profile off the old workspace's phone view.
   phoneChromeDeps.revalidate?.();
 });
@@ -3070,9 +3098,12 @@ app.on('ready', async () => {
     // A daemon that stops answering but still uses CPU is slow (a system short
     // of memory), not hung: it is not respawned, which would end every PTY it holds.
     sampleDaemon: sampleDaemonProcess,
+    // Nor is one that may be waiting for a drive: that ends when the drive is back.
+    silentDrive: () => aDriveIsSilent(paneFolders()),
     createClient: (pipeName, token) => new DaemonClient(pipeName, token),
     onInstall: async (client) => {
       daemonClient = client;
+      unsentBoxes.attach(client);
       // A pane's agent process ended: what main stored to type into it is dropped.
       client.on('session:agentProcessExit', ({ sessionId }: { sessionId: string }) => {
         inputRpc.agentEnded(sessionId);
@@ -3187,7 +3218,7 @@ app.on('ready', async () => {
               return wc && !wc.isDestroyed() ? readFocus((method, params) => wc.debugger.sendCommand(method, params)) : undefined;
             },
             page: id => { const wc = phoneWebContents.fromId(id); return wc && !wc.isDestroyed() ? {title:wc.getTitle(),url:wc.getURL()} : null; },
-            invoke: (method,params) => rpcRouter.dispatch({id: `phone-browser-${phoneBrowserRequestId()}`,method:method as RpcMethod,params},{operator:true}),
+            invoke: (method,params) => rpcRouter.dispatch({id: `phone-browser-${phoneBrowserRequestId()}`,method:method as RpcMethod,params},{operator:true,person:true}),
           };
           disposePhoneBridge = installPhoneBridge(client,(command,payload) => command === AGENT_ENV_COMMAND
             // A paired PC comparing agent environments: names, versions and hashes.
@@ -3211,16 +3242,9 @@ app.on('ready', async () => {
           void getTaskSupervisorGrant()?.resend();
           // Old daemon: no identify, therefore no presence, therefore pushes.
         });
-      // A fresh daemon has an EMPTY press-scope table (it is per-connection —
-      // the daemon drops it when its publisher disconnects), so seed it here.
-      // Without this, every automated approval press refuses as
-      // `scope-unavailable` until the next task transition happens to occur.
-      // Goes through the same publisher so the connect-time seed shares the
-      // sequence counter with every later push and cannot be overtaken by one.
       // The autonomy file may have been edited by a previous run of this
       // process, so read it fresh.
       invalidateAutonomyCache();
-      void workspaceFactsPublisher.publishNow();
       // A restarted daemon reads pane-close.json itself; sent again so it holds
       // the latest choice whatever its file read saw.
       void pushPaneCloseSetting(client);
@@ -3838,7 +3862,9 @@ app.on('ready', async () => {
     notePeerReadCheck(verdict);
     if (verdict) console.log(`[peer-pid] main: ${verdict}`);
   });
-  void factoryHost.start();
+  void factoryHost.start()
+    .then(() => clearDeletedBotBrowsers(app.getPath('userData'), getBotStore()?.listRemoved() ?? []))
+    .catch((err) => console.warn(`[bot-browser] deleted bots' browser data not checked: ${String(err)}`));
   autoUpdater.start();
   markBoot('ready-end');
   // Log sink is up by now, so the summary line (unlike the early per-mark
@@ -3857,19 +3883,8 @@ app.on('ready', async () => {
 // browser panes and keep their own policy (main/preview/previewHtml.ts).
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview' || isHtmlPreviewContents(contents)) return;
-  contents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
-      void contents.loadURL(url);
-    }
-    return { action: 'deny' };
-  });
-  // Cmd/Ctrl + = / - / 0 inside the page zoom the page (browserZoom.ts).
-  contents.on('before-input-event', (event, input) => {
-    const step = pageZoomKey(input, process.platform);
-    if (!step) return;
-    event.preventDefault();
-    contents.setZoomFactor(stepPageZoom(contents.getZoomFactor(), step));
-  });
+  applyGuestRules(contents);
+  webviewCdpManager.watchDownloads(contents);
 });
 
 app.on('window-all-closed', () => {

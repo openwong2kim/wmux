@@ -97,7 +97,7 @@ export interface FactoryStopResult {
   message?: string;
 }
 
-export type BotAction = 'wake' | 'park' | 'resume' | 'interrupt';
+export type BotAction = 'wake' | 'park' | 'resume' | 'interrupt' | 'addNow';
 
 /** What the Factory tab's profile editor changes. */
 /** bot.update's patch as the renderer sends it: `job: null` clears the job,
@@ -114,6 +114,8 @@ export type BotProfilePatch = Partial<Pick<BotProfile, 'name' | 'enabled' | 'tem
   /** Who can ask the bot (shared/botAskers.ts); null puts it back on the
    *  default. */
   askers?: BotAskers | null;
+  /** Whether it may search the web itself (main/factory/botWeb.ts). */
+  web?: boolean;
   /** With `enabled: true` on a bot added from a file: sent only by the
    *  first turn-on confirm, which listed what wakes it. */
   fromFileConfirmed?: true;
@@ -127,8 +129,10 @@ export interface FactoryBotPort {
   /** Told on any bot change; returns the unsubscribe. */
   subscribe(onChange: () => void): () => void;
   /** A refusal carries the handler's code (repo_mismatch, no_remote…).
-   *  `parkedAt`: resume only the park made then (code `park_changed`). */
-  act(action: BotAction, botId: string, parkedAt?: number): Promise<{ ok: boolean; message?: string; code?: string }>;
+   *  `parkedAt`: resume only the park made then (code `park_changed`).
+   *  `wakeId`: interrupt only that turn (code `turn_changed`), or, for
+   *  addNow, write the owner's waiting messages into it. */
+  act(action: BotAction, botId: string, parkedAt?: number, wakeId?: string): Promise<{ ok: boolean; message?: string; code?: string }>;
   /** Absent: profiles are read-only here. */
   update?(botId: string, patch: BotProfilePatch): Promise<{ ok: boolean; message?: string; code?: string }>;
   /** Absent: no bot can be removed here. Stops its work, removes its
@@ -144,6 +148,8 @@ export interface FactoryBotPort {
   setAvatar?(botId: string, avatar: string | null): Promise<FactoryBotAvatarSetResult>;
   /** Absent: "Add bot" suggests no repository (the owner picks a folder). */
   suggestRepo?(workspaceId: string): Promise<FactoryBotRepoSuggestion>;
+  /** What a folder the owner picked is. Absent: main says it at the add. */
+  checkRepo?(folder: string): Promise<FactoryBotRepoSuggestion>;
   /** Absent: the Archive keeps every deleted bot's 1:1. Takes one out (its
    *  messages and its name on them stay). */
   clearRemoved?(botId: string): Promise<FactoryBotClearRemovedResult>;
@@ -218,7 +224,7 @@ export interface FactorySettingsPort {
 interface FactoryBridge {
   listBots?: (req?: { workspaceId?: string }) => Promise<{ bots: FactoryBotRow[] }>;
   onBotEvent?: (cb: () => void) => () => void;
-  botAction?: (action: BotAction, botId: string, parkedAt?: number) => Promise<{ ok: boolean; message?: string; code?: string }>;
+  botAction?: (action: BotAction, botId: string, parkedAt?: number, wakeId?: string) => Promise<{ ok: boolean; message?: string; code?: string }>;
   updateBot?: (botId: string, patch: BotProfilePatch) => Promise<{ ok: boolean; message?: string; code?: string }>;
   removeBot?: (botId: string, hue?: number) => Promise<{ ok: boolean; message?: string; code?: string }>;
   createBot?: (req: FactoryBotCreateRequest) => Promise<FactoryBotCreateResult>;
@@ -226,6 +232,7 @@ interface FactoryBridge {
   pickBotAvatar?: () => Promise<FactoryBotAvatarPickResult>;
   setBotAvatar?: (botId: string, avatar: string | null) => Promise<FactoryBotAvatarSetResult>;
   suggestBotRepo?: (workspaceId: string) => Promise<FactoryBotRepoSuggestion>;
+  checkBotRepo?: (folder: string) => Promise<FactoryBotRepoSuggestion>;
   clearRemovedBot?: (botId: string) => Promise<FactoryBotClearRemovedResult>;
   getSettings?: () => Promise<FactorySettingsView>;
   setSettings?: (patch: Partial<FactorySettingsView>) => Promise<FactorySettingsView | null>;
@@ -269,7 +276,7 @@ export function bridgeBotPort(): FactoryBotPort {
     available: true,
     list: async (workspaceId) => (await listBots(workspaceId ? { workspaceId } : {})).bots ?? [],
     subscribe: (fn) => b.onBotEvent?.(fn) ?? (() => undefined),
-    act: (action, botId, parkedAt) => (parkedAt === undefined ? b.botAction?.(action, botId) : b.botAction?.(action, botId, parkedAt)) ?? Promise.resolve({ ok: false, message: 'no bot runtime' }),
+    act: (action, botId, parkedAt, wakeId) => (wakeId !== undefined ? b.botAction?.(action, botId, parkedAt, wakeId) : parkedAt === undefined ? b.botAction?.(action, botId) : b.botAction?.(action, botId, parkedAt)) ?? Promise.resolve({ ok: false, message: 'no bot runtime' }),
     ...(b.updateBot ? { update: b.updateBot } : {}),
     ...(b.removeBot ? { remove: b.removeBot } : {}),
     ...(b.createBot ? { create: b.createBot } : {}),
@@ -277,6 +284,7 @@ export function bridgeBotPort(): FactoryBotPort {
     ...(b.pickBotAvatar ? { pickAvatar: b.pickBotAvatar } : {}),
     ...(b.setBotAvatar ? { setAvatar: b.setBotAvatar } : {}),
     ...(b.suggestBotRepo ? { suggestRepo: b.suggestBotRepo } : {}),
+    ...(b.checkBotRepo ? { checkRepo: b.checkBotRepo } : {}),
     ...(b.clearRemovedBot ? { clearRemoved: b.clearRemovedBot } : {}),
     ...(b.stopAll ? { stopAll: b.stopAll } : {}),
     ...(b.stopBot ? { stopBot: b.stopBot } : {}),

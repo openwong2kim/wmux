@@ -2,6 +2,7 @@
 // plan.propose: who may call them (a bot with the tool, scoped to its own
 // workspace's repo — Moa to any; the operator naming a workspace), and that
 // every answer is bounded.
+import { __resetConversationMarksForTesting, conversationFolders, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -210,6 +211,20 @@ describe('role reads — bounded answers', () => {
     expect(r).toMatchObject({ ok: true, ci: { branch: 'main', state: 'FAILURE', failing: ['validate'] } });
   });
 
+  it('verdict_read brings the connected folders a verdict came from, and their names stay with main', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation(VERIFIER.id, { tainted: true, signedIn: false }, { fresh: true });
+      const all = (await deps().verdicts('github.com/o/r', 7)).map((v, n) => (n === 24 ? { ...v, readFolders: ['/docs'] } : v));
+      const r = await handleVerdictRead({ prNumber: 7 }, ctxOf(VERIFIER), deps({ verdicts: async () => all }));
+      expect(conversationFolders(VERIFIER.id)).toEqual(['/docs']);
+      expect(JSON.stringify(r)).not.toContain('/docs');
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('verdict.read returns the newest 20', async () => {
     const r = (await handleVerdictRead({ prNumber: 7 }, ctxOf(VERIFIER), deps())) as { verdicts: Array<{ summary: string }>; truncated: boolean };
     expect(r.verdicts).toHaveLength(FACTORY_READ_LIMITS.VERDICTS);
@@ -255,6 +270,35 @@ describe('role reads — work already under way on an issue or a PR', () => {
     expect(r.inProgress.tasks).toEqual([TASK]);
     expect(r.inProgress.cards).toEqual([expect.objectContaining({ kind: 'status', title: 'Opened PR #3 for #1', botId: TRIAGE.id, pr: 3 })]);
     expect(r.inProgress.prsUnknown).toBeUndefined();
+  });
+
+  it('issue_read names a bot\'s own card of an earlier marked conversation without its title', async () => {
+    const d = deps({});
+    (d.rooms() as RoomWriter).post({
+      workspaceId: 'ws-a', threadId: ISSUE_THREAD, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-a', botId: LEAD_A.id },
+      title: 'What the page said', marks: { botId: LEAD_A.id, conversation: 'earlier', tainted: true },
+    });
+    const titles = async (b: BotProfile) => ((await handleIssueRead({ issueNumber: 1 }, ctxOf(b), d)) as { inProgress: InProgressAnswer }).inProgress.cards.map((c) => c.title);
+    expect(await titles(LEAD_A)).toEqual([expect.stringContaining('earlier conversation')]);
+    expect(await titles(TRIAGE)).toEqual(['What the page said']);
+  });
+
+  it('issue_read and pr_read bring the connected folders the cards and tasks they name came from', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      for (const [read, folders] of [[handleIssueRead, ['/docs', '/letters']], [handlePrRead, ['/letters']]] as const) {
+        const d = deps({ openTasks: () => [{ ...TASK, readFolders: ['/letters'] }] });
+        (d.rooms() as RoomWriter).post({ workspaceId: 'ws-a', threadId: ISSUE_THREAD, kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-a', botId: TRIAGE.id }, title: 'Acme figures', marks: { botId: TRIAGE.id, conversation: 'c', connectedRead: ['/docs'] } });
+        startConversation(LEAD_A.id, { tainted: false, signedIn: false }, { fresh: true });
+        const r = await read({ issueNumber: 1, prNumber: 3 }, ctxOf(LEAD_A), d);
+        expect(r).toMatchObject({ ok: true });
+        expect(JSON.stringify(r)).not.toContain('/letters');
+        expect(conversationFolders(LEAD_A.id)).toEqual(folders);
+      }
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('a PR a bot\'s card named that the host does not link is read fresh and kept while open', async () => {

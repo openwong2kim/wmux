@@ -138,7 +138,12 @@ monitors at negative coordinates work.
   children on the first query, the helper waits briefly and queries once
   more.
 - Staleness: an indexed action re-reads that element's RuntimeId and process
-  id; a mismatch is `element_stale`. Before a pattern call the element's
+  id; a mismatch is `element_stale`. The rows of a classic list box or list
+  view have only their number as an id, so there the row's text must be the
+  same too (Core `Background.RowsAreKnownByPlace`): a new row on top would
+  otherwise turn the click onto another row. A scroll does not mind which row
+  is there. Two neighbours with the same text cannot be told apart. Before a
+  pattern call the element's
   top-level window must also be the target window, or a window of the
   target process that the target window owns (through up to 16 GW_OWNER
   steps). A menu flyout lives in such a window: Notepad's File menu is a
@@ -231,7 +236,8 @@ section); that result says `delivery: "foreground"`. A posted one says
   and the plain edit control: `Chrome_RenderWidgetHostHWND` and
   `Chrome_WidgetWin_*` (Chrome, Edge, Electron), `RichEditD2DPT`
   (Notepad), the `RichEdit` family (`RichEdit20W`, `RICHEDIT50W`) and
-  `Edit` (class names compare case-insensitively). UIA reports a plain
+  `Edit` (class names compare case-insensitively), and, where the next bullet
+  allows it, the windows of the toolkits there. UIA reports a plain
   `Edit`'s keyboard focus only while its window is in front, so for it the
   focus checks below also accept its own thread's focused window
   (`GetGUIThreadInfo`) being that `Edit`, re-read right before the keys; it
@@ -239,9 +245,78 @@ section); that result says `delivery: "foreground"`. A posted one says
   (unreadable counts as one). Everything else gets
   real input: buttons, list boxes, list and tree views act on a click
   through `GetMessagePos` (the user's real cursor), a combo box dropdown
-  takes mouse capture, and WPF, UWP / WinUI / XAML islands, Qt, Java,
+  takes mouse capture, and WPF, UWP / WinUI / XAML islands, Java,
   Flutter, SDL, games reading raw input or custom controls could drop
   posted input without a trace.
+- **Toolkit windows (MFC, Qt, WinForms, dialogs).** They get
+  posted input only when the user never lets agents bring windows to the
+  front (main sends `neverFront`), or when the agent asks with
+  `tryBackground`; otherwise real input, as before. Whether a handler reads
+  the real pointer depends on the program, not on its toolkit, and where
+  real input is allowed it is the sure way. They draw their own content, so
+  they were measured by what the app itself logged.
+  - MFC (frames, views and a program's own windows: `AfxFrameOrView*`,
+    `AfxMDIFrame*`, `AfxWnd*`, `Afx:<address>:*`) and Qt
+    (`Qt<version>QWindow*`): left clicks, single to triple, the wheel, keys,
+    and shortcuts of Ctrl and Shift. Not MFC's control bars, toolbars and
+    ribbons (`Afx:ToolBar:*` and the like), which were not measured.
+  - A dialog (`#32770`, also the class of a program that is one dialog) and
+    a `Static` in it: left clicks, and on the dialog the wheel. No keys: a dialog
+    takes them for its controls.
+  - WinForms (`WindowsForms10.Window.*`): keys, shortcuts and the wheel; a
+    `TextBox` (`WindowsForms10.EDIT.*`) is treated as a plain `Edit`, and takes
+    shortcuts too. A left
+    click only where nothing covers the point: WinForms raises Click and
+    DoubleClick only when `WindowFromPoint` finds its window there.
+  - A right click on any of these only with `tryBackground`: many programs
+    open their menu at the real pointer, over the user's work.
+  - After a click on a field of an MFC or Qt window the text is typed even
+    if UIA does not confirm the focus (these report it only in front); the
+    field must be enabled and focusable and still be at the point, and its
+    value is read back. Where it already has text, End is posted first. A
+    WinForms `TextBox` gets the selection back that it had before the click.
+  - A thread in the background mostly reports no focused window. Keys
+    without an index then go to the window that took the agent's last posted
+    click (within two minutes, and only while no real input or accessibility
+    call went to the target since), or to a Qt window as a whole; a
+    shortcut also to a WinForms form itself. Otherwise the real way.
+  - A double click is posted with 30 ms between the clicks: Qt finds it by
+    its own clock.
+- **Shortcuts in the background.** Only posted, a shortcut types its letter:
+  the app asks its key state for Ctrl and finds it up. So the helper joins
+  the target thread's input (`AttachThreadInput`), holds the modifiers in
+  that thread's key state (`SetKeyboardState`), posts the keys, waits until
+  the target has asked for that many messages, and puts the state back and
+  detaches whatever happens. Windows brings that key state up to date only
+  when the target handles a key, so a Ctrl the user pressed before in their
+  own window undid the hold and the letter was typed (one shortcut in five
+  while they used Ctrl now and then). The helper therefore sends the
+  modifiers alone first (an empty message changes nothing) and the key only
+  once the hold has lasted and no other modifier (Shift, Alt, the Windows
+  key) is down. If the user holds one for more than
+  300 ms, nothing is sent and the answer is `user_input_active`; if they come
+  to the app meanwhile, the step needs the front. A modifier they press in the
+  few milliseconds until the app has taken the key ends as an error that says
+  the letter may have been typed or another shortcut run. It does not do this when the target shares its
+  input with the front window (the person's own keys would be held too), or
+  does not answer within 300 ms; those go the real way. A target that does not
+  answer for 2 s, or that the person brings to the front meanwhile, ends as an
+  error that says the letter may have been typed. An app that answers from
+  inside another wait cannot be told apart, so every result says to check.
+  A helper killed during the hold (0.1 to 2 s) cannot put the state back;
+  whether that app then sees Ctrl held until its next real key was not
+  measured.
+- **`tryBackground`.** Nobody can tell from outside whether an unmeasured
+  window reads the message or the real mouse. One that calls `GetCursorPos`
+  acts at the user's pointer: a measured test app did that on a double
+  click. So the agent has to ask for it, for one action, and the result is
+  `unverified` with a note to check a screenshot, unless the field it typed
+  into reads the text back. Without the field such a
+  window gets real input, or `front_not_allowed` naming the field. Windows'
+  own controls (also WinForms' ones), menus and WPF, known not to take posted
+  clicks, are not tried.
+  A handler in an MFC, Qt or WinForms program can read the real pointer as
+  well, so the result of a click there says what to check.
 - **Per action.** Checked first, before any window state is read: what the
   action asks for.
   - `click`: a single left click with no modifiers, after the UIA ladder
@@ -252,7 +327,8 @@ section); that result says `delivery: "foreground"`. A posted one says
     A right click and a double or triple left click (with or without an
     index; an index goes straight to them, no ladder) are posted only to a
     Chromium or Electron window (`Chrome_RenderWidgetHostHWND`,
-    `Chrome_WidgetWin_*`; Core `Background.ClickNeedsChromium`), as Windows
+    `Chrome_WidgetWin_*`; Core `Background.ClickNeedsChromium`) or, where
+    allowed, a toolkit window (above), as Windows
     sends a real one: `WM_RBUTTONDOWN` and `WM_RBUTTONUP`; for a double click
     a down, an up, `WM_LBUTTONDBLCLK` and an up; a triple click adds a
     third down and up. Any other window goes the real way: common controls
@@ -292,8 +368,8 @@ section); that result says `delivery: "foreground"`. A posted one says
     focus (to the next field of a page, or through a dialog) so the rest
     would land where no check was made. Only one trailing newline is
     posted: a trailing `\n` (backslash, n) types Enter in the same action.
-  - `hotkey` with modifiers: always the real way (a chord cannot be
-    posted).
+  - `hotkey` with Ctrl or Shift: in the background to a toolkit window where that
+    is allowed (above), otherwise the real way. With Alt or the Windows key: always the real way.
   - `scroll` up or down: one `WM_MOUSEWHEEL` per notch (`WHEEL_DELTA`,
     the point in screen coordinates, no key or button state), posted to the
     window a click at the point would hit, with the same receiver checks as
@@ -419,11 +495,13 @@ section); that result says `delivery: "foreground"`. A posted one says
   exception below: a posted click lands on whatever is at the element's
   point, and the pattern call presses exactly that element. An index click
   on an element with no ladder pattern is posted as before.
-  The exception is a Chromium or Electron window (Core
+  The exception is a Chromium or Electron window, and a toolkit or
+  unmeasured one where posted input is allowed there (Core
   `Background.PostInsteadOfPattern`): under `refuse`, with the target not
   in front and nothing sent yet, an index click that would answer
   `needs_foreground` is posted at the element's point when the page's own
-  hit test puts that element there (`Uia.PageHitReaches`, below). The
+  hit test puts that element there (`Uia.PageHitReaches`, below; in a program
+  the test starts at the window's own element, as it has no page). The
   same goes for a fully covered window whose page Chromium has detached
   (the next section). The posted path then makes its usual receiver
   checks; the result says `delivery: background` with a note.
@@ -482,6 +560,11 @@ section); that result says `delivery: "foreground"`. A posted one says
     DoDefaultAction, no scroll from ScrollIntoView); with the target in
     front they always did. A WinForms ListBox item has no ScrollItem and a
     WinForms ComboBox no ExpandCollapse.
+  - `IUIAutomation2::AutoSetFocus` off does not change this (Windows Server
+    2025 runner, December 2026, six calls each): only WinForms Invoke stayed
+    in the background, which DoDefaultAction already does. Toggle,
+    SelectionItem and SetValue took the front in WinForms, WPF, Electron and
+    Chrome as before, and so did Invoke in the last three.
   - Not run: Notepad (a RichEdit in a WinForms window stands in for it in
     the ScrollPattern row), Explorer, and Toggle on Calculator and
     Settings (a system setting or always-on-top).
@@ -502,11 +585,37 @@ action that needs more answers `front_not_allowed`):
 | Chrome, Edge, Electron | click, right click, double and triple click, `type` with an element index | scroll, `type` without an index, `pressKey`, `setValue` on a covered window |
 | Plain edit fields (`Edit`, `RichEdit20W`, `RICHEDIT50W`) | click, `type`, `pressKey`, scroll up and down in a multiline one | right and double click, `setValue` on a covered window |
 | Notepad | click, `type`, `pressKey` | scroll, right and double click, `setValue` on a covered window |
-| Other apps (WPF, WinUI, Qt, Java, common controls) | a button, link, menu item, check box or radio button that offers a default press | everything else |
-| All of them | | shortcuts with a modifier, clicks with a modifier, the middle button, sideways scroll, text with a Tab, a window that is minimized, hidden or on another virtual desktop |
+| MFC, Qt | left clicks, single to triple, `type`, `pressKey`, scroll up and down, shortcuts of Ctrl and Shift; keys without an index after a click in the window (Qt: at any time); a right click with `tryBackground` | `setValue` on a covered window; toolbars and ribbons of MFC |
+| A dialog, and a program that is one | left clicks, scroll up and down; a right click with `tryBackground` | keys to the dialog itself (its fields take them) |
+| WinForms | `type`, `pressKey`, shortcuts of Ctrl and Shift, scroll up and down; left clicks where nothing covers the point (a right click there with `tryBackground`); a button, link, check box or radio button by its default press | other clicks on a covered window, `setValue` on one |
+| Other apps (WPF, WinUI, Java, common controls) | a button, link, menu item, check box or radio button that offers a default press; with `tryBackground`, all but WPF and common controls may work | everything else |
+| All of them | | shortcuts with Alt or the Windows key (elsewhere than above, any modifier), clicks with a modifier, the middle button, sideways scroll, text with a Tab, a window that is minimized, hidden or on another virtual desktop |
 
 A target that is itself the front window also takes `setValue` and the whole
-click ladder. Office was not measured.
+click ladder.
+
+### Office
+
+Office windows were not measured. For these programs there is a better way than
+clicks, and `getAppState` names it in `hint` (`src/mcp/computer/officeHint.ts`).
+It is a hint, never a block, and comes only after the user let the agent see
+the app. It is left out while another agent works in the window.
+
+| Program | Way without its window |
+| --- | --- |
+| Classic Outlook (`OUTLOOK.EXE`) | object model, `New-Object -ComObject Outlook.Application` |
+| Excel, Word, PowerPoint | object model of the open program, `Marshal.GetActiveObject` |
+| New Outlook (`olk.exe`) | none; its website in the wmux browser |
+
+- `New-Object` starts a second, hidden Excel or Word without the user's files.
+  `GetActiveObject` attaches to the open one (the one started first, if there
+  are several, so the agent checks for the document it saw,
+  by its full path, and asks the user when the title does not tell which). It is part of .NET Framework only, so it needs
+  `powershell.exe`; PowerShell 7 (`pwsh`) does not have it.
+- Outlook's programmatic access setting, or a company policy, can ask the user
+  or refuse. The hint says to stop then: the same work through the window
+  would go around that answer. A program that runs as administrator cannot be reached from a
+  wmux that does not.
 
 ## Input
 
@@ -548,6 +657,25 @@ click ladder. Office was not measured.
   modal dialog, say) ends the action saying it may have taken effect; the
   helper falls back to another pattern or a synthetic click only when the
   pattern is absent or certainly did not run.
+- A row of a list box or a list view (`ListBox`, `ComboLBox`,
+  `SysListView32`, also WinForms' ones) gets no accessibility call for a
+  click by index (Core `Background.InvokeIsDoubleClick`): Invoke is a double
+  click there. Measured on a Windows Server 2025 runner, December 2026, by
+  what the program was told: MFC list box "chosen, double click"; MFC list
+  view "chosen, click, double click, activate"; WinForms list box "click,
+  chosen, double click"; WinForms list view "chosen, activate".
+  SelectionItem changes a list box without telling its program. So the click
+  is real input on what shows of the row inside its list and on the screen,
+  and only if the list itself is at that point. In a details view without full-row select
+  it goes to the start of the row, as only the icon and label there take it.
+  How far in follows the scaling of the screen (Core `Background.RowStart`);
+  at 175 % a point by the DPI of the program itself ticked the check box.
+  Without the front (`neverFront`) a single click is refused and the answer
+  says what works; `clickCount: 2` goes through Invoke while the list's
+  window is in front.
+- A file or folder in Explorer, and in the open and save dialogs
+  (`DirectUIHWND`), skips Invoke too, which opens it, and is chosen through
+  SelectionItem (Core `Background.InvokeOpensItem`).
 - Foreground: the helper never uses `AttachThreadInput` or Alt-key tricks to
   take the foreground. A covered pointer target gets one UIA focus request;
   if the window still is not in front, the answer is `window_not_focused`.
@@ -555,6 +683,9 @@ click ladder. Office was not measured.
   virtual desktop) gets no real input at all: it could take a click or keys
   only by being shown, given the foreground or switched to, so the answer
   is `window_not_focused` before anything is done to it.
+  A point on no screen (the window reaches over its edge) is refused with
+  `action_not_supported`: Windows would pull the pointer to the edge, onto
+  something else.
 - The user's cursor: a real `scroll` notch moves the cursor to the point (a real
   wheel event goes to the window under the cursor), turns the wheel and
   moves the cursor back to where it was before the scroll (read under the
@@ -563,7 +694,8 @@ click ladder. Office was not measured.
   takes only part of a notch's batch, the error says the cursor may have
   been left at the point. An app that reads the cursor position itself while it
   handles the wheel, instead of the message's point, would see the user's
-  position. A `click` leaves the cursor at the click, as a user's would.
+  position. A `click` leaves the cursor at the click, as a user's would;
+  when the front goes back to the user's window, the cursor goes back too.
 - `type`: Unicode key events (`KEYEVENTF_UNICODE`) in chunks of at most 16
   UTF-16 units, never splitting a surrogate pair or a grapheme; newline and
   tab are Enter and Tab presses. **The clipboard is never used**, whatever
@@ -686,7 +818,14 @@ the user had in front gets it back once the action is done (Core
 - **Giving it back:** when the action sent input of its own,
   `SendMessageTimeout(WM_NULL)` to the target first, at most 200 ms, so it
   has handled our input (a click or a UIA call can activate it a moment
-  after the call returns); then the checks above, then
+  after the call returns). A program answers it between two events of its
+  queue, so after a click or a wheel turn it is sent once per event and twice
+  more (`ForegroundReturn.RoundTrips`), at most 1 s in all. After one answer
+  the program may still have the button's release before it, with the front
+  and the pointer gone by then, and WinForms raises no Click. A program that
+  answers while it still handles the press has the mouse captured, so it gets
+  up to 400 ms until it lets go. When the user starts to type or move the
+  mouse meanwhile, the front goes back at once. Then the checks above, then
   `SetForegroundWindow` to the previous window, only if its handle still
   names the same window (the pid and class `Begin` saw), and the
   foreground is read back before the note says it went back. The cursor
@@ -775,6 +914,55 @@ the user had in front gets it back once the action is done (Core
   a watch that was cancelled sends nothing and starts no re-check. An action
   that sent real input is not watched; it has the round trip and the
   re-check. An activation later than the watch keeps the front.
+- **When the user never lends the front** (`neverFront`) none of the above
+  applies. They never agreed to it moving, so `FrontKeeper` (rules in Core
+  `FrontGuard`) keeps them in the window they are in. It looks every 20 ms,
+  from the first action until 3 s after the last (`FrontGuard.WatchMs`), one
+  watch for all actions.
+  - Any window of a program an agent works in is sent back: the target, a
+    dialog, a window it does not own, an open menu (which may close). At most
+    five times per action.
+  - Unless the person went there. Their typing does not say so, since they
+    type all the time while the agent works; only a press that can switch
+    windows does, up to 300 ms before (`FrontGuard.SwitchMs`): the left Alt,
+    the Windows key, or a mouse button outside their own program. So does the
+    taskbar, Start or a window switcher in front. The right Alt does not
+    count, as it types characters on many layouts.
+  - Where the person goes is their window from then on, also when it is the
+    agent's. So is a third program that stays in front for half a second with
+    no press (`FrontGuard.StaysMs`): one they started can take a while to open.
+  - When both are in one program (two windows of a browser), a window that
+    opens meanwhile counts as the agent's, unless the person pressed Ctrl or
+    clicked within the second before (Ctrl+N, a menu).
+  - Limits: a program that takes the front later than 3 s keeps it, and so
+    does another program that the agent's program started. A click in the
+    person's own program that opens something in the agent's (a link while the
+    agent works in the browser) does not count as going there: the link opens,
+    but the browser goes behind. The taskbar or Alt+Tab gets it, and the guard
+    leaves it in front then. What the person types in the moment before the
+    front is back goes to the other program.
+- **When the user lends it only while away** (`awayMs`), the helper keeps the
+  time of the last input that was not its own (`OwnInputLedger.PersonIdle`),
+  read before each of its own, as `GetLastInputInfo` holds only the latest.
+  - With the person there, `allow` answers `front_not_allowed` before anything
+    is sent, and `refuse` works as with `neverFront`.
+  - While they are away, `GiveBack.RequireAway` asks again before every batch
+    of real input, every accessibility call and every change of the front.
+    Batches follow each other within one tick of the clock, which hides the
+    person's input in between, so it also looks for a key or button that is
+    down and that the action did not press, and for a cursor that keeps
+    moving elsewhere (`Input.PersonActs`). A key both
+    press shows once the action has ended.
+  - `AwayFront` remembers the window that was in front at the first action
+    after they left. At their first input it gives that window the front, if a
+    program an agent worked in has it: within 50 ms between two actions, or as
+    soon as the running one has stopped. `FrontKeeper` then watches for 3 s.
+    The helper stays as long as wmux does once it was used like this, since
+    the person may be away for hours, and gives the front back when it ends.
+  - Limits: wmux quitting while the screen is locked leaves the front as it is.
+    A single press of theirs during an accessibility call reads as the
+    call's own; the next one counts. Their first key can still go to the
+    agent's program.
 
 ## Measuring background clicks
 
@@ -815,6 +1003,25 @@ A right click the page does not handle opens the browser's own context menu,
 which shows above the covering window whichever way the click went. The
 measurement closes it after each trial; an agent that only wanted the page's
 `contextmenu` event leaves it open.
+
+### C++ and C# apps
+
+The `background-apps` job of `computer-use-measure.yml` lets the built helper
+work, as main asks it to under Never, in test apps that another window covers
+(MFC, an MFC program that is one dialog, WinForms, plain Win32), and in a
+WinForms app beside it. All the time a second program types into its own
+window. The apps log what they understood. The job fails when an app's log is
+not exactly what it was sent, in that order and once, when the input went
+another way than expected (posted, or an accessibility press), when the typing
+program lost a character, and when the front or the pointer moved (looked at
+every millisecond). In a last round a program takes the front by itself, at once
+or late, with a dialog or a menu, and the front has to go back to the window the
+user is in, but not when they switched themselves. It is not a required check.
+`native/computer-use-windows/tools/BackgroundProbe`; the expectations are in its
+`Program.cs`. Not in it: Qt (a download on every run) and Office. A posted
+click by element index in place of an accessibility call
+(`Background.PostInsteadOfPattern`) was measured only by hand, with a tab and
+a list row of Qt.
 
 ## Agent overlay
 

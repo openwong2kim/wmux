@@ -38,7 +38,7 @@ import { WORKER_GATE_TIMEOUT_S } from './workerToolGate';
  * each Claude config folder narrowed to its sign-in files (`.credentials.json`,
  * and `.claude.json` in a folder other than `~/.claude`, as `~/.claude.json`
  * is for it; the rest, its shell snapshots included, is what the worker's own
- * commands read).
+ * commands read). The bots' work folders are among them.
  */
 export function workerFenceCredentialPaths(input: BotSandboxInput): string[] {
   const home = path.resolve(input.home ?? os.homedir());

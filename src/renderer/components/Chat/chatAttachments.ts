@@ -10,6 +10,13 @@ export interface ChatAttachment { path: string; name: string; thumbnail: string 
 const dropTargets = new Map<string, (paths: string[]) => void>();
 export function registerChatDropTarget(ptyId: string, take: (paths: string[]) => void): () => void {
   dropTargets.set(ptyId, take);
+  const late = waitingDrops.get(ptyId);
+  waitingDrops.delete(ptyId);
+  if (late && Date.now() < late.until) {
+    take(late.paths);
+    // The composer registers its focus in the same commit, before or after this.
+    queueMicrotask(() => { if (late.wantsFocus()) focusChatComposer(ptyId); });
+  }
   return () => { if (dropTargets.get(ptyId) === take) dropTargets.delete(ptyId); };
 }
 export function deliverChatDrop(ptyId: string, paths: string[]): boolean {
@@ -17,6 +24,19 @@ export function deliverChatDrop(ptyId: string, paths: string[]): boolean {
   if (!take) return false;
   take(paths);
   return true;
+}
+
+// A chat that is only now shown reads its state before it draws a composer, so
+// a file dropped on it waits this long for one.
+const COMPOSER_WAIT_MS = 10_000;
+const waitingDrops = new Map<string, { paths: string[]; until: number; wantsFocus: () => boolean }>();
+/** Files for a pane's composer, now or as soon as it is there. `wantsFocus` is asked when they arrive late. */
+export function dropOnChat(ptyId: string, paths: string[], wantsFocus: () => boolean): void {
+  if (deliverChatDrop(ptyId, paths)) return;
+  const now = Date.now();
+  const waiting = waitingDrops.get(ptyId);
+  const earlier = waiting && now < waiting.until ? waiting.paths : [];
+  waitingDrops.set(ptyId, { paths: [...earlier, ...paths], until: now + COMPOSER_WAIT_MS, wantsFocus });
 }
 
 /**

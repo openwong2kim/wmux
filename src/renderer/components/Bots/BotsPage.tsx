@@ -43,10 +43,10 @@ import Popover from '../ui/Popover';
 import { getFactoryBotPort, getFactorySettingsPort, type FactoryBotPort, type FactoryBotRow, type FactorySettingsPort } from '../Room/factoryPorts';
 import Dialog, { DialogBody, DialogHeader } from '../ui/Dialog';
 import Input from '../ui/Input';
-import { AddBotForm, AddBotRepoRow, addBotBlockedReason, pickFolderDialog, teamNames, teamPlan, useAddBotRepo } from '../Settings/FactoryTab';
+import { AddBotForm, AddBotRepoRow, addBotBlockedReason, attachFolders, pickFolderDialog, teamNames, teamPlan, useAddBotRepo } from '../Settings/FactoryTab';
 import { TEAM_TEMPLATES } from '../../../shared/botCreate';
 import { PresenceDot, botPresence } from '../Room/BotChips';
-import { actorLabel, formatCardTime } from '../Room/roomFormat';
+import { actorLabel, appCardText, formatCardTime, noticeText } from '../Room/roomFormat';
 import BotAvatar from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
 import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
@@ -58,6 +58,8 @@ import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
 import { confirmBotsAlreadyOn, useBotsPlanConsent } from './BotsPlanConsent';
 import { showWorkspaces } from '../../utils/showWorkspaces';
 import { selectBotTaskOwners, withoutBotTasks } from '../Sidebar/botTasks';
+import { NewBotFolders, useNewBotFolders } from './BotConnectedFolders';
+import { WorksIn } from './WorksIn';
 import { FirstBotEngine, pushAwayToast } from './FirstBotEngine';
 import { bridgeClaudeAuthPort, type ClaudeAuthPort } from '../Settings/ClaudeAuthSection';
 import { blocksStart, bridgeEnginePort, useEngineReadiness, type EnginePort } from './botsEngine'
@@ -112,13 +114,16 @@ export function conversationPreview(
 ): string {
   if (c.kind === 'bot' && c.elsewhere) {
     const group = titleOf(c.elsewhere.conversationId);
-    return group ? t('botsPage.inGroup', { group, text: c.elsewhere.card.title }) : c.elsewhere.card.title;
+    const text = (noticeText(c.elsewhere.card, t) ?? appCardText(c.elsewhere.card, t))?.title ?? c.elsewhere.card.title;
+    return group ? t('botsPage.inGroup', { group, text }) : text;
   }
   const last: RoomCard | null = c.last;
   if (!last) return t('botsPage.noMessages');
   if (last.actor.kind === 'human') return t('botsPage.you', { text: last.title });
-  if (c.kind === 'room' && last.actor.kind === 'bot') return `${actorLabel(last.actor, t, bots, actors)}: ${last.title}`;
-  return last.title;
+  // A card main words by its code (a question about a key) is in the reader's language here too.
+  const text = (noticeText(last, t) ?? appCardText(last, t))?.title ?? last.title;
+  if (c.kind === 'room' && last.actor.kind === 'bot') return `${actorLabel(last.actor, t, bots, actors)}: ${text}`;
+  return text;
 }
 
 /** A bot just added is "starting" until its first message arrives (its
@@ -306,6 +311,7 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   // settings loading after this page opened included.
   useEffect(() => botPort.subscribe(recheck), [botPort, recheck]);
   const repo = useAddBotRepo(botPort, rows, workspace?.id ?? '', pickFolderDialog);
+  const folders = useNewBotFolders(t);
   const typed = normalizeBotName(name);
   const blocked = addBotBlockedReason({ canCreate: !!botPort.create, workspaceId: workspace?.id ?? '', name, jobOk: true, repoPending: repo.pending });
   const engineText = engineLine(readiness, t);
@@ -316,7 +322,8 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
   const engineUnanswered = !!engine.readiness && readiness === null;
   // Start and Add a team also wait for main's repository answer (a bot made
   // before it would miss the workspace's repository).
-  const startable = !busy && !blocked && !engineText && !engineUnanswered && !repo.pending;
+  // Start waits too while a picked folder is looked at.
+  const startable = !busy && !folders.busy && !blocked && !engineText && !engineUnanswered && !repo.pending;
   // Add a team: the five team bots here at once, with no name to type; the
   // same readiness as Start, and its lead's chat opens.
   const teamable = !busy && !!workspace && !!botPort.createTeam && !engineText && !engineUnanswered && !repo.pending;
@@ -334,7 +341,11 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
         if (r !== 'on') { setError(t('settings.factory.notStarted')); return; }
       }
       const r = await createBot(botPort, { workspaceId: workspace.id, name: typed, ...repo.request });
-      if (r.ok) { rememberFirstBotName(''); onStarted(r.bot); }
+      if (r.ok) {
+        await attachFolders(folders, r.bot, true, t);
+        rememberFirstBotName('');
+        onStarted(r.bot);
+      }
       else setError(r.message || t('settings.factory.addBotFailed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -410,8 +421,13 @@ function FirstBotPanel({ t, workspace, botPort, settings, confirmOn, on, engine,
           </Button>
         </form>
         {workspace && (
-          <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
+          <div className="flex flex-col gap-2" data-bots-first-places>
+            <WorksIn name={name} t={t} />
+            <NewBotFolders state={folders} t={t} disabled={busy} />
+            <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} />
+          </div>
         )}
+        <p data-bots-web-note className="text-[11px] leading-snug text-[var(--text-muted)]">{t('bots.web.newBots')}</p>
         {/* The other ways to begin are quiet links, so Start stays the one
             action the card leads with. */}
         {workspace && (

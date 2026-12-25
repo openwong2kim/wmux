@@ -324,6 +324,23 @@ describe('PlaywrightEngine CDP session lifecycle', () => {
     expect(mockConnectOverCDP).not.toHaveBeenCalled();
   });
 
+  it('with the port turned off, a page lookup ends at once with the reason and still learns the in-app backend', async () => {
+    mockSendRpc.mockImplementation((method: string) => Promise.resolve(method === 'browser.cdp.info'
+      ? { portOff: 'CDP remote debugging is unavailable: turned off.', workspaceBackend: 'builtin', targetsScoped: true, targets: [{ surfaceId: 's1', targetId: 't1', workspaceId: 'ws-caller' }] }
+      : {}));
+    const engine = PlaywrightEngine.getInstance();
+    const started = Date.now();
+    await expect(engine.getPageForScope({ workspaceId: 'ws-caller', surfaceId: 's1' })).rejects.toThrow('CDP remote debugging is unavailable: turned off.');
+    // One retry alone waits 800 ms.
+    expect(Date.now() - started).toBeLessThan(700);
+    expect(mockConnectOverCDP).not.toHaveBeenCalled();
+    // What browser_dialog goes by to have main answer the tab's dialogs.
+    expect(await engine.resolveWorkspaceBackend('ws-caller')).toBe('builtin');
+    // The user switches the backend: nothing was connected, so nothing is remembered.
+    mockSendRpc.mockResolvedValue({ workspaceBackend: 'chrome', targets: [] });
+    expect(await engine.resolveWorkspaceBackend('ws-caller')).toBe('chrome');
+  });
+
   it('protected: keeps the download-deny session attached for the connection, detached on disconnect', async () => {
     resetProtectionMemoryForTests();
     const sessions: FakeSession[] = [];
@@ -3252,5 +3269,34 @@ describe('PlaywrightEngine dedicated-Chrome stable surface ids', () => {
     const engine = PlaywrightEngine.getInstance();
     const resolved = await engine.getPageForScope({ workspaceId: 'ws-1', surfaceId: 'TGT9' });
     expect(resolved).toBeNull();
+  });
+});
+
+describe('a page main does not name is nobody\'s to guess', () => {
+  // A page target the caller was not told of: a bot's, or a window of the app.
+  const stranger = { targetId: 'stranger', type: 'page', url: 'https://bot.example/', title: '', attached: true };
+
+  async function find(info: Record<string, unknown>) {
+    (PlaywrightEngine as unknown as { instance: PlaywrightEngine | null }).instance = null;
+    const engine = PlaywrightEngine.getInstance();
+    const page = { url: () => stranger.url, context: () => context };
+    const session = {
+      send: vi.fn(async (method: string) => (method === 'Target.getTargets' ? { targetInfos: [stranger] } : method === 'Target.getTargetInfo' ? { targetInfo: stranger } : {})),
+      detach: vi.fn(async () => undefined),
+    };
+    const context = { pages: () => [page], newCDPSession: async () => session, on: vi.fn(), off: vi.fn() };
+    const inner = engine as unknown as { browser: unknown; findViaTargetDomain(surfaceId?: string, workspaceId?: string): Promise<unknown> };
+    inner.browser = { isConnected: () => true, contexts: () => [context], newBrowserCDPSession: async () => session, on: vi.fn(), off: vi.fn() };
+    mockSendRpc.mockResolvedValue({ workspaceBackend: 'builtin', targets: [], ...info });
+    const found = await inner.findViaTargetDomain(undefined, 'ws-A');
+    return { found: found === page, attached: session.send.mock.calls.some(([m]) => m === 'Target.attachToTarget') };
+  }
+
+  it('is not found, nor attached to, once main answers with the caller\'s own targets', async () => {
+    expect(await find({ targetsScoped: true })).toEqual({ found: false, attached: false });
+  });
+
+  it('is still the last resort with a main too old to say', async () => {
+    expect((await find({})).found).toBe(true);
   });
 });

@@ -17,6 +17,11 @@ const LOADERS: Readonly<Record<string, () => Promise<LocaleTable>>> = {
   ...LOCALE_LOADERS,
 };
 
+/** Whether `v` is one of the app's own languages. */
+export function isUiLocale(v: unknown): v is string {
+  return typeof v === 'string' && Object.hasOwn(LOADERS, v);
+}
+
 export interface SessionCounts {
   /** Live (attached or detached) daemon sessions — every terminal. */
   sessions: number;

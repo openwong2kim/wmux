@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), removeHandler: vi.fn(), on: vi.fn() }, BrowserWindow: class {} }));
+vi.mock('electron', () => ({ powerMonitor: { on: vi.fn(), off: vi.fn() }, app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), removeHandler: vi.fn(), on: vi.fn() }, BrowserWindow: class {} }));
 
 import type { BotBinding, BotProfile } from '../../../../shared/bot';
 import type { RpcContext } from '../../../../shared/rpc';
@@ -14,7 +14,9 @@ import { RoutineStore, TICK_MIN_MS, getRoutineStore, routinesPath } from '../../
 import { setRoomWriter } from '../../../factory/roomWriter';
 import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
-import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
+import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, filesFolderRefusal, watchedFolder, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords } from '../routine.rpc';
+import { endConversation, startConversation } from '../../../factory/conversationMarks';
+import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
 
 const A = 'bot-0000000a';
@@ -71,6 +73,33 @@ function rig(opts: { ownerWords?: boolean; guestWake?: boolean | 'unknown'; conv
 }
 
 const params = { title: 'Check PRs', prompt: 'Look at the open PRs.', schedule: { kind: 'interval', everyMs: 60 * 60_000 } };
+
+describe('the owner\'s sites of a routine', () => {
+  afterEach(() => { __resetWebAddressesForTesting(); endConversation(A); });
+
+  it('are kept from the owner\'s words, never from the bot\'s, through a change and a restart', async () => {
+    startConversation(A, { tainted: false, signedIn: false }, { fresh: true });
+    noteOwnerAddresses(A, 'every morning check site.example/pricing and shop.example');
+    const r = rig();
+    const set = await r.call('routine.set', { ...params, prompt: 'Read https://site.example/pricing, shop.example and evil.example', web: { hosts: ['evil.example'], urls: [] } }, asBot(A)) as { routine: { id: string } };
+    const web = { hosts: ['shop.example'], urls: ['https://site.example/pricing', 'https://shop.example/'] };
+    expect(r.store.get(set.routine.id)?.web).toEqual(web);
+    await r.call('routine.set', { ...params, routineId: set.routine.id, prompt: 'The same, at eight.' }, asBot(A));
+    expect(r.store.get(set.routine.id)?.web).toEqual(web);
+    await r.store.flush();
+    expect(rig().store.get(set.routine.id)?.web).toEqual(web);
+  });
+
+  it('with an approval card: those of the owner\'s message, and only the addresses the card shows', () => {
+    const r = rig();
+    const card = { title: 'Check site.example every day', kind: 'human' };
+    expect(routineApprovalHost(() => r.store, () => ({ get: () => card as never })).approve({
+      requestId: 'req-9', botId: A, workspaceId: 'ws-1', ownerCardId: 'c-1',
+      routine: { ...params, prompt: 'Read https://found.example/a?id=2' },
+    } as never)).toBeNull();
+    expect(r.store.list(A)[0].web).toEqual({ hosts: ['site.example'], urls: ['https://site.example/', 'https://found.example/a?id=2'] });
+  });
+});
 
 describe('routine.set', () => {
   it('a bot sets its own routine in a turn on the owner\'s words; the default key makes a retried turn create one', async () => {
@@ -264,6 +293,10 @@ describe('the owner\'s routines of a bot on My Hermes', () => {
       expect(await r.call('routine.ownerSet', { botId: A, ...params }, ctx)).toMatchObject({ ok: false, code: 'not_authorized' });
     }
     expect(await r.call('routine.ownerSet', { botId: B, ...params }, OPERATOR)).toMatchObject({ ok: false, code: 'not_authorized' });
+    // One that new files start is for any bot; the store asks for its folder.
+    const files = { ...params, schedule: { kind: 'files', folder: path.resolve('/d') } };
+    expect(await r.call('routine.ownerSet', { botId: B, ...files }, OPERATOR)).toMatchObject({ ok: false, code: 'invalid_argument' });
+    expect(await r.call('routine.ownerSet', { botId: B, ...files }, asBot(B))).toMatchObject({ ok: false, code: 'not_authorized' });
     const set = await r.call('routine.ownerSet', { botId: A, ...params, threadId: 'general' }, OPERATOR);
     expect(set).toMatchObject({ ok: true, routine: { botId: A, author: 'owner', threadId: `dm:${A}` } });
     // A bot never marks one the owner's.
@@ -442,6 +475,18 @@ describe('the owner\'s controls for any bot\'s routines', () => {
     await reloaded.call('routine.pause', { routineId: id, paused: true }, asBot(A));
     expect(await reloaded.call('routine.pause', { routineId: id, paused: false }, asBot(A))).toMatchObject({ ok: true, routine: { state: 'active' } });
   });
+});
+
+it('a files routine reads the folder as the bot has it now', () => {
+  const bot = (over: object) => () => ({ engine: { kind: 'claude-sdk' }, connected: [{ path: '/d', access: 'ask', noSearch: true }], ...over }) as never;
+  expect(watchedFolder(A, '/d', bot({}), () => true)).toEqual({ ok: true, noSearch: true, readOnly: false });
+  expect(watchedFolder(A, '/d', bot({ connected: [{ path: '/d', access: 'read' }] }), () => true)).toEqual({ ok: true, noSearch: false, readOnly: true });
+  expect(watchedFolder(A, '/d', bot({}), () => false)).toEqual({ ok: false, why: 'switched_off' });
+  for (const other of [{ connected: undefined }, { connected: [{ path: '/e', access: 'ask' }] }, { engine: { kind: 'my-hermes' } }]) expect(watchedFolder(A, '/d', bot(other), () => true)).toEqual({ ok: false, why: 'disconnected' });
+  expect(watchedFolder(A, '/d', () => null, () => true)).toBeNull();
+  expect(filesFolderRefusal(A, '/d', () => ({ ok: true, noSearch: false, readOnly: false }))).toBeNull();
+  expect(filesFolderRefusal(A, '/d', () => null)).toContain('is not a folder connected to this bot');
+  expect(filesFolderRefusal(A, '/d', () => ({ ok: false, why: 'switched_off' }))).toContain('switched off');
 });
 
 describe('createRoutineModule across an app restart', () => {

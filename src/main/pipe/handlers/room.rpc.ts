@@ -29,9 +29,14 @@
 // Any other caller — no bot binding and not the operator — is refused.
 
 import fs from 'node:fs';
-import { guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
+import { filesTurn, guestOfRunningWake, type GuestProvenance } from '../../factory/wakeTaint';
+import { botCommandsEnabled } from '../../factory/botCommandRules';
+import { botWorkRoots } from '../../factory/botWorkFolder';
+import { decideConnectedRead, within, type ConnectedDecision } from '../../factory/connectedFolders';
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
-import { conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
+import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
+import { getTaskLedger } from '../../deck/taskLedgerHost';
+import { conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -56,12 +61,15 @@ import {
   type RoomSearchResult,
   type RoomThreadsParams,
   type ThreadId,
+  cardForBot,
 } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeItem } from '../../../shared/wake';
 import { GROUP_ROUND_LIMITS, silentAckEmoji, splitReaction } from '../../../shared/botGroupProtocol';
 import { resolveThreadDecision } from '../../deck/deckDecisionStore';
 import { botCwd, setBotRuntimePorts } from '../../factory/BotRuntime';
+import { botResearchRoot } from '../../factory/botFolderPath';
+import { getBotFileRecords } from '../../factory/botFileRecords';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { redactStoredSecrets } from '../../factory/secretRedaction';
@@ -77,6 +85,7 @@ import {
   isRoomWorkspaceId,
   oneLine,
   resolveRoomPorts,
+  routineRunNow,
   runningWake,
   runningWakeThread,
   sanitizeRefs,
@@ -152,6 +161,8 @@ export interface RoomHandlerDeps {
   files?: () => RoomFileStore | null;
   /** The folders a bot's `files` may come from. Default: botFileRoots. */
   fileRoots?: (bot: BotBinding) => Promise<BotFileRoots>;
+  /** Tests: the check of a file in the folder whose new files started the turn. */
+  readWatched?: (bot: BotBinding, source: string, folder: string) => Promise<ConnectedDecision>;
   /** The guest provenance of the bot's running wake. Default: wakeTaint.ts's
    *  tracker (guestOfRunningWake). */
   guestWake?: (botId: string) => GuestProvenance;
@@ -168,8 +179,10 @@ export interface BotFileRoots {
    *  each checked again right before a copy (ownedDir): one turned into a
    *  link while the task folders were listed is no root then. */
   owned?: Array<{ dir: string; parent: string }>;
-  /** The repository a relative path is read from, when the bot has one. */
+  /** What a relative path is read from: its repository, else its work folder. */
   base?: string;
+  /** Its work folder, whose files may put a mark on the post (botFileRecords.ts). */
+  work?: string;
   /** Some of its task folders could not be listed (the daemon did not answer). */
   tasksUnread?: true;
 }
@@ -190,8 +203,8 @@ function ownedDir(dir: string, parent: string): boolean {
 }
 
 /** The folders a bot's files may come from: its profile's repository (the
- *  owner's pick, taken as it is), its own folder (`factory/bots/<id>`, which
- *  holds its research tasks' folders), and the worktrees of the bot's own
+ *  owner's pick, taken as it is), its own folder (`factory/bots/<id>`), its
+ *  research tasks' folders (`factory/research/<id>`), and the worktrees of the bot's own
  *  tasks (the ledger rows it started, by the folder the daemon's mission
  *  names). Another bot's or the owner's worktrees are never included, nor a
  *  worktree detached to the owner, nor a task whose row the ledger pruned. */
@@ -204,7 +217,10 @@ export async function botFileRoots(bot: BotBinding, deps: Pick<RoomHandlerDeps, 
   }
   const repo = profile?.repo?.repoPath && path.isAbsolute(profile.repo.repoPath) ? profile.repo.repoPath : undefined;
   const own = botCwd(deps.wmuxDir(), bot.botId);
-  const owned: Array<{ dir: string; parent: string }> = ownedDir(own, path.dirname(own)) ? [{ dir: own, parent: path.dirname(own) }] : [];
+  const work = profile?.folder?.path;
+  const owned = [own, botResearchRoot(deps.wmuxDir(), bot.botId), ...(work ? [work] : [])]
+    .map((dir) => ({ dir, parent: path.dirname(dir) }))
+    .filter((o) => ownedDir(o.dir, o.parent));
   let tasksUnread = false;
   const folders = getTaskFolderPorts();
   if (folders) {
@@ -224,7 +240,8 @@ export async function botFileRoots(bot: BotBinding, deps: Pick<RoomHandlerDeps, 
   return {
     roots: repo ? [repo] : [],
     ...(owned.length > 0 ? { owned } : {}),
-    ...(repo ? { base: repo } : {}),
+    ...(repo ? { base: repo } : work && owned.some((o) => o.dir === work) ? { base: work } : {}),
+    ...(work ? { work } : {}),
     ...(tasksUnread ? { tasksUnread: true as const } : {}),
   };
 }
@@ -234,28 +251,80 @@ function fileLabel(index: number, value: string): string {
   return `files[${index}] ${JSON.stringify(value.length > 200 ? `${value.slice(0, 200)}…` : value)}`;
 }
 
-/** Copy the files a bot named into the room's file store, all or none. */
+/** A file of the bot's work folder that holds outside text carries it into the
+ *  post, and to whoever reads the file there: the conversation takes the mark
+ *  first, and the card with it. False: it could not be saved. */
+async function markFromFile(botId: string, work: string, source: string, deps: RoomHandlerDeps): Promise<boolean> {
+  // The owner removed it: no file is from there.
+  if (!fs.existsSync(work)) return true;
+  try {
+    const root = fs.realpathSync.native(work);
+    const real = fs.realpathSync.native(source);
+    const rel = path.relative(root, real);
+    if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return true;
+    if (!getBotFileRecords(deps.wmuxDir()).fileMarks(botId, root, rel, real)) return true;
+    await markConversationSaved(botId, 'tainted');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A post's file in the folder whose new files started the turn: under the
+ *  rules of a Read there. */
+async function readWatched(bot: BotBinding, source: string, folder: string, deps: RoomHandlerDeps): Promise<ConnectedDecision> {
+  const profile = (): BotProfile | null => deps.ports().bots?.get(bot.botId) ?? null;
+  const f = profile()?.connected?.find((c) => c.path === folder);
+  if (!f) return { ok: false, reason: 'the owner disconnected that folder' };
+  const work = profile()?.folder?.path;
+  return decideConnectedRead('Read', { file_path: source }, f, {
+    botId: bot.botId, records: getBotFileRecords(deps.wmuxDir()), now: () => profile()?.connected ?? [],
+    closed: () => [...(work ? [path.dirname(work)] : []), ...botWorkRoots(undefined, undefined, deps.wmuxDir())], enabled: () => botCommandsEnabled(bot.botId),
+  });
+}
+
+/** Copy the files a bot named into the room's file store, all or none. `only`:
+ *  new files started the turn, so they come from that folder or the bot's work
+ *  folder. */
 async function copyBotFiles(
   bot: BotBinding,
   paths: readonly string[],
   deps: RoomHandlerDeps,
+  only: { folder: string | null } | null,
 ): Promise<{ ok: true; files: RoomFile[]; store: RoomFileStore } | FactoryRefusal<'file' | 'not_started'>> {
   const store = deps.files ? deps.files() : getRoomFileStore();
   if (!store) return refusal('not_started', 'the room\'s file store is not running yet');
-  const where = await (deps.fileRoots ? deps.fileRoots(bot) : botFileRoots(bot, deps));
+  const all = await (deps.fileRoots ? deps.fileRoots(bot) : botFileRoots(bot, deps));
+  const where: BotFileRoots = only
+    ? { roots: [], owned: (all.owned ?? []).filter((o) => o.dir === all.work), base: only.folder ?? all.work, work: all.work }
+    : all;
   const files: RoomFile[] = [];
   for (const [index, given] of paths.entries()) {
     let source: string | null = path.isAbsolute(given) ? given : where.base ? path.resolve(where.base, given) : null;
     if (!source) {
       store.remove(bot.workspaceId, files.map((f) => f.id));
-      return refusal('file', `${fileLabel(index, given)}: a relative path is read from your repository, and you have none; give an absolute path`);
+      return refusal('file', `${fileLabel(index, given)}: a relative path is read from your repository or work folder, and you have none; give an absolute path`);
     }
     source = path.normalize(source);
+    const watched = only?.folder && within(only.folder, source) ? only.folder : null;
+    if (watched) {
+      const d = await (deps.readWatched ?? ((b, s, f) => readWatched(b, s, f, deps)))(bot, source, watched);
+      if (!d.ok) {
+        store.remove(bot.workspaceId, files.map((f) => f.id));
+        return refusal('file', `${fileLabel(index, given)}: ${d.reason}. Nothing was posted.`);
+      }
+      source = String(d.input.file_path);
+    }
     // Checked again here, with nothing awaited before the copy.
-    const roots = [...where.roots, ...(where.owned ?? []).filter((o) => ownedDir(o.dir, o.parent)).map((o) => o.dir)];
+    const roots = watched ? [watched] : [...where.roots, ...(where.owned ?? []).filter((o) => ownedDir(o.dir, o.parent)).map((o) => o.dir)];
     const r = store.copyIn(bot.workspaceId, source, roots);
+    if (r.ok && where.work && !(await markFromFile(bot.botId, where.work, source, deps))) {
+      store.remove(bot.workspaceId, [...files.map((f) => f.id), r.file.id]);
+      return refusal('file', `${fileLabel(index, given)}: the mark this file puts on the conversation could not be saved; try again. Nothing was posted.`);
+    }
     if (!r.ok) {
       store.remove(bot.workspaceId, files.map((f) => f.id));
+      if (only && r.reason === 'outside') return refusal('file', `${fileLabel(index, given)}: in a turn that new files started, a post takes files only from ${only.folder ? JSON.stringify(only.folder) : 'their folder'} and your work folder. Nothing was posted.`);
       const unread = r.reason === 'outside' && where.tasksUnread ? ' (your task folders could not be listed just now; try again)' : '';
       return refusal('file', `${fileLabel(index, given)}: ${r.message}${unread}. Nothing was posted.`);
     }
@@ -341,10 +410,19 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `a bot on My Hermes posts only in its 1:1 with the owner (thread_id "dm:${bot.botId}")`);
       if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', 'a bot on My Hermes mentions no other bot');
     }
+    // New files started this turn: what a name asks for reaches the owner alone.
+    const newFiles = filesTurn(bot.botId);
+    if (newFiles) {
+      if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `in a turn that new files started you post only in your 1:1 with the owner (thread_id "dm:${bot.botId}")`);
+      if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', 'in a turn that new files started you mention no other bot');
+    }
     const wake = runningWake(ports, bot.botId);
     // Decided now, before the file copy waits: the card keeps its wake's
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
+    const asked = cardMarksOf(bot.botId);
+    const routineRun = routineRunNow(bot.botId) ?? null;
+    const turn = sourcesTurn(bot.botId);
     const clientPostId = p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
     // is about, when it lands in that message's thread. A post moved to the
@@ -365,10 +443,11 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       // Files come from the repository or a worker's folder: not in a wake
       // not known clean.
       if (fromGuest) return refusal('not_now', `files: ${GUEST_TURN_SURFACE_REFUSAL}`);
-      const c = await copyBotFiles(bot, filePaths as string[], deps);
+      const c = await copyBotFiles(bot, filePaths as string[], deps, newFiles);
       if (!c.ok) return c;
       copied = c;
     }
+    const sources = prior || sourcesTurn(bot.botId) !== turn ? undefined : linkedSources(bot.botId, `${p.title}\n${p.body ?? ''}`);
     const r = writer.post({
       workspaceId: bot.workspaceId,
       threadId,
@@ -381,7 +460,10 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       ...(replyTo ? { replyTo } : {}),
       ...(clientPostId ? { clientPostId } : {}),
       ...(copied ? { files: copied.files } : {}),
+      ...(sources ? { sources } : {}),
       origin: fromGuest ? 'guest' as const : 'clean' as const,
+      marks: cardMarksAfter(bot.botId, asked) ?? null,
+      routineRun,
       ...(groupTurn ? { groupTurn: true as const } : {}),
     });
     // Copies no card took (a refused post, or one that found its card) go.
@@ -391,6 +473,10 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       if (orphans.length > 0) copied.store.remove(bot.workspaceId, orphans);
     }
     if (!r.ok) return r;
+    if (!r.duplicate && sourcesTurn(bot.botId) === turn) noteCardAfterSearch(bot.botId, { workspaceId: r.card.workspaceId, id: r.card.id }, sources !== undefined);
+    // A repeat brings back the words of an earlier attempt.
+    if (r.duplicate) markReader(bot.botId, [r.card]);
+    const answer = { ...r, card: cardForBot(r.card) };
     // The card's own addressees wake (a repeat of the post routes the same
     // ones again, which the router answers from its records: no bot wakes
     // twice for one card).
@@ -398,14 +484,14 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // A repeat routes again only within the retry window, while the router
     // still holds the card's handoffs; an older repeat wakes nobody.
     const stale = r.duplicate === true && Date.now() - r.card.at > HUMAN_RETRY_WINDOW_MS;
-    if (named.length === 0 || stale) return dropped.length > 0 ? { ...r, droppedMentions: dropped } : r;
+    if (named.length === 0 || stale) return dropped.length > 0 ? { ...answer, droppedMentions: dropped } : answer;
     const router = getHandoffRouter();
     const routed = router
       ? router.mention(bot, r.card, named).map(({ botId, result }) => (result.ok
         ? { botId, ok: true as const, handoffId: result.handoffId, ...(result.duplicate ? { duplicate: true as const } : {}) }
         : { botId, ok: false as const, code: result.code, message: result.message }))
       : named.map((botId) => ({ botId, ok: false as const, code: 'not_started', message: 'handoffs are not running yet' }));
-    return { ...r, mentions: routed, ...(dropped.length > 0 ? { droppedMentions: dropped } : {}) };
+    return { ...answer, mentions: routed, ...(dropped.length > 0 ? { droppedMentions: dropped } : {}) };
   }
 
   // The operator: a human message.
@@ -430,6 +516,8 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     ...(p.clientPostId ? { clientPostId: p.clientPostId } : {}),
     source: 'desktop',
     ...(photos ? { attachments: photos } : {}),
+    // Told by the main window's composer only, like the photos.
+    ...(ctx?.operator === true && (p as { learn?: unknown }).learn === true ? { learn: true as const } : {}),
   });
   // The owner hears "sent" once the wakes are on disk: a restart then still
   // runs them. A failed write is retryable with the same clientPostId (the
@@ -457,6 +545,9 @@ export async function postTurnText(
   text: string,
   since: number,
   deps: RoomHandlerDeps,
+  /** The thread of a message added to the turn (BotRuntime.ts addNow), which
+   *  may not be the wake's own. */
+  addedIn?: ThreadId,
 ): Promise<unknown> {
   const writer = deps.writer();
   // Processed whole, then shortened into a title and a body. A reaction
@@ -466,7 +557,7 @@ export async function postTurnText(
   // A conversation that holds data from a signed-in task answers in the
   // bot's own 1:1, where the owner sees it (room.post refuses any other).
   const signedIn = (deps.signedIn ?? conversationSignedIn)(profile.id) !== false;
-  const threadId = signedIn ? dmThreadId(profile.id) : runningWakeThread(deps.ports(), profile.id) ?? GENERAL_THREAD;
+  const threadId = signedIn ? dmThreadId(profile.id) : addedIn ?? runningWakeThread(deps.ports(), profile.id) ?? GENERAL_THREAD;
   // A card the bot wrote in this thread during the turn (a room_post, a
   // question, a handoff), or in an earlier attempt of the same wake (a
   // retried room_post returns that card), already answered: nothing more.
@@ -483,7 +574,7 @@ export async function postTurnText(
   // A first line longer than a title keeps the whole text in the body.
   const body = line.length > title.length ? trimmed : (nl < 0 ? '' : trimmed.slice(nl + 1).trim());
   return handleRoomPost(
-    { kind: 'status', title, ...(body ? { body } : {}), ...(signedIn ? { threadId } : {}), clientPostId: `wake:${item.id}:text` },
+    { kind: 'status', title, ...(body ? { body } : {}), ...(signedIn || addedIn ? { threadId } : {}), clientPostId: `wake:${item.id}:text` },
     { origin: 'local', bot: { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role } },
     deps,
   );
@@ -515,11 +606,14 @@ export function groupRoundRefusal(writer: RoomWriter, ports: Partial<FactoryRoom
   let lines = 0;
   let own = 0;
   let after = Date.now();
+  const again = runningWake(ports, bot.botId)?.sentAgainAt;
   // A scan, newest first, that stops at the owner's last message there, or
   // at a quiet gap (GROUP_ROUND_LIMITS.QUIET_MS) before the next card.
   writer.find(bot.workspaceId, (c) => {
     if (c.threadId !== threadId) return false;
     if (after - c.at > GROUP_ROUND_LIMITS.QUIET_MS) return true;
+    // The owner's message sent again opens a round of its own.
+    if (again !== undefined && c.at < again) return true;
     after = c.at;
     if (c.kind === 'human' && c.actor.kind === 'human') return true;
     if (c.groupTurn === true && c.actor.kind === 'bot') {
@@ -675,8 +769,48 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
     owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
   });
+  const brought = caller.kind === 'bot' && page.cards.some((c) => routineWords(caller.bot.botId, c.marks));
+  if (caller.kind === 'bot') page.cards = markReader(caller.bot.botId, page.cards).map(cardForBot);
   const result: RoomReadResult = { ok: true, workspaceId: ws, threadId, ...page };
-  return result;
+  if (caller.kind !== 'bot') return result;
+  return brought ? onceMarked(caller.bot.botId, result) : onceNoted(caller.bot.botId, result);
+}
+
+/** Words a routine wrote after it went to the web are handed to the bot's own
+ *  conversation only once its mark is on disk. */
+async function onceMarked<T>(botId: string, result: T): Promise<T | FactoryRefusal> {
+  try {
+    await markConversationSaved(botId, 'tainted');
+    await saveConversationNotes(botId);
+    return result;
+  } catch (err) {
+    console.warn(`[factory] a routine's cards not read by ${botId}: its conversation could not be saved: ${String(err)}`);
+    return refusal('not_now', 'a routine of yours wrote some of these cards after it went to the web, and wmux could not save that this conversation reads them; try again');
+  }
+}
+
+/** Words from the owner's connected folders are handed to a conversation only
+ *  once its note of them is on disk (conversationMarks.ts noteFoldersShown). */
+function onceNoted<T>(botId: string, result: T): T | Promise<T | FactoryRefusal> {
+  if (!conversationNotesUnsaved(botId)) return result;
+  return saveConversationNotes(botId).then(() => result, (err: unknown) => {
+    console.warn(`[factory] cards not read by ${botId}: its conversation could not be saved: ${String(err)}`);
+    return refusal('not_now', 'some of these cards come from a conversation that read the owner\'s connected folders, and wmux could not save that this one reads them; try again');
+  });
+}
+
+/** Set the marks reading these cards brings on the bot's conversation, before
+ *  they are returned to it. */
+function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]): T[] {
+  // A bot whose engine searches the web by itself reads none that hold a
+  // signed-in task's data (webApart.ts).
+  const cards = signedInStaysOut(botId) ? all.filter((c) => cardMarkNews(botId, c.marks) !== 'signedIn') : all;
+  for (const c of cards) {
+    const news = cardMarkNews(botId, c.marks);
+    if (news) markConversation(botId, news);
+    noteWordsShown(botId, c.marks);
+  }
+  return cards;
 }
 
 export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -708,8 +842,11 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
     owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId } : {}),
   });
+  const brought = caller.kind === 'bot' && page.hits.some((h) => routineWords(caller.bot.botId, h.marks));
+  if (caller.kind === 'bot') page.hits = markReader(caller.bot.botId, page.hits).map((h) => { const out = { ...h }; delete out.marks; return out; });
   const result: RoomSearchResult = { ok: true, workspaceId: ws, ...page };
-  return result;
+  if (caller.kind !== 'bot') return result;
+  return brought ? onceMarked(caller.bot.botId, result) : onceNoted(caller.bot.botId, result);
 }
 
 export function handleRoomThreads(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -769,6 +906,8 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
   if (card.state !== 'open') return refusal('not_pending', 'the card is not open');
   // Its answers belong to its requests (access.decide), which close it.
   if (card.kind === 'access_request') return refusal('invalid', 'an access request is answered with access.decide');
+  // Only its card, which shows every step, answers it.
+  if (card.kind === 'folder_change') return refusal('invalid', 'a folder change is answered on its card on the computer');
   if (card.kind === 'question') {
     const decisionId = card.refs?.decisionId;
     if (!decisionId) return refusal('not_pending', 'the question has no decision');
@@ -791,6 +930,7 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
     refs: { ...(card.refs?.handoffId ? { handoffId: card.refs.handoffId } : {}) },
     // It repeats the card's title: as guest-sourced as that card.
     ...(isGuestSourcedCard(card) ? { origin: 'guest' as const } : {}),
+    ...(card.marks ? { marks: card.marks } : {}),
   });
   const correction = resolutionCorrection(closed, resolution);
   if (correction) emitHumanCorrection(deps.ports(), correction);
@@ -837,13 +977,13 @@ export function createRoomModule(
       // know which files the kept cards still list.
       getRoomFileStore()?.sweep();
       setBotRuntimePorts({
-        postTurnText: (profile, item, text, since) => postTurnText(profile, item, text, since, { writer: getRoomWriter, ports: resolve, wmuxDir: deps.wmuxDir }),
+        postTurnText: (profile, item, text, since, threadId) => postTurnText(profile, item, text, since, { writer: getRoomWriter, ports: resolve, wmuxDir: deps.wmuxDir }, threadId),
         endGroupTurn: (profile, item, text, since) => endGroupTurn(profile, item, text, since, { writer: getRoomWriter, ports: resolve, wmuxDir: deps.wmuxDir }),
       });
       const ports = resolve();
       if (ports.factLog) {
         offs.push(ports.factLog.subscribe((fact) => {
-          const cards = writeFactCards(writer, fact, resolve().bots);
+          const cards = writeFactCards(writer, fact, resolve().bots, (id) => getHandoffRouter()?.get(id), (id) => getTaskLedger().get(id));
           // A card that ends its thread's subject (a PR merged or closed, an
           // issue closed, a task done) closes that thread's open questions.
           for (const c of cards) if (c.closes) void getHandoffRouter()?.closeThreadQuestions(c.workspaceId, c.threadId).catch(() => undefined);

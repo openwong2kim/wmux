@@ -3,8 +3,10 @@ import { getWmuxDir } from '../../../daemon/config';
 import { createTerminalLaunch } from '../../connectors/terminalLaunch';
 import { agentRow } from '../../../shared/agentIdentity';
 import { ipcMain, type BrowserWindow } from 'electron';
+import { connectorKeyRefusal } from '../../factory/vaultAccess';
+import { onVaultLocked } from '../../factory/vaultLock';
 import { CONNECTOR_TERMINAL_IPC, type ConnectorTerminalResult } from '../../../shared/connectorTerminal';
-import { CONNECTOR_ID_RE } from '../../../shared/botConnector';
+import { CONNECTOR_ID_RE, connectorLeaseKey } from '../../../shared/botConnector';
 import { getConnectorStore, onConnectorLibraryChanged } from '../../factory/connectorStore';
 import { getSecretStore } from '../../factory/secretStore';
 import type { ConnectorOAuth } from '../../connectors/connectorOAuth';
@@ -15,9 +17,15 @@ import type { DaemonClient } from '../../DaemonClient';
 import { bindTerminalSession, terminalContext } from '../../connectors/terminalSession';
 
 export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow | null, source: ConnectorOAuth | (() => Promise<ConnectorOAuth>), getDaemon: () => DaemonClient | null = () => null): () => void {
-  const leases = new Set<() => void>();
-  const closeAll = () => { for (const close of leases) close(); };
-  const unsubscribeLibrary = onConnectorLibraryChanged(closeAll);
+  // Each open lease's close, with the check a library change makes: it ends
+  // when its own connection changed or its terminal lost access, not when
+  // another connection, or who else gets this one, did.
+  const leases = new Map<() => void, () => void>();
+  const closeAll = () => { for (const close of [...leases.keys()]) close(); };
+  const unsubscribeLibrary = onConnectorLibraryChanged(() => { for (const check of [...leases.values()]) check(); });
+  // The leases that use a key or a sign-in: Lock all closes them.
+  const keyed = new Set<() => void>();
+  const offLock = onVaultLocked(() => { for (const close of [...keyed]) close(); });
   let pending = 0; let disposed = false;
   ipcMain.removeHandler(`${CONNECTOR_TERMINAL_IPC}:targets`);
   ipcMain.handle(`${CONNECTOR_TERMINAL_IPC}:targets`, wrapHandler(`${CONNECTOR_TERMINAL_IPC}:targets`, async (event) => {
@@ -38,16 +46,30 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       const session = await bindTerminalSession(id, ptyId, getWindow, getDaemon);
       const oauth = typeof source === 'function' ? await source() : source;
       const { createTerminalGateway } = await import('../../connectors/terminalGateway');
-      const fingerprint = JSON.stringify(selected);
+      const leaseKey = connectorLeaseKey(selected);
+      const changed = () => connectorLeaseKey(getConnectorStore()?.get(id)) !== leaseKey;
+      // One line for the lease; every request then asks the rules again.
+      const signedInAt = oauth.status(id).status;
+      const signedIn = signedInAt === 'authorized' || signedInAt === 'expired';
+      const keys = selected.secrets.length || signedIn
+        ? getSecretStore()?.release(
+          { names: [], connectionNames: selected.secrets.map((s) => s.secret) },
+          { actor: 'owner', purpose: 'terminal', ...(signedIn ? { signIns: [selected.name] } : {}) },
+        )
+        : { ok: true as const, again: (): Record<string, string> => ({}) };
+      if (!keys) return { ok: false, reason: 'missing-key' };
+      if (!keys.ok) return { ok: false, reason: connectorKeyRefusal(keys.refusal.code) };
       const headers = async () => {
-        if (JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint) throw new Error('Connection changed');
-        const values = selected.secrets.length ? getSecretStore()?.values(selected.secrets.map((s) => s.secret)) : { ok: true as const, env: {} as Record<string, string> };
-        if (!values?.ok) throw new Error('Missing key');
+        if (changed()) throw new Error('Connection changed');
+        const env = keys.again();
+        if (!env) throw new Error('Key refused');
         const result = { ...selected.remote?.headers };
-        for (const key of selected.secrets) if (key.as === 'header') result[key.header] = key.scheme === 'bearer' ? `Bearer ${values.env[key.secret]}` : values.env[key.secret];
+        for (const key of selected.secrets) if (key.as === 'header') result[key.header] = key.scheme === 'bearer' ? `Bearer ${env[key.secret]}` : env[key.secret];
         const status = oauth.status(id).status;
         if (status === 'authorizing' || status === 'confirm') throw new Error('Authorization pending');
         if (status === 'authorized' || status === 'expired') {
+          // A sign-in finished since the lease opened is not in its line.
+          if (!signedIn) throw new Error('Signed in since');
           const token = await oauth.accessToken(id);
           if (token) result.Authorization = `Bearer ${token}`;
         }
@@ -63,18 +85,20 @@ export function registerConnectorTerminalHandlers(getWindow: () => BrowserWindow
       let stopWatching = () => { /* watcher is installed before launch */ };
       let expiry = setTimeout(() => release(), 120_000); expiry.unref();
       let released = false;
-      const release = () => { if (released) return; released = true; clearTimeout(expiry); stopWatching(); lease.close(); leases.delete(release); try { launchFile.close(); } catch { /* expired credentials no longer authorize */ } };
-      leases.add(release);
+      const release = () => { if (released) return; released = true; keyed.delete(release); clearTimeout(expiry); stopWatching(); lease.close(); leases.delete(release); try { launchFile.close(); } catch { /* expired credentials no longer authorize */ } };
+      leases.set(release, () => { if (changed()) release(); else void session.authorize().catch(release); });
+      if (selected.secrets.length || signedIn) keyed.add(release);
       let used = false;
       markUsed = () => { if (used || released) return; used = true; clearTimeout(expiry); expiry = setTimeout(release, 3600_000); expiry.unref(); };
       stopWatching = session.watch(release);
       try {
         await session.ready();
-        if (disposed || released || JSON.stringify(getConnectorStore()?.get(id)) !== fingerprint || !await session.write(launch.command)) throw new Error('Launch refused');
+        await headers();
+        if (disposed || released || changed() || !await session.write(launch.command)) throw new Error('Launch refused');
       } catch (error) { release(); throw error; }
       return { ok: true };
     } catch { gateway?.close(); try { launch?.close(); } catch { /* closed lease */ } return { ok: false }; }
     finally { pending--; }
   }));
-  return () => { disposed = true; closeAll(); unsubscribeLibrary(); ipcMain.removeHandler(CONNECTOR_TERMINAL_IPC); ipcMain.removeHandler(`${CONNECTOR_TERMINAL_IPC}:targets`); };
+  return () => { disposed = true; closeAll(); unsubscribeLibrary(); offLock(); ipcMain.removeHandler(CONNECTOR_TERMINAL_IPC); ipcMain.removeHandler(`${CONNECTOR_TERMINAL_IPC}:targets`); };
 }

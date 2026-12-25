@@ -340,7 +340,7 @@ export function routePlanAnswer(ev: ResolvedCardEvent, ports: PlanAnswerPorts): 
     reason: {
       kind: 'human',
       source: 'desktop',
-      text: `I ${verb} your plan "${card.title}" (card ${card.id}): ${ev.resolution.trim()}`,
+      text: `I ${verb} your plan ${card.marks?.signedIn || card.marks?.maybeSignedIn ? '' : `"${card.title}" `}(card ${card.id}): ${ev.resolution.trim()}`,
     },
   });
   return 'woken';

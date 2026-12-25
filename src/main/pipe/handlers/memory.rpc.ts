@@ -63,7 +63,8 @@ import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerA
 import { guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
 import { getBotRuntime, onBotRemoved } from '../../factory/BotRuntime';
 import { expireRemovedNotes, readRemovedNotes } from '../../factory/botMemoryRemoved';
-import { conversationMarks, conversationSignedIn, type ConversationMarks } from '../../factory/conversationMarks';
+import { conversationMarks, conversationSignedIn, noteMarkRefusal, type ConversationMarks } from '../../factory/conversationMarks';
+import { sameRequestBefore } from '../../factory/earlierRuns';
 import { summarizeHandoff } from '../../factory/handoffRouter';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 
@@ -149,6 +150,11 @@ function proposeToOwner(bot: BotBinding, change: MemoryChange): ReturnType<NonNu
   return service ? service.proposeOwnerProfile(bot, change) : { ok: false, code: 'not_started', message: 'approvals are not running yet' };
 }
 
+function refuseConversation(botId: string): Refusal {
+  noteMarkRefusal(botId, 'tainted');
+  return refuse('not_authorized', MEMORY_CONVERSATION_REFUSAL);
+}
+
 /** Why the bot's running wake may not write `target`, or how it may: at
  *  once (`card` null), or on the owner's card the wake runs on, for a
  *  conversation that took in outside text. Fails closed: anything the gate
@@ -162,9 +168,9 @@ export function memoryWriteGate(botId: string, target: MemoryTarget, deps: Pick<
     if (marks.tainted) {
       // Only the owner's own message, and never from a conversation holding
       // what a signed-in task read (a note could carry it out).
-      if ((deps.signedIn ?? conversationSignedIn)(botId) !== false) return refuse('not_authorized', MEMORY_CONVERSATION_REFUSAL);
+      if ((deps.signedIn ?? conversationSignedIn)(botId) !== false) return refuseConversation(botId);
       const card = (deps.ownerCard ?? runningOwnerCardProof)(botId);
-      return card ? { card } : refuse('not_authorized', MEMORY_CONVERSATION_REFUSAL);
+      return card ? { card } : refuseConversation(botId);
     }
     const reason = (deps.wakeReason ?? runningWakeReason)(botId);
     const owners = reason?.kind === 'human' || reason?.kind === 'manual'
@@ -187,6 +193,8 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
   const gate = memoryWriteGate(bot.botId, p.target, deps);
   if ('ok' in gate) return gate;
   if (gate.card) return proposeAsked(wmuxDir, bot, p.target, p, gate.card, deps);
+  const askedBefore = sameRequestBefore(bot.botId, p.target === 'user' ? 'owner_profile' : 'bot_memory');
+  if (askedBefore) return refuse('not_authorized', `memory_update: ${askedBefore}`);
   if (p.target === 'user') {
     // Checked now (the scanner, secrets, the limit, the entry match finds),
     // written only by the owner's Approve.

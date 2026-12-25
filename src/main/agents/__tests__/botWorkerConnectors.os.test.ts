@@ -380,17 +380,18 @@ describe('the grant carries a connection\'s keys to its own launch only', () => 
     __resetSecretGrantsForTesting();
     try {
       const cwd = path.join(dir, 'wt');
-      const g = mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['GH_MCP_TOKEN'] })!;
+      const minted = (r: ReturnType<typeof mintSecretGrant>): string => (r.ok ? r.id : '');
+      const g = minted(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['GH_MCP_TOKEN'] }));
       expect(g).toBeTruthy();
       // A spawn without that connection does not get its key.
       expect(resolveSecretGrant(g, { strictBotWorker: true, fanoutTaskOf: 'ws', cwd, spawns: [{ botId: 'bot-0000000a', taskId: 't-1' }] }).ok).toBe(false);
-      const g2 = mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['GH_MCP_TOKEN'] })!;
+      const g2 = minted(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['GH_MCP_TOKEN'] }));
       const ok = resolveSecretGrant(g2, { strictBotWorker: true, fanoutTaskOf: 'ws', cwd, spawns: [{ botId: 'bot-0000000a', taskId: 't-1', connectors: [con()] }] });
       expect(ok).toMatchObject({ ok: true, env: { GH_MCP_TOKEN: VALUE } });
       // A plain secret is never a connection's key, and a connection list only holds them.
-      expect(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: ['GH_MCP_TOKEN'] })).toBeNull();
+      expect(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: ['GH_MCP_TOKEN'] }).ok).toBe(false);
       secrets.set('NPM_TOKEN', 'npm_plain_value_123456');
-      expect(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['NPM_TOKEN'] })).toBeNull();
+      expect(mintSecretGrant({ botId: 'bot-0000000a', taskId: 't-1', ownerWorkspaceId: 'ws', cwd, names: [], connectionNames: ['NPM_TOKEN'] }).ok).toBe(false);
       await lib.flush();
     } finally {
       setSecretGrantSource(null);

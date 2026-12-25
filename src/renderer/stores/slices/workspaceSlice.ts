@@ -32,6 +32,7 @@ import type { TranslationKey } from '../../i18n/locales/en';
 import { mergeDeadPaneRecovery, normalizeDeadPaneRecovery, type DeadPaneRecovery } from '../../../shared/ptyRecovery';
 import { stashedPaneLiveness } from '../../../shared/paneStash';
 import { chatViewFirstAskFromSession } from '../../components/Chat/chatViewFirstAsk';
+import { resolveFinishedPane } from '../../../shared/finishedPane';
 import { resolveAttentionBlink, resolveAttentionBlinkFinished, resolveAttentionRemindMs } from '../../components/Sidebar/attentionBlink';
 import { resolveWindowGlass } from '../../utils/windowGlass';
 import { restorePcRail } from './pcRailSlice';
@@ -1324,6 +1325,9 @@ export const createWorkspaceSlice: StateCreator<StoreState, [['zustand/immer', n
       // Default ON; only an explicit persisted false opts out.
       if (typeof data.linkWarningEnabled === 'boolean') state.linkWarningEnabled = data.linkWarningEnabled;
       if (typeof data.remoteLinkWarningEnabled === 'boolean') state.remoteLinkWarningEnabled = data.remoteLinkWarningEnabled;
+
+      // How a finished pane blinks, ahead of the empty-workspace return for the same reason.
+      state.finishedPaneMode = resolveFinishedPane(data.finishedPaneMode);
 
       if (!data.workspaces || data.workspaces.length === 0) return;
 

@@ -145,15 +145,19 @@ async function readCommands(pids: readonly number[]): Promise<ReadonlyMap<number
 /** The tracked processes that are still the same processes (PID and start
  *  time, not exited), plus every live process now below one of them that is
  *  not tracked yet (a command started since the last read), with its own
- *  start time. `keep` and what is below it is dropped. Pure. */
-export function followTree(tracked: readonly ProcRow[], rows: readonly ProcRow[], keep: readonly number[] = []): ProcRow[] {
+ *  start time. `keep` and what is below it is dropped; `wrappers` are dropped
+ *  themselves, and what they start from now on is not followed (it may be the
+ *  gateway again); what else was already tracked below them stays. Pure. */
+export function followTree(tracked: readonly ProcRow[], rows: readonly ProcRow[], keep: readonly number[] = [], wrappers: readonly ProcRow[] = []): ProcRow[] {
   const live = rows.filter((r) => !r.zombie);
   const now = new Map(live.map((r) => [r.pid, r.start]));
   const out = new Map<number, ProcRow>();
   const kept = new Set(keep.flatMap((pid) => treeOf(pid, live).map((r) => r.pid)));
   for (const r of tracked) if (now.get(r.pid) === r.start && !kept.has(r.pid)) out.set(r.pid, r);
+  const around = wrappers.filter((w) => now.get(w.pid) === w.start).map((w) => w.pid);
+  for (const w of around) out.delete(w);
   for (const r of [...out.values()]) {
-    for (const d of treeOf(r.pid, live, keep)) if (!out.has(d.pid)) out.set(d.pid, d);
+    for (const d of treeOf(r.pid, live, [...keep, ...around])) if (!out.has(d.pid)) out.set(d.pid, d);
   }
   return [...out.values()];
 }
@@ -172,16 +176,19 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const gateways = new Set<number>();
   /** PIDs left alone from the first time they were seen. */
   const kept = new Set<number>();
-  // With what the kept process runs under, as far as that is below the agent:
-  // Hermes 1.0 starts its gateway through a small process that ends it when
-  // stopped. `ours`: the agent's tree in `rows`.
+  /** What a kept process runs under, as far as that is below the agent:
+   *  Hermes 1.0 starts its gateway through a small process that ends it when
+   *  stopped. Left alone too, but not what else they had started when they were
+   *  first seen. */
+  const wrappers = new Map<number, ProcRow>();
+  // `ours`: the agent's tree in `rows`.
   const keepIn = (rows: readonly ProcRow[], ours: readonly ProcRow[]): number[] => {
     const parentOf = new Map(rows.map((r) => [r.pid, r.ppid]));
-    const below = new Set(ours.map((r) => r.pid));
+    const below = new Map(ours.map((r) => [r.pid, r]));
     for (const p of [...(deps.keep?.() ?? []), ...gateways]) {
       if (p === pid) continue;
       kept.add(p);
-      for (let up = parentOf.get(p) ?? 0; up !== pid && below.has(up) && !kept.has(up); up = parentOf.get(up) ?? 0) kept.add(up);
+      for (let up = parentOf.get(p) ?? 0; up !== pid && below.has(up) && !kept.has(up) && !wrappers.has(up); up = parentOf.get(up) ?? 0) wrappers.set(up, below.get(up) as ProcRow);
     }
     return [...kept];
   };
@@ -218,7 +225,7 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const first = await read();
   if (!first) return agentOnly(true, 'before the stop');
   const whole = treeOf(pid, first);
-  let tracked = followTree(whole, first, keepIn(first, whole));
+  let tracked = followTree(whole, first, keepIn(first, whole), [...wrappers.values()]);
   // Not in the table (gone, or the PID is no longer the agent's): nothing is signalled.
   const agent = tracked.find((r) => r.pid === pid);
   if (!agent) return;
@@ -227,7 +234,8 @@ export async function stopAgentTree(pid: number, deps: AgentTreeStopDeps = {}): 
   const update = async (): Promise<boolean> => {
     const rows = await read();
     if (!rows) return false;
-    tracked = followTree(tracked, rows, keepIn(rows, followTree(tracked, rows, [])));
+    const keep = keepIn(rows, followTree(tracked, rows, [], [...wrappers.values()]));
+    tracked = followTree(tracked, rows, keep, [...wrappers.values()]);
     return true;
   };
   /** Before anything but the agent is signalled: a gateway below it is found

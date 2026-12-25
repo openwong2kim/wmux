@@ -110,7 +110,7 @@ describe('browser navigation MCP workspace contract', () => {
     expect(mockSendRpc.mock.calls).toEqual([
       // Lease bracket with pre/post lifecycle drains (#1063 follow-up)
       // wraps the whole body.
-      ['browser.lease.acquire', { authorize: true, workspaceId: 'ws-caller', surfaceId: 'surface-a' }],
+      ['browser.lease.acquire', { authorize: true, step: true, workspaceId: 'ws-caller', surfaceId: 'surface-a' }],
       ['browser.lifecycle.get', { workspaceId: 'ws-caller', surfaceId: 'surface-a' }],
       // Backend resolution (chrome fork, dogfood P2) precedes the RPC lane.
       ['browser.cdp.info', { workspaceId: 'ws-caller' }],
@@ -266,6 +266,13 @@ describe('browser navigation MCP workspace contract', () => {
       surfaceId: 'surface-a',
       openerKey: expect.any(String),
     });
+  });
+
+  it.each(['select', 'new'] as const)('passes on what main says about the tab after %s', async (action) => {
+    const tab = { surfaceId: 'surface-a', paneId: 'pane-a', url: 'https://a.example/', title: 'A', selected: true };
+    mockSendRpc.mockResolvedValue({ ok: true, action, tab, note: 'The user does not see this.' });
+    const result = await browserTabs(action === 'select' ? { action, surfaceId: 'surface-a' } : { action });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ action, note: 'The user does not see this.' });
   });
 
   it('rejects the removed numeric tabId at the schema, and never reaches the RPC', async () => {

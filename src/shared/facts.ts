@@ -89,8 +89,10 @@ export interface BotNoticePayload {
    *  signed in again (one notice per pause: its messageId names the pause).
    *  `wake.refused`: a bot on My Hermes was not sent a wake (myHermesTurn.ts).
    *  `turn.unsettled`: its cancelled turn did not end in time and wmux closed
-   *  its own Hermes ACP process (myHermesHost.ts). */
-  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused' | 'look.off';
+   *  its own Hermes ACP process (myHermesHost.ts).
+   *  `app.answered`: the owner answered the bot's card for an app
+   *  (appCards.ts). */
+  topic: 'worker.started' | 'worker.start_failed' | 'worker.report_after_end' | 'worker.paused' | 'worker.connection_lost' | 'approval.decided' | 'pr.merged' | 'wake.refused' | 'turn.unsettled' | 'google.paused' | 'look.off' | 'routine.write_refused' | 'folder.decided' | 'app.answered';
   /** One line, main's words. */
   title: string;
   /** More of main's words (optional). */
@@ -104,6 +106,8 @@ export interface BotNoticePayload {
   card?: boolean;
   /** It carries text from outside (detail): wakeTaint counts it. */
   tainted?: boolean;
+  /** The connected folders its words come from (LedgerDispatch.readFolders). */
+  readFolders?: string[];
   /** Guest provenance of what it tells of (wakeTaint.ts); main writes it on
    *  every notice. */
   guest?: boolean;

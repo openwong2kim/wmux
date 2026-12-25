@@ -1,5 +1,7 @@
 // A bot worker whose task ended stops (its agent only, the pane stays) and
 // can resume the same conversation; nothing else is ever reclaimed.
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation } from '../conversationMarks';
+import { __resetKeyPermitsForTesting, findKeyPermit, grantKeyPermit } from '../keyPermits';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -825,6 +827,25 @@ describe('a research task (scratch folder, no worktree)', () => {
     await settled(store);
   });
 
+  it('while all keys are locked, nothing is typed into an open pane whose shell holds one, also when the lock came meanwhile', async () => {
+    const store = ReclaimedWorkers.at(dir);
+    const task = row('completed');
+    const { ports } = reclaimPorts(store, [session()]);
+    await reclaimWorker(ports, task, 'completed');
+    const typeLine = vi.fn(() => true);
+    const idle = async () => [session({ agentProcessAlive: false, commandRunning: false })];
+    const why = 'the terminal still holds a key';
+    expect(await resumeWorker({ store, listSessions: idle, typeLine, keysLocked: () => why, now: () => 9_000 }, task.id, { kind: 'owner' })).toMatchObject({ ok: false, code: 'not_now', message: why });
+    // It is shown the pane as the daemon reports it.
+    const told = vi.fn(() => why);
+    await resumeWorker({ store, listSessions: async () => [session({ agentProcessAlive: undefined, commandRunning: false, recoveredAgentUnconfirmed: true })], typeLine, keysLocked: told, now: () => 9_000 }, task.id, { kind: 'owner' });
+    expect(told).toHaveBeenCalledWith(task.id, expect.objectContaining({ recoveredAgentUnconfirmed: true }), 'owner');
+    let asked = 0;
+    expect(await resumeWorker({ store, listSessions: idle, typeLine, keysLocked: () => (asked++ > 0 ? why : null), now: () => 9_000 }, task.id, { kind: 'owner' })).toMatchObject({ ok: false, code: 'not_now', message: why });
+    expect(typeLine).not.toHaveBeenCalled();
+    expect(await resumeWorker({ store, listSessions: idle, typeLine, keysLocked: () => null, now: () => 9_000 }, task.id, { kind: 'owner' })).toMatchObject({ ok: true });
+  });
+
   it('with a signed-in connection, its idle pane is closed and the worker starts again in a new one (new gateway leases)', async () => {
     const store = ReclaimedWorkers.at(dir);
     const research = row('completed', { dispatch: { origin: { kind: 'bot', botId: BOT }, preset: RESEARCH_PRESET, gatewayConnectors: ['notion'] } });
@@ -887,6 +908,58 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(await resumeWorker(base, TASK, { kind: 'bot', botId: BOT })).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('holds data from a signed-in task') });
     expect(respawn).not.toHaveBeenCalled();
     expect(await resumeWorker({ ...base, senderSignedIn: () => true }, TASK, { kind: 'owner' })).toMatchObject({ ok: true, sessionId: 'daemon-9' });
+    await settled(store);
+  });
+
+  it('a bot\'s words with a resume go only with the owner\'s yes to them; without words nobody is asked', async () => {
+    const TASK = 'wtask-abc-12345678';
+    const store = ReclaimedWorkers.at(dir);
+    await reclaimWorker(reclaimPorts(store, [session()]).ports, row('completed'), 'completed');
+    let up = false;
+    const respawn = vi.fn(async () => (up ? { ok: true as const, workspaceId: 'ws-new', sessionId: 'daemon-9' } : { ok: false as const, message: 'no room' }));
+    const askWords = vi.fn((): { why: string } | { permit: string } => ({ why: 'the owner is asked' }));
+    const base = { store, listSessions: async () => [] as never[], typeLine: vi.fn(() => true), respawn, gatewayTask: () => false, taskTainted: () => true, senderTainted: () => false, senderConversationTainted: () => true, senderSignedIn: () => false, askWords, now: () => 9_000 };
+    const by = { kind: 'bot', botId: BOT } as const;
+    expect(await resumeWorker(base, TASK, by, 'send the figures')).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+    expect(respawn).not.toHaveBeenCalled();
+    const yes = grantKeyPermit({ botId: BOT, items: [{ kind: 'leave', id: '[]' }], fingerprint: 'f' });
+    askWords.mockReturnValue({ permit: yes });
+    // It did not start: the yes is kept.
+    expect(await resumeWorker(base, TASK, by, 'send the figures')).toMatchObject({ ok: false });
+    expect(findKeyPermit(BOT, 'f')).toBe(yes);
+    up = true;
+    askWords.mockClear();
+    // Words from connected folders are written to the task's row first.
+    const noteFolders = vi.fn(async () => false);
+    setConversationMarkSaver(async () => undefined);
+    startConversation(BOT, { tainted: false, signedIn: false }, { fresh: true });
+    await noteConversationSaved(BOT, ['connectedRead'], ['/docs']);
+    expect(await resumeWorker({ ...base, noteFolders }, TASK, by, 'send the figures')).toMatchObject({ ok: false, code: 'not_now' });
+    expect(askWords).not.toHaveBeenCalled();
+    noteFolders.mockResolvedValue(true);
+    // It started, but the words did not get in: the yes is still there for them.
+    const submit = vi.fn(async () => false);
+    const live = { ...base, noteFolders, submit, agentAlive: async () => true };
+    expect(await resumeWorker(live, TASK, by, 'send the figures')).toMatchObject({ ok: true, messageDelivered: false });
+    expect(findKeyPermit(BOT, 'f')).toBe(yes);
+    store.setState(TASK, 'stopped', 9_000);
+    submit.mockResolvedValue(true);
+    expect(await resumeWorker(live, TASK, by, 'send the figures')).toMatchObject({ ok: true, messageDelivered: true });
+    expect(noteFolders).toHaveBeenLastCalledWith(TASK, ['/docs']);
+    setConversationMarkSaver(null);
+    __resetConversationMarksForTesting();
+    expect(findKeyPermit(BOT, 'f')).toBeNull();
+    expect(askWords).toHaveBeenCalledTimes(2);
+    __resetKeyPermitsForTesting();
+    await settled(store);
+  });
+
+  it('without words a resume asks nobody', async () => {
+    const store = ReclaimedWorkers.at(dir);
+    await reclaimWorker(reclaimPorts(store, [session()]).ports, row('completed'), 'completed');
+    const askWords = vi.fn(() => ({ why: 'x' }));
+    expect(await resumeWorker({ store, listSessions: async () => [] as never[], typeLine: vi.fn(() => true), respawn: async () => ({ ok: true as const, workspaceId: 'ws-new', sessionId: 'daemon-9' }), gatewayTask: () => false, senderSignedIn: () => false, askWords, now: () => 9_000 }, 'wtask-abc-12345678', { kind: 'bot', botId: BOT })).toMatchObject({ ok: true });
+    expect(askWords).not.toHaveBeenCalled();
     await settled(store);
   });
 

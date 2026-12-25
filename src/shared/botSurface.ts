@@ -18,8 +18,9 @@
 // and only a Coordinator-template bot may name another workspace on the
 // reads listed in COORDINATOR_READ_EXTENSION.
 //
-// Bots may run sandboxed commands in their own folder (the engine's Bash,
-// Write and Edit, each call decided by main: main/factory/botExec.ts), and
+// Bots may run sandboxed commands and keep files in their work folder (the
+// engine's own tools, each call decided by main: main/factory/botExec.ts,
+// botFiles.ts), and
 // nowhere else. No bot holds terminal input, pane/surface/workspace teardown,
 // the browser or computer use: repository code is written only by fan-out
 // workers in their own worktrees. No bot parks another bot (`bot_park` is on no surface). The
@@ -45,6 +46,8 @@ import { WORKFLOW_RPC } from './botWorkflow';
 import { WORK_ITEM_RPC } from './botWorkItem';
 import { BOT_SKILL_RPC } from './botSkill';
 import { BOT_MEMORY_RPC } from './botMemory';
+import { FOLDER_RPC } from './botWorkFolder';
+import { FOLDER_CHANGE_RPC } from './botFolderChange';
 
 /** Read-side factory RPCs behind the role tools (handlers: main/factory/roles). */
 export const FACTORY_READ_RPC = {
@@ -66,7 +69,7 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   FACT_RPC.poll, FACT_RPC.emit,
   ACCESS_RPC.list, ACCESS_RPC.decide,
   BOT_RPC.list, BOT_RPC.create, BOT_RPC.update, BOT_RPC.remove, BOT_RPC.status,
-  BOT_RPC.wake, BOT_RPC.park, BOT_RPC.resume, BOT_RPC.interrupt,
+  BOT_RPC.wake, BOT_RPC.park, BOT_RPC.resume, BOT_RPC.interrupt, BOT_RPC.addNow,
   ROOM_RPC.post, ROOM_RPC.read, ROOM_RPC.search, ROOM_RPC.threads, ROOM_RPC.resolve,
   HANDOFF_RPC.send, HANDOFF_RPC.answer, HANDOFF_RPC.list,
   ASK_PERSON_RPC,
@@ -78,6 +81,8 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   BOT_RPC.setJob, BOT_RPC.stopMyWork, BOT_RPC.resumeWorker,
   // A bot steers its own live worker and closes its own questions.
   BOT_RPC.workerMessage, BOT_RPC.questionClose,
+  // A bot reads one web page (the owner's switch on its profile).
+  BOT_RPC.webRead,
   // A bot's message to a pane its owner handed it (shared/botHand.ts).
   PANE_SEND_RPC,
   ROUTINE_RPC.set, ROUTINE_RPC.list, ROUTINE_RPC.pause,
@@ -92,6 +97,10 @@ export const FACTORY_RPC_METHODS: readonly RpcMethod[] = [
   BOT_SKILL_RPC.propose, BOT_SKILL_RPC.read,
   // A bot's own notes and the owner's profile (shared/botMemory.ts).
   BOT_MEMORY_RPC.update,
+  // Moves in a bot's work folder (shared/botWorkFolder.ts).
+  FOLDER_RPC.move,
+  // Changes it proposes in connected folders (shared/botFolderChange.ts).
+  FOLDER_CHANGE_RPC.propose,
 ];
 
 /** Every tool a bot surface may list, with the RPC methods it invokes (the
@@ -131,6 +140,7 @@ export const BOT_TOOL_RPC = {
   worker_message: [BOT_RPC.workerMessage],
   pane_send: [PANE_SEND_RPC],
   question_close: [BOT_RPC.questionClose],
+  web_read: [BOT_RPC.webRead],
   routine_set: [ROUTINE_RPC.set],
   routine_list: [ROUTINE_RPC.list],
   routine_pause: [ROUTINE_RPC.pause],
@@ -146,6 +156,8 @@ export const BOT_TOOL_RPC = {
   skill_propose: [BOT_SKILL_RPC.propose],
   skill_read: [BOT_SKILL_RPC.read],
   memory_update: [BOT_MEMORY_RPC.update],
+  folder_move: [FOLDER_RPC.move],
+  folder_propose: [FOLDER_CHANGE_RPC.propose],
   look_suggest: [LOOK_RPC.suggest],
 } as const satisfies Readonly<Record<string, readonly [RpcMethod, ...RpcMethod[]]>>;
 
@@ -211,12 +223,31 @@ export const LOOK_SAFE_RPC: ReadonlySet<string> = new Set<string>([
 ]);
 
 /** The engine's built-in tools a look may use (ClaudeSdkAdapter's per-call
- *  gate), inside the bot's repository only (botRepoRead.ts); the repository
+ *  gate), inside the bot's repository (botRepoRead.ts) and its connected
+ *  folders (connectedFolders.ts) only; the repository
  *  git server's git_show and git_diff pass by name (isBotRepoGitTool). */
 export const LOOK_SAFE_BUILTIN_TOOLS: ReadonlySet<string> = new Set<string>(['Read', 'Grep', 'Glob']);
 
 /** What a look is told when a call is refused. */
 export const LOOK_TURN_SURFACE_REFUSAL = 'looking around can only read; suggest this as a next step with look_suggest instead';
+
+/** What a bot may call in a turn started by new files in a connected folder
+ *  (main/factory/wakeTaint.ts filesTurn), whose names somebody else may have
+ *  chosen: talk with the owner in its own 1:1 (room.post holds that), read the
+ *  room, and propose a change there. RpcRouter refuses every other method. */
+export const FILES_SAFE_RPC: ReadonlySet<string> = new Set<string>([
+  ...BOT_BASE_RPC,
+  ROOM_RPC.post,
+  ROOM_RPC.read,
+  ROOM_RPC.search,
+  BOT_RPC.list,
+  ROUTINE_RPC.list,
+  FACT_RPC.poll,
+  FOLDER_CHANGE_RPC.propose,
+]);
+
+/** What such a turn is told when a call is refused. */
+export const FILES_TURN_SURFACE_REFUSAL = 'new files started this turn: it reads their folder, proposes changes there with folder_propose and tells the owner in your 1:1, and nothing else';
 
 /** What RpcRouter answers a bot call refused by GUEST_SAFE_RPC. */
 export const GUEST_TURN_SURFACE_REFUSAL = 'this turn comes from an external guest\'s message (or wmux cannot tell where it came from); in such a turn a bot talks in its room and reads what the turn may see, and nothing else; tell the owner what you would do';
@@ -243,6 +274,10 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'skill_propose', 'skill_read',
   // own memory and the owner's profile (loaded when a session starts)
   'memory_update',
+  // files in its own work folder (main checks every path; nothing overwritten)
+  'folder_move',
+  // changes in connected folders (the owner approves each on its card)
+  'folder_propose',
   // workers (terminal_read reaches the panes of the bot's own tasks and the
   // panes its owner handed it, main-scoped; what it reads is labeled untrusted)
   'fanout_start', 'ledger_update', 'terminal_read', 'workspace_list', 'worker_resume', 'worker_message',
@@ -250,6 +285,8 @@ export const SHARED_SURFACE_TOOLS: readonly BotToolName[] = [
   'pane_send',
   // repository reads
   'pr_read', 'issue_read', 'ci_read', 'verdict_read', 'trust_metrics_read',
+  // one web page as text (the owner's switch, a Claude bot's)
+  'web_read',
   // outputs main records
   'pr_verdict', 'plan_propose',
   // owner-held acts
@@ -312,15 +349,19 @@ export const BOT_TEARDOWN_DENY: ReadonlySet<string> = COMMANDER_TEARDOWN_DENY;
 /** The tools of a `room-post` bot (a bot on My Hermes): `room_post` only. */
 export const ROOM_POST_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(['room_post']);
 
+/** The tools of a `no-web` bot (a Hermes bot wmux runs): all but `web_read`. */
+export const NO_WEB_SURFACE_TOOLS: ReadonlySet<string> = new Set<string>(SHARED_SURFACE_TOOLS.filter((t) => t !== 'web_read'));
+
 /** The methods a `room-post` bot token reaches: its MCP child's handshake
  *  (BOT_BASE_RPC) and `room.post`. */
 export const ROOM_POST_SURFACE_RPC: ReadonlySet<string> = new Set<string>([...BOT_BASE_RPC, ROOM_RPC.post]);
 
 /** The tools a bot MCP server lists for `narrowing` (`--bot-surface=`):
- *  the shared surface when absent, `room_post` for `room-post`, and nothing
- *  for any other value. Pure. */
+ *  the shared surface when absent, `room_post` for `room-post`, all but
+ *  `web_read` for `no-web`, and nothing for any other value. Pure. */
 export function botSurfaceTools(narrowing: string | undefined): ReadonlySet<string> {
   if (narrowing === undefined) return SHARED_SURFACE.tools;
+  if (narrowing === 'no-web') return NO_WEB_SURFACE_TOOLS;
   return narrowing === 'room-post' ? ROOM_POST_SURFACE_TOOLS : new Set<string>();
 }
 
@@ -332,6 +373,7 @@ export function botSurfaceRefusal(role: BotRole, method: string, narrowing?: Bot
   // A binding whose tag is no role is malformed: nothing passes.
   if (!isBotRole(role) || !SHARED_SURFACE.rpc.has(method)) return 'surface';
   if (narrowing === 'room-post' && !ROOM_POST_SURFACE_RPC.has(method)) return 'surface';
+  if (narrowing === 'no-web' && (BOT_TOOL_RPC.web_read as readonly string[]).includes(method)) return 'surface';
   return null;
 }
 
@@ -343,7 +385,7 @@ export interface BotRefusal {
   method: string;
   /** `guest`: the method is not in GUEST_SAFE_RPC and the bot's wake is not
    *  known clean. `look`: not in LOOK_SAFE_RPC, in a look around. */
-  reason: 'teardown' | 'surface' | 'guest' | 'look';
+  reason: 'teardown' | 'surface' | 'guest' | 'look' | 'files';
 }
 
 // ── Typed refusals of factory RPC handlers ──────────────────────────────────

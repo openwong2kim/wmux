@@ -1,5 +1,6 @@
 import ConnectorTerminal from './ConnectorTerminal';
 import ConnectorAuthorization from './ConnectorAuthorization';
+import { tellAfterRemoval } from './tellAfterRemoval';
 // Catalog behavior adapted from LibreChat (MIT), revision e081b566a42d3a83b8102157bd7806cf4ff63b17.
 // Reference: client/src/components/SidePanel/MCPBuilder/MCPBuilderPanel.tsx.
 // Copyright (c) 2026 LibreChat. See LICENSE.LibreChat and THIRD_PARTY_NOTICES.
@@ -110,7 +111,7 @@ export default function ConnectorsPage({ port = getBotConnectorPort(), headingLe
           <Button disabled={busy} onClick={() => void mutate(() => port.setEnabled({ id: c.id, enabled: !c.enabled }))}>{t(c.enabled ? 'connectors.disable' : 'connectors.enable')}</Button>
           <Button disabled={busy} onClick={() => setDialog({ editing: c })}>{t('connectors.edit')}</Button>
           {checked?.result?.status === 'ready' && checked.result.toolNames && <ConnectorToolPicker key={`${c.id}-${checked.result.checkedAt}`} names={checked.result.toolNames} policy={c.tools} disabled={busy} onReview={(tools) => setDialog({ editing: { ...c, tools } })} />}
-          {removing !== c.id ? <Button disabled={busy} onClick={() => setRemoving(c.id)}>{t('connectors.remove')}</Button> : <div className="flex items-center gap-2"><span className="text-[12px]">{t('connectors.removeHint')}</span><Button disabled={busy} onClick={() => setRemoving(null)}>{t('connectors.cancel')}</Button><Button disabled={busy} onClick={() => void mutate(() => port.remove({ id: c.id, deleteKeys: false }))}>{t('connectors.confirm')}</Button></div>}
+          {removing !== c.id ? <Button disabled={busy} onClick={() => setRemoving(c.id)}>{t('connectors.remove')}</Button> : <div className="flex items-center gap-2"><span className="text-[12px]">{t('connectors.removeHint')}</span><Button disabled={busy} onClick={() => setRemoving(null)}>{t('connectors.cancel')}</Button><Button disabled={busy} onClick={() => void mutate(async () => { const r = await port.remove({ id: c.id, deleteKeys: false }); if (r.ok) void tellAfterRemoval(c, t); return r; })}>{t('connectors.confirm')}</Button></div>}
         </li>; })}
       </ul>}
       {view === 'discover' && <><ServiceCatalog port={port} canConfigure={port.available && !loading && !error} onConfigure={(initialDraft) => setDialog({ initialDraft })} /><details><summary>{t('connectors.quick.details')}</summary><ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">

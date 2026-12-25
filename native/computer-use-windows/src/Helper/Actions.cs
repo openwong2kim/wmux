@@ -153,10 +153,28 @@ internal static unsafe class Focus
         return Ownership.Owns((nint)target.Window.Value, (nint)root.Value, Win.OwnerOf);
     }
 
+    /// <summary>
+    /// Windows pulls the pointer back onto a screen, so a click beside every
+    /// screen would land on something else at the edge. WindowFromPoint does
+    /// not tell: it finds a window there too.
+    /// </summary>
+    private static void RequireOnScreen(double x, double y)
+    {
+        var point = new System.Drawing.Point((int)Math.Round(x), (int)Math.Round(y));
+        if (PInvoke.MonitorFromPoint(point, Windows.Win32.Graphics.Gdi.MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL).IsNull)
+        {
+            throw OffScreen();
+        }
+    }
+
+    public static HelperError OffScreen() => new("action_not_supported",
+        "that point is outside the screen, because the window reaches over its edge; nothing was sent. Ask the user to move the window onto the screen, then call getAppState again");
+
     /// <summary>The fast pointer check, run under the input lock immediately before SendInput.</summary>
     public static void PointerPreflight(ControlTarget target, double x, double y)
     {
         InputDesktop.Require();
+        RequireOnScreen(x, y);
         if (!PointerHitsTarget(target, x, y))
         {
             throw new HelperError("window_not_focused", "another window covers that point; nothing was sent");
@@ -173,6 +191,7 @@ internal static unsafe class Focus
     public static Action RequirePointer(ControlTarget target, double x, double y)
     {
         InputDesktop.Require();
+        RequireOnScreen(x, y);
         RequireShown(target);
         RequireNotElevated(target);
         Action preflight = () => PointerPreflight(target, x, y);
@@ -197,9 +216,11 @@ internal static unsafe class Focus
         catch (Exception e) when (e is not HelperError)
         {
         }
+        GiveBack.RequireAway();
         if (!PointerHitsTarget(target, x, y)) PInvoke.SetForegroundWindow(target.Window);
         for (int i = 0; i < 10; i++)
         {
+            GiveBack.RequireAway();
             if (PointerHitsTarget(target, x, y)) return preflight;
             Sta.Sleep(50);
         }
@@ -247,6 +268,7 @@ internal static unsafe class Focus
         // control that had it. UIA SetFocus on the window element would move
         // Chromium's focus to the document root, so it is only the fallback
         // (it carries the foreground right a background process lacks).
+        GiveBack.RequireAway();
         PInvoke.SetForegroundWindow(target.Window);
         if (!InFront(target))
         {
@@ -270,6 +292,7 @@ internal static unsafe class Focus
             catch (Exception e) when (e is not HelperError)
             {
             }
+            GiveBack.RequireAway();
             if (!InFront(target)) PInvoke.SetForegroundWindow(target.Window);
         }
         // Activation hands keyboard focus back to the control that had it a
@@ -280,6 +303,7 @@ internal static unsafe class Focus
         // (UIA), before the keys go out.
         for (int i = 0; i < 10; i++)
         {
+            GiveBack.RequireAway();
             if (KeyboardReady(target, out var first))
             {
                 var element = Uia.FocusedRuntimeId();
@@ -387,7 +411,7 @@ internal static unsafe class Actions
     /// <summary>A posted action's result. Our own side effect (cursor or foreground moved) is said in the note.</summary>
     private static JsonObject Posted(BackgroundOutcome outcome) => outcome.SideEffect
         ? Result("synthetic", false, outcome.Delivery, "the target window came to the front or the pointer moved onto the target while the input was posted; check the app state")
-        : WithObserved(Result("synthetic", outcome.Verified, outcome.Delivery), outcome.Verified ? null : outcome.Observed);
+        : WithObserved(Result("synthetic", outcome.Verified, outcome.Delivery, outcome.Verified ? null : outcome.Note), outcome.Verified ? null : outcome.Observed);
 
     /// <summary>protocol ActionResult.observedValue: on an unverified result, what the field holds now (Verify.Observed).</summary>
     private static JsonObject WithObserved(JsonObject result, string? observed)
@@ -435,11 +459,11 @@ internal static unsafe class Actions
         Keys.Lookup(key) ?? throw new HelperError("invalid_argument", $"\"{(key.Length > 20 ? key[..20] : key)}\" is not a canonical key name");
 
     /// <summary>A screen pixel for an element (its fresh frame, clipped to the window) or a window point.</summary>
-    private static (double X, double Y, nint Element) ScreenPoint(Snapshot snap, int? index, (double X, double Y)? point)
+    private static (double X, double Y, nint Element) ScreenPoint(Snapshot snap, int? index, (double X, double Y)? point, bool anyRow = false)
     {
         if (index is int i)
         {
-            var el = snap.Element(i);
+            var el = snap.Element(i, anyRow);
             Rect frame;
             try
             {
@@ -585,7 +609,7 @@ internal static unsafe class Actions
         {
             return pressed;
         }
-        if (type != 50002 /* CheckBox */)
+        if (type != 50002 /* CheckBox */ && !IsFileRow(el, type))
         {
             var invoke = (IUIAutomationInvokePattern*)Pattern(el, Uia.InvokePattern, IUIAutomationInvokePattern.IID_Guid);
             if (invoke != null)
@@ -684,11 +708,153 @@ internal static unsafe class Actions
         return null;
     }
 
+    /// <summary>A file or folder that Invoke would open (Core Background.InvokeOpensItem).</summary>
+    private static bool IsFileRow(IUIAutomationElement* el, int type)
+    {
+        if (!Tree.IsRow(ControlTypes.Name(type))) return false;
+        try
+        {
+            var list = Uia.WindowOf(el);
+            return list != HWND.Null && Background.InvokeOpensItem(Win.ClassName(list));
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Invoke on a row; false when the row has none and nothing was sent.</summary>
+    private static bool OpenRow(ControlTarget target, IUIAutomationElement* el)
+    {
+        var invoke = (IUIAutomationInvokePattern*)Pattern(el, Uia.InvokePattern, IUIAutomationInvokePattern.IID_Guid);
+        if (invoke == null) return false;
+        try
+        {
+            Focus.RequireSemantic(target, el, refuseForeground: true);
+            Input.CountSemantic();
+            invoke->Invoke();
+            GiveBack.CallDone();
+            return true;
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            EndIfAmbiguous(e, "Invoke");
+            return false;
+        }
+        finally
+        {
+            invoke->Release();
+        }
+    }
+
+    private readonly record struct RowSpot(double X, double Y, HWND List)
+    {
+        /// <summary>Whether the list itself is at the point: not what covers it, nor what lies under a dropdown that closed.</summary>
+        public void Require()
+        {
+            var hit = PInvoke.WindowFromPoint(new System.Drawing.Point((int)Math.Round(X), (int)Math.Round(Y)));
+            if (hit != List) throw new HelperError("window_not_focused", "something else is at that row now; nothing was clicked. Call getAppState again");
+        }
+    }
+
+    /// <summary>
+    /// Where to click a row of a list whose rows take Invoke for a double
+    /// click (Core Background.InvokeIsDoubleClick): on what shows of it, and
+    /// where the list takes a click for the row. Null for anything else, also
+    /// when it cannot be told what it is.
+    /// </summary>
+    private static RowSpot? RowPoint(IUIAutomationElement* el)
+    {
+        const uint LvmGetExtendedStyle = 0x1037, LvsTypeMask = 3, LvsReport = 1, LvsExCheckBoxes = 4, LvsExFullRowSelect = 0x20;
+        Rect frame;
+        HWND list;
+        string className;
+        try
+        {
+            if (!Tree.IsRow(ControlTypes.Name((int)el->CurrentControlType))) return null;
+            list = Uia.WindowOf(el);
+            className = list == HWND.Null ? "" : Win.ClassName(list);
+            if (!Background.InvokeIsDoubleClick(className)) return null;
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return null;
+        }
+        try
+        {
+            frame = Uia.ToRect(el->CurrentBoundingRectangle);
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            // Known to be such a row: never on to Invoke.
+            throw new HelperError("element_stale", "that row could not be read any more; nothing was clicked. Call getAppState again");
+        }
+        if (!PInvoke.IsWindowVisible(list)) throw new HelperError("element_stale", "that list is closed now; nothing was clicked. Open it and call getAppState again");
+        var seen = frame.Intersection(RowsArea(list));
+        if (seen.IsEmpty) throw new HelperError("action_not_supported", "that row is out of view in its list now; scroll the list and call getAppState again");
+        seen = OnScreen(seen);
+        double x = seen.X + seen.Width / 2;
+        if (Background.IsListView(className) && ((uint)PInvoke.GetWindowLongPtr(list, WINDOW_LONG_PTR_INDEX.GWL_STYLE) & LvsTypeMask) == LvsReport)
+        {
+            nuint styles = 0;
+            if (PInvoke.SendMessageTimeout(list, LvmGetExtendedStyle, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, 500, &styles) == 0)
+            {
+                throw new HelperError("timeout", "the list did not answer in time; nothing was clicked");
+            }
+            if ((styles & LvsExFullRowSelect) == 0)
+            {
+                // Only the icon and the label of the first column take the click; a check box before them would be ticked.
+                x = frame.X + Background.RowStart((styles & LvsExCheckBoxes) != 0, Capture.MonitorDpi(list));
+                if (x < seen.X || x >= seen.Right) throw new HelperError("action_not_supported", "the start of that row, which takes the click, is out of view; scroll the list sideways, or ask the user to move the window if it reaches over the edge of the screen, and call getAppState again");
+            }
+        }
+        double y = seen.Y + seen.Height / 2;
+        Wire.Log($"click: a row at {frame.X},{frame.Y} {frame.Width}x{frame.Height}, clicked at {x},{y}");
+        return new RowSpot(x, y, list);
+    }
+
+    /// <summary>What of it is on a screen. The screen is the one it is on, not the list's: a window can stand across two.</summary>
+    private static Rect OnScreen(Rect seen)
+    {
+        var rect = new RECT((int)Math.Floor(seen.X), (int)Math.Floor(seen.Y), (int)Math.Ceiling(seen.Right), (int)Math.Ceiling(seen.Bottom));
+        var monitor = PInvoke.MonitorFromRect(&rect, Windows.Win32.Graphics.Gdi.MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL);
+        var info = new Windows.Win32.Graphics.Gdi.MONITORINFO { cbSize = (uint)sizeof(Windows.Win32.Graphics.Gdi.MONITORINFO) };
+        if (monitor.IsNull || !PInvoke.GetMonitorInfo(monitor, &info)) throw Focus.OffScreen();
+        var m = info.rcMonitor;
+        return seen.Intersection(new Rect(m.left, m.top, m.right - m.left, m.bottom - m.top));
+    }
+
+    /// <summary>Where a list shows its rows: inside its borders and scroll bars, below its column header, and not beyond the windows it is in.</summary>
+    private static Rect RowsArea(HWND list)
+    {
+        static Rect Client(HWND hwnd)
+        {
+            var origin = new System.Drawing.Point(0, 0);
+            if (!PInvoke.GetClientRect(hwnd, out var r) || !PInvoke.ClientToScreen(hwnd, &origin)) return new Rect(0, 0, 0, 0);
+            return new Rect(origin.X, origin.Y, r.right, r.bottom);
+        }
+        var area = Client(list);
+        var header = PInvoke.FindWindowEx(list, HWND.Null, "SysHeader32", null);
+        if (header != HWND.Null && PInvoke.IsWindowVisible(header))
+        {
+            double top = Math.Max(area.Y, Win.WindowRect(header).Bottom);
+            area = new Rect(area.X, top, area.Width, area.Bottom - top);
+        }
+        var root = Win.Root(list);
+        for (var at = list; at != root;)
+        {
+            at = PInvoke.GetAncestor(at, GET_ANCESTOR_FLAGS.GA_PARENT);
+            if (at == HWND.Null) break;
+            area = area.Intersection(Client(at));
+        }
+        return area;
+    }
+
     /// <summary>
     /// Whether an index click whose ladder stopped with `e` goes on as a
     /// posted click at the element's point (Core
-    /// Background.PostInsteadOfPattern): a Chromium or Electron target not in
-    /// front, under `refuse`, nothing sent yet, the ladder stopped because a
+    /// Background.PostInsteadOfPattern): a target that takes posted clicks, not
+    /// in front, under `refuse`, nothing sent yet, the ladder stopped because a
     /// pattern call would raise the window or because the page is detached
     /// from its fully covered window, and the page's own hit test at the
     /// point reaching the element (Uia.PageHitReaches; unknown counts as no).
@@ -696,19 +862,20 @@ internal static unsafe class Actions
     /// own receiver checks and answers needs_foreground itself when it
     /// refuses.
     /// </summary>
-    private static bool PostInsteadOfPattern(HelperError e, ControlTarget target, IUIAutomationElement* el, double x, double y, bool refuse, long sentAtStart)
+    private static bool PostInsteadOfPattern(HelperError e, ControlTarget target, IUIAutomationElement* el, double x, double y, bool refuse, long sentAtStart, BackgroundAllowance allow)
     {
         try
         {
+            var className = Win.ClassName(target.Window);
             if (!Background.PostInsteadOfPattern(RefusalOf(e, target, el), refuse, Focus.InFront(target),
-                    Background.IsChromiumWidget(Win.ClassName(target.Window)), Input.Sent != sentAtStart))
+                    Background.TakesClicks(allow, className), Input.Sent != sentAtStart))
             {
                 return false;
             }
-            bool? hit = Uia.PageHitReaches(el, x, y);
+            bool? hit = Uia.PageHitReaches(el, x, y, Background.IsChromiumWidget(className) ? HWND.Null : target.Window);
             Wire.Log(hit == true
-                ? $"click: posting at the element's point instead ({e.Code}; the page's hit test finds the element there)"
-                : $"click: not posting instead ({e.Code}; the page's hit test {(hit == false ? "finds another element there" : "could not tell")})");
+                ? $"click: posting at the element's point instead ({e.Code}; the hit test finds the element there)"
+                : $"click: not posting instead ({e.Code}; the hit test {(hit == false ? "finds another element there" : "could not tell")})");
             return hit == true;
         }
         catch
@@ -745,6 +912,14 @@ internal static unsafe class Actions
         }
     }
 
+    /// <summary>protocol `neverFront` and `tryBackground`: which windows get posted input beyond the ones that always do.</summary>
+    private static BackgroundAllowance Allowance(Params p)
+    {
+        bool Is(string field) => p.Raw[field] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+        bool asked = Is("tryBackground");
+        return new(Toolkits: asked || Is("neverFront"), Unknown: asked);
+    }
+
     /// <summary>
     /// protocol ForegroundMode: `refuse` means background only; where real
     /// input would be needed the action answers needs_foreground instead.
@@ -766,7 +941,7 @@ internal static unsafe class Actions
     /// went out during the action (the protocol's rule: main re-sends it with
     /// real input, so anything sent before would arrive twice).
     /// </summary>
-    private static JsonObject? AfterBackground(string action, BackgroundOutcome posted, bool refuseForeground, long sentAtStart)
+    private static JsonObject? AfterBackground(string action, BackgroundOutcome posted, bool refuseForeground, long sentAtStart, ControlTarget target)
     {
         var next = Background.Next(posted, refuseForeground, Input.Sent != sentAtStart);
         // Refusals that depend on the target's state are logged; what the
@@ -781,6 +956,7 @@ internal static unsafe class Actions
             case AfterAttempt.UseResult:
                 return Posted(posted);
             case AfterAttempt.RealInput:
+                BackgroundInput.ForgetClick(target);
                 return null;
             case AfterAttempt.NeedsForeground:
                 throw new HelperError("needs_foreground", $"this needs real input ({Background.Describe(posted.Refusal)}); nothing was sent");
@@ -812,7 +988,24 @@ internal static unsafe class Actions
         // that way's own probe starts after the change, so it is said here.
         bool ladderRaised = false;
         bool postedForPattern = false;
-        if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
+        var row = element == 0 ? null : RowPoint((IUIAutomationElement*)element);
+        if (row is { } spot)
+        {
+            // Never Invoke for a single click: Background.InvokeIsDoubleClick.
+            (x, y) = (spot.X, spot.Y);
+            if (refuse)
+            {
+                // Without the front, opening is what is left, and only where the window has it already.
+                if (button == 0 && mods.Count == 0 && count == 2 && Allowance(p).Toolkits && Focus.InFront(target) && OpenRow(target, (IUIAutomationElement*)element))
+                {
+                    BackgroundInput.ForgetClick(target);
+                    Overlay.Press(marker.Id, x, y);
+                    return Result("accessibility", false, "background", "opened through accessibility (Invoke), which these lists take for a double click");
+                }
+                throw new HelperError("needs_foreground", $"this needs real input ({Background.RowNeedsRealClick(Win.ClassName(spot.List), button == 0)}); nothing was sent");
+            }
+        }
+        else if (element != 0 && button == 0 && count == 1 && mods.Count == 0)
         {
             bool frontBefore = Focus.InFront(target);
             (string Note, bool Verified)? pressed;
@@ -832,7 +1025,7 @@ internal static unsafe class Actions
                 // The posted click goes to a whole pixel (BackgroundInput
                 // rounds), so the hit test looks at that same pixel.
                 (x, y) = (Math.Round(x), Math.Round(y));
-                if (!PostInsteadOfPattern(e, target, (IUIAutomationElement*)element, x, y, refuse, sentAtStart))
+                if (!PostInsteadOfPattern(e, target, (IUIAutomationElement*)element, x, y, refuse, sentAtStart, Allowance(p)))
                 {
                     throw SayIfCameToFront(e, target, frontBefore);
                 }
@@ -841,6 +1034,7 @@ internal static unsafe class Actions
             }
             if (pressed is { } done)
             {
+                BackgroundInput.ForgetClick(target);
                 Overlay.Press(marker.Id, x, y);
                 return Result("accessibility", done.Verified, SemanticDelivery(target, frontBefore), done.Note);
             }
@@ -850,13 +1044,13 @@ internal static unsafe class Actions
         {
             // Background first; RequirePointer (which may raise the window) only on the real-input path.
             Input.ThrowIfStopping();
-            var posted = BackgroundInput.Click(target, x, y, button, count, mods.Count);
-            if (AfterBackground("click", posted, refuse, sentAtStart) is { } result)
+            // Never posted for a row: these lists take no posted click, and what lies over one might.
+            if (row == null && AfterBackground("click", BackgroundInput.Click(target, x, y, button, count, mods.Count, Allowance(p)), refuse, sentAtStart, target) is { } result)
             {
                 Overlay.Press(marker.Id, x, y);
                 if (postedForPattern && result["delivery"]?.GetValue<string>() == "background" && result["note"] is null)
                 {
-                    result["note"] = "posted a click at the element's point, where the page's own hit test finds the element, instead of an accessibility call that would bring the window to the front";
+                    result["note"] = "posted a click at the element's point, where the hit test of the page or window finds the element, instead of an accessibility call that would bring the window to the front";
                 }
                 if (ladderRaised && result["delivery"]?.GetValue<string>() == "background")
                 {
@@ -865,10 +1059,11 @@ internal static unsafe class Actions
                 }
                 return result;
             }
+            if (row != null) BackgroundInput.ForgetClick(target);
             // Real input: a ring where the user's own pointer goes.
             var preflight = Focus.RequirePointer(target, x, y);
             Overlay.Show(marker, MarkerVerb.Clicking, target, (x, y), realInput: true);
-            Input.Click(x, y, button, count, mods, preflight);
+            Input.Click(x, y, button, count, mods, row is { } at ? () => { preflight(); at.Require(); } : preflight);
             Overlay.Press(marker.Id, x, y);
             return Result("synthetic", false, "foreground");
         }
@@ -905,6 +1100,7 @@ internal static unsafe class Actions
         var value = p.RequireString("value");
         var el = snap.Element(index);
         RefuseSecretElement(snap, el, index, "fill");
+        BackgroundInput.ForgetClick(target);
         var pattern = (IUIAutomationValuePattern*)Pattern(el, Uia.ValuePattern, IUIAutomationValuePattern.IID_Guid);
         if (pattern == null) throw new HelperError("value_not_settable", $"element {index} does not accept a value through accessibility");
         try
@@ -1019,8 +1215,8 @@ internal static unsafe class Actions
             // The caret lookup (UIA calls into the app) comes before every
             // check the background path makes before its first key.
             Overlay.Show(marker, MarkerVerb.Typing, target, caret: Caret.For(target, el));
-            var posted = BackgroundInput.Type(target, text, el, snap.RuntimeIds[index], index, fieldPoint);
-            if (AfterBackground("type", posted, refuse, sentAtStart) is { } result)
+            var posted = BackgroundInput.Type(target, text, el, snap.RuntimeIds[index], index, fieldPoint, Allowance(p));
+            if (AfterBackground("type", posted, refuse, sentAtStart, target) is { } result)
             {
                 // The caret moves on to where the text ended: read again only
                 // once the field shows the text (posted keys land later).
@@ -1102,8 +1298,8 @@ internal static unsafe class Actions
         else
         {
             Overlay.Show(marker, MarkerVerb.Typing, target, caret: Caret.For(target));
-            var posted = BackgroundInput.Type(target, text, null, null, -1, null);
-            if (AfterBackground("type", posted, refuse, sentAtStart) is { } result)
+            var posted = BackgroundInput.Type(target, text, null, null, -1, null, Allowance(p));
+            if (AfterBackground("type", posted, refuse, sentAtStart, target) is { } result)
             {
                 if (Verified(result)) Overlay.Show(marker, MarkerVerb.Typing, target, caret: Caret.For(target));
                 return result;
@@ -1329,6 +1525,11 @@ internal static unsafe class Actions
             tail->MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start, now, TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start);
             return Verify.OnlyLineBreaks(Uia.Take(tail->GetText(64)));
         }
+        catch (HelperError e) when (e.Code == "front_not_allowed")
+        {
+            // The person is back: the value is set all the same.
+            return false;
+        }
         catch (Exception e) when (e is not HelperError)
         {
             return false;
@@ -1379,7 +1580,7 @@ internal static unsafe class Actions
     /// answer can hold (Core EditSelection.Unpack). Null when either message
     /// went unanswered or the answer cannot be trusted.
     /// </summary>
-    private static (uint Start, uint End)? ReadEditSelection(HWND edit)
+    internal static (uint Start, uint End)? ReadEditSelection(HWND edit)
     {
         nuint length, packed;
         if (PInvoke.SendMessageTimeout(edit, WmGetTextLength, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, EditMessageTimeoutMs, &length) == 0) return null;
@@ -1392,7 +1593,7 @@ internal static unsafe class Actions
     /// reads back as `before`, it is put back with EM_SETSEL (also when the
     /// read failed) and read back once more.
     /// </summary>
-    private static bool KeepEditSelection(HWND edit, (uint Start, uint End) before)
+    internal static bool KeepEditSelection(HWND edit, (uint Start, uint End) before)
     {
         if (ReadEditSelection(edit) == before) return true;
         nuint ignored;
@@ -1469,8 +1670,8 @@ internal static unsafe class Actions
         // The caret lookup (UIA) comes before every check before the first key.
         var caret = Caret.For(target);
         Overlay.Show(marker, MarkerVerb.Typing, target, caret: caret);
-        var posted = BackgroundInput.Key(target, keyName, repeat, 0, "pressKey");
-        if (AfterBackground("pressKey", posted, refuse, sentAtStart) is { } result) return result;
+        var posted = BackgroundInput.Key(target, keyName, repeat, [], "pressKey", Allowance(p));
+        if (AfterBackground("pressKey", posted, refuse, sentAtStart, target) is { } result) return result;
         if (!refuse) Focus.BringForwardForKeys(target);
         for (int n = 0; n < repeat; n++)
         {
@@ -1503,9 +1704,10 @@ internal static unsafe class Actions
         // The caret lookup (UIA) comes before every check before the key.
         var caret = Caret.For(target);
         Overlay.Show(marker, MarkerVerb.Typing, target, caret: caret);
-        // Posted keys carry no modifier state, so a chord is always real input.
-        var posted = BackgroundInput.Key(target, keyName, 1, mods.Count, "hotkey");
-        if (AfterBackground("hotkey", posted, refuse, sentAtStart) is { } result) return result;
+        // Ctrl and Shift go in the background to the windows that was measured
+        // with; any other chord is real input.
+        var posted = BackgroundInput.Key(target, keyName, 1, mods, "hotkey", Allowance(p));
+        if (AfterBackground("hotkey", posted, refuse, sentAtStart, target) is { } result) return result;
         if (!refuse) Focus.BringForwardForKeys(target);
         var keyPreflight = Focus.RequireKeyboard(target);
         // "using your keyboard" once the check passed; a posted command, not UIA.
@@ -1529,14 +1731,14 @@ internal static unsafe class Actions
             "right" => (1, 0),
             _ => throw new HelperError("invalid_argument", "direction must be up, down, left or right"),
         };
-        var (x, y, _) = ScreenPoint(snap, p.Int("index"), p.Point("point"));
+        var (x, y, _) = ScreenPoint(snap, p.Int("index"), p.Point("point"), anyRow: true);
         // The agent's pointer moves to the point (Overlay.cs: a posted command, no wait).
         Overlay.Show(marker, MarkerVerb.Scrolling, target, (x, y));
         // A vertical wheel over an Edit or RichEdit control is posted
         // (BackgroundInput.Scroll); anything else is real input, as before.
         Input.ThrowIfStopping();
-        var posted = BackgroundInput.Scroll(target, x, y, amount, up: dy > 0, horizontal: dx != 0);
-        if (AfterBackground("scroll", posted, refuse, sentAtStart) is { } result) return result;
+        var posted = BackgroundInput.Scroll(target, x, y, amount, up: dy > 0, horizontal: dx != 0, Allowance(p));
+        if (AfterBackground("scroll", posted, refuse, sentAtStart, target) is { } result) return result;
         // The preflight re-runs the hit-test before every notch: a window that
         // moves over the point mid-scroll must not receive the rest.
         var preflight = Focus.RequirePointer(target, x, y);

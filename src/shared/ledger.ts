@@ -13,7 +13,9 @@
 // when it believes it is done. `completed` is reserved for the brain, after a
 // gate pass — a worker cannot self-certify.
 
+import type { RoutineRun } from './wake';
 import type { A2aRemoteProgressV1 } from './a2aRemote';
+import type { LedgerDispatchBrowser } from './botBrowser';
 import type { CompletionEvidence } from './types';
 
 export const LEDGER_SCHEMA_VERSION = 1 as const;
@@ -347,6 +349,14 @@ export interface LedgerDispatch {
    *  handoff: a `result` sent from them, with no replyTo, is that handoff's
    *  result. Absent = none. */
   handoffId?: string;
+  /** A bot's task: the routine run that started it, when that run had a
+   *  conversation of its own. Its result wakes the bot in such a one too, not in
+   *  the bot's own (BotRuntime.ts). Absent = none, as for a workflow's step. */
+  routineRun?: RoutineRun;
+  /** A bot's task: the connected folders the conversation that started it had
+   *  read (conversationMarks.ts; empty: not known which). Its words, and its
+   *  worker's, bring that to every conversation they come into. Absent = none. */
+  readFolders?: string[];
   /** A bot's task: the connections its worker was started with (names). */
   connectors?: string[];
   /** A bot's task: which of `connectors` go through main's gateway (signed-in
@@ -354,6 +364,8 @@ export interface LedgerDispatch {
    *  Such a task runs only with the research preset, takes messages and
    *  resumes only from a clean wake, and starts again only in a new pane. */
   gatewayConnectors?: string[];
+  /** A bot's browser task: what it browses with. Written by main at dispatch. */
+  browser?: LedgerDispatchBrowser;
   /** Completion criteria for a research task, set only by main at dispatch
    *  (never by a worker): what the worker's evidence should show. A task's
    *  no-changes skip is known only after its run, so such a task has none;

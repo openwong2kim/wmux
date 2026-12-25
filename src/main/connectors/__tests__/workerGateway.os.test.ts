@@ -1,5 +1,8 @@
 import { createServer } from 'node:http';
+import { setVaultLocked } from '../../factory/vaultLock';
+import type { SecretUse } from '../../factory/vaultLog';
 import type { AddressInfo } from 'node:net';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // The SDK's subpath exports resolve under vitest but not under the import plugin.
@@ -22,12 +25,15 @@ import {
   WORKER_CALL_CLOSED_MESSAGE,
   WORKER_CALL_WRITE_MS, WORKER_CALL_STOP_ATTEMPTS,
   createWorkerCallWriter,
+  getWorkerGateways,
+  installWorkerGateway,
+  setWorkerGatewayOAuth,
   type GatewayOAuth,
   type WorkerCallCount,
   type WorkerGatewayDeps,
 } from '../workerGateway';
 import { isBotSecretName, sanitizeSecretEnv } from '../../../shared/botSecret';
-import type { Connector } from '../../../shared/botConnector';
+import { connectorsForBot, type Connector } from '../../../shared/botConnector';
 import type { LedgerEntry } from '../../../shared/ledger';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -89,6 +95,7 @@ async function rig(opts: { platform?: NodeJS.Platform; token?: string | null; ex
   const oauth = fakeOAuth(opts.token === undefined ? VENDOR_TOKEN : opts.token);
   const notice = vi.fn();
   const redact = vi.fn();
+  const recordUse = vi.fn((_use: SecretUse) => true);
   const registry = new WorkerGatewayRegistry({
     oauth: () => oauth,
     connector: () => connector,
@@ -97,11 +104,12 @@ async function rig(opts: { platform?: NodeJS.Platform; token?: string | null; ex
     botMayRun: () => true,
     notice,
     redact,
+    recordUse,
     platform: opts.platform ?? 'darwin',
     ...opts.deps,
   });
   cleanups.push(() => registry.dispose());
-  return { up, oauth, notice, redact, registry, setConnector: (c: Connector | null) => { connector = c; }, connector: () => connector };
+  return { up, oauth, notice, redact, recordUse, registry, setConnector: (c: Connector | null) => { connector = c; }, connector: () => connector };
 }
 
 async function clientFor(url: string, token: string) {
@@ -393,6 +401,30 @@ describe('WorkerGatewayRegistry', () => {
     expect(r.notice).toHaveBeenLastCalledWith({ botId: 'bot-00000001', taskId: 'wtask-3', connectorName: 'notion', reason: 'changed' });
   });
 
+  it('goes on for one bot when another is given the connection, and ends at once for the one it is taken from', async () => {
+    const A = 'bot-00000001'; const B = 'bot-00000002';
+    const r: Awaited<ReturnType<typeof rig>> = await rig({ deps: { forBot: (id) => connectorsForBot([r.connector()!], id) } });
+    const give = (botIds: string[], updatedAt: number) => { r.setConnector({ ...r.connector()!, scope: { kind: 'bots', botIds }, updatedAt }); r.registry.libraryChanged(); };
+    const worker = async (botId: string, taskId: string) => {
+      const open = await r.registry.open({ botId, taskId, connectors: [r.connector()!] });
+      open.bind(`daemon-${taskId}`);
+      return clientFor(open.routes.notion.url, open.env[open.routes.notion.envName]);
+    };
+    const read = { name: 'read_page', arguments: {} };
+    const a = await worker(A, 'wtask-1');
+    give([A, B], 2);
+    expect((await a.callTool(read)).isError).toBeFalsy();
+    const b = await worker(B, 'wtask-2');
+    give([B], 3);
+    await expect(a.callTool(read)).rejects.toThrow();
+    expect(r.notice).toHaveBeenCalledWith({ botId: A, taskId: 'wtask-1', connectorName: 'notion', reason: 'changed' });
+    expect((await b.callTool(read)).isError).toBeFalsy();
+    // Another tool, address, header or limit is another connection.
+    r.setConnector({ ...r.connector()!, tools: { mode: 'listed', allowed: ['read_page', 'send_mail'] } });
+    expect(await b.callTool(read).then((x) => x.isError === true, () => true)).toBe(true);
+    expect(r.up.calls).toHaveLength(2);
+  });
+
   it('opens nothing on Windows, without a sign-in, past its cap, or for a connection changed since', async () => {
     const win = await rig({ platform: 'win32' });
     await expect(win.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [win.connector()!] })).rejects.toThrow(/Windows/);
@@ -402,7 +434,60 @@ describe('WorkerGatewayRegistry', () => {
     const r = await rig();
     const many = Array.from({ length: WORKER_GATEWAY_LIMITS.LEASES_MAX + 1 }, () => r.connector()!);
     await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: many })).rejects.toThrow(/at most/);
-    await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [{ ...r.connector()!, updatedAt: 2 }] })).rejects.toThrow(/changed/);
+    await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [{ ...r.connector()!, tools: { mode: 'listed', allowed: ['send_mail'] } }] })).rejects.toThrow(/changed/);
+  });
+
+  it('records one use per lease, and opens none when it cannot', async () => {
+    const r = await rig();
+    await r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [r.connector()!] });
+    expect(r.recordUse.mock.calls).toEqual([[{ actor: 'bot', purpose: 'worker_connection', botId: 'bot-00000001', taskId: 'wtask-1', signIns: ['notion'] }]]);
+    r.recordUse.mockReturnValue(false);
+    await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-2', connectors: [r.connector()!] })).rejects.toThrow(/record of its use/);
+  });
+
+  it('Lock all: no lease opens, no token is read, and the reason is the lock', async () => {
+    const r = await rig();
+    const token = vi.spyOn(r.oauth, 'accessToken');
+    setVaultLocked(true);
+    try {
+      await expect(r.registry.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [r.connector()!] })).rejects.toThrow(/locked all keys/);
+      expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth: r.oauth, sandbox: async () => ({ ok: true }), listTools: vi.fn(), recordUse: () => true })).toMatch(/locked all keys/);
+    } finally {
+      setVaultLocked(false);
+    }
+    expect(token).not.toHaveBeenCalled();
+  });
+
+  it('Lock all ends a tool listing under way', async () => {
+    const r = await rig();
+    const listTools = vi.fn((_c: unknown, _h: unknown, signal: AbortSignal) => new Promise<never>((_ok, no) => { signal.addEventListener('abort', () => no(new Error('aborted'))); setVaultLocked(true); setVaultLocked(false); }));
+    expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth: r.oauth, sandbox: async () => ({ ok: true }), listTools, recordUse: () => true })).toMatch(/locked all keys/);
+  });
+
+  it('Lock all while the sign-in is being read lists nothing', async () => {
+    const r = await rig();
+    const listTools = vi.fn(async () => ({ status: 'ready' as const }));
+    const oauth = { ...fakeOAuth(), accessToken: async () => { setVaultLocked(true); setVaultLocked(false); return 'token'; } };
+    expect(await gatewayReadyRefusal({ connectors: [r.connector()!], oauth, sandbox: async () => ({ ok: true }), listTools: listTools as never, recordUse: () => true })).toMatch(/locked all keys/);
+    expect(listTools).not.toHaveBeenCalled();
+  });
+
+  it('Lock all closes the running app\'s leases, and their tasks\' bots are told why', async () => {
+    const up = await upstream();
+    const connector = connectorAt(up.url);
+    const notice = vi.fn();
+    setWorkerGatewayOAuth(fakeOAuth(VENDOR_TOKEN));
+    const off = installWorkerGateway({ connector: () => connector, forBot: () => [connector], taskOpen: () => true, botMayRun: () => true, notice, recordUse: () => true, platform: 'darwin', redact: () => undefined });
+    try {
+      const open = await getWorkerGateways()!.open({ botId: 'bot-00000001', taskId: 'wtask-1', connectors: [connector] });
+      open.bind('daemon-1');
+      setVaultLocked(true);
+      expect(notice.mock.calls).toEqual([[{ botId: 'bot-00000001', taskId: 'wtask-1', connectorName: 'notion', reason: 'locked' }]]);
+    } finally {
+      setVaultLocked(false);
+      off();
+      setWorkerGatewayOAuth(null);
+    }
   });
 
   it('stops the first-list clock only for a list that passed every authorization check', async () => {
@@ -411,7 +496,7 @@ describe('WorkerGatewayRegistry', () => {
     const cleared: unknown[] = [];
     const registry = new WorkerGatewayRegistry({
       oauth: () => fakeOAuth(), connector: () => connector, forBot: () => [connector], taskOpen: () => true, botMayRun: () => true,
-      platform: 'darwin', redact: () => undefined,
+      platform: 'darwin', redact: () => undefined, recordUse: () => true,
       setTimer: (_fn, ms) => `timer-${ms}`, clearTimer: (h) => { cleared.push(h); },
     });
     cleanups.push(() => registry.dispose());
@@ -479,9 +564,16 @@ describe('accepting a task with signed-in connections', () => {
   it('needs a sign-in that refreshes now, read-only tools as the service marks them, and the command sandbox', async () => {
     const sandboxOk = async () => ({ ok: true as const });
     const readOnly = vi.fn(async () => ({ status: 'ready' as const, toolCount: 2, toolNames: ['read_page', 'delete_page'], readOnlyToolNames: ['read_page'], checkedAt: 1 }));
-    const base = { connectors: [c], sandbox: sandboxOk, listTools: readOnly };
+    const base = { connectors: [c], sandbox: sandboxOk, listTools: readOnly, recordUse: () => true };
+    // Recorded before the sign-in is used; not recorded, not used.
+    // Not recorded: the sign-in is not even refreshed.
+    const unread = fakeOAuth();
+    const accessToken = vi.spyOn(unread, 'accessToken');
+    expect(await gatewayReadyRefusal({ ...base, oauth: unread, recordUse: () => false })).toMatch(/record of its use/);
+    expect(accessToken).not.toHaveBeenCalled();
+    expect(readOnly).not.toHaveBeenCalled();
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth() })).toBeNull();
-    expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` });
+    expect(readOnly).toHaveBeenCalledWith(c, { Authorization: `Bearer ${VENDOR_TOKEN}` }, expect.any(AbortSignal));
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(null) })).toMatch(/sign in again/);
     expect(await gatewayReadyRefusal({ ...base, oauth: { ...fakeOAuth(), awaitingConsent: () => true } })).toMatch(/waiting/);
     expect(await gatewayReadyRefusal({ ...base, oauth: fakeOAuth(), sandbox: async () => ({ ok: false, reason: 'macOS sandbox-exec is missing' }) })).toMatch(/sandbox-exec/);
@@ -494,6 +586,14 @@ describe('accepting a task with signed-in connections', () => {
 });
 
 describe('the worker sandbox and the bot notices', () => {
+  it('closes the folders connected to bots to the worker\'s commands', () => {
+    const { filesystem } = workerGatewaySandbox({ cwd: '/tmp/research/t1', closed: ['/srv/Inbox'], wmuxDir: '/home/u/.wmux', env: {} }) as { filesystem: { denyRead: string[]; allowRead: string[] } };
+    expect(filesystem.denyRead).toContain('/srv/Inbox');
+    expect(filesystem.allowRead).toEqual([path.resolve('/tmp/research/t1')]);
+    const src = fs.readFileSync(path.join(__dirname, '../../ipc/handlers/pty.handler.ts'), 'utf8');
+    expect(src).toContain('workerGatewaySandbox({ cwd, tmpDir, closed: everyConnectedFolder(),');
+  });
+
   it('denies the network and unsets the bearer for the worker\'s commands', () => {
     const sandbox = workerGatewaySandbox({ cwd: '/tmp/research/t1', tmpDir: '/tmp/wtmp/t1', wmuxDir: '/home/u/.wmux', env: { PATH: '/usr/bin', CONNECTOR_1A2B3C4D_TOKEN: '', GH_TOKEN: 'x' } }) as {
       enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean;

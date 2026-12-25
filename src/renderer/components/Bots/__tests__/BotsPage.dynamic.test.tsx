@@ -3,6 +3,7 @@
 // activity, no pinned HQ; needs-you on the bot rows), adding a bot, a 1:1 and a group chat, the thread chip,
 // sending to one bot, a worker's Open, the rail item's route and badge (the
 // sum of the page's own rows) and the Toggle Bots shortcut.
+import { deliberateSleep } from '../../../../test-utils/waitFor';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,8 @@ import { ALL_THREADS, timelineKey } from '../../../stores/slices/roomSlice';
 import { setRoomsApiForTests, type RoomsApi } from '../../../hooks/useRoomSync';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../../Room/factoryPorts';
 import type { RoomCard } from '../../../../shared/room';
+import { setBotWorkFolderPort } from '../BotWorkFolder';
+import { deliverBotsDrop } from '../BotsPhotos';
 import type { BotProfile, BotRole } from '../../../../shared/bot';
 import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
 import type { Pane, Workspace } from '../../../../shared/types';
@@ -582,6 +585,50 @@ describe('Bots page', () => {
     expect(q<HTMLButtonElement>('[data-bots-first-start]')!.disabled).toBe(false);
   });
 
+  it('first screen: Start waits while a picked folder is looked at', async () => {
+    bots = [];
+    seedRooms();
+    let picked: (r: unknown) => void = () => undefined;
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { connected: { pick: () => new Promise((r) => { picked = r; }), attach: vi.fn() } } });
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    await render(<BotsPage engine={{ readiness: async () => ({ ready: true }), login: async () => undefined }} />);
+    await act(async () => { await Promise.resolve(); });
+    const input = q<HTMLInputElement>('[data-bots-first-name]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const go = () => document.querySelector<HTMLButtonElement>('[data-bots-first-start]')!;
+    expect(go().disabled).toBe(false);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="new-bot-folder-add"]')!.click());
+    expect(go().disabled).toBe(true);
+    await act(async () => { picked({ ok: true, folder: { token: 't', path: '/h/docs', shown: '~/docs' } }); });
+    expect(go().disabled).toBe(false);
+    expect(document.querySelector('[data-new-bot-folder="/h/docs"]')).not.toBeNull();
+  });
+
+  it('the add form: Add waits while a picked folder is looked at', async () => {
+    seedRooms();
+    let picked: (r: unknown) => void = () => undefined;
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { connected: { pick: () => new Promise((r) => { picked = r; }), attach: vi.fn() } } });
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    await render(<BotsPage />);
+    await act(async () => { await Promise.resolve(); });
+    openAddBot();
+    const input = document.querySelector<HTMLInputElement>('[data-testid="factory-add-bot-name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const go = () => document.querySelector<HTMLButtonElement>('[data-testid="factory-add-bot-submit"]')!;
+    expect(go().disabled).toBe(false);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="new-bot-folder-add"]')!.click());
+    expect(go().disabled).toBe(true);
+    await act(async () => { picked({ ok: true, folder: { token: 't', path: '/h/docs', shown: '~/docs' } }); });
+    expect(go().disabled).toBe(false);
+    expect(document.querySelector('[data-new-bot-folder="/h/docs"]')).not.toBeNull();
+  });
+
   it('first screen: bots on an API key with none usable hold Start and offer Settings › Bots, not a sign-in', async () => {
     bots = [];
     seedRooms();
@@ -764,6 +811,10 @@ describe('Bots page', () => {
       kind: 'bot', id: 'bot:x', workspaceId: 'w1', row: botRow(LEAD, role, 'w1', 1, 'Lead'), last: null, lastAt: 0, needsYou: 0, openQuestions: 0, openApprovals: 0, workers: [], tree: [], lone: false,
     });
     expect(composerHint(conv('lead'), 0, 'Lead', tt)).toBe('botsPage.leadHint{"name":"Lead"}');
+    const bare = conv('lead');
+    const without = (engine?: unknown): Conversation => (bare.kind === 'bot' ? { ...bare, row: { ...bare.row, bot: { ...bare.row.bot, repo: undefined, ...(engine ? { engine: engine as BotProfile['engine'] } : {}) } } } : bare);
+    expect(composerHint(without(), 0, 'Lead', tt)).toBe('botsPage.leadHintFiles{"name":"Lead"}');
+    expect(composerHint(without({ kind: 'hermes' }), 0, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
     expect(composerHint(conv('lead'), 2, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
     expect(composerHint(conv('verifier'), 0, 'Lead', tt)).toBe('botsPage.messageTo{"name":"Lead"}');
   });
@@ -1198,6 +1249,27 @@ describe('Bots page', () => {
     expect(q('[data-bots-thread-panel]')).toBeNull();
   });
 
+  it('"+" offers to save how it was done as a skill, and the message says so while the sentence is in it', async () => {
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const put = async (text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const send = () => act(async () => { q('[data-testid="bots-composer-send"]')!.click(); });
+    const pick = () => { act(() => q('[data-bots-chat] [data-bots-composer-plus]')!.click()); act(() => q('[data-bots-composer-suggestion="botsPage.chat.learnHow"]')!.click()); };
+    pick();
+    expect(posted).toHaveLength(0);
+    await put(`${input().value} Call it report.`);
+    await send();
+    pick();
+    await put('Never mind.');
+    await send();
+    expect(posted.map((p) => (p as { learn?: true }).learn)).toEqual([true, undefined]);
+  });
+
   it('sends a 1:1 message to that bot (it is the one mention) and says who got it', async () => {
     seedRooms();
     await render(<BotsPage />);
@@ -1287,6 +1359,56 @@ describe('Bots page', () => {
     const input = q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
     act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })); });
     expect(container.querySelector('[data-bots-composer-photos]')).toBeNull();
+  });
+
+  it('files dropped on a bot\'s chat go into its folder, photos on the message with Put in its folder; more photos than a message takes go in too', async () => {
+    const put = vi.fn(async () => ({ ok: true as const, put: ['x'], refused: [] }));
+    const putPhotos = vi.fn(async (_req: { botId: string; paths: string[] }) => ({ ok: true as const, put: ['r1.png'], refused: [] as Array<{ name: string; reason: 'failed'; at?: number }> }));
+    setBotWorkFolderPort({ available: true, read: async () => ({ ok: false, error: '' }), open: vi.fn(), restore: vi.fn(), put, putPhotos });
+    vi.stubGlobal('electronAPI', {
+      web: { status: vi.fn(async () => ({ running: false })) },
+      chat: { attachment: vi.fn(async ({ path }: { path: string }) => ({ ok: true, path, name: path.split('/').pop(), bytes: 10, thumbnail: 'data:image/png;base64,AAAA' })) },
+    });
+    try {
+      seedRooms();
+      await render(<BotsPage />);
+      act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+      const drop = (...names: string[]) => act(async () => { deliverBotsDrop(names.map((n) => `/d/${n}`), async () => 'tok'); await Promise.resolve(); });
+      const staged = () => container.querySelectorAll('[data-bots-composer-photos] .wmux-chat-attachment-name').length;
+      await drop('r1.png', 'r2.jpg');
+      expect([staged(), put.mock.calls.length]).toEqual([2, 0]);
+      // One that did not go stays on the message; then all of them went.
+      putPhotos.mockResolvedValueOnce({ ok: true, put: ['r1.png'], refused: [{ name: 'r_2.jpg', reason: 'failed', at: 1 }] });
+      await act(async () => { q('[data-testid="bots-photos-to-folder"]')!.click(); });
+      expect(staged()).toBe(1);
+      await act(async () => { q('[data-testid="bots-photos-to-folder"]')!.click(); });
+      expect(putPhotos).toHaveBeenLastCalledWith({ botId: LEAD, paths: ['/d/r2.jpg'] });
+      expect(staged()).toBe(0);
+      // On the way, they are in no message, and leave the draft also when another chat is open by then, or this one again.
+      const chat = (sel: string) => act(async () => { q(sel)!.click(); await Promise.resolve(); });
+      for (const back of [false, true]) {
+        await drop('way.png');
+        let arrive: () => void = () => undefined;
+        putPhotos.mockImplementationOnce(() => new Promise((done) => { arrive = () => done({ ok: true, put: ['way.png'], refused: [] }); }));
+        await act(async () => { q('[data-testid="bots-photos-to-folder"]')!.click(); });
+        expect(q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!.disabled).toBe(true);
+        await chat('[data-bots-settings]');
+        expect(q('[data-testid="bots-composer-send"]')).toBeNull();
+        if (back) {
+          await chat('[data-bot-settings-back]');
+          expect([staged(), q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!.disabled]).toEqual([1, true]);
+        }
+        await act(async () => { arrive(); await Promise.resolve(); });
+        if (!back) await chat('[data-bot-settings-back]');
+        expect(staged()).toBe(0);
+      }
+      // With another file, or too many for a message: all into the folder.
+      await drop('r3.png', 'list.csv');
+      await drop('1.png', '2.png', '3.png', '4.png', '5.png');
+      expect([staged(), put.mock.calls]).toEqual([0, [[{ botId: LEAD, token: 'tok' }], [{ botId: LEAD, token: 'tok' }]]]);
+    } finally {
+      setBotWorkFolderPort(null);
+    }
   });
 
   it("an owner card's photos show as thumbnails that open full size; a photo-only card draws no words", async () => {
@@ -1899,6 +2021,25 @@ describe('Bots page', () => {
     act(() => useStore.getState().setBotsWorkerPanel(null));
   });
 
+  it('a skill to read keeps its button beside other system lines, and opens there', async () => {
+    const windowOpen = vi.fn(async () => ({ ok: false, error: 'gone' }));
+    const had = (window as unknown as { electronAPI?: object }).electronAPI;
+    (window as unknown as { electronAPI: unknown }).electronAPI = { ...had, factory: { ...(had as { factory?: object } | undefined)?.factory, skills: { windowOpen, windowDecide: vi.fn() } } };
+    try {
+      for (const [at, code] of [[500, 'skill.toRead'], [501, 'skill.archived']] as const) {
+        cards.push(card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', title: code, refs: { botId: LEAD }, ...(code === 'skill.toRead' ? { state: 'open' as const } : {}), notice: { code, args: { skill: 'report', version: '1.0.0', review: 'skr-1' } }, at }));
+      }
+      seedRooms();
+      await render(<BotsPage />);
+      act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+      await act(async () => { (q('[data-bots-card-read-skill]') as HTMLButtonElement).click(); });
+      expect(windowOpen).toHaveBeenCalledWith({ kind: 'review', id: 'skr-1' });
+      expect(document.querySelector('[data-testid="skill-window"]')?.textContent).toContain('gone');
+    } finally {
+      (window as unknown as { electronAPI: unknown }).electronAPI = had;
+    }
+  });
+
   it('the "Worker paused (resumable)" card offers Resume while its task\'s worker is resumable', async () => {
     const taskId = 'wtask-paus-00000001';
     cards.push(card({
@@ -2296,7 +2437,7 @@ describe('Bots page', () => {
     expect(update).toHaveBeenCalledTimes(2);
   });
 
-  it('the settings page of a bot with no repository says what a repository must be, in the Add bot dialog\'s words', async () => {
+  it('the settings page of a bot with no repository says what a repository is for, in the Add bot dialog\'s words', async () => {
     setFactoryBotPort({ ...port, update: vi.fn(async () => ({ ok: true })) } as unknown as FactoryBotPort);
     bots = bots.map((r) => (r.bot.id === LEAD ? { ...r, bot: { ...r.bot, repo: undefined } } : r));
     seedRooms();
@@ -2304,9 +2445,10 @@ describe('Bots page', () => {
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
     act(() => q('[data-bots-pill]')!.click());
     const page = q(`[data-bot-settings="${LEAD}"]`)!;
-    expect(page.querySelector('[data-bots-profile-repo-key]')?.textContent).toBe('None');
+    expect(page.querySelector('[data-bots-profile-repo-key]')).toBeNull();
+    expect(page.querySelector('[data-testid="bots-profile-repo-change"]')?.textContent).toBe('Connect a code repository (optional)…');
     const hint = page.querySelector('[data-bots-profile-repo-hint]')?.textContent ?? '';
-    expect(hint).toBe('A git checkout; its origin remote names the repository the bot works on.');
+    expect(hint).toBe('Only for work on code: the bot\'s workers change it there and open pull requests. It works without one.');
     expect(en['settings.factory.addBotRepoHint']).toContain(hint);
   });
 
@@ -2553,6 +2695,69 @@ describe('Bots page', () => {
       expect(again === first).toBe(code === 'queue_full');
     } finally {
       Object.assign(look, before);
+    }
+  });
+
+  it.each(['look at this', ''])('a message with a photo (words: "%s") that did not go after its chat closed comes back with it, the same message', async (words) => {
+    const rooms = api();
+    rooms.pickAttachments = vi.fn(async () => ['/Users/me/shot.png']) as unknown as RoomsApi['pickAttachments'];
+    let answer: (ok: boolean) => void = () => undefined;
+    rooms.post = vi.fn((p: Parameters<RoomsApi['post']>[0]) => new Promise((resolve) => {
+      answer = (ok) => resolve((ok
+        ? { ok: true, card: card({ workspaceId: p.workspaceId, actor: { kind: 'human' }, kind: 'human', title: p.title }) }
+        : { ok: false, code: 'queue_full', message: 'x' }) as never);
+    })) as unknown as RoomsApi['post'];
+    vi.stubGlobal('electronAPI', {
+      web: { status: vi.fn(async () => ({ running: false })) },
+      chat: { attachment: vi.fn(async ({ path }: { path: string }) => ({ ok: true, path, name: 'shot.png', bytes: 10, thumbnail: 'data:image/png;base64,AAAA' })) },
+    });
+    seedRooms();
+    await render(<BotsPage api={rooms} />);
+    await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const input = () => q<HTMLTextAreaElement>('[data-testid="bots-composer-input"]')!;
+    const typeText = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), value);
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const photo = () => act(async () => { q('[data-bots-composer-attach]')!.click(); await Promise.resolve(); });
+    const staged = () => [...container.querySelectorAll('[data-bots-composer-photos] .wmux-chat-attachment-name')].map((el) => el.textContent);
+    const send = () => act(async () => q('[data-testid="bots-composer-send"]')!.click());
+    if (words) await typeText(words);
+    await photo();
+    await send();
+    const fail = answer;
+    await act(async () => q('[data-bots-settings]')!.click());
+    await act(async () => q('[data-bot-settings-back]')!.click());
+    // Another photo waits in the open box: it is not mixed with the message.
+    await photo();
+    await act(async () => fail(false));
+    expect([input().value, staged()]).toEqual(['', ['shot.png']]);
+    await send();
+    await act(async () => answer(true));
+    expect([input().value, staged()]).toEqual([words, ['shot.png']]);
+    // Left again before it is sent: words, photo and id wait in the box.
+    await act(async () => q('[data-bots-settings]')!.click());
+    await act(async () => q('[data-bot-settings-back]')!.click());
+    expect([input().value, staged()]).toEqual([words, ['shot.png']]);
+    await send();
+    const calls = vi.mocked(rooms.post).mock.calls.map(([p]) => p);
+    expect(calls[2]).toEqual(calls[0]);
+    expect(calls[1].clientPostId).not.toBe(calls[0].clientPostId);
+    await act(async () => answer(true));
+    expect([input().value, staged()]).toEqual(['', []]);
+
+    // Words added while it was sending, then the chat closed: the photo stays
+    // with them when it did not go, and not when it went.
+    for (const went of [false, true]) {
+      await typeText('look');
+      if (went) expect(staged()).toEqual(['shot.png']);
+      else await photo();
+      await send();
+      await typeText('look here');
+      await act(async () => q('[data-bots-settings]')!.click());
+      await act(async () => answer(went));
+      await act(async () => q('[data-bot-settings-back]')!.click());
+      expect([input().value, staged()]).toEqual(['look here', went ? [] : ['shot.png']]);
     }
   });
 
@@ -2898,10 +3103,82 @@ describe('Bots page', () => {
     expect(turn.textContent).toMatch(/0:1[45]/);
     expect(turn.textContent).toContain('2 queued');
     await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-stop="${LEAD}"]`)!.click(); });
-    expect(act$).toHaveBeenCalledWith('interrupt', LEAD);
+    expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
     // With the bots off there is no turn line and no Stop.
     act(() => useStore.setState({ roomStatus: { running: true, enabled: false, hqWorkspaceId: 'hq' } } as never));
     expect(q('[data-bots-turn-stop]')).toBeNull();
+  });
+
+  it('Stop and send now shows where the owner\'s message waits, stops that turn only, and says what goes first', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const waits = (ahead: number) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), threadId: 'general' }, queueDepth: ahead + 1, ownerMessages: [{ threadId: `dm:${LEAD}`, ahead }] } };
+    };
+    waits(1);
+    setFactoryBotPort({ ...port, act: act$ });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    // The turn answers in the room; the message waits in this 1:1.
+    expect(q(`[data-bots-turn="${LEAD}"]`)?.textContent).toContain('earlier ones go first');
+    await act(async () => { q<HTMLButtonElement>(`[data-bots-turn-send-now="${LEAD}"]`)!.click(); });
+    expect(act$).toHaveBeenCalledWith('interrupt', LEAD, undefined, 'w-1');
+    expect(useStore.getState().toasts.at(-1)?.message).toContain('before your message');
+  });
+
+  it('Add now writes the waiting message into the turn, and its line says what became of it', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const notify: Array<() => void> = [];
+    const has = (state?: 'adding' | 'added' | 'next', addable = false) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: 'running', currentTurn: { wakeId: 'w-1', startedAt: Date.now(), threadId: `dm:${LEAD}` }, queueDepth: 1, ownerMessages: [{ threadId: `dm:${LEAD}`, ahead: 0, ...(addable ? { addable: true as const } : {}) }], addedMessages: state ? [{ cardId: 'mine', state }] : undefined } };
+    };
+    has(undefined, true);
+    setFactoryBotPort({ ...port, act: act$, list: async () => [...bots], subscribe: (fn) => { notify.push(fn); return () => undefined; } });
+    cards.push(card({ id: 'mine', kind: 'human', actor: { kind: 'human' }, title: 'One more thing', threadId: `dm:${LEAD}`, workspaceId: 'w1' }));
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const add = () => q<HTMLButtonElement>(`[data-bots-turn-add-now="${LEAD}"]`);
+    await act(async () => { add()!.click(); });
+    expect(act$).toHaveBeenCalledWith('addNow', LEAD, undefined, 'w-1');
+    for (const [state, words] of [['adding', 'Adding…'], ['added', 'Added'], ['next', 'Will run next']] as const) {
+      has(state);
+      await act(async () => { notify.forEach((fn) => fn()); });
+      for (let i = 0; i < 5 && !q(`[data-bots-delivery="${state}"]`); i++) await act(async () => { await Promise.resolve(); });
+      expect(q(`[data-room-card-id="mine"] [data-bots-delivery="${state}"]`)?.textContent).toBe(words);
+      expect(add()).toBeNull();
+    }
+  });
+
+  it('a double click on Stop and send now does not stop the turn that follows', async () => {
+    const act$ = vi.fn(async () => ({ ok: true }));
+    const notify: Array<() => void> = [];
+    const runs = (wakeId: string | null) => {
+      bots[1] = { ...bots[1], status: { ...bots[1].status!, presence: wakeId ? 'running' : 'idle', currentTurn: wakeId ? { wakeId, startedAt: Date.now(), threadId: `dm:${LEAD}` } : undefined, queueDepth: 1, ownerMessages: wakeId ? [{ threadId: `dm:${LEAD}`, ahead: 0 }] : undefined } };
+    };
+    runs('w-1');
+    setFactoryBotPort({ ...port, act: act$, list: async () => [...bots], subscribe: (fn) => { notify.push(fn); return () => undefined; } });
+    seedRooms();
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const now = () => q<HTMLButtonElement>(`[data-bots-turn-send-now="${LEAD}"]`);
+    const show = async (wakeId: string | null) => {
+      runs(wakeId);
+      await act(async () => { notify.forEach((fn) => fn()); });
+      for (let i = 0; i < 5 && !!now() !== (wakeId !== null); i++) await act(async () => { await Promise.resolve(); });
+      expect(!!now()).toBe(wakeId !== null);
+    };
+    await act(async () => { now()!.click(); });
+    // The line goes between the two turns and comes back with the next one.
+    await show(null);
+    await show('w-2');
+    expect([now()!.disabled, q<HTMLButtonElement>(`[data-bots-turn-stop="${LEAD}"]`)!.disabled]).toEqual([true, true]);
+    await act(async () => { now()!.click(); });
+    expect(act$).toHaveBeenCalledTimes(1);
+    await act(async () => { await deliberateSleep(1_100, 'the hold after a stopped turn'); });
+    expect(now()!.disabled).toBe(false);
+    await act(async () => { now()!.click(); });
+    expect(act$).toHaveBeenLastCalledWith('interrupt', LEAD, undefined, 'w-2');
   });
 
   it('a turn shows as working in the conversation it answers in: a 1:1 turn in that 1:1, a room turn in the room', async () => {

@@ -2,9 +2,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { clearSources, noteSearchResults, placeSources } from '../botWeb';
 import { ROOM_FILE_RETAIN_MS, RoomFileStore, isWin32UnsafeName, namesWin32Stream, parseRoomFiles, roomFileMediaType, roomFileName, strictlyInside } from '../roomFiles';
-import { RoomWriter, setGuestTurnProbe } from '../roomWriter';
+import { RoomWriter, setGuestTurnProbe, setRoutineRunProbe } from '../roomWriter';
 import { botFileRoots, handleRoomPost, type BotFileRoots, type RoomHandlerDeps } from '../../pipe/handlers/room.rpc';
+import { __resetBotFileRecordsForTesting, getBotFileRecords } from '../botFileRecords';
+import { __resetConversationMarksForTesting, setConversationMarkSaver, startConversation } from '../conversationMarks';
 import { TaskFolders, setTaskFolderPorts, type TaskFolderPorts, type TaskMission } from '../taskFolderCleanup';
 import type { LedgerEntry } from '../../../shared/ledger';
 import { FAR_IDS, fakeFileIds } from '../../../test-utils/fileIds';
@@ -296,6 +299,54 @@ function postSetup(roots: BotFileRoots = { roots: [repo()], base: repo() }) {
 }
 
 describe('room_post files', () => {
+  it('a file with outside text from the bot\'s work folder marks the conversation, on disk, and the card; the owner\'s own does not', async () => {
+    const work = path.join(dir, 'work', 'Desk');
+    write(path.join(work, 'own.md'), 'mine');
+    write(path.join(work, 'news.md'), 'from the web');
+    getBotFileRecords(dir).writing(BOT_ID, 'news.md', path.join(work, 'news.md'), { outside: true, content: 'from the web' });
+    const s = postSetup({ roots: [], owned: [{ dir: work, parent: path.dirname(work) }], base: work, work });
+    const saved = vi.fn(async () => undefined);
+    startConversation(BOT_ID, { tainted: false, signedIn: false }, { fresh: true });
+    setConversationMarkSaver(saved);
+    try {
+      expect(await handleRoomPost({ kind: 'status', title: 'Own', clientPostId: 'w-1', files: ['own.md'] }, AS_BOT, s.deps)).toMatchObject({ ok: true });
+      expect(saved).not.toHaveBeenCalled();
+      const r = await handleRoomPost({ kind: 'status', title: 'News', clientPostId: 'w-2', files: ['news.md'] }, AS_BOT, s.deps) as { ok: true; card: RoomCard };
+      expect(r.ok && s.writer.get(WS, r.card.id)?.marks).toMatchObject({ tainted: true });
+      expect(saved).toHaveBeenCalledWith(BOT_ID);
+      // Without the folder, files from elsewhere go on.
+      const gone = postSetup({ roots: [repo()], base: repo(), work: path.join(dir, 'work', 'Gone') });
+      write(path.join(repo(), 'a.md'));
+      expect(await handleRoomPost({ kind: 'status', title: 'A', clientPostId: 'w-4', files: ['a.md'] }, AS_BOT, gone.deps)).toMatchObject({ ok: true });
+      setConversationMarkSaver(async () => { throw new Error('disk'); });
+      const kept = stored().length;
+      expect(await handleRoomPost({ kind: 'status', title: 'News', clientPostId: 'w-3', files: ['news.md'] }, AS_BOT, s.deps)).toMatchObject({ ok: false, code: 'file' });
+      expect(stored()).toHaveLength(kept);
+    } finally {
+      __resetConversationMarksForTesting();
+      __resetBotFileRecordsForTesting();
+    }
+  });
+
+  it('a card with files belongs to the routine\'s run its post began in, not to the one running when the copy is done', async () => {
+    let now: { routineId: string; wakeId: string; title: string } | null = null;
+    const s = postSetup();
+    write(path.join(repo(), 'a.md'));
+    const post = (clientPostId: string, before: typeof now, after: typeof now) => {
+      now = before;
+      return handleRoomPost({ kind: 'report', title: 'All quiet', clientPostId, files: ['a.md'] }, AS_BOT, { ...s.deps, fileRoots: async () => { now = after; return { roots: [repo()], base: repo() }; } }) as Promise<{ ok: true; card: RoomCard }>;
+    };
+    const [morning, evening] = [{ routineId: 'r1', wakeId: 'w1', title: 'Morning' }, { routineId: 'r2', wakeId: 'w2', title: 'Evening' }];
+    setRoutineRunProbe(() => now);
+    try {
+      expect(s.writer.get(WS, (await post('r-1', morning, evening)).card.id)?.routineRun).toEqual(morning);
+      expect(s.writer.get(WS, (await post('r-2', morning, null)).card.id)?.routineRun).toEqual(morning);
+      expect(s.writer.get(WS, (await post('r-3', null, evening)).card.id)).not.toHaveProperty('routineRun');
+    } finally {
+      setRoutineRunProbe(null);
+    }
+  });
+
   it('a bot attaches files by absolute or repository-relative path; the card keeps them across a reload', async () => {
     const s = postSetup();
     write(path.join(repo(), 'out', 'spec.md'), '# Spec\n');
@@ -344,6 +395,29 @@ describe('room_post files', () => {
     fs.rmSync(task, { recursive: true });
     fs.symlinkSync(outside(), task);
     expect(await handleRoomPost({ kind: 'status', title: 'B', files: [path.join(task, 'x.md')] }, AS_BOT, s.deps)).toMatchObject({ ok: false, code: 'file' });
+  });
+
+  it('a post still copying its files when the next turn starts takes none of that turn\'s pages', async () => {
+    const s = postSetup();
+    write(path.join(repo(), 'late.md'));
+    const page = { url: 'https://next.example.com/a', title: 'Next' };
+    clearSources(BOT_ID);
+    const deps: RoomHandlerDeps = { ...s.deps, fileRoots: async () => {
+      clearSources(BOT_ID);
+      noteSearchResults(BOT_ID, { results: [{ content: [page] }] });
+      return { roots: [repo()], base: repo() };
+    } };
+    const late = await handleRoomPost({ kind: 'status', title: `See ${page.url}`, clientPostId: 'late', files: ['late.md'] }, AS_BOT, deps) as { ok: true; card: RoomCard };
+    expect(late.ok).toBe(true);
+    const setSources = vi.fn(() => null);
+    placeSources(BOT_ID, { setSources });
+    expect(setSources).not.toHaveBeenCalled();
+    expect(s.writer.get(WS, late.card.id)?.sources).toBeUndefined();
+    // The next turn's own card gets them.
+    noteSearchResults(BOT_ID, { results: [{ content: [page] }] });
+    const own = await handleRoomPost({ kind: 'status', title: 'Answer', clientPostId: 'own' }, AS_BOT, s.deps) as { ok: true; card: RoomCard };
+    placeSources(BOT_ID, { setSources });
+    expect(setSources).toHaveBeenCalledWith(WS, own.card.id, [page]);
   });
 
   it('one file that cannot be taken refuses the whole post, naming it, and leaves no copy', async () => {
@@ -424,6 +498,24 @@ describe('botFileRoots', () => {
     expect(r.owned?.map((o) => o.dir).sort()).toEqual([path.join(dir, 'factory', 'bots', BOT_ID), mine].sort());
     expect(r.base).toBe(repo());
     expect(r.tasksUnread).toBeUndefined();
+    // Its research tasks' folders, once it has one; never another bot's.
+    const scratch = path.join(dir, 'factory', 'research', BOT_ID);
+    for (const d of [scratch, path.join(dir, 'factory', 'research', 'bot-99999999')]) fs.mkdirSync(d, { recursive: true });
+    expect((await botFileRoots(binding, deps(repo()))).owned?.map((o) => o.dir)).toContain(scratch);
+    expect((await botFileRoots(binding, deps(repo()))).owned).toHaveLength(3);
+  });
+
+  it('holds the bot\'s work folder, where a relative path is read without a repository; not one that is a link', async () => {
+    ports([], new Map());
+    const work = path.join(dir, 'work', 'Desk');
+    fs.mkdirSync(work, { recursive: true });
+    const withFolder = (repoPath?: string) => ({ wmuxDir: () => dir, ports: () => ({ bots: { get: () => ({ id: BOT_ID, folder: { path: work }, repo: repoPath ? { repoKey: 'h/o/r', repoPath } : undefined } as unknown as BotProfile), listEnabled: () => [] } }) });
+    expect(await botFileRoots(binding, withFolder())).toEqual({ roots: [], owned: [{ dir: work, parent: path.dirname(work) }], base: work, work });
+    expect((await botFileRoots(binding, withFolder(repo()))).base).toBe(repo());
+    if (process.platform === 'win32') return;
+    fs.rmdirSync(work);
+    fs.symlinkSync(outside(), work);
+    expect((await botFileRoots(binding, withFolder())).owned).toBeUndefined();
   });
 
   it.skipIf(process.platform === 'win32')('leaves out a task folder or bot folder that is a link, and says when the tasks could not be listed', async () => {

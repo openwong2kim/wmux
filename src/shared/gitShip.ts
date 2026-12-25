@@ -16,7 +16,8 @@ export interface ShipInput {
   detached: boolean;
   /** The branch is the repo's default branch (a PR from it makes no sense). */
   onDefaultBranch: boolean;
-  /** The repo's default branch could be read (else a PR's base is unknown). */
+  /** False when the remote was asked for its default branch and did not tell
+   *  (a PR's base is unknown); not yet asked, Create PR can be pressed. */
   defaultBranchKnown: boolean;
   /** Unmerged (conflicted) files. */
   conflicts: number;

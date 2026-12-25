@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() }, BrowserWindow: class {} }));
 
 import { ipcMain } from 'electron';
-import type { BotBinding, BotProfile } from '../../../shared/bot';
+import { myHermesEngine, type BotBinding, type BotProfile } from '../../../shared/bot';
 import { parse as parseYaml } from 'yaml';
 import { BOT_SKILL_IPC, SKILL_LIMITS, SKILL_NAME_RE, SKILL_REFERENCE_NAME_RE, WORKER_SKILLS_EXCLUDE_LINE } from '../../../shared/botSkill';
 import { parseSkillFrontmatter, workerSkillFile } from '../skillFrontmatter';
@@ -31,8 +31,9 @@ import { en } from '../../../renderer/i18n/locales/en';
 import { ko } from '../../../renderer/i18n/locales/ko';
 import { buildWakePrompt, skillIndexText } from '../wakePrompt';
 import { excludeLineOnce } from '../../git/infoExclude';
-import { forgetSkillsOfRemovedBots, offerTemplateSkills, postSkillArchivedCard, reconcileSkillProposals, registerSkillHandlers, registerSkillIpc, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
+import { forgetSkillsOfRemovedBots, offerEverydaySkill, offerTemplateSkills, postSkillArchivedCard, reconcileSkillProposals, registerSkillHandlers, registerSkillIpc, skillApprovalHost } from '../../pipe/handlers/skill.rpc';
 import { BOT_TEMPLATE_SKILLS } from '../../../shared/botTemplateSkills';
+import { BOT_EVERYDAY_SKILLS } from '../../../shared/botEverydaySkills';
 import { dmThreadId } from '../../../shared/room';
 import { handlePhoneBotApprovalCommand } from '../../phone/PhoneBotApprovals';
 import { PHONE_BOT_APPROVAL_COMMAND, PHONE_BOT_APPROVAL_DECIDE_COMMAND } from '../../../shared/phoneBotApprovals';
@@ -66,6 +67,20 @@ afterEach(() => {
 
 function store(): BotSkillStore {
   return new BotSkillStore({ wmuxDir, now: () => 1_000 });
+}
+
+/** A skill whose text an earlier version of the app took: waiting, or approved. */
+function takenBefore(name: string, body: string, state: 'proposed' | 'approved', references: Array<{ name: string; content: string }> = []): { s: BotSkillStore; hash: string } {
+  const clean = propose(store(), A, name, skillMd(name), references.length > 0 ? [{ name: references[0].name, content: 'x' }] : undefined);
+  if (state === 'approved') store().approve(A, name, clean.hash);
+  const files = { content: skillMd(name, '1.0.0', body), references };
+  const at = path.join(botSkillsRoot(wmuxDir, A), name, ...(state === 'proposed' ? ['proposed'] : []));
+  fs.writeFileSync(path.join(at, 'SKILL.md'), files.content);
+  for (const r of references) fs.writeFileSync(path.join(at, 'references', r.name), r.content);
+  const record = path.join(wmuxDir, 'factory', BOT_SKILLS_FILENAME);
+  const hash = skillHash(files);
+  fs.writeFileSync(record, fs.readFileSync(record, 'utf8').replaceAll(clean.hash, hash));
+  return { s: store(), hash };
 }
 
 function propose(s: BotSkillStore, botId: string, name: string, content = skillMd(name), references?: unknown) {
@@ -291,6 +306,22 @@ describe('skill store: writing and path containment', () => {
       expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', `a${ch}b\n`), reason: 'r' })).toMatchObject({ ok: false, code: 'invalid' });
     }
     expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', 'tab\there\n'), reason: 'r' })).toMatchObject({ ok: true });
+  });
+
+  it('refuses an inline command and invisible characters in every proposal, and again when one that waits is approved', () => {
+    const s = store();
+    for (const body of ['State: !`git status`\n', '```!\ngit status\n```\n', '~~~~!\ngit status\n~~~~\n', '    ```!\n    git status\n    ```\n', '```!sh\ngit status\n```\n', 'a$1!`git status`\n', '$ARGUMENTS!`git status`\n', '$ARGUMENTS[0]!`git status`\n', '${CLAUDE_SKILL_DIR}!`git status`\n', '!$1`git status`\n', 'a$2!$1`git status`\n', '``$1`!\ngit status\n```\n', '$ARGU$1MENTS!`git status`\n', 'a\u200bb\n', 'a\u{e0041}b\n', 'a\r\n']) {
+      expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', body), reason: 'r' }), JSON.stringify(body)).toMatchObject({ ok: false, code: 'invalid' });
+      expect(s.propose(A, { name: 'report', content: skillMd('report'), references: [{ name: 'a.md', content: body }], reason: 'r' }), JSON.stringify(body)).toMatchObject({ ok: false, code: 'invalid' });
+    }
+    expect(s.propose(A, { name: 'report', content: skillMd('report', '1.0.0', 'Done \u2705\ufe0f! Use `!` to negate, `Hi!` to greet, $1 for the name, `$HOME` as it is.\n\n```sh\ngit status\n```\n'), reason: 'r' })).toMatchObject({ ok: true });
+    // Written another way in the description, it reads the same.
+    for (const d of ['"Report !\\x60git status\\x60"', '"a\\u200bb"']) expect(s.propose(A, { name: 'other', content: skillMd('other', '1.0.0', undefined, d), reason: 'r' }), d).toMatchObject({ ok: false, code: 'invalid' });
+    for (const [name, body] of [['command', 'State: !`git status`\n'], ['hidden', 'a\u200bb\n']]) {
+      const waiting = takenBefore(name, body, 'proposed');
+      expect(waiting.s.approve(A, name, waiting.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringContaining('ask the bot to propose the skill again') });
+      expect(waiting.s.approved(A)).toEqual([]);
+    }
   });
 
   it('holds the size limits and the front matter\'s name', () => {
@@ -586,6 +617,88 @@ describe('skill store: main keeps the approval record', () => {
     expect(s.index(A)).toEqual([]);
   });
 
+  it('a proposal that holds the value of a key stored since is not approved, in SKILL.md or a reference; without it, it is', () => {
+    const s = store();
+    const inBody = propose(s, A, 'body', `${skillMd('body')}\nUse abcdefgh to sign in.\n`);
+    const inRef = propose(s, A, 'ref', undefined, [{ name: 'login.md', content: 'Use abcdefgh to sign in.' }]);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(s.approve(A, 'body', inBody.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringMatching(/^SKILL\.md holds the value of a stored key/) });
+    expect(s.approve(A, 'ref', inRef.hash)).toMatchObject({ ok: false, code: 'invalid', message: expect.stringMatching(/^login\.md holds/) });
+    expect(s.approved(A)).toEqual([]);
+    // Also as the description reads, whatever its text looks like.
+    __resetRedactedSecretsForTesting();
+    const quoted = skillMd('quoted').replace(/^description:.*$/m, "description: 'Sign in with pa''ss-word1'");
+    const inDescription = propose(s, A, 'quoted', quoted);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: "pa'ss-word1" }]);
+    expect(s.approve(A, 'quoted', inDescription.hash)).toMatchObject({ ok: false, code: 'invalid' });
+    expect(s.propose(A, { name: 'again', content: quoted.replace('name: quoted', 'name: again'), reason: 'x' })).toMatchObject({ ok: false, code: 'invalid' });
+    __resetRedactedSecretsForTesting();
+    expect(s.approve(A, 'ref', inRef.hash)).toMatchObject({ ok: true });
+  });
+
+  it('a denied proposal that holds a stored key is kept with the key\'s name in its place, or not at all', () => {
+    const s = store();
+    const deniedDir = (name: string, hash: string) => path.join(botSkillsRoot(wmuxDir, A), name, 'denied', hash.slice(0, 16));
+    const both = propose(s, A, 'both', `${skillMd('both')}\nUse abcdefgh to sign in.\n`, [{ name: 'login.md', content: 'Use abcdefgh to sign in.' }]);
+    const quoted = propose(s, A, 'quoted', skillMd('quoted').replace(/^description:.*$/m, "description: 'Sign in with pa''ss-word1'"));
+    const clean = propose(s, A, 'clean');
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }, { name: 'SITE_PASSWORD', value: "pa'ss-word1" }]);
+    for (const [name, p] of [['both', both], ['quoted', quoted], ['clean', clean]] as const) expect(s.deny(A, name, p.hash)).toMatchObject({ ok: true });
+    const read = (...p: string[]) => fs.readFileSync(path.join(...p), 'utf8');
+    expect(read(deniedDir('both', both.hash), 'SKILL.md')).toContain('Use [secret:TEST_API_KEY] to sign in.');
+    expect(read(deniedDir('both', both.hash), 'references', 'login.md')).toBe('Use [secret:TEST_API_KEY] to sign in.');
+    // Written another way in the file, it cannot be replaced there.
+    expect(fs.existsSync(deniedDir('quoted', quoted.hash))).toBe(false);
+    expect(read(deniedDir('clean', clean.hash), 'SKILL.md')).toBe(skillMd('clean'));
+    for (const name of ['both', 'quoted', 'clean']) {
+      expect(fs.readdirSync(path.join(botSkillsRoot(wmuxDir, A), name)).filter((n) => n !== 'denied')).toEqual([]);
+    }
+  });
+
+  it('an approved skill that holds a key stored since goes on loading, and its row says so', () => {
+    const s = store();
+    for (const [name, body] of [['login', 'Use abcdefgh to sign in.'], ['report', 'Run the gate.']]) s.approve(A, name, propose(s, A, name, skillMd(name, '1.0.0', body)).hash);
+    expect(s.list(A).some((v) => v.holdsKey)).toBe(false);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(s.list(A).map((v) => [v.name, v.holdsKey])).toEqual([['login', true], ['report', undefined]]);
+    expect(s.approved(A).map((v) => v.name)).toEqual(['login', 'report']);
+  });
+
+  it('the text of the file and its description are checked apart: a value across the two is none', () => {
+    const s = store();
+    const p = propose(s, A, 'split', `${skillMd('split').replace(/^description:.*$/m, 'description: efgh for the owner')}\nabcd`);
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(s.approve(A, 'split', p.hash)).toMatchObject({ ok: true });
+  });
+
+  it('a denied proposal that cannot be checked is not kept: front matter broken by the masking, or files that cannot be read', () => {
+    const s = store();
+    const at = (name: string) => path.join(botSkillsRoot(wmuxDir, A), name);
+    const named = propose(s, A, 'abcdefgh', skillMd('abcdefgh').replace(/^description:.*$/m, 'description: "Use \\u0061bcdefgh"'));
+    const unread = propose(s, A, 'unread', skillMd('unread'), [{ name: 'login.md', content: 'x' }]);
+    fs.writeFileSync(path.join(at('unread'), 'proposed', 'references', 'login.md'), 'x'.repeat(SKILL_LIMITS.BODY_MAX + SKILL_LIMITS.REFERENCES_TOTAL_MAX + 1));
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    for (const [name, p] of [['abcdefgh', named], ['unread', unread]] as const) {
+      expect(s.deny(A, name, p.hash)).toMatchObject({ ok: true });
+      expect([fs.existsSync(path.join(at(name), 'proposed')), fs.readdirSync(path.join(at(name), 'denied'))]).toEqual([false, []]);
+    }
+  });
+
+  it('at start, a proposal folder no record names is shelved as a denied one is; a waiting one stays', () => {
+    const s = store();
+    const at = (name: string) => path.join(botSkillsRoot(wmuxDir, A), name);
+    const p = propose(s, A, 'report', skillMd('report', '1.0.0', 'Use abcdefgh to sign in.'));
+    propose(s, A, 'waiting');
+    fs.cpSync(path.join(at('report'), 'proposed'), path.join(dir, 'copy'), { recursive: true });
+    expect(s.deny(A, 'report', p.hash)).toMatchObject({ ok: true });
+    fs.cpSync(path.join(dir, 'copy'), path.join(at('report'), 'proposed'), { recursive: true });
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(store().shelveLeftovers()).toBe(1);
+    expect(fs.existsSync(path.join(at('report'), 'proposed'))).toBe(false);
+    expect(fs.readFileSync(path.join(at('report'), 'denied', p.hash.slice(0, 16), 'SKILL.md'), 'utf8')).toContain('Use [secret:TEST_API_KEY] to sign in.');
+    expect(fs.existsSync(path.join(at('waiting'), 'proposed', 'SKILL.md'))).toBe(true);
+  });
+
   it('refuses a skill that holds the value of a stored secret', () => {
     setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
     const s = store();
@@ -711,6 +824,16 @@ describe('skill_propose → approval card → load', () => {
     expect(close).toBe(lines.length - 1);
     expect(lines.slice(open + 1, close)).toContain('  ```');
     expect(lines.slice(open + 1, close).some((l) => l.includes('[the guide](https://example.com/a)'))).toBe(true);
+  });
+
+  it('a skill that holds a key stored since it was proposed is not loaded, and the owner and the bot are told why', async () => {
+    const r = approvalRig();
+    const res = await r.call('skill.propose', { name: 'report', content: skillMd('report', '1.0.0', 'Use abcdefgh to sign in.'), reason: 'r' });
+    setRedactedSecrets([{ name: 'TEST_API_KEY', value: 'abcdefgh' }]);
+    expect(r.svc.decide({ requestId: res.approvalId, decision: 'approve' }, 'desktop')).toMatchObject({ ok: false, code: 'stale', message: expect.stringContaining('propose the skill again with the key\'s name') });
+    expect(r.svc.get(res.approvalId as string)).toMatchObject({ state: 'expired' });
+    expect(r.skills.approved(A)).toEqual([]);
+    expect(r.notices).toEqual(['The owner approved the skill report 1.0.0, but it was not loaded.']);
   });
 
   it('a decision that cannot be stored loads nothing; a skill that cannot load takes the decision back', async () => {
@@ -1001,6 +1124,9 @@ describe('the wake lists approved skills only', () => {
     expect(text).not.toContain('pending-one');
     expect(text).not.toContain('Waiting update');
     expect(buildWakePrompt({ item, profile: profile(A), skills: [] })).not.toContain('Your skills');
+    const told = (notForWorkers?: true) => buildWakePrompt({ item, profile: profile(A), skills: [{ name: 'report', description: 'd', ...(notForWorkers ? { notForWorkers } : {}) }] });
+    expect(told(true)).toContain('Not copied to any worker (write the steps into its task instead): report.');
+    expect(told()).not.toContain('Not copied to any worker');
     expect(text).toContain('research workers do not');
   });
 
@@ -1070,6 +1196,21 @@ describe('a worker gets the approved skills, out of git', () => {
     expect(fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8').split('\n').filter((l) => l === WORKER_SKILLS_EXCLUDE_LINE)).toHaveLength(1);
   });
 
+  it('leaves out a skill approved earlier that holds an inline command; the bot still reads it and its row says so', async () => {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo);
+    git(repo, 'init', '-q', '-b', 'main');
+    const first = store();
+    first.approve(A, 'report', propose(first, A, 'report').hash);
+    takenBefore('command', 'State: !`git status`\n', 'approved');
+    const { s } = takenBefore('in-ref', 'See a.md\n', 'approved', [{ name: 'a.md', content: '```!\ngit status\n```\n' }]);
+    expect(s.list(A).map((v) => [v.name, v.notForWorkers, v.changed])).toEqual([['command', true, undefined], ['in-ref', true, undefined], ['report', undefined, undefined]]);
+    expect(s.read(A, 'command')).toMatchObject({ ok: true });
+    expect(s.index(A).filter((e) => e.notForWorkers).map((e) => e.name)).toEqual(['command', 'in-ref']);
+    expect(await installWorkerSkills(s.approved(A), repo, { git: realGit, exclude: excludeLineOnce })).toEqual(['report']);
+    expect(fs.readdirSync(path.join(repo, '.claude', 'skills'))).toEqual(['bot-report']);
+  });
+
   it('removes its copies when the repository\'s ignore rules would let them into git', async () => {
     const repo = path.join(dir, 'repo');
     fs.mkdirSync(path.join(repo, '.claude', 'skills', 'shared'), { recursive: true });
@@ -1126,6 +1267,69 @@ describe('a worker gets the approved skills, out of git', () => {
     s.approve(A, 'report', propose(s, A, 'report').hash);
     await expect(installWorkerSkills(s.approved(A), notRepo, { git: realGit, exclude: excludeLineOnce })).rejects.toThrow(/info\/exclude/);
     expect(fs.existsSync(path.join(notRepo, '.claude'))).toBe(false);
+  });
+});
+
+describe('an everyday skill the owner offers to a bot', () => {
+  const offer = (r: ReturnType<typeof approvalRig>, p: { botId?: unknown; name?: unknown; locale?: unknown }, locale = 'en', bot: Partial<BotProfile> = {}) => offerEverydaySkill({
+    store: () => r.skills, approvals: () => r.svc, emit: (e) => r.events.push(e.type), locale: () => locale,
+    bot: (id) => (id === A ? { ...profile(A), ...bot } : null),
+  }, p);
+
+  it('puts wmux\'s own text in the app\'s language on one card in the bot\'s 1:1, and loads it on Approve only', async () => {
+    const r = approvalRig();
+    r.wakes.delete(A);
+    expect(offer(r, { botId: A, name: 'reply-draft' }, 'ko')).toEqual({ ok: true });
+    const [req] = r.svc.listForOperator(WS);
+    expect(req).toMatchObject({ action: 'skill', state: 'pending', tainted: false, threadId: dmThreadId(A), skill: { name: 'reply-draft', hash: skillHash({ content: BOT_EVERYDAY_SKILLS['reply-draft'].ko, references: [] }) } });
+    const body = r.writer.get(WS, req.cardId as string)?.body ?? '';
+    expect(body.startsWith('You picked this skill for the bot.')).toBe(true);
+    expect(body).toContain('답장 초안');
+    expect(req.skill).toMatchObject({ template: true, picked: true });
+    expect(wakeApprovals({ approvals: () => r.svc.listForOperator(WS), skills: () => r.skills, botName: () => null } as never, profile(A), 5_000).map((a) => a.askedBy)).toEqual(['the owner, from the ready-made skills']);
+    expect(r.skills.index(A)).toEqual([]);
+    // It waits: not offered twice, in either language.
+    for (const l of ['ko', 'en']) expect(offer(r, { botId: A, name: 'reply-draft' }, l)).toMatchObject({ ok: false });
+    expect(r.svc.listForOperator(WS)).toHaveLength(1);
+    expect(r.skills.approve(A, 'reply-draft', req.skill?.hash as string)).toMatchObject({ ok: true });
+    expect(r.skills.index(A).map((s) => s.name)).toEqual(['reply-draft']);
+    expect(offer(r, { botId: A, name: 'reply-draft' })).toMatchObject({ ok: false });
+    // Its files changed on disk: it does not load, and may come again.
+    fs.appendFileSync(path.join(botSkillsRoot(wmuxDir, A), 'reply-draft', 'SKILL.md'), 'x');
+    r.svc.withdraw(req.requestId);
+    expect(offer(r, { botId: A, name: 'reply-draft' })).toEqual({ ok: true });
+    const again = r.svc.listForOperator(WS).find((x) => x.state === 'pending');
+    expect(r.skills.approve(A, 'reply-draft', again?.skill?.hash as string)).toMatchObject({ ok: true });
+    r.svc.withdraw(again?.requestId as string);
+    // One the owner archived too.
+    r.skills.archive(A, 'reply-draft');
+    expect(offer(r, { botId: A, name: 'reply-draft' })).toEqual({ ok: true });
+  });
+
+  it('takes the language the window is in now over the saved one, when it is one of the app\'s own', () => {
+    for (const [now, saved, lang] of [['ko', 'en', 'ko'], ['en', 'ko', 'en'], ['pl', 'ko', 'en'], ['constructor', 'ko', 'ko'], [7, 'ko', 'ko']] as const) {
+      const r = approvalRig();
+      expect(offer(r, { botId: A, name: 'reply-draft', locale: now }, saved)).toEqual({ ok: true });
+      expect(r.svc.listForOperator(WS).find((x) => x.state === 'pending')?.skill?.hash, String(now)).toBe(skillHash({ content: BOT_EVERYDAY_SKILLS['reply-draft'][lang], references: [] }));
+      r.skills.removeBot(A);
+      for (const x of r.svc.listForOperator(WS)) r.svc.withdraw(x.requestId);
+    }
+  });
+
+  it('a bot that is off may be given one; a recipe\'s skill still needs it on', () => {
+    const r = approvalRig();
+    const svc = r.svc as unknown as { ports: object };
+    svc.ports = { ...svc.ports, bots: () => ({ listEnabled: () => [], get: (id: string) => (id === A ? { ...profile(A), enabled: false } : null) }) };
+    expect(r.svc.proposeTemplateSkill(binding(A), { name: 'status-brief', hash: skillHash({ content: BOT_TEMPLATE_SKILLS['status-brief'], references: [] }) })).toMatchObject({ ok: false, code: 'not_bot' });
+    expect(offer(r, { botId: A, name: 'reply-draft' }, 'en', { enabled: false })).toEqual({ ok: true });
+  });
+
+  it('takes a name of its own only, for a bot that takes skills', () => {
+    const r = approvalRig();
+    for (const p of [{ botId: A, name: 'pr-review-checklist' }, { botId: A, name: 'constructor' }, { botId: A }, { botId: B, name: 'reply-draft' }, { name: 'reply-draft' }]) expect(offer(r, p)).toMatchObject({ ok: false });
+    expect(offer(r, { botId: A, name: 'reply-draft' }, 'en', { engine: myHermesEngine() })).toMatchObject({ ok: false });
+    expect(r.svc.listForOperator(WS)).toEqual([]);
+    expect(r.skills.list(A)).toEqual([]);
   });
 });
 

@@ -273,6 +273,8 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 }
 
 .wmux-bots-chat {
+  container-type: inline-size;
+  container-name: botscolumn;
   position: relative;
   display: flex;
   flex: 1;
@@ -843,6 +845,9 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   flex-shrink: 0;
   padding: 0 8px 0 12px;
 }
+/* What the worker does now and its folded steps (WorkerNow.tsx). */
+.wmux-bots-worker-now { flex-shrink: 0; padding: 0 8px 8px 12px; }
+.wmux-bots-worker-steps { margin: 6px 0 0; padding: 0; max-height: 160px; overflow-y: auto; list-style: none; font-size: 12px; line-height: 18px; color: var(--text-muted); }
 .wmux-bots-worker-body { position: relative; flex: 1; min-height: 0; }
 .wmux-bots-worker-panes { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .wmux-bots-side-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 8px 12px; }
@@ -884,6 +889,15 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 .wmux-bots-work-comment { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--stroke); }
 /* The chat header's Work opener: a text button in the icon buttons' look. */
 .wmux-bots-icon-button.wmux-bots-head-text { width: auto; padding: 0 8px; font-size: 12px; }
+/* The Files list's filter, over the list. */
+.wmux-bots-files-filter { width: 100%; height: 28px; margin-top: 12px; padding: 0 10px; font-size: 12px; color: var(--text-main); background: transparent; border: 1px solid var(--stroke); border-radius: 6px; }
+/* Where the name has no room beside both openers one is left: Work, or Files
+   while the files show (a pressed button stays under the keys). The panel's
+   own control leads to the other. */
+@container botscolumn (max-width: 559px) {
+  .wmux-bots-icon-button[data-bots-files-open][aria-pressed='false']:not([data-alone]) { display: none; }
+  .wmux-bots-head-end:has([data-bots-files-open][aria-pressed='true']) [data-bots-work-open] { display: none; }
+}
 @container botschat (max-width: 719px) {
   .wmux-bots-worker,
   .wmux-bots-side { position: absolute; inset: 0; z-index: 4; width: auto !important; min-width: 0; max-width: none; }
@@ -948,6 +962,7 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
 }
 .wmux-bots-photo-viewer img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
 /* The composer's staged photos sit above the pill, end-aligned with it. */
+[data-bots-composer-photos] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 [data-bots-composer-photos] .wmux-chat-attachments { padding: 0 4px; }
 
 /* Files a bot attached to its card (BotsFiles.tsx): a chip each under the
@@ -962,6 +977,17 @@ button.wmux-bots-folder-head:hover { background: var(--hover-fill); color: var(-
   min-width: 0;
   margin-top: 4px;
 }
+/* A card's web sources: one muted line of links under the bubble. */
+.wmux-bots-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  max-width: 100%;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.wmux-bots-sources a { color: var(--text-sub); }
 .wmux-bots-file-chip {
   display: inline-flex;
   align-items: center;

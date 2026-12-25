@@ -14,7 +14,8 @@
 //    `secretEnv` (pty.handler.ts), which the MCP config names as `${NAME}`.
 //
 // A lease is checked on every request (the gateway's `authorize` and its
-// configuration snapshot): the connection is unchanged, still this bot's,
+// configuration snapshot): the connection's address, headers, tools and
+// limits are unchanged (connectorLeaseKey), it is still this bot's,
 // its sign-in revision is the one the lease started on, the task is open
 // and the bot may run. Its upstream token comes from a non-interactive
 // refresh only: a worker never starts a sign-in, and the gateway never
@@ -39,7 +40,7 @@
 // (the OS sandbox block, botWorkerMcp.ts buildWorkerSettings).
 
 import path from 'node:path';
-import type { Connector } from '../../shared/botConnector';
+import { connectorLeaseKey, type Connector } from '../../shared/botConnector';
 import type { LedgerEntry } from '../../shared/ledger';
 import { botSandboxSettings } from '../factory/botExecSandbox';
 import { isSignInService } from '../../shared/connectorServices';
@@ -49,6 +50,9 @@ import type { BotNoticeInput } from '../factory/botNotices';
 import { createTerminalGateway } from './terminalGateway';
 import type { ConnectorOAuth } from './connectorOAuth';
 import { setRedactedConnectorLeases } from '../factory/secretRedaction';
+import { recordSignInUse, signInNotUsed } from '../factory/vaultLog';
+import { KEYS_LOCKED } from '../factory/vaultAccess';
+import { isVaultLocked, onVaultLocked } from '../factory/vaultLock';
 
 export const WORKER_GATEWAY_LIMITS = {
   /** Leases open at once: the factory's worker cap (3) times the most
@@ -101,9 +105,9 @@ export function workerGatewayEnvName(connectorId: string): string {
 export type GatewayOAuth = Pick<ConnectorOAuth, 'hasRecord' | 'accessToken' | 'revision' | 'awaitingConsent' | 'onRevision'>;
 
 /** Why a lease was closed. Only the ones the bot should hear of post a notice. */
-export type GatewayCloseReason = 'session' | 'task' | 'rollback' | 'unused' | 'daemon' | 'expired' | 'signed_out' | 'changed' | 'disposed';
+export type GatewayCloseReason = 'session' | 'task' | 'rollback' | 'unused' | 'daemon' | 'expired' | 'signed_out' | 'changed' | 'locked' | 'disposed';
 
-const NOTICE_REASONS: ReadonlySet<GatewayCloseReason> = new Set(['expired', 'signed_out', 'changed']);
+const NOTICE_REASONS: ReadonlySet<GatewayCloseReason> = new Set(['expired', 'signed_out', 'changed', 'locked']);
 
 // The sign-in service test lives in shared/connectorServices.ts, so the
 // profile's recipe checklist reads connections exactly as this gateway does.
@@ -165,7 +169,10 @@ export interface GatewayReadyInput {
    *  probeBotExecSupport). */
   sandbox: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** The service's own tool list now, with the token (checkConnector.ts). */
-  listTools: (c: Connector, headers: Record<string, string>) => Promise<ConnectorCheckResult>;
+  listTools: (c: Connector, headers: Record<string, string>, signal: AbortSignal) => Promise<ConnectorCheckResult>;
+  /** Record that the sign-in is used to list the tools (vaultLog.ts), before
+   *  it is: false keeps it from being used. */
+  recordUse: (c: Connector) => boolean;
 }
 
 /** Why the signed-in connections cannot be used now, or null: each is
@@ -176,20 +183,26 @@ export async function gatewayReadyRefusal(input: GatewayReadyInput): Promise<str
   if (input.connectors.length === 0) return null;
   if (!input.oauth) return 'signed-in connections are not running';
   for (const c of input.connectors) {
+    if (isVaultLocked()) return `the sign-in of ${c.name} is not used, because ${signInNotUsed()}`;
     if (input.oauth.awaitingConsent(c.id)) return `the sign-in of ${c.name} is waiting for the owner; ask them to finish it in Plugins › Connectors`;
-    let token: string | undefined;
+    // Recorded first: reading the token may already refresh the sign-in.
+    if (!input.recordUse(c)) return `the sign-in of ${c.name} is not used, because ${signInNotUsed()}`;
+    // Lock all ends the listing under way, also one still reading the token.
+    const listing = new AbortController();
+    const offLock = onVaultLocked(() => listing.abort());
+    let listed: ConnectorCheckResult | null;
     try {
-      token = await input.oauth.accessToken(c.id);
-    } catch {
-      token = undefined;
-    }
-    if (!token) return `${c.name} needs the owner to sign in again: ask them to sign in to it in Plugins › Connectors`;
-    let listed: ConnectorCheckResult;
-    try {
-      listed = await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` });
+      const token = await input.oauth.accessToken(c.id).catch(() => undefined);
+      listed = token && !listing.signal.aborted
+        ? await input.listTools(c, { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` }, listing.signal)
+        : null;
     } catch {
       listed = { status: 'failed' };
+    } finally {
+      offLock();
     }
+    if (listing.signal.aborted) return `the sign-in of ${c.name} is not used, because ${KEYS_LOCKED}`;
+    if (!listed) return `${c.name} needs the owner to sign in again: ask them to sign in to it in Plugins › Connectors`;
     if (listed.status !== 'ready') return `the tools of ${c.name} could not be listed now (${listed.status}); try again later`;
     const readOnly = new Set(listed.readOnlyToolNames ?? []);
     const writes = c.tools.mode === 'listed' ? c.tools.allowed.filter((t) => !readOnly.has(t)) : ['(all tools)'];
@@ -221,6 +234,9 @@ export interface WorkerGatewayDeps {
   /** A capped connection's count changed: a call was forwarded, the first
    *  call past the limit was refused, or a raised limit cleared that. */
   onCalls?: (count: WorkerCallCount) => void;
+  /** Record a lease in the log of keys' use before it opens (default
+   *  recordSignInUse): false opens none. */
+  recordUse?: typeof recordSignInUse;
   /** Tell the task's bot its worker lost a connection. */
   notice?: (n: { botId: string; taskId: string; connectorName: string; reason: GatewayCloseReason }) => void;
   platform?: NodeJS.Platform;
@@ -350,8 +366,8 @@ export class WorkerGatewayRegistry {
   }
 
   private async openOne(oauth: GatewayOAuth, botId: string, taskId: string, c: Connector): Promise<{ lease: Lease; url: string }> {
-    const snapshot = JSON.stringify(this.deps.connector(c.id));
-    if (snapshot !== JSON.stringify(c)) throw new Error(`the connection ${c.name} changed since the task was accepted`);
+    const snapshot = connectorLeaseKey(this.deps.connector(c.id));
+    if (snapshot !== connectorLeaseKey(c)) throw new Error(`the connection ${c.name} changed since the task was accepted`);
     if (c.tools.mode !== 'listed' || c.tools.allowed.length === 0) throw new Error(`the tools of ${c.name} are not picked`);
     const revision = oauth.revision(c.id);
     const lease: Lease = {
@@ -361,20 +377,27 @@ export class WorkerGatewayRegistry {
     const authorize = async (): Promise<void> => {
       if (lease.closed) throw new Error('Lease closed');
       if (!lease.sessionId) throw new Error('Lease not bound');
-      if (JSON.stringify(this.deps.connector(c.id)) !== snapshot) throw new Error('Connection changed');
+      if (connectorLeaseKey(this.deps.connector(c.id)) !== snapshot) throw new Error('Connection changed');
       if (!this.deps.forBot(botId).some((x) => x.id === c.id)) throw new Error('Connection not for this bot');
       if (!this.deps.taskOpen(taskId)) throw new Error('Task ended');
       if (!this.deps.botMayRun(botId)) throw new Error('Bot not running');
       if ((this.deps.oauth()?.revision(c.id) ?? -1) !== revision) throw new Error('Sign-in changed');
     };
     const headers = async (): Promise<Record<string, string>> => {
+      if (isVaultLocked()) throw new Error(`the sign-in of ${c.name} is not used, because ${signInNotUsed()}`);
       const current = this.deps.oauth();
       if (!current || current.awaitingConsent(c.id)) throw new Error('Authorization pending');
       // A refresh only: a worker never starts a sign-in.
       const token = await current.accessToken(c.id);
       if (!token) throw new Error('Sign in required');
+      if (isVaultLocked()) throw new Error('Locked meanwhile');
       return { ...(c.remote?.headers ?? {}), Authorization: `Bearer ${token}` };
     };
+    // One line per lease, however many requests it then serves; before
+    // the first read of the token, which may refresh the sign-in.
+    if (!(this.deps.recordUse ?? recordSignInUse)({ actor: 'bot', purpose: 'worker_connection', botId, taskId, signIns: [c.name] })) {
+      throw new Error(`the sign-in of ${c.name} is not used, because ${signInNotUsed()}`);
+    }
     // A sign-in that cannot be refreshed now is refused before anything starts.
     await headers();
     const gateway = await (this.deps.gateway ?? createTerminalGateway)({
@@ -555,9 +578,9 @@ export const WORKER_FOLDER_CONFIG_NAMES: readonly string[] = ['.claude', '.mcp.j
  *  variable but a harmless few unset for its commands, the bearers among
  *  them), writing and reading only in its task folder and its temp folder.
  *  `env` is a superset of the pane's variables (unsetting an absent name is
- *  harmless). */
-export function workerGatewaySandbox(input: { cwd: string; tmpDir?: string; wmuxDir: string; env: Readonly<Record<string, string | undefined>> }): Record<string, unknown> {
-  const base = botSandboxSettings({ botDir: input.cwd, wmuxDir: input.wmuxDir, env: input.env });
+ *  harmless). `closed`: the folders connected to any bot, read by no command. */
+export function workerGatewaySandbox(input: { cwd: string; tmpDir?: string; closed?: readonly string[]; wmuxDir: string; env: Readonly<Record<string, string | undefined>> }): Record<string, unknown> {
+  const base = botSandboxSettings({ botDir: input.cwd, closed: input.closed, wmuxDir: input.wmuxDir, env: input.env });
   const dirs = [path.resolve(input.cwd), ...(input.tmpDir && path.isAbsolute(input.tmpDir) ? [path.resolve(input.tmpDir)] : [])];
   // What claude reads from its folder (project settings, MCP servers,
   // memory) is never written by the worker's commands.
@@ -688,6 +711,7 @@ const LOSS_WHY: Readonly<Record<string, string>> = {
   signed_out: 'its sign-in was replaced or removed',
   expired: `its lease reached its ${WORKER_GATEWAY_LIMITS.LEASE_TTL_MS / 3_600_000} hour limit`,
   changed: 'the owner changed it, turned it off or took it from this bot',
+  locked: 'the owner locked all keys and connection sign-ins',
   restart: 'wmux restarted',
 };
 
@@ -702,8 +726,8 @@ export function gatewayLossNotice(entry: LedgerEntry, connectorName: string, rea
     workspaceId: entry.ownerWorkspaceId,
     key: `worker-connection-lost:${entry.id}:${connectorName}:${reason}:${at}`,
     topic: 'worker.connection_lost',
-    title: `${connectorName} was disconnected; sign in again if needed, then resume the worker`,
-    body: `The worker of task ${entry.id} ("${entry.title}") can no longer use ${connectorName}: ${why}. Its calls to ${connectorName} now fail. Once the owner has signed in to it again (Plugins › Connectors) if they need to, resume the worker with worker_resume: it starts again in a new pane.`,
+    title: reason === 'locked' ? `${connectorName} was disconnected: all keys and sign-ins are locked` : `${connectorName} was disconnected; sign in again if needed, then resume the worker`,
+    body: `The worker of task ${entry.id} ("${entry.title}") can no longer use ${connectorName}: ${why}. Its calls to ${connectorName} now fail. Once the owner has ${reason === 'locked' ? 'unlocked them (Settings › Bots › Keys)' : 'signed in to it again (Plugins › Connectors) if they need to'}, resume the worker with worker_resume: it starts again in a new pane.`,
     threadId: taskThreadOf(entry),
     card: true,
     taskId: entry.id,
@@ -738,7 +762,9 @@ export function installWorkerGateway(deps: Omit<WorkerGatewayDeps, 'oauth'>): ()
   registry?.dispose();
   const own = new WorkerGatewayRegistry({ ...deps, oauth: () => oauthSource() });
   registry = own;
+  const offLock = onVaultLocked(() => { own.closeAll('locked'); });
   return () => {
+    offLock();
     own.dispose();
     if (registry === own) registry = null;
   };

@@ -110,15 +110,17 @@ describe('generateSnapshot q', () => {
     expect(out).toBe('(no nodes match q="Settings")');
   });
 
-  it('says q was ignored when the a11y tree collapsed to the DOM listing', async () => {
-    // Root-only tree: the DOM listing is the only rendering left, and it is
-    // flat — there is no tree to prune, so `q` cannot be honored on it.
+  it('hands q to the DOM listing when the a11y tree collapsed', async () => {
+    // Root-only tree: the DOM listing is the only rendering left, and it
+    // matches inside the page.
     const page = makePage([{ nodeId: '1', role: role('RootWebArea'), name: name('Settings') }]);
-    page.evaluate = vi.fn(async () => '[1] button "OK"') as never;
+    const evaluated = vi.fn(async (..._args: unknown[]) => '[1] button "OK"');
+    page.evaluate = evaluated as never;
 
     const out = await generateSnapshot(page as never, { format: 'ai', q: 'korea' });
 
-    expect(out).toContain('q ignored');
+    expect(out).toContain('(q="korea": matching elements only)');
+    expect(evaluated.mock.calls.some((c) => String(c.join(' ')).includes('"literal":"korea"'))).toBe(true);
     expect(out).toContain('button "OK"');
   });
 

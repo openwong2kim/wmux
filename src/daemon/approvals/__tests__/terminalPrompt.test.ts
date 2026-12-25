@@ -36,7 +36,6 @@ function makeRegistry(overrides: Partial<ApprovalRegistryDeps> = {}): Harness {
       writes.push({ sessionId, data });
       return true;
     },
-    pressScope: () => ({ isTaskWorkspace: true, autonomyMode: 'assist', approvalPress: true }),
     now: () => clock.now,
     newId: () => `req-${next++}`,
     ...overrides,

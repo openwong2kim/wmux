@@ -4,6 +4,7 @@ import {
   closeBrowserTabInWorkspace,
   decideBrowserClose,
   handleBrowserTabsRpc,
+  isBotTabOutOfReach,
   listBrowserTabs,
   type BrowserTabsStoreLike,
 } from '../browserTabs';
@@ -395,5 +396,29 @@ describe('browser.close ownership policy (#580)', () => {
       );
       expect(data.closeSurface).toHaveBeenCalledWith('pane-a2', 'browser-a2', 'ws-a');
     });
+  });
+});
+
+describe('a tab of a bot\'s own profile', () => {
+  const BOT = 'bot-0000beef';
+  const botTab = (): Workspace => {
+    const bots = { ...surface('bots', 'browser', 'https://b.example/'), browserPartition: `persist:wmux-${BOT}` };
+    return { id: 'ws-a', name: 'A', activePaneId: 'p', rootPane: leaf('p', [bots, surface('normal', 'browser')]) } as Workspace;
+  };
+
+  it('is in reach of the owner and that bot only', () => {
+    const workspaces = [botTab()];
+    const reach = (surfaceId: string, botTabs?: string) => !isBotTabOutOfReach(workspaces, { surfaceId, botTabs });
+    expect([reach('bots'), reach('bots', 'bot-0000cafe'), reach('bots', BOT), reach('bots', 'any'), reach('normal'), reach('gone')]).toEqual([false, false, true, true, true, true]);
+  });
+
+  it('is not found by another caller\'s select or close', () => {
+    const state = { workspaces: [botTab()], activeWorkspaceId: 'ws-a', focusPaneSurface: vi.fn(() => true), closeSurface: vi.fn(), closePane: vi.fn() };
+    const deps = { getState: () => state, openUrl: vi.fn() };
+    for (const action of ['select', 'close']) {
+      expect(handleBrowserTabsRpc({ action, workspaceId: 'ws-a', surfaceId: 'bots' }, deps)).toMatchObject({ ok: false, error: { code: 'BROWSER_TAB_NOT_FOUND' } });
+    }
+    expect([state.focusPaneSurface.mock.calls.length, state.closeSurface.mock.calls.length]).toEqual([0, 0]);
+    expect(handleBrowserTabsRpc({ action: 'close', workspaceId: 'ws-a', surfaceId: 'bots', botTabs: 'any' }, deps)).toMatchObject({ ok: true });
   });
 });

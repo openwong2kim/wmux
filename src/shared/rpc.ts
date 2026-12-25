@@ -3,6 +3,7 @@ import type { WslTarget } from './wslTarget';
 
 import type { ResumeBinding } from './agentResume';
 import type { BotBinding, BotSurfaceNarrowing } from './bot';
+import type { BrowserWorkerGrant } from './botBrowser';
 
 export interface RpcRequest {
   id: string;
@@ -64,6 +65,10 @@ export interface RpcRequest {
    * that workspace's panes; a PTY outside the scoped workspace is ignored.
    */
   callerPtyId?: string;
+  /** The caller is the MCP server of a bot's browser worker (it was launched
+   *  so). It only narrows: main refuses a `browser.*` call that says so
+   *  unless it finds the browser task itself (browserWorkerAnswer). */
+  browserWorker?: true;
   /**
    * A single-child MCP server's per-process id (32 hex characters), stamped on
    * every envelope it sends; broker-hosted calls carry none. Main counts the
@@ -242,6 +247,12 @@ export interface RpcContext {
    */
   operator?: true;
   /**
+   * The person's own input into a browser tab, from their phone. Pausing the
+   * agents on a tab or taking it over holds agents back, not the person. Set
+   * beside `operator` by the phone's dispatch alone, never from request JSON.
+   */
+  person?: true;
+  /**
    * True when the request entered through a TRUSTED in-process first-party
    * surface (renderer operator or plugin host), NOT the external local wire
    * (named pipe + loopback TCP). The router derives it from either the explicit
@@ -379,6 +390,9 @@ export interface RpcContext {
    * refuse it what would start a process outside its fence.
    */
   fencedWorker?: true;
+  /** Set by RpcRouter on a browser worker's `browser.*` call: the bot, task
+   *  and profile main found for it. */
+  browserWorker?: BrowserWorkerGrant;
 }
 
 /**
@@ -634,7 +648,6 @@ export type RpcMethod =
   | 'daemon.paneClose.set'
   // Main → daemon: one push of a phone browser stream (frame, state, url, end, ping).
   | 'daemon.phone.browserStream'
-  | 'daemon.workspaceFacts.set'
   // Main → daemon: the bot approval requests waiting on the owner, so the
   // daemon can push them to the phone (shared/botApprovalPush.ts).
   | 'daemon.botApprovals.set'
@@ -840,6 +853,7 @@ export type RpcMethod =
   | 'bot.park'
   | 'bot.resume'
   | 'bot.interrupt'
+  | 'bot.addNow'
   | 'room.post'
   | 'room.read'
   | 'room.search'
@@ -863,6 +877,7 @@ export type RpcMethod =
   | 'bot.stopMyWork'
   | 'bot.resumeWorker'
   | 'bot.workerMessage'
+  | 'bot.webRead'
   | 'bot.paneSend'
   | 'bot.questionClose'
   | 'routine.set'
@@ -887,6 +902,10 @@ export type RpcMethod =
   | 'skill.read'
   // A bot's own notes and the owner's profile (shared/botMemory.ts).
   | 'memory.update'
+  // Moves in a bot's work folder (shared/botWorkFolder.ts).
+  | 'folder.move'
+  // Proposed changes in connected folders (shared/botFolderChange.ts).
+  | 'folder.propose'
   // A look around's suggestion (shared/botLookAround.ts): a look turn only.
   | 'look.suggest'
   // Task lifecycle on the pipe (pipe/handlers/worktask.rpc.ts) — the half of
@@ -1040,7 +1059,6 @@ export const ALL_RPC_METHODS = [
   'daemon.phone.keepAwake',
   'daemon.paneClose.set',
   'daemon.phone.browserStream',
-  'daemon.workspaceFacts.set',
   'daemon.botApprovals.set',
   'daemon.botPrompts.set',
   'daemon.moa.set',
@@ -1204,6 +1222,7 @@ export const ALL_RPC_METHODS = [
   'bot.park',
   'bot.resume',
   'bot.interrupt',
+  'bot.addNow',
   'room.post',
   'room.read',
   'room.search',
@@ -1223,6 +1242,7 @@ export const ALL_RPC_METHODS = [
   'bot.stopMyWork',
   'bot.resumeWorker',
   'bot.workerMessage',
+  'bot.webRead',
   'bot.paneSend',
   'bot.questionClose',
   'routine.set',
@@ -1244,6 +1264,8 @@ export const ALL_RPC_METHODS = [
   'skill.propose',
   'skill.read',
   'memory.update',
+  'folder.move',
+  'folder.propose',
   'look.suggest',
   'task.gate.run',
   'task.gate.cancel',
@@ -1400,6 +1422,11 @@ export interface DaemonEvent {
     // PaneTreePausedEvent). While paused, every write to the pane is held.
     //   session.treePaused → PaneTreePausedEvent
     | 'session.treePaused'
+    // The pane's input box now shows a text wmux pasted and did not submit, so
+    // an Enter there sends it, or no longer does (daemon/unsentBoxWatch.ts). Additive: a main that
+    // predates it ignores the type.
+    //   session.unsentPaste → { inBox: boolean }
+    | 'session.unsentPaste'
     // LanLink PR-2 inbound durable inbox. FIRE-AND-FORGET NUDGE ONLY — the
     // broadcast says "a remote message landed, re-pull"; it is NOT a delivery
     // guarantee. Durability + exactly-once come from the disk inbox +

@@ -194,7 +194,7 @@ jobs:
     # integration job below, on Windows). Linux spawns and reads files several
     # times faster than Windows, and over the 21 PR commits that had run on
     # both OSes before the lanes none failed on Windows alone. windows.yml
-    # still runs every lane on Windows nightly and on each push to main.
+    # still runs it on Windows nightly and on each push to main.
     runs-on: ubuntu-latest
     # The heavier shard took ~8 min of tests on Windows; a hung step must not
     # hold a runner for the 6 h default.
@@ -282,6 +282,37 @@ jobs:
           name: test-report-retries-validate-${{ matrix.shard }}
           path: test-results/retries-*.json
           if-no-files-found: ignore
+
+  # The only run of the integration lane on Windows that a commit on main gets,
+  # so a red one opens the `Nightly red: CI` issue, as windows.yml's does.
+  report:
+    name: Report to issue
+    needs: integration
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A release waits for this workflow to be green on main: a GitHub error
+    # while an issue is filed must not turn it red.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # As in windows.yml. The workflow default stays read-only.
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+      checks: read
+    steps:
+      # Same pins as validate. Node built-ins and gh only: no npm ci.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '>=24.21.0 <25'
+
+      - name: Open, update or close the issue
+        run: node scripts/ci-failure-issue.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_JOBS: '^integration \('
 
   # The native Windows computer-use helper (native/computer-use-windows): the
   # C# unit tests, the NativeAOT publish main spawns in dev builds, and a smoke
@@ -444,6 +475,51 @@ jobs:
           path: test-results/retries-*.json
           if-no-files-found: ignore
 
+  # Whether this pull request can change the packaged app. The two first-run e2e
+  # jobs below are required checks on Windows and macOS runners, which are few:
+  # when every changed file is one the app is not built from, they pass on a
+  # Linux runner without running. Any other file, no answer, a push to main and
+  # a manual run: they run.
+  changes:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - name: Can this change the packaged app?
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          # A pull request onto another branch keeps its checks when it is
+          # moved to main, where its file list is longer: it runs the e2e.
+          BASE: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Other *.md files are not here: some are packaged (examples/plugins),
+          # and a Rust crate can compile its README in.
+          NOT_APP: '^(docs/|changelog\.d/|[^/]+\.md$|\.github/|(src|scripts|integrations)/(.*/)?__tests__/|(src|scripts|integrations)/.*\.test\.(ts|tsx|mjs)$)'
+          # What these jobs themselves are made of, and a folder the package
+          # takes whole, tests included.
+          E2E: '^(\.github/(workflows/ci\.yml$|actions/)|src/main/pty/shell-hooks/)'
+        run: |
+          if [ "$EVENT" != "pull_request" ] || [ "$BASE" != "$DEFAULT_BRANCH" ]; then echo "app=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # A moved file counts under both names. GitHub lists 3000 files at
+          # most, so a list that is not complete is no answer; nor is one read
+          # after the pull request got another base or commit than this run's.
+          files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
+          listed="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename' | wc -l)"
+          now="$(gh api "repos/$REPO/pulls/$PR" --jq '"\(.changed_files) \(.base.ref) \(.head.sha)"')"
+          app=true
+          if [ -n "$files" ] && [ "$now" = "$((listed)) $BASE $HEAD_SHA" ] && ! grep -Evq "$NOT_APP" <<<"$files" && ! grep -Eq "$E2E" <<<"$files"; then app=false; fi
+          echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+
   # A new user's first run, end to end, on a packaged app (#2584): the wizard,
   # the agent card, the sample task typing into a pane, and the sidebar
   # (scripts/e2e-first-run.mjs). The agents are the repo's fakes, so no account
@@ -457,9 +533,9 @@ jobs:
     # (a skipped required check reads as passed).
     name: first-run e2e (${{ matrix.os }})
     # See validate for the needs/if pair.
-    needs: native-core
+    needs: [native-core, changes]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ needs.changes.outputs.app == 'false' && 'ubuntu-latest' || matrix.os }}
     # `npm ci` and `npm run package` run installed code: give it a read-only
     # token, and keep the token out of the checkout.
     permissions:
@@ -474,22 +550,26 @@ jobs:
     steps: &first-run-steps
       # Same pins and toolchain as validate; see the comments there.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.app != 'false'
         with:
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.changes.outputs.app != 'false'
         id: node
         with:
           node-version: '>=24.21.0 <25'
           cache: npm
 
       - name: Use npm 11
+        if: needs.changes.outputs.app != 'false'
         run: npm install -g npm@11
 
       # See the checks job for the key. Restore only: `npm run package` rebuilds
       # the native modules for Electron, and a save from here would hand that
       # node_modules to the jobs that run them under Node.
       - name: Restore node_modules
+        if: needs.changes.outputs.app != 'false'
         id: node-modules
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -497,17 +577,17 @@ jobs:
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package-lock.json', 'patches/**', 'scripts/fix-node-pty.js', 'scripts/apply-patches.mjs') }}
 
       - name: Install dependencies
-        if: steps.node-modules.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.app != 'false' && steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
       # dist/wmux-native, which `npm run package` ships and requires. On macOS
       # it is built here (see first-run-e2e-macos), elsewhere by native-core.
       - name: Build the terminal core
-        if: runner.os == 'macOS'
+        if: needs.changes.outputs.app != 'false' && runner.os == 'macOS'
         uses: ./.github/actions/terminal-core
 
       - name: Download the terminal core
-        if: runner.os != 'macOS'
+        if: needs.changes.outputs.app != 'false' && runner.os != 'macOS'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: terminal-core-${{ runner.os }}
@@ -516,29 +596,42 @@ jobs:
       # only: there the daemon and the hook installers start it from the
       # package, and no other job runs a packaged app with it inside.
       - name: Build the native helper
-        if: runner.os == 'Windows'
+        if: needs.changes.outputs.app != 'false' && runner.os == 'Windows'
         run: |
           rustup toolchain install stable --profile minimal
           node scripts/build-native-hooks.mjs
 
+      # NODE_OPTIONS: Forge builds main, preload and renderer at once in one
+      # process, and Node allows itself only about 2 GB of heap on the 7 GB
+      # macOS runner. Named for both jobs that run these steps, as release.yml
+      # does, so neither depends on its runner's size.
       - name: Package
+        if: needs.changes.outputs.app != 'false'
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run package
 
       - name: Release bundle has no fake agent
+        if: needs.changes.outputs.app != 'false'
         run: node scripts/check-release-bundle.mjs out
 
       - name: First-run scenario
+        if: needs.changes.outputs.app != 'false'
         env:
           WMUX_E2E_REQUIRE_NATIVE_HELPER: ${{ runner.os == 'Windows' && '1' || '' }}
         run: npm run e2e:first-run -- --app ${{ matrix.app }}
 
       - name: Upload first-run evidence
-        if: ${{ failure() }}
+        if: needs.changes.outputs.app != 'false' && failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: first-run-e2e-${{ matrix.os }}
           path: e2e/artifacts/first-run/
           if-no-files-found: ignore
+
+      - name: Nothing the app is built from changed
+        if: needs.changes.outputs.app == 'false'
+        run: echo "Only docs, tests or other workflows changed; the packaged app is the one main has."
 
   first-run-e2e-macos:
     name: first-run e2e (${{ matrix.os }})
@@ -549,8 +642,10 @@ jobs:
     # when no runner picks the job up (GitHub cancels it; a required check
     # passes only as success, neutral or skipped).
     # rerun-abandoned-macos.yml reruns the latter and matches this name.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: macos-15
+    # Waits for `changes` alone, a few seconds on Linux.
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    runs-on: ${{ needs.changes.outputs.app == 'false' && 'ubuntu-latest' || matrix.os }}
     # `npm ci` and `npm run package` run installed code: give it a read-only
     # token, and keep the token out of the checkout.
     permissions:

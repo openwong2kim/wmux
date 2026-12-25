@@ -178,6 +178,7 @@ function readSetting(store: Store, key: AppSettingKey): AppSettingValue {
     case 'notifications.osRing': return store.notificationRingEnabled;
     case 'notifications.paneRing': return store.paneRingEnabled;
     case 'notifications.paneFlash': return store.paneFlashEnabled;
+    case 'notifications.finishedPane': return store.finishedPaneMode;
     case 'notifications.taskbarFlash': return store.taskbarFlashEnabled;
     case 'notifications.taskbarBadge': return store.taskbarBadgeEnabled;
     case 'notifications.glowOpacity': return store.paneGlowOpacity;
@@ -243,6 +244,7 @@ function writeSetting(store: Store, key: AppSettingKey, value: AppSettingValue):
     case 'notifications.osRing': store.setNotificationRingEnabled(value as boolean); return;
     case 'notifications.paneRing': store.setPaneRingEnabled(value as boolean); return;
     case 'notifications.paneFlash': store.setPaneFlashEnabled(value as boolean); return;
+    case 'notifications.finishedPane': store.setFinishedPaneMode(value as Store['finishedPaneMode']); return;
     case 'notifications.taskbarFlash': store.setTaskbarFlashEnabled(value as boolean); return;
     case 'notifications.taskbarBadge': store.setTaskbarBadgeEnabled(value as boolean); return;
     case 'notifications.glowOpacity': store.setPaneGlowOpacity(value as number); return;

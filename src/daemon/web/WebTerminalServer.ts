@@ -23,6 +23,8 @@ import { matchPhoneGitWriteRoute, PhoneGitWriteRoutes } from './phoneGitWriteRou
 import { PHONE_WORKTREE_REQUEST_ID } from '../../shared/phoneGitV1';
 import { sessionFiles, searchSessionFiles, SessionFileError } from './sessionFiles';
 import { openResolvedFile } from './openResolvedFile';
+import { WorkerStepReader } from '../transcript/workerSteps';
+import type { WorkerStep } from '../../shared/workerNow';
 import { SENT_FILE_CLOCK_SKEW_MS, SentFileIndex, sentFileParts, type GrantTool } from '../transcript/sentFiles';
 import { isLocalClientPath } from './clientPath';
 import { listFolders, FolderBrowseError, homeIsBrowsable } from './phoneFolders';
@@ -1026,6 +1028,8 @@ interface WebTerminalServerDeps {
      *  `pty.list` carries. Only the snapshot meta reads it. */
     resumeAgent?: string;
   } | undefined;
+  /** Awaited before a list of the panes reads `resumeState`: asks what those answers go by. */
+  beforeResumeStates?: () => Promise<unknown> | null;
   /**
    * A pane's ring as plain-text rows — the `daemon.readSessionText` parse, on
    * the daemon's shared concurrency-1 snapshot queue — for the scrollback
@@ -1562,6 +1566,7 @@ export class WebTerminalServer {
   private readonly transcriptWatchers = new Map<string, Set<string>>();
   /** Files each pane's agent sent with `SendUserFile`, read from its transcript. */
   private readonly sentFiles = new SentFileIndex();
+  private readonly workerSteps = new WorkerStepReader();
   /** Per-pane coalescing timers for the non-recording transcript nudge. */
   private readonly transcriptNudgeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Cancels of chat-v2 turns, with their receipts and outcome (the bridge's store covers terminal bindings only). */
@@ -3855,7 +3860,7 @@ export class WebTerminalServer {
    * fields (see `desktopSidebar`), merged onto rows this list already holds.
    */
   private async handleWorkspacesList(res: http.ServerResponse): Promise<void> {
-    const sidebar = await this.desktopSidebar();
+    const [sidebar] = await Promise.all([this.desktopSidebar(), this.deps.beforeResumeStates?.()]);
     const byId = new Map<string, { id: string; name: string; panes: (RemotePaneSummary & { lastActivity?: string })[] }>();
     // Workspaces holding a brain pane, so the empty rows below never list one.
     const brainWorkspaces = new Set<string>();
@@ -4027,12 +4032,16 @@ export class WebTerminalServer {
     if (!sidebar) return this.json(res, 200, { sessions });
     const labels = new Map(sidebar.panes.map((p) => [p.ptyId, p]));
     const botWorkers = botWorkerIndex(sidebar);
+    const stepsShown = new Set<unknown>((sidebar.botWorkers ?? []).filter((w) => w.showSteps).map((w) => w.workspaceId));
+    const stepsUntil = performance.now() + WORKER_STEPS_BUDGET_MS;
     return this.json(res, 200, {
       sessions: sessions.map((s) => {
         const pane = labels.get(s.id);
         // By the daemon's own record of the session's workspace, label or not
         // (a bot worker's panes are never labeled: the desktop leaves them out).
-        const role = { ...hqRole(sidebar, s.workspaceId), ...botWorkerField(botWorkers, s.workspaceId) };
+        const worker = botWorkerField(botWorkers, s.workspaceId).botWorker;
+        const steps = worker && stepsShown.has(s.workspaceId) ? this.workerStepsOf(s.id, stepsUntil) : null;
+        const role = { ...hqRole(sidebar, s.workspaceId), ...(worker ? { botWorker: { ...worker, ...(steps ? { steps } : {}) } } : {}) };
         if (!pane) return { ...s, ...role };
         return {
           ...s,
@@ -4047,6 +4056,22 @@ export class WebTerminalServer {
         };
       }),
     });
+  }
+
+  /**
+   * A bot worker's steps for its pane's row (shared/workerNow.ts). They say
+   * what its conversation holds, so they need the grant that conversation
+   * needs (`--allow-transcript`), and main's word that they may be shown
+   * (PhoneSidebarBotWorker.showSteps).
+   */
+  private workerStepsOf(sessionId: string, until: number): PhoneWorkerSteps | null {
+    const left = until - performance.now();
+    if (this.opts?.allowTranscript !== true || left <= 0) return null;
+    const file = this.deps.projector?.()?.sentFileBinding(sessionId);
+    const steps = file ? this.workerSteps.read(file.transcriptPath, file.agent, left) : null;
+    if (!steps || steps === 'reading' || steps.count === 0 || steps.startedAt === undefined || steps.lastAt === undefined) return null;
+    const last = steps.recent[steps.recent.length - 1];
+    return { count: steps.count, seconds: Math.max(0, Math.floor((steps.lastAt - steps.startedAt) / 1000)), ...(last ? { last } : {}) };
   }
 
   /** GET /api/agent-env: this PC's agent environment summary, from the desktop, in the reader's bounds. */
@@ -11244,6 +11269,13 @@ function hqRole(sidebar: PhoneSidebarSnapshot | null, workspaceId: unknown): { r
 function botWorkerIndex(sidebar: PhoneSidebarSnapshot): Map<string, { botId: string; taskId?: string }> {
   return new Map((sidebar.botWorkers ?? []).map((w) => [w.workspaceId, { botId: w.botId, ...(w.taskId !== undefined ? { taskId: w.taskId } : {}) }]));
 }
+
+/** Longest one list poll spends reading workers' transcripts; the rest of the
+ *  rows get theirs on a later one. */
+const WORKER_STEPS_BUDGET_MS = 50;
+
+/** What a bot's worker did, on its pane's row (`botWorker.steps`). */
+interface PhoneWorkerSteps { count: number; seconds: number; last?: WorkerStep }
 
 /**
  * `botWorker: {botId, taskId?}` on a row of a factory bot's worker workspace,

@@ -3,7 +3,7 @@
   "profiles": {
     "full": {
       "maxListBytes": 86000,
-      "wireResultSha256": "707d60ca0fe23d63b46f6f2e2a54afadacd3a30e6c0a335799bf915dc07f4e27",
+      "wireResultSha256": "f1a361c997d77460112026855680da01c77059e5b9a4dda8418eeddadb846401",
       "instructionSha256": "6e09a08a7038bb08f49484e3a98020ef6a35efebbebc39d33f9a514b71e7c7c1",
       "toolNames": [
         "browser_open",
@@ -219,9 +219,9 @@
   },
   "botProfiles": {
     "lead": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "b4bf5f59a87323704e6c7825224c346c0b3bf698420999f847dcc5c6f14be599",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -252,6 +252,8 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -262,13 +264,14 @@
         "workflow_create",
         "workflow_read",
         "workflow_advance",
-        "work_item"
+        "work_item",
+        "web_read"
       ]
     },
     "triage": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "b4bf5f59a87323704e6c7825224c346c0b3bf698420999f847dcc5c6f14be599",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -299,6 +302,8 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -309,13 +314,14 @@
         "workflow_create",
         "workflow_read",
         "workflow_advance",
-        "work_item"
+        "work_item",
+        "web_read"
       ]
     },
     "verifier": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "b4bf5f59a87323704e6c7825224c346c0b3bf698420999f847dcc5c6f14be599",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -346,6 +352,8 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -356,13 +364,14 @@
         "workflow_create",
         "workflow_read",
         "workflow_advance",
-        "work_item"
+        "work_item",
+        "web_read"
       ]
     },
     "maintainer": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "b4bf5f59a87323704e6c7825224c346c0b3bf698420999f847dcc5c6f14be599",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -393,6 +402,8 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -403,13 +414,14 @@
         "workflow_create",
         "workflow_read",
         "workflow_advance",
-        "work_item"
+        "work_item",
+        "web_read"
       ]
     },
     "moa": {
-      "maxListBytes": 42300,
-      "wireResultSha256": "b4bf5f59a87323704e6c7825224c346c0b3bf698420999f847dcc5c6f14be599",
-      "instructionSha256": "7c1100716407e8c1dbe49aba89adc91ed5719827564d1b63eb285d0520430ce4",
+      "maxListBytes": 45200,
+      "wireResultSha256": "c323d569806c63d5212e8445338f1faf33b2d97924834eb6023c42608239c984",
+      "instructionSha256": "71e5cbfd9959588248e82ead88097d1ebf5f75a6fda76c9f19db20719b2d702e",
       "toolNames": [
         "terminal_read",
         "workspace_list",
@@ -440,6 +452,8 @@
         "skill_propose",
         "skill_read",
         "memory_update",
+        "folder_move",
+        "folder_propose",
         "look_suggest",
         "worker_resume",
         "worker_message",
@@ -450,7 +464,8 @@
         "workflow_create",
         "workflow_read",
         "workflow_advance",
-        "work_item"
+        "work_item",
+        "web_read"
       ]
     }
   }

@@ -48,6 +48,8 @@ export interface RpcFrameRef {
   origin: string;
   role: string;
   name: string;
+  /** Its position among all the document's elements of this role and name. */
+  kindIndex?: number;
 }
 
 export interface ReadRpcFramesOptions {
@@ -106,8 +108,9 @@ function priorByDocument(prior: ReadonlyMap<number, RpcFrameRef> | undefined): M
   for (const [ref, r] of prior ?? []) {
     const doc = docOf(r);
     const kindKey = `${doc}\u0000${r.role}\u0000${r.name}`;
-    const kindIndex = kinds.get(kindKey) ?? 0;
-    kinds.set(kindKey, kindIndex + 1);
+    const counted = kinds.get(kindKey) ?? 0;
+    kinds.set(kindKey, counted + 1);
+    const kindIndex = r.kindIndex ?? counted;
     const list = out.get(doc) ?? [];
     list.push({ ref, role: r.role, name: r.name, kindIndex });
     out.set(doc, list);
@@ -285,7 +288,7 @@ export async function readRpcFrames(opts: ReadRpcFramesOptions): Promise<ReadRpc
       push(line);
       const ref = LINE_REF.exec(line);
       const entry = ref ? byRef.get(Number(ref[1])) : undefined;
-      if (entry) result.refs.set(entry.ref, { ...target, role: entry.role, name: entry.name });
+      if (entry) result.refs.set(entry.ref, { ...target, role: entry.role, name: entry.name, ...(entry.kindIndex !== undefined && { kindIndex: entry.kindIndex }) });
     }
   }
   const notes = [

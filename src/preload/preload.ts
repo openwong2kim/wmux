@@ -33,11 +33,15 @@ import { ROOM_EVENT } from '../shared/room';
 import { BOT_EVENT } from '../shared/bot';
 import { BOT_APPROVAL_IPC } from '../shared/botApproval';
 import { BOT_SECRET_IPC } from '../shared/botSecret';
+import { APP_CARD_IPC } from '../shared/connectApp';
 import { BOT_HAND_IPC } from '../shared/botHand';
 import { CONNECTOR_IPC } from '../shared/botConnector';
 import { GUEST_BOT_IPC } from '../shared/guestBots';
 import { BOT_SKILL_IPC } from '../shared/botSkill';
 import { BOT_MEMORY_IPC } from '../shared/botMemory';
+import { BOT_WORK_FOLDER_IPC } from '../shared/botWorkFolder';
+import { BOT_CONNECTED_IPC } from '../shared/botConnectedFolder';
+import { BOT_FOLDER_CHANGE_IPC } from '../shared/botFolderChange';
 import { MEMORY_TIDY_IPC } from '../shared/botMemoryTidy';
 import { BOT_COMMAND_IPC } from '../shared/botCommand';
 import { BOT_GROUP_IPC } from '../shared/botGroup';
@@ -248,6 +252,7 @@ const chat: ChatBridgeApi = {
   },
   status: (id) => ipcRenderer.invoke(CHAT_IPC.status, id),
   snapshot: (id, before) => ipcRenderer.invoke(CHAT_IPC.snapshot, id, before),
+  steps: (id) => ipcRenderer.invoke(CHAT_IPC.steps, id),
   subscribe: (id) => ipcRenderer.invoke(CHAT_IPC.subscribe, id),
   unsubscribe: (id) => ipcRenderer.invoke(CHAT_IPC.unsubscribe, id),
   codeBlock: (args) => ipcRenderer.invoke(CHAT_IPC.codeBlock, args),
@@ -438,8 +443,9 @@ const electronAPI = {
       // WITH a WMUX_SURFACE_ID (Terminal self-create path); reconcile uses it to
       // rebind a stale ptyId to the surviving session after a reboot.
       // `workspaceId`/`agentName` (#1101): origin identity for the orphaned
-      // session list. `exec` (#2398): an exec unit.
-      ipcRenderer.invoke(IPC.PTY_LIST, opts) as Promise<{ id: string; shell: string; surfaceId?: string; createdAt?: string; state?: string; cwd?: string; spawnCwd?: string; workspaceId?: string; agentName?: string; supervision?: { status: 'armed' | 'stopped'; restartCount: number }; exec?: true; holdReason?: 'terminal-core-missing'; resumeAgent?: AgentSlug; resumeAgentOnScreen?: boolean; resumeWasRunning?: boolean; resumeCustomAgent?: { stem: string; name: string }; customAgentLive?: string; resumeBinding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; liveAgent?: AgentSlug }[]>,
+      // session list. `exec` (#2398): an exec unit. `wslDistro`: the
+      // distribution a WSL pane runs.
+      ipcRenderer.invoke(IPC.PTY_LIST, opts) as Promise<{ id: string; shell: string; wslDistro?: string; surfaceId?: string; createdAt?: string; state?: string; cwd?: string; spawnCwd?: string; workspaceId?: string; agentName?: string; supervision?: { status: 'armed' | 'stopped'; restartCount: number }; exec?: true; holdReason?: 'terminal-core-missing'; resumeAgent?: AgentSlug; resumeAgentOnScreen?: boolean; resumeWasRunning?: boolean; resumeCustomAgent?: { stem: string; name: string }; customAgentLive?: string; resumeBinding?: ResumeBinding; commandRunning?: boolean; agentProcessAlive?: boolean; liveAgent?: AgentSlug }[]>,
     // TASK-6 — per-pane agent RAM for the Fleet View cockpit. Given the ptyIds
     // currently shown as cards, returns { [ptyId]: { rss (bytes), image? } } by
     // walking each pane shell's descendant process tree from ONE CIM snapshot.
@@ -690,7 +696,7 @@ const electronAPI = {
   // whether this build has the native helper for this OS.
   computerUse: {
     get: () => ipcRenderer.invoke(IPC.COMPUTER_USE_GET) as Promise<ComputerUseSettingsPayload>,
-    set: (patch: { enabled?: boolean; askPerApp?: boolean; overlay?: boolean; allowOtherWmux?: boolean; bringToFront?: 'always' | 'never' }) =>
+    set: (patch: { enabled?: boolean; askPerApp?: boolean; overlay?: boolean; allowOtherWmux?: boolean; bringToFront?: 'always' | 'away' | 'never' }) =>
       ipcRenderer.invoke(IPC.COMPUTER_USE_SET, patch) as Promise<ComputerUseSettingsPayload>,
     // macOS: Request access, Reset access, Show helper in Finder.
     permissions: (op: 'request' | 'reset' | 'reveal') =>
@@ -1488,6 +1494,13 @@ const electronAPI = {
         ipcRenderer.on(BROWSER_AGENT_CONTROL_IPC.changed, listener);
         return () => { ipcRenderer.removeListener(BROWSER_AGENT_CONTROL_IPC.changed, listener); };
       },
+      personActs: (surfaceId: string): Promise<unknown> => ipcRenderer.invoke(BROWSER_AGENT_CONTROL_IPC.personActs, surfaceId),
+      /** `surfaceId` null: a tab main does not know yet, by its page's id. */
+      onDownloadStopped: (callback: (surfaceId: string | null, name: string, webContentsId: number) => void) => {
+        const listener = (_e: Electron.IpcRendererEvent, surfaceId: string | null, name: string, webContentsId: number) => callback(surfaceId, name, webContentsId);
+        ipcRenderer.on(BROWSER_AGENT_CONTROL_IPC.downloadStopped, listener);
+        return () => { ipcRenderer.removeListener(BROWSER_AGENT_CONTROL_IPC.downloadStopped, listener); };
+      },
       // Live Chrome: the user's own tabs lent to a workspace, and Return to me.
       lentTabs: (workspaceId: string): Promise<{ ok: boolean; tabs?: LentLiveTab[]; error?: string }> =>
         ipcRenderer.invoke(BROWSER_AGENT_CONTROL_IPC.lentTabs, { workspaceId }),
@@ -1590,8 +1603,8 @@ const electronAPI = {
     prRerunFailed: (repoPath: string, prUrl: string, runId: string) =>
       ipcRenderer.invoke(IPC.PR_REVIEW_RERUN, repoPath, prUrl, runId) as Promise<import('../shared/prReview').PrWriteResult>,
     // Ship button: the current branch's status and its writes (each re-checked in main).
-    shipStatus: (repoPath: string) =>
-      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath) as Promise<import('../main/git/shipActions').ShipStatusResult>,
+    shipStatus: (repoPath: string, ask?: boolean) =>
+      ipcRenderer.invoke(IPC.GIT_SHIP_STATUS, repoPath, ask) as Promise<import('../main/git/shipActions').ShipStatusResult>,
     // Settings: automatic pre-commit secret check (off also uninstalls it, restoring the user's hook).
     secretHookGet: () => ipcRenderer.invoke(IPC.GIT_SECRET_HOOK_GET) as Promise<{ autoInstall: boolean }>,
     secretHookSet: (on: boolean) =>
@@ -1646,7 +1659,7 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.ROOM_SEARCH_CONVERSATIONS, { query }) as Promise<import('../main/ipc/handlers/room.handler').ConversationSearchResult>,
     // `attachmentPaths`: photos the owner picked, pasted or dropped (main
     // copies them into the room's store before it posts).
-    post: (params: { workspaceId: string; threadId?: import('../shared/room').ThreadId; title: string; body?: string; mentions?: string[]; to?: import('../shared/bot').BotRole; replyTo?: string; clientPostId?: string; attachmentPaths?: string[] }) =>
+    post: (params: { workspaceId: string; threadId?: import('../shared/room').ThreadId; title: string; body?: string; mentions?: string[]; to?: import('../shared/bot').BotRole; replyTo?: string; learn?: true; clientPostId?: string; attachmentPaths?: string[] }) =>
       ipcRenderer.invoke(IPC.ROOM_POST, { ...params, kind: 'human' }) as Promise<import('../main/ipc/handlers/room.handler').RoomPostResponse | import('../main/ipc/handlers/room.handler').RoomPhotoRefusal>,
     /** A photo of an owner card, as a data URL. */
     attachment: (params: { workspaceId: string; attachmentId: string }) =>
@@ -1687,9 +1700,9 @@ const electronAPI = {
         if (botEventSubscribers.size === 0) ipcRenderer.removeListener(BOT_EVENT, onBotEventPush);
       };
     },
-    // `parkedAt`: resume only the park made then.
-    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt', botId: string, parkedAt?: number) =>
-      factoryBotCall(`bot.${action}`, { botId, ...(parkedAt !== undefined ? { parkedAt } : {}) }),
+    // `parkedAt`: resume only the park made then. `wakeId`: interrupt only that turn, or add to it.
+    botAction: (action: 'wake' | 'park' | 'resume' | 'interrupt' | 'addNow', botId: string, parkedAt?: number, wakeId?: string) =>
+      factoryBotCall(`bot.${action}`, { botId, ...(parkedAt !== undefined ? { parkedAt } : {}), ...(wakeId !== undefined ? { wakeId } : {}) }),
     updateBot: (botId: string, patch: Record<string, unknown>) =>
       factoryBotCall('bot.update', { botId, patch }),
     // Remove a bot: its work is stopped, its routines go, its history stays
@@ -1754,6 +1767,8 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.FACTORY_BOT_SET_AVATAR, { botId, avatar }) as Promise<import('../shared/botCreate').FactoryBotAvatarSetResult>,
     suggestBotRepo: (workspaceId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_SUGGEST_REPO, { workspaceId }) as Promise<import('../shared/botCreate').FactoryBotRepoSuggestion>,
+    checkBotRepo: (folder: string) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_CHECK_REPO, { folder }) as Promise<import('../shared/botCreate').FactoryBotRepoSuggestion>,
     clearRemovedBot: (botId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_CLEAR_REMOVED, { botId }) as Promise<import('../shared/botCreate').FactoryBotClearRemovedResult>,
     getSettings: () => ipcRenderer.invoke(IPC.FACTORY_SETTINGS_GET) as Promise<import('../shared/factorySettings').FactorySettings>,
@@ -1776,6 +1791,9 @@ const electronAPI = {
     // The owner's New conversation for a bot: its next wake starts clean.
     newConversation: (botId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_BOT_NEW_CONVERSATION, { botId }) as Promise<{ ok: boolean; code?: string; message?: string }>,
+    // The owner's message again in a new conversation, from its card.
+    rerun: (card: { workspaceId: string; cardId: string }) =>
+      ipcRenderer.invoke(IPC.FACTORY_BOT_RERUN, card) as Promise<{ ok: true } | { ok: false; code: string; message: string }>,
     // The owner's stop of one bot task's worker (its task cancelled).
     stopTask: (taskId: string) =>
       ipcRenderer.invoke(IPC.FACTORY_STOP_TASK, { taskId }) as Promise<import('../main/factory/factoryStop').FactoryStopResult>,
@@ -1840,6 +1858,14 @@ const electronAPI = {
       const r = resp?.ok === true ? resp.result : undefined;
       return { ok: false, code: typeof r?.code === 'string' ? r.code : 'failed', message: typeof r?.message === 'string' ? r.message : typeof resp?.error === 'string' ? resp.error : 'not done' };
     },
+    // A routine of the owner's that new files start (routine.ownerSet as the
+    // operator): made, or changed with its id.
+    routineSet: async (params: import('../shared/botRoutine').RoutineOwnerSetParams): Promise<{ ok: true; id: string } | { ok: false; message: string }> => {
+      const resp = (await ipcRenderer.invoke(IPC.RPC_INVOKE, 'routine.ownerSet', params)) as { ok?: unknown; error?: unknown; result?: { ok?: unknown; message?: unknown; routine?: { id?: unknown } } } | null;
+      const r = resp?.ok === true ? resp.result : undefined;
+      if (r?.ok === true && typeof r.routine?.id === 'string') return { ok: true, id: r.routine.id };
+      return { ok: false, message: typeof r?.message === 'string' ? r.message : typeof resp?.error === 'string' ? resp.error : 'not done' };
+    },
     // Access requests (renderer/components/Room/accessRequestsStore.ts):
     // the asks bots dropped because of who asked, and the owner's answer.
     access: {
@@ -1868,9 +1894,21 @@ const electronAPI = {
       list: () => ipcRenderer.invoke(BOT_SECRET_IPC.list) as Promise<import('../renderer/components/Room/botSecrets').SecretListResult>,
       set: (req: { name: string; value: string; workspaceId?: string; cardId?: string }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.set, req) as Promise<import('../renderer/components/Room/botSecrets').SecretSetResult>,
+      state: (name: string, botId?: string) => ipcRenderer.invoke(BOT_SECRET_IPC.state, { name, botId }) as Promise<import('../renderer/components/Room/botSecrets').SecretStateResult>,
+      decline: (req: { workspaceId: string; cardId: string }) =>
+        ipcRenderer.invoke(BOT_SECRET_IPC.decline, req) as Promise<import('../renderer/components/Room/botSecrets').SecretDeclineResult>,
+      allow: (req: { workspaceId: string; cardId: string }) =>
+        ipcRenderer.invoke(BOT_SECRET_IPC.allow, req) as Promise<import('../renderer/components/Room/botSecrets').SecretDeclineResult>,
+      rule: (req: { name: string; bots?: string[] | null; endsAt?: number | null; ask?: boolean }) =>
+        ipcRenderer.invoke(BOT_SECRET_IPC.rule, req) as Promise<import('../renderer/components/Room/botSecrets').SecretSetResult>,
+      lock: (on: boolean) => ipcRenderer.invoke(BOT_SECRET_IPC.lock, { on }) as Promise<import('../renderer/components/Room/botSecrets').KeysLockResult>,
+      stopHolders: () => ipcRenderer.invoke(BOT_SECRET_IPC.stopHolders) as Promise<import('../renderer/components/Room/botSecrets').StopHoldersResult>,
       delete: (name: string) => ipcRenderer.invoke(BOT_SECRET_IPC.delete, { name }) as Promise<{ ok: boolean }>,
       login: (req: { workspaceId: string; cardId: string; done?: boolean }) =>
         ipcRenderer.invoke(BOT_SECRET_IPC.login, req) as Promise<import('../renderer/components/Room/botSecrets').LoginResult>,
+      // An app card's answer (shared/connectApp.ts).
+      appCard: (req: import('../shared/connectApp').AppCardRequest) =>
+        ipcRenderer.invoke(APP_CARD_IPC, req) as Promise<import('../shared/connectApp').AppCardAnswer>,
     },
     // The connection library (renderer/components/Room/botConnectors.ts):
     // a key's value goes out once, in save; nothing reads one back.
@@ -1911,6 +1949,19 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.view, req) as Promise<import('../shared/botSkill').SkillViewResult>,
       archive: (req: import('../shared/botSkill').SkillArchiveRequest) =>
         ipcRenderer.invoke(BOT_SKILL_IPC.archive, req) as Promise<import('../shared/botSkill').SkillArchiveResult>,
+      offer: (req: import('../shared/botSkill').SkillOfferRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.offer, req) as Promise<import('../shared/botSkill').SkillOfferResult>,
+      windowOpen: (req: import('../shared/botSkill').SkillWindowOpenRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.windowOpen, req) as Promise<import('../shared/botSkill').SkillWindowOpenResult>,
+      windowDecide: (req: import('../shared/botSkill').SkillWindowDecideRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.windowDecide, req) as Promise<import('../shared/botSkill').SkillWindowDecideResult>,
+      overview: () => ipcRenderer.invoke(BOT_SKILL_IPC.overview, {}) as Promise<import('../shared/botSkill').SkillOverviewResult>,
+      library: () => ipcRenderer.invoke(BOT_SKILL_IPC.library, {}) as Promise<import('../shared/botSkill').SkillLibraryResult>,
+      libraryPick: (req: import('../shared/botSkill').SkillPickRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.libraryPick, req) as Promise<import('../shared/botSkill').SkillPickResult>,
+      libraryKeep: (req: import('../shared/botSkill').SkillKeepRequest) =>
+        ipcRenderer.invoke(BOT_SKILL_IPC.libraryKeep, req) as Promise<import('../shared/botSkill').SkillKeepResult>,
+      libraryRemove: (id: string) => ipcRenderer.invoke(BOT_SKILL_IPC.libraryRemove, { id }) as Promise<import('../shared/botSkill').SkillLibraryResult>,
     },
     // A bot's notes and the owner's profile (renderer/components/Bots/
     // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive
@@ -1945,6 +1996,41 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_COMMAND_IPC.allow, req) as Promise<import('../shared/botCommand').BotCommandSimpleResult>,
       removeRule: (req: import('../shared/botCommand').BotCommandRemoveRuleRequest) =>
         ipcRenderer.invoke(BOT_COMMAND_IPC.removeRule, req) as Promise<import('../shared/botCommand').BotCommandSimpleResult>,
+    },
+    // A bot's work folder (renderer/components/Bots/BotWorkFolder.tsx): main
+    // knows where it is; a drop is named by its token, never by a path.
+    workFolder: {
+      read: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.read, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderView>,
+      open: (botId: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.open, { botId }) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+      put: (req: import('../shared/botWorkFolder').BotWorkFolderPutRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.put, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
+      putPhotos: (req: import('../shared/botWorkFolder').BotWorkFolderPhotosRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.putPhotos, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderPutResult>,
+      restore: (req: { botId: string; id: string }) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.restore, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+      preview: (name: string) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.preview, { name }) as Promise<import('../shared/botWorkFolder').BotWorkPreview>,
+      root: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.root) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      chooseRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.chooseRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      resetRoot: () => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.resetRoot) as Promise<import('../shared/botWorkFolder').BotWorkRootView>,
+      files: (req: import('../shared/botFilesList').BotFilesListRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.files, req) as Promise<import('../shared/botFilesList').BotFilesList>,
+      fileRead: (req: import('../shared/botFilesList').BotFileRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.fileRead, req) as Promise<import('../shared/botFilesList').BotFileReadResult>,
+      fileReveal: (req: import('../shared/botFilesList').BotFileRequest) => ipcRenderer.invoke(BOT_WORK_FOLDER_IPC.fileReveal, req) as Promise<import('../shared/botWorkFolder').BotWorkFolderSimpleResult>,
+    },
+    // Proposed changes in connected folders (renderer/components/Room/FolderChange.tsx).
+    folderChange: {
+      get: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.get, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      approve: (req: { id: string; hash: string }) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.approve, req) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      deny: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.deny, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      finish: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.finish, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      putBack: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.putBack, { id }) as Promise<import('../shared/botFolderChange').FolderChangeAnswer>,
+      show: (req: { id: string; step: number }) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.show, req) as Promise<{ ok: true } | { ok: false; error: string }>,
+      open: () => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.open) as Promise<import('../shared/botFolderChange').FolderChangeOpen>,
+      dismiss: (id: string) => ipcRenderer.invoke(BOT_FOLDER_CHANGE_IPC.dismiss, { id }) as Promise<{ ok: true } | { ok: false; error: string }>,
+    },
+    connected: {
+      list: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.list, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      connect: (botId: string) => ipcRenderer.invoke(BOT_CONNECTED_IPC.connect, { botId }) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      set: (req: import('../shared/botConnectedFolder').BotConnectedSetRequest) => ipcRenderer.invoke(BOT_CONNECTED_IPC.set, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      disconnect: (req: { botId: string; path: string }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.disconnect, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
+      pick: (req: { tokens: string[] }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.pick, req) as Promise<import('../shared/botConnectedFolder').BotConnectedPick>,
+      attach: (req: { botId: string; tokens: string[] }) => ipcRenderer.invoke(BOT_CONNECTED_IPC.attach, req) as Promise<import('../shared/botConnectedFolder').BotConnectedView>,
     },
     // Guest bots (renderer/components/Bots/guestBots.ts): an outside agent's
     // token comes back once, from create; nothing reads one back.
@@ -2095,6 +2181,11 @@ const electronAPI = {
       ipcRenderer.invoke(IPC.WORKTREE_MERGE_STATUS, repoPath) as Promise<
         import('../main/ipc/handlers/worktree.handler').MergeStatusResult
       >,
+    // Start the checks of a merge that was found on the disk.
+    mergeVerify: (repoPath: string) =>
+      ipcRenderer.invoke(IPC.WORKTREE_MERGE_VERIFY, repoPath) as Promise<
+        import('../main/ipc/handlers/worktree.handler').MergeStatusResult
+      >,
     mergeLand: (repoPath: string) =>
       ipcRenderer.invoke(IPC.WORKTREE_MERGE_LAND, repoPath) as Promise<
         import('../main/ipc/handlers/worktree.handler').MergeActionResult
@@ -2126,9 +2217,10 @@ const electronAPI = {
         import('../shared/diffParse').DiffStatusResult | import('../shared/diffParse').DiffReadError
       >,
     // 워크스페이스 diff — 임의 cwd를 자기 worktree toplevel로 정규화(비-git이면 ok:false).
-    resolveRepo: (cwd: string) =>
-      ipcRenderer.invoke(IPC.DIFF_RESOLVE_REPO, cwd) as Promise<
-        { ok: true; repoPath: string } | { ok: false }
+    // `requested`: the person asked for it, so its repository is read wherever it is.
+    resolveRepo: (cwd: string, requested = false) =>
+      ipcRenderer.invoke(IPC.DIFF_RESOLVE_REPO, cwd, requested) as Promise<
+        { ok: true; repoPath: string } | { ok: false; unread?: true }
       >,
     // Git page — the repos in a non-repo folder's subfolders (#2438).
     scanRepos: (cwd: string) =>
@@ -2258,7 +2350,7 @@ const electronAPI = {
     targets: () => ipcRenderer.invoke(`${CONNECTOR_TERMINAL_IPC}:targets`) as Promise<ConnectorTerminalContext | null>,
   },
   connectorOAuth: {
-    action: (action: ConnectorOAuthAction, id: string, consentId?: string, client?: ConnectorOAuthClient) => ipcRenderer.invoke(CONNECTOR_OAUTH_IPC, action, id, consentId, client) as Promise<ConnectorOAuthResult>,
+    action: (action: ConnectorOAuthAction, id: string, consentId?: string, client?: ConnectorOAuthClient, changes?: true) => ipcRenderer.invoke(CONNECTOR_OAUTH_IPC, action, id, consentId, client, changes) as Promise<ConnectorOAuthResult>,
   },
   connectorCatalog: {
     list: (search: string, cursor?: string) => ipcRenderer.invoke(CONNECTOR_CATALOG_IPC, search, cursor) as Promise<ConnectorCatalogResult>,

@@ -62,6 +62,8 @@ internal static class Server
             // Honours `foreground: 'refuse'` (answers needs_foreground
             // instead of real input), so main can run input in per-app lanes.
             ["deferForeground"] = true,
+            // Honours `awayMs`: real input only while the person is away.
+            ["whenAway"] = true,
         },
     };
 
@@ -244,6 +246,8 @@ internal static class Server
                 // What main sends on the stop key: the overlay goes at once too,
                 // and so does a pending re-check of the foreground.
                 GiveBack.CancelRecheck();
+                AwayFront.Back();
+                FrontKeeper.Stop();
                 Overlay.Hide();
                 return new JsonObject { ["released"] = Input.ReleaseInput(p) };
             default:

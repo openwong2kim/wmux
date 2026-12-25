@@ -57,10 +57,86 @@ internal static unsafe class BackgroundInput
     private static IVirtualDesktopManager* desktops;
     private static bool desktopsUnavailable;
     private static IUIAutomationCondition* hasFocusCondition;
+    private static IUIAutomationCondition* isPasswordCondition;
+    private const uint WmNull = 0x0000;
 
     /// <summary>A window that would receive posted messages, and the point in its client coordinates.</summary>
     /// <remarks>`Pid` and `Tid` own the window at resolve time; every post re-checks them (Input.PostMessages).</remarks>
     private readonly record struct Target(HWND Hwnd, Receiver Info, int ClientX, int ClientY, uint Pid, uint Tid);
+
+    /// <summary>
+    /// The window that took the last posted click in a target window. A
+    /// thread in the background reports no focused window, so keys for a
+    /// window that draws its own content go to the one the agent clicked.
+    /// </summary>
+    private static readonly Dictionary<nint, (HWND Receiver, long At)> LastClicked = [];
+    private const long LastClickedMs = 120_000;
+
+    private static int PostClick(ControlTarget target, Target to, IReadOnlyList<PostedMessage> messages)
+    {
+        // Gone first: a post that throws leaves no older click behind.
+        ForgetClick(target);
+        int n = Post(to, messages);
+        if (LastClicked.Count > 64) LastClicked.Clear();
+        if (n > 0) LastClicked[(nint)target.Window.Value] = (to.Hwnd, Environment.TickCount64);
+        return n;
+    }
+
+    /// <summary>
+    /// `count` clicks at the receiver's point. `apart`: with a pause before
+    /// each further one, for a toolkit that finds double clicks by its own
+    /// clock (Qt took two in the same millisecond for two single ones). Each
+    /// down is posted together with its up.
+    /// </summary>
+    private static int PostClicks(ControlTarget target, Target to, int button, int count, bool apart)
+    {
+        var all = Background.Click(to.ClientX, to.ClientY, button, count);
+        if (!apart || count == 1) return PostClick(target, to, all);
+        // A move, then a down and an up per click.
+        int posted = PostClick(target, to, all.GetRange(0, 3));
+        for (int i = 3; posted > 0 && i < all.Count; i += 2)
+        {
+            Sta.Sleep(ClickGapMs);
+            int n;
+            try
+            {
+                n = Post(to, all.GetRange(i, 2));
+            }
+            catch (HelperError)
+            {
+                ForgetClick(target);
+                throw;
+            }
+            if (n == 0) ForgetClick(target);
+            if (n == 0) throw new HelperError("internal", $"Windows stopped taking posted messages after {(i - 1) / 2} of {count} clicks. Check the app state before retrying");
+            posted += n;
+        }
+        return posted;
+    }
+
+    private const int ClickGapMs = 30;
+
+    /// <summary>
+    /// Real input or an accessibility call goes to the target: its focus may
+    /// be elsewhere afterwards, so the last posted click says nothing now.
+    /// </summary>
+    public static void ForgetClick(ControlTarget target) => LastClicked.Remove((nint)target.Window.Value);
+
+    private const string TriedNote = "sent in the background to a kind of window wmux does not know. Take a screenshot now: if nothing happened, or something else did, this app reads the real mouse or keyboard, so do not use tryBackground in it again";
+    private const string ShortcutNote = "a shortcut sent in the background; an app that was busy may have typed its letter instead, so check the app state";
+    private const string ClickNote = "clicked without moving the pointer; if nothing happened, or something else did, this program reads the real mouse, so do not click in it in the background again";
+
+    /// <summary>What to check, where the helper cannot: nothing in these windows can be read back.</summary>
+    private static BackgroundOutcome WithNote(BackgroundOutcome outcome, BackgroundRequest request, Target? to)
+    {
+        if (outcome.FallBack || to is not { } t) return outcome;
+        return outcome with
+        {
+            Note = Background.Tries(request, t.Info.ClassName) ? TriedNote
+                : request.Modifiers > 0 ? ShortcutNote
+                : request.Action == InputAction.Click && Background.DrawsItself(t.Info.ClassName) ? ClickNote : null,
+        };
+    }
 
     // MARK: Actions
 
@@ -70,38 +146,40 @@ internal static unsafe class BackgroundInput
     /// window (Background.ClickNeedsChromium); anything else is refused
     /// before posting.
     /// </summary>
-    public static BackgroundOutcome Click(ControlTarget target, double x, double y, int button, int count, int modifiers)
+    public static BackgroundOutcome Click(ControlTarget target, double x, double y, int button, int count, int modifiers, BackgroundAllowance allow)
     {
-        var request = new BackgroundRequest(InputAction.Click, button, count, modifiers);
+        var request = new BackgroundRequest(InputAction.Click, button, count, modifiers, TryUnknown: allow.Unknown, Toolkits: allow.Toolkits);
         var early = Background.ActionRefusal(request);
         if (early != BackgroundRefusal.None) return BackgroundOutcome.Refused(early);
         var window = WindowState(target);
         Target? at = Background.WindowRefusal(window) == BackgroundRefusal.None ? AtPoint(target, x, y, secrecy: false) : null;
         var plan = Background.Plan(window, request, at?.Info);
-        return Run(plan, target, (x, y),
-            click: () => Post(at!.Value, Background.Click(at.Value.ClientX, at.Value.ClientY, button, count)),
-            keys: null, readBack: () => false);
+        return WithNote(Run(plan, target, (x, y),
+            click: () => PostClicks(target, at!.Value, button, count, apart: Background.DrawsItself(at.Value.Info.ClassName) || Background.Tries(request, at.Value.Info.ClassName)),
+            keys: null, readBack: () => false), request, at);
     }
 
     /// <summary>
     /// `notches` of the vertical wheel posted as WM_MOUSEWHEEL to the window
-    /// a click at the point would hit, only a multiline Edit or RichEdit
-    /// control, with the same receiver checks as a posted click. Verified
+    /// a click at the point would hit, a multiline Edit or RichEdit
+    /// control or a window that scrolls its own drawing, with the same receiver checks as a posted click. Verified
     /// when the control's first visible line moved the way the wheel turned
     /// and its line count stayed. A horizontal wheel, any other window, and a
     /// control that does not say where it is scrolled to are refused before
     /// posting.
     /// </summary>
-    public static BackgroundOutcome Scroll(ControlTarget target, double x, double y, int notches, bool up, bool horizontal)
+    public static BackgroundOutcome Scroll(ControlTarget target, double x, double y, int notches, bool up, bool horizontal, BackgroundAllowance allow)
     {
-        var request = new BackgroundRequest(InputAction.Scroll, Horizontal: horizontal);
+        var request = new BackgroundRequest(InputAction.Scroll, Horizontal: horizontal, TryUnknown: allow.Unknown, Toolkits: allow.Toolkits);
         var early = Background.ActionRefusal(request);
         if (early != BackgroundRefusal.None) return BackgroundOutcome.Refused(early);
         var window = WindowState(target);
         Target? at = Background.WindowRefusal(window) == BackgroundRefusal.None ? AtPoint(target, x, y, secrecy: false) : null;
         // Only a control that takes the wheel is asked where it is scrolled to.
         var before = new ScrollPosition(null, null);
-        if (at is { } found && Background.AcceptsPostedWheel(found.Info.ClassName))
+        // A window that scrolls its own drawing has no position to read.
+        bool positioned = at is { } a && Background.AcceptsPostedWheel(a.Info.ClassName, request.Toolkits) && !Background.TakesChords(request, a.Info.ClassName);
+        if (at is { } found && positioned)
         {
             bool multiline = WindowStyle(found.Hwnd) is { } style && (style & Background.EsMultiline) != 0;
             if (multiline) before = Position(found.Hwnd);
@@ -111,11 +189,11 @@ internal static unsafe class BackgroundInput
         if (plan.Refused) return Run(plan, target, null, null, null, () => false);
         var to = at!.Value;
         var screen = (X: (int)Math.Round(x), Y: (int)Math.Round(y));
-        return Run(plan, target, (x, y),
+        return WithNote(Run(plan, target, (x, y),
             click: () => Post(to, Background.Wheel(screen.X, screen.Y, notches, up)),
             keys: null,
-            readBack: () => Poll.Until(() => Background.WheelScrolled(before, Position(to.Hwnd), up),
-                WheelSettleMs, () => Environment.TickCount64, Sta.Sleep));
+            readBack: () => positioned && Poll.Until(() => Background.WheelScrolled(before, Position(to.Hwnd), up),
+                WheelSettleMs, () => Environment.TickCount64, Sta.Sleep)), request, at);
     }
 
     /// <summary>EM_GETFIRSTVISIBLELINE and EM_GETLINECOUNT of an Edit or RichEdit control; null where it did not answer in time.</summary>
@@ -140,9 +218,9 @@ internal static unsafe class BackgroundInput
     /// Text with a Tab or another control character is never posted (one
     /// focus check could not cover where the rest lands).
     /// </summary>
-    public static BackgroundOutcome Type(ControlTarget target, string text, IUIAutomationElement* field, int[]? fieldRuntimeId, int index, (double X, double Y)? fieldPoint)
+    public static BackgroundOutcome Type(ControlTarget target, string text, IUIAutomationElement* field, int[]? fieldRuntimeId, int index, (double X, double Y)? fieldPoint, BackgroundAllowance allow)
     {
-        var request = new BackgroundRequest(InputAction.Type, HasField: field != null, Text: text);
+        var request = new BackgroundRequest(InputAction.Type, HasField: field != null, Text: text, TryUnknown: allow.Unknown, Toolkits: allow.Toolkits);
         var early = Background.ActionRefusal(request);
         if (early != BackgroundRefusal.None) return BackgroundOutcome.Refused(early);
         var window = WindowState(target);
@@ -151,14 +229,25 @@ internal static unsafe class BackgroundInput
         {
             receiver = field != null
                 ? fieldPoint is { } fp ? AtPoint(target, fp.X, fp.Y, secrecy: true) : null
-                : Focused(target);
+                : Focused(target, request);
         }
         var plan = Background.Plan(window, request, receiver?.Info);
+        if (!plan.Refused && field != null && Background.ClickGivesFocus(request, receiver!.Value.Info.ClassName) && !TakesFocus(field)) plan = BackgroundPlan.Refuse(BackgroundRefusal.FieldNotFocusable);
+        // The click puts the caret at the middle of the field; a WinForms text
+        // box gets its own selection back before the keys.
+        bool textBox = !plan.Refused && field != null && Background.IsWinFormsTextBox(receiver!.Value.Info.ClassName);
+        var selection = textBox ? Actions.ReadEditSelection(receiver!.Value.Hwnd) : null;
+        if (textBox && selection == null) plan = BackgroundPlan.Refuse(BackgroundRefusal.SelectionUnread);
         if (plan.Refused) return Run(plan, target, null, null, null, () => false);
 
         var to = receiver!.Value;
-        Func<string?> value = field != null ? () => ElementValue(field) : () => WindowValue(to.Hwnd);
+        // A window that draws its own content has no value of its own to read.
+        bool draws = Background.TakesChords(request, to.Info.ClassName);
+        Func<string?> value = field != null ? () => ElementValue(field) : draws ? () => null : () => WindowValue(to.Hwnd);
         var before = value();
+        // A field drawn by its window has no selection to read, so End goes
+        // first where it has text.
+        bool toEnd = field != null && draws && !string.IsNullOrEmpty(before);
         var chunks = Chunks.Unicode(text);
         int total = chunks.Sum(c => c.GraphemeCount);
         var runtimeId = fieldRuntimeId ?? [];
@@ -168,10 +257,23 @@ internal static unsafe class BackgroundInput
         Func<bool?> fieldFocus = () => Background.FieldFocused(FieldHasFocus(field, runtimeId), to.Info.ClassName, (nint)ThreadFocus(to.Tid).Value, (nint)to.Hwnd.Value);
         string? last = null;
         var outcome = Run(plan, target, plan.ClickFirst ? fieldPoint : null,
-            click: () => Post(to, Background.Click(to.ClientX, to.ClientY)),
+            click: () => PostClick(target, to, Background.Click(to.ClientX, to.ClientY)),
             keys: () =>
             {
                 int posted = 0, typed = 0;
+                if (selection is { } kept && !Actions.KeepEditSelection(to.Hwnd, kept))
+                {
+                    throw new HelperError("action_not_supported", $"the click on element {index} was posted, but its caret could not be put back where it was, so nothing was typed. Call getAppState before retrying");
+                }
+                if (toEnd)
+                {
+                    // Taken before the text is posted: Qt looks for the
+                    // character of a key down in its queue, and took the
+                    // first letter for the one of End.
+                    if ((posted = Post(to, KeyMessages("End"))) == 0) return 0;
+                    if (!Taken(to, 2, null)) throw new HelperError("internal", "the app stopped answering before the text was typed. Check the app state before retrying");
+                    Sta.Sleep(SettleMs);
+                }
                 foreach (var chunk in chunks)
                 {
                     var messages = chunk.Text != null ? Background.Text(chunk.Text) : KeyMessages(chunk.Key!);
@@ -201,9 +303,10 @@ internal static unsafe class BackgroundInput
                 return read.Verified;
             },
             focusBefore: field != null ? () => fieldFocus() == true : null,
-            fieldAfterClick: field != null && fieldPoint is { } clicked ? focusBefore => FieldAfterClick(field, fieldFocus, clicked, focusBefore) : null,
-            receiverStill: field == null ? () => FocusWindow(target) == to.Hwnd : null,
+            fieldAfterClick: field != null && fieldPoint is { } clicked ? focusBefore => FieldAfterClick(field, fieldFocus, clicked, focusBefore, Background.ClickGivesFocus(request, to.Info.ClassName)) : null,
+            receiverStill: field == null ? () => KeyWindow(target, request) == to.Hwnd : null,
             clickedReceiverFocused: field != null && plainEdit ? () => ThreadFocus(to.Tid) == to.Hwnd : null);
+        outcome = WithNote(outcome, request, to);
         return outcome.Stop switch
         {
             BackgroundStop.FocusUnconfirmed => throw new HelperError("action_not_supported",
@@ -221,25 +324,220 @@ internal static unsafe class BackgroundInput
     }
 
     /// <summary>`repeat` presses of a named key (or a hotkey with no modifiers) into the target thread's focused text control.</summary>
-    public static BackgroundOutcome Key(ControlTarget target, string key, int repeat, int modifiers, string action)
+    /// <remarks>
+    /// A shortcut goes only to a window class it was measured with
+    /// (Background.TakesChords) and never as bare messages, which would type
+    /// its letter: SharedKeys holds the modifiers in the target thread's own
+    /// key state meanwhile.
+    /// </remarks>
+    public static BackgroundOutcome Key(ControlTarget target, string key, int repeat, IReadOnlyList<ModifierKey> modifiers, string action, BackgroundAllowance allow)
     {
-        var request = new BackgroundRequest(action == "hotkey" ? InputAction.Hotkey : InputAction.PressKey, Modifiers: modifiers);
+        var request = new BackgroundRequest(action == "hotkey" ? InputAction.Hotkey : InputAction.PressKey, Modifiers: modifiers.Count, TryUnknown: allow.Unknown, Toolkits: allow.Toolkits,
+            CtrlShiftOnly: modifiers.All(m => m.Name is "ctrl" or "shift"));
         var early = Background.ActionRefusal(request);
         if (early != BackgroundRefusal.None) return BackgroundOutcome.Refused(early);
         var window = WindowState(target);
-        var receiver = Background.WindowRefusal(window) == BackgroundRefusal.None ? Focused(target) : null;
+        var receiver = Background.WindowRefusal(window) == BackgroundRefusal.None ? Focused(target, request) : null;
         var plan = Background.Plan(window, request, receiver?.Info);
-        return Run(plan, target, null, null,
+        if (!plan.Refused && modifiers.Count > 0)
+        {
+            uint front = PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow());
+            if (SharesQueue(front, receiver!.Value.Tid)) plan = BackgroundPlan.Refuse(BackgroundRefusal.ChordInFront);
+            else if (!Answers(receiver.Value.Hwnd, ChordAnswerMs)) plan = BackgroundPlan.Refuse(BackgroundRefusal.ChordNotAnswering);
+        }
+        return WithNote(Run(plan, target, null, null,
             keys: () =>
             {
+                if (modifiers.Count > 0) return PostChord(receiver!.Value, key, modifiers, () => KeyWindow(target, request) == receiver!.Value.Hwnd);
                 var press = KeyMessages(key);
                 var messages = new List<PostedMessage>(press.Count * repeat);
                 for (int n = 0; n < repeat; n++) messages.AddRange(press);
                 return Post(receiver!.Value, messages);
             },
             readBack: () => false,
-            receiverStill: () => FocusWindow(target) == receiver!.Value.Hwnd);
+            receiverStill: () => KeyWindow(target, request) == receiver!.Value.Hwnd), request, receiver);
     }
+
+    /// <summary>How long the target may take to answer before a shortcut is posted, and in all to take it.</summary>
+    private const uint ChordAnswerMs = 300;
+    private const long ChordTakenMs = 2000;
+    /// <summary>The least time the modifiers stay held once the target has taken the keys from its queue.</summary>
+    private const int ChordHoldMs = 80;
+
+    private static bool Answers(HWND hwnd, uint ms)
+    {
+        nuint answer;
+        return PInvoke.SendMessageTimeout(hwnd, WmNull, 0, 0, SEND_MESSAGE_TIMEOUT_FLAGS.SMTO_ABORTIFHUNG, ms, &answer) != 0;
+    }
+
+    /// <summary>
+    /// Waits, for ChordTakenMs at most, until the target has very likely read
+    /// `count` posted messages. A sent message is answered when the target
+    /// next asks for a message, ahead of the posted ones: one round for each
+    /// of them, and one more. An app that saves without asking for messages
+    /// answers late; one that closed the window took them. False when it did
+    /// not answer that often, or `stop` said so.
+    /// </summary>
+    private static bool Taken(Target to, int count, Func<bool>? stop)
+    {
+        long until = Environment.TickCount64 + ChordTakenMs;
+        for (int rounds = 0; rounds <= count;)
+        {
+            if (Environment.TickCount64 >= until) return false;
+            if (Answers(to.Hwnd, ChordAnswerMs)) rounds++;
+            else if (!PInvoke.IsWindow(to.Hwnd)) return true;
+            if (stop != null && stop()) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Whether two threads have the same focused and active window, which threads with a shared input queue do.</summary>
+    private static bool SharesQueue(uint a, uint b)
+    {
+        if (a == 0 || a == b) return true;
+        var one = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
+        var two = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
+        if (!PInvoke.GetGUIThreadInfo(a, &one) || !PInvoke.GetGUIThreadInfo(b, &two)) return true;
+        return one.hwndActive != HWND.Null && one.hwndActive == two.hwndActive;
+    }
+
+    /// <summary>
+    /// Posts a shortcut while its modifiers are down in the target thread's
+    /// key state (that thread's only: the person's keyboard is another
+    /// queue, checked by SharesQueue). The state is put back and the threads
+    /// are detached whatever happens. A target that stops answering midway
+    /// may take the key without the modifiers, so that is an error.
+    ///
+    /// Windows brings that key state up to date only when the target handles a
+    /// key: a Ctrl the person pressed elsewhere before (Ctrl+C) undoes the hold
+    /// then, and the key would type its letter (one shortcut in five). An empty
+    /// message does not do it. So the target gets the modifiers first, which do
+    /// nothing alone, and the hold is made again until it lasts; while the
+    /// person has a modifier down it cannot. One they add (Shift, Alt) would
+    /// make it another shortcut, so the others have to be up.
+    /// </summary>
+    private static int PostChord(Target to, string key, IReadOnlyList<ModifierKey> modifiers, Func<bool> receiverStill)
+    {
+        uint me = PInvoke.GetCurrentThreadId();
+        if (!PInvoke.AttachThreadInput(me, to.Tid, true)) return 0;
+        try
+        {
+            byte* held = stackalloc byte[256];
+            byte* now = stackalloc byte[256];
+            if (!PInvoke.GetKeyboardState(held)) return 0;
+            foreach (int vk in ModifierVks) held[vk] = 0;
+            var messages = new List<PostedMessage>();
+            foreach (var m in modifiers)
+            {
+                // Both the plain key and its left one: apps read either.
+                held[ModifierVk(m)] = held[LeftVk(m)] = 0x80;
+                messages.Add(ModifierMessages(m)[0]);
+            }
+            messages.AddRange(KeyMessages(key));
+            for (int i = modifiers.Count - 1; i >= 0; i--) messages.Add(ModifierMessages(modifiers[i])[1]);
+            // The modifiers alone, down (0) or up (1). Not counted as input: they do nothing.
+            bool Try(int upOrDown)
+            {
+                foreach (var m in modifiers)
+                {
+                    var message = ModifierMessages(m)[upOrDown];
+                    if (!PInvoke.PostMessage(to.Hwnd, message.Msg, new WPARAM(message.WParam), new LPARAM(message.LParam))) return false;
+                }
+                return true;
+            }
+            // The person coming to this app ends the hold at once.
+            bool Theirs() => PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow()) == to.Tid;
+            bool taken = false, undone = false;
+            int posted = 0;
+            try
+            {
+                bool lasts = false, person = false;
+                int uses = 0;
+                for (long until = Environment.TickCount64 + ChordAnswerMs; !lasts && !Theirs() && Environment.TickCount64 < until;)
+                {
+                    person = PersonHoldsModifier();
+                    if (person)
+                    {
+                        Thread.Sleep(5);
+                        continue;
+                    }
+                    uses = FrontKeeper.ModifierUses;
+                    if (!PInvoke.SetKeyboardState(held)) return 0;
+                    if (!Try(0) || !Taken(to, modifiers.Count, Theirs)) break;
+                    // Also one pressed and let go meanwhile: the next key the target handles would show it.
+                    person = PersonHoldsModifier() || FrontKeeper.ModifierUses != uses;
+                    lasts = Held(modifiers) && !person;
+                }
+                if (!lasts || Theirs() || !receiverStill())
+                {
+                    Try(1);
+                    if (person && !Theirs()) throw new HelperError("user_input_active", "the user is holding Shift, Ctrl, Alt or the Windows key, so nothing was sent; try again shortly");
+                    return 0;
+                }
+                posted = Post(to, messages);
+                bool theirs = false;
+                taken = posted > 0 && Taken(to, messages.Count, () => theirs = Theirs());
+                // The key state of a window that is gone says nothing any more.
+                undone = PersonHoldsModifier() || FrontKeeper.ModifierUses != uses || (!Held(modifiers) && PInvoke.IsWindow(to.Hwnd));
+                if (!theirs) Thread.Sleep(ChordHoldMs);
+            }
+            finally
+            {
+                // Only what was changed. What the person holds in another window is
+                // not this app's: it would take the next click for a Shift+click.
+                if (!PInvoke.GetKeyboardState(now)) now = held;
+                bool here = Theirs();
+                foreach (int vk in ModifierVks) now[vk] = here && FrontKeeper.ModifierDown(vk) ? (byte)0x80 : (byte)0;
+                PInvoke.SetKeyboardState(now);
+            }
+            if (posted > 0 && undone)
+            {
+                throw new HelperError("internal", "the user pressed a modifier key at the same moment, so the app may have typed the letter or run another shortcut instead. Check the app state before retrying");
+            }
+            if (posted > 0 && !taken)
+            {
+                throw new HelperError("internal", "the app stopped answering while it got the shortcut, so it may have typed the letter instead. Check the app state before retrying");
+            }
+            return posted;
+        }
+        finally
+        {
+            PInvoke.AttachThreadInput(me, to.Tid, false);
+        }
+    }
+
+    /// <summary>Shift, Ctrl and Alt, each also as its left and right key, and the two Windows keys.</summary>
+    private static readonly int[] ModifierVks = [0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5, 0x5B, 0x5C];
+
+    /// <summary>These modifiers, and no others, are down in the key state this thread shares with the target.</summary>
+    private static bool Held(IReadOnlyList<ModifierKey> modifiers)
+    {
+        byte* state = stackalloc byte[256];
+        if (!PInvoke.GetKeyboardState(state)) return false;
+        foreach (var m in modifiers)
+        {
+            if ((state[ModifierVk(m)] & state[LeftVk(m)] & 0x80) == 0) return false;
+            // Seen: what is left has to be up. The right key of the same kind changes nothing.
+            state[ModifierVk(m)] = state[LeftVk(m)] = state[LeftVk(m) + 1] = 0;
+        }
+        foreach (int vk in ModifierVks) if ((state[vk] & 0x80) != 0) return false;
+        return true;
+    }
+
+    /// <summary>A modifier of the real keyboard is down: Windows would add it to the hold, and its release would undo it.</summary>
+    private static bool PersonHoldsModifier()
+    {
+        bool down = false;
+        foreach (int vk in ModifierVks) down |= FrontKeeper.ModifierDown(vk);
+        return down;
+    }
+
+    private static ushort LeftVk(ModifierKey m) => m.Name == "ctrl" ? (ushort)0xA2 : (ushort)0xA0;
+
+    private static ushort ModifierVk(ModifierKey m) => m.Name == "ctrl" ? (ushort)0x11 : (ushort)0x10;
+
+    private static List<PostedMessage> ModifierMessages(ModifierKey m) =>
+        Background.Key(ModifierVk(m), PInvoke.MapVirtualKey(ModifierVk(m), Windows.Win32.UI.Input.KeyboardAndMouse.MAP_VIRTUAL_KEY_TYPE.MAPVK_VK_TO_VSC) & 0xFF, false);
 
     private static List<PostedMessage> KeyMessages(string name)
     {
@@ -422,7 +720,8 @@ internal static unsafe class BackgroundInput
                 ? Background.EditSecret(WindowIsSecret(current), WindowStyle(current))
                 : WindowIsSecret(current)),
             WindowDpi: PInvoke.GetDpiForWindow(current),
-            MonitorDpi: monitorDpi);
+            MonitorDpi: monitorDpi,
+            Uncovered: PInvoke.WindowFromPoint(screen) == current);
         return Resolved(current, info, client.X, client.Y);
     }
 
@@ -473,14 +772,24 @@ internal static unsafe class BackgroundInput
     /// windowless password field in a Document host counts), unreadable
     /// counting as secret.
     /// </summary>
-    private static Target? Focused(ControlTarget target)
+    private static Target? Focused(ControlTarget target, BackgroundRequest request)
     {
-        var focus = FocusWindow(target);
-        if (focus == HWND.Null) return null;
+        var focus = KeyWindow(target, request);
+        if (focus == HWND.Null)
+        {
+            // So that the refusal can name tryBackground, with which keys go to the window itself (KeyWindow).
+            var own = Win.ClassName(target.Window);
+            return Background.Unmeasured(own) == BackgroundRefusal.UnknownFramework && !Background.AcceptsPostedInput(own, toolkits: true)
+                ? Resolved(target.Window, new Receiver(own, true), 0, 0) : null;
+        }
         bool inside = Win.Root(focus) == target.Window && Win.OwnerPid(focus) == target.Pid;
         var className = Win.ClassName(focus);
+        if (inside && Background.TakesChords(request, className))
+        {
+            return Resolved(focus, new Receiver(className, inside, Secret: DrawnFieldIsSecret(focus)), 0, 0);
+        }
         // Only a window posted keys may go to is worth the cross-process reads.
-        if (!inside || !Background.AcceptsPostedInput(className) || Background.IsChromiumWidget(className))
+        if (!inside || !Background.AcceptsPostedInput(className, request.Toolkits) || Background.IsChromiumWidget(className))
         {
             return Resolved(focus, new Receiver(className, inside), 0, 0);
         }
@@ -490,6 +799,27 @@ internal static unsafe class BackgroundInput
 
     /// <summary>The target thread's focused window right now (GetGUIThreadInfo), or null.</summary>
     private static HWND FocusWindow(ControlTarget target) => ThreadFocus(PInvoke.GetWindowThreadProcessId(target.Window));
+
+    /// <summary>
+    /// Where keys without an index go: the thread's focused window. A thread
+    /// in the background mostly has none; then the window that took the
+    /// agent's last posted click, or a target that is one window as a whole,
+    /// and only for windows that draw their own content.
+    /// </summary>
+    private static HWND KeyWindow(ControlTarget target, BackgroundRequest request)
+    {
+        var focus = FocusWindow(target);
+        if (focus != HWND.Null) return focus;
+        if (LastClicked.TryGetValue((nint)target.Window.Value, out var last) && Environment.TickCount64 - last.At < LastClickedMs
+            && PInvoke.IsWindow(last.Receiver) && Win.Root(last.Receiver) == target.Window && Background.TakesChords(request, Win.ClassName(last.Receiver)))
+        {
+            return last.Receiver;
+        }
+        var own = Win.ClassName(target.Window);
+        // A form handles its menu's shortcuts itself.
+        if (request.Modifiers > 0 && Background.IsWinFormsWindow(own) && Background.TakesChords(request, own)) return target.Window;
+        return Background.IsSingleWindow(request, own) || Background.Tries(request, own) ? target.Window : HWND.Null;
+    }
 
     /// <summary>A thread's focused window right now (GetGUIThreadInfo), or null.</summary>
     private static HWND ThreadFocus(uint thread)
@@ -546,17 +876,46 @@ internal static unsafe class BackgroundInput
         }
     }
 
-    private static IUIAutomationCondition* HasFocusCondition
+    /// <summary>
+    /// The same question for a window that draws its own fields: the element
+    /// with keyboard focus is a password field, or, since these report no
+    /// focus in the background, the window has a password field at all.
+    /// Unreadable counts as secret.
+    /// </summary>
+    private static bool DrawnFieldIsSecret(HWND hwnd)
     {
-        get
+        IUIAutomationElement* el = null;
+        IUIAutomationElement* found = null;
+        try
         {
-            if (hasFocusCondition != null) return hasFocusCondition;
-            var v = new VARIANT();
-            v.vt = VARENUM.VT_BOOL;
-            v.boolVal = VARIANT_BOOL.VARIANT_TRUE;
-            hasFocusCondition = Uia.Automation->CreatePropertyCondition((UIA_PROPERTY_ID)HasKeyboardFocusProperty, v);
-            return hasFocusCondition;
+            el = Uia.Automation->ElementFromHandle(hwnd);
+            if (el == null || Uia.IsSecretElement(el)) return true;
+            found = el->FindFirst(TreeScope.TreeScope_Descendants, HasFocusCondition);
+            if (found != null) return Uia.IsSecretElement(found);
+            found = el->FindFirst(TreeScope.TreeScope_Descendants, IsPasswordCondition);
+            return found != null;
         }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return true;
+        }
+        finally
+        {
+            if (found != null) found->Release();
+            if (el != null) el->Release();
+        }
+    }
+
+    private static IUIAutomationCondition* HasFocusCondition => hasFocusCondition != null ? hasFocusCondition : hasFocusCondition = IsTrue(HasKeyboardFocusProperty);
+
+    private static IUIAutomationCondition* IsPasswordCondition => isPasswordCondition != null ? isPasswordCondition : isPasswordCondition = IsTrue(Uia.IsPasswordProperty);
+
+    private static IUIAutomationCondition* IsTrue(int property)
+    {
+        var v = new VARIANT();
+        v.vt = VARENUM.VT_BOOL;
+        v.boolVal = VARIANT_BOOL.VARIANT_TRUE;
+        return Uia.Automation->CreatePropertyCondition((UIA_PROPERTY_ID)property, v);
     }
 
     /// <summary>The receiver's own UIA element is (or may be) a password field.</summary>
@@ -596,6 +955,19 @@ internal static unsafe class BackgroundInput
         }
     }
 
+    /// <summary>A field a click can focus. Unreadable counts as not.</summary>
+    private static bool TakesFocus(IUIAutomationElement* field)
+    {
+        try
+        {
+            return field->CurrentIsEnabled && field->CurrentIsKeyboardFocusable;
+        }
+        catch (Exception e) when (e is not HelperError)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// After the posted click, before any key: the field reports focus
     /// (waiting up to FocusWaitMs for the app to handle the click) and its
@@ -603,7 +975,7 @@ internal static unsafe class BackgroundInput
     /// had focus before the click is read only after a settle, so its old
     /// focus is not taken for the click's.
     /// </summary>
-    private static FieldCheck FieldAfterClick(IUIAutomationElement* field, Func<bool?> fieldFocus, (double X, double Y) point, bool focusBefore)
+    private static FieldCheck FieldAfterClick(IUIAutomationElement* field, Func<bool?> fieldFocus, (double X, double Y) point, bool focusBefore, bool clickIsEnough)
     {
         if (focusBefore) Sta.Sleep(SettleMs);
         long deadline = Environment.TickCount64 + FocusWaitMs;
@@ -611,8 +983,8 @@ internal static unsafe class BackgroundInput
         while (true)
         {
             var now = fieldFocus();
-            if (now is null) return new FieldCheck(false, false);
-            focused = now.Value;
+            if (now is null && !clickIsEnough) return new FieldCheck(false, false);
+            focused = now == true;
             if (focused || Environment.TickCount64 >= deadline) break;
             Sta.Sleep(15);
         }
@@ -626,7 +998,7 @@ internal static unsafe class BackgroundInput
         {
             atPoint = false;
         }
-        return new FieldCheck(focused, atPoint);
+        return new FieldCheck(focused || clickIsEnough, atPoint);
     }
 
     // MARK: Read-back

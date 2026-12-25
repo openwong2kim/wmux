@@ -225,15 +225,16 @@ import { viewerVisibilityUpdates } from '../shared/viewerVisibilityBatch';
 import { isTaskState, TERMINAL_STATES, type AgentStatus, type Message, type Task } from '../shared/types';
 import { ProcessMonitor } from './ProcessMonitor';
 import { processHoldsForeground } from './agentForeground';
-import { SHOWN_TEXT_MAX, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
-import { deliveryPresence, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
+import { PASTE_ID_MAX, SHOWN_TEXT_MAX, shownOf, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
+import { deliveryPresence, holdsInputMidTurn, promptGrant, type DeliveryPresenceDeps, type PromptAuthor } from './deliveryPresence';
 import { deliveryFrameOf } from './deliveryComposer';
 import { noteScreenRepairNudge, onUnseenScreenCheckpoint, pauseScreenCheckpoints, releaseScreenRepairLineage, takeScreenCheckpoint } from './screenCheckpoint';
 import { startLoopSaturationMonitor } from './loopSaturation';
 import { repairUnseenScreen } from './screenCheckpointRepair';
 import { AgentProcessTracker, agentProcessExitEvent, type LiveCheck } from './AgentProcessTracker';
 import { CustomAgentNames } from './customAgentNames';
-import { liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
+import { conversationFolder, liveRecoveryHint, markCwdMissing, namedAgentAlive, recordedTurnStillOpen, recordWasMidTurn, screenShowsLiveAgent, sightedRecoveredAgent } from './recoveryHint';
+import { GoneFolders } from './goneFolders';
 import { checkWslAgentRunning, reportedAgentForPane, stopWslAgent, windowsPidAlive, WslPidWatcher } from './wslAgentProcess';
 import { GateFlagFile } from './gateFlagFile';
 import { shouldArmGate } from './approvals/gateArming';
@@ -327,6 +328,7 @@ import { keepOwnWslTranscriptPath, proveWslTranscriptPath, wslTranscriptSharePat
 import { TranscriptProjector } from './transcript/TranscriptProjector';
 import { statTranscript } from './transcript/readTail';
 import { TranscriptActivityWatcher } from './transcript/TranscriptActivityWatcher';
+import { WorkerStepReader } from './transcript/workerSteps';
 import { ToolRefusalTracker } from './transcript/toolRefusals';
 import { ShellPromptWatcher } from './shellPrompt/ShellPromptWatcher';
 import { foregroundTtyWait } from './shellPrompt/foregroundTtyWait';
@@ -335,7 +337,7 @@ import { ApiErrorTurnEnds, stopFailureSignal } from './transcript/apiErrorTurnEn
 import { TeammateWakes, turnEndAt } from './transcript/teammateWake';
 import { TranscriptDiscovery, DISCOVERABLE_AGENT } from './transcript/TranscriptDiscovery';
 import { admitCodexCapture, gateCodexStop } from './transcript/codexCapture';
-import { TURN_TEXT_READERS } from './transcript/codexTurnText';
+import { TURN_TEXT_READERS, turnIdOf } from './transcript/codexTurnText';
 import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, type CodexPaneFacts } from './transcript/codexRolloutByCwd';
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
 import { PushSender } from './push/PushSender';
@@ -357,10 +359,9 @@ import {
   type PushPresenceSuppressionConfig,
 } from './push/presence';
 import { ApprovalRegistry, type PromptScreenMark } from './approvals/ApprovalRegistry';
-import { WorkspaceFactStore, type WorkspaceFactRowInput } from './approvals/workspaceFacts';
 import { MoaPaneRpc, resolveMoaPane } from './web/moaPane';
 import { MoaPromptSync } from './web/moaPrompt';
-import { parseApprovalResolveRequest, parsePlanAnswerRequest, planDetailOnly } from './approvals/resolveRequest';
+import { parsePlanAnswerRequest, planDetailOnly } from './approvals/resolveRequest';
 import { GateBroker } from './approvals/GateBroker';
 import type { DeskAnswer, DeskAnswerKey } from './approvals/deskAnswer';
 import { coerceGate } from './approvals/gateConfig';
@@ -415,6 +416,7 @@ import type { ChatInteractionAnswer } from '../shared/transcript/chatSession';
 import { selfCheckPeerPid } from '../shared/peerPid';
 import { PANE_INPUT_HIGH_WATER, PANE_LOCK_DAEMON_WAIT_MS, PANE_LOCK_MAX_WAIT_MS, PaneDeliveryLocks, admitPaneInput, writeUnderLock } from './paneDeliveryLock';
 import { UnsentPasteHolds, deliverUnderHold } from './unsentPasteHold';
+import { UnsentBoxWatch } from './unsentBoxWatch';
 import { paneFenceOnInRecord } from './web/paneFenceRecord';
 import { socketSendBufferDiagnostics } from './socketSendBuffer';
 import { bindViewerHold } from './viewerHold';
@@ -565,6 +567,11 @@ function shownPasteOf(params: Record<string, unknown>): ShownPaste | undefined {
   if (!shownProbe || shownLines === undefined || shownChars === undefined) return undefined;
   return { shownProbe, shownLines, shownChars, ...(shownText !== undefined ? { shownText } : {}) };
 }
+/** Main's id for the paste (UnsentPaste.pasteId); an older main sends none. */
+function pasteIdOf(params: Record<string, unknown>): string | undefined {
+  const id = params['pasteId'];
+  return typeof id === 'string' && id && id.length <= PASTE_ID_MAX ? id : undefined;
+}
 /** Set where the leases are built: the lease names a pane holds, and the
  *  nudge that tells a resumed pane one of them lapsed while it was paused. */
 let leasePauseHooks: { held: (ptyId: string) => string[]; tellLapsed: (ptyId: string, name: string) => void } | null = null;
@@ -699,6 +706,13 @@ let deliveryPresenceRef: ((id: string, check: DeliveryCheck) => Promise<Delivery
 const paneLocks = new PaneDeliveryLocks({ log: (line) => log('info', line) });
 /** #3393 — panes holding a delivery's paste left unsubmitted (unsentPasteHold.ts); built in registerRpcHandlers. */
 let unsentPasteHolds: UnsentPasteHolds | null = null;
+/** The panes whose input box shows such a paste now, for their chips (unsentBoxWatch.ts). */
+let unsentBoxWatch: UnsentBoxWatch | null = null;
+/** A writer that types its own text (a chat send, the channel wake nudge) left it in the box: no later delivery erases it, as its hold does not say what it was; the pane's chip does. */
+const recordUnsent = (id: string, writer: string, text?: string): void => {
+  unsentPasteHolds?.record(id, writer);
+  if (text) unsentBoxWatch?.start(id, shownOf(text));
+};
 /** Whether a pane holds a draft, the screen consulted (draftScreen.ts). */
 let draftOnScreen: DraftCheck | undefined;
 let headlessDeliveryRef: HeadlessDelivery | null = null;
@@ -902,13 +916,6 @@ let liveActivityPusher: LiveActivityPusher | null = null;
 // sites are always wired (only test/legacy construction paths lack it → 503).
 let channelPhoneApi: ChannelPhoneApi | null = null;
 
-// The press-scope fact table main pushes down (see approvals/workspaceFacts.ts).
-// Module-scoped for the same reason the registry is: the RPC handler writes it,
-// the registry reads it through a closure, and the client-close sweep drops it.
-const workspaceFacts = new WorkspaceFactStore();
-/** The pipe client whose push the current table came from, so the table can be
- *  dropped when that client disconnects rather than outliving its publisher. */
-let workspaceFactsPublisher: string | null = null;
 
 // The Moa (HQ brain) pane main pushes down (see web/moaPane.ts). Module-scoped
 // like the fact table: the RPC handler writes it, the web server and the
@@ -1135,11 +1142,6 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
     notifyGateDropped: (gateId) => {
       gateBroker?.cancel(gateId, 'record-expired');
     },
-    // The workspace-shaped half of the press scope. `null` until main has
-    // pushed a table at all, which is what makes a missing integration report
-    // as `scope-unavailable` instead of looking like a policy refusal.
-    pressScope: (workspaceId) => workspaceFacts.get(workspaceId),
-    hqLane: () => workspaceFacts.hqLane(),
     log: (level, message) => log(level, message),
   });
 }
@@ -1246,6 +1248,7 @@ async function restoreWebServer(sessionManager: DaemonSessionManager): Promise<v
         agentState: (id) => readAgentStateForWeb?.(id),
         // #1342 — resume state for the same route, same lazy indirection.
         resumeState: (id) => readResumeStateForWeb?.(id),
+        beforeResumeStates: () => askConversationFolders(sessionManager.listSessions()),
         // The scrollback scope of GET /api/search.
         sessionText: sessionTextReader(sessionManager),
         // M3 — without this, /pair refuses (503) and nothing can be paired
@@ -1444,6 +1447,17 @@ const recoveredAgentShellIds = new Map<string, AgentSlug>();
 // pill can build `--resume <id>` for the EXACT conversation; cleared when the
 // agent relaunches (live again → no pill).
 const recoveredResumeBindings = new Map<string, ResumeBinding>();
+
+/** Which of the folders the panes' conversations ran in are gone. */
+const goneFolders = new GoneFolders();
+const folderKnown = (dir: string): boolean => !goneFolders.has(dir);
+/** How long a list of the panes waits for answers it does not have yet. */
+const FOLDER_LIST_WAIT_MS = 300;
+/** Asks about those folders again, for markCwdMissing; what a list has to wait for, or null. */
+const askConversationFolders = (sessions: readonly DaemonSession[]): Promise<unknown> | null => goneFolders.ask(
+  sessions.flatMap((s) => [recoveredResumeBindings.get(s.id), s.resumeBinding].flatMap((binding) => (binding && conversationFolder(binding, s)) ?? [])),
+  FOLDER_LIST_WAIT_MS,
+);
 
 // Parallel to recoveredAgentShellIds: panes recovered this boot whose agent was
 // mid-turn when the previous daemon died, read FROM THE PERSISTED session
@@ -3860,6 +3874,9 @@ function registerRpcHandlers(
   // a list finds the verdict ready instead of waiting on a render.
   sessionManager.on('session:idle', (payload: { sessionId: string }) => readRecoveredSighting(payload.sessionId));
 
+  // Before the pipe opens, so that the first list finds the answers.
+  void askConversationFolders(sessionManager.listSessions());
+
   // daemon.listSessions
   pipeServer.onRpc('daemon.listSessions', async (rawParams) => {
     const params = (rawParams ?? {}) as Record<string, unknown>;
@@ -3887,6 +3904,8 @@ function registerRpcHandlers(
         new Promise<void>((resolve) => { setTimeout(resolve, RECOVERED_SIGHTING_LIST_WAIT_MS).unref?.(); }),
       ]);
     }
+    const folderAnswers = askConversationFolders(sessionManager.listSessions());
+    if (folderAnswers) await folderAnswers;
     // X8: join the supervisor's volatile runtime (restart counts, pending
     // backoff) onto supervised sessions — additive field consumed by
     // `wmux list --json` and the sidebar badge.
@@ -3913,7 +3932,7 @@ function registerRpcHandlers(
       // #3049 — `startPending`: a held user shell main starts with its
       // credentials (main's reconnect promotes it, never holds it). On the
       // reply only; the record never carries it, so it is never persisted.
-      const base = { ...s, env: stripCredentialValues(s.env), ...(sessionManager.isStartPending(s.id) ? { startPending: true as const } : {}), ...(recoveredLostCwd.has(s.id) ? { lostCwd: recoveredLostCwd.get(s.id) } : {}) };
+      const base = { ...s, env: stripCredentialValues(s.env), ...(sessionManager.isStartPending(s.id) ? { startPending: true as const } : {}), ...(recoveredLostCwd.has(s.id) ? { lostCwd: recoveredLostCwd.get(s.id) } : {}), ...(unsentBoxWatch?.inBox(s.id) ? { unsentInBox: true as const } : {}) };
       // Capture the durable meta binding before stripping it — reused below to
       // surface a guard-passed binding for LIVE agent panes too, so the per-pane
       // resume affordance (Inspect/pane-header UUID + 복구) works ANY time, not
@@ -4026,7 +4045,7 @@ function registerRpcHandlers(
       // A person-driven pane whose conversation folder is gone says so, instead
       // of the picker in a folder that cannot list that conversation.
       return surfacedBinding
-        ? { ...withAlive, resumeBinding: markCwdMissing(surfacedBinding, s, bindingTranscriptLives, fs.existsSync) }
+        ? { ...withAlive, resumeBinding: markCwdMissing(surfacedBinding, s, bindingTranscriptLives, folderKnown) }
         : withAlive;
     });
 
@@ -4329,6 +4348,7 @@ function registerRpcHandlers(
       agentState: (id) => readAgentStateForWeb?.(id),
       // #1342 — see the restore path.
       resumeState: (id) => readResumeStateForWeb?.(id),
+      beforeResumeStates: () => askConversationFolders(sessionManager.listSessions()),
       // See the restore path.
       sessionText: sessionTextReader(sessionManager),
       // M3 — see the restore path for why the roster is injected at both sites.
@@ -5386,6 +5406,18 @@ function registerRpcHandlers(
   sessionManager.on('session:died', (payload: { id: string }) => paneLocks.dropSession(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => paneLocks.dropSession(payload.id));
   sessionManager.on('session:destroyed', (payload: { id: string }) => { heldAgentStamps.delete(payload.id); heldSessionStarts.delete(payload.id); });
+  unsentBoxWatch = new UnsentBoxWatch({
+    frame: (id) => presenceDeps.frame(id),
+    takesEnter: async (id, shown) => {
+      const presence = await deliveryPresence(presenceDeps, id, undefined, { phase: 'enter', ...shown });
+      return presence.tier !== 'none' && !(holdsInputMidTurn(presence.slug) && presenceDeps.session(id)?.programWorking === true);
+    },
+    mark: (id) => {
+      const managed = sessionManager.getSession(id);
+      return managed && `${managed.ringBuffer.totalBytesWritten} ${treePaused(id)} ${presenceDeps.session(id)?.programWorking === true}`;
+    },
+    onChange: (id, inBox) => pipeServer.broadcast({ type: 'session.unsentPaste', sessionId: id, data: { inBox } }),
+  });
   unsentPasteHolds = new UnsentPasteHolds({
     keyRevision: (id) => sessionManager.getSession(id)?.bridge.getKeyInputRevision(),
     promptSubmittedAt: (id) => hookIngest?.promptSubmittedAt(id),
@@ -5396,6 +5428,7 @@ function registerRpcHandlers(
       eraseLine: (id) => eraseLineIn(id),
       quiet: (id) => sessionManager.getSession(id)?.bridge.isKeyInputQuiet() !== false,
     },
+    watch: unsentBoxWatch,
     log: (line) => log('info', line),
   });
   /** Ctrl+U into the pane, counted like any write; false: no session, or its process tree is paused. */
@@ -5479,7 +5512,7 @@ function registerRpcHandlers(
     if (!token || !paneLocks.holds(id, token, ctx.clientId)) return { ok: false, error: 'not held' };
     // What it looks like stays in memory, to take it back later; it is never logged. An older main sends none.
     const shown = shownPasteOf(params);
-    return { ok: unsentPasteHolds?.report(id, 'main delivery', token, shown, params['onlyCopy'] === true) === true };
+    return { ok: unsentPasteHolds?.report(id, 'main delivery', token, shown, params['onlyCopy'] === true, pasteIdOf(params)) === true };
   });
   // Main's delivery, holding the pane, asks for a paste to be taken back: with `shown…`, the one it just left in the box
   // (its own check found it there); without, the one the pane is held for. `result` is unsentPasteHold.ts's answer.
@@ -5492,7 +5525,7 @@ function registerRpcHandlers(
     // Main may give up on a slow answer and release the pane: no key after that.
     const locked = (): boolean => paneLocks.holds(id, token, ctx.clientId);
     if (!shown) return { ok: true, result: (await unsentPasteHolds.free(id, locked)) ? 'gone' : 'left' };
-    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked, token }) };
+    return { ok: true, result: await unsentPasteHolds.takeBack(id, 'main delivery', shown, { onlyCopy: params['onlyCopy'] === true, locked, token, pasteId: pasteIdOf(params) }) };
   });
 
   // wmux_search_history (history/historySearch.ts): main resolves the
@@ -5846,7 +5879,7 @@ function registerRpcHandlers(
       launchAt: paneAgentLaunchAt,
       sharesFolder: (id) => {
         const cwd = realCwd(id);
-        return sessionManager.listManagedSessions().some((other) => other.meta.id !== id && realCwd(other.meta.id) === cwd && liveHermes(other.meta.id));
+        return sessionManager.listManagedSessions().some((other) => other.meta.id !== id && liveHermes(other.meta.id) && realCwd(other.meta.id) === cwd);
       },
       readScreen: async (id) => {
         // Undimmed, so a dim placeholder in the prompt never reads as typed text. A cell the
@@ -5870,7 +5903,7 @@ function registerRpcHandlers(
         return true;
       },
       paneLock: (id, send) => paneLocks.runLocked(id, 'hermes-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),
-      unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+      unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
       emit: (id, data, clients) => {
         nativeChatBridge?.nudgeQueue(id);
         for (const client of clients) {
@@ -5969,7 +6002,7 @@ function registerRpcHandlers(
       return true;
     },
     paneLock: (id, send) => paneLocks.runLocked(id, 'native-chat', PANE_LOCK_DAEMON_WAIT_MS, afterTakeBack(id, send)),
-    unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+    unsentPaste: { held: (id) => unsentPasteHolds?.held(id) === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
     receipts: chatSendReceipts,
     cancelReceipts: chatCancelReceipts,
     queue: chatQueue,
@@ -6060,6 +6093,14 @@ function registerRpcHandlers(
     const id = typeof params['id'] === 'string' ? params['id'] : '';
     const before = typeof params['before'] === 'number' ? params['before'] : undefined;
     return bridge.snapshot(id, before);
+  });
+
+  // A worker's steps, for the owner's window (shared/workerNow.ts).
+  const workerSteps = new WorkerStepReader();
+  pipeServer.onRpc('daemon.transcript.steps', async (params, ctx) => {
+    if (!firstPartyOnly(ctx.clientId, 'steps')) return null;
+    const file = projector.sentFileBinding(typeof params['id'] === 'string' ? params['id'] : '');
+    return file ? workerSteps.read(file.transcriptPath, file.agent) : null;
   });
 
   pipeServer.onRpc('daemon.transcript.subscribe', async (params, ctx) => {
@@ -6221,7 +6262,7 @@ function registerRpcHandlers(
           // end (matching the hook's turn id when it names one); otherwise the
           // next running edge resumes the same episode.
           hookBridge.noteAgentStatus(data.status, true, questionAt, true, undefined, { source: 'hook', kind: data.signal.kind });
-          const endedAt = confirmedStopAt(projector.snapshot(sessionId)?.events, data.signal.payload?.['turn-id']);
+          const endedAt = confirmedStopAt(projector.snapshot(sessionId)?.events, turnIdOf(data.signal));
           if (endedAt !== undefined) hookBridge.noteTranscriptTurnEnd(endedAt);
           codexStopUnconfirmed = endedAt === undefined;
         } else {
@@ -6558,19 +6599,6 @@ function registerRpcHandlers(
   pipeServer.onRpc('daemon.approvals.list', async () =>
     approvalRegistry?.list() ?? { pending: [], recentlyResolved: [] });
 
-  pipeServer.onRpc('daemon.approvals.resolve', async (params, ctx) => {
-    // Parsing AND the resolver derivation live in approvals/resolveRequest.ts:
-    // `resolver: 'human'` switches the whole press scope off, so it is derived
-    // from this client's first-party classification — a fact the daemon
-    // assigns — and never read from the caller's own params.
-    const request = parseApprovalResolveRequest(params as Record<string, unknown>, {
-      isFirstParty: pipeServer.isFirstParty(ctx.clientId),
-    });
-    if ('ok' in request) return request;
-    if (!approvalRegistry) return { ok: false, reason: 'not-found' };
-    return approvalRegistry.resolve(request);
-  });
-
   // The desktop's answer to Claude's plan dialog and the plan it shows: the
   // first-party client only (see parsePlanAnswerRequest). Every other client
   // keeps answering it in the terminal or from a paired phone.
@@ -6588,12 +6616,6 @@ function registerRpcHandlers(
     return planDetailOnly(id ? approvalRegistry?.terminalPromptDetail(id) ?? null : null);
   });
 
-  // ── Main → daemon workspace facts (approval press scope) ─────────────────
-  // The two facts `decideApprovalPress` needs about a pane's workspace — is it
-  // a WorkTask task workspace, and what is its deck autonomy mode — live in
-  // main. Main pushes the whole table here on every change; until it does, the
-  // store answers "not established" and an automated press is refused as
-  // `scope-unavailable`. See approvals/workspaceFacts.ts.
   // ── Main → daemon bot approvals waiting on the owner (phone push) ─────────
   // The whole table, on every change; see shared/botApprovalPush.ts.
   pipeServer.onRpc('daemon.botApprovals.set', async (params, ctx) => {
@@ -6636,49 +6658,6 @@ function registerRpcHandlers(
     return result;
   });
   pipeServer.onClientClose((clientId) => helpTable.onClientClose(clientId));
-
-  pipeServer.onRpc('daemon.workspaceFacts.set', async (params, ctx) => {
-    // FIRST-PARTY ONLY, and this one is load-bearing rather than hygienic: a
-    // client that could write this table would be choosing which panes an
-    // automated approval may be pressed into — it could mark its own workspace
-    // a delegated task workspace with press on. Same classification the
-    // transcript RPCs use.
-    if (!firstPartyOnly(ctx.clientId, 'daemon.workspaceFacts.set')) {
-      return { ok: false, error: 'daemon.workspaceFacts.set is first-party only' };
-    }
-    const payload = params as { facts?: unknown; seq?: unknown; lane?: unknown };
-    if (!Array.isArray(payload?.facts)) {
-      return { ok: false, error: 'daemon.workspaceFacts.set requires a facts array' };
-    }
-    if (typeof payload.seq !== 'number' || !Number.isFinite(payload.seq)) {
-      return { ok: false, error: 'daemon.workspaceFacts.set requires a numeric seq' };
-    }
-    // One publisher at a time, first-writer-wins while it lives. Last-writer
-    // -wins would let a second first-party client take the slot and then, on
-    // ITS disconnect, drop a table the real main is still maintaining.
-    if (workspaceFactsPublisher !== null && workspaceFactsPublisher !== ctx.clientId) {
-      log(
-        'warn',
-        `[approvals] refused a workspace fact push from ${ctx.clientId}: ` +
-          `${workspaceFactsPublisher} is already the publisher`,
-      );
-      return { ok: false, error: 'another client is already publishing the workspace fact table' };
-    }
-    const result = workspaceFacts.replace(
-      payload.facts as WorkspaceFactRowInput[],
-      payload.seq,
-      payload.lane,
-    );
-    if (!result.ok) {
-      // A push that lost a race. Not an error the caller must handle — the
-      // newer table it raced is already in place.
-      return { ok: true, applied: false, reason: result.reason, seq: result.seq };
-    }
-    // Remembered so the table is dropped when its publisher goes away: a row
-    // main is no longer maintaining must not keep authorizing presses.
-    workspaceFactsPublisher = ctx.clientId;
-    return { ok: true, applied: true, accepted: result.accepted, seq: result.seq };
-  });
 
   // ── Main → daemon Moa pane (phone access to the HQ brain) ────────────────
   // Which daemon session is the Moa (HQ brain) pane, while Moa is on and its
@@ -6826,7 +6805,7 @@ function registerRpcHandlers(
     // A gone folder is marked as for pty.list, so the host never calls a stale
     // pane cwd that still names it a match (resumeInfoOf).
     const binding = durable && bindingTranscriptLives(durable)
-      ? markCwdMissing(durable, managed.meta, bindingTranscriptLives, fs.existsSync)
+      ? markCwdMissing(durable, managed.meta, bindingTranscriptLives, folderKnown)
       : undefined;
     const commandRunning = managed.promptLog.commandRunningIfKnown();
     // Same three-state derivation as pty.list: an exec unit IS its agent
@@ -6942,6 +6921,9 @@ function registerRpcHandlers(
       // #3393 — additive: the input box holds a delivery's paste left
       // unsubmitted (unsentPasteHold.ts), with its clears applied now.
       unsentPasteHeld: unsentPasteHolds?.held(id) === true,
+      // Additive: which of main's pastes that is, which ones were erased from the box since, by any delivery, and which
+      // the person submitted or cleared.
+      unsentPasteIds: { ...(unsentPasteHolds?.pasteIds(id) ?? { erased: [] }), ...unsentBoxWatch?.pasteIds(id) },
     };
   }
   // Deliveries wait for a verified agent process (deliveryPresence.ts): what
@@ -11196,14 +11178,6 @@ async function main(): Promise<void> {
     }
     desktopPresence.forget(clientId);
     deferredPush.onPresenceChanged();
-    // The press-scope table belongs to the main process that published it. Once
-    // that client is gone nobody is maintaining it, so it stops being evidence
-    // — an automated press falls back to `scope-unavailable` rather than being
-    // authorized by a row that may already be wrong.
-    if (workspaceFactsPublisher !== null && workspaceFactsPublisher === clientId) {
-      workspaceFacts.clear();
-      workspaceFactsPublisher = null;
-    }
     // Same for the Moa pane: nobody is vouching for it any more, so the phone
     // loses it until a main process publishes again.
     moaPaneRpc?.onClientClose(clientId);
@@ -11610,7 +11584,7 @@ async function main(): Promise<void> {
       return () => paneLocks.release(id, token);
     },
     // #3393 — a pane holding an earlier paste left unsubmitted gets no nudge; a nudge left in the box records one.
-    unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: (id, writer) => { unsentPasteHolds?.record(id, writer); } },
+    unsentPaste: { held: (id) => unsentPasteHolds?.heldFor(id, 'channel wake nudge') === true, wrote: (id) => unsentPasteHolds?.wrote(id), record: recordUnsent },
     unreadFor: (ws) => channelService.unreadFor(ws),
     // A nudge that never landed must not leave the message it announced sitting
     // at 'pending' forever — the push half used to drop that outcome on the

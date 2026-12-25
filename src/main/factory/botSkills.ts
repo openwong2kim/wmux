@@ -45,11 +45,13 @@ import {
   skillVersionNewer,
   workerSkillDirName,
   type BotSkillView,
+  type SkillFrontmatter,
   type SkillIndexEntry,
   type SkillReferenceInput,
   type SkillState,
   type SkillText,
 } from '../../shared/botSkill';
+import { hasHiddenText } from '../../shared/botTextScan';
 import { parseSkillFrontmatter, serializeSkillFrontmatter, workerSkillFile } from './skillFrontmatter';
 
 /** Main's record of every bot's skills, under `<wmuxDir>/factory/`. */
@@ -98,8 +100,14 @@ interface SkillMeta {
   updatedAt: number;
 }
 
+/** What the owner's window knows of a text it approves. */
+export interface SkillTextFrom {
+  from?: 'own' | 'outside' | 'unknown';
+  whole?: true;
+}
+
 /** One version's files, as written and hashed. */
-interface SkillFiles {
+export interface SkillFiles {
   content: string;
   references: SkillReferenceInput[];
 }
@@ -149,11 +157,50 @@ export function skillHash(files: SkillFiles): string {
   return createHash('sha256').update(JSON.stringify({ v: 1, content: files.content, references })).digest('hex');
 }
 
-/** Characters a skill's text never holds: C0 and C1 controls (tab and
- *  newline are text) and the bidirectional overrides and isolates, so the
- *  card shows the text as it reads. */
-// eslint-disable-next-line no-control-regex
-const SKILL_CONTROL_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/;
+/** What Claude Code fills in as it loads a skill: its arguments and its own
+ *  values. Each may turn out empty, or a space. */
+const SKILL_PLACEHOLDER_RE = /\$(?:ARGUMENTS(?:\[[^\]\n]{0,64}\])?|\d+|\{[^}\n]{0,64}\})/g;
+/** Stands for one filled-in value below. */
+const FILLED = '\uE000';
+
+/** Claude Code's inline command syntax: a command it runs as it loads a
+ *  skill, before any tool call. It counts at the start of a line or after a
+ *  space, so code that ends in an exclamation mark is none. */
+const SKILL_COMMAND_RE = /(?<![^\s\uE000])!\uE000*`|(?:`\uE000*`\uE000*`|~\uE000*~\uE000*~)(?:[^\S\n]|\uE000)*!/;
+
+/** Whether text holds an inline command, whatever its placeholders are filled
+ *  with. One written around another is read again once that one is gone; text
+ *  that nests them deeper than any real one counts as holding one. Pure. */
+function holdsCommand(text: string): boolean {
+  let cur = text.replaceAll(FILLED, '');
+  for (let i = 0; i < 8; i += 1) {
+    if (SKILL_COMMAND_RE.test(cur.replace(SKILL_PLACEHOLDER_RE, FILLED))) return true;
+    const next = cur.replace(SKILL_PLACEHOLDER_RE, '');
+    if (next === cur) return false;
+    cur = next;
+  }
+  return true;
+}
+
+/** Whether a skill's files hold an inline command: as written, and as a
+ *  worker's copy has them (workerSkillFile). Pure. */
+export function skillHoldsCommand(files: SkillFiles): boolean {
+  return [files.content, workerSkillFile(files.content) ?? '', ...files.references.map((r) => r.content)].some(holdsCommand);
+}
+
+/** Why a skill's text is not taken, whichever way it came in and again when
+ *  the owner approves it; null when it is. Pure. */
+export function skillTextProblem(files: SkillFiles): string | null {
+  // The description as it reads too: its text may write a character another way.
+  const fm = parseSkillFrontmatter(files.content);
+  for (const f of [{ name: SKILL_FILE, content: files.content }, { name: SKILL_FILE, content: fm.ok ? fm.frontmatter.description : '' }, ...files.references]) {
+    // A carriage return is no line end here.
+    if (f.content.includes('\r') || hasHiddenText(f.content)) return `${f.name} is plain text: no control or invisible characters other than tab and newline (use \\n line ends)`;
+  }
+  return skillHoldsCommand(files)
+    ? 'a skill holds no inline command (an exclamation mark before a backtick, or a code block opened with one); write the command as plain text or in an ordinary code block'
+    : null;
+}
 
 /** Remove a folder this store made; a failure leaves a dot-folder that never loads. */
 function removeQuietly(dir: string | null): void {
@@ -275,18 +322,30 @@ export function skillFilesDiff(before: SkillFiles | null, after: SkillFiles): st
   return parts.join('\n');
 }
 
+/** The first of a skill's files that holds a stored key's value, its
+ *  description as it reads included, or null. Front matter that does not
+ *  parse cannot be checked: it counts as holding one. */
+export function storedKeyIn(files: SkillFiles): string | null {
+  const fm = parseSkillFrontmatter(files.content);
+  if (!fm.ok) return SKILL_FILE;
+  return [{ name: SKILL_FILE, content: files.content }, { name: SKILL_FILE, content: fm.frontmatter.description }, ...files.references]
+    .find((f) => redactStoredSecrets(f.content) !== f.content)?.name ?? null;
+}
+
 /** A proposal's files, checked: the front matter (its name is the skill's),
- *  the size limits, the reference names, and no stored secret's value in
- *  them (the secrets held now). */
-export function validateSkillProposal(name: unknown, content: unknown, references: unknown): { ok: true; files: SkillFiles; version: string; description: string } | SkillRefusal {
+ *  the size limits, the reference names, their text (skillTextProblem), and
+ *  no stored secret's value in them (the secrets held now). `command`: it is
+ *  refused, within its limits, and holds an inline command. */
+export function validateSkillProposal(name: unknown, content: unknown, references: unknown): { ok: true; files: SkillFiles; version: string; description: string } | (SkillRefusal & { command?: true }) {
   if (typeof name !== 'string' || !SKILL_NAME_RE.test(name)) return refuse('invalid', 'name is a lowercase slug (a-z, 0-9, -), at most 64 characters');
   if (typeof content !== 'string' || content.length === 0) return refuse('invalid', 'content is the whole SKILL.md');
   if (Buffer.byteLength(content, 'utf8') > SKILL_LIMITS.BODY_MAX) return refuse('invalid', `SKILL.md is at most ${SKILL_LIMITS.BODY_MAX} bytes`);
   if (redactStoredSecrets(content) !== content) return refuse('invalid', 'SKILL.md holds the value of a stored secret; refer to the secret by its name instead');
-  if (SKILL_CONTROL_RE.test(content)) return refuse('invalid', 'SKILL.md is plain text: no control characters other than tab and newline (use \\n line ends)');
   const fm = parseSkillFrontmatter(content);
   if (!fm.ok) return refuse('invalid', fm.error);
   if (fm.frontmatter.name !== name) return refuse('invalid', `the front matter's name (${fm.frontmatter.name}) is not ${name}`);
+  // As it is read: its text may write a character of the value another way.
+  if (redactStoredSecrets(fm.frontmatter.description) !== fm.frontmatter.description) return refuse('invalid', 'the description holds the value of a stored secret; refer to the secret by its name instead');
   if (!fm.body.trim()) return refuse('invalid', 'SKILL.md needs the procedure after its front matter');
   const refs: SkillReferenceInput[] = [];
   if (references !== undefined) {
@@ -300,7 +359,6 @@ export function validateSkillProposal(name: unknown, content: unknown, reference
       }
       if (typeof ref.content !== 'string') return refuse('invalid', `reference ${ref.name} needs its content`);
       if (redactStoredSecrets(ref.content) !== ref.content) return refuse('invalid', `reference ${ref.name} holds the value of a stored secret; refer to the secret by its name instead`);
-      if (SKILL_CONTROL_RE.test(ref.content)) return refuse('invalid', `reference ${ref.name} is plain text: no control characters other than tab and newline`);
       const bytes = Buffer.byteLength(ref.content, 'utf8');
       if (bytes > SKILL_LIMITS.REFERENCE_MAX) return refuse('invalid', `reference ${ref.name} is over ${SKILL_LIMITS.REFERENCE_MAX} bytes`);
       total += bytes;
@@ -309,7 +367,10 @@ export function validateSkillProposal(name: unknown, content: unknown, reference
     }
     if (total > SKILL_LIMITS.REFERENCES_TOTAL_MAX) return refuse('invalid', `the references together are at most ${SKILL_LIMITS.REFERENCES_TOTAL_MAX} bytes`);
   }
-  return { ok: true, files: { content, references: refs }, version: fm.frontmatter.version, description: fm.frontmatter.description };
+  const files: SkillFiles = { content, references: refs };
+  const problem = skillTextProblem(files);
+  if (problem) return { ...refuse('invalid', problem), ...(skillHoldsCommand(files) ? { command: true as const } : {}) };
+  return { ok: true, files, version: fm.frontmatter.version, description: fm.frontmatter.description };
 }
 
 function isMeta(v: unknown, name: string): v is SkillMeta {
@@ -374,7 +435,20 @@ export class BotSkillStore {
 
   /** Throws when main's record file exists but cannot be read (the skills
    *  module then stays off rather than guess). */
-  constructor(private readonly opts: { wmuxDir: string; now?: () => number; writeRecord?: (file: string, data: unknown) => void }) {
+  constructor(private readonly opts: {
+    wmuxDir: string; now?: () => number; writeRecord?: (file: string, data: unknown) => void;
+    /** Where the approved version an approve replaces is kept (skillReviews.ts). */
+    earlier?: { keep(botId: string, e: { name: string; hash: string; version: string; at: number; replacedBy: string; files: SkillFiles }): boolean; drop(botId: string, name: string): void };
+    /** A version was approved in place of `before` (its hash): where its text
+     *  came from is noted (skillReviews.ts SkillOriginStore). `from`: known
+     *  by the window; `whole`: a text of its own, no change of `before`. */
+    approved?: (e: { botId: string; name: string; hash: string; before: string | null } & SkillTextFrom) => void;
+    /** A proposal of `name` was written, approved on its card, or the skill
+     *  archived: a long one waiting elsewhere is no longer the newest. */
+    superseded?: (botId: string, name: string) => void;
+    /** A deleted bot's skills went: what else is kept of them goes too. */
+    removed?: (botId: string) => void;
+  }) {
     this.now = opts.now ?? Date.now;
     this.file = path.join(opts.wmuxDir, 'factory', BOT_SKILLS_FILENAME);
     assertNotLiveWmuxPath(this.file);
@@ -546,12 +620,17 @@ export class BotSkillStore {
   /** Write a version into a fresh folder under `dir` (never through what is there). */
   private writeFresh(dir: string, files: SkillFiles): string {
     const tmp = fs.mkdtempSync(path.join(dir, '.tmp-'));
-    fs.writeFileSync(path.join(tmp, SKILL_FILE), files.content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    if (files.references.length > 0) {
-      fs.mkdirSync(path.join(tmp, REFERENCES_DIR), { mode: 0o700 });
-      for (const r of files.references) {
-        fs.writeFileSync(path.join(tmp, REFERENCES_DIR, r.name), r.content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    try {
+      fs.writeFileSync(path.join(tmp, SKILL_FILE), files.content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      if (files.references.length > 0) {
+        fs.mkdirSync(path.join(tmp, REFERENCES_DIR), { mode: 0o700 });
+        for (const r of files.references) {
+          fs.writeFileSync(path.join(tmp, REFERENCES_DIR, r.name), r.content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        }
       }
+    } catch (err) {
+      removeQuietly(tmp);
+      throw err;
     }
     return tmp;
   }
@@ -564,21 +643,35 @@ export class BotSkillStore {
 
   /** The bot's skills, by name. An approved skill whose files on disk are
    *  not the approved version is `changed`; one unused for a while is
-   *  `stale` (skillIsStale). Never throws. */
+   *  `stale` (skillIsStale); one that holds a stored key's value is
+   *  `holdsKey`; one its workers get no copy of is `notForWorkers`. Never
+   *  throws. */
   list(botId: string): BotSkillView[] {
     if (typeof botId !== 'string' || !BOT_ID_RE.test(botId)) return [];
     const now = this.now();
     return this.names(botId).map((name) => {
       const rec = this.record(botId, name) as SkillMeta;
-      const changed = rec.state === 'approved' && !this.verified(botId, name, rec);
-      return view(rec, changed, now);
+      const loaded = this.verified(botId, name, rec);
+      return {
+        ...view(rec, rec.state === 'approved' && !loaded, now),
+        ...(loaded && storedKeyIn(loaded.files) ? { holdsKey: true as const } : {}),
+        ...(loaded && skillHoldsCommand(loaded.files) ? { notForWorkers: true as const } : {}),
+      };
+    });
+  }
+
+  /** Its approved skills, from the records alone: no file is read. */
+  overview(botId: string): Array<{ name: string; version: string; hash: string }> {
+    return this.names(botId).flatMap((name) => {
+      const rec = this.record(botId, name);
+      return rec?.state === 'approved' && rec.approved ? [{ name, version: rec.approved.version, hash: rec.approved.hash }] : [];
     });
   }
 
   /** What a wake lists: each approved skill whose files are the approved
    *  version, with the description from those files. */
   index(botId: string): SkillIndexEntry[] {
-    return this.verifiedAll(botId).map((s) => ({ name: s.name, description: s.description }));
+    return this.verifiedAll(botId).map((s) => ({ name: s.name, description: s.description, ...(skillHoldsCommand(s.files) ? { notForWorkers: true as const } : {}) }));
   }
 
   private verifiedAll(botId: string): Array<VerifiedSkill & { name: string }> {
@@ -694,7 +787,7 @@ export class BotSkillStore {
    *  posts its approval card first and writes it only once the card is up,
    *  so a refused card leaves the proposal waiting before it as it was.
    *  `duplicate` when the same proposal already waits on disk. */
-  prepareProposal(botId: string, raw: { name?: unknown; content?: unknown; references?: unknown; reason?: unknown }): PreparedProposal | SkillRefusal {
+  prepareProposal(botId: string, raw: { name?: unknown; content?: unknown; references?: unknown; reason?: unknown }, opts: { long?: boolean } = {}): PreparedProposal | SkillRefusal {
     const checked = validateSkillProposal(raw.name, raw.content, raw.references);
     if (!checked.ok) return checked;
     const name = raw.name as string;
@@ -716,7 +809,7 @@ export class BotSkillStore {
     const diff = meta?.state === 'approved' && !baseline
       ? `@@ the approved version on disk is not the one approved; the whole proposal is shown\n${shown}`
       : shown;
-    if (diff.length > SKILL_LIMITS.DIFF_MAX) {
+    if (diff.length > SKILL_LIMITS.DIFF_MAX && !opts.long) {
       return refuse('too_large', `the change is ${diff.length} characters and the owner's card shows at most ${SKILL_LIMITS.DIFF_MAX}, all of it; propose a shorter skill or a smaller change (split a long one into two skills)`);
     }
     const changed = meta?.state === 'approved' && !baseline;
@@ -788,6 +881,7 @@ export class BotSkillStore {
       return refuse('write_failed', `skill ${name} could not be recorded`);
     }
     if (setAside) removeQuietly(aside);
+    this.opts.superseded?.(botId, name);
     return {
       ok: true, skill: view(next, changed), hash, version: prep.version, description: prep.description, update: prep.update, diff: prep.diff,
       ...(meta?.proposed?.approvalId ? { replacedApprovalId: meta.proposed.approvalId } : {}),
@@ -818,6 +912,7 @@ export class BotSkillStore {
       root = null;
     }
     if (root && lstatOrNull(root)?.isDirectory()) fs.rmSync(root, { recursive: true, force: true });
+    this.opts.removed?.(botId);
     return true;
   }
 
@@ -831,6 +926,35 @@ export class BotSkillStore {
       }
     }
     return out;
+  }
+
+  /** At start, once the stored keys are known: a proposed/ folder no record
+   *  names (its move to denied/ failed, or a stop came before its record) is
+   *  shelved now. Returns how many. */
+  shelveLeftovers(): number {
+    let n = 0;
+    const bots = path.join(this.opts.wmuxDir, 'factory', 'bots');
+    const names = (dir: string): string[] => {
+      try {
+        return fs.readdirSync(dir);
+      } catch {
+        return [];
+      }
+    };
+    for (const botId of names(bots).filter((b) => BOT_ID_RE.test(b))) {
+      for (const name of names(path.join(bots, botId, 'skills'))) {
+        const d = this.skillDir(botId, name, false);
+        if (!('dir' in d) || this.record(botId, name)?.proposed || !lstatOrNull(path.join(d.dir, PROPOSED_DIR))) continue;
+        const files = this.readVersion(path.join(d.dir, PROPOSED_DIR));
+        try {
+          this.shelveProposal(d.dir, files ? skillHash(files) : 'unread');
+          n += 1;
+        } catch {
+          /* tried again at the next start */
+        }
+      }
+    }
+    return n;
   }
 
   /** The proposal `hash` now has its approval card. */
@@ -853,6 +977,67 @@ export class BotSkillStore {
     if (!files || skillHash(files) !== hash) return refuse('stale', `the proposal of ${name} on disk is not the one on the card`);
     const fm = parseSkillFrontmatter(files.content);
     if (!fm.ok || fm.frontmatter.name !== name) return refuse('stale', `the proposal of ${name} on disk is not the one on the card`);
+    // Checked when it was proposed, and again here: a key may have been stored since.
+    const keyIn = storedKeyIn(files);
+    if (keyIn) return refuse('invalid', `${keyIn} holds the value of a stored key; ask the bot to propose the skill again with the key's name instead`);
+    const problem = skillTextProblem(files);
+    if (problem) return refuse('invalid', `${problem}; ask the bot to propose the skill again`);
+    const res = this.putApproved(d.dir, botId, name, files, hash, fm.frontmatter, meta);
+    if (res.ok) this.opts.superseded?.(botId, name);
+    return res;
+  }
+
+  /** What `botId` has of `name` now, for the owner's window: the hash of the
+   *  version they approved last (null: none, or archived), that version, and
+   *  the version of a proposal waiting on a card. */
+  held(botId: string, name: string): { hash: string | null; version?: string; changed?: true; waits?: { hash: string; version: string } } {
+    const rec = BOT_ID_RE.test(botId) && SKILL_NAME_RE.test(name) ? this.record(botId, name) : null;
+    const waits = rec?.proposed ? { waits: { hash: rec.proposed.hash, version: rec.proposed.version } } : {};
+    if (rec?.state !== 'approved' || !rec.approved) return { hash: null, ...waits };
+    return { ...waits, hash: rec.approved.hash, version: rec.approved.version, ...(this.verified(botId, name, rec) ? {} : { changed: true as const }) };
+  }
+
+  /** The version of `name` the owner approved last, archived since or not. */
+  lastApproved(botId: string, name: string): string | null {
+    return this.record(botId, name)?.approved?.hash ?? null;
+  }
+
+  /** The approved text of one skill as it loads, or null. */
+  approvedText(botId: string, name: string): { files: SkillFiles; hash: string; version: string; description: string } | null {
+    const rec = BOT_ID_RE.test(botId) && SKILL_NAME_RE.test(name) ? this.record(botId, name) : null;
+    const v = this.verified(botId, name, rec);
+    return v && rec?.approved ? { ...v, hash: rec.approved.hash } : null;
+  }
+
+  /** The owner approved `files` for this bot in the window that showed them
+   *  (skillReviews.ts), while the bot had version `base` of it. Everything a
+   *  proposal is checked for is checked again; the version may be an older
+   *  one. A proposal of that name waiting on a card is taken back
+   *  (`replacedApprovalId`: its card is moot). */
+  approveText(botId: string, name: string, files: SkillFiles, hash: string, base: string | null, from: SkillTextFrom = {}): { ok: true; skill: BotSkillView; replacedApprovalId?: string } | SkillRefusal {
+    const checked = validateSkillProposal(name, files.content, files.references);
+    if (!checked.ok) return checked;
+    if (skillHash(checked.files) !== hash) return refuse('stale', `the text of ${name} is not the one shown`);
+    const fm = parseSkillFrontmatter(checked.files.content);
+    if (!fm.ok) return refuse('invalid', fm.error);
+    if (this.held(botId, name).hash !== base) return refuse('stale', `${name} changed on this bot since the window opened; open it again`);
+    const meta = this.record(botId, name);
+    if (!meta && this.names(botId).length >= SKILL_LIMITS.PER_BOT) return refuse('too_many', `a bot keeps at most ${SKILL_LIMITS.PER_BOT} skills; archive does not free a place`);
+    const d = this.skillDir(botId, name, true);
+    if (!('dir' in d)) return d;
+    const res = this.putApproved(d.dir, botId, name, checked.files, hash, fm.frontmatter, meta, from);
+    return res.ok && meta?.proposed?.approvalId ? { ...res, replacedApprovalId: meta.proposed.approvalId } : res;
+  }
+
+  /** Write `files` as the approved version of `name` and record its hash: the
+   *  one place approved files are written. The version it replaces, when it is
+   *  still the one approved, is kept for a step back. */
+  private putApproved(dir: string, botId: string, name: string, files: SkillFiles, hash: string, front: SkillFrontmatter, meta: SkillMeta | null, from: SkillTextFrom = {}): { ok: true; skill: BotSkillView } | SkillRefusal {
+    const d = { dir };
+    const proposedDir = path.join(dir, PROPOSED_DIR);
+    const replaces = meta?.approved && meta.approved.hash !== hash ? meta.approved : null;
+    // An archived one too: it is the version the bot had last.
+    const before = replaces ? this.verified(botId, name, { ...(meta as SkillMeta), state: 'approved' }) : null;
     const live = path.join(d.dir, SKILL_FILE);
     const liveRefs = path.join(d.dir, REFERENCES_DIR);
     let tmp: string | null = null;
@@ -882,6 +1067,8 @@ export class BotSkillStore {
     try {
       // The approved SKILL.md and references/ are written from the bytes
       // just hashed, never moved from proposed/.
+      // A bot given this skill has no folder for it yet.
+      if (!lstatOrNull(d.dir)) fs.mkdirSync(d.dir, { mode: 0o700 });
       tmp = this.writeFresh(d.dir, files);
       backup = fs.mkdtempSync(path.join(d.dir, '.bak-'));
       for (const n of [SKILL_FILE, REFERENCES_DIR]) {
@@ -903,15 +1090,18 @@ export class BotSkillStore {
     const at = this.now();
     const next: SkillMeta = {
       version: 1, name, state: 'approved',
-      approved: { hash, version: fm.frontmatter.version, description: fm.frontmatter.description, at },
+      approved: { hash, version: front.version, description: front.description, at },
       ...usage(meta),
-      createdAt: meta.createdAt, updatedAt: at,
+      createdAt: meta?.createdAt ?? at, updatedAt: at,
     };
     removeQuietly(tmp);
     if (!this.commit(botId, name, next)) {
       restore();
       return refuse('write_failed', `skill ${name} could not be recorded as approved`);
     }
+    if (replaces && !(before && this.opts.earlier?.keep(botId, { name, hash: replaces.hash, version: before.version, at: replaces.at, replacedBy: hash, files: before.files }))) this.opts.earlier?.drop(botId, name);
+    // After `keep`, which asks for the mark of the one replaced.
+    this.opts.approved?.({ botId, name, hash, before: replaces?.hash ?? null, ...from });
     // Leftovers never load: the record names the approved hash.
     removeQuietly(backup);
     removeQuietly(proposedDir);
@@ -947,6 +1137,7 @@ export class BotSkillStore {
     const next: SkillMeta = { ...meta, state: 'archived', updatedAt: this.now() };
     delete next.proposed;
     if (!this.commit(botId, skill, next)) return refuse('write_failed', `skill ${skill} could not be archived`);
+    this.opts.superseded?.(botId, skill);
     try {
       if (meta.proposed) this.shelveProposal(d.dir, meta.proposed.hash);
     } catch {
@@ -955,7 +1146,9 @@ export class BotSkillStore {
     return { ok: true, skill: view(next, false), ...(meta.proposed?.approvalId ? { approvalId: meta.proposed.approvalId } : {}) };
   }
 
-  /** proposed/ → denied/<hash>/, keeping the newest DENIED_KEEP. */
+  /** proposed/ → denied/<hash>/, keeping the newest DENIED_KEEP. One that
+   *  holds a stored key's value is kept with the key's name in its place, or
+   *  not at all when it cannot be written so, or cannot be read. */
   private shelveProposal(dir: string, hash: string): void {
     const proposedDir = path.join(dir, PROPOSED_DIR);
     const st = lstatOrNull(proposedDir);
@@ -970,7 +1163,25 @@ export class BotSkillStore {
     fs.mkdirSync(deniedRoot, { recursive: true, mode: 0o700 });
     const target = path.join(deniedRoot, hash.slice(0, 16));
     fs.rmSync(target, { recursive: true, force: true });
-    fs.renameSync(proposedDir, target);
+    const files = this.readVersion(proposedDir);
+    if (!files) {
+      fs.rmSync(proposedDir, { recursive: true, force: true });
+    } else if (storedKeyIn(files)) {
+      const masked: SkillFiles = { content: redactStoredSecrets(files.content), references: files.references.map((f) => ({ name: f.name, content: redactStoredSecrets(f.content) })) };
+      let tmp: string | null = null;
+      try {
+        if (!storedKeyIn(masked)) {
+          tmp = this.writeFresh(dir, masked);
+          fs.renameSync(tmp, target);
+          tmp = null;
+        }
+      } finally {
+        removeQuietly(tmp);
+        fs.rmSync(proposedDir, { recursive: true, force: true });
+      }
+    } else {
+      fs.renameSync(proposedDir, target);
+    }
     const kept = fs.readdirSync(deniedRoot)
       .map((n) => ({ n, at: lstatOrNull(path.join(deniedRoot, n))?.mtimeMs ?? 0 }))
       .sort((a, b) => b.at - a.at);
@@ -989,7 +1200,8 @@ export type SkillGitRun = (args: string[], cwd: string) => Promise<{ code: numbe
  *  the worktree's `info/exclude` (`git rev-parse --git-path`, the common
  *  one for a linked worktree) so they are never committed. Nothing is copied
  *  when the exclude cannot be written, and a folder already there (one the
- *  repository holds) is left alone. Once copied, every file is checked with
+ *  repository holds) is left alone, as is a skill that holds an inline
+ *  command. Once copied, every file is checked with
  *  `git check-ignore`: when the repository's own ignore rules would let any
  *  of them into git, the files and folders this call wrote are removed again
  *  and it throws. Returns the names copied. */
@@ -1038,7 +1250,7 @@ export async function installWorkerSkills(
       // Never the bytes as written: the front matter Claude Code reads is
       // written again from the parsed fields.
       const text = workerSkillFile(s.files.content);
-      if (text === null || lstatOrNull(target)) continue;
+      if (text === null || skillHoldsCommand(s.files) || lstatOrNull(target)) continue;
       mkdir(target);
       write(path.join(target, SKILL_FILE), text);
       if (s.files.references.length > 0) {

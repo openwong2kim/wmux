@@ -19,6 +19,8 @@
 
 import type { BotImportedFrom } from './botImportApps';
 import type { BotAskers } from './botAskers';
+import type { BotBrowserSettings } from './botBrowser';
+import type { ConnectedFolder } from './botConnectedFolder';
 import type { GoogleRule } from './googleTriggers';
 import type { AgentId } from './agentSetup';
 import type { FactFilter, FactKind } from './facts';
@@ -171,6 +173,14 @@ export function isHermesEngine(engine: BotEngine | undefined): boolean {
   return engine?.kind === 'acp' && engine.preset === 'hermes';
 }
 
+/** A bot on wmux's Hermes whose web use marks its conversation (BotProfile.web
+ *  set: every new one, and one whose owner asked for it). Its engine goes to
+ *  the web without asking wmux, so a signed-in task's data stays out of it
+ *  (main/factory/webApart.ts). Pure. */
+export function botWebApart(bot: { engine: BotEngine; web?: boolean } | null | undefined): boolean {
+  return !!bot && bot.web === true && isHermesEngine(bot.engine) && !isOwnHermesEngine(bot.engine);
+}
+
 /** The agent CLI the default engine runs (claude-sdk spawns Claude Code): a
  *  new bot's turns need this agent ready. */
 export const DEFAULT_BOT_ENGINE_AGENT: AgentId = 'claude';
@@ -274,6 +284,14 @@ export interface BotProfile {
    *  the folder was picked (shared/originPin.ts); a task with no pin of its
    *  own is held to it. */
   repo?: { repoKey: string; repoPath: string; originPin?: string };
+  /** The bot's work folder, where the files it writes for the owner are: made
+   *  and set by main alone (factory/botWorkFolder.ts). It is this computer's
+   *  and never goes into an exported bot. Absent: none was needed yet. */
+  folder?: { path: string };
+  /** Folders of the owner's the bot reads (shared/botConnectedFolder.ts), at
+   *  most CONNECTED_FOLDERS_MAX: set by the owner's own window alone, and like
+   *  `folder` this computer's, never in an exported bot. */
+  connected?: ConnectedFolder[];
   /** The owner's picture for the bot: a `data:image/png;base64,` URL of a
    *  square PNG at most BOT_AVATAR_PX wide, written only by main. Absent =
    *  the UI draws the name's initials. */
@@ -314,6 +332,14 @@ export interface BotProfile {
    *  so a build without it keeps the bot. Set by the owner only (bot.update);
    *  hidden from bots. */
   askers?: BotAskers;
+  /** Whether its workers may use the browser, and which one (botBrowser.ts);
+   *  absent: off. Its own field, so a build without it keeps the bot. Set by
+   *  the owner only (bot.update). */
+  browser?: BotBrowserSettings;
+  /** It may search the web in its own turns (main/factory/botWeb.ts; a
+   *  Claude bot's). Absent: no. Its own field, so a build without it keeps
+   *  the bot. Set by the owner only (bot.update); hidden from bots. */
+  web?: true;
   createdAt: number;
   updatedAt: number;
 }
@@ -414,8 +440,9 @@ export interface BotBinding { workspaceId: string; botId: string; role: BotRole;
 
 /** A bot token's narrowed surface. `room-post`: a bot on My Hermes (the
  *  owner's own Hermes) holds one wmux tool, `room_post`; RpcRouter refuses
- *  every other method for its token. Absent: the shared bot surface. */
-export type BotSurfaceNarrowing = 'room-post';
+ *  every other method for its token. `no-web`: a Hermes bot wmux runs, which
+ *  has web tools of its own: all but `web_read`. Absent: the shared surface. */
+export type BotSurfaceNarrowing = 'room-post' | 'no-web';
 
 const BINDING_WORKSPACE_RE = /^[A-Za-z0-9._-]{1,80}$/;
 
@@ -442,6 +469,15 @@ export interface BotStatus {
    *  or `general`), so a busy line shows in that conversation only. */
   currentTurn?: { wakeId: string; startedAt: number; threadId?: string };
   queueDepth: number;
+  /** The owner's messages waiting for the running turn to end, in the order
+   *  they run: each one's thread, and how many wakes run before it. Absent:
+   *  none, or stopping the turn would not start them (the bot is paused, or
+   *  on My Hermes, where a stopped turn may still run). Not told to bots. */
+  ownerMessages?: { threadId?: string; ahead: number; /** The running turn can take it now (bot.addNow). */ addable?: true }[];
+  /** The owner's messages added to a turn (bot.addNow), by room card:
+   *  written into it, taken in, or come too late and waiting to run. Not
+   *  told to bots. */
+  addedMessages?: { cardId: string; state: 'adding' | 'added' | 'next' }[];
   /** turnsHour is null when the bot has no hourly cap. `workerSlots`: the
    *  workers the bot may start now under its own cap, `factoryWorkerSlots`:
    *  under the factory-wide one (every bot's workers counted). A full slot is
@@ -514,7 +550,7 @@ export interface BotStatusUsage {
 
 export const BOT_RPC = {
   list: 'bot.list', create: 'bot.create', update: 'bot.update', remove: 'bot.remove',
-  status: 'bot.status', wake: 'bot.wake', park: 'bot.park', resume: 'bot.resume', interrupt: 'bot.interrupt',
+  status: 'bot.status', wake: 'bot.wake', park: 'bot.park', resume: 'bot.resume', interrupt: 'bot.interrupt', addNow: 'bot.addNow',
   /** `job_set`: the bot's own job (BotSetJobParams). Also the operator's. */
   setJob: 'bot.setJob',
   /** `stop_my_work`: stop the calling bot's own workers and pause its
@@ -530,6 +566,9 @@ export const BOT_RPC = {
    *  delivery the report nudge uses (it waits while someone types there).
    *  Refused when the worker's agent is not running; rate-limited per task. */
   workerMessage: 'bot.workerMessage',
+  /** `web_read`: one public web page as text, fetched by main
+   *  (main/factory/botWebReadModule.ts). A Claude bot with `web` on only. */
+  webRead: 'bot.webRead',
   /** `question_close`: close one of the calling bot's own open question
    *  cards (BotQuestionCloseParams) once it no longer needs an answer. */
   questionClose: 'bot.questionClose',

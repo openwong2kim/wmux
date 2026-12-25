@@ -26,6 +26,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { takeSearch } from './budget';
+import { ensureBotWorkFolder, type WorkFolder } from './botWorkFolder';
 import { app } from 'electron';
 import { isHermesEngine, isOwnHermesEngine, ownHermesProfile, type BotBinding, type BotEngine, type BotProfile } from '../../shared/bot';
 import { CLAUDE_EFFORT_LEVELS, type ClaudeEffort } from '../../shared/claudeModels';
@@ -34,6 +36,7 @@ import type { BrainAdapter } from '../deck/BrainAdapter';
 import { ClaudeSdkAdapter } from '../deck/ClaudeSdkAdapter';
 import { AcpBrainAdapter } from '../deck/AcpBrainAdapter';
 import { dataSuffix } from '../../shared/constants';
+import { everyConnectedFolder, getBotStore } from './botStore';
 import { isExecutableFile, resolveClaudeExecutable } from '../claude/resolveClaudeExecutable';
 import { botRepoReadRoot } from './botRepoRead';
 import { recordBotAuthSource, resolveBotClaudeAuth, type BotClaudeAuth } from './claudeApiKey';
@@ -162,6 +165,15 @@ function defaultAcpStubPath(): string | null {
   return !app.isPackaged && fs.existsSync(p) ? p : null;
 }
 
+/** The bot's work folder for a turn, made and kept in its profile when it has
+ *  none (botWorkFolder.ts). */
+function workFolderOf(botId: string): WorkFolder {
+  const store = getBotStore();
+  const bot = store?.get(botId);
+  if (!store || !bot) return { ok: false, reason: 'the bot is gone' };
+  return ensureBotWorkFolder(bot, (folder) => store.setFolder(botId, folder).ok);
+}
+
 export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): BotEngineFactory {
   const bundlePath = deps.bundlePath ?? resolveBotMcpBundlePath;
   const claudeExecutable = deps.claudeExecutable ?? resolveClaudeExecutable;
@@ -207,9 +219,14 @@ export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): 
           ok: true,
           adapter: new ClaudeSdkAdapter({
             // A bot with a repository reads it (Read / Grep / Glob, decided by
-            // main); where the OS sandbox runs, it also runs commands in its
-            // own folder (botExec.ts), checked again on every turn.
-            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer },
+            // main), and keeps files in its work folder (botFiles.ts); where the
+            // OS sandbox runs, it also runs commands there (botExec.ts). Both are
+            // checked again on every turn.
+            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), connected: () => getBotStore()?.get(input.profile.id)?.connected ?? [], closedToCommands: everyConnectedFolder, onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true, takeSearch: (peek) => {
+              let ok = false;
+              getBotStore()?.mutateUsage(input.profile.id, (u) => { ok = takeSearch(u, Date.now(), peek); });
+              return ok;
+            } },
             mcpBundlePath: bundle,
             // No model set (or 'default', or a stored id that fails the brain
             // model rule): pass none, so claude picks its own default and an

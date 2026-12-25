@@ -30,10 +30,11 @@ vi.mock('../../../deck/taskLedgerHost', () => ({ getTaskLedger: () => ledgerMock
 
 import type { RpcContext } from '../../../../shared/rpc';
 import type { BrainAdapter, BrainEvent } from '../../../deck/BrainAdapter';
-import { registerBotRpcHandlers, botRuntimeModule, statusFor, wakeOnOwnerAnswer, wakeTaskFiles, type SetJobPorts } from '../bot.rpc';
+import { registerBotRpcHandlers, botRuntimeModule, runOfTaskFact, statusFor, wakeOnOwnerAnswer, wakeTaskFiles, type SetJobPorts } from '../bot.rpc';
 import { BOT_EVENT } from '../../../../shared/bot';
 import { DISMISSED_ANSWER } from '../../../factory/handoffRouter';
 import { WakeTaint } from '../../../factory/wakeTaint';
+import { createFactLog, getFactLog, setFactLog } from '../../../factory/factLog';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
 import { persisterWritesSettled } from '../../../factory/versionedFile';
 import type { Handoff } from '../../../../shared/handoff';
@@ -282,7 +283,8 @@ describe('bot.setJob', () => {
     const changed = vi.fn();
     const posted: Posted[] = [];
     const given: string[] = [];
-    const runtime = { profileChanged: changed, status: () => null } as unknown as BotRuntime;
+    const mark = vi.fn(async (_botId: string) => undefined);
+    const runtime = { profileChanged: changed, status: () => null, markOwnConversation: mark } as unknown as BotRuntime;
     const queue = {
       get: (id: string) => (id === 'w-run' && wake ? { id, botId: wake.owner === 'other' ? 'bot-ffffffff' : botId, state: wake.state, reason: wake.reason } : null),
     } as unknown as WakeQueue;
@@ -299,7 +301,7 @@ describe('bot.setJob', () => {
     });
     const ctx: RpcContext = { origin: 'local', commanderWorkspace: 'ws-1', bot: { workspaceId: 'ws-1', botId, role: 'lead' } };
     const call = (p: Record<string, unknown>, c: RpcContext = ctx) => (handlers.get('bot.setJob') as Handler)(p, c);
-    return { store, botId, changed, posted, given, call, handlers };
+    return { store, botId, changed, posted, given, call, handlers, mark };
   }
 
   it('a bot sets its own job during a wake on the owner\'s words; main posts a job_changed card carrying the previous job', async () => {
@@ -444,6 +446,17 @@ describe('bot.setJob', () => {
     // The owner's profile edit gives one too.
     expect(await (r.handlers.get('bot.update') as Handler)({ botId: r.botId, patch: { job: 'Triage issues.' } }, OPERATOR)).toMatchObject({ ok: true });
     expect(r.given).toEqual([r.botId, r.botId]);
+    // A Hermes bot's web use is marked from now on: its conversation first, and nothing when that fails.
+    const engine = { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes' };
+    expect(r.store.update(r.botId, { engine, web: true }).ok).toBe(true);
+    (r.store as unknown as { bots: Map<string, unknown> }).bots.set(r.botId, { ...r.store.get(r.botId), web: undefined });
+    r.mark.mockRejectedValueOnce(new Error('disk full')).mockResolvedValue(undefined);
+    const markWeb = () => (r.handlers.get('bot.update') as Handler)({ botId: r.botId, patch: { web: true } }, OPERATOR);
+    expect(await markWeb()).toMatchObject({ ok: false, code: 'not_saved' });
+    expect(r.store.get(r.botId)?.web).toBeUndefined();
+    expect(await markWeb()).toMatchObject({ ok: true, bot: { web: true } });
+    expect(r.mark).toHaveBeenCalledTimes(2);
+    expect(r.store.update(r.botId, { engine: { kind: 'claude-sdk' }, web: false }).ok).toBe(true);
     // A repository change goes through the folder, resolved as Add bot does.
     const update = r.handlers.get('bot.update') as Handler;
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'lfui-botrepo-'));
@@ -766,9 +779,36 @@ describe('wakeTaskFiles', () => {
         ['wtask-review', { files: [path.join(folder('wtask-review'), 'wtask-review.png')] }],
       ]);
       expect([...await wakeTaskFiles(BOT, ['task.input_required:wtask-mine@4'], folders)]).toEqual([]);
+      // For the owner's own card: a research task main completed, told by its gate; still not another bot's.
+      expect([...(await wakeTaskFiles(BOT, ['task.gated:wtask-settled@5', 'task.gated:wtask-foreign@2'], folders, true)).keys()]).toEqual(['wtask-settled']);
     } finally {
       for (const id of [...ledgerMock.rows.keys()]) if (id.startsWith('wtask-')) ledgerMock.rows.delete(id);
       fs.rmSync(wmux, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('runOfTaskFact', () => {
+  it('a task\'s fact, and the owner\'s answer about words to its worker, belong to the routine run it was started in', () => {
+    const run = { routineId: 'r-1', wakeId: 'w-a' };
+    ledgerMock.rows.set('wtask-1', { id: 'wtask-1', dispatch: { routineRun: run } });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-runoffact-'));
+    const before = getFactLog();
+    const log = createFactLog(dir, { log: () => undefined });
+    log.start();
+    setFactLog(log);
+    try {
+      const notice = (topic: string, messageId: string) => log.append({ kind: 'bot.notice', at: Date.now(), workspaceId: 'ws-1', ref: { botId: 'bot-0000000a', messageId, taskId: 'wtask-1' }, payload: { topic, title: 'x' } });
+      const answer = notice('approval.decided', 'approval:apr-1:allowed');
+      const other = notice('worker.started', 'started:1');
+      expect(runOfTaskFact(answer?.id ?? '')).toEqual(run);
+      expect(runOfTaskFact(other?.id ?? '')).toBeNull();
+      expect(runOfTaskFact('task.done:wtask-1@2')).toEqual(run);
+      expect(runOfTaskFact('bot.notice:gone')).toBeNull();
+    } finally {
+      setFactLog(before);
+      log.dispose();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

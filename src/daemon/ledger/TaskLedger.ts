@@ -76,6 +76,8 @@ import {
   type LedgerRemoteWaiting,
   type LedgerStatus,
 } from '../../shared/ledger';
+import { sanitizeConversationFolders } from '../../shared/room';
+import { sanitizeRoutineRun } from '../../shared/wake';
 import { sanitizeTaskCriteria, gradeNonCodeEvidence } from '../../shared/nonCodeTaskEvidence';
 import { A2A_REMOTE_MESSAGE_ID_RE, parseA2aRemoteProgress } from '../../shared/a2aRemote';
 import { SPAWN_BASE_NOTE_MAX } from '../../shared/a2aSpawn';
@@ -301,6 +303,8 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
     ...(d.checkout ? { checkout: { sha: d.checkout.sha, detached: true as const } } : {}),
     ...(typeof d.baseOid === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(d.baseOid) ? { baseOid: d.baseOid } : {}),
     ...(d.threadId ? { threadId: d.threadId } : {}),
+    ...(sanitizeConversationFolders(d.readFolders) ? { readFolders: sanitizeConversationFolders(d.readFolders) } : {}),
+    ...(sanitizeRoutineRun(d.routineRun) ? { routineRun: sanitizeRoutineRun(d.routineRun) } : {}),
     ...(typeof d.handoffId === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(d.handoffId) ? { handoffId: d.handoffId } : {}),
     ...(Array.isArray(d.connectors) && d.connectors.length > 0 && d.connectors.length <= 8 && d.connectors.every((n) => typeof n === 'string' && /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(n))
       ? { connectors: [...d.connectors] }
@@ -311,6 +315,9 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
     ...(Array.isArray(d.gatewayConnectors) && d.gatewayConnectors.length > 0 && Array.isArray(d.connectors)
       && d.gatewayConnectors.every((n) => typeof n === 'string' && /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(n) && d.connectors!.includes(n))
       ? { gatewayConnectors: [...d.gatewayConnectors] }
+      : {}),
+    ...(d.browser?.source === 'bot' || d.browser?.source === 'owner_chrome'
+      ? { browser: { source: d.browser.source, ...(d.browser.signedIn === true ? { signedIn: true as const } : {}) } }
       : {}),
     ...((() => { const c = sanitizeTaskCriteria(d.criteria); return c ? { criteria: c } : {}; })()),
     ...(d.reconciled === true ? { reconciled: true as const } : {}),
@@ -1021,6 +1028,23 @@ export class TaskLedger {
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);
       return pin;
+    });
+  }
+
+  /** Connected folders whose words main hands a task's worker after its start
+   *  (LedgerDispatch.readFolders), added to those it has. No status change, no
+   *  rev bump, no transition event. Resolves true once the row holds them;
+   *  false for a row with no dispatch. */
+  recordReadFolders(id: string, folders: readonly string[]): Promise<boolean> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      if (!entry?.dispatch) return false;
+      const had = entry.dispatch.readFolders;
+      if (had && folders.every((f) => had.includes(f))) return true;
+      const updated: LedgerEntry = { ...entry, dispatch: copyDispatch({ ...entry.dispatch, readFolders: [...(had ?? []), ...folders] }) };
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return true;
     });
   }
 

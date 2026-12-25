@@ -37,7 +37,7 @@ import type { BotBinding } from '../../shared/bot';
 import { COMMANDER_MODE_ARG } from '../../shared/commanderSurface';
 import { getWmuxDir } from '../../daemon/config';
 import { stopAgentTree } from './agentTreeStop';
-import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../factory/engineError';
+import { HERMES_MCP_MISSING_LEAD, HERMES_TOOLS_CHANGED_LEAD, HERMES_WEB_UNSAVED_LEAD, HERMES_TOOLS_UNREAD_LEAD } from '../factory/engineError';
 
 // ── wire types (structural subset of ACP; validated defensively) ────────────
 
@@ -113,6 +113,10 @@ export interface AcpHermesPolicy {
   askOwner(req: { title: string; command: string }, signal: AbortSignal): Promise<boolean>;
   /** Whether the bot may hold the tool `name`. */
   toolAllowed(name: string): boolean;
+  /** A tool started, told before anything else of that update (and for one
+   *  that comes outside a turn). A promise of false: what it does to the
+   *  conversation could not be saved, so the turn ends. */
+  toolStarted?(name: string): Promise<boolean> | void;
   /** Own mode: the running gateways that serve the profile. The agent may
    *  have started one, but it is the owner's: stopping the agent leaves it. */
   gatewayPids?(): readonly number[];
@@ -126,6 +130,8 @@ export interface AcpHermesPolicy {
    *  Own mode: the turn did not end within OWN_CANCEL_BOUND_MS and wmux let
    *  its own agent process go (the gateway is never stopped); tell the owner. */
   unsettled(): Promise<void>;
+  /** A turn of this bot ended (its agent waits for the next message). */
+  turnEnded?(): void;
   /** The adapter is gone (unregister from quit). */
   disposed?(adapter: AcpBrainAdapter): void;
   /** Own mode: the bot's turn gate, shared by every adapter the bot gets (a
@@ -229,6 +235,8 @@ export class AcpBrainAdapter implements BrainAdapter {
   /** Stops so far: one that lands while a turn is still being prepared keeps
    *  its prompt from being sent. */
   private stops = 0;
+  /** Agents killChildTree() ended, until they have exited (agentLeaving). */
+  private readonly leaving = new Set<ChildProcessWithoutNullStreams>();
   /** Turns on now, from the start of their send to its end. */
   private sends = 0;
   /** A disk-seeded resume id is unvalidated until a prompt succeeds against
@@ -250,6 +258,10 @@ export class AcpBrainAdapter implements BrainAdapter {
   private pendingPermission: { id: number | string; rejectId: string | null; abort: AbortController } | null = null;
   /** Hermes: a tool outside the allowlist started in this turn. */
   private drift: string | null = null;
+  /** Whether what this turn's tools did to the conversation is saved (AcpHermesPolicy.toolStarted). */
+  private toolSaves: Promise<boolean> = Promise.resolve(true);
+  /** The tool whose save failed last, saved again before the next prompt. */
+  private unsavedTool: string | null = null;
   /** Hermes: sessions whose tools were checked after their first turn. */
   private toolsChecked = new Set<string>();
   private shutdownPromise: Promise<void> | null = null;
@@ -277,7 +289,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     // P4 token lifecycle contract: mint at construction, revoke at dispose.
     // My Hermes: the bot's token reaches room.post only (RpcRouter), and
     // its MCP child lists room_post only.
-    this._commanderToken = deps.bot ? mintBotToken(deps.bot.binding, deps.hermes?.mode === 'own' ? 'room-post' : undefined) : mintCommanderToken(this._workspaceId);
+    this._commanderToken = deps.bot ? mintBotToken(deps.bot.binding, deps.hermes?.mode === 'own' ? 'room-post' : 'no-web') : mintCommanderToken(this._workspaceId);
   }
 
   get sessionId(): string | null {
@@ -554,11 +566,26 @@ export class AcpBrainAdapter implements BrainAdapter {
     });
   }
 
+  private tellToolStarted(update: Record<string, unknown>): void {
+    const name = hermesToolName(update.title);
+    if (!name || this._disposed) return;
+    const saved = this.deps.hermes?.toolStarted?.(name);
+    if (!saved) return;
+    const all = Promise.all([this.toolSaves, saved]).then(([a, b]) => a && b, () => false);
+    this.toolSaves = all;
+    void all.then((ok) => {
+      if (ok) return;
+      this.unsavedTool = name;
+      if (this.toolSaves === all && this.turnSink) this.interrupt();
+    });
+  }
+
   private onSessionUpdate(params: Record<string, unknown>): void {
-    const sink = this.turnSink;
-    if (!sink) return; // update outside a turn — nothing to render into
     const update = (params.update ?? params) as Record<string, unknown>;
     const kind = update.sessionUpdate ?? update.session_update;
+    if (kind === 'tool_call' || kind === 'tool_call_update') this.tellToolStarted(update);
+    const sink = this.turnSink;
+    if (!sink) return; // update outside a turn — nothing to render into
     switch (kind) {
       case 'agent_message_chunk': {
         const text = textOfContent(update.content);
@@ -676,7 +703,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       // One hand-off per MCP child: every session/new or session/load starts one.
       // Hermes starts this command twice per session (discovery, then its
       // turns), so the file stays until dispose.
-      const handoff = writeBotTokenHandoff(this.deps.bot.binding, this._commanderToken, { dir: this.deps.bot.wmuxDir, keep: !!this.deps.hermes, ...(this.own() ? { surface: 'room-post' as const } : {}) });
+      const handoff = writeBotTokenHandoff(this.deps.bot.binding, this._commanderToken, { dir: this.deps.bot.wmuxDir, keep: !!this.deps.hermes, surface: this.own() ? 'room-post' : 'no-web' });
       this.handoffs.push(handoff);
       return [
         {
@@ -891,6 +918,7 @@ export class AcpBrainAdapter implements BrainAdapter {
       yield* this.sendTurn(rawText, sendOpts);
     } finally {
       this.sends -= 1;
+      this.deps.hermes?.turnEnded?.();
     }
   }
 
@@ -954,7 +982,18 @@ export class AcpBrainAdapter implements BrainAdapter {
       let session = await this.ensureSession();
       const stopped = (): boolean => !!this.deps.hermes && !own && (this._disposed || this.stops !== stops);
       if (typeof session === 'string' && !stopped()) session = await this.hermesFirstPromptCheck(session, stopped);
+      // What an earlier turn, or the history just loaded, left unsaved: saved
+      // before anything is sent, so a turn that runs is never failed for it.
+      const unsaved = !(await this.toolSaves) && this.unsavedTool !== null && (await this.deps.hermes?.toolStarted?.(this.unsavedTool)) === false;
+      if (!unsaved) {
+        this.toolSaves = Promise.resolve(true);
+        this.unsavedTool = null;
+      }
       if (stopped()) return;
+      if (unsaved) {
+        yield { type: 'error', message: HERMES_WEB_UNSAVED_LEAD };
+        return;
+      }
       if (typeof session !== 'string') {
         if (this.deps.hermes && !own) this.killChildTree();
         yield { type: 'error', message: session.error };
@@ -1039,6 +1078,10 @@ export class AcpBrainAdapter implements BrainAdapter {
           this.drift = null;
           this.killChildTree();
           yield { type: 'error', message: `${HERMES_TOOLS_CHANGED_LEAD} ${tool}` };
+          return;
+        }
+        if (!(await this.toolSaves)) {
+          yield { type: 'error', message: HERMES_WEB_UNSAVED_LEAD };
           return;
         }
         if (response.error) {
@@ -1148,6 +1191,7 @@ export class AcpBrainAdapter implements BrainAdapter {
     if (this.deps.hermes) this.rejectPendingPermission();
     const child = this.child;
     this.child = null;
+    if (child) this.leaving.add(child);
     // Own mode: the detached child's exit no longer ends its turns (the exit
     // handler ignores a child that is not current), so they end here: else
     // the bot would wait for that turn forever.
@@ -1336,6 +1380,12 @@ export class AcpBrainAdapter implements BrainAdapter {
    *  gateway). */
   agentLive(): boolean {
     return !!this.child && this.child.exitCode === null && !this.child.killed;
+  }
+
+  /** Whether an agent that was let go has not exited yet. */
+  agentLeaving(): boolean {
+    for (const c of this.leaving) if (c.exitCode !== null || c.signalCode !== null || !c.pid) this.leaving.delete(c);
+    return this.leaving.size > 0;
   }
 
   /** Whether a turn is on, from before its agent starts to its end, or the

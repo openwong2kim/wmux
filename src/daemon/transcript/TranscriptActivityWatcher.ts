@@ -70,7 +70,7 @@ const DEFAULT_MIN_GAP_MS = 2000;
  *  lands inside main's 3 s settle guard right after a Stop is retried soon. */
 export const TEAMMATE_POLL_MS = 15_000;
 
-type ParseLine = (line: string, offset: number) => TurnEvent[];
+export type ParseLine = (line: string, offset: number) => TurnEvent[];
 
 /** Hook kinds that prove an agent is running in the pane (not a turn end). */
 const LIVE_HOOK_KINDS: ReadonlySet<string> = new Set(['agent.session_start', 'agent.user_prompt_submit']);
@@ -127,7 +127,7 @@ function parseCodexForActivity(line: string, offset: number): TurnEvent[] {
   return events.map((event) => (event.kind === 'tool_use' ? { ...event, argSummary: summary } : event));
 }
 
-const PARSERS: Readonly<Record<string, ParseLine>> = {
+export const PARSERS: Readonly<Record<string, ParseLine>> = {
   claude: parseTranscriptLine,
   codex: parseCodexForActivity,
 };

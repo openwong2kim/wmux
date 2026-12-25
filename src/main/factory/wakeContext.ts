@@ -20,6 +20,7 @@
 //
 // Every read is best effort: what cannot be read is left out.
 
+import { cardMarkNews, noteWordsShown, routineWords, wordsHeldBack } from './conversationMarks';
 import { getHandGrants, type HandGrants } from './handGrants';
 import type { BotImportApp } from '../../shared/botImportApps';
 import { getConnectorStore, type ConnectorStore } from './connectorStore';
@@ -32,6 +33,7 @@ import type { WakeItem } from '../../shared/wake';
 import { isOpenWorkItemStatus } from '../../shared/botWorkItem';
 import { getBotWorkItemStore, type BotWorkItemStore } from './botWorkItems';
 import type { BotGroup } from '../../shared/botGroup';
+import { plainTitle } from './wakePrompt';
 import type { WakeApprovalSummary, WakeClock, WakeConnectorSummary, WakeGroup, WakeLanguage, WakePromptInput, WakeRunReply } from './wakePrompt';
 
 export const WAKE_CONTEXT_LIMITS = {
@@ -66,7 +68,7 @@ export interface WakeContextPorts {
   /** The workspace's approval requests, newest first. */
   approvals?: (workspaceId: string) => ReadonlyArray<{
     action: string; prNumber?: number; issueNumber?: number; repoKey: string; state: string;
-    skill?: { name: string; version: string; hash?: string; template?: true; imported?: true; importedApp?: BotImportApp };
+    skill?: { name: string; version: string; hash?: string; template?: true; picked?: true; imported?: true; importedApp?: BotImportApp };
     botId: string; createdAt: number; updatedAt: number; refusal?: string;
     /** An act main carries out (approvals.ts `act`). */
     act?: unknown;
@@ -217,7 +219,8 @@ const ACTION_WORDS: Readonly<Record<string, string>> = {
 };
 
 /** The approval requests a wake shows: pending and approved ones, and the
- *  ones settled within the window, newest change first. Pure. */
+ *  ones settled within the window, newest change first. Not the questions
+ *  about keys: their bot is woken with each answer (keyAsk.ts). Pure. */
 export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now: number): WakeApprovalSummary[] {
   let rows: ReturnType<NonNullable<WakeContextPorts['approvals']>> = [];
   try {
@@ -226,6 +229,7 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
     rows = [];
   }
   return rows
+    .filter((r) => r.action !== 'key_use')
     .filter((r) => r.state === 'pending' || r.state === 'approved' || now - r.updatedAt <= WAKE_CONTEXT_LIMITS.APPROVAL_WINDOW_MS)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, WAKE_CONTEXT_LIMITS.APPROVALS)
@@ -238,8 +242,8 @@ export function wakeApprovals(ports: WakeContextPorts, profile: BotProfile, now:
         action: r.action,
         // A template skill came with the recipe the owner picked: nobody asked.
         askedBy: r.botId === profile.id
-          ? (r.skill?.template ? 'your recipe' : r.skill?.imported ? (r.skill.importedApp ? 'the bot you were brought over from' : 'the file you were added from') : 'you')
-          : `${ports.botName(r.botId) ?? r.botId}${r.skill?.template ? '\'s recipe' : r.skill?.imported ? (r.skill.importedApp ? '\'s old bot' : '\'s file') : ''}`,
+          ? (r.skill?.picked ? 'the owner, from the ready-made skills' : r.skill?.template ? 'your recipe' : r.skill?.imported ? (r.skill.importedApp ? 'the bot you were brought over from' : 'the file you were added from') : 'you')
+          : `${ports.botName(r.botId) ?? r.botId}${r.skill?.picked ? '\'s owner, from the ready-made skills' : r.skill?.template ? '\'s recipe' : r.skill?.imported ? (r.skill.importedApp ? '\'s old bot' : '\'s file') : ''}`,
         at: r.updatedAt,
         ...(r.refusal ? { refusal: r.refusal } : {}),
         ...(skill ? { skill } : {}),
@@ -259,9 +263,25 @@ function approvedSkillStatus(ports: WakeContextPorts, botId: string, skill: { na
   }
 }
 
+/** The card the owner's message answers, when it is one the bot's prompts show
+ *  by its title alone (conversationMarks.ts routineWords). */
+function answersCard(ports: WakeContextPorts, profile: BotProfile, item: WakeItem): Pick<WakePromptInput, 'answersCard'> {
+  const id = item.reason.kind === 'human' ? item.reason.clientMessageId : undefined;
+  if (!id) return {};
+  try {
+    const replyTo = ports.findCard(item.workspaceId, (c) => isOwnerCard(c) && (c.clientPostId === id || c.id === id))?.replyTo;
+    const card = replyTo ? ports.findCard(item.workspaceId, (c) => c.id === replyTo) : null;
+    return card && routineWords(profile.id, card.marks) ? { answersCard: { seq: card.seq, threadId: card.threadId, title: plainTitle(card.title) } } : {};
+  } catch {
+    return {};
+  }
+}
+
 /** On an owner message to the whole room: the other bots' cards posted
- *  after it in its thread, oldest first (bounded). Pure. */
-export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, item: WakeItem): WakeRunReply[] {
+ *  after it in its thread, oldest first (bounded). `renewedAt`: when the bot
+ *  last started a new conversation; words from before it that would only keep
+ *  it off the web are left out. */
+export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, item: WakeItem, renewedAt = 0): WakeRunReply[] {
   const r = item.reason;
   if (r.kind !== 'human' || !r.room || !r.clientMessageId || !item.threadId) return [];
   const id = r.clientMessageId;
@@ -269,8 +289,13 @@ export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, ite
     const message = ports.findCard(item.workspaceId, (c) => isOwnerCard(c) && (c.clientPostId === id || c.id === id));
     if (!message) return [];
     return ports.cards(item.workspaceId, message.threadId, WAKE_CONTEXT_LIMITS.SCAN, message.seq)
-      .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id)
+      .filter((c) => c.seq > message.seq && c.actor.kind === 'bot' && c.actor.botId !== profile.id && cardMarkNews(profile.id, c.marks) === null
+        && !(c.at < renewedAt && wordsHeldBack(profile.id, c.marks)))
       .slice(0, WAKE_CONTEXT_LIMITS.REPLIES)
+      .map((c) => {
+        noteWordsShown(profile.id, c.marks);
+        return c;
+      })
       .map((c) => ({
         name: (c.actor.kind === 'bot' ? ports.botName(c.actor.botId) : null) ?? 'a bot',
         ...(c.refs?.botIds?.includes(profile.id) ? { toYou: true as const } : {}),
@@ -284,11 +309,12 @@ export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, ite
 }
 
 /** Everything wakeContext adds to one wake prompt. */
-export function wakeContext(ports: WakeContextPorts, profile: BotProfile, item: WakeItem): Partial<WakePromptInput> {
+export function wakeContext(ports: WakeContextPorts, profile: BotProfile, item: WakeItem, renewedAt = 0): Partial<WakePromptInput> {
   const now = (ports.now ?? Date.now)();
   return {
     approvals: wakeApprovals(ports, profile, now),
-    runReplies: wakeRunReplies(ports, profile, item),
+    runReplies: wakeRunReplies(ports, profile, item, renewedAt),
+    ...answersCard(ports, profile, item),
     language: wakeLanguage(ports, profile, item),
     clock: wakeClock(now, ports.timeZone?.()),
     connectors: wakeConnectors(ports, profile),

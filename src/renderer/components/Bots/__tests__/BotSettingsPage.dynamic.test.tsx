@@ -95,6 +95,17 @@ async function mount(r: FactoryBotRow, port: BotSettingsPort, extra: { onBack?: 
 }
 
 describe('BotSettingsPage', () => {
+  it('where a bot only keeps files, its switch turned on and off again is no change', async () => {
+    setBotCommandPort({ ...commandPort(true), read: async () => ({ ok: true, available: false, files: true, enabled: true, entries: [], rules: [] }) });
+    const onDirtyChange = vi.fn();
+    const port: BotSettingsPort = { update: vi.fn(async () => ({ ok: true })), act: vi.fn(async () => ({ ok: true })), remove: vi.fn(async () => ({ ok: true })) };
+    await mount(row(), port, { onDirtyChange });
+    for (const dirty of [true, false]) {
+      await act(async () => q<HTMLButtonElement>('[data-testid="bot-commands-switch"]')!.click());
+      expect(onDirtyChange).toHaveBeenLastCalledWith(dirty);
+    }
+  });
+
   it('holds every setting of the bot and saves the form fields with one Save, through the calls the profile and the Settings row used', async () => {
     const commands = commandPort(true);
     setBotCommandPort(commands);
@@ -144,6 +155,7 @@ describe('BotSettingsPage', () => {
     await choose('[data-testid="bots-profile-workers-engine"]', 'codex');
     await type('[data-testid="bots-profile-worker-model"] input[role="combobox"]', 'gpt-5');
     await act(async () => q<HTMLButtonElement>('[data-testid="bot-commands-switch"]')!.click());
+    await act(async () => q<HTMLButtonElement>('[data-testid="bot-web-switch"]')!.click());
     // Nothing is sent before Save.
     expect(update).not.toHaveBeenCalled();
     expect(setAvatar).not.toHaveBeenCalled();
@@ -159,10 +171,33 @@ describe('BotSettingsPage', () => {
       budget: { maxTurnsPerHour: 8, maxTurnsPerDay: 50, maxConcurrentWorkers: 2 },
       engine: { kind: 'claude-sdk', model: 'sonnet', effort: 'high' },
       workerAgent: { agent: 'codex', model: 'gpt-5' },
+      web: true,
     });
     expect(setAvatar).toHaveBeenCalledWith(ID, PNG);
     expect(commands.setEnabled).toHaveBeenCalledWith({ botId: ID, enabled: false });
     expect(save().disabled).toBe(true);
+  });
+
+  it('a Hermes bot has words for its web use, and one from before one button for marking it, confirmed in place', async () => {
+    const hermes = { engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes' } as BotProfile['engine'] };
+    const update = vi.fn(async () => ({ ok: false, message: 'not saved' }));
+    await mount(row(hermes), { update });
+    const web = () => q('[data-bot-settings-row="web"]')!;
+    expect(q('[data-testid="bot-web-switch"]')).toBeNull();
+    expect(web().textContent).toContain('not kept apart');
+    await act(async () => q<HTMLButtonElement>('[data-testid="bot-web-mark"]')!.click());
+    expect(update).not.toHaveBeenCalled();
+    expect(web().textContent).toContain("You can't undo this.");
+    await act(async () => q<HTMLButtonElement>('[data-testid="bot-web-mark-confirm"]')!.click());
+    expect(update).toHaveBeenCalledWith(ID, { web: true });
+    expect(q('[data-bot-web-hermes] [role="alert"]')?.textContent).toBe('not saved');
+    await mount(row({ ...hermes, web: true }), { update });
+    expect(q('[data-bot-web-hermes="marked"]')).not.toBeNull();
+    expect(q('[data-testid="bot-web-mark"]')).toBeNull();
+    expect(web().textContent).toContain("wmux can't turn this off or limit");
+    // The owner's own Hermes is theirs: nothing is said here.
+    await mount(row({ engine: { ...hermes.engine, mode: 'own' } as BotProfile['engine'] }), { update });
+    expect(web()).toBeNull();
   });
 
   it('refuses a model id main would refuse without asking it, and shows main\'s own refusal in the footer', async () => {

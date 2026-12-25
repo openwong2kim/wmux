@@ -4,7 +4,12 @@
 // asked, the exact environment variable, the bot's label and reason as plain
 // text (never markdown), and one password field. The value goes to main once
 // (electronAPI.factory.secrets.set) and the field is cleared at once; main
-// answers with the name only. An open `login_request` card takes Log in:
+// answers with the name only. While no such key is stored, I don't have this
+// key closes the request instead and tells the bot to go on without it. A
+// connection's key is entered in its connection, so its card says where. A
+// key stored for other bots takes Allow this bot or Don't allow; nothing is
+// typed. An
+// open `login_request` card takes Log in:
 // GitHub runs the GitHub CLI sign-in (a device code), Claude asks for a
 // terminal sign-in and checks it, a website opens its login page in a
 // browser pane for the owner (nothing is filled in). Main closes the card
@@ -19,8 +24,10 @@ import Button from '../ui/Button';
 import Field from '../ui/Field';
 import Input from '../ui/Input';
 import { openUrlInBrowserPane } from '../../utils/browserPaneActions';
+import { getFactoryBotPort } from './factoryPorts';
 import { useFactoryBots } from './useFactoryBots';
 import { getBotSecretPort, type BotSecretPort } from './botSecrets';
+import { AppRequestAnswers } from './AppRequest';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -46,7 +53,7 @@ function useBotName(card: RoomCard, t: T): string {
 }
 
 /** One labelled line of the request, its text plain. */
-function Detail({ label, children, mono }: { label: string; children: string; mono?: boolean }) {
+export function Detail({ label, children, mono }: { label: string; children: string; mono?: boolean }) {
   return (
     <div className="flex flex-col gap-0.5">
       <span className="text-[11px] text-[var(--text-sub)]">{label}</span>
@@ -55,10 +62,40 @@ function Detail({ label, children, mono }: { label: string; children: string; mo
   );
 }
 
-export function SecretRequestDialog({ card, t, onClose, port = getBotSecretPort() }: {
+interface AskedKey { stored: boolean | null; connection: boolean; notAllowed: boolean }
+
+/** Whether the key a card asks for is stored (null until main answers),
+ *  belongs to a connection, or is stored for other bots only; read again on
+ *  every bot event. */
+function useAskedKey(card: RoomCard, port: BotSecretPort): AskedKey {
+  const botId = card.actor.kind === 'bot' ? card.actor.botId : undefined;
+  const name = card.kind === 'secret_request' && card.state === 'open' ? card.refs?.secretName : undefined;
+  const [key, setKey] = useState<AskedKey>({ stored: null, connection: false, notAllowed: false });
+  useEffect(() => {
+    if (!name || !port.available) return undefined;
+    let live = true;
+    const read = () => {
+      port.state(name, botId).then((r) => {
+        if (live && r.ok) setKey({ stored: r.stored, connection: r.connection, notAllowed: r.notAllowed === true });
+      }, () => undefined);
+    };
+    read();
+    const off = getFactoryBotPort().subscribe(read);
+    return () => {
+      live = false;
+      off();
+    };
+  }, [name, botId, port]);
+  return key;
+}
+
+export function SecretRequestDialog({ card, t, onClose, onDecline, port = getBotSecretPort() }: {
   card: RoomCard;
   t: T;
   onClose: () => void;
+  /** I don't have this key: null once it is done, else why not. Absent when
+   *  it is not offered. */
+  onDecline?: () => Promise<string | null>;
   port?: BotSecretPort;
 }): React.ReactElement {
   const botName = useBotName(card, t);
@@ -85,15 +122,24 @@ export function SecretRequestDialog({ card, t, onClose, port = getBotSecretPort(
       setBusy(false);
     }
   };
+  const decline = async () => {
+    if (busy || !onDecline) return;
+    setValue('');
+    setBusy(true);
+    setError(null);
+    const failed = await onDecline();
+    setBusy(false);
+    if (failed === null) onClose();
+    else setError(failed);
+  };
   return (
     <Dialog onClose={() => { setValue(''); onClose(); }} width={460} initialFocusRef={inputRef} data-testid="secret-request-dialog">
       <DialogHeader title={t('botSecret.dialogTitle')} description={t('botSecret.dialogDesc', { bot: botName })} closeLabel={t('botSecret.close')} />
       <DialogBody>
         <div className="flex flex-col gap-3">
-          <Detail label={t('botSecret.askedBy')}>{botName}</Detail>
-          <Detail label={t('botSecret.envName')} mono>{name}</Detail>
           <Detail label={t('botSecret.what')}>{card.title}</Detail>
           {card.body && <Detail label={t('botSecret.why')}>{card.body}</Detail>}
+          <Detail label={t('botSecret.envName')} mono>{name}</Detail>
           <Field label={t('botSecret.value')} description={t('botSecret.valueHint', { min: BOT_SECRET_LIMITS.VALUE_MIN })} layout="stacked">
             <Input
               ref={inputRef}
@@ -119,6 +165,7 @@ export function SecretRequestDialog({ card, t, onClose, port = getBotSecretPort(
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" size="md" disabled={busy} onClick={() => { setValue(''); onClose(); }}>{t('botSecret.cancel')}</Button>
+        {onDecline && <Button variant="secondary" size="md" disabled={busy} data-testid="secret-request-decline-dialog" onClick={() => void decline()}>{t('botSecret.decline')}</Button>}
         <Button variant="primary" size="md" disabled={busy || tooShort} data-testid="secret-request-save" onClick={() => void save()}>{t('botSecret.save')}</Button>
       </DialogFooter>
     </Dialog>
@@ -230,7 +277,7 @@ export function LoginRequestDialog({ card, t, onClose, port = getBotSecretPort()
     primary = opened
       ? <Button variant="primary" size="md" disabled={busy} data-testid="login-request-done" onClick={() => void check(true)}>{t('botSecret.loginDone')}</Button>
       : <Button variant="primary" size="md" data-testid="login-request-open" onClick={() => { openUrlInBrowserPane(url); setOpened(true); }}>{t('botSecret.loginOpen')}</Button>;
-  } else if (service && service !== 'website') {
+  } else if (service && service !== 'website' && service !== 'app') {
     // Claude Code (the remaining service).
     body = (
       <>
@@ -265,18 +312,63 @@ export function LoginRequestDialog({ card, t, onClose, port = getBotSecretPort()
   );
 }
 
-/** The card's answer: Enter key / Log in, and the dialog it opens. */
+/** The card's answer: Enter key (and I don't have this key) / Log in, and
+ *  the dialog it opens. */
 export function OwnerRequestAnswers({ card, t }: { card: RoomCard; t: T }): React.ReactElement | null {
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [halfAllowed, setHalfAllowed] = useState(false);
+  const port = getBotSecretPort();
+  const key = useAskedKey(card, port);
   if (!isOwnerRequestCard(card)) return null;
+  if (card.refs?.label === 'app') return <AppRequestAnswers card={card} t={t} />;
   const secret = card.kind === 'secret_request';
+  const decline = async (): Promise<string | null> => {
+    try {
+      const r = await port.decline({ workspaceId: card.workspaceId, cardId: card.id });
+      return r.ok ? null : r.message;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+  const allow = async (): Promise<string | null> => {
+    try {
+      const r = await port.allow({ workspaceId: card.workspaceId, cardId: card.id });
+      // Allowed, but the card is still open: Allow stays, to close it.
+      setHalfAllowed(!r.ok && r.code === 'not_saved');
+      return r.ok ? null : r.message;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+  const answerOnCard = async (answer: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(await answer());
+    setBusy(false);
+  };
+  const share = secret && !key.connection && (key.notAllowed || halfAllowed);
+  const canDecline = secret && (key.connection || key.notAllowed || key.stored === false);
   return (
     <div data-card-answers={card.kind} className="mt-1.5 flex flex-wrap items-center gap-1.5">
-      <Button size="sm" variant="primary" data-testid={secret ? 'secret-request-enter' : 'login-request-open-dialog'} onClick={() => setOpen(true)}>
-        {secret ? t('botSecret.enter') : t('botSecret.login')}
-      </Button>
+      {secret && key.connection
+        ? <p data-testid="secret-request-connection" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.connectionKey')}</p>
+        : share ? (
+          <>
+            {key.notAllowed && <p data-testid="secret-request-not-allowed" className="m-0 w-full text-[12px] text-[var(--text-sub)]">{t('botSecret.notAllowed')}</p>}
+            <Button size="sm" variant="primary" disabled={busy} data-testid="secret-request-allow" onClick={() => void answerOnCard(allow)}>{t('botSecret.allow')}</Button>
+          </>
+        ) : (
+          <Button size="sm" variant="primary" disabled={busy} data-testid={secret ? 'secret-request-enter' : 'login-request-open-dialog'} onClick={() => setOpen(true)}>
+            {secret ? t('botSecret.enter') : t('botSecret.login')}
+          </Button>
+        )}
+      {canDecline && (
+        <Button size="sm" variant="secondary" disabled={busy} data-testid="secret-request-decline" onClick={() => void answerOnCard(decline)}>{t(key.connection ? 'botSecret.closeRequest' : share ? 'botSecret.dontAllow' : 'botSecret.decline')}</Button>
+      )}
+      {error && <p role="alert" className="m-0 w-full text-[12px] text-[var(--accent-red)]">{error}</p>}
       {open && (secret
-        ? <SecretRequestDialog card={card} t={t} onClose={() => setOpen(false)} />
+        ? <SecretRequestDialog card={card} t={t} onClose={() => setOpen(false)} {...(canDecline ? { onDecline: decline } : {})} />
         : <LoginRequestDialog card={card} t={t} onClose={() => setOpen(false)} />)}
     </div>
   );

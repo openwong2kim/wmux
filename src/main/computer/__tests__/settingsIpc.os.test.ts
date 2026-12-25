@@ -128,8 +128,9 @@ describe('Settings › Computer use options', () => {
     expect(await get()).toMatchObject({ bringToFront: 'always' });
     expect(await set({ bringToFront: 'never' })).toMatchObject({ bringToFront: 'never' });
     expect(service.reconfigure).not.toHaveBeenCalled();
-    expect(h.writes).toEqual([{ bringToFront: 'never' }]);
-    await expect(set({ bringToFront: true })).rejects.toThrow(/bringToFront must be one of always, never/);
+    expect(await set({ bringToFront: 'away' })).toMatchObject({ bringToFront: 'away' });
+    expect(h.writes).toEqual([{ bringToFront: 'never' }, { bringToFront: 'away' }]);
+    await expect(set({ bringToFront: true })).rejects.toThrow(/bringToFront must be one of always, away, never/);
   });
 
   it('still takes the bare boolean switch, and refuses a malformed patch', async () => {

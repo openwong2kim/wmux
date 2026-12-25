@@ -1,7 +1,6 @@
 name: Windows full suite
 
-# Every test lane on Windows: `npm run test:parallel` (the unit lane and the
-# integration lane together; scripts/lib/test-lanes.mjs). On a pull request the
+# The test lanes on Windows (scripts/lib/test-lanes.mjs). On a pull request the
 # unit lane runs on Linux (ci.yml, validate) and only the integration lane runs
 # on Windows, because a file that touches the OS or mentions win32 is in that
 # lane and the rest is OS-agnostic by construction. This workflow is the net
@@ -9,10 +8,11 @@ name: Windows full suite
 # naming it is caught here, within a day of landing rather than at release.
 # It runs:
 #
-# - nightly, on main;
+# - nightly, on main, both lanes;
 # - on every push to main, so a regression is pinned to a merge or a short
 #   range of merges. A newer push cancels the run in flight, so a burst of
-#   merges costs two Windows runners once;
+#   merges costs two Windows runners once. Only the unit lane and the firewall
+#   round trip: ci.yml runs the integration lane on Windows for every commit;
 # - on a ready (non-draft) pull request that touches scripts/, a vite or
 #   vitest config, the shared test setup (src/test-utils/), .gitattributes,
 #   package.json or its lockfile, or this file. Those load into every suite
@@ -21,7 +21,7 @@ name: Windows full suite
 #   only; a CRLF checkout broke them on Windows alone (#2769). Such a run
 #   takes only the unit lane (ci.yml already runs the integration lane on
 #   Windows) and skips the firewall round trip: two Windows shards per push.
-# - on demand: `gh workflow run windows.yml --ref <branch>` for a pull request
+# - on demand, both lanes: `gh workflow run windows.yml --ref <branch>` for a pull request
 #   that touches platform code without saying win32.
 #
 # Nothing requires this workflow to pass. A red run on main opens a
@@ -111,12 +111,13 @@ jobs:
         uses: ./.github/actions/terminal-core
 
       - name: Test (both lanes, shard ${{ matrix.shard }}/2)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.event_name != 'push'
         run: npm run test:parallel -- --shard=${{ matrix.shard }}/2
 
-      # A pull request: the unit lane only, the one it does not run on Windows.
+      # A pull request or a push: the unit lane only, the one ci.yml does not
+      # run on Windows.
       - name: Test (unit lane, shard ${{ matrix.shard }}/2)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: npm run test:unit -- --shard=${{ matrix.shard }}/2
 
       # Remote pairing's firewall Fix, for real: creates, probes and removes
@@ -202,3 +203,6 @@ jobs:
         run: node scripts/ci-failure-issue.mjs
         env:
           GH_TOKEN: ${{ github.token }}
+          # A push runs only the unit lane: its green run must not close the
+          # issue of a nightly run that failed in the integration lane.
+          REPORT_PUSH_APART: '1'

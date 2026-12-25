@@ -343,6 +343,17 @@ it("the Inbox's Enter on a work item opens the bot's Work panel on that item, on
   expect(q('[data-bots-work-detail]')).toBeNull();
 });
 
+it('an item opened by an ask, then left, does not open again on the way back from Files', async () => {
+  items = [item(4, 'waiting', { waitingOn: 'review' })];
+  await openChat();
+  await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, workItem: 4 }); });
+  await flush();
+  await click('[data-bots-work-back]');
+  for (const _ of ['to Files', 'to Items']) await click('[data-testid="bots-side-view"] [aria-checked="false"]');
+  expect(q('[data-bots-work-item="4"]')).not.toBeNull();
+  expect(q('[data-bots-work-detail]')).toBeNull();
+});
+
 it('an Inbox ask made before the Bots page has its bots waits for them', async () => {
   items = [item(4, 'waiting', { waitingOn: 'review' })];
   act(() => { useStore.setState({ botsOpenAsk: { botId: LEAD, workItem: 4, nonce: 1 } } as never); });
@@ -460,4 +471,35 @@ it('See the question on an item whose question card is not read yet opens the it
   expect(q('[data-bots-work-panel]')).toBeNull();
   await click('[data-bots-messages] [data-bots-item="5"] [data-bots-item-ask]');
   expect(q('[data-bots-work-panel] .wmux-bots-worker-head')!.textContent).toContain('#5');
+});
+
+it('a report is two clicks from the chat; Back, the filter and the panel\'s own control keep their places', async () => {
+  const files = vi.fn(async () => ({ ok: true as const, rows: ['report.md', 'other.md'].map((name, i) => ({ ref: { kind: 'folder' as const, path: name }, file: { name, mediaType: 'text/markdown', bytes: 3 }, at: 10 - i })) }));
+  const fileRead = vi.fn(async () => ({ ok: true as const, file: { id: 'x', name: 'report.md', mediaType: 'text/markdown', bytes: 3 }, text: 'last week' }));
+  (factory as { workFolder?: unknown }).workFolder = { files, fileRead };
+  try {
+    items = [item(1, 'working')];
+    await openChat();
+    await click('[data-bots-files-open]');
+    await click('[data-bots-files-row]');
+    expect(q('[data-bots-file-panel]')?.textContent).toContain('last week');
+    await click('[data-bots-file-back]');
+    expect(document.activeElement).toBe(q('[data-bots-files-row]'));
+    const box = q<HTMLInputElement>('[data-bots-files-filter]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'report'); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(container!.querySelectorAll('[data-bots-files-row]')).toHaveLength(1);
+    await click('[data-bots-files-row]');
+    await click('[data-bots-file-back]');
+    expect(q<HTMLInputElement>('[data-bots-files-filter]')!.value).toBe('report');
+    // The panel's control leads to the items, with the focus still in it, and the header follows.
+    await click('[data-testid="bots-side-view"] [aria-checked="false"]');
+    expect(q('[data-bots-work-item="1"]')).not.toBeNull();
+    expect(q('[data-testid="bots-side-view"]')!.contains(document.activeElement)).toBe(true);
+    expect([q('[data-bots-work-open]'), q('[data-bots-files-open]')].map((b) => b!.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+    await click('[data-bots-files-open]');
+    await click('[data-bots-files-open]');
+    expect(q('[data-bots-files-panel]')).toBeNull();
+  } finally {
+    delete (factory as { workFolder?: unknown }).workFolder;
+  }
 });

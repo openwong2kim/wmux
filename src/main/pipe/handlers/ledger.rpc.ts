@@ -22,10 +22,18 @@ import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { LEDGER_SUMMARY_MAX_BYTES, truncateHead, type TaskLedger } from '../../../daemon/ledger/TaskLedger';
 import { reportOnEndedTask } from '../../factory/endedTaskReport';
 import type { NoChangesVerdict } from '../../factory/noChangesCheck';
-import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
-import { conversationSignedIn, signedInRefusal } from '../../factory/conversationMarks';
+import { ownRepoOfTask } from '../../factory/ownRepo';
+import { workerIsGone } from '../../factory/workerMessage';
+import { GUEST_TURN_STARTS_NO_WORKERS, conversationHoldsBoth, guestOfRunningWake, taskSignedIn, type GuestProvenance } from '../../factory/wakeTaint';
+import { foldersOfWords, noteFoldersShown, saveConversationNotes, conversationSignedIn, markConversation, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 
 type GetWindow = () => BrowserWindow | null;
+
+/** A row without what its worker wrote. */
+function withoutReport(row: LedgerEntry): LedgerEntry {
+  const { summary: _summary, evidence: _evidence, prGrades: _prGrades, gate, ...rest } = row;
+  return { ...rest, ...(gate ? { gate: { ...gate, tail: '' } } : {}) };
+}
 
 export interface LedgerRpcDeps {
   /** Injected in tests; defaults to the hosted instance. */
@@ -42,7 +50,19 @@ export interface LedgerRpcDeps {
   /** Whether a bot's live conversation holds data from a signed-in task
    *  (none: yes). Default: conversationMarks.ts. */
   signedIn?: (botId: string) => boolean;
+  /** Whether no worker reads the row any more. Default: workerMessage.ts. */
+  workerGone?: (row: LedgerEntry) => Promise<boolean>;
 }
+
+/** A row as a caller gets it. A worker is never told where the owner's folders
+ *  are; the bot they are connected to knows its own. */
+function withoutFolders(row: LedgerEntry): LedgerEntry {
+  if (!row.dispatch?.readFolders) return row;
+  const { readFolders: _own, ...dispatch } = row.dispatch;
+  return { ...row, dispatch };
+}
+
+const BOTH_WRITES_NO_WORDS = 'ledger.update: this conversation has read both outside text and one of the owner\'s connected folders, and the task\'s worker reads what is written here: leave out summary, evidence and reason (the status alone is taken), and write to the worker with worker_message, which asks the owner first';
 
 function deny(code: string, message: string): { ok: false; error: { code: string; message: string } } {
   return { ok: false, error: { code, message } };
@@ -96,7 +116,7 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     const mine = ledger
       .list({ ...(taskId ? { id: taskId } : {}), ...(openOnly ? { openOnly: true } : {}) })
       .filter((e) => e.ownerWorkspaceId === actor.workspaceId || e.taskWorkspaceId === actor.workspaceId);
-    return { ok: true, actor, entries: mine };
+    return { ok: true, actor, entries: mine.map(withoutFolders) };
   });
 
   router.register('ledger.update', async (params, ctx) => {
@@ -108,6 +128,8 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
     // workspace (resolved from its pane identity, never from params).
     const ownTask = actor.kind === 'worker' && !ctx?.bot ? ledgerOf().findOpenByTaskWorkspace(actor.workspaceId) : null;
     const taskId = str(params.taskId) || ownTask?.id || '';
+    const wordsFromBoth = (): boolean => !!ctx?.bot && (!!text(params.summary) || !!text(params.reason) || params.evidence !== undefined)
+      && conversationHoldsBoth(ctx.bot.botId, ownRepoOfTask(ctx.bot.botId, ledgerOf().get(taskId)?.dispatch)) !== null;
     /** A worker's report refused on its own task once that task ended: told
      *  to the bot that started it, when its worker was resumed (endedTaskReport.ts). */
     const refusedOnOwnTask = (row: ReturnType<TaskLedger['get']>): void => {
@@ -161,6 +183,13 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
         return deny('NOT_AUTHORIZED', `ledger.update: ${signedInRefusal('write a summary on a task that used no signed-in connection', ctx.bot.botId)}`);
       }
     }
+    // Its worker gets the row back on its next report, the bot's words with it:
+    // from a conversation that read both outside text and a connected folder
+    // they go only where the owner is asked (worker_message). A bare status
+    // stays, and so do words on a task no worker comes back to.
+    const asked = ctx?.bot && wordsFromBoth() ? ledgerOf().get(taskId) : null;
+    const gone = asked !== null && await (deps.workerGone ?? workerIsGone)(asked);
+    if (ctx?.bot && !gone && wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
     // A no-changes skip vouches for nothing the worker did after it: the
     // completion asks the same check again (its HEAD, main's push record and
     // origin's task branch against the recorded base), at the HEAD the skip
@@ -179,8 +208,13 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
         return deny('FAILED_PRECONDITION', `ledger.update: the no-changes skip no longer holds (${why}); settle it failed, or have its worker report again so its work is gated`);
       }
     }
+    // Words from connected folders: the row says so before it holds them
+    // (TaskLedger.recordReadFolders), as for a message to its worker.
+    const from = ctx?.bot && (text(params.summary) || text(params.reason) || params.evidence !== undefined) ? foldersOfWords(ctx.bot.botId) : null;
+    if (from && !(await ledgerOf().recordReadFolders(taskId, from).catch(() => false))) return deny('FAILED_PRECONDITION', 'ledger.update: wmux could not save that these words come from the owner\'s connected folders; try again');
     // Judged again after the awaits, in the tick that writes.
     if (ctx?.bot && guestWake(ctx.bot.botId) !== false) return deny('NOT_AUTHORIZED', `ledger.update: ${GUEST_TURN_STARTS_NO_WORKERS}`);
+    if (!gone && wordsFromBoth()) return deny('NOT_AUTHORIZED', BOTH_WRITES_NO_WORDS);
     const res = await ledgerOf().update({
       id: taskId,
       status,
@@ -193,12 +227,28 @@ export function registerLedgerRpc(router: RpcRouter, getWindow: GetWindow, deps:
       // cannot set verifiedItemCount). Criteria stay on dispatch.
       ...(params.evidence !== undefined ? { evidence: params.evidence } : {}),
     });
+    // The row a bot gets back holds what a signed-in task's worker wrote, once
+    // it reported; not the words this call wrote itself.
+    const row = res.entry;
+    const wrote = res.ok && res.noop !== true;
+    const reported = (!!row?.summary && !(wrote && text(params.summary))) || (!!row?.evidence && !(wrote && params.evidence !== undefined)) || !!row?.gate?.tail;
+    // Not to a bot whose engine searches the web by itself (webApart.ts): its
+    // row comes back without what the worker wrote.
+    const apart = !!ctx?.bot && !!row && taskSignedIn(row) && signedInStaysOut(ctx.bot.botId);
+    // Words from connected folders go back only once the note of them is saved.
+    let noted = true;
+    if (ctx?.bot && row?.dispatch?.readFolders) {
+      noteFoldersShown(ctx.bot.botId, row.dispatch.readFolders);
+      noted = await saveConversationNotes(ctx.bot.botId).then(() => true, () => false);
+    }
+    const entry = (apart || !noted) && row ? withoutReport(row) : res.entry;
+    if (!apart && ctx?.bot && row && taskSignedIn(row) && reported) markConversation(ctx.bot.botId, 'signedIn');
     if (!res.ok) {
       refusedOnOwnTask(ledgerOf().get(taskId));
       // A worker that named a task that is not its own is told which one is.
       const hint = res.error === 'not_found' && ownTask && ownTask.id !== taskId ? ` (your task is ${ownTask.id} at rev ${ownTask.rev})` : '';
-      return { ...deny(res.error.toUpperCase(), `ledger.update: ${res.message}${hint}`), ...(res.entry ? { entry: res.entry } : {}) };
+      return { ...deny(res.error.toUpperCase(), `ledger.update: ${res.message}${hint}`), ...(entry ? { entry: withoutFolders(entry) } : {}) };
     }
-    return { ok: true, entry: res.entry, ...(res.noop ? { noop: true } : {}) };
+    return { ok: true, entry: entry && withoutFolders(entry), ...(res.noop ? { noop: true } : {}) };
   });
 }

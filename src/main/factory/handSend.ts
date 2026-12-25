@@ -23,6 +23,7 @@ import {
 } from '../../shared/botHand';
 import type { GatedSubmitResult } from '../../shared/ptyMessageDelivery';
 import { registerDeliveryCheck } from '../pipe/deliveryGuards';
+import { noteMarkRefusal } from './conversationMarks';
 import type { HandGrants, HandReads } from './handGrants';
 
 export interface HandSendPorts {
@@ -39,6 +40,9 @@ export interface HandSendPorts {
   wakeId: (botId: string) => string | null;
   /** Whether the bot's live conversation is tainted (none: yes). */
   conversationTainted: (botId: string) => boolean;
+  /** Whether it holds both outside text and what the bot read in a connected
+   *  folder (wakeTaint.ts conversationHoldsBoth). */
+  holdsBoth: (botId: string) => boolean;
   /** Whether the workspace lets automation answer approvals. */
   approvalPress: (workspaceId: string) => boolean;
   /** The workspace that holds the pane now (null: none, or unknown). */
@@ -55,6 +59,8 @@ export interface HandSendPorts {
 function refuse(code: HandRefusalCode, message: string): Extract<HandResult, { ok: false }> {
   return { ok: false, code, message };
 }
+
+const HOLDS_BOTH = 'this conversation has read outside text (a pane\'s output counts) and one of the owner\'s connected folders, so it sends nothing to a pane; tell the owner what you would send';
 
 let guardSeq = 0;
 /** Panes with a send in flight: one at a time per pane. */
@@ -88,10 +94,12 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
   const startWake = ports.wakeId(botId);
   const reads = ports.reads.mayDrive(botId, pane.ptyId, ports.conversationTainted(botId));
   if (!reads.ok) {
+    noteMarkRefusal(botId, reads.code === 'tainted' ? 'tainted' : 'reads');
     return refused(reads.code, reads.code === 'read_other_pane'
       ? 'this conversation has read another pane, so it sends only to that one; ask your owner to start a new conversation'
       : 'this conversation has taken in outside text, so it sends nothing to a pane');
   }
+  if (ports.holdsBoth(botId)) return refused('tainted', HOLDS_BOTH);
   // A pane moved out of the workspace it was handed in leaves its grant; a
   // lookup that gave no answer refuses this send only.
   const holder = await ports.paneWorkspace(pane.ptyId).catch(() => null);
@@ -128,6 +136,7 @@ export async function deliverHandSend(ports: HandSendPorts, botId: string, raw: 
     const b = await ports.bypass(pane.ptyId).catch(() => 'unknown' as const);
     if (b !== false) return 'that pane\'s agent may now run with its permission prompts bypassed';
     const again = ports.reads.mayDrive(botId, pane.ptyId, ports.conversationTainted(botId));
+    if (ports.holdsBoth(botId)) return HOLDS_BOTH;
     return again.ok ? null : 'this conversation may no longer send to that pane';
   };
 

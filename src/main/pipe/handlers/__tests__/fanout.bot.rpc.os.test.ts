@@ -9,7 +9,7 @@ import { getWorkflowFanout } from '../../../factory/workflowFanout';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RpcContext } from '../../../../shared/rpc';
 
 vi.mock('../_bridge', () => ({ sendToRenderer: vi.fn() }));
@@ -44,9 +44,13 @@ import type { BotWorkerStartOutcome } from '../../../factory/botNotices';
 import { SecretStore, setSecretStore } from '../../../factory/secretStore';
 import { ConnectorStore } from '../../../factory/connectorStore';
 import { setSecretGrantSource } from '../../../factory/secretGrants';
+import { KeyAsks, setKeyAsks } from '../../../factory/keyAsk';
+import { __resetKeyPermitsForTesting, keyPermitCovers } from '../../../factory/keyPermits';
+import { SecretUseLog, setSecretUseLog } from '../../../factory/vaultLog';
 import type { GatewayOAuth } from '../../../connectors/workerGateway';
 import type { Connector } from '../../../../shared/botConnector';
 import type { ConnectorCheckResult } from '../../../../shared/connectorCheck';
+import { __resetConversationMarksForTesting, noteConversationSaved, setConversationMarkSaver, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 
 const REPO = nodePath.resolve('/repo');
 const WMUX_DIR = nodePath.resolve('/wmux-data');
@@ -98,6 +102,9 @@ function rig(role: BotRole, over: Partial<BotProfile> = {}, opts: {
   reserve?: (workspaceId: string) => { account: string; untilMs: number } | null;
   builtinPresets?: boolean; connectors?: () => ConnectorStore | null; platform?: NodeJS.Platform; presets?: FanoutPreset[];
   /** Signed-in connections: the OAuth service, the sandbox probe, the conversation's mark and the service's tool list. */
+  /** The routine run whose own conversation the turn is. */
+  routine?: { routineId: string; wakeId: string } | null;
+  runRefusal?: (...args: unknown[]) => string | null;
   gateway?: {
     oauth: () => GatewayOAuth | null; sandbox: () => Promise<{ ok: true } | { ok: false; reason: string }>; conversationTainted: (botId: string) => boolean;
     listTools?: (c: Connector, headers: Record<string, string>) => Promise<ConnectorCheckResult>;
@@ -170,6 +177,8 @@ function rig(role: BotRole, over: Partial<BotProfile> = {}, opts: {
     currentWakeThread: () => thread as ThreadId | null,
     currentWakeTainted: () => tainted,
     currentWakeKind: () => wakeKind,
+    currentRoutineRun: () => opts.routine ?? null,
+    ...(opts.runRefusal ? { routineRunRefusal: opts.runRefusal } : {}),
     wakeGuestSourced: () => guestSourced,
     currentWakeHandoff: () => (wake ? 'h-dispatch' : null),
     openWorkers: (botId) => ({ bot: open.bot + booked(botId), factory: open.factory + booked(), botStarting: booked(botId), live: liveTasks + guards.reservedTasks().length }),
@@ -254,6 +263,7 @@ const errorOf = (res: Record<string, unknown>): { code: string; message: string 
 };
 
 beforeEach(() => {
+  setSecretUseLog(new SecretUseLog(nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-uses-')), 'secret-uses')));
   vi.clearAllMocks();
 });
 
@@ -306,6 +316,169 @@ describe('task.fanout.start — bot origin', () => {
       setSecretGrantSource(null);
       setSecretStore(null);
     }
+  });
+
+  describe('a key the owner is asked about first', () => {
+    /** The key store, and the questions with the approval store's part faked:
+     *  `allow` is the owner's Allow. */
+    function asking() {
+      const secrets = new SecretStore({
+        file: nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-fanout-ask-')), 'secrets.json'),
+        crypto: { state: () => 'ok', encrypt: (p) => Buffer.from(p), decrypt: (c) => c.toString() },
+      });
+      secrets.load();
+      secrets.set('NPM_TOKEN', 'npm_plain_value_123456');
+      secrets.setRule('NPM_TOKEN', { ask: true });
+      setSecretStore(secrets);
+      setSecretGrantSource(() => secrets);
+      const cards: Array<{ tasks: Array<{ title: string; text: string; files?: string[] }>; above: Array<{ code: string }>; keys: unknown[]; payloadHash: string }> = [];
+      const held: unknown[] = [];
+      const asks = new KeyAsks({
+        file: nodePath.join(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-fanout-asks-')), 'key-asks.json'),
+        approvals: () => ({
+          askKeyUse: (_b: unknown, i: { keyUse: Pick<(typeof cards)[number], 'tasks' | 'above' | 'keys'>; payloadHash: string }) => {
+            cards.push({ tasks: i.keyUse.tasks, above: i.keyUse.above, keys: i.keyUse.keys, payloadHash: i.payloadHash });
+            return { ok: true, request: { requestId: `apr-${cards.length}`, cardId: 'c', threadId: 'general', tainted: false } };
+          },
+          withdraw: () => true, lapsedKeyUse: () => undefined,
+        }) as never,
+        store: () => secrets, uses: () => null, connectors: () => [], hold: (i) => { held.push(i); return true; }, notice: () => undefined,
+      });
+      setKeyAsks(asks);
+      return { cards, held, allow: () => asks.approve({ requestId: `apr-${cards.length}` }) };
+    }
+    const ask = (over: Record<string, unknown> = {}) => ({ idempotencyKey: 'wake:w-1:1', titles: ['publish'], prompt: 'npm publish', preset: 'repro', secretNames: ['NPM_TOKEN'], ...over });
+    afterEach(() => {
+      setKeyAsks(null);
+      setSecretGrantSource(null);
+      setSecretStore(null);
+      __resetKeyPermitsForTesting();
+    });
+
+    it('starts nothing until they allow it; then the same request starts with their yes, and once', async () => {
+      const q = asking();
+      const r = rig('lead');
+      const first = errorOf(await r.call(ask({ taskPrompts: ['with tag beta'], files: [['package.json']] }), botCtx('lead')));
+      expect(first).toMatchObject({ code: 'FAILED_PRECONDITION', message: expect.stringContaining('End the turn') });
+      expect(r.start).not.toHaveBeenCalled();
+      // The card has the text as the worker reads it.
+      expect(q.cards[0].tasks).toEqual([{ title: 'publish', text: 'npm publish\n\nwith tag beta', files: ['package.json'] }]);
+      expect(q.allow()).toMatchObject({ ok: true, held: true });
+      expect(q.held).toMatchObject([{ botId: BOT_ID, args: { titles: ['publish'], secret_names: ['NPM_TOKEN'] } }]);
+      // Other arguments are a new question.
+      errorOf(await r.call(ask(), botCtx('lead')));
+      expect(q.cards).toHaveLength(2);
+      expect(r.start).not.toHaveBeenCalled();
+
+      r.setWake('w-2');
+      const same = { taskPrompts: ['with tag beta'], files: [['package.json']] };
+      const covered: boolean[] = [];
+      const started = r.start.getMockImplementation() as (req: FanOutRequest) => Promise<FanOutResult>;
+      r.start.mockImplementationOnce((req: FanOutRequest) => {
+        covered.push(keyPermitCovers(req.keyPermit, BOT_ID, 'NPM_TOKEN'));
+        return started(req);
+      });
+      expect(await r.call(ask({ idempotencyKey: 'wake:w-2:1', ...same }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect((r.start.mock.calls[0][0] as FanOutRequest).secretNames).toEqual(['NPM_TOKEN']);
+      expect(covered).toEqual([true]);
+      // The worker started, though this test hands out no key: the yes is spent.
+      r.setWake('w-3');
+      errorOf(await r.call(ask({ idempotencyKey: 'wake:w-3:1', ...same }), botCtx('lead')));
+      expect(q.cards).toHaveLength(3);
+    });
+
+    it('a yes is not used up by full worker slots, nor by a launch that never started', async () => {
+      const q = asking();
+      const r = rig('lead');
+      errorOf(await r.call(ask(), botCtx('lead')));
+      q.allow();
+      r.setOpen({ bot: 99, factory: 99 });
+      expect(errorOf(await r.call(ask(), botCtx('lead'))).code).toBe('RESOURCE_EXHAUSTED');
+      r.setOpen({ bot: 0, factory: 0 });
+      r.start.mockImplementationOnce(async (req: FanOutRequest) => ({ ok: false, error: 'no worktree', tasks: req.titles.map((title, index) => ({ index, title, ok: false, error: 'no worktree' })) }));
+      expect(await r.call(ask(), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.start).toHaveBeenCalledTimes(1);
+      r.setWake('w-2');
+      expect(await r.call(ask({ idempotencyKey: 'wake:w-2:1' }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(r.start).toHaveBeenCalledTimes(2);
+      expect(q.cards).toHaveLength(1);
+    });
+
+    it('a conversation that read outside text and a connected folder asks before every start, with one card for both reasons; with only one of the two it does not', async () => {
+      const q = asking();
+      const plain = { secretNames: undefined };
+      const start = async (r: Rig, n: number, over: Record<string, unknown>) => { r.setWake(`w-${n}`); return r.call(ask({ idempotencyKey: `wake:w-${n}:1`, ...over }), botCtx('lead')); };
+      setConversationMarkSaver(async () => undefined);
+      try {
+        const r = rig('lead');
+        startConversation(BOT_ID, { tainted: false, signedIn: false }, { fresh: true });
+        await noteConversationSaved(BOT_ID, ['connectedRead'], ['/docs']);
+        expect(await start(r, 2, plain)).toMatchObject({ ok: true });
+        startConversation(BOT_ID, { tainted: true, signedIn: false }, { fresh: true });
+        expect(await start(r, 3, { ...plain, prompt: 'second' })).toMatchObject({ ok: true });
+        expect(q.cards).toEqual([]);
+        await r.flush();
+        const before = r.start.mock.calls.length;
+        // What it starts, and what is held of it, carries the folders.
+        expect(r.start.mock.calls.map((c) => (c[0] as FanOutRequest).readFolders)).toEqual([['/docs'], undefined]);
+
+        await noteConversationSaved(BOT_ID, ['connectedRead'], ['/docs']);
+        expect(errorOf(await start(r, 4, { ...plain, prompt: 'third' })).message).toContain('connected folders');
+        expect(q.cards.at(-1)).toMatchObject({ keys: [], above: [{ code: 'both', names: ['/docs'] }] });
+        q.allow();
+        expect(q.held.at(-1)).toMatchObject({ readFolders: ['/docs'] });
+        // Another folder read since the yes: a new question.
+        await noteConversationSaved(BOT_ID, ['connectedRead'], ['/letters']);
+        errorOf(await start(r, 5, { ...plain, prompt: 'third' }));
+        expect(q.cards).toHaveLength(2);
+        q.allow();
+        expect(await start(r, 6, { ...plain, prompt: 'third' })).toMatchObject({ ok: true });
+        await r.flush();
+        expect(r.start.mock.calls.length).toBe(before + 1);
+        // The yes was for one start.
+        errorOf(await start(r, 7, { ...plain, prompt: 'third' }));
+        expect(q.cards).toHaveLength(3);
+
+        errorOf(await start(r, 8, { prompt: 'with a key' }));
+        expect(q.cards.at(-1)).toMatchObject({ keys: [{ name: 'NPM_TOKEN' }], above: [{ code: 'messages' }, { code: 'both' }] });
+        expect(q.cards).toHaveLength(4);
+
+        // Its own repository alone, which lies in a connected folder: no card for a
+        // worker that works there, one for a worker that reads the web.
+        startConversation(BOT_ID, { tainted: true, signedIn: false }, { fresh: true });
+        await noteConversationSaved(BOT_ID, ['connectedRead'], [REPO]);
+        expect(await start(r, 9, { ...plain, prompt: 'fix it' })).toMatchObject({ ok: true });
+        expect(q.cards).toHaveLength(4);
+        await r.flush();
+        expect(errorOf(await start(rig('lead', {}, { builtinPresets: true }), 10, { ...plain, prompt: 'look it up', preset: 'research' })).message).toContain('connected folders');
+        expect(q.cards).toHaveLength(5);
+      } finally {
+        setConversationMarkSaver(null);
+        __resetConversationMarksForTesting();
+      }
+    });
+
+    it('a workflow step with such a key is refused, not asked about: its start could not wait', async () => {
+      const q = asking();
+      const r = rig('maintainer', {}, { builtinPresets: true });
+      const binding = { id: 'wf-' + 'a'.repeat(24), step: 0, repoKey: 'o/r', tainted: false, onStartFailed: vi.fn() };
+      expect(await getWorkflowFanout()!(ask({ preset: 'default' }), botCtx('maintainer'), binding)).toMatchObject({ ok: false, error: { message: expect.stringContaining('not possible here') } });
+      expect(q.cards).toEqual([]);
+      expect(r.start).not.toHaveBeenCalled();
+    });
+
+    it('what the card does not show is not taken, and without the questions running the key stays here', async () => {
+      const q = asking();
+      const r = rig('lead');
+      expect(errorOf(await r.call(ask({ dependsOn: [[]] }), botCtx('lead'))).message).toContain('dependsOn');
+      setKeyAsks(null);
+      expect(errorOf(await r.call(ask(), botCtx('lead'))).message).toContain('not possible here');
+      expect(q.cards).toEqual([]);
+      expect(r.start).not.toHaveBeenCalled();
+    });
   });
 
   describe('connections', () => {
@@ -397,7 +570,14 @@ describe('task.fanout.start — bot origin', () => {
       expect(errorOf(await ask('research', ['notion', 'shared'])).message).toMatch(/only signed-in connections; start shared/);
       // Outside text in the conversation, or a wake that started from it: none.
       conversationTainted = true;
+      const botId = botCtx('lead').bot!.botId;
+      takeMarkRefusals(botId);
       expect(errorOf(await ask('research')).message).toMatch(/conversation has taken in outside text/);
+      // Noted as the conversation's only when a clean one would have it.
+      expect([...takeMarkRefusals(botId)]).toEqual(['tainted']);
+      await ask('research', ['notion', 'shared']);
+      await ask('repro');
+      expect(takeMarkRefusals(botId).size).toBe(0);
       conversationTainted = false;
       r.setTainted(true);
       expect(errorOf(await ask('research')).message).toMatch(/outside text/);
@@ -445,6 +625,24 @@ describe('task.fanout.start — bot origin', () => {
     expect(await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['fix it'], prompt: 'fix', preset: 'repro' }, botCtx('lead'))).toMatchObject({ ok: true });
     await r.flush();
     expect((r.start.mock.calls[0][0] as FanOutRequest).handoffId).toBe('h-dispatch');
+  });
+
+  it('records the routine whose own conversation asked for its tasks, and none for any other', async () => {
+    for (const routine of [{ routineId: 'rt-1', wakeId: 'w-1' }, null]) {
+      const r = rig('lead', {}, { routine });
+      expect(await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['look it up'], prompt: 'x', preset: 'repro' }, botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect((r.start.mock.calls[0][0] as FanOutRequest).routineRun).toEqual(routine ?? undefined);
+    }
+  });
+
+  it('starts nothing the run of a routine may not start, and says why', async () => {
+    const refusal = vi.fn(() => 'the routine this work belongs to was paused');
+    const r = rig('lead', {}, { routine: { routineId: 'rt-1', wakeId: 'w-0' }, runRefusal: refusal });
+    const res = await r.call({ idempotencyKey: 'wake:w-1:1', titles: ['a'], prompt: 'x', preset: 'repro' }, botCtx('lead'));
+    expect(errorOf(res).message).toContain('was paused');
+    expect(refusal).toHaveBeenCalledWith(BOT_ID, { routineId: 'rt-1', wakeId: 'w-0' }, 'w-1', 1);
+    expect(r.start).not.toHaveBeenCalled();
   });
 
   it('records the repository its code tasks run in, as the factory spells it', async () => {
@@ -605,6 +803,23 @@ describe('task.fanout.start — bot origin', () => {
     expect(await getWorkflowFanout()!({ idempotencyKey: 'wake:w-1:1', titles: ['step'], preset: 'default' }, botCtx('maintainer'), binding)).toMatchObject({ ok: true });
     r.port.refusal = 'the owner stopped this bot'; r.approve(); await r.flush();
     expect(r.start).not.toHaveBeenCalled(); expect(failed).toHaveBeenCalledWith('the owner stopped this bot');
+  });
+
+  it('records what a fan-out asked for and which tasks came of it, and starts none that was started before', async () => {
+    const r = rig('lead');
+    const asked: Array<string | undefined> = [];
+    const settled: Array<readonly string[]> = [];
+    const record = r.port.recordFanoutKey;
+    r.port.recordFanoutKey = (key, request) => { asked.push(request); record(key); };
+    r.port.fanoutSettled = (_key, ids) => { settled.push(ids); };
+    const call = (n: number) => r.call({ idempotencyKey: `wake:w-1:${n}`, titles: ['fix it'], prompt: 'fix', preset: 'repro' }, botCtx('lead'));
+    expect(await call(1)).toMatchObject({ ok: true });
+    await r.flush();
+    expect(asked[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(settled).toEqual([['task-0']]);
+    r.port.fanoutBefore = (_b, request) => (request === asked[0] ? 'you started exactly this' : null);
+    expect(errorOf(await call(2)).message).toContain('you started exactly this');
+    expect(r.start).toHaveBeenCalledTimes(1);
   });
 
   it('the usage reserve holds a bot\'s fan-out for after the reset and starts nothing', async () => {
@@ -1113,7 +1328,7 @@ describe('task.fanout.start — bot origin', () => {
       expect(res.status).toBe('accepted');
       await r.flush();
       const req = r.start.mock.calls[0][0] as FanOutRequest;
-      const root = nodePath.join(WMUX_DIR, 'factory', 'bots', BOT_ID, 'research');
+      const root = nodePath.join(WMUX_DIR, 'factory', 'research', BOT_ID);
       expect(req).toMatchObject({ worktree: false, outputRoot: root, repoPath: root, preset: 'research' });
       expect(req.prompt.startsWith('# Research worker')).toBe(true);
       expect(req.prompt.endsWith('compare the competitors')).toBe(true);

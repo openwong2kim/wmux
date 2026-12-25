@@ -4,7 +4,7 @@
 // the owner wrote none), and its powers: the wmux tools on the shared
 // surface (shared/botSurface.ts SHARED_SURFACE) and the outputs it produces.
 // Whatever a bot cannot do is already out of its reach: the surface lists
-// only its tools, its own commands run sandboxed in its own folder,
+// only its tools, its own commands run sandboxed in its work folder,
 // fan-out takes only the bot presets,
 // irreversible acts go through the owner's approval, and budgets and the
 // merge lane's predicates are code. So a prompt says who the bot is, what
@@ -84,10 +84,12 @@ export const COMMON_POWERS: Readonly<Record<string, string>> = {
   stop_my_work: 'stop your own running workers and saved workflows, and pause your routines, when the owner asks you to stop.',
   // Adapted from NousResearch/hermes-agent@146963666 (agent/background_review.py), MIT: the update-before-add
   // order and what a skill should not hold.
-  skill_propose: 'write down a procedure you learned as a skill (SKILL.md), or update one you have; it loads only once the owner approves its card. Propose one only when the owner asks you to learn one, after the owner corrected how you work, or after a task of yours failed and then succeeded; routine work gets none. Update before you add: patch the skill you just used, else extend a broader one, else add a reference file to one; a new skill comes last. Keep a skill to the reusable procedure or lesson; task progress, one-off facts, secrets and what the repository already holds belong elsewhere.',
+  skill_propose: 'write down a procedure you learned as a skill (SKILL.md), or update one you have; it loads only once the owner approves it. Propose one only when the owner asks you to learn one, after the owner corrected how you work, or after a task of yours failed and then succeeded; routine work gets none. Update before you add: patch the skill you just used, else extend a broader one, else add a reference file to one; a new skill comes last. Keep a skill to the reusable procedure or lesson; task progress, one-off facts, secrets and what the repository already holds belong elsewhere.',
   skill_read: 'read one of your approved skills (the wake block lists them; with no name it lists them all) before work it covers.',
   look_suggest: 'in a look around (a read-only turn) only: suggest one next step for the owner, with why and the ask they would send you; they start or dismiss it.',
   memory_update: 'keep a short note for your later sessions: your own (target memory, saved at once) or about the owner (target user, which waits for the owner\'s approval card); both load when a session starts, and the owner sees them.',
+  folder_move: 'sort, rename and put away files in your own work folder: it makes the folders on the way, overwrites nothing, and what goes, goes to the Trash.',
+  folder_propose: 'propose changes in the folders the owner connected: new files from your work folder, and moves; nothing there is changed before the owner approves it on a card, and nothing is overwritten or deleted.',
   fanout_start: 'start workers in fresh worktrees of your repository: each implements, gates and reports in its ledger row, and the preset decides what it is for ("default" to implement and open a pull request, "repro" to reproduce an issue, "verify" to grade one PR head, "maintain" to keep the feature map current). A question that needs no code takes preset "research": a scratch folder instead of a worktree, so it runs without a repository too; so does making files the owner opens (an image, a document, a video, a spreadsheet; not code, scripts or patches for a repository), which you then hand the owner with room_post `files`. ' + WORKER_FRESH_MAIN,
   ledger_update: `settle a task you have read: completed once its system gate passed, failed or cancelled otherwise, input_required to send it back with a note. ${NO_CHANGES_SETTLE}`,
   terminal_read: 'read the pane of a worker you started when its ledger row or question needs more context, or a pane your owner handed you (by its #tag).',
@@ -106,7 +108,7 @@ export const COMMON_POWERS: Readonly<Record<string, string>> = {
   approval_list: 'list your approval requests and where each stands.',
   secret_request: 'ask the owner to enter a named secret (an API key or token) in a private form; you only ever see its name, and a worker you start may receive it as an environment variable.',
   secret_list: 'list the names of the stored secrets; their values stay with wmux.',
-  login_request: 'ask the owner to log in to a service (GitHub, Claude, or a website\'s login page).',
+  login_request: 'ask the owner to log in to a service (GitHub, Claude, or a website\'s login page), or to connect an app of wmux\'s list for your workers to read, when a task they gave you needs it.',
 };
 
 /** What a bot with a repository reads it for (the Read, Grep and Glob power). */
@@ -169,7 +171,8 @@ function bullet(lines: readonly string[]): string {
  *  after the repository's folder). */
 export function renderBotPrompt(def: TemplateDefinition, profile: Pick<BotProfile, 'name' | 'job' | 'workspaceId' | 'repo' | 'engine'>, workspaceName?: string | null): string {
   const texts = templateTextsFor(def, profile);
-  const powers = SHARED_SURFACE_TOOLS.map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
+  // web_read is told with the web switch on only (botWeb.ts BOT_WEB_PROMPT).
+  const powers = SHARED_SURFACE_TOOLS.filter((tool) => tool !== 'web_read').map((tool) => `- ${tool}: ${texts.powers[tool] ?? COMMON_POWERS[tool] ?? ''}`);
   // The same predicate decides whether the bot's session holds the read tools.
   const readRoot = botRepoReadRoot(profile);
   if (readRoot) {

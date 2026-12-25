@@ -722,14 +722,19 @@ describe('rebindTaskWorkspace', () => {
 });
 
 describe('TaskLedger — dispatch', () => {
-  it('keeps a bot task\'s thread and handoff, and drops a malformed handoff id', async () => {
+  it('keeps a bot task\'s thread, handoff and routine, and drops a malformed id', async () => {
     const ledger = open();
-    await ledger.register({ id: 'wtask-h', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin: { kind: 'bot', botId: 'bot-00000001', tainted: false }, threadId: 'handoff:h-1', handoffId: 'h-1' } });
-    await ledger.register({ id: 'wtask-x', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin: { kind: 'bot' }, handoffId: 'not a handoff id' } });
-    expect(ledger.get('wtask-h')?.dispatch).toEqual({ origin: { kind: 'bot', botId: 'bot-00000001', tainted: false }, threadId: 'handoff:h-1', handoffId: 'h-1' });
+    await ledger.register({ id: 'wtask-h', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin: { kind: 'bot', botId: 'bot-00000001', tainted: false }, threadId: 'handoff:h-1', handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' }, readFolders: ['/docs'] } });
+    await ledger.register({ id: 'wtask-x', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin: { kind: 'bot' }, handoffId: 'not a handoff id', routineRun: { routineId: 'rt-1', wakeId: 'no such\nid' } } });
+    expect(ledger.get('wtask-h')?.dispatch).toEqual({ origin: { kind: 'bot', botId: 'bot-00000001', tainted: false }, threadId: 'handoff:h-1', handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' }, readFolders: ['/docs'] });
     expect(ledger.get('wtask-x')?.dispatch).toEqual({ origin: { kind: 'bot' } });
+    // More of them, as words from elsewhere reach its worker: the rev stays.
+    expect(await ledger.recordReadFolders('wtask-x', [])).toBe(true);
+    expect(await ledger.recordReadFolders('wtask-x', ['/letters'])).toBe(true);
+    expect(await ledger.recordReadFolders('wtask-gone', ['/letters'])).toBe(false);
+    expect(open().get('wtask-x')).toMatchObject({ rev: 1, dispatch: { readFolders: ['/letters'] } });
     // It survives a reload.
-    expect(open().get('wtask-h')?.dispatch?.handoffId).toBe('h-1');
+    expect(open().get('wtask-h')?.dispatch).toMatchObject({ handoffId: 'h-1', routineRun: { routineId: 'rt-1', wakeId: 'w-1' }, readFolders: ['/docs'] });
   });
 
   it('keeps which connections went through the signed-in gateway, only as a subset of its connections', async () => {
@@ -739,6 +744,8 @@ describe('TaskLedger — dispatch', () => {
     await ledger.register({ id: 'wtask-y', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin, connectors: ['notion'], gatewayConnectors: ['linear'] } });
     expect(ledger.get('wtask-g')?.dispatch).toMatchObject({ connectors: ['notion'], gatewayConnectors: ['notion'] });
     expect(ledger.get('wtask-y')?.dispatch).not.toHaveProperty('gatewayConnectors');
+    await ledger.register({ id: 'wtask-b', taskWorkspaceId: 'ws-task', ownerWorkspaceId: 'ws-owner', title: 't', dispatch: { origin, preset: 'browser', browser: { source: 'bot', signedIn: true } } });
+    expect(ledger.get('wtask-b')?.dispatch).toMatchObject({ preset: 'browser', browser: { source: 'bot', signedIn: true } });
     expect(open().get('wtask-g')?.dispatch?.gatewayConnectors).toEqual(['notion']);
   });
 });

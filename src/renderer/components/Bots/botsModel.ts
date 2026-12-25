@@ -50,7 +50,7 @@
 // (botsNeedsYou). While the bots are paused the page is read-only and
 // nothing on it is counted.
 
-import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard, type ThreadId, type ThreadSummary } from '../../../shared/room';
+import { dmThreadBot, dmThreadId, groupThreadGroup, isOwnerOnlyCard, type RoomCard, type ThreadId, type ThreadSummary } from '../../../shared/room';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
 import { workflowsWaitingOnOwner, type WorkflowView } from '../../../shared/botWorkflow';
 import type { BotGroup } from '../../../shared/botGroup';
@@ -59,7 +59,7 @@ import type { FleetAttentionClass } from '../../stores/selectors/fleet';
 import type { RoomTimeline } from '../../stores/slices/roomSlice';
 import type { FactoryBotRow } from '../Room/factoryPorts';
 import type { BotTaskView } from '../../../shared/botTask';
-import { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds } from '../../../shared/botsWork';
+import { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds, skillToReadBot } from '../../../shared/botsWork';
 
 export { awaitsApproval, dmStartedThreads, groupStartedThreads, livePlanIds } from '../../../shared/botsWork';
 
@@ -173,6 +173,9 @@ export interface BotTreeRow {
   connectorCalls?: BotTaskView['connectorCalls'];
   /** Its task's reported PRs' checks (BotTaskView.prGrades). */
   prGrades?: BotTaskView['prGrades'];
+  /** What its worker acts on may be shown: its task is known and has no
+   *  signed-in connection. */
+  targets?: true;
 }
 
 /** A group chat the owner made (shared/botGroup.ts). */
@@ -357,15 +360,17 @@ export function conversationCards(cards: readonly RoomCard[], botId: string, opt
  *  started, to that group; any other thread to the room's General (a group
  *  living there). A turn whose thread is not known shows in its bot's 1:1,
  *  and a bot whose General is no group's shows its General turns there too.
- *  Pure. */
-export function conversationTurns(conversation: Conversation, bots: readonly FactoryBotRow[], cards: readonly RoomCard[], threads: ThreadsByWorkspace = {}): FactoryBotRow[] {
+ *  A turn the owner's message waits behind also shows where the message was
+ *  written, wherever the turn answers (`ahead`: how many wakes run before
+ *  their latest one there). Pure. */
+export function conversationTurns(conversation: Conversation, bots: readonly FactoryBotRow[], cards: readonly RoomCard[], threads: ThreadsByWorkspace = {}): { row: FactoryBotRow; ahead?: number; addable?: true }[] {
   const started = dmStartedThreads(cards, threads);
   const fromGroups = groupStartedThreads(cards, threads);
   const running = (r: FactoryBotRow): boolean => r.status?.presence === 'running';
-  /** The conversation thread the turn's thread belongs to (`dm:<bot>` or
-   *  `group:<id>`), null for General, undefined when the turn names none. */
-  const owner = (r: FactoryBotRow): string | null | undefined => {
-    const threadId = r.status?.currentTurn?.threadId as ThreadId | undefined;
+  /** The conversation thread a bot's thread belongs to (`dm:<bot>` or
+   *  `group:<id>`), null for General, undefined without one. */
+  const owner = (r: FactoryBotRow, thread: string | undefined): string | null | undefined => {
+    const threadId = thread as ThreadId | undefined;
     if (!threadId) return undefined;
     if (groupThreadGroup(threadId)) return threadId;
     const key = threadKeyOf({ workspaceId: r.bot.workspaceId, threadId });
@@ -373,15 +378,23 @@ export function conversationTurns(conversation: Conversation, bots: readonly Fac
     if (dm) return `dm:${dm}`;
     return fromGroups.get(key) ?? null;
   };
-  if (conversation.kind === 'room') {
-    const general = !groupThreadGroup(conversation.threadId);
-    return conversation.bots.filter((r) => running(r) && (general ? !owner(r) : owner(r) === conversation.threadId));
-  }
-  const me = conversation.row;
-  const dm = `dm:${me.bot.id}`;
-  const own = owner(me);
-  const mine = running(me) && (own === undefined || own === dm || (conversation.lone && own === null)) ? [me] : [];
-  return [...mine, ...bots.filter((r) => r.bot.id !== me.bot.id && running(r) && owner(r) === dm)];
+  const general = conversation.kind === 'room' && !groupThreadGroup(conversation.threadId);
+  const here = (r: FactoryBotRow, thread: string | undefined): boolean => {
+    const own = owner(r, thread);
+    if (conversation.kind === 'room') return general ? !own : own === conversation.threadId;
+    if (own === `dm:${conversation.row.bot.id}`) return true;
+    return r.bot.id === conversation.row.bot.id && (own === undefined || (conversation.lone === true && own === null));
+  };
+  // A room's own bots, then one outside it the owner answered there.
+  const members = new Set(conversation.kind === 'room' ? conversation.bots.map((r) => r.bot.id) : []);
+  const rows = conversation.kind === 'room' ? [...conversation.bots, ...bots.filter((r) => r.bot.workspaceId === conversation.workspaceId && !members.has(r.bot.id))] : [conversation.row, ...bots.filter((r) => r.bot.id !== conversation.row.bot.id)];
+  return rows.filter(running).flatMap((row) => {
+    const waiting = row.status?.ownerMessages?.filter((m) => here(row, m.threadId)) ?? [];
+    const ahead = waiting.at(-1)?.ahead;
+    if (ahead !== undefined) return [{ row, ahead, ...(waiting.some((m) => m.addable) ? { addable: true as const } : {}) }];
+    if (conversation.kind === 'room' && !members.has(row.bot.id)) return [];
+    return here(row, row.status?.currentTurn?.threadId) ? [{ row }] : [];
+  });
 }
 
 /** Whether no group chat lives in a workspace's General: its bots' 1:1s
@@ -434,14 +447,15 @@ export function openQuestionsBy(
   return n;
 }
 
-/** The bot's live plan and open proposals, and the open access requests
- *  (people it did not let ask it) main wrote in its 1:1. Pure. */
+/** The bot's live plan and open proposals, and what main asks for it in its
+ *  1:1 (people it did not let ask it, changes in connected folders, a skill
+ *  to read). Pure. */
 export function openApprovalsBy(cards: readonly RoomCard[], botId: string): number {
   const live = livePlanIds(cards);
   let n = 0;
   for (const c of cards) {
     if (c.actor.kind === 'bot' && c.actor.botId === botId && awaitsApproval(c, live)) n += 1;
-    else if (c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === botId) n += 1;
+    else if ((isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === botId) || skillToReadBot(c) === botId) n += 1;
   }
   return n;
 }
@@ -531,6 +545,7 @@ export function botWorkerTree(
     ...(verificationOf(w.taskId) ? { verification: verificationOf(w.taskId) } : {}),
     ...(callsOf(w.taskId) ? { connectorCalls: callsOf(w.taskId) } : {}),
     ...(gradesOf(w.taskId) ? { prGrades: gradesOf(w.taskId) } : {}),
+    ...(w.taskId && tasks.some((task) => task.taskId === w.taskId && !task.signedIn) ? { targets: true as const } : {}),
   }));
   const seen = new Set(out.map((r) => r.workspaceId));
   const ended = tasks
@@ -553,6 +568,7 @@ export function botWorkerTree(
       ...(task.verification ? { verification: task.verification } : {}),
       ...(task.connectorCalls ? { connectorCalls: task.connectorCalls } : {}),
       ...(task.prGrades ? { prGrades: task.prGrades } : {}),
+      ...(task.signedIn ? {} : { targets: true as const }),
     });
   }
   const others: BotTreeRow[] = [];
@@ -631,7 +647,7 @@ export function buildBots(input: BotsInput): BotsModel {
     const inGroups = rooms
       .filter((r) => r.workspaceId === row.bot.workspaceId)
       .flatMap((r) => groupViewCards(input.cards.get(r.workspaceId) ?? [], r.group, input.threads)
-        .filter((c) => c.actor.kind === 'bot' && c.actor.botId === row.bot.id && !ownIds.has(c.id))
+        .filter((c) => ((c.actor.kind === 'bot' && c.actor.botId === row.bot.id) || skillToReadBot(c) === row.bot.id) && !ownIds.has(c.id))
         .map((card) => ({ card, conversationId: r.id })));
     const asked = [...own, ...inGroups.map((g) => g.card)];
     const openQuestions = openQuestionsBy(asked, row.bot.id, input.threads);
@@ -639,14 +655,15 @@ export function buildBots(input: BotsInput): BotsModel {
     // The row leads where the owner answers: its 1:1 while anything it
     // waits on is there, else the group holding the newest such card.
     const live = livePlanIds(asked);
-    const waits = (c: RoomCard): boolean => isOpenQuestion(c, input.threads) || awaitsApproval(c, live);
+    const waits = (c: RoomCard): boolean => isOpenQuestion(c, input.threads) || awaitsApproval(c, live) || skillToReadBot(c) === row.bot.id;
     const groupWait = own.some((c) => c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
       ? undefined
       : newestOf(inGroups.filter((g) => waits(g.card)));
-    const lastGroupPost = newestOf(inGroups);
+    const lastGroupPost = newestOf(inGroups.filter((g) => g.card.actor.kind === 'bot'));
     const ownId = botConversationId(row.bot.id);
     const waitsHere = (c: RoomCard): boolean => (c.actor.kind === 'bot' && c.actor.botId === row.bot.id && waits(c))
-      || (c.kind === 'access_request' && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id);
+      || (isOwnerOnlyCard(c) && c.state === 'open' && dmThreadBot(c.threadId) === row.bot.id)
+      || skillToReadBot(c) === row.bot.id;
     const waiting = input.readOnly ? [] : [
       ...own.filter(waitsHere).map((card) => ({ card, conversationId: ownId })),
       ...inGroups.filter((g) => waitsHere(g.card)),

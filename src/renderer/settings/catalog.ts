@@ -175,6 +175,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
 
   { id: 'sound', tab: 'notifications', labelKey: 'settings.sound', descKey: 'settings.soundDesc', synonyms: 'sound audio beep alarm 소리' },
   { id: 'toast', tab: 'notifications', labelKey: 'settings.toast', descKey: 'settings.toastDesc', synonyms: 'toast popup banner' },
+  { id: 'finishedpane', tab: 'notifications', labelKey: 'settings.finishedPane', descKey: 'settings.finishedPaneDesc', synonyms: 'finished done complete pane blink flash green border whole 완료 깜빡임 테두리' },
   { id: 'osnotify', tab: 'notifications', labelKey: 'settings.ring', descKey: 'settings.ringDesc', synonyms: 'system toast windows macos banner' },
   { id: 'inboxonlaunch', tab: 'notifications', labelKey: 'settings.inboxOnLaunch', descKey: 'settings.inboxOnLaunchDesc', synonyms: 'inbox catch up launch start startup first screen open 시작 수신함 따라잡기' },
   { id: 'catmute', tab: 'notifications', labelKey: 'settings.notificationCategories', descKey: 'settings.notificationCategoriesDesc', synonyms: 'mute category subagent approval' },
@@ -214,6 +215,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   { id: 'factoryconcurrency', tab: 'factory', labelKey: 'settings.factory.concurrency', descKey: 'settings.factory.concurrencyDesc', synonyms: 'concurrent bots limit cap parallel turn' },
   { id: 'factorymaxagents', tab: 'factory', labelKey: 'settings.factory.maxAgents', descKey: 'settings.factory.maxAgentsDesc', synonyms: 'agents workers memory budget slots limit cap queue' },
   { id: 'companymaxworking', tab: 'factory', labelKey: 'settings.factory.companyMaxWorking', descKey: 'settings.factory.companyMaxWorkingDesc', synonyms: 'company seats staff working heavy jobs per pc machine cap limit slots hold queue 회사 좌석 동시 작업' },
+  { id: 'factorybotroot', tab: 'factory', labelKey: 'bots.root.label', synonyms: 'bot files work folder location path directory 봇 파일 폴더 위치' },
   { id: 'factorycommandreviewer', tab: 'factory', labelKey: 'bots.commands.reviewerSetting', synonyms: 'bot command reviewer review unlisted shell sandbox model 명령 검토' },
   { id: 'factorylaneautomerge', tab: 'factory', labelKey: 'settings.factory.laneAutoMerge', descKey: 'settings.factory.laneAutoMergeDesc', synonyms: 'merge lane auto merge automatic pull request verifier ci 자동 머지' },
   { id: 'factorylanedailycap', tab: 'factory', labelKey: 'settings.factory.laneDailyCap', descKey: 'settings.factory.laneDailyCapDesc', synonyms: 'merge lane daily cap limit per day' },

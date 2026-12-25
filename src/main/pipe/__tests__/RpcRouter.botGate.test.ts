@@ -36,7 +36,7 @@ const MOA = { workspaceId: 'ws-hq', botId: 'bot-0000cafe', role: 'moa' as const 
 
 function wire(mode: 'shadow' | 'enforce'): void {
   registerMcpPluginRpc(router, store);
-  for (const method of ['verify.recordVerdict', 'room.post', 'room.read', 'input.send', 'task.fanout.start', 'pane.list', 'pane.close', 'plan.propose', 'bot.park', 'bot.update', 'bot.setJob'] as RpcMethod[]) {
+  for (const method of ['verify.recordVerdict', 'room.post', 'room.read', 'input.send', 'task.fanout.start', 'pane.list', 'pane.close', 'plan.propose', 'bot.park', 'bot.update', 'bot.setJob', 'bot.webRead'] as RpcMethod[]) {
     router.register(method, async (_params, ctx) => {
       seen.push({ method, ctx });
       return { ok: true };
@@ -153,6 +153,18 @@ describe.each(['shadow', 'enforce'] as const)('bot role gate (%s mode)', (mode) 
       } finally {
         revokeCommanderToken(token);
       }
+    }
+  });
+
+  it('a no-web token (a Hermes bot wmux runs) reaches all but the page reader', async () => {
+    const token = mintBotToken(MOA, 'no-web');
+    try {
+      expect((await call('room.read', token)).ok).toBe(true);
+      const res = await call('bot.webRead', token);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toContain('not on the bot surface');
+    } finally {
+      revokeCommanderToken(token);
     }
   });
 
@@ -332,6 +344,26 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
       }
       expect(seen.map((x) => x.method)).toEqual([...reads]);
       expect(refusals.map((r) => [r.method, r.reason])).toEqual(writes.map((m) => [m, 'look']));
+    } finally {
+      off();
+      revokeCommanderToken(token);
+    }
+  });
+
+  it('a turn that new files started talks with its room and proposes; hand-offs, workers, memory and approvals are refused', async () => {
+    tracker(() => item({ kind: 'routine', routineId: 'r-1', dueAt: 1, files: true }));
+    for (const method of ['folder.propose', 'bot.paneSend'] as RpcMethod[]) router.register(method, async (_params, ctx) => { seen.push({ method, ctx }); return { ok: true }; });
+    const refusals: BotRefusal[] = [];
+    const off = router.onBotRefused((r) => refusals.push(r));
+    const token = mintBotToken(VERIFIER);
+    const refused = ['handoff.send', 'task.fanout.start', 'bot.workerMessage', 'bot.paneSend', 'memory.update', 'routine.set', 'skill.propose', 'botApproval.request', 'pr.read'];
+    try {
+      for (const method of ['room.post', 'room.read', 'folder.propose']) expect(await call(method, token), method).toMatchObject({ ok: true });
+      for (const method of refused) expect((await call(method, token)).ok, method).toBe(false);
+      expect(refusals.map((r) => [r.method, r.reason])).toEqual(refused.map((m) => [m, 'files']));
+      // A routine of another kind is not held to it.
+      tracker(() => item({ kind: 'routine', routineId: 'r-1', dueAt: 1 }));
+      expect(await call('memory.update', token)).toMatchObject({ ok: true });
     } finally {
       off();
       revokeCommanderToken(token);

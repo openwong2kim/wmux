@@ -1,3 +1,9 @@
+import { __resetLookPendingForTesting, clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
+import { ownerWordsOf } from '../../../factory/ownerAsked';
+import { en } from '../../../../renderer/i18n/locales/en';
+import { ko } from '../../../../renderer/i18n/locales/ko';
+import { pl } from '../../../../renderer/i18n/locales/pl';
+import { zh } from '../../../../renderer/i18n/locales/zh';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -6,6 +12,9 @@ import type { BotBinding, BotProfile, BotRole } from '../../../../shared/bot';
 import type { Fact, FactDraft } from '../../../../shared/facts';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { WakeItem } from '../../../../shared/wake';
+import { RoomFileStore } from '../../../factory/roomFiles';
+import { __setBotCommandRulesStoreForTesting } from '../../../factory/botCommandRules';
+import { noteFilesTurn, WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
 import { ROOM_LIMITS, type RoomCard, type ThreadId } from '../../../../shared/room';
 
 const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
@@ -14,7 +23,7 @@ import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { clearPendingSuggestion, setPendingSuggestion } from '../../../factory/lookPending';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { routePlanAnswer } from '../../../factory/morningReport';
@@ -165,6 +174,29 @@ describe('room.post', () => {
     await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title: '@verifier only you' }, OPERATOR, s.deps);
     expect(s.wakes.map((w) => w.botId)).toEqual([lead.id, lead.id, verifier.id]);
     expect(s.facts.map((f) => f.kind)).toEqual(['human.message', 'human.message', 'human.message']);
+  });
+
+  it.each([en, ko, zh, pl])('the "+" sentence sent as it is counts as the owner\'s own words, also after a look\'s suggestion was sent', async (words) => {
+    const lead = bot('ws1', 'lead');
+    const s = setup([lead]);
+    setPendingSuggestion(lead.id, 'sug-1', 'Look at the three oldest pull requests and say which of them can be closed today.');
+    clearPendingSuggestion(lead.id);
+    try {
+      await handleRoomPost({ workspaceId: 'ws1', title: words['botsPage.chat.learnHow'], learn: true } as never, OPERATOR, s.deps);
+      expect(s.wakes[0].reason).not.toHaveProperty('drafted');
+      expect(s.wakes[0].reason).not.toHaveProperty('suggestion');
+      expect(ownerWordsOf(s.wakes[0], s.deps.writer!(), () => null, s.wakes)).toBe(words['botsPage.chat.learnHow']);
+    } finally { __resetLookPendingForTesting(); }
+  });
+
+  it('a message sent with the sentence that asks for a skill says so to the bot, from the main window only', async () => {
+    const lead = bot('ws1', 'lead');
+    const s = setup([lead]);
+    const post = (ctx: RpcContext) => handleRoomPost({ workspaceId: 'ws1', title: 'Learn this', learn: true } as never, ctx, s.deps);
+    await post(OPERATOR);
+    expect(await post({ origin: 'local', firstParty: true })).toMatchObject({ ok: false });
+    await handleRoomPost({ workspaceId: 'ws1', title: 'Hello' }, OPERATOR, s.deps);
+    expect(s.wakes.map((w) => (w.reason.kind === 'human' ? w.reason.learn : null))).toEqual([true, undefined]);
   });
 
   it('the owner posts to the room: one card, a directed fact and a priority-0 wake per bot of the room, one run', async () => {
@@ -739,6 +771,20 @@ describe('a bot\'s reply links the owner message its wake answers', () => {
     expect(r.wakes.at(-1)?.reason).not.toHaveProperty('suggestion');
     await r.owner('pls: Review PR #12 and say what blocks it', { threadId: `dm:${dev.id}` });
     expect(r.wakes.at(-1)?.reason).toMatchObject({ suggestion: 'sg-1' });
+    expect(r.wakes.at(-1)?.reason).not.toHaveProperty('drafted');
+  });
+
+  it('a message to two bots drafted from the suggestion of one says so on the other\'s wake', async () => {
+    const lead = bot('ws1', 'lead');
+    const dev = bot('ws1', 'maintainer');
+    const r = rig([lead, dev]);
+    setPendingSuggestion(dev.id, 'sg-1', 'Review PR #12 and say what blocks it');
+    await r.owner('Review PR #12 and say what blocks it', { mentions: [lead.id, dev.id] });
+    clearPendingSuggestion(dev.id);
+    const by = new Map(r.wakes.map((w) => [w.botId, w.reason]));
+    expect(by.get(dev.id)).toMatchObject({ suggestion: 'sg-1' });
+    expect(by.get(lead.id)).toMatchObject({ drafted: true });
+    expect(by.get(lead.id)).not.toHaveProperty('suggestion');
   });
 
   it('two owner messages back to back: each wake\'s cards answer its own message', async () => {
@@ -871,6 +917,295 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       .toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mentions no other bot') });
     // The same bot without the narrowed token is not confined by this rule.
     expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: true });
+  });
+
+  it('in a turn that new files started a bot posts only in its own 1:1 and mentions no bot', async () => {
+    const mine = bot('ws1', 'lead');
+    const dev = bot('ws1', 'lead');
+    const s = setup([mine, dev]);
+    const clean = { ...s.deps, signedIn: () => false };
+    const dm = `dm:${mine.id}`;
+    s.wake.thread = dm;
+    s.wake.id = { wakeId: 'w-files', attempt: 1 };
+    const item: WakeItem = { id: 'w-files', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1, files: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
+    const runningWake = () => ({ item, startedAt: 1 });
+    setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+    try {
+      expect(await handleRoomPost({ kind: 'status', title: 'Two bills' }, asBot(mine), clean)).toMatchObject({ ok: true, card: { threadId: dm } });
+      expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('only in your 1:1') });
+      expect(await handleRoomPost({ kind: 'status', title: 'over to you', mentions: [dev.id] }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mention no other bot') });
+    } finally {
+      setWakeTaint(null);
+    }
+  });
+
+  it('in such a turn a post takes files from that folder and the bot\'s work folder only, under the rules of a read there', async () => {
+    const mine = bot('ws1', 'lead');
+    const s = setup([mine]);
+    const at = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-room-files-')));
+    const put = (rel: string) => { const p = path.join(at, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, rel); return p; };
+    const [bill, secret, own, repo, task] = ['in/bill.pdf', 'in/.secret', 'bots/mine/sum.md', 'repo/report.pdf', 'trees/t1/out.md'].map(put);
+    const inbox = path.join(at, 'in');
+    const asked: string[] = [];
+    const store = new RoomFileStore({ root: path.join(at, 'store') });
+    const deps = {
+      ...s.deps, signedIn: () => false, files: () => store,
+      fileRoots: async () => ({ roots: [path.join(at, 'repo')], owned: [{ dir: path.join(at, 'bots/mine'), parent: path.join(at, 'bots') }, { dir: path.join(at, 'trees/t1'), parent: path.join(at, 'trees') }], base: path.join(at, 'repo'), work: path.join(at, 'bots/mine') }),
+      readWatched: async (_b: unknown, source: string) => { asked.push(source); return source === secret ? { ok: false as const, reason: 'it is closed' } : { ok: true as const, input: { file_path: source } }; },
+    };
+    s.wake.thread = `dm:${mine.id}`;
+    s.wake.id = { wakeId: 'w-files', attempt: 1 };
+    const item: WakeItem = { id: 'w-files', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1, files: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
+    const runningWake = () => ({ item, startedAt: 1 });
+    const post = (file: string) => handleRoomPost({ kind: 'status', title: `Here is ${file}`, files: [file] } as never, asBot(mine), deps);
+    setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+    try {
+      noteFilesTurn(item.id, inbox);
+      for (const f of [repo, task, path.join(at, 'in/../repo/report.pdf')]) {
+        expect(await post(f), f).toMatchObject({ ok: false, code: 'file', message: expect.stringContaining('takes files only from') });
+      }
+      expect(asked).toEqual([]);
+      expect(await post(secret)).toMatchObject({ ok: false, code: 'file', message: expect.stringContaining('it is closed') });
+      expect(await post(bill)).toMatchObject({ ok: true, card: { files: [{ name: 'bill.pdf' }] } });
+      // A name alone is one of that folder's.
+      expect(await post('bill.pdf')).toMatchObject({ ok: true });
+      expect(await post(own)).toMatchObject({ ok: true, card: { files: [{ name: 'sum.md' }] } });
+      // With the real check: what a read there leaves on the conversation, and what is closed.
+      const real = { ...deps, readWatched: undefined };
+      const postReal = (file: string) => handleRoomPost({ kind: 'status', title: `Real ${file}`, files: [file] } as never, asBot(mine), real);
+      setConversationMarkSaver(async () => undefined);
+      startConversation(mine.id, { tainted: false, signedIn: false }, { fresh: true });
+      expect(await postReal(bill)).toMatchObject({ ok: false, message: expect.stringContaining('disconnected') });
+      mine.connected = [{ path: inbox, access: 'read' }];
+      __setBotCommandRulesStoreForTesting({ commandsEnabled: () => true } as never);
+      expect(await postReal(secret)).toMatchObject({ ok: false, message: expect.stringContaining('closed') });
+      expect(await postReal(bill)).toMatchObject({ ok: true });
+      expect(conversationFolders(mine.id)).toEqual([inbox]);
+      // Its folder is not known: the work folder alone.
+      noteFilesTurn(item.id, null);
+      expect(await post(bill)).toMatchObject({ ok: false, code: 'file' });
+      // In any other turn as before.
+      item.reason = { kind: 'human', text: 'x', source: 'desktop' };
+      expect(await post(repo)).toMatchObject({ ok: true });
+    } finally {
+      noteFilesTurn(item.id, null);
+      __setBotCommandRulesStoreForTesting(null);
+      setConversationMarkSaver(null);
+      endConversation(mine.id);
+      setWakeTaint(null);
+      fs.rmSync(at, { recursive: true, force: true });
+    }
+  });
+
+  it('a question keeps the marks it was asked with, whatever conversation runs when its cards are written', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
+    await router.start();
+    const deps = { router: () => router, signedIn: () => false };
+    const dm = `dm:${a.id}` as ThreadId;
+    const append = s.ports.factLog!.append;
+    s.ports.factLog!.append = (d) => { const f = append(d); if (f) writeFactCards(s.writer, f, s.ports.bots, (id) => router.get(id)); return f; };
+    const clean = { tainted: false, signedIn: false };
+    const ask = async (title: string, options?: string[]) => (await handleAskPerson({ title, body: '', threadId: dm, ...(options ? { options } : {}) }, asBot(a), deps) as { handoffId: string }).handoffId;
+    const cards = (title: string) => s.writer.read('ws1', { guests: true }).cards.filter((c) => c.title.includes(title));
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      const plain = await ask('Which branch');
+      startConversation(a.id, clean, { fresh: true });
+      markConversation(a.id, 'signedIn');
+      // It closes the bot's open one in the thread.
+      const secret = await ask('Pay 4411', ['Pay 82,000', 'Wait']);
+      expect(cards('Which branch').map((c) => c.marks)).toEqual(cards('Which branch').map(() => undefined));
+      expect(cards('Pay 4411').every((c) => c.marks?.signedIn)).toBe(true);
+      startConversation(a.id, clean, { fresh: true });
+      expect(await handleHandoffAnswer({ handoffId: secret, answer: 'Pay 82,000' }, OPERATOR, deps)).toMatchObject({ ok: true });
+      const answer = router.list({ workspaceId: 'ws1' }).find((h) => h.kind === 'answer')!;
+      expect(answer.marks).toMatchObject({ botId: a.id, signedIn: true, option: 1 });
+      // The owner's record keeps the question and their words.
+      const card = cards('Pay 4411').find((c) => c.title.startsWith('Answered'));
+      expect(card).toMatchObject({ body: 'Pay 82,000', marks: { signedIn: true, option: 1 } });
+      // The new conversation gets neither, from the wake or the fact; the one that asked gets both.
+      expect(router.summarize(answer.id)).toMatchObject({ title: 'the question you asked in your 1:1', body: 'Option 1 of that question (room_read shows it).' });
+      expect(JSON.stringify(s.facts)).not.toMatch(/4411|82,000/);
+      startConversation(a.id, { tainted: true, signedIn: true }, { id: answer.marks!.conversation });
+      expect(router.summarize(answer.id)).toMatchObject({ title: 'Pay 4411', body: 'Pay 82,000' });
+      // A question refused for the open ones it would join keeps its words out of its fact too.
+      for (let n = 0; n < 25; n++) await handleAskPerson({ title: `Invoice ${n}`, body: '', threadId: `issue:acme/app#${n + 1}` as ThreadId }, asBot(a), deps);
+      expect(s.facts.some((f) => f.kind === 'handoff.refused')).toBe(true);
+      expect(JSON.stringify(s.facts)).not.toContain('Invoice');
+      expect(s.writer.find('ws1', (c) => c.kind === 'refusal' && c.title.includes('Invoice'))?.marks?.signedIn).toBe(true);
+      expect(router.get(plain)?.marks).toBeUndefined();
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a mention carries the marks of its card, not of the conversation running when it is routed', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead', { enabled: false });
+    const s = setup([a, b]);
+    const router = tracked(new HandoffRouter({ file: path.join(dir, 'factory', HANDOFFS_FILENAME), decisions: deckDecisionPort(dir), ports: () => s.ports, rooms: () => s.writer, log: () => undefined }));
+    await router.start();
+    const post = (title: string) => s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title })!;
+    const mentioned = (card: RoomCard) => router.get((router.mention({ workspaceId: 'ws1', botId: a.id, role: 'lead' }, card, [b.id])[0].result as { handoffId: string }).handoffId);
+    try {
+      startConversation(a.id, { tainted: true, signedIn: false }, { fresh: true });
+      const marked = post('What the page said');
+      startConversation(a.id, { tainted: false, signedIn: false }, { fresh: true });
+      const plain = post('Good morning');
+      expect(mentioned(marked)?.marks).toEqual(marked.marks);
+      markConversation(a.id, 'tainted');
+      expect(mentioned(plain)?.marks).toBeUndefined();
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a card from a conversation that read connected folders brings that to a bot that reads or finds it, once it is saved', async () => {
+    const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'lead')];
+    const s = setup([a, b]);
+    const clean = { tainted: false, signedIn: false };
+    let disk = true;
+    setConversationMarkSaver(async () => { if (!disk) throw new Error('disk'); });
+    try {
+      startConversation(b.id, clean, { fresh: true });
+      await noteConversationSaved(b.id, ['connectedRead'], ['/docs']);
+      const card = s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: b.id }, title: 'Acme figures' })!;
+      expect(card.marks).toMatchObject({ connectedRead: ['/docs'] });
+      for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'figures' }, asBot(a), s.deps)]) {
+        startConversation(a.id, clean, { fresh: true });
+        disk = false;
+        expect(await read()).toMatchObject({ ok: false });
+        disk = true;
+        const got = await read();
+        expect(got).toMatchObject({ ok: true });
+        expect(JSON.stringify(got)).not.toContain('/docs');
+        expect(conversationFolders(a.id)).toEqual(['/docs']);
+      }
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a bot that goes to the web by itself is not shown cards that hold a signed-in task\'s data, its own included', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead');
+    const s = setup([a, b]);
+    const clean = { tainted: false, signedIn: false };
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: b.id }, title: 'Plain figures' });
+      for (const [botId, conversation] of [[b.id, 'x'], [a.id, 'task:t-1']]) {
+        s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId }, title: 'Private figures', marks: { botId, conversation, tainted: true, signedIn: true } });
+      }
+      setSignedInStaysOut((id) => id === a.id);
+      expect((handleRoomRead({ threadId: 'general' }, asBot(a), s.deps) as { cards: RoomCard[] }).cards.map((c) => c.title)).toEqual(['Plain figures']);
+      expect((handleRoomSearch({ query: 'figures' }, asBot(a), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
+      expect(conversationMarks(a.id)).toEqual(clean);
+      expect((handleRoomRead({ workspaceId: 'ws1', threadId: 'general' }, OPERATOR, s.deps) as { cards: unknown[] }).cards).toHaveLength(3);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a card a routine wrote after it went to the web is handed over only once the mark is saved', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    const saved: string[] = [];
+    try {
+      startConversation(a.id, clean, { ofWake: true, routine: true });
+      markConversation(a.id, 'tainted');
+      await handleRoomPost({ kind: 'status', title: 'Three releases', body: 'words from a page', threadId: 'general' }, asBot(a), s.deps);
+      const reads = [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'releases' }, asBot(a), s.deps)];
+      for (const read of reads) {
+        startConversation(a.id, clean, { fresh: true });
+        setConversationMarkSaver(async () => { throw new Error('disk full'); });
+        // Not even when it is asked again.
+        for (let i = 0; i < 2; i += 1) expect(await read()).toMatchObject({ ok: false, code: 'not_now' });
+        setConversationMarkSaver(async (id) => { saved.push(id); });
+        expect(JSON.stringify(await read())).toContain('Three releases');
+        expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: false });
+      }
+      expect(saved).toEqual([a.id, a.id]);
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a card keeps its conversation\'s marks, and reading it after a new conversation sets them on the reader', async () => {
+    const a = bot('ws1', 'lead');
+    const b = bot('ws1', 'lead');
+    const s = setup([a, b]);
+    const dm = `dm:${a.id}` as ThreadId;
+    const clean = { tainted: false, signedIn: false };
+    const card = (title: string, threadId: ThreadId = dm) => handleRoomPost({ kind: 'status', title, threadId }, asBot(a), s.deps) as Promise<{ ok: true; card: RoomCard }>;
+    const stored = (id: string) => s.writer.get('ws1', id)?.marks;
+    try {
+      startConversation(b.id, clean, { fresh: true });
+      startConversation(a.id, clean, { fresh: true });
+      expect(stored((await card('Before any reading')).card.id)).toBeUndefined();
+      markConversation(a.id, 'tainted');
+      const outside = await card('What the page said', 'general');
+      expect(outside.card).not.toHaveProperty('marks');
+      expect(stored(outside.card.id)).toMatchObject({ botId: a.id, tainted: true });
+      const plan = await handleRoomPost({ kind: 'proposal', title: 'Outside plan', threadId: dm }, asBot(a), s.deps) as { card: RoomCard };
+      expect(await handleRoomResolve({ workspaceId: 'ws1', cardId: plan.card.id, resolution: 'no' }, OPERATOR, s.deps)).toMatchObject({ ok: true });
+      expect(s.writer.find('ws1', (c) => c.title === 'Resolved: Outside plan')?.marks).toMatchObject({ botId: a.id, tainted: true });
+      // Another bot reads it as before: its own marks do not change.
+      expect(handleRoomRead({ threadId: 'general' }, asBot(b), s.deps)).toMatchObject({ ok: true, cards: [{ title: 'What the page said' }] });
+      expect(conversationMarks(b.id)).toEqual(clean);
+      // The bot itself, in a new conversation, is marked by reading or finding it.
+      for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'page' }, asBot(a), s.deps)]) {
+        endConversation(a.id);
+        startConversation(a.id, clean, { fresh: true });
+        expect(JSON.stringify(read())).not.toContain('"marks"');
+        expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: false });
+      }
+      // A signed-in task's data marks whoever reads it.
+      markConversation(a.id, 'signedIn');
+      expect(stored((await card('What the sign-in showed')).card.id)).toMatchObject({ botId: a.id, tainted: true, signedIn: true });
+      s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'Private figures' });
+      expect((handleRoomSearch({ query: 'figures' }, asBot(b), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
+      expect(conversationMarks(b.id)).toEqual({ tainted: true, signedIn: true });
+      // What it wrote in a wake's own conversation it reads unmarked.
+      endConversation(a.id);
+      startConversation(a.id, { tainted: true, signedIn: false }, { ofWake: true });
+      expect(stored((await card('A mail came in')).card.id)).toMatchObject({ tainted: true, ofWake: true });
+      startConversation(a.id, clean, { fresh: true });
+      expect((handleRoomSearch({ query: 'mail' }, asBot(a), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
+      expect(conversationMarks(a.id)).toEqual(clean);
+      // A restart keeps the stamp.
+      const again = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined });
+      expect(again.get('ws1', outside.card.id)?.marks).toEqual(stored(outside.card.id));
+      // The conversation ends while a post waits: the card keeps its marks.
+      endConversation(a.id);
+      startConversation(a.id, { tainted: true, signedIn: false }, { fresh: true });
+      const asked = cardMarksOf(a.id);
+      endConversation(a.id);
+      expect(cardMarksAfter(a.id, asked)).toEqual(asked);
+      startConversation(a.id, clean, { fresh: true });
+      expect([cardMarksAfter(a.id, asked), cardMarksAfter(a.id, undefined)]).toEqual([asked, undefined]);
+      // Held as signed-in when it asked, released while it waited: the same conversation, and still marked.
+      markConversation(a.id, 'tainted');
+      holdSignedInForWake(a.id);
+      const held = cardMarksOf(a.id);
+      releaseWakeHold(a.id);
+      expect([cardMarksOf(a.id)?.signedIn, cardMarksAfter(a.id, held)?.signedIn]).toEqual([undefined, true]);
+      // An attempt that starts over gets its earlier post back, and its marks.
+      const twice = () => handleRoomPost({ kind: 'status', title: 'Said once', threadId: dm, clientPostId: 'k-1' }, asBot(a), s.deps);
+      markConversation(a.id, 'signedIn');
+      await twice();
+      endConversation(a.id);
+      startConversation(a.id, clean, { fresh: true });
+      expect(await twice()).toMatchObject({ duplicate: true });
+      expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: true });
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('another bot reads none of its 1:1, by thread or by search; it reads its own, and the owner reads both', async () => {

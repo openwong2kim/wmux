@@ -40,6 +40,8 @@
 
 import { parseImportedFrom } from '../../shared/botImportApps';
 import { ASKER_LIMITS, isDefaultAskers, sanitizeBotAskers } from '../../shared/botAskers';
+import { sanitizeBotBrowser } from '../../shared/botBrowser';
+import { CONNECTED_ACCESS, CONNECTED_FOLDERS_MAX, type ConnectedFolder } from '../../shared/botConnectedFolder';
 import { isGoogleFactKind, MAX_GOOGLE_RULES, sanitizeGoogleRules } from '../../shared/googleTriggers';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -54,7 +56,7 @@ import {
   isBotRole,
   isBotTemplate,
   normalizeBotJob,
-  botEngineGatesTools,
+  botEngineGatesTools, botWebApart,
   isOwnHermesEngine,
   normalizeBotName,
   storedBotName,
@@ -71,6 +73,7 @@ import {
   HERMES_BOT_ENGINE,
   MY_HERMES_DEFAULT_PROFILE,
   identityHueIndexes,
+  isHermesEngine,
   isHermesProfileName,
   isIdentitySlot,
   myHermesEngine,
@@ -288,6 +291,26 @@ function sanitizeRepo(raw: unknown): BotProfile['repo'] | null {
   return { repoKey, repoPath: path.normalize(r.repoPath), ...(isOriginPin(r.originPin) ? { originPin: r.originPin } : {}) };
 }
 
+/** A stored work folder; one that cannot be read is dropped (a new one is
+ *  made, never the old one taken over). */
+function sanitizeFolder(raw: unknown): BotProfile['folder'] | undefined {
+  const p = raw && typeof raw === 'object' ? (raw as { path?: unknown }).path : undefined;
+  return typeof p === 'string' && p.length <= 4096 && !p.includes('\0') && path.isAbsolute(p) ? { path: path.normalize(p) } : undefined;
+}
+
+/** Stored connected folders; one that cannot be read is dropped. */
+function sanitizeConnected(raw: unknown): ConnectedFolder[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ConnectedFolder[] = [];
+  for (const v of raw) {
+    const f = sanitizeFolder(v);
+    if (!f || out.length >= CONNECTED_FOLDERS_MAX || out.some((o) => o.path === f.path)) continue;
+    const r = v as Record<string, unknown>;
+    out.push({ path: f.path, access: CONNECTED_ACCESS.find((a) => a === r.access) ?? 'read', ...(r.outside === true ? { outside: true as const } : {}), ...(r.noSearch === true ? { noSearch: true as const } : {}) });
+  }
+  return out;
+}
+
 function sanitizeParked(raw: unknown): BotProfile['parked'] | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -339,6 +362,8 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
   const googleRules = r.googleRules === undefined ? undefined : sanitizeGoogleRules(r.googleRules, { read: true });
   // A list this build cannot read is read as only the owner: never wider.
   const askers = r.askers === undefined ? undefined : sanitizeBotAskers(r.askers, { read: true }) ?? undefined;
+  // Settings this build cannot read are off.
+  const browser = sanitizeBotBrowser(r.browser);
   const repo = r.repo === undefined ? undefined : sanitizeRepo(r.repo);
   const parked = r.parked === undefined ? undefined : sanitizeParked(r.parked);
   if (repo === null || parked === null) return null;
@@ -367,6 +392,8 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     triggers,
     budget,
     ...(repo ? { repo } : {}),
+    ...(sanitizeFolder(r.folder) ? { folder: sanitizeFolder(r.folder) } : {}),
+    ...(sanitizeConnected(r.connected).length > 0 ? { connected: sanitizeConnected(r.connected) } : {}),
     ...(avatar ? { avatar } : {}),
     ...(isIdentitySlot(r.hue) ? { hue: r.hue } : {}),
     enabled: r.enabled,
@@ -376,6 +403,8 @@ export function parseBotProfile(raw: unknown): BotProfile | null {
     ...(parked ? { parked } : {}),
     ...(googleRules?.length ? { googleRules } : {}),
     ...(askers && !isDefaultAskers(askers) ? { askers } : {}),
+    ...(browser ? { browser } : {}),
+    ...(r.web === true ? { web: true as const } : {}),
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
   };
@@ -460,6 +489,10 @@ export interface BotCreateInput {
   googleRules?: unknown;
   /** Who can ask (update only; null puts it back to the default). */
   askers?: unknown;
+  /** Its browser (update only; null turns it off). */
+  browser?: unknown;
+  /** Its own web searches, on or off (update only). */
+  web?: unknown;
   /** Settings' Add bot only (botCreate.ts); bot.create never passes it. */
   avatar?: unknown;
   /** Add bot's recipe (shared/botRecipes.ts), display only; Add bot only. */
@@ -477,7 +510,7 @@ export interface BotCreateInput {
  *  `job: null` clears the job, `workerAgent: null` puts the workers back on
  *  the presets' engine; `template` changes what the bot is shown as
  *  and, for the Coordinator, its reads in other workspaces. */
-export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'fromFileConfirmed'] as const;
+export const BOT_UPDATABLE_FIELDS = ['name', 'job', 'template', 'engine', 'workerAgent', 'triggers', 'budget', 'repo', 'enabled', 'googleRules', 'askers', 'browser', 'web', 'fromFileConfirmed'] as const;
 
 export interface BotStoreOptions {
   now?: () => number;
@@ -757,9 +790,11 @@ export class BotStore implements BotDirectoryApi {
     const recipe = input.recipe === undefined ? undefined : botRecipe(input.recipe);
     if (input.recipe !== undefined && !recipe) return refuse('invalid_argument', 'recipe must be one of the bot recipes');
     if (recipe && recipe.template !== template) return refuse('invalid_argument', `the recipe ${recipe.id} makes a ${recipe.template} bot`);
+    // Not a removed bot's either: its browser profile may still be going.
+    const used = (x: string): boolean => this.bots.has(x) || this.removed.some((r) => r.id === x);
     let id = this.newId();
-    for (let i = 0; this.bots.has(id) && i < 8; i++) id = this.newId();
-    if (!BOT_ID_RE.test(id) || this.bots.has(id)) return refuse('invalid_argument', 'could not mint a bot id');
+    for (let i = 0; used(id) && i < 8; i++) id = this.newId();
+    if (!BOT_ID_RE.test(id) || used(id)) return refuse('invalid_argument', 'could not mint a bot id');
     const now = this.now();
     // The first slot free among the workspace's live bots, in the spread
     // order; a removed bot's slot is free again.
@@ -777,6 +812,10 @@ export class BotStore implements BotDirectoryApi {
       name,
       ...(job ? { job } : {}),
       engine,
+      // Search the web is on for a new bot on Claude (botWeb.ts), and what a
+      // new one on Hermes reads there is kept apart (webApart.ts); not for one
+      // added from a file or another app: its owner turns it on.
+      ...((engine.kind === 'claude-sdk' || botWebApart({ engine, web: true })) && input.fromFile !== true && input.importedFrom === undefined ? { web: true as const } : {}),
       ...(workerAgent ? { workerAgent: { ...workerAgent } } : {}),
       triggers,
       budget,
@@ -835,6 +874,13 @@ export class BotStore implements BotDirectoryApi {
       const inUse = this.ownHermesRefusal(engine, botId);
       if (inUse) return refuse('invalid_argument', inUse);
       next.engine = engine;
+      // `web` says two things: on Claude the owner's search switch, on wmux's
+      // Hermes that its web use is marked. A bot that moves to Hermes is
+      // marked as a new one is; one that leaves it has search off until its
+      // owner turns it on.
+      const onHermes = (e: BotEngine): boolean => isHermesEngine(e) && !isOwnHermesEngine(e);
+      if (!onHermes(cur.engine) && onHermes(engine)) next.web = true;
+      else if (onHermes(cur.engine) && !onHermes(engine)) delete next.web;
     }
     if (patch.workerAgent !== undefined) {
       if (patch.workerAgent === null) {
@@ -893,6 +939,22 @@ export class BotStore implements BotDirectoryApi {
         else next.askers = askers;
       }
     }
+    if (patch.browser !== undefined) {
+      if (patch.browser === null) {
+        delete next.browser;
+      } else {
+        const browser = sanitizeBotBrowser(patch.browser);
+        if (!browser || browser.source !== 'bot') return refuse('invalid_argument', 'browser must be { enabled, source: "bot" }');
+        next.browser = browser;
+      }
+    }
+    if (patch.web !== undefined) {
+      if (typeof patch.web !== 'boolean') return refuse('invalid_argument', 'web must be true or false');
+      // Hermes would search on all the same: only the mark would go.
+      if (!patch.web && botWebApart(next)) return refuse('invalid_argument', 'wmux cannot turn a Hermes bot\'s web search off, and goes on marking what it reads there');
+      if (patch.web) next.web = true;
+      else delete next.web;
+    }
     // A person granted the right to ask wakes it with outside text: only an
     // engine that holds its tools back per call, and never My Hermes on the
     // owner's own Hermes (it takes no wake but the owner's), may hold one.
@@ -920,6 +982,34 @@ export class BotStore implements BotDirectoryApi {
     if (!cur) return refuse('not_found', `no bot ${botId}`);
     const r = this.update(botId, { job });
     return r.ok ? { ...r, previous: cur.job ?? null } : r;
+  }
+
+  /** Keep the bot's work folder. Only main calls this, for a folder it just
+   *  made (botWorkFolder.ts). */
+  setFolder(botId: string, folder: { path: string }): BotStoreResult {
+    const cur = this.bots.get(botId);
+    if (!cur) return refuse('not_found', `no bot ${botId}`);
+    const kept = sanitizeFolder(folder);
+    if (!kept) return refuse('invalid_argument', 'a work folder needs an absolute path');
+    const next: BotProfile = { ...cur, folder: kept, updatedAt: this.now() };
+    this.bots.set(botId, next);
+    this.changed();
+    return { ok: true, bot: copyProfile(next) };
+  }
+
+  /** The folders the owner connected. Only the main window's handlers call
+   *  this (pipe/handlers/workFolder.rpc.ts), with paths main resolved. */
+  setConnected(botId: string, folders: readonly ConnectedFolder[]): BotStoreResult {
+    const cur = this.bots.get(botId);
+    if (!cur) return refuse('not_found', `no bot ${botId}`);
+    if (folders.length > CONNECTED_FOLDERS_MAX) return refuse('invalid_argument', `a bot has at most ${CONNECTED_FOLDERS_MAX} connected folders`);
+    const kept = sanitizeConnected(folders);
+    const next: BotProfile = { ...cur, updatedAt: this.now() };
+    if (kept.length > 0) next.connected = kept;
+    else delete next.connected;
+    this.bots.set(botId, next);
+    this.changed();
+    return { ok: true, bot: copyProfile(next) };
   }
 
   /** Set (or, with null, clear) a bot's picture. Only the main window's
@@ -1017,6 +1107,12 @@ export function setBotStore(store: BotStore | null): void {
 
 export function getBotStore(): BotStore | null {
   return current;
+}
+
+/** The folders connected to any bot: no command of a bot, or of a worker
+ *  with a signed-in connection, reads them. */
+export function everyConnectedFolder(): string[] {
+  return [...new Set((getBotStore()?.list() ?? []).flatMap((b) => (b.connected ?? []).map((f) => f.path)))];
 }
 
 /** The bot directory for the trigger engine, or null before the factory started. */

@@ -33,19 +33,27 @@ import { trackedQueryFn } from '../usage/idleRise';
 import { resolveBackgroundLaunch, type BackgroundLaunch } from '../account/backgroundLaunchAccount';
 import { mintBotToken, mintCommanderToken, revokeCommanderToken } from './commanderTrust';
 import { writeBotTokenHandoff, type BotTokenHandoff } from '../factory/botTokenHandoff';
+import type { ConnectedFolder } from '../../shared/botConnectedFolder';
+import { checkConnectedSearch, connectedDenyRules, connectedPrompt, decideConnectedRead, deepest, noteCoveredFolders, within, type ConnectedContext, type ConnectedDecision } from '../factory/connectedFolders';
 import { BOT_REPO_READ_TOOLS, botRepoReadDenyRules, evaluateBotRepoRead, grepOutputNamesProtected } from '../factory/botRepoRead';
 import { BOT_REPO_GIT_PROMPT, BOT_REPO_GIT_SERVER, isBotRepoGitTool } from '../factory/botRepoGit';
 import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
-import { guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
-import { BOT_EXEC_TOOLS, botExecSwitchedOff, evaluateBotExecTool, logBotExecDecision, reviewUnlistedCommand, type BotExecDecision } from '../factory/botExec';
+import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate, noteSearchResults } from '../factory/botWeb';
+import { filesTurn, guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
+import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, sayRoutineRefusal, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
+import { getBotFileRecords, type WriteEnd } from '../factory/botFileRecords';
+import { sweepOwnersVersions } from '../factory/botFileCopies';
+import { botWorkRoots, type WorkFolder } from '../factory/botWorkFolder';
+import { commandInFolder } from '../factory/botCommandFloor';
+import { BOT_EXEC_TOOLS, BOT_SWITCHED_OFF, botExecSwitchedOff, evaluateBotExecTool, logBotExecDecision, reviewUnlistedCommand, type BotExecDecision } from '../factory/botExec';
 import { BOT_COMMAND_REVIEWER_LIMITS, BotCommandReviewer, sdkReviewerAsk } from '../factory/botCommandReviewer';
 import { UNSETTABLE_ENV_NAME, botSandboxSettings, type BotExecSupport } from '../factory/botExecSandbox';
 import { botCommandRulesFor, botCommandsEnabled } from '../factory/botCommandRules';
 import { claudeNotFoundMessage } from '../factory/engineError';
 import type { BotClaudeAuth } from '../factory/claudeApiKey';
 import type { BotBinding } from '../../shared/bot';
-import { GUEST_SAFE_BUILTIN_TOOLS, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_BUILTIN_TOOLS, LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../shared/botSurface';
+import { FILES_TURN_SURFACE_REFUSAL, GUEST_SAFE_BUILTIN_TOOLS, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_BUILTIN_TOOLS, LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../shared/botSurface';
 import { evaluateCommanderToolPermission } from './commanderToolSandbox';
 import { BotToolGuard, botToolNamingRule } from './botToolGuard';
 import { COMMANDER_MODE_ARG, COMMANDER_TOOL_SURFACE, COMMANDER_ONLY_TOOLS } from '../../shared/commanderSurface';
@@ -59,6 +67,7 @@ import {
   createNormalizeState,
   normalizeSdkMessage,
 } from './BrainAdapter';
+import { OpenInput } from './openInput';
 
 /** What a bot on a Claude API key never inherits: every variable under
  *  these prefixes (any provider, endpoint, credential, header or host-managed
@@ -170,6 +179,9 @@ export interface SdkUserMessage {
   message: { role: 'user'; content: Array<Record<string, unknown>> };
   parent_tool_use_id: null;
   session_id: string;
+  /** A message written into a running turn (openInput.ts). */
+  uuid?: string;
+  priority?: 'next';
 }
 
 export type SdkQueryFn = (params: {
@@ -186,7 +198,16 @@ export type SdkQueryFn = (params: {
  * Build one per attempt — an iterable is consumed by its query.
  */
 export function imagePrompt(text: string, images: ReadonlyArray<BrainImage>): AsyncIterable<SdkUserMessage> {
-  const message: SdkUserMessage = {
+  const message = userMessage(text, images);
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield message;
+    },
+  };
+}
+
+function userMessage(text: string, images: ReadonlyArray<BrainImage>): SdkUserMessage {
+  return {
     type: 'user',
     message: {
       role: 'user',
@@ -197,11 +218,6 @@ export function imagePrompt(text: string, images: ReadonlyArray<BrainImage>): As
     },
     parent_tool_use_id: null,
     session_id: '',
-  };
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield message;
-    },
   };
 }
 
@@ -356,8 +372,9 @@ export interface ClaudeSdkAdapterDeps {
    *  `onAuthSeen` is told the sign-in the session reported (factory/
    *  claudeApiKey.ts). With `exec` reporting the OS sandbox available, and
    *  the owner's switch for the bot on (factory/botCommandRules.ts), the
-   *  session also holds Bash, Write and Edit, sandboxed to `cwd` and decided
-   *  by main on every call (factory/botExec.ts). */
+   *  session also holds Bash, sandboxed to its work folder and decided by main
+   *  on every call (factory/botExec.ts). With `folder` it holds the file tools
+   *  there, sandbox or not (factory/botFiles.ts). */
   bot?: BotDeps;
 }
 
@@ -371,8 +388,18 @@ export interface BotDeps {
   onAuthSeen?: (apiKeySource: string) => void;
   /** Whether this bot's commands can run in the OS sandbox, asked once per
    *  turn (factory/botExecSandbox.ts probeBotExecSupport). Absent, or not
-   *  ok: no Bash, Write or Edit. */
+   *  ok: no Bash. */
   exec?: () => Promise<BotExecSupport> | BotExecSupport;
+  /** The bot's work folder (factory/botWorkFolder.ts), made when it has none:
+   *  asked when a turn starts, never in a guest's wake or a look around.
+   *  Absent, or not ok: no file tools there and no commands. */
+  folder?: () => WorkFolder;
+  /** The folders the owner connected to the bot (factory/connectedFolders.ts),
+   *  read when a turn with a work folder, or a look around, starts and again
+   *  on every call. */
+  connected?: () => readonly ConnectedFolder[];
+  /** Every bot's connected folders: closed to commands. */
+  closedToCommands?: () => readonly string[];
   /** Told that claude did not start with the sandbox on (the turn is then
    *  run again without the command tools), with the version `exec` gave. */
   onExecFailed?: (version: string) => void;
@@ -383,6 +410,11 @@ export interface BotDeps {
    *  command reviewer (factory/botCommandReviewer.ts), read on every such
    *  command. Absent: never (it is refused). */
   commandReviewer?: () => boolean;
+  /** The owner's switch for the bot's own web searches (factory/botWeb.ts):
+   *  read when a turn starts, and again on every call. Absent: off. */
+  web?: () => boolean;
+  /** Take one of the bot's web searches of the day; false when used up. */
+  takeSearch?: (peek?: boolean) => boolean;
 }
 
 // ─── Permission defaults (D2) ────────────────────────────────────────────────
@@ -508,15 +540,38 @@ export const DISALLOWED_TOOLS: string[] = [
 ];
 
 /** Built-in tools no bot ever holds, whatever else it is given. */
-export const BOT_DISALLOWED_TOOLS: readonly string[] = ['Agent', 'Task', 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch'];
+export const BOT_DISALLOWED_TOOLS: readonly string[] = ['Agent', 'Task', 'MultiEdit', 'NotebookEdit', 'WebFetch'];
 
-/** The built-in tools a bot may be given (repository reads, its own
- *  folder's Read, and the command tools). */
-const BOT_GRANTABLE_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', ...BOT_EXEC_TOOLS];
+/** The built-in tools a bot may be given (repository reads, its work
+ *  folder's file tools, Bash, and web search). */
+const BOT_GRANTABLE_TOOLS: readonly string[] = [...BOT_FILE_TOOLS, ...BOT_EXEC_TOOLS, BOT_WEB_SEARCH_TOOL];
 
 /** What a bot that may run commands is told (the rest is decided by main). */
 export const BOT_EXEC_PROMPT =
-  'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash, and write or edit files with Write and Edit, in your own folder only. Commands run sandboxed, with no network, no credentials and nothing of the home folder but your own folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task in your own folder. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository under the home folder: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
+  'Commands: in a turn the owner started (their message or the run button) you may run small read-only shell commands with Bash. They start in your work folder, sandboxed, with no network, no credentials and nothing of the home folder or another drive but your work folder; wmux refuses anything not on your command list unless its command reviewer judges it a small task there. Words are taken literally: globs, braces and ~ do not expand (name files plainly, quote odd characters). Commands cannot read a repository: read yours with Read, Grep and Glob, not git. Changing the repository, builds and tests stay a worker\'s (fan-out).';
+
+const WEB_READ_TOOL = 'mcp__wmux__web_read';
+const FOLDER_MOVE_TOOL = 'mcp__wmux__folder_move';
+const FOLDER_PROPOSE_TOOL = 'mcp__wmux__folder_propose';
+
+/** What a built-in tool's result is replaced with when it is withheld. claude
+ *  takes a replacement only in the tool's own shape and otherwise goes on
+ *  with the original, as it does when a hook fails (seen in 2.1.358; ending
+ *  the turn instead only puts it off to the next one). undefined: a tool whose
+ *  result tells the model no content (Write, Edit). Pure. */
+export function withheldToolOutput(toolName: string, why: string): unknown {
+  const text = `wmux: this result was withheld because ${why}`;
+  switch (toolName) {
+    case 'Grep': return { mode: 'content', numFiles: 0, filenames: [], content: text, numLines: 1 };
+    case 'Glob': return { filenames: [text], durationMs: 0, numFiles: 1, truncated: false };
+    case 'Read': return { type: 'text', file: { filePath: '', content: text, numLines: 1, startLine: 1, totalLines: 1 } };
+    case 'Bash': return { stdout: text, stderr: '', interrupted: false, isImage: false };
+    case BOT_WEB_SEARCH_TOOL: return { query: '', results: [text], durationSeconds: 0 };
+    case 'Write':
+    case 'Edit': return undefined;
+    default: return text;
+  }
+}
 
 /** A bot's disallowed list: BOT_DISALLOWED_TOOLS plus every grantable tool
  *  it was not given. Pure. */
@@ -591,11 +646,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  resume — even across a rebind — since the transcript lives in that
    *  config dir (#2029). */
   private _conversationAccountId: string | null | undefined = undefined;
-  /** A turn is resolving its account (before any query handle exists). An
-   *  interrupt() landing then has no handle to forward to, so it is recorded
-   *  and the turn ends before spawning. */
-  private _launching = false;
-  private _interruptedWhileLaunching = false;
+  /** Interrupts so far: one that comes before the prompt is sent has no
+   *  handle to stop, so send() compares and does not send it. */
+  private _stops = 0;
+  /** This attempt's web gate, when the bot may search (applyWebTool). */
+  private _webGate: BotWebGate | null = null;
   private _resumeUnvalidated = false;
   private _systemPrompt?: string;
   private _fleetContext?: string;
@@ -604,6 +659,10 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  so the flag lives here, not in the retry loop. */
   private _contextInjected = false;
   private _active: SdkQueryHandle | null = null;
+  /** The running turn's open input, when it takes messages. */
+  private _input: OpenInput | null = null;
+  /** See BrainAdapter.resumeAt. */
+  private _resumeAt: string | null = null;
   private _disposed = false;
   /** Per-spawn trust token (commanderTrust) — injected into the MCP env so
    *  terminal routing can grant this brain pane targeting WITHIN its own
@@ -623,6 +682,13 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   private _handoff: BotTokenHandoff | null = null;
   /** Bot mode: this turn may run commands (the sandbox is available). */
   private _turnExec = false;
+  /** Bot mode: this turn's work folder, or null (no file tools there). */
+  private _turnFolder: { path: string; again: boolean } | null = null;
+  /** Bot mode: this turn's connected folders (none without a work folder, but
+   *  in a look around). */
+  private _turnConnected: readonly ConnectedFolder[] = [];
+  /** Bot mode: the folders this turn's sandbox closes to its commands. */
+  private _turnClosed: ReadonlySet<string> = new Set();
   /** The claude version `exec` reported for this turn. */
   private _turnExecVersion = '';
 
@@ -662,6 +728,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     return this._sessionId;
   }
 
+  get resumeAt(): string | null {
+    return this._resumeAt;
+  }
+
+  add(id: string, text: string): boolean {
+    return this._input?.add(id, text) === true;
+  }
+
   get conversationAccountId(): string | null | undefined {
     return this._conversationAccountId;
   }
@@ -684,6 +758,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       this._sessionId = opts.resumeSessionId;
       this._resumeUnvalidated = true;
       this._conversationAccountId = opts.resumeAccountId;
+      this._resumeAt = opts.resumeAt ?? null;
     }
   }
 
@@ -844,19 +919,33 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     // No built-in tool exists in the session (`--tools ""`); the disallow
     // list stays as a second lock.
     options.tools = [];
-    options.allowedTools = [...this.allowedTools];
+    // Without the web switch the tool that reads a page is not in the session;
+    // without a work folder this turn (switched off, a guest, a look around)
+    // the tool that sorts it is not either, nor, without a connected folder it
+    // may propose changes in, the one that does that.
+    const missing = [
+      ...(this.webOn() ? [] : [WEB_READ_TOOL]),
+      ...(this._turnFolder ? [] : [FOLDER_MOVE_TOOL]),
+      ...(this._turnFolder && this._turnConnected.some((f) => f.access !== 'read') ? [] : [FOLDER_PROPOSE_TOOL]),
+    ];
+    const held = this.allowedTools.filter((t) => !missing.includes(t));
+    options.allowedTools = [...held];
     options.disallowedTools = botDisallowedTools([]);
     options.canUseTool = async () => ({ behavior: 'deny' as const, message: 'bots act only through their wmux tools' });
     options.settingSources = [];
     options.cwd = bot.cwd;
     // The prompts name wmux tools without their MCP prefix; say the exact
     // names, or a model that copies a bare name reaches none of them.
-    const naming = botToolNamingRule(this.allowedTools);
+    const naming = botToolNamingRule(held);
     if (naming && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${naming}`;
+    if (this._turnFolder && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${botFilesPrompt(this._turnFolder.path, this._turnFolder.again)}`;
+    if (this._turnConnected.length > 0 && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${connectedPrompt(this._turnConnected, this._turnFolder !== null)}`;
     if (this._turnExec && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_EXEC_PROMPT}`;
     if (bot.repoRoot && this.mcpBundlePath && typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_REPO_GIT_PROMPT}`;
-    if (bot.repoRoot || this._turnExec) this.applyBuiltinTools(options, bot.repoRoot, this._turnExec);
+    if (bot.repoRoot || this._turnFolder || this._turnConnected.length > 0) this.applyBuiltinTools(options, bot.repoRoot, this._turnFolder?.path ?? null, this._turnExec);
     if (this._turnExec) this.applySandbox(options);
+    this.applyWebTool(options);
+    if (missing.length > 0) options.disallowedTools = [...(options.disallowedTools as string[]), ...missing];
     this.applyGuestToolGate(options);
     if (!this.mcpBundlePath) {
       delete options.mcpServers;
@@ -896,22 +985,24 @@ export class ClaudeSdkAdapter implements BrainAdapter {
    *  decision rewrites every allowed call to absolute paths under the root.
    *  The Read deny rules keep protected files out of Grep / Glob results.
    *
-   *  With commands (`exec`, the OS sandbox available): Bash, Write and Edit,
-   *  and Read for the bot's own folder (Edit needs a Read first), decided by
-   *  factory/botExec.ts; a Read the repository refuses is tried there. A
-   *  command off the bot's list may go to the command reviewer (one per
-   *  attempt, so its answers last one turn: factory/botCommandReviewer.ts).
+   *  With a work folder: Read, Grep, Glob, Write and Edit there, decided by
+   *  factory/botFiles.ts; a read the repository refuses is tried there. With
+   *  commands too (`exec`, the OS sandbox available): Bash, started there,
+   *  decided by factory/botExec.ts. One call is decided once: the decision
+   *  may mark the conversation or record a file. A command off the bot's
+   *  list may go to the command reviewer (one per attempt, so its answers
+   *  last one turn: factory/botCommandReviewer.ts).
    *
    *  None of these tools is in allowedTools (an allowed tool skips the
    *  permission path): the PreToolUse hook fires for every call, and
    *  canUseTool repeats the same decision. */
-  private applyBuiltinTools(options: Record<string, unknown>, root: string | undefined, exec: boolean): void {
+  private applyBuiltinTools(options: Record<string, unknown>, root: string | undefined, folder: string | null, exec: boolean): void {
     const bot = this.bot;
     if (!bot) return;
     const botId = bot.binding.botId;
     const execCtx = {
       botId,
-      botDir: bot.cwd,
+      botDir: folder ?? bot.cwd,
       repoRoot: root,
       attended: () => runningWakeAttended(botId),
       rules: () => botCommandRulesFor(botId),
@@ -944,51 +1035,154 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       enabled: () => bot.commandReviewer?.() === true && guestGateProvenance(botId) === false,
       attended: execCtx.attended,
       reviewer,
-      folder: { botDir: bot.cwd },
+      folder: { botDir: execCtx.botDir },
     };
-    type Decision = { ok: true; input: Record<string, unknown> } | { ok: false; reason: string };
-    const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(exec ? ['Read', ...BOT_EXEC_TOOLS] : [])])];
-    const decide = async (toolName: string, raw: unknown): Promise<Decision> => {
+    type Decision = BotFilesDecision;
+    const files: BotFilesContext | null = folder ? { botId, wmuxDir: bot.wmuxDir ?? getWmuxDir(), folder, hidden: bot.cwd, records: getBotFileRecords(bot.wmuxDir) } : null;
+    if (files) {
+      files.records.settle(botId, files.folder);
+      sweepOwnersVersions(files.wmuxDir);
+    }
+    const stops = this._stops;
+    // A repository read never reaches the bots' work folders: what is there
+    // may put a mark on the conversation (botFiles.ts).
+    const workRoots = (): string[] => [...(folder ? [path.dirname(folder)] : []), ...botWorkRoots()];
+    const repoRead = (toolName: string, input: Record<string, unknown>): Decision | null => {
+      if (!root) return null;
+      const r = evaluateBotRepoRead(toolName, input, root);
+      if (r.ok && workRoots().some((w) => touchesWorkFolders(String(toolName === 'Read' ? r.input.file_path : r.input.path), w))) return { ok: false, reason: 'the bots\' work folders are not read as a repository' };
+      return r;
+    };
+    // The folders the owner connected: the turn's, as long as they still are.
+    const connected = this._turnConnected;
+    const botPlaces = (): string[] => [...new Set(workRoots())];
+    const connectedCtx: ConnectedContext | null = connected.length > 0
+      ? { botId, records: files?.records ?? getBotFileRecords(bot.wmuxDir), now: () => bot.connected?.() ?? [], closed: botPlaces, enabled: execEnabled }
+      : null;
+    /** The connected folder a call's path lies in: the deepest place wins, the
+     *  repository on a tie. `connectedOnly`: of the connected folders alone. */
+    const connectedOf = (toolName: string, input: Record<string, unknown>, connectedOnly = false): ConnectedFolder | null => {
+      const given = toolName === 'Read' ? input.file_path : input.path;
+      if (connected.length === 0 || typeof given !== 'string' || !path.isAbsolute(given)) return null;
+      const places: Array<{ root: string; folder?: ConnectedFolder }> = [...(root && !connectedOnly ? [{ root }] : []), ...(files && !connectedOnly ? [{ root: files.folder }] : []), ...connected.map((f) => ({ root: f.path, folder: f }))];
+      return deepest(given, places)?.folder ?? null;
+    };
+    /** A repository read that touches connected folders leaves on the
+     *  conversation what a read there does, also in a turn that has none of
+     *  them (a look around, the file tools switched off). */
+    const noted = async <D extends Decision | null>(toolName: string, d: D): Promise<D | Decision> => {
+      if (!d?.ok || !BOT_REPO_READ_TOOLS.includes(toolName)) return d;
+      const why = await noteCoveredFolders(String(toolName === 'Read' ? d.input.file_path : d.input.path), { botId, now: () => bot.connected?.() ?? [], records: files?.records ?? getBotFileRecords(bot.wmuxDir), ...(root ? { repo: root } : {}) });
+      return why ? { ok: false, reason: why } : d;
+    };
+    /** Searches in a connected folder, whose results are checked. */
+    const searches = new Map<string, { folder: ConnectedFolder; path: string; file: boolean }>();
+    const granted = [...new Set([...(root ? BOT_REPO_READ_TOOLS : []), ...(files ? BOT_FILE_TOOLS : []), ...(connected.length > 0 ? BOT_REPO_READ_TOOLS : []), ...(exec ? BOT_EXEC_TOOLS : [])])];
+    const first = async (toolName: string, raw: unknown): Promise<Decision> => {
       const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
       // The sandbox's own request to let a command reach a host. Its deny
       // list already refuses every domain; this answer is the second lock.
       if (toolName === 'SandboxNetworkAccess') return { ok: false, reason: 'bot commands have no network access' };
       // The repository's git reads: their handler validates every argument.
-      if (root && isBotRepoGitTool(toolName)) return { ok: true, input };
+      if (root && isBotRepoGitTool(toolName)) {
+        const why = await noteCoveredFolders(root, { botId, now: () => bot.connected?.() ?? [], records: files?.records ?? getBotFileRecords(bot.wmuxDir), repo: root });
+        return why ? { ok: false, reason: why } : { ok: true, input };
+      }
       if (!granted.includes(toolName)) return { ok: false, reason: `${toolName} is not a tool this bot holds` };
       if (exec && BOT_EXEC_TOOLS.includes(toolName)) {
         let d: BotExecDecision;
         try {
           d = evaluateBotExecTool(toolName, input, execCtx);
           if (toolName === 'Bash') d = await reviewUnlistedCommand(d, input, reviewGate);
+          // The review took a while: the conversation may be marked by now.
+          if (d.ok && d.layer === 'reviewer' && !execCtx.attended()) d = { ok: false, layer: 'attended', reason: 'the conversation took in outside text or a signed-in task\'s data while the command was reviewed', command: d.command };
+          d = files ? await settleBotCommand(d, input.command, files) : { ok: false, layer: 'input', reason: 'there is no work folder to run it in' };
           // The owner may switch the bot off while the reviewer decides.
           if (d.ok && !execEnabled()) d = botExecSwitchedOff(d.command);
+          // The sandbox closes the folders it was started with.
+          if (d.ok && (bot.closedToCommands?.() ?? []).some((f) => !this._turnClosed.has(f))) d = { ok: false, layer: 'path', reason: 'a folder was connected; commands again in the next turn', command: d.command };
+          if (d.ok && files) d = { ...d, input: { ...d.input, command: commandInFolder(files.folder, String(d.input.command)) } };
         } catch {
           d = { ok: false, layer: 'input', reason: 'the command check failed' };
         }
         logBotExecDecision(botId, toolName, d);
         return d.ok ? { ok: true, input: d.input } : { ok: false, reason: d.reason };
       }
-      const repo = root ? evaluateBotRepoRead(toolName, input, root) : null;
-      if (repo?.ok) return repo;
-      if (exec && toolName === 'Read') {
-        const own = evaluateBotExecTool('Read', input, execCtx);
-        if (own.ok) return { ok: true, input: own.input };
-        return { ok: false, reason: repo ? `${repo.reason}; ${own.reason}` : own.reason };
+      // Started by new files: it reads their folder, and sees the names in the
+      // bot's other connected ones, where they may belong.
+      const only = BOT_REPO_READ_TOOLS.includes(toolName) ? filesTurn(botId) : null;
+      // Also where the bot's repository is that folder, or lies in it.
+      const inConnected = connectedCtx && BOT_REPO_READ_TOOLS.includes(toolName) ? connectedOf(toolName, input, only !== null) : null;
+      if (only && (!inConnected || (toolName !== 'Glob' && inConnected.path !== only.folder))) return { ok: false, reason: `in this turn, which new files started, Read and Grep work only in ${only.folder ? JSON.stringify(only.folder) : 'their folder'}, and Glob only in connected folders` };
+      if (connectedCtx && inConnected) return decideConnectedRead(toolName, input, inConnected, connectedCtx);
+      if (!files) return (await noted(toolName, repoRead(toolName, input))) ?? { ok: false, reason: connected.length > 0 ? 'give the whole path of a file or folder in a connected folder' : `${toolName} is not available to bots` };
+      if (toolName === 'Write' || toolName === 'Edit') {
+        const d: BotFilesDecision = execEnabled() ? await decideBotFileTool(toolName, input, files) : { ok: false, reason: BOT_SWITCHED_OFF };
+        logBotExecDecision(botId, toolName, d.ok ? { ok: true, layer: 'path', input: d.input } : { ok: false, layer: 'path', reason: d.reason });
+        return d;
       }
-      return repo ?? { ok: false, reason: `${toolName} is not available to bots` };
+      // A path in the work folder (or under the session's cwd, where claude
+      // puts a relative one) is the work folder's; else the repository first.
+      const given = toolName === 'Read' ? input.file_path : input.path;
+      const inWork = typeof given === 'string' && path.isAbsolute(given) && isInFolder(files.folder, String(workPath(given, files)));
+      const mapped = inWork ? String(workPath(given, files)) : '';
+      // A relative path claude put under the session's cwd: with nothing by
+      // that name in the work folder, nor an old file of the bot's there, the
+      // repository's.
+      const relative = inWork && mapped !== given && !fs.existsSync(mapped) && !fs.existsSync(String(given)) ? path.relative(files.folder, mapped) : null;
+      const repo = inWork
+        ? relative === null ? null : repoRead(toolName, { ...input, [toolName === 'Read' ? 'file_path' : 'path']: relative || '.' })
+        : repoRead(toolName, input);
+      if (repo?.ok || (repo && given === undefined)) return noted(toolName, repo);
+      const own: BotFilesDecision = execEnabled() ? await decideBotFileTool(toolName, input, files) : { ok: false, reason: BOT_SWITCHED_OFF };
+      return own.ok || !repo ? own : { ok: false, reason: `${repo.reason}; ${own.reason}` };
+    };
+    // One decision per call: the hook and canUseTool ask about the same one.
+    const calls = new Map<string, Promise<Decision>>();
+    const decide = async (toolName: string, raw: unknown, callId: string | undefined): Promise<Decision> => {
+      const known = callId === undefined ? undefined : calls.get(callId);
+      const call = known ?? first(toolName, raw);
+      if (callId !== undefined && !known) calls.set(callId, call);
+      const d = await call;
+      // A decision may take a while (a review, a save): nothing starts late.
+      if (d.ok && (files || connected.length > 0) && (this._disposed || this._stops !== stops)) {
+        d.ended?.('failed');
+        return { ok: false, reason: 'this turn is over' };
+      }
+      if (d.ok && (toolName === 'Grep' || toolName === 'Glob') && callId !== undefined) {
+        const folder = connectedOf(toolName, raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {});
+        if (folder) searches.set(callId, { folder, path: String(d.input.path), file: (d as ConnectedDecision).searchedFile === true });
+      }
+      return d;
+    };
+    /** A file tool ended, done or not: main looks at what it left. */
+    const ended = async (callId: string | undefined, how: WriteEnd): Promise<void> => {
+      const d = await (callId === undefined ? undefined : calls.get(callId)?.catch(() => undefined));
+      if (d?.ok) d.ended?.(how);
     };
     const logDenied = (toolName: string, reason: string) => {
-      if (exec && BOT_EXEC_TOOLS.includes(toolName)) return; // logged by the decision
+      if ((exec && BOT_EXEC_TOOLS.includes(toolName)) || (files && (toolName === 'Write' || toolName === 'Edit'))) return; // logged by the decision
       const what = BOT_REPO_READ_TOOLS.includes(toolName) ? 'bot repository read denied:' : 'bot tool denied:';
       console.warn(`[factory] ${what}`, JSON.stringify({ botId, tool: toolName, reason }));
     };
+    const connectedRules = (f: ConnectedFolder): string[] => {
+      const own = [root, files?.folder].filter((p): p is string => !!p);
+      const out = botPlaces().filter((r) => within(f.path, r)).flatMap((r) => {
+        try {
+          return fs.readdirSync(r, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(r, e.name)).filter((p) => !own.some((o) => within(p, o)));
+        } catch {
+          return [];
+        }
+      });
+      return connectedDenyRules(f.path, { shared: own.some((o) => within(f.path, o)), out });
+    };
     options.tools = granted;
     options.disallowedTools = botDisallowedTools(options.tools as string[]);
-    if (root) options.settings = { permissions: { deny: botRepoReadDenyRules(root) } };
-    options.canUseTool = async (toolName: string, input: Record<string, unknown>) => {
+    const readRoots = [...(root ? [root] : []), ...(files ? [files.folder] : [])];
+    options.settings = { permissions: { deny: [...readRoots.flatMap((r) => botRepoReadDenyRules(r)), ...connected.flatMap((f) => connectedRules(f))] } };
+    options.canUseTool = async (toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => {
       try {
-        const d = await decide(toolName, input);
+        const d = await decide(toolName, input, (rest[0] as { toolUseID?: string } | undefined)?.toolUseID);
         if (d.ok) return { behavior: 'allow' as const, updatedInput: d.input };
         logDenied(toolName, d.reason);
         return { behavior: 'deny' as const, message: `wmux: ${d.reason}` };
@@ -996,13 +1190,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         return { behavior: 'deny' as const, message: 'wmux: the tool check failed' };
       }
     };
-    const preToolUse = async (hookInput: { tool_name?: string; tool_input?: unknown }) => {
+    const preToolUse = async (hookInput: { tool_name?: string; tool_input?: unknown; tool_use_id?: string }, toolUseId?: string) => {
       const toolName = hookInput.tool_name ?? '';
       // wmux MCP tools keep their own gates (allowedTools, the role surface).
-      if (toolName.startsWith('mcp__wmux__')) return {};
+      // Web search is decided by its own gate (applyWebTool).
+      if (toolName.startsWith('mcp__wmux__') || (toolName === BOT_WEB_SEARCH_TOOL && this._webGate)) return {};
       let d: Decision;
       try {
-        d = await decide(toolName, hookInput.tool_input);
+        d = await decide(toolName, hookInput.tool_input, hookInput.tool_use_id ?? toolUseId);
       } catch {
         d = { ok: false, reason: 'the tool check failed' };
       }
@@ -1013,44 +1208,69 @@ export class ClaudeSdkAdapter implements BrainAdapter {
           : { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `wmux: ${d.reason}` },
       };
     };
-    const postToolUse = async (hookInput: { tool_name?: string; tool_response?: unknown }) => {
+    const postToolUse = async (hookInput: { tool_name?: string; tool_input?: unknown; tool_response?: unknown; tool_use_id?: string }, toolUseId?: string) => {
       const toolName = hookInput.tool_name ?? '';
+      try {
+        await ended(hookInput.tool_use_id ?? toolUseId, 'done');
+      } catch (err) {
+        // The record is settled before the next turn; the result is checked all the same.
+        console.warn('[factory] bot files: the end of a write could not be recorded', err instanceof Error ? err.message : '');
+      }
       // wmux MCP results are redacted where main answers them (RpcRouter).
       if (toolName.startsWith('mcp__wmux__')) return {};
       // A stored bot secret never reaches the model in a tool's result: the
       // result goes on with each value replaced by its marker.
-      const redacted = (): Record<string, unknown> => {
-        let out: unknown;
+      const replaced = (out: unknown): Record<string, unknown> => (out === undefined ? {} : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: out } });
+      const redacted = (result: unknown = hookInput.tool_response): Record<string, unknown> => {
         try {
           // A read may be a window of a file (offset/limit): pieces of a
           // value at its edges, and lines inside one, are masked too.
-          out = redactStoredSecretsDeep(hookInput.tool_response, { edges: true });
+          const out = redactStoredSecretsDeep(result, { edges: true });
+          return out === hookInput.tool_response ? {} : replaced(out);
         } catch {
-          out = null;
+          return replaced(withheldToolOutput(toolName, 'it could not be checked for stored secrets.'));
         }
-        if (out === hookInput.tool_response) return {};
-        return { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: out ?? 'wmux: this result was withheld because it could not be checked for stored secrets.' } };
       };
-      if (toolName !== 'Grep' || !root) return redacted();
+      if (toolName !== 'Grep' && toolName !== 'Glob') return redacted();
+      // A search in a connected folder: by its call, or, should claude name
+      // none, by what it searched.
+      const callId = hookInput.tool_use_id ?? toolUseId;
+      const searched = (callId === undefined ? undefined : searches.get(callId)) ?? ((): { folder: ConnectedFolder; path: string; file: boolean } | undefined => {
+        const folder = connectedOf(toolName, (hookInput.tool_input ?? {}) as Record<string, unknown>);
+        return folder ? { folder, path: String((hookInput.tool_input as { path?: unknown }).path), file: false } : undefined;
+      })();
+      if (searched && connectedCtx) {
+        const r = await checkConnectedSearch(hookInput.tool_response, searched.folder, { ...searched, names: toolName === 'Glob' }, connectedCtx).catch(() => ({ ok: false as const, why: 'it could not be checked' }));
+        if (r.ok) return redacted(r.response);
+        logDenied(toolName, r.why);
+        return replaced(withheldToolOutput(toolName, `${r.why}.`));
+      }
+      // The session's deny rules keep the other places' names out of a Glob.
+      if (toolName === 'Glob') return redacted();
       let withhold = true;
       try {
-        withhold = grepOutputNamesProtected(hookInput.tool_response, root, fs.realpathSync.native(root));
+        withhold = readRoots.some((r) => grepOutputNamesProtected(hookInput.tool_response, r, fs.realpathSync.native(r)));
       } catch {
         /* fail closed */
       }
       if (!withhold) return redacted();
       logDenied('Grep', 'the result named a protected file');
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PostToolUse',
-          updatedToolOutput: { mode: 'content', numFiles: 0, filenames: [], content: 'wmux: this result was withheld because it included a protected file; search a narrower path or glob.', numLines: 1 },
-        },
-      };
+      return replaced(withheldToolOutput('Grep', 'it included a protected file; search a narrower path or glob.'));
     };
     // An explicit timeout above the reviewer's own: a review in flight never
     // outlasts the hook. (Should claude ever give up on the hook, canUseTool
     // decides the call the same way, the review's answer included.)
-    options.hooks = { PreToolUse: [{ hooks: [preToolUse], timeout: BOT_COMMAND_REVIEWER_LIMITS.HOOK_TIMEOUT_S }], PostToolUse: [{ hooks: [postToolUse] }] };
+    const postToolUseFailure = async (hookInput: { tool_use_id?: string }, toolUseId?: string) => {
+      await ended(hookInput.tool_use_id ?? toolUseId, 'failed');
+      return {};
+    };
+    options.hooks = {
+      PreToolUse: [{ hooks: [preToolUse], timeout: BOT_COMMAND_REVIEWER_LIMITS.HOOK_TIMEOUT_S }],
+      // Past its time claude goes on with the original result: well above what
+      // the check of a search takes (GREP_CHECK_MS).
+      PostToolUse: [{ hooks: [postToolUse], timeout: 120 }],
+      PostToolUseFailure: [{ hooks: [postToolUseFailure] }],
+    };
   }
 
   /** Bot mode with commands: the OS sandbox (factory/botExecSandbox.ts).
@@ -1066,7 +1286,55 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     } catch {
       accountConfigDirs = [];
     }
-    options.sandbox = botSandboxSettings({ botDir: bot.cwd, wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+    this._turnClosed = new Set(bot.closedToCommands?.() ?? []);
+    options.sandbox = botSandboxSettings({ botDir: this._turnFolder?.path ?? bot.cwd, hiddenDir: bot.cwd, closed: [...this._turnClosed], wmuxDir: bot.wmuxDir ?? getWmuxDir(), env, accountConfigDirs });
+  }
+
+  /** Bot mode: the owner's web switch is on. */
+  private webOn(): boolean {
+    try {
+      return this.bot?.web?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Bot mode, every session: the engine's web search where the owner
+   *  switched it on, each call decided by factory/botWeb.ts. For a bot with
+   *  neither a repository nor commands too. */
+  private applyWebTool(options: Record<string, unknown>): void {
+    const bot = this.bot;
+    this._webGate?.close();
+    this._webGate = null;
+    const enabled = (): boolean => bot?.web?.() === true;
+    if (!bot || !this.webOn()) return;
+    const stops = this._stops;
+    const gate = new BotWebGate(bot.binding.botId, { enabled, ended: () => this._disposed || this._stops !== stops, ...(bot.takeSearch ? { take: bot.takeSearch } : {}) });
+    this._webGate = gate;
+    options.tools = [...(options.tools as string[]), BOT_WEB_SEARCH_TOOL];
+    options.disallowedTools = botDisallowedTools(options.tools as string[]);
+    if (typeof options.systemPrompt === 'string') options.systemPrompt = `${options.systemPrompt}\n\n${BOT_WEB_PROMPT}`;
+    const inner = options.canUseTool as (toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => Promise<unknown>;
+    options.canUseTool = async (toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => {
+      if (toolName !== BOT_WEB_SEARCH_TOOL) return inner(toolName, input, ...rest);
+      const d = await gate.decide(input, (rest[0] as { toolUseID?: string } | undefined)?.toolUseID);
+      return d.ok ? { behavior: 'allow' as const, updatedInput: d.input } : { behavior: 'deny' as const, message: `wmux: ${d.reason}` };
+    };
+    const search = async (hookInput: { tool_name?: string; tool_input?: unknown; tool_use_id?: string }, toolUseId?: string) => {
+      if (hookInput.tool_name !== BOT_WEB_SEARCH_TOOL) return {};
+      const d = await gate.decide(hookInput.tool_input, hookInput.tool_use_id ?? toolUseId);
+      return {
+        hookSpecificOutput: d.ok
+          ? { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: d.input }
+          : { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `wmux: ${d.reason}` },
+      };
+    };
+    const hooks = (options.hooks ?? {}) as { PreToolUse?: unknown[]; [k: string]: unknown };
+    const answered = async (hookInput: { tool_name?: string; tool_response?: unknown }) => {
+      if (hookInput.tool_name === BOT_WEB_SEARCH_TOOL && !this._disposed && this._stops === stops) noteSearchResults(bot.binding.botId, hookInput.tool_response);
+      return {};
+    };
+    options.hooks = { ...hooks, PreToolUse: [...(hooks.PreToolUse ?? []), { hooks: [search] }], PostToolUse: [...((hooks.PostToolUse as unknown[] | undefined) ?? []), { hooks: [answered] }] };
   }
 
   /** Bot mode, every session: in a wake not known clean (wakeTaint.ts), every
@@ -1083,6 +1351,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       if (!GUEST_SAFE_BUILTIN_TOOLS.has(toolName) && guestGateProvenance(botId) !== false) return `wmux: ${GUEST_TURN_SURFACE_REFUSAL}`;
       // A look around: reads in its repository only, and its git server.
       if (lookGate(botId) && !LOOK_SAFE_BUILTIN_TOOLS.has(toolName) && !isBotRepoGitTool(toolName)) return `wmux: ${LOOK_TURN_SURFACE_REFUSAL}`;
+      // Started by new files: reads in connected folders only (first(), below).
+      if (!LOOK_SAFE_BUILTIN_TOOLS.has(toolName) && filesTurn(botId)) return `wmux: ${FILES_TURN_SURFACE_REFUSAL}`;
       return null;
     };
     const inner = options.canUseTool as ((toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => Promise<unknown>) | undefined;
@@ -1129,6 +1399,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       yield { type: 'error', message: 'commander session disposed' };
       return;
     }
+    const stops = this._stops;
     let queryFn: SdkQueryFn;
     try {
       queryFn = this.queryFn ?? (await loadSdkQueryFn());
@@ -1165,15 +1436,37 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       // Commands only where the OS sandbox runs and the owner has not
       // switched them off for this bot; a failed check is no commands.
       this._turnExec = false;
+      this._turnFolder = null;
+      this._turnConnected = [];
+      try {
+        const botId = this.bot.binding.botId;
+        // A guest's wake and a look around get no work folder at all.
+        if (this.bot.folder && botCommandsEnabled(botId) && !lookGate(botId) && guestGateProvenance(botId) === false) {
+          const f = this.bot.folder();
+          if (f.ok) {
+            this._turnFolder = { path: f.path, again: f.made === 'again' };
+            this._turnConnected = this.bot.connected?.() ?? [];
+          } else {
+            console.warn('[factory] bot work folder:', JSON.stringify({ botId, reason: f.reason }));
+            sayRoutineRefusal(botId, f.reason);
+          }
+        } else if (botCommandsEnabled(botId) && lookGate(botId) && guestGateProvenance(botId) === false) {
+          // A look around reads them, and nothing of the work folder.
+          this._turnConnected = this.bot.connected?.() ?? [];
+        }
+      } catch {
+        this._turnFolder = null;
+        this._turnConnected = [];
+      }
       try {
         const support = this.bot.exec ? await this.bot.exec() : null;
-        // A look around registers no commands at all (Bash, Write, Edit).
-        this._turnExec = support?.ok === true && botCommandsEnabled(this.bot.binding.botId) && !lookGate(this.bot.binding.botId);
+        // A look around registers no commands at all.
+        this._turnExec = support?.ok === true && this._turnFolder !== null && botCommandsEnabled(this.bot.binding.botId) && !lookGate(this.bot.binding.botId);
         this._turnExecVersion = support?.ok ? support.version : '';
       } catch {
         this._turnExec = false;
       }
-      if (this._disposed) return;
+      if (this._disposed || this._stops !== stops) return;
       // A conversation begun on the other sign-in lives in the other config
       // folder: start a new one rather than resume what claude cannot find.
       // (A saved one of unknown sign-in is tried, and falls back to a fresh
@@ -1199,6 +1492,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       const state = createNormalizeState();
       state.sessionId = this._sessionId;
       let handle: SdkQueryHandle;
+      let input: OpenInput | null = null;
+      const resumedAt = this._sessionId ? this._resumeAt : null;
       // Snapshot the launch account into a TURN-LOCAL const right after
       // buildOptions()/buildEnv() set it (GLM review): _launchAccountId is an
       // instance field, and although the session manager serializes turns,
@@ -1211,23 +1506,16 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       // that dies on a quota error. A profile with its own auth token does not
       // sign in with the account, so its quota is not checked. A bot on an
       // API key uses no account (its own config folder, buildEnv).
-      this._launching = true;
-      this._interruptedWhileLaunching = false;
-      let launch: BackgroundLaunch;
-      try {
-        launch = this.bot && this._turnAuth.mode === 'apiKey' ? { kind: 'run', env: {}, accountId: null } : await resolveBackgroundLaunch(this._workspaceId, 'claude', {
-          resuming: !!this._sessionId,
-          conversationAccountId: this._conversationAccountId,
-          checkQuota: !this.profile?.authToken,
-          onMissing: (acc) => console.warn(
-            `[account] orchestrator ws ${this._workspaceId}: bound account "${acc.name}" configDir missing ` +
-            `(${acc.configDir}) — falling back to the default credential.`,
-          ),
-        });
-      } finally {
-        this._launching = false;
-      }
-      if (this._disposed || this._interruptedWhileLaunching) return;
+      const launch: BackgroundLaunch = this.bot && this._turnAuth.mode === 'apiKey' ? { kind: 'run', env: {}, accountId: null } : await resolveBackgroundLaunch(this._workspaceId, 'claude', {
+        resuming: !!this._sessionId,
+        conversationAccountId: this._conversationAccountId,
+        checkQuota: !this.profile?.authToken,
+        onMissing: (acc) => console.warn(
+          `[account] orchestrator ws ${this._workspaceId}: bound account "${acc.name}" configDir missing ` +
+          `(${acc.configDir}) — falling back to the default credential.`,
+        ),
+      });
+      if (this._disposed || this._stops !== stops) return;
       if (launch.kind === 'hold') {
         yield { type: 'error', message: launch.message };
         return;
@@ -1236,6 +1524,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       if (this.bot && this._turnAuth.mode !== 'refused' && (!this._sessionId || this._conversationAuthMode === undefined)) this._conversationAuthMode = this._turnAuth.mode;
       try {
         const options = this.buildOptions(launch);
+        if (resumedAt) options.resumeSessionAt = resumedAt;
         turnLaunchAccountId = this._launchAccountId;
         // Packaged builds must target the user's own claude install (the SDK's
         // default resolution needs its 240 MB platform package, which we do not
@@ -1256,7 +1545,14 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         }
         // Photos (bots): a fresh one-message iterable each attempt.
         const images = this.bot ? sendOpts?.images ?? [] : [];
-        handle = withShadowedWarningOnce(() => queryFn({ prompt: images.length > 0 ? imagePrompt(prompt, images) : prompt, options }));
+        input = this.bot && sendOpts?.addable ? new OpenInput(userMessage(prompt, images)) : null;
+        if (input) {
+          options.spawnClaudeCodeProcess = input.startProcess;
+          const hooks = (options.hooks ?? {}) as { PreToolUse?: unknown[]; [k: string]: unknown };
+          options.hooks = { ...hooks, PreToolUse: [{ hooks: [input.gate] }, ...(hooks.PreToolUse ?? [])] };
+        }
+        const first = input ? input.messages() : images.length > 0 ? imagePrompt(prompt, images) : prompt;
+        handle = withShadowedWarningOnce(() => queryFn({ prompt: first, options }));
       } catch (err) {
         this.disposeHandoff();
         if (resumingUnvalidated && attempt === 0) {
@@ -1267,6 +1563,9 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         return;
       }
       this._active = handle;
+      let opened = false;
+      let calledTool = false;
+      let retryAtEnd = false;
       let yielded = false;
       let retryFresh = false;
       let sawInit = false;
@@ -1287,6 +1586,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
               try { this.bot.onAuthSeen(source); } catch { /* status only */ }
             }
           }
+          const taken = input?.observe(msg) ?? null;
+          if (taken) yield { type: 'input-taken', id: taken };
+          const result = (msg as RawSdkMessage).type === 'result';
+          // Before anything of the result is told: see openInput.ts.
+          if (input && result) await input.end();
           let events = normalizeSdkMessage(msg as RawSdkMessage, state);
           const noTools = guard?.observe(msg as RawSdkMessage) ?? null;
           if (noTools) {
@@ -1297,6 +1601,12 @@ export class ClaudeSdkAdapter implements BrainAdapter {
             if (unreached) events = events.map((e): BrainEvent => (e.type === 'turn-end' ? { type: 'error', message: unreached, botTools: 'unreached', ...(e.usage ? { usage: e.usage } : {}) } : e));
           }
           for (const ev of events) {
+            // The saved session does not hold the message it was to be resumed
+            // at (it was not saved in time): resume at its end instead.
+            if (ev.type === 'error' && resumedAt && !yielded && /no message found with message\.uuid/i.test(ev.message)) {
+              retryAtEnd = true;
+              break outer;
+            }
             if (ev.type === 'error' && execStartFailed() && !noTools) {
               retryWithoutExec = true;
               break outer;
@@ -1338,15 +1648,29 @@ export class ClaudeSdkAdapter implements BrainAdapter {
               // never reaches here on the unvalidated first attempt (retry
               // branch above), and a later attempt's error doesn't validate —
               // by then the flag only clears through this same content path.
-              if (ev.type !== 'error') this._resumeUnvalidated = false;
+              if (ev.type !== 'error') {
+                this._resumeUnvalidated = false;
+                this._resumeAt = null;
+              }
             }
             yield ev;
           }
-          if (stopForTools) break;
+          if (stopForTools || (input && result)) break;
+          // Once the conversation is surely the one the turn keeps: a retry
+          // on a new one would lose a message written into this. And once it
+          // has a message of its own, to resume at when one comes too late, and
+          // has called a tool: a turn of words alone ends with them.
+          if (events.some((e) => e.type === 'tool-start')) calledTool = true;
+          if (input?.ready && input.begun && calledTool && !opened && (yielded || (!resumingUnvalidated && !resumedAt))) {
+            opened = true;
+            this._input = input;
+            yield { type: 'input-open' };
+          }
         }
         // Some SDK error paths end the stream without a `result` frame; make
         // sure the session id captured mid-stream survives for resume.
-        if (!retryFresh && state.sessionId) this._sessionId = state.sessionId;
+        // (A refused resume point may name a session claude never made.)
+        if (!retryFresh && !retryAtEnd && state.sessionId) this._sessionId = state.sessionId;
       } catch (err) {
         if (execStartFailed()) {
           retryWithoutExec = true;
@@ -1358,6 +1682,12 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         }
       } finally {
         if (this._active === handle) this._active = null;
+        if (input) {
+          if (this._input === input) this._input = null;
+          await input.end();
+          this._resumeAt = input.resumeAt() ?? this._resumeAt;
+        }
+        this._webGate?.close();
         this.disposeHandoff();
       }
       if (stopForTools && handle.interrupt) {
@@ -1386,6 +1716,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
         attempt--;
         continue;
       }
+      if (retryAtEnd) {
+        this._resumeAt = null;
+        attempt--;
+        continue;
+      }
       if (!retryFresh) return;
       // Best-effort teardown of the dead attempt's subprocess before retrying.
       if (handle.interrupt) {
@@ -1411,10 +1746,11 @@ export class ClaudeSdkAdapter implements BrainAdapter {
     );
     this._sessionId = null;
     this._resumeUnvalidated = false;
+    this._resumeAt = null;
   }
 
   interrupt(): void {
-    if (this._launching) this._interruptedWhileLaunching = true;
+    this._stops++;
     const h = this._active;
     if (h?.interrupt) {
       try {
@@ -1432,6 +1768,7 @@ export class ClaudeSdkAdapter implements BrainAdapter {
   dispose(): void {
     this._disposed = true;
     this.interrupt();
+    this._input?.kill();
     this._active = null;
     this.disposeHandoff();
     // A dead brain's token must not be replayable by a later process.

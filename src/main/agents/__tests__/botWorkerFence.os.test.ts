@@ -12,7 +12,7 @@ import {
   guardSessionLaunch,
   guardedLaunchOf,
   isFencedBotWorkerSession,
-  isBotWorkerLaunchSession,
+  botWorkerTaskOf,
   botWorkerSessionRecord,
   noteBotWorkerSession,
   noteGuardedLaunchTyped,
@@ -116,6 +116,13 @@ const refusalOf = (fn: () => unknown): string => {
 };
 
 describe.skipIf(isWin)('a fenced launch', () => {
+  it('keeps the owner\'s closed folders from the worker, but for one its own files lie in', () => {
+    const inbox = path.join(home, 'Inbox');
+    const s = settingsOf(create(LINE, deps({ taskFacts: () => ({ ownerWorkspaceId: 'ws-bot', gitCommonDir: path.join(repo, '.git'), gitWorktreeDir: path.join(repo, '.git', 'worktrees', 'task-1') }), fence: { runtime: RUNTIME, home, env: {}, closedFolders: [inbox, root] } }))!.initialCommand!);
+    expect((s.sandbox as { filesystem: { denyRead: string[] } }).filesystem.denyRead).toContain(inbox);
+    expect((s.sandbox as { filesystem: { denyRead: string[] } }).filesystem.denyRead).not.toContain(root);
+  });
+
   it('writes one settings file: the fence first, the worker rules, wmux\'s status hooks, and no user settings', () => {
     const out = create(LINE);
     const line = out!.initialCommand!;
@@ -300,9 +307,9 @@ describe.skipIf(isWin)('a resume and a re-fire keep the fence', () => {
     expect(isFencedBotWorkerSession('pty-2', dir)).toBe(false);
     // A claude the owner opened there names no task: it is the owner's.
     expect(botWorkerSessionRecord('pty-1', dir)?.launch).toBeDefined();
-    expect(isBotWorkerLaunchSession('pty-1', dir)).toBe(false);
+    expect(botWorkerTaskOf('pty-1', dir)).toBeUndefined();
     noteBotWorkerSession('pty-3', 'ws-task', dir, { ...guardedLaunchOf(first), taskId: 'wtask-abc-12345678' });
-    expect(isBotWorkerLaunchSession('pty-3', dir)).toBe(true);
+    expect(botWorkerTaskOf('pty-3', dir)).toBeDefined();
     git(wt, 'checkout', '-q', 'other');
     expect(refusalOf(() => guardSessionLaunch('pty-1', RESUME, deps()))).toMatch(/worker fence: the worktree is on branch other, not on branch wmux\/task-1 it started on/);
     expect(refusalOf(() => guardRefireLine('pty-1', LINE, deps()))).toMatch(/worker fence: the worktree is on branch other/);

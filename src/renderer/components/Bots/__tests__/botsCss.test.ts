@@ -32,6 +32,13 @@ describe('bots.css', () => {
     expect(css.indexOf('.wmux-bots-head-workers { display: inline-flex; }', narrow)).toBeGreaterThan(narrow);
   });
 
+  it('one of Work and Files is left where the chat column is narrow, the pressed one while the files show', () => {
+    expect(rule('.wmux-bots-chat')).toMatch(/container-name:\s*botscolumn/);
+    const narrow = css.indexOf('@container botscolumn (max-width: 559px) {');
+    expect(narrow).toBeGreaterThan(-1);
+    expect(css.indexOf("[data-bots-files-open][aria-pressed='false']:not([data-alone]) { display: none; }", narrow)).toBeGreaterThan(narrow);
+  });
+
   it('the worker panel draws no pane done, notification or glow ring (Workspaces keeps them)', () => {
     expect(css).toMatch(/\.wmux-bots-worker-panes \.pane-complete-blink::after,\s*\.wmux-bots-worker-panes \.notification-ring::before,\s*\.wmux-bots-worker-panes \.pane-flash::after \{ display: none; \}/);
     expect(css).toMatch(/\.wmux-bots-worker-panes \.pane-ring-glow \{ box-shadow: none; opacity: 1;/);

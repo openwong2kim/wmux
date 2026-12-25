@@ -71,7 +71,8 @@ import type { BotWorkflow } from '../../shared/botWorkflow';
 import type { WakeItem, WakeReason } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
-import { conversationMarks, conversationTainted } from './conversationMarks';
+import { conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationTainted, signedInStaysOut, conversationFolders } from './conversationMarks';
+import { CONVERSATION_FOLDERS_MAX, sanitizeConversationFolders } from '../../shared/room';
 
 /** Facts whose payload is text from outside: GitHub's, or a Google account's mail and calendar. */
 export const OUTSIDE_TEXT_FACT_KINDS: ReadonlySet<FactKind> = new Set<FactKind>([
@@ -125,7 +126,7 @@ export interface WakeTaintPorts {
   /** A fan-out task's ledger row. */
   taskRow: (taskId: string) => LedgerEntry | null;
   /** Main's persisted workflow provenance, absent when its store is unavailable. */
-  workflow?: (workflowId: string) => Pick<BotWorkflow, 'revision' | 'tainted' | 'guest'> | null;
+  workflow?: (workflowId: string) => Pick<BotWorkflow, 'revision' | 'tainted' | 'guest' | 'readFolders'> | null;
   /** The wake `botId` is running now and when its turn started, or null. */
   runningWake: (botId: string) => { item: WakeItem; startedAt: number } | null;
   /** A bot's profile (its template and workspace), or null when it is not known. */
@@ -430,6 +431,40 @@ export class WakeTaint {
     return unknown ? 'unknown' : false;
   }
 
+  /** The connected folders that what this wake brings came from: a task's
+   *  facts, or a request held for the bot (LedgerDispatch.readFolders). Null:
+   *  none. A task whose row cannot be read, a bot's own from before this was
+   *  kept, brings none: its taint alone. */
+  wakeFolders(item: Pick<WakeItem, 'reason'>): string[] | null {
+    const reason = item.reason;
+    if (reason.kind === 'held_fanout' || reason.kind === 'human') return reason.readFolders ?? null;
+    if (reason.kind !== 'facts') return null;
+    const ids = Array.isArray(reason.factIds) ? reason.factIds : [];
+    const tasks = new Set(ids.map(taskIdOfFactId));
+    let out: Set<string> | null = null;
+    const add = (read: unknown): void => {
+      const from = sanitizeConversationFolders(read);
+      if (from) out = new Set([...(out ?? []), ...from]);
+    };
+    for (const id of ids) {
+      const wf = /^workflow\.ready:(wf-[a-f0-9]{24})@/.exec(id)?.[1];
+      if (wf) add(this.ports.workflow?.(wf)?.readFolders);
+    }
+    try {
+      for (const f of this.ports.facts(ids)) {
+        tasks.add(f.ref?.taskId ?? null);
+        add(f.payload?.readFolders);
+      }
+    } catch { /* the ids alone */ }
+    for (const id of tasks) {
+      if (!id) continue;
+      try {
+        add(this.ports.taskRow(id)?.dispatch?.readFolders);
+      } catch { /* as above */ }
+    }
+    return out ? [...(out as Set<string>)] : null;
+  }
+
   private taskIdSignedIn(taskId: string): boolean {
     let row: LedgerEntry | null;
     try {
@@ -469,6 +504,17 @@ export class WakeTaint {
       return true;
     }
     return !row || taskTainted(row);
+  }
+
+  /** Whether a handoff's words may hold a signed-in task's data; one that
+   *  cannot be read may. */
+  handoffMaySignedIn(handoffId: string): boolean {
+    try {
+      const h = this.ports.handoff(handoffId);
+      return !h || h.marks?.signedIn === true || h.marks?.maybeSignedIn === true;
+    } catch {
+      return true;
+    }
   }
 
   /** A handoff's mark; one from the owner or the system is clean, an
@@ -745,7 +791,10 @@ export function factVisibleToBot(botId: string): (f: Fact) => boolean {
   const ws = c.taint.botWorkspace(botId);
   const island = (f: Fact): boolean => ws !== null && factInIsland(ws, f);
   // What a signed-in task's worker read reaches only the bot that started it.
-  const mine = (f: Fact): boolean => !c.taint.signedInTaskOfAnother(f, botId);
+  // Nor does a bot that goes to the web by itself see one about a handoff
+  // whose words may hold such data.
+  const mine = (f: Fact): boolean => !c.taint.signedInTaskOfAnother(f, botId)
+    && !(signedInStaysOut(botId) && !!f.ref?.handoffId && c.taint.handoffMaySignedIn(f.ref.handoffId));
   if (guestOfRunningWake(botId) === true) {
     return (f) => {
       try {
@@ -809,6 +858,28 @@ export function lookGate(botId: string): boolean {
   }
 }
 
+/** The folder of the running turns that new files started, by wake
+ *  (BotRuntime.ts), from before their prompt goes out. */
+const filesTurns = new Map<string, string>();
+export function noteFilesTurn(wakeId: string, folder: string | null): void {
+  if (folder === null) filesTurns.delete(wakeId);
+  else filesTurns.set(wakeId, folder);
+}
+
+/** Whether new files started the wake `botId` is running now, and the folder
+ *  they came into (null: not known, so none is read). RpcRouter, room.post and
+ *  ClaudeSdkAdapter hold it to that folder and to the owner. */
+export function filesTurn(botId: string): { folder: string | null } | null {
+  const c = current;
+  if (!c) return null;
+  try {
+    const item = c.runningWake(botId)?.item;
+    return item?.reason.kind === 'routine' && item.reason.files === true ? { folder: filesTurns.get(item.id) ?? null } : null;
+  } catch {
+    return { folder: null };
+  }
+}
+
 /** Whether the wake `botId` is running now is tainted; true when it cannot
  *  be told (no tracker, no running wake). */
 export function runningWakeTainted(botId: string): boolean {
@@ -841,6 +912,115 @@ export function runningWakeAttended(botId: string): boolean {
     return c.taint.wakeTainted(item) === false && conversationTainted(botId) === false;
   } catch {
     return false;
+  }
+}
+
+/** The owner's own message, outside text only because it carries the words of
+ *  a look around's suggestion they started: they saw them and sent them. */
+function ownerSentSuggestion(taint: WakeTaint, item: WakeItem): boolean {
+  return item.reason.kind === 'human' && item.reason.suggestion !== undefined
+    && taint.wakeTainted({ ...item, reason: { ...item.reason, suggestion: undefined } }) === false;
+}
+
+/** How the wake `botId` is running now may write in the bot's work folder
+ *  (botFiles.ts); null: not at all. */
+export interface WakeWrites {
+  /** The wake's id. */
+  wake: string;
+  /** The conversation has taken in outside text (its own web search, say):
+   *  commands are off (runningWakeAttended), files are written under the
+   *  narrower rules and recorded with the mark. */
+  outside: boolean;
+  /** A routine's wake: nobody watches it, so the narrower rules hold whatever
+   *  the conversation took in, and limits. */
+  routine?: true;
+}
+
+/** Nothing is written unless the wake is one the owner started
+ *  (ATTENDED_WAKE_KINDS) or a routine's, it is known clean, and no signed-in
+ *  task's data may be in the conversation. A routine is always the owner's:
+ *  they wrote it, or it was set in a turn on their words or their approval
+ *  (routines.ts). Not ownerRoutineWakeClean: that needs a clean conversation,
+ *  and one search would end a daily note. A message the owner sent from a
+ *  suggestion writes under the rules for outside text. Null when it cannot
+ *  be told. */
+export function runningWakeWrites(botId: string): WakeWrites | null {
+  const c = current;
+  if (!c) return null;
+  try {
+    const item = c.runningWake(botId)?.item;
+    if (!item || (!ATTENDED_WAKE_KINDS.has(item.reason.kind) && item.reason.kind !== 'routine')) return null;
+    const suggested = ownerSentSuggestion(c.taint, item);
+    if ((!suggested && c.taint.wakeTainted(item) !== false) || conversationMaybeSignedIn(botId)) return null;
+    return { wake: item.id, outside: suggested || conversationTainted(botId) !== false, ...(item.reason.kind === 'routine' ? { routine: true as const } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the wake `botId` is running now reads in the folders the owner
+ *  connected (connectedFolders.ts): one the owner started, or their routine's,
+ *  and known clean (or from a look around's suggestion they sent); or a look
+ *  around, which only reads and answers nobody but the owner. What the conversation holds does not matter: reading brings in,
+ *  it lets nothing out. Null: no, or it cannot be told. */
+export function runningWakeReads(botId: string): { wake: string } | null {
+  const c = current;
+  if (!c) return null;
+  try {
+    const item = c.runningWake(botId)?.item;
+    if (item?.reason.kind === 'look') return { wake: item.id };
+    if (!item || (!ATTENDED_WAKE_KINDS.has(item.reason.kind) && item.reason.kind !== 'routine')) return null;
+    return c.taint.wakeTainted(item) === false || ownerSentSuggestion(c.taint, item) ? { wake: item.id } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `botId` runs a message the owner sent from a suggestion. */
+function runningSuggestion(botId: string): boolean {
+  try {
+    const item = current?.runningWake(botId)?.item;
+    return item?.reason.kind === 'human' && item.reason.suggestion !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Why a routine, or a turn on a look around's suggestion, sends nothing
+ *  further out (no web search, no web page, no new worker), or null: nobody watches the
+ *  one, the other was asked for in outside words, and its conversation holds
+ *  both outside text and what it read in a connected folder. */
+export function routineHoldsBoth(botId: string, ownRepo?: string): string | null {
+  if (!conversationHoldsBoth(botId, ownRepo)) return null;
+  if (runningSuggestion(botId)) return 'this turn is on a suggestion, whose words came from what a look around read, and the conversation has read one of the owner\'s connected folders, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner, who can ask for it in their own words';
+  return runningRoutineWake(botId) !== null
+    ? 'this routine has read outside text and one of the owner\'s connected folders, and nobody watches it, so it goes to the web no more and starts no worker; finish with what you have, or tell the owner'
+    : null;
+}
+
+/** Whether the bot's conversation holds both outside text and what it read in
+ *  the owner's connected folders: what it sends to a worker is then put to the
+ *  owner first (keyAsk.ts leaveReason). The folders, as far as they are known;
+ *  null: it does not. `ownRepo`: the bot's repository, for words to a worker
+ *  that works in it: what was read there does not count (ownRepo.ts), but a
+ *  folder of its own inside it does: git may not have it. */
+export function conversationHoldsBoth(botId: string, ownRepo?: string): { folders: string[] } | null {
+  if (!conversationNoted(botId, 'connectedRead') || !conversationTainted(botId)) return null;
+  const folders = conversationFolders(botId);
+  // Which ones is not known, or not of all of them.
+  if (!ownRepo || folders.length === 0 || folders.length >= CONVERSATION_FOLDERS_MAX) return { folders };
+  const others = folders.filter((f) => f !== ownRepo);
+  return others.length > 0 ? { folders: others } : null;
+}
+
+/** The id of the routine's wake `botId` is running now; null: none, or it
+ *  cannot be told. */
+export function runningRoutineWake(botId: string): string | null {
+  try {
+    const item = current?.runningWake(botId)?.item;
+    return item?.reason.kind === 'routine' ? item.id : null;
+  } catch {
+    return null;
   }
 }
 

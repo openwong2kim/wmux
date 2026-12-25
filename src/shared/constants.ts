@@ -549,6 +549,7 @@ export const IPC = {
   // Git 탭 머지 세션 — 격리 integration 워크트리 기반(start/status/land/discard)
   WORKTREE_MERGE_START: 'worktree:mergeStart',
   WORKTREE_MERGE_STATUS: 'worktree:mergeStatus',
+  WORKTREE_MERGE_VERIFY: 'worktree:mergeVerify',
   WORKTREE_MERGE_LAND: 'worktree:mergeLand',
   WORKTREE_MERGE_DISCARD: 'worktree:mergeDiscard',
   // Sibling worktree collision watch: renderer sends pane folders + setting,
@@ -643,6 +644,7 @@ export const IPC = {
   FACTORY_BOT_SET_AVATAR: 'factory:bot:setAvatar',
   // "Add bot"'s repository for a workspace (shared/botCreate.ts); main window only.
   FACTORY_BOT_SUGGEST_REPO: 'factory:bot:suggestRepo',
+  FACTORY_BOT_CHECK_REPO: 'factory:bot:checkRepo',
   // Take a deleted bot's 1:1 out of the Bots page's Archive
   // (shared/botCreate.ts); main window only.
   FACTORY_BOT_CLEAR_REMOVED: 'factory:bot:clearRemoved',
@@ -651,6 +653,9 @@ export const IPC = {
   FACTORY_STOP_ALL: 'factory:stop:all',
   FACTORY_STOP_BOT: 'factory:stop:bot',
   FACTORY_BOT_NEW_CONVERSATION: 'factory:bot:newConversation',
+  // The owner's message again in a new conversation, from its card
+  // (main/factory/freshRun.ts); main window only.
+  FACTORY_BOT_RERUN: 'factory:bot:rerun',
   // Stop one bot task's worker (factoryStop.ts stopFactoryTask): its row
   // cancelled, its gate and worker stopped; main window only.
   FACTORY_STOP_TASK: 'factory:stop:task',

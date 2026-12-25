@@ -25,6 +25,7 @@ import {
   type AppState,
   type ObservationMode,
 } from '../../shared/computer/protocol';
+import { officeHint } from './officeHint';
 import { defineWmuxTool, registerWmuxTools, type RegisterWmuxToolsOptions } from '../toolCatalog';
 
 /**
@@ -80,6 +81,7 @@ const COMPUTER_SHAPE = {
   command: z.enum([...DESKTOP_COMMANDS, ...DESKTOP_ACTION_COMMANDS]).optional().describe('desktop (macOS): getAppState stays the loop. In a large or scrolled window, find first: it reaches elements off screen and returns only the matching refs; then get or is on a ref. snapshot returns the whole tree, so use it only for a layout you don\'t know. snapshot, find and list-surfaces need app; get and is take a ref (@<snapshot>:eN). The other commands act on args.ref from a window snapshot or find, in the background; select also takes args.value, scroll args.direction and args.amount.'),
   args: z.record(z.string(), z.unknown()).optional().describe('desktop: that command\'s arguments; a wrong one returns its schema.'),
   keepFront: z.boolean().optional().describe('Input actions (Windows): keep the target window in front afterwards. By default the window the user had in front gets it back, which closes a menu, palette or flyout that dismisses on focus loss; set this for flows that need one to stay open.'),
+  tryBackground: z.boolean().optional().describe('Input actions (Windows): send it in the background to a window wmux does not know, without the front. Some programs then act where the user\'s real pointer is, so try something harmless first and check a screenshot.'),
   personWindow: z.boolean().optional().describe('Input actions: act in the window the user has in front. Only if the user asked for work there, or you opened it.'),
 };
 
@@ -113,6 +115,9 @@ type ObservedAppState = AppState & { mode?: ObservationMode; screenshotAdded?: s
  * the snapshotId to act at all.
  */
 export function renderAppState(state: ObservedAppState): CallToolResult {
+  // Not in a window another agent works in: the object model would go past
+  // window_in_use. As of this read only; work through it claims no window.
+  const hint = state.usedBy ? undefined : officeHint(state.app.id);
   const head = {
     snapshotId: state.snapshotId,
     ...(state.mode && { mode: state.mode }),
@@ -120,6 +125,7 @@ export function renderAppState(state: ObservedAppState): CallToolResult {
     app: { id: state.app.id, name: state.app.name },
     window: { id: state.window.id, title: state.window.title },
     ...(state.usedBy && { usedBy: state.usedBy, note: 'another agent works in this window: look, do not act' }),
+    ...(hint && { hint }),
     ...(state.screenshot && {
       screenshot: { width: state.screenshot.width, height: state.screenshot.height, note: 'x/y are pixels of this image' },
     }),

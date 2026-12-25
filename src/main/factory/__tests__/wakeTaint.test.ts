@@ -1,5 +1,6 @@
 // Taint by origin: which wakes carried outside text, and how a mark travels
 // through a handoff.
+import { workflowReadyFactId } from '../../../shared/botWorkflow';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -9,8 +10,8 @@ import type { Handoff } from '../../../shared/handoff';
 import type { LedgerEntry } from '../../../shared/ledger';
 import type { WakeItem } from '../../../shared/wake';
 import { __resetGuestWorkspacesForTesting, noteGuestRecordWorkspaces } from '../guestWorkspaces';
-import { endConversation, startConversation } from '../conversationMarks';
-import { GUEST_TURN_STARTS_NO_WORKERS, WakeTaint, expectWakeTaint, factVisibleToBot, guestTurnProbeOf, untrackedGuest, guestOfWake, guestTurnRefusal, runningWakeTainted, setWakeTaint, taskTainted, type WakeTaintPorts } from '../wakeTaint';
+import { __resetConversationMarksForTesting, endConversation, noteConversationSaved, setConversationMarkSaver, setSignedInStaysOut, startConversation } from '../conversationMarks';
+import { conversationHoldsBoth, GUEST_TURN_STARTS_NO_WORKERS, WakeTaint, expectWakeTaint, factVisibleToBot, guestTurnProbeOf, untrackedGuest, guestOfWake, guestTurnRefusal, runningWakeTainted, setWakeTaint, taskTainted, type WakeTaintPorts } from '../wakeTaint';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-taint-')); });
@@ -295,6 +296,44 @@ describe('a wake carrying a signed-in task\'s fact', () => {
     expect(owner.wakeSignedIn(wake(facts(['task.done:wtask-own@1'])))).toBe(false);
   });
 
+  it('what a bot read in its own repository does not count for a worker that works there; anything else does', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      const both = async (read: string[]) => {
+        startConversation('bot-a', { tainted: true, signedIn: false }, { fresh: true });
+        await noteConversationSaved('bot-a', ['connectedRead'], read);
+        return [conversationHoldsBoth('bot-a', '/code/app'), conversationHoldsBoth('bot-a')];
+      };
+      expect(await both(['/code/app'])).toEqual([null, { folders: ['/code/app'] }]);
+      expect(await both(['/code/app', '/letters'])).toEqual([{ folders: ['/letters'] }, { folders: ['/code/app', '/letters'] }]);
+      // One the owner connected inside it (git may not have it), the folder
+      // around it, a neighbour, and what is not known.
+      for (const read of [['/code/app/private'], ['/code'], ['/code/app2'], []]) expect((await both(read))[0]).toEqual({ folders: read });
+      startConversation('bot-a', { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved('bot-a', ['connectedRead'], ['/letters']);
+      expect(conversationHoldsBoth('bot-a')).toBeNull();
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('brings the connected folders its task was started from, by the fact or by its id alone; so does a held request', () => {
+    const read = (id: string, folders?: string[]): LedgerEntry => ({ id, dispatch: { origin: { kind: 'bot', botId: 'bot-a' }, ...(folders ? { readFolders: folders } : {}) } } as unknown as LedgerEntry);
+    const t = make({}, [fact('f-a', 'task.done', { taskId: 'wtask-a' }), fact('f-note', 'bot.notice', { taskId: 'wtask-b' })], [], [read('wtask-a', ['/docs']), read('wtask-b', ['/letters']), read('wtask-c')]);
+    expect(t.wakeFolders(wake(facts(['f-a', 'f-note'])))).toEqual(['/docs', '/letters']);
+    expect(t.wakeFolders(wake(facts(['task.done:wtask-a@3'])))).toEqual(['/docs']);
+    expect(t.wakeFolders(wake(facts(['task.done:wtask-c@3', 'task.done:wtask-gone@1'])))).toBeNull();
+    expect(t.wakeFolders(wake({ kind: 'held_fanout', heldId: 'h', heldAt: 1, titles: ['x'], tainted: false, readFolders: [] }))).toEqual([]);
+    expect(t.wakeFolders(wake({ kind: 'human', text: 'go', source: 'desktop', suggestion: 'sg-1', readFolders: ['/docs'] }))).toEqual(['/docs']);
+    expect(t.wakeFolders(wake({ kind: 'human', text: 'hi', source: 'desktop' }))).toBeNull();
+    // A workflow's own wake, by the id main gives it, and a notice that names them itself.
+    const wf = { id: `wf-${'a'.repeat(24)}`, revision: 3 };
+    const w = make({ workflow: (id) => (id === wf.id ? { revision: 3, tainted: false, readFolders: ['/plans'] } : null) }, [{ ...fact('f-yes', 'bot.notice', {}), payload: { readFolders: ['/taxes', 7] } }]);
+    expect(w.wakeFolders(wake(facts([workflowReadyFactId(wf)])))).toEqual(['/plans']);
+    expect(w.wakeFolders(wake(facts(['f-yes'])))).toEqual(['/taxes']);
+  });
+
   it('a task fact that cannot be told is signed in: its row gone or unreadable', () => {
     expect(make().wakeSignedIn(wake(facts(['task.done:wtask-gone@1'])))).toBe(true);
     expect(make({ taskRow: () => { throw new Error('x'); } }).wakeSignedIn(wake(facts(['task.done:wtask-gw@1'])))).toBe(true);
@@ -424,12 +463,17 @@ describe('guest provenance', () => {
 
   it('a bot\'s fact reads show only facts known clean, except in a guest-sourced wake', () => {
     const guestHop = { ...handoff('h-g', fromBot), guestSourced: true };
-    const cleanHop = { ...handoff('h-c', fromBot), guestSourced: false };
+    const cleanHop: Handoff = { ...handoff('h-c', fromBot), guestSourced: false };
     const facts = [fact('f-g', 'handoff.received', { handoffId: 'h-g' }), fact('f-c', 'handoff.received', { handoffId: 'h-c' }), fact('f-x', 'handoff.received', { handoffId: 'h-gone' }), fact('f-pr', 'pr.opened')];
     let running: { item: WakeItem; startedAt: number } | null = { item: wake({ kind: 'human', text: 'hi', source: 'desktop' }), startedAt: 1 };
     const t = make({ runningWake: () => running, bot: () => ({ role: 'lead', template: 'developer', workspaceId: 'ws' }) }, facts, [guestHop, cleanHop]);
     setWakeTaint(t, () => running);
     expect(facts.filter(factVisibleToBot('bot-a')).map((f) => f.id)).toEqual(['f-c', 'f-pr']);
+    // A bot kept from signed-in data sees none of a hop that may hold some.
+    setSignedInStaysOut(() => true);
+    cleanHop.marks = { botId: 'bot-b', conversation: 'c', maybeSignedIn: true };
+    expect(facts.filter(factVisibleToBot('bot-a')).map((f) => f.id)).toEqual(['f-pr']);
+    setSignedInStaysOut(null);
     running = { item: wake(guestReason), startedAt: 1 };
     expect(facts.filter(factVisibleToBot('bot-a')).map((f) => f.id)).toEqual(['f-g', 'f-c', 'f-x', 'f-pr']);
     // No running wake: not known to be a guest one.

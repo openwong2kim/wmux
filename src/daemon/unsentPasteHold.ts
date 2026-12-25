@@ -21,6 +21,7 @@
  */
 
 import { shownOf, type DeliveryCheck, type DeliveryPresence, type ShownPaste } from '../shared/deliveryPresence';
+import type { UnsentBoxWatch } from './unsentBoxWatch';
 import { boxInput, frameShowsPaste, isRestOfPaste, onPlainLine, showsWholePaste, type BoxInput, type DeliveryFrame, type PastedText } from './deliveryComposer';
 
 /** What a writer asks of the holds: whether the pane is held, and to record a paste it left there. */
@@ -28,7 +29,8 @@ export interface UnsentPasteGate {
   held(sessionId: string): boolean;
   /** Right after each write the writer makes (the daemon counts it in the same tick). */
   wrote(sessionId: string): void;
-  record(sessionId: string, writer: string): void;
+  /** `text`: what it left, for the pane's chip only. */
+  record(sessionId: string, writer: string, text?: string): void;
 }
 
 /** A chat send refused while the pane is held: how the person clears it. */
@@ -51,6 +53,8 @@ export interface UnsentPasteRecord {
   shown?: ShownPaste;
   /** The box may hold the only copy of the text (a prompt nobody sends again): `free` never erases it. */
   onlyCopy: boolean;
+  /** Main's id for this one paste, when it keeps the message to type again. */
+  pasteId?: string;
   /** Writers already told the pane is held, so each logs its refusal once. */
   refused: Set<string>;
 }
@@ -64,6 +68,8 @@ export interface UnsentPasteHoldDeps {
   agentPid(sessionId: string): number | undefined;
   /** The pane's input box, to take a paste back from it. Absent: a held pane waits for one of the clears above. */
   box?: UnsentPasteBox;
+  /** Follows the texts left in the boxes, for the panes' chips. */
+  watch?: Pick<UnsentBoxWatch, 'start' | 'end' | 'touch' | 'agentState' | 'sessionEnded'>;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -91,6 +97,9 @@ export const BOX_QUIET_WAIT_MS = 4_000;
 /** Erases per take-back at most. Claude Code's Ctrl+U deletes one visual row (#1699). */
 const BOX_MAX_ERASES = 48;
 
+/** Ids of pastes taken back that a session keeps for main to ask about: more than main's stored messages per pane times the pastes each may have. */
+const TAKEN_BACK_IDS_MAX = 64;
+
 /** The longest one take-back types for: main waits 10 s for its answer (DAEMON_RPC_TIMEOUT_MS). */
 export const BOX_ERASE_BUDGET_MS = 5_000;
 
@@ -113,6 +122,8 @@ export class UnsentPasteHolds {
   private readonly lastWrite = new Map<string, { at: number; keys: number }>();
   /** The lock token main's latest take-back of its own paste ran under, per session. */
   private readonly takenUnder = new Map<string, string>();
+  /** The pastes proven erased from the box, by main's ids, oldest first, with the agent process each was pasted for. */
+  private readonly erased = new Map<string, Array<{ pasteId: string; pid: number | undefined }>>();
   private readonly now: () => number;
   private readonly log: (line: string) => void;
 
@@ -134,13 +145,19 @@ export class UnsentPasteHolds {
    * A paste left unsent in the pane, as of the writer's last write (`wrote`), or now when none was noted. False: no
    * session.
    */
-  record(sessionId: string, writer: string, shown?: ShownPaste, onlyCopy = false): boolean {
+  record(sessionId: string, writer: string, shown?: ShownPaste, onlyCopy = false, pasteId?: string): boolean {
+    if (!this.note(sessionId, writer, shown, onlyCopy, pasteId)) return false;
+    if (shown) this.deps.watch?.start(sessionId, shown, pasteId, this.deps.agentPid(sessionId));
+    return true;
+  }
+
+  private note(sessionId: string, writer: string, shown?: ShownPaste, onlyCopy = false, pasteId?: string): boolean {
     const now = this.deps.keyRevision(sessionId);
     const last = this.lastWrite.get(sessionId);
     this.lastWrite.delete(sessionId);
     if (now === undefined) return false;
     const { at, keys } = last ?? { at: this.now(), keys: now };
-    this.records.set(sessionId, { at, keys, pid: this.deps.agentPid(sessionId), writer, refused: new Set(), onlyCopy, ...(shown ? { shown } : {}) });
+    this.records.set(sessionId, { at, keys, pid: this.deps.agentPid(sessionId), writer, refused: new Set(), onlyCopy, ...(shown ? { shown } : {}), ...(pasteId ? { pasteId } : {}) });
     this.log(`[unsent-paste] session=${sessionId} held: ${writer} left a paste unsubmitted`);
     return true;
   }
@@ -171,9 +188,18 @@ export class UnsentPasteHolds {
    * recorded the paste and knows what became of it (held, cleared by a key, or gone), also when its answer never
    * reached main: that stands, and nothing is recorded anew.
    */
-  report(sessionId: string, writer: string, token: string, shown?: ShownPaste, onlyCopy = false): boolean {
+  report(sessionId: string, writer: string, token: string, shown?: ShownPaste, onlyCopy = false, pasteId?: string): boolean {
     if (this.takenUnder.get(sessionId) === token || this.held(sessionId)) return true;
-    return this.record(sessionId, writer, shown, onlyCopy);
+    return this.record(sessionId, writer, shown, onlyCopy, pasteId);
+  }
+
+  /**
+   * What became of main's pastes, by their ids: the one the pane is held for, and those whose text was proven erased.
+   * One in neither left the box another way (a key, a turn, the agent's exit), or its end is not known.
+   */
+  pasteIds(sessionId: string): { held?: string; erased: string[] } {
+    const held = this.held(sessionId) ? this.records.get(sessionId)?.pasteId : undefined;
+    return { ...(held ? { held } : {}), erased: (this.erased.get(sessionId) ?? []).map((e) => e.pasteId) };
   }
 
   /**
@@ -204,6 +230,7 @@ export class UnsentPasteHolds {
     const presence = await box.presence(sessionId, { phase: 'enter', ...record.shown }).catch(() => null);
     if (!same() || !presence || presence.tier === 'none' || presence.pasteShown !== true) return false;
     if ((await this.erase(sessionId, record, locked)) !== 'gone') return false;
+    this.noteErased(sessionId, record);
     this.drop(sessionId, `its text was taken back (left by ${record.writer})`);
     return true;
   }
@@ -223,14 +250,19 @@ export class UnsentPasteHolds {
    * `left`: the pane is held. `no-box`: the text still shows, but on a line that is no input box (a shell took over);
    * nothing was typed or recorded. A screen that cannot be read, or shows something else by now, is `left`.
    */
-  async takeBack(sessionId: string, writer: string, shown: ShownPaste, opts: { onlyCopy?: boolean; locked?: () => boolean; token?: string } = {}): Promise<TakeBackResult> {
+  async takeBack(sessionId: string, writer: string, shown: ShownPaste, opts: { onlyCopy?: boolean; locked?: () => boolean; token?: string; pasteId?: string } = {}): Promise<TakeBackResult> {
     if (!this.deps.box) return 'no-box';
     const frame = await this.deps.box.frame(sessionId).catch(() => null);
     if (onPlainLine(frame, pastedOf(shown))) return 'no-box';
-    this.record(sessionId, writer, shown, opts.onlyCopy);
+    this.note(sessionId, writer, shown, opts.onlyCopy, opts.pasteId);
     if (opts.token) this.takenUnder.set(sessionId, opts.token);
     const record = this.records.get(sessionId);
-    if (!record || record.shown === undefined || (await this.erase(sessionId, record, opts.locked ?? (() => true))) !== 'gone') return 'left';
+    if (!record || record.shown === undefined || (await this.erase(sessionId, record, opts.locked ?? (() => true))) !== 'gone') {
+      // What is left of a text wmux began to erase is not the person's doing.
+      this.deps.watch?.start(sessionId, shown, record?.shown ? opts.pasteId : undefined, record?.pid);
+      return 'left';
+    }
+    this.noteErased(sessionId, record);
     this.drop(sessionId, 'its text was taken back');
     return 'gone';
   }
@@ -257,6 +289,7 @@ export class UnsentPasteHolds {
       // In one tick with the write: a key typed since the last read stops it.
       if (!mine() || !locked()) return 'left';
       record.shown = undefined;
+      this.deps.watch?.touch(sessionId);
       try {
         if (!box.eraseLine(sessionId)) {
           if (key === 0) record.shown = shown;
@@ -308,13 +341,18 @@ export class UnsentPasteHolds {
 
   /** The tracker's edge for the pane: a death, or a launch whose process differs from the recorded one, clears it. */
   agentState(sessionId: string, alive: boolean): void {
+    const pid = alive ? this.deps.agentPid(sessionId) : undefined;
+    // An erased message is typed again only for the process it was pasted for.
+    const erased = alive ? this.erased.get(sessionId)?.filter((e) => e.pid === undefined || pid === undefined || e.pid === pid) : undefined;
+    if (erased?.length) this.erased.set(sessionId, erased);
+    else this.erased.delete(sessionId);
+    this.deps.watch?.agentState(sessionId, alive, pid);
     const record = this.records.get(sessionId);
     if (!record) return;
     if (!alive) {
       this.drop(sessionId, 'its agent exited');
       return;
     }
-    const pid = this.deps.agentPid(sessionId);
     if (record.pid !== undefined && pid !== undefined && pid !== record.pid) this.drop(sessionId, 'a new agent process started');
   }
 
@@ -322,7 +360,15 @@ export class UnsentPasteHolds {
   sessionEnded(sessionId: string): void {
     this.lastWrite.delete(sessionId);
     this.takenUnder.delete(sessionId);
+    this.erased.delete(sessionId);
+    this.deps.watch?.sessionEnded(sessionId);
     this.drop(sessionId, 'the session ended');
+  }
+
+  private noteErased(sessionId: string, record: UnsentPasteRecord): void {
+    this.deps.watch?.end(sessionId);
+    if (!record.pasteId) return;
+    this.erased.set(sessionId, [...(this.erased.get(sessionId) ?? []), { pasteId: record.pasteId, pid: record.pid }].slice(-TAKEN_BACK_IDS_MAX));
   }
 
   private clearedBy(sessionId: string, record: UnsentPasteRecord): string | null {

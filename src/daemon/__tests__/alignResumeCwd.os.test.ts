@@ -45,6 +45,34 @@ describe('alignResumeCwd', () => {
     expect(alignResumeCwd(same, { cwd: '/x' }, () => { throw new Error('not called'); })).toBe(same);
   });
 
+  it('on Windows takes a folder inside the other for another one without looking either up', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+      const looked: string[] = [];
+      const real = (p: string) => { looked.push(p); return '/real'; };
+      const inside = { cwd: 'Z:\\repo\\packages\\app' };
+      expect(alignResumeCwd(inside, { cwd: 'z:/repo/' }, real)).toBe(inside);
+      const above = { cwd: 'Z:\\repo' };
+      expect(alignResumeCwd(above, { cwd: 'Z:\\repo\\sub' }, real)).toBe(above);
+      expect(looked).toEqual([]);
+      // Only the start of the name is the same.
+      expect(alignResumeCwd({ cwd: 'Z:\\repo-2' }, { cwd: 'Z:\\repo' }, real).cwd).toBe('Z:\\repo');
+      expect(looked).toEqual(['Z:\\repo-2', 'Z:\\repo']);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('elsewhere follows a link that leads back to a folder above it', () => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-align-')));
+    const repo = path.join(root, 'repo');
+    const link = path.join(repo, '.gopath', 'repo');
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(repo, link, 'dir');
+    expect(alignResumeCwd({ cwd: repo }, { cwd: link }).cwd).toBe(link);
+  });
+
   it('does not resolve a WSL pane folder on the host', () => {
     const b = { cwd: '/home/u/app' };
     const never = () => { throw new Error('not called'); };

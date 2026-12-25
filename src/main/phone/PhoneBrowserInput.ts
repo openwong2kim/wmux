@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import { hostWindowOf } from '../browser-session/guestPage';
 import { PhoneBrowserError } from '../../shared/phoneBrowserPreview';
 
 const active = new Set<number>();
@@ -72,7 +73,7 @@ export function phoneBrowserHistoryEntry(contents: WebContents, offset: -1 | 1):
 
 /** Read the real embedded widget bounds from wmux's renderer, not the web page. */
 export async function phoneBrowserNativeBounds(contents: WebContents): Promise<{width:number;height:number}> {
-  const host = contents.hostWebContents;
+  const host = hostWindowOf(contents)?.webContents;
   if (!host || host.isDestroyed()) throw new Error('Browser host unavailable');
   const bounds = await host.executeJavaScript(`(() => {
     for (const view of document.querySelectorAll('webview')) {

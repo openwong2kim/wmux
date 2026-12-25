@@ -22,7 +22,9 @@ import { wrapHandler } from '../wrapHandler';
 import { getBotStore } from '../../factory/botStore';
 import { getBotRuntime, type BotRuntime } from '../../factory/BotRuntime';
 import { getFactorySettings, getFactorySettingsStore, type FactorySettings } from '../../factory/factorySettings';
-import { createBotFromFolder, createTeamFromFolder, greetNewBot, suggestBotRepo, type BotRepoDeps, type BotRepoSuggestDeps } from '../../factory/botCreate';
+import { createBotFromFolder, createTeamFromFolder, greetNewBot, checkPickedRepo, suggestBotRepo, type BotRepoDeps, type BotRepoSuggestDeps } from '../../factory/botCreate';
+import { runFromCard, type FreshRunResult } from '../../factory/freshRun';
+import { getRoomWriter } from '../../factory/roomWriter';
 import { getWakeQueue } from '../../factory/wakeQueue';
 import type {
   FactoryBotAvatarPickResult,
@@ -152,6 +154,20 @@ export function factoryBotNewConversationHandler(
     if (!r) return { ok: false, code: 'not_started', message: 'The factory is not running.' };
     const res = r.newConversation(raw);
     return res.ok ? { ok: true } : { ok: false, code: res.code, message: res.message };
+  };
+}
+
+/** FACTORY_BOT_RERUN's body: the sender check, the card's ids, then
+ *  freshRun.ts runFromCard. */
+export function factoryBotRerunHandler(
+  getWindow: () => BrowserWindow | null,
+  run: (workspaceId: string, cardId: string) => Promise<FreshRunResult> = (ws, id) => runFromCard(getRoomWriter(), getWakeQueue(), ws, id),
+): (e: { sender?: unknown; senderFrame?: unknown }, req?: unknown) => Promise<FreshRunResult | { ok: false; code: string; message: string }> {
+  return async (e, req) => {
+    if (!isMainWindowSender(e, getWindow())) return { ok: false, code: 'operator_only', message: 'only the main window may send a message again' };
+    const r = req && typeof req === 'object' && !Array.isArray(req) ? (req as { workspaceId?: unknown; cardId?: unknown }) : {};
+    if (typeof r.workspaceId !== 'string' || typeof r.cardId !== 'string') return { ok: false, code: 'invalid_argument', message: 'workspaceId and cardId are required' };
+    return run(r.workspaceId, r.cardId);
   };
 }
 
@@ -520,6 +536,18 @@ export function factoryBotSuggestRepoHandler(
   };
 }
 
+/** FACTORY_BOT_CHECK_REPO's body: the sender check, then what the folder the
+ *  owner picked is (as the create that names it would find). */
+export function factoryBotCheckRepoHandler(
+  getWindow: () => BrowserWindow | null,
+  deps: BotRepoSuggestDeps = {},
+): (e: { sender?: unknown; senderFrame?: unknown }, req: unknown) => Promise<FactoryBotRepoSuggestion> {
+  return async (e, req) => {
+    if (!isMainWindowSender(e, getWindow())) return { ok: false, code: 'operator_only' };
+    return checkPickedRepo(req && typeof req === 'object' ? (req as { folder?: unknown }).folder : undefined, deps);
+  };
+}
+
 /** The picker over Electron: the open dialog on the main window, the file's
  *  size, `nativeImage` as the decoder. An isolated instance
  *  (WMUX_DATA_SUFFIX) started with WMUX_TEST_AVATAR_FILE takes that file
@@ -732,10 +760,12 @@ export function registerFactoryHandlers(
     IPC.FACTORY_BOT_PICK_AVATAR,
     IPC.FACTORY_BOT_SET_AVATAR,
     IPC.FACTORY_BOT_SUGGEST_REPO,
+    IPC.FACTORY_BOT_CHECK_REPO,
     IPC.FACTORY_BOT_CLEAR_REMOVED,
     IPC.FACTORY_STOP_ALL,
     IPC.FACTORY_STOP_BOT,
     IPC.FACTORY_BOT_NEW_CONVERSATION,
+    IPC.FACTORY_BOT_RERUN,
     IPC.FACTORY_STOP_TASK,
     IPC.FACTORY_WORKER_RESUME,
     IPC.FACTORY_TASK_APPLY,
@@ -809,6 +839,7 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_BOT_SET_AVATAR, wrapHandler(IPC.FACTORY_BOT_SET_AVATAR, factoryBotSetAvatarHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_BOT_SUGGEST_REPO, wrapHandler(IPC.FACTORY_BOT_SUGGEST_REPO, factoryBotSuggestRepoHandler(getWindow, suggestDeps)));
+  ipcMain.handle(IPC.FACTORY_BOT_CHECK_REPO, wrapHandler(IPC.FACTORY_BOT_CHECK_REPO, factoryBotCheckRepoHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_BOT_CLEAR_REMOVED, wrapHandler(IPC.FACTORY_BOT_CLEAR_REMOVED, factoryBotClearRemovedHandler(getWindow)));
 
@@ -817,6 +848,8 @@ export function registerFactoryHandlers(
   ipcMain.handle(IPC.FACTORY_STOP_BOT, wrapHandler(IPC.FACTORY_STOP_BOT, factoryStopHandler(getWindow, 'bot')));
 
   ipcMain.handle(IPC.FACTORY_BOT_NEW_CONVERSATION, wrapHandler(IPC.FACTORY_BOT_NEW_CONVERSATION, factoryBotNewConversationHandler(getWindow)));
+
+  ipcMain.handle(IPC.FACTORY_BOT_RERUN, wrapHandler(IPC.FACTORY_BOT_RERUN, factoryBotRerunHandler(getWindow)));
 
   ipcMain.handle(IPC.FACTORY_STOP_TASK, wrapHandler(IPC.FACTORY_STOP_TASK, factoryStopHandler(getWindow, 'task')));
 

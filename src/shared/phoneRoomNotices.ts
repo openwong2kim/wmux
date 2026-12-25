@@ -118,13 +118,33 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   // A fan-out of a bot with no worker slots at all (the first run's): nothing
   // started and nothing waits (roomWriter.ts).
   'workers.off': bodied('workers.off', { bot: 'string' }),
+  // A bot's task needs keys the owner is asked about first (approvals.ts);
+  // on an `approval` card, answered on the computer.
+  'key.ask': bodied('key.ask', { bot: 'string', keys: 'string' }),
+  // The same card for a bot whose conversation read outside text and the
+  // owner's connected folders.
+  'start.ask': bodied('start.ask', { bot: 'string' }),
+  'message.ask': bodied('message.ask', { bot: 'string' }),
+  'resume.ask': bodied('resume.ask', { bot: 'string' }),
   'budget.held': titled('budget.held', { bot: 'string', until: 'number' }, ['room.notice.budget.held.at', 'room.notice.budget.held.manual']),
   'bot.usageLimit': titled('bot.usageLimit', { bot: 'string', until: 'number' }),
   'bot.error': titled('bot.error', { bot: 'string' }),
+  // A change a bot proposes in connected folders (folderChangeModule.ts).
+  'folder.change': bodied('folder.change', { bot: 'string', puts: 'number', moves: 'number' }, [`${k('folder.change')}.moves`, `${k('folder.change')}.puts`]),
+  'conversation.refused': bodied('conversation.refused', { bot: 'string' }),
   'bot.signedOut': titled('bot.signedOut', { bot: 'string' }),
   // A task's end (roomWriter.ts).
   'task.done': titled('task.done', { title: 'string' }),
   'task.reported': titled('task.reported', { title: 'string' }),
+  // What a bot that goes to the web by itself is not given (webApart.ts): the
+  // report of a task that used a signed-in connection is the card's body.
+  'task.apart': titled('task.apart', { title: 'string' }),
+  'task.apartEmpty': titled('task.apartEmpty', { title: 'string' }),
+  'task.apartWaiting': titled('task.apartWaiting', { title: 'string' }),
+  'task.apartUnknown': titled('task.apartUnknown'),
+  'wake.apart': titled('wake.apart', { bot: 'string' }),
+  // Workers that waited for a slot, of a routine paused or removed since (routineRuns.ts).
+  'routine.workersDropped': titled('routine.workersDropped', { bot: 'string' }),
   'task.failed': titled('task.failed', { title: 'string' }),
   'task.cancelled': titled('task.cancelled', { title: 'string' }),
   'task.stoppedByOwner': titled('task.stoppedByOwner', { title: 'string' }),
@@ -146,10 +166,21 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'thread.stopped': titled('thread.stopped', { title: 'string' }),
   // The owner archived one of a bot's skills (skill.rpc.ts).
   'skill.archived': bodied('skill.archived', { skill: 'string' }),
+  // A skill too long for a card waits for the owner on the computer (skill.rpc.ts).
+  'skill.toRead': bodied('skill.toRead', { skill: 'string', version: 'string' }),
   'memory.tidied': titled('memory.tidied', { count: 'number' }),
   'memory.tidyOff': titled('memory.tidyOff'),
   // The owner deleted a key a bot asked for or last used (botSecret.rpc.ts).
   'secret.deleted': bodied('secret.deleted', { name: 'string' }),
+  // The owner does not have a key a bot asked for (botSecret.rpc.ts).
+  'secret.declined': bodied('secret.declined', { name: 'string' }),
+  // The owner let the bot use a stored key it asked for, or did not.
+  'secret.allowed': titled('secret.allowed', { name: 'string' }),
+  'secret.refused': titled('secret.refused', { name: 'string' }),
+  // The owner answered a bot's card for an app (appCards.ts).
+  'app.connected': titled('app.connected', { app: 'string', count: 'number' }),
+  'app.declined': titled('app.declined', { app: 'string' }),
+  'app.declinedKept': titled('app.declinedKept', { app: 'string' }),
   // A bot on My Hermes: a wake not sent to it, one title per `refusal`
   // (myHermesTurn.ts), and a cancelled turn that did not end in time (myHermesHost.ts).
   'wake.refused': { args: { refusal: 'string' }, titles: OWN_HERMES_REFUSALS.map((r) => `room.notice.wake.refused.${r}`) },

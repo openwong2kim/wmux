@@ -36,6 +36,7 @@ import {
 } from './surfaceRouting';
 // Cycle-safe: automationLease reaches this module only inside function bodies.
 import { currentBrowserOpSignal } from './automationLease';
+import { typeThroughMain } from './tabKeyboard';
 import {
   decodeRelayProofBytes,
   newRelayProofNonce,
@@ -79,6 +80,8 @@ interface CdpInfoResponse {
    * Electron's CDP endpoint. Target metadata can still be returned without it.
    */
   cdpPort?: number;
+  /** Why there is no `cdpPort`, when the user turned the port off. */
+  portOff?: string;
   /**
    * The actual runtime URL of the main-window webContents (the app shell),
    * as reported by the main process. Optional: absent on older mains or when
@@ -216,8 +219,8 @@ interface TargetProbe {
  * main-process operation exists.
  */
 class CdpAttachInfoUnavailableError extends Error {
-  constructor() {
-    super(CDP_ATTACH_INFO_UNAVAILABLE_MESSAGE);
+  constructor(portOff?: string) {
+    super(portOff ? `[PlaywrightEngine] ${portOff}` : CDP_ATTACH_INFO_UNAVAILABLE_MESSAGE);
     this.name = 'CdpAttachInfoUnavailableError';
   }
 }
@@ -463,6 +466,7 @@ export class PlaywrightEngine {
     if (info.workspaceBackend) {
       this.workspaceBackend = info.workspaceBackend;
     }
+    if (info.targetsScoped) this.mainNamesTargets = true;
     // Same rule for the live write-scope marker: only a present value moves it.
     // It is the ONE signal that tells this lane it is on Live Chrome and has a
     // gate to apply — wsEndpoint cannot serve, because main withholds that from
@@ -473,6 +477,13 @@ export class PlaywrightEngine {
     }
     if (typeof info.profile === 'string') this.mainReportsProfile = true;
   }
+
+  /**
+   * Main answers with the caller's own targets. A page it does not name is then
+   * somebody else's (another workspace's, a bot's, a window of the app), so
+   * "the first page that is not the shell" is no longer a way to find one.
+   */
+  private mainNamesTargets = false;
 
   /** The live write-scope policy as main last reported it. undefined until a
    *  cdp.info response has said, and on every non-live backend. */
@@ -953,7 +964,7 @@ export class PlaywrightEngine {
           // Absence is an authorization/configuration decision, not a transient
           // connection failure. Retrying cannot make this response disclose the
           // endpoint and would hide the useful cause behind retry exhaustion.
-          throw new CdpAttachInfoUnavailableError();
+          throw new CdpAttachInfoUnavailableError(info.portOff);
         }
         await this.connect(info.cdpPort);
         this.connectedWorkspaceId = workspaceId;
@@ -1055,7 +1066,7 @@ export class PlaywrightEngine {
       const fresh = all.filter((p) => !seen.has(p));
       for (const p of fresh) seen.add(p);
       if (fresh.length === 0) return null;
-      return surfaceId
+      return surfaceId || this.mainNamesTargets
         ? this.matchPinnedPage(fresh, targetId, url)
         : fresh.find((p) => !this.isShellPage(p.url())) ?? null;
     };
@@ -1181,6 +1192,7 @@ export class PlaywrightEngine {
   ): Promise<Page | null> {
     assertBrowserTargetScope(scope);
     const page = await this.getPage(scope.surfaceId, scope.workspaceId, scope.noSurface === true);
+    if (page && this.workspaceBackend !== 'chrome') typeThroughMain(page, scope);
     if (page && opts.intent === 'write') {
       await this.assertLiveWriteAllowed(page, scope);
       // Records dialogs for the [modal] note. Behaviour-neutral: each one is
@@ -1324,9 +1336,11 @@ export class PlaywrightEngine {
   }
 
   /** Backend marker for tool-side path choices; resolves via one cdp.info
-   *  call when not yet learned (no connect attempt, so cheap on builtin). */
+   *  call when not yet learned (no connect attempt, so cheap on builtin). With
+   *  no live connection (the port is off) it is asked every time: only a
+   *  dropped connection forgets the answer, and the user can switch backends. */
   async resolveWorkspaceBackend(workspaceId?: string): Promise<BrowserBackend | undefined> {
-    if (this.workspaceBackend) return this.workspaceBackend;
+    if (this.workspaceBackend && this.browser?.isConnected()) return this.workspaceBackend;
     try {
       const info = (await sendRpc(
         'browser.cdp.info',
@@ -1345,8 +1359,8 @@ export class PlaywrightEngine {
    * Chrome). Such a pane opens a tab on about:blank and loads the URL through
    * a handed-out Page, so the download guard is armed before the first
    * navigation. Throws when it cannot be told, so the caller refuses rather
-   * than opening the URL unguarded — except main's "CDP remote debugging is
-   * unavailable", which only its non-Chrome branch answers (Chrome is checked
+   * than opening the URL unguarded — except an older main's "CDP remote debugging
+   * is unavailable", which only its non-Chrome branch answers (Chrome is checked
    * first), so it is a confirmed non-Chrome pane.
    */
   async isUnprotectedChrome(workspaceId: string): Promise<boolean> {
@@ -1631,7 +1645,7 @@ export class PlaywrightEngine {
         // only produced by the old lenient 'unscoped' outcome — so this
         // workspace-blind pick is unreachable. Kept as the last line of defense
         // if a future context shape reintroduces it.
-        if (!surfaceId) {
+        if (!surfaceId && !this.mainNamesTargets) {
           const allPages = this.getAllPages();
           console.error(`[PlaywrightEngine] Attempt ${attempt}: ${allPages.length} pages in ${this.browser?.contexts().length ?? 0} contexts`);
 
@@ -1917,7 +1931,7 @@ export class PlaywrightEngine {
         // Fallback: find any page target that isn't the Electron shell.
         // Strict surface targeting (#517): only when NO explicit surfaceId was
         // requested — an explicit surface must match by targetId or fail.
-        if (!webviewTarget && !surfaceId) {
+        if (!webviewTarget && !surfaceId && !this.mainNamesTargets) {
           webviewTarget = targetInfos.find(
             (t) => t.type === 'page' && !this.isShellPage(t.url) && t.url !== 'about:blank',
           );
@@ -2045,7 +2059,7 @@ export class PlaywrightEngine {
 
       // Strict surface targeting (#517): the any-non-shell fallback only runs
       // when no explicit surfaceId was requested.
-      if (!jsonTarget && !surfaceId) {
+      if (!jsonTarget && !surfaceId && !this.mainNamesTargets) {
         jsonTarget = targets.find(
           (t) => t.type === 'page' && !this.isShellPage(t.url) && t.url !== 'about:blank',
         );

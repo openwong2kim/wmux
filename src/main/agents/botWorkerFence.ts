@@ -43,6 +43,7 @@
 // No model and no sign-in are used: the stand-in answers on 127.0.0.1, and
 // claude runs with a home and config folder of its own.
 
+import { botWorkRoots } from '../factory/botWorkFolder';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -54,6 +55,7 @@ import { splitModelEnvMarker } from '../../shared/workerLaunch';
 import { contentFileName } from '../../shared/botWorkerMcp';
 import { WORKER_TEMP_NAME, isClaudeLauncher, isFencedMode, linePermissionMode, namesClaude, readJsonObject, settingsDefaultMode, workerFenceFolderRefusal, workerTempRoot } from '../../shared/botWorkerGuard';
 import { claudeProjectFolder } from '../../shared/claudeProjectFolder';
+import { mayReadGitDirSync } from '../../shared/networkServers';
 import { agentExecEnv } from '../../shared/execEnv';
 import { shellQuote } from '../../shared/resumeShell';
 import { getWmuxDir } from '../../daemon/config';
@@ -108,7 +110,7 @@ export function carriedUserSettings(configDir: string, fenceEnv: Readonly<Record
 }
 
 /** Every account's Claude config folder (accountStore), [] when unknown. */
-function accountConfigDirsDefault(): string[] {
+export function accountConfigDirsDefault(): string[] {
   try {
     return getAccountStore().listAccounts().map((a) => a.configDir).filter((d): d is string => typeof d === 'string' && path.isAbsolute(d));
   } catch {
@@ -685,12 +687,16 @@ export function readWorktreeGitFacts(worktree: string, expected: { gitCommonDir?
   } else if (st.isFile()) {
     const m = /^gitdir:\s*(.+?)\s*$/m.exec(readText(dotGit) ?? '');
     if (!m) throw fenceError('the worktree\'s .git file does not name its git folder');
-    gitDir = fs.realpathSync(path.resolve(wt, m[1]));
+    const named = path.resolve(wt, m[1]);
+    if (!mayReadGitDirSync(named, wt, { wait: true })) throw fenceError('the worktree\'s git folder is at a network address no drive is known for');
+    gitDir = fs.realpathSync(named);
   } else {
     throw fenceError('the worktree\'s .git is neither a file nor a folder');
   }
   const commondir = readText(path.join(gitDir, 'commondir'));
-  const common = commondir ? fs.realpathSync(path.resolve(gitDir, commondir.trim())) : gitDir;
+  const namedCommon = commondir ? path.resolve(gitDir, commondir.trim()) : gitDir;
+  if (!mayReadGitDirSync(namedCommon, gitDir, { wait: true })) throw fenceError('the worktree\'s repository is at a network address no drive is known for');
+  const common = commondir ? fs.realpathSync(namedCommon) : gitDir;
   const same = (a: string, b: string) => {
     try {
       return fs.realpathSync(a) === fs.realpathSync(b);
@@ -839,12 +845,13 @@ function listDirSafe(dir: string): string[] {
  *  and the relay's tokens, the track-record signing key, the paired phones,
  *  the principals, the secret hook, the account folders, the cross-PC (A2A)
  *  keys and peers, the LAN link keys, the remote hosts, the bots' secret
- *  store, Claude API key and fan-out keys, the task push relay, and every
+ *  store with its rules and use log, Claude API key and fan-out keys, the task push relay, and every
  *  worker's launch settings (they carry the owner's user env). */
 export const WORKER_FENCE_DATA_DIR_SECRETS: readonly string[] = [
   'daemon-auth-token', 'relay-shared-secret.txt', 'track-record.key', 'devices.json', 'principals.json', 'secret-hook.json',
   'accounts', 'a2a', 'lanlink', 'remote-hosts.json',
-  'factory/secrets.json', 'factory/claude-api-key.json', 'factory/bot-fanout-keys.json', 'factory/git-relay', 'factory/worker-settings',
+  'factory/secrets.json', 'factory/secret-rules.json', 'factory/secret-uses', 'factory/claude-api-key.json', 'factory/bot-fanout-keys.json', 'factory/git-relay', 'factory/worker-settings',
+  'factory/bot-files.json', 'factory/bot-file-copies',
 ];
 
 /** The data folder's secret paths (WORKER_FENCE_DATA_DIR_SECRETS), each
@@ -934,6 +941,9 @@ export interface WorkerFenceAttachInput {
   home?: string;
   env?: Readonly<Record<string, string | undefined>>;
   accountConfigDirs?: readonly string[];
+  /** Folders of the owner's this bot's workers do not read
+   *  (shared/botConnectedFolder.ts `outside`, `noSearch`). */
+  closedFolders?: readonly string[];
   platform?: NodeJS.Platform;
   /** Claude's own temp folders (default: claudeTempRoots()). */
   claudeTempRoots?: readonly string[];
@@ -962,6 +972,10 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
   const credentials = [
     ...workerFenceCredentialPaths({ botDir: input.cwd ?? input.dir, wmuxDir: input.dir, env, home, accountConfigDirs: accountDirs, ...(input.platform ? { platform: input.platform } : {}) }),
     ...workerFenceDataDirSecrets(input.dir),
+    // Not one the worker's own files lie in, or that lies in them: it could
+    // not work there. They are real paths already, and not looked at here: a
+    // drive that is off would hold main up.
+    ...(input.closedFolders ?? []).filter((f) => ![input.cwd, input.expectedGit?.gitCommonDir].some((own) => !!own && (isWithin(realOrResolved(own), f) || isWithin(f, realOrResolved(own))))),
   ];
   // The fence's file checks are a hook: a claude that loads none is not fenced.
   const hookRisk = claudeLineHookRisk(input.line);
@@ -984,7 +998,10 @@ export function attachWorkerFence(input: WorkerFenceAttachInput): WorkerFenceAtt
     // any folder holding a path the fence keeps unreadable. Checked first:
     // the home folder's .claude is the user's own settings, not a project's.
     const real = realOrResolved(input.cwd);
-    const held = credentials.map(realOrResolved).find((c) => isWithin(c, real));
+    // A project that holds the bots' work folders (one at ~/wmux) is the
+    // person's own pick: it stays open, those folders with it.
+    const bots = botWorkRoots(home).map(realOrResolved);
+    const held = credentials.map(realOrResolved).find((c) => !bots.includes(c) && isWithin(c, real));
     const inside = credentials.map(realOrResolved).find((c) => c !== real && isWithin(real, c));
     if (real === path.parse(real).root) throw fenceError('the pane\'s folder is the root of the disk; open the pane in a project folder');
     if (real === realOrResolved(home)) throw fenceError('the pane\'s folder is your home folder; open the pane in a project folder');

@@ -6,6 +6,7 @@ import type { RpcContext } from '../../../../shared/rpc';
 import type { PrLaneFacts } from '../../../../shared/prReview';
 import type { PrVerdictRecord } from '../../../../shared/prVerdict';
 import { registerVerifyRpc, type VerifyRpcDeps } from '../verify.rpc';
+import { __resetConversationMarksForTesting, markConversation, noteConversationSaved, setConversationMarkSaver, startConversation } from '../../../factory/conversationMarks';
 import type { BotProfile } from '../../../../shared/bot';
 import { DEFAULT_BOT_BUDGETS } from '../../../../shared/bot';
 import type { LedgerEntry, LedgerGateResult } from '../../../../shared/ledger';
@@ -173,6 +174,34 @@ describe('verify.recordVerdict — bot path', () => {
     const { call, record } = botSetup(row(), verifierProfile(), { bot: { signedIn: () => true, guestWake: () => false, profile: () => verifierProfile(), ledgerRow: () => row() } });
     expect(await call(BOT_INPUT, BOT_CTX)).toMatchObject({ ok: false, code: 'surface', message: expect.stringContaining('holds data from a signed-in task, so it can\'t record a verdict') });
     expect(record).not.toHaveBeenCalled();
+  });
+
+  it('a conversation that read outside text and a connected folder records no verdict; one that read only the folder keeps it with the verdict', async () => {
+    setConversationMarkSaver(async () => undefined);
+    try {
+      startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
+      await noteConversationSaved(BOT.botId, ['connectedRead'], ['/docs']);
+      const both = botSetup();
+      expect(await both.call(BOT_INPUT, BOT_CTX)).toMatchObject({ ok: false, code: 'surface', message: expect.stringContaining('connected folders') });
+      expect(both.record).not.toHaveBeenCalled();
+      // Outside text that came while the pull request was read.
+      startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved(BOT.botId, ['connectedRead'], ['/docs']);
+      const late = botSetup(row(), verifierProfile(), { readPr: async () => { markConversation(BOT.botId, 'tainted'); return FACTS; } });
+      expect(await late.call(BOT_INPUT, BOT_CTX)).toMatchObject({ ok: false, code: 'surface' });
+      expect(late.record).not.toHaveBeenCalled();
+      startConversation(BOT.botId, { tainted: false, signedIn: false }, { fresh: true });
+      await noteConversationSaved(BOT.botId, ['connectedRead'], ['/docs']);
+      const one = botSetup();
+      const answer = await one.call(BOT_INPUT, BOT_CTX);
+      expect(answer).toMatchObject({ ok: true });
+      expect(one.record).toHaveBeenCalledWith(expect.objectContaining({ readFolders: ['/docs'] }));
+      startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
+      expect(await botSetup().call(BOT_INPUT, BOT_CTX)).toMatchObject({ ok: true });
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('any enabled bot of the workspace with the repository records, whatever its role tag or template', async () => {
