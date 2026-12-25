@@ -2757,6 +2757,8 @@ export const ko = {
   'room.notice.command.long': "실행하지 않음: Hermes의 명령이 너무 길어 카드에 다 보여 드릴 수 없습니다",
   'room.notice.command.hidden': "실행하지 않음: Hermes의 명령에 보이지 않는 문자가 있습니다",
   'room.notice.command.key': "실행하지 않음: Hermes의 명령에 저장된 키가 들어 있습니다",
+  'room.notice.edit.long': "수정하지 않음: Hermes의 파일 수정이 너무 길어 카드에 보여 드릴 수 없습니다",
+  'room.notice.edit.key': "수정하지 않음: Hermes의 파일 수정에 저장된 키가 들어 있습니다",
   'room.notice.app.notAnswered.busy': "{app} 답변 없음: 다른 내용을 찾는 중이었습니다",
   'room.notice.app.notAnswered.no_app': "{app} 답변 없음: 그사이 봇의 사용 권한이 바뀌었습니다",
   'room.notice.app.notAnswered.locked': "{app} 답변 없음: 모든 키와 로그인이 잠겨 있습니다",

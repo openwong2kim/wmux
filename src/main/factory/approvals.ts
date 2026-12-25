@@ -116,7 +116,8 @@ import { type CardNotice, GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, 
 import { secretValueKind } from '../../shared/secretGuard';
 import type { FactoryRouter } from './factoryHost';
 import { factFromMergeEffect } from './factIngest';
-import { hasHiddenText, withoutHiddenText } from '../../shared/botTextScan';
+import { hasHiddenText, hiddenWrittenOut, withoutHiddenText } from '../../shared/botTextScan';
+import type { HermesAsk } from '../deck/AcpBrainAdapter';
 import { fenceFor } from '../../shared/markdownFence';
 import { redactStoredSecrets } from './secretRedaction';
 import { normalizeRepoKey } from './repoWatch';
@@ -564,6 +565,9 @@ export function typedApprovalTargets(
 
 /** The longest command a `native_tool` card shows. */
 
+/** An edit that does not fit shows at least so many of its first and last lines. */
+const NATIVE_EDIT_LINES_MIN = 10;
+
 const ACTION_TITLE: Readonly<Record<ApprovalAction, string>> = {
   merge: 'Merge',
   push_default: 'Push to the default branch of',
@@ -708,6 +712,36 @@ export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName
     'Prompt:',
     ...textBlock(r.prompt),
   ];
+}
+
+/** A `native_tool` card's lines after Hermes's: what Approve does, then the
+ *  command and what came with it, whole, or an edit's changes. An edit that does
+ *  not fit shows its files and its first and last lines, and says how many are
+ *  not there. Null when that does not fit in `room` characters either. Pure. */
+export function nativeToolLines(ask: HermesAsk, room: number): string[] | null {
+  const edit = ask.kind === 'edit';
+  const shown = (t: string): string => hiddenWrittenOut(t.replace(/\r\n/g, '\n'));
+  const block = (t: string): string[] => { const f = fenceFor(t); return [`${f}text`, t, f]; };
+  const fits = (l: string[]): boolean => l.join('\n').length <= room;
+  const text = shown(ask.text);
+  const head = ['', `Approve to let it ${edit ? 'make this edit' : 'run this'} once; Deny refuses it. No answer in a few minutes refuses it too.`];
+  if (!text.trim()) {
+    const l = [...head, '', ...block(shown(ask.title)), '', edit ? 'Hermes did not say what it would change.' : 'Hermes said no more than this.'];
+    return ask.title.trim() && fits(l) ? l : null;
+  }
+  const whole = [...head, '', ...(edit && ask.title.trim() ? block(shown(ask.title)) : []), ...block(text), ...(ask.also ? ['', 'Given with it:', '', ...block(shown(ask.also))] : [])];
+  if (fits(whole)) return whole;
+  if (!edit) return null;
+  const lines = text.split('\n');
+  const files = ask.files?.length ? ['Files it changes:', '', ...block(ask.files.map(shown).join('\n')), ''] : [];
+  const part = (first: number, last: number): string[] => [
+    ...head, '', `This edit is too long to show here: ${lines.length - first - last} of its ${lines.length} lines are not shown. Approve makes all of it.`, '',
+    ...files, `First ${first} lines:`, '', ...block(lines.slice(0, first).join('\n')), '', `Last ${last} lines:`, '', ...block(lines.slice(lines.length - last).join('\n')),
+  ];
+  // As many as fit, the same number of both.
+  let n = 0;
+  while (2 * (n + 1) < lines.length && fits(part(n + 1, n + 1))) n++;
+  return n >= NATIVE_EDIT_LINES_MIN ? part(n, n) : null;
 }
 
 /** Why a text an owner-asked card would show is not shown as it is saved,
@@ -1521,7 +1555,7 @@ export class ApprovalService {
    *  answer: true on Approve; false on Deny, after `timeoutMs`, when
    *  `signal` aborts, or when no card could be posted. One waits per bot;
    *  the request lives only while it waits (never in approvals.json). */
-  askNativeTool(bot: BotBinding, input: { title: string; command: string }, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<boolean> {
+  askNativeTool(bot: BotBinding, input: HermesAsk, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<boolean> {
     const wake = this.ports.runningWake(bot.botId);
     if (!wake || opts.signal?.aborted) return Promise.resolve(false);
     let profile: BotProfile | null = null;
@@ -1532,17 +1566,15 @@ export class ApprovalService {
     }
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return Promise.resolve(false);
     if ([...this.requests.values()].some((r) => r.botId === bot.botId && r.action === 'native_tool' && r.state === 'pending')) return Promise.resolve(false);
-    const command = String(input.command ?? '').replace(/\r\n/g, '\n');
-    const reason = 'Hermes wants to run a command it flags as needing your approval.';
-    const fence = fenceFor(command);
-    const lines = ['', 'Approve to let it run this once; Deny refuses it. No answer in a few minutes refuses it too.', '', `${fence}text`, command, fence];
-    if (!command.trim()) return Promise.resolve(false);
-    // The card shows what runs, all of it and as it is.
-    const problem: { code: string; owner: string; bot: string } | null = redactStoredSecrets(command) !== command
-      ? { code: 'command.key', owner: 'it holds a saved key', bot: 'it holds a stored key\'s value: use the key\'s name from the environment' }
-      : hidesText(command) ? { code: 'command.hidden', owner: 'it holds characters that do not show', bot: 'it holds characters that do not show: write it again without them' }
-      : [askLine(profile, reason), ...lines].join('\n').length > ROOM_LIMITS.CARD_BODY_MAX
-        ? { code: 'command.long', owner: 'it is too long for a card', bot: 'it is too long for one: put it into a script file in your work folder and run that' } : null;
+    const edit = input.kind === 'edit';
+    const reason = edit ? 'Hermes wants to change a file and asks you first.' : 'Hermes wants to run a command it flags as needing your approval.';
+    const asked = nativeToolLines(input, ROOM_LIMITS.CARD_BODY_MAX - askLine(profile, reason).length - 1);
+    const all = [input.title, input.text, input.also ?? ''].join('\n');
+    const problem: { code: string; owner: string; bot: string } | null = redactStoredSecrets(all) !== all
+      ? { code: edit ? 'edit.key' : 'command.key', owner: 'it holds a saved key', bot: 'it holds a stored key\'s value: use the key\'s name from the environment' }
+      : !edit && hidesText(all.replace(/\r\n/g, '\n')) ? { code: 'command.hidden', owner: 'it holds characters that do not show', bot: 'it holds characters that do not show: write it again without them' }
+      : !asked ? (edit ? { code: 'edit.long', owner: 'it is too long for a card', bot: 'it is too long for one: make it in smaller parts' }
+        : { code: 'command.long', owner: 'it is too long for a card', bot: 'it is too long for one: put it into a script file in your work folder and run that' }) : null;
     if (problem) {
       // Hermes takes a yes or a no only. The owner sees why in the chat, and the
       // bot reads it with its next turn: quiet, so a command that is tried again
@@ -1550,8 +1582,8 @@ export class ApprovalService {
       const guest = guestSourcedWake(wake);
       this.notice({
         botId: bot.botId, workspaceId: bot.workspaceId, key: `native:${wake.wakeId}`, topic: 'approval.decided', quiet: true, card: true,
-        title: `Not run: a command from Hermes; ${problem.owner}`, notice: { code: problem.code, args: {} },
-        body: `Your command did not run: the owner is asked on a card, and ${problem.bot}.`,
+        title: `${edit ? 'Not made: an edit' : 'Not run: a command'} from Hermes; ${problem.owner}`, notice: { code: problem.code, args: {} },
+        body: `${edit ? 'Your edit was not made' : 'Your command did not run'}: the owner is asked on a card, and ${problem.bot}.`,
         threadId: this.conversationThread(bot.botId, wake), ...(guest ? { guest: true, tainted: true } : {}),
       });
       return Promise.resolve(false);
@@ -1563,7 +1595,7 @@ export class ApprovalService {
       action: 'native_tool',
       repoKey: '',
       repoPath: '',
-      nativeTool: { title, command },
+      nativeTool: { title, command: input.text || title, ...(edit ? { edit: true as const } : {}) },
       botId: bot.botId,
       workspaceId: bot.workspaceId,
       threadId: this.conversationThread(bot.botId, wake),
@@ -1577,7 +1609,7 @@ export class ApprovalService {
       createdAt: at,
       updatedAt: at,
     };
-    const card = this.postCard(record, profile, wake, lines);
+    const card = this.postCard(record, profile, wake, asked ?? []);
     if (!card) return Promise.resolve(false);
     const stored: StoredApproval = { ...record, cardId: card.id };
     this.requests.set(stored.requestId, stored);
@@ -2924,7 +2956,7 @@ export class ApprovalService {
       : r.ownerProfile ? OWNER_PROFILE_TITLE[r.ownerProfile.action]
       : r.botMemory ? BOT_MEMORY_TITLE[r.botMemory.action]
       : r.routine ? 'Save this routine?'
-      : r.nativeTool ? 'Let Hermes run this command?'
+      : r.nativeTool ? (r.nativeTool.edit ? 'Let Hermes make this edit?' : 'Let Hermes run this command?')
       : r.act?.kind === 'release' ? releaseCardTitle(r.act, r.actRepo?.fullName ?? r.repoKey)
       : `${ACTION_TITLE[r.action]} ${subject(r)}${r.headSha ? ` at ${r.headSha.slice(0, 7)}` : ''}?`;
     const subjectThread = r.prNumber !== undefined ? prThreadId(r.repoKey, r.prNumber) : r.issueNumber !== undefined ? issueThreadId(r.repoKey, r.issueNumber) : null;

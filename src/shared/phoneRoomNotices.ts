@@ -197,6 +197,8 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'command.long': titled('command.long'),
   'command.hidden': titled('command.hidden'),
   'command.key': titled('command.key'),
+  'edit.long': titled('edit.long'),
+  'edit.key': titled('edit.key'),
   'wake.refused': { args: { refusal: 'string' }, titles: OWN_HERMES_REFUSALS.map((r) => `room.notice.wake.refused.${r}`) },
   'turn.unsettled': titled('turn.unsettled'),
 };

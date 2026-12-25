@@ -3506,6 +3506,8 @@ export const zh = {
   'room.notice.command.long': "未运行：Hermes 的命令太长，卡片显示不下",
   'room.notice.command.hidden': "未运行：Hermes 的命令含有不可见的字符",
   'room.notice.command.key': "未运行：Hermes 的命令含有已保存的密钥",
+  'room.notice.edit.long': "未修改：Hermes 的文件改动太长，卡片显示不下",
+  'room.notice.edit.key': "未修改：Hermes 的文件改动含有已保存的密钥",
   'room.notice.app.notAnswered.busy': "{app} 没有答复：当时正在查找其他内容",
   'room.notice.app.notAnswered.no_app': "{app} 没有答复：机器人的访问权限在此期间已更改",
   'room.notice.app.notAnswered.locked': "{app} 没有答复：所有密钥和登录都已锁定",

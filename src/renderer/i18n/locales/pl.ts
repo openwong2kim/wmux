@@ -3317,6 +3317,8 @@ export const pl = {
   'room.notice.command.long': "Nie uruchomiono: polecenie Hermesa jest za długie na kartę",
   'room.notice.command.hidden': "Nie uruchomiono: polecenie Hermesa zawiera niewidoczne znaki",
   'room.notice.command.key': "Nie uruchomiono: polecenie Hermesa zawiera zapisany klucz",
+  'room.notice.edit.long': "Nie zmieniono pliku: zmiana od Hermesa jest za długa na kartę",
+  'room.notice.edit.key': "Nie zmieniono pliku: zmiana od Hermesa zawiera zapisany klucz",
   'room.notice.app.notAnswered.busy': "Brak odpowiedzi z {app}: trwało inne wyszukiwanie",
   'room.notice.app.notAnswered.no_app': "Brak odpowiedzi z {app}: dostęp bota zmienił się w międzyczasie",
   'room.notice.app.notAnswered.locked': "Brak odpowiedzi z {app}: wszystkie klucze i logowania są zablokowane",
