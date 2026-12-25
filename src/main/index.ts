@@ -300,7 +300,9 @@ import { AutomationBridge, getAutomationUiLocale } from './automation/Automation
 import { AutomationClient } from './automation/AutomationClient';
 import { toastManager } from './notification/ToastManager';
 import { WorkspaceContextRouter } from './metadata/WorkspaceContextRouter';
-import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone } from './daemon/launcher';
+import { ensureDaemon, killDaemonByPidFile, describeDaemonKillOutcome, killVerifiedDaemonPid, checkProcessLiveness, isDaemonPipeGone, nextDaemonInPlace, stagedDaemonExe, waitForThisAppsDaemon } from './daemon/launcher';
+import { setWorkerFenceRuntime } from './agents/botWorkerFence';
+import { existsSync } from 'node:fs';
 import { DaemonRespawnController } from './daemon/DaemonRespawnController';
 import { createDaemonExitWatch } from './daemon/daemonExitWatch';
 import { loadConfig, getWmuxDir, isFailClosedConfig } from '../daemon/config';
@@ -861,8 +863,8 @@ ptyBridge.setApprovalScreenReader(createLocalApprovalScreenReader({
 const autoUpdater = new AutoUpdater(() => mainWindow, {
   onBeforeInstallQuit: () => prepareInstallQuit(),
   onInstallQuitAborted: () => abortInstallQuit(),
-  // #866: the Windows installer deletes the install root, and the daemon runs
-  // out of it. Flip the same flag the tray's "Shut down wmux" item uses so
+  // #866: the Windows installer deletes the install root, and this daemon runs
+  // out of it (one with its own copy of the app is left running instead). Flip the same flag the tray's "Shut down wmux" item uses so
   // before-quit takes the daemon.shutdown branch instead of detaching.
   onInstallRequiresFullShutdown: () => { fullShutdownRequested = true; },
   // The daemon this app is connected to: the install spares exactly that one
@@ -874,6 +876,7 @@ const autoUpdater = new AutoUpdater(() => mainWindow, {
     connected: daemonRespawnController?.isHealthy ?? false,
     connectedPid: daemonRespawnController?.connectedDaemonPid ?? null,
     pidFilePid: readDaemonPid(getWmuxDir()),
+    ownRuntime: daemonRespawnController?.connectedDaemonOwnRuntime ?? false,
   }),
   // #1250: seed the updater's enabled flag from session.json. The renderer
   // sends the toggle during loadSession, but that send races this module's
@@ -1147,6 +1150,11 @@ ipcMain.handle('detection:resolveAgent', async (_e, ptyId: string) => {
 ipcMain.handle(IPC.PORTABLE_DATA_NOTICE_CLAIM, () =>
   claimPortableDataNotice(portableDataForced, path.join(getWmuxHomeDir(), 'portable-notice-shown')),
 );
+
+// The older daemon the app stayed attached to after an update, and the user's
+// word to end it. Outside the handler swap too: the restart itself swaps them.
+ipcMain.handle(IPC.DAEMON_KEPT_OLDER, () => daemonRespawnController?.keptOlderDaemon ?? null);
+ipcMain.handle(IPC.DAEMON_RESTART_KEPT, () => daemonRespawnController?.restartKeptDaemon() ?? false);
 
 ipcMain.handle('daemon:get-ready-state', async () => {
   if (!daemonReadyDecided) {
@@ -3093,6 +3101,11 @@ app.on('ready', async () => {
     workspaceName: (id) => sessionManager.readWorkspaceName(id) ?? undefined,
     log: (message) => logLine('warn', 'a2a', message),
   });
+  setWorkerFenceRuntime(() => {
+    if (!daemonRespawnController?.connectedDaemonOwnRuntime) return null;
+    const exe = stagedDaemonExe();
+    return exe && existsSync(exe) ? exe : null;
+  });
   daemonRespawnController = new DaemonRespawnController({
     ensureDaemon,
     // A daemon that stops answering but still uses CPU is slow (a system short
@@ -3558,6 +3571,12 @@ app.on('ready', async () => {
         const r = await raceDaemonShutdown(client, timeoutMs);
         return { acked: r.ok, stateSaved: r.stateSaved };
       },
+      handOver: async (client, timeoutMs) => {
+        const next = nextDaemonInPlace();
+        const r = await raceDaemonShutdown(client, timeoutMs, 'daemon.handOver', next ? { next } : {});
+        return { acked: r.ok, stateSaved: r.stateSaved, samePid: r.samePid, reason: r.error };
+      },
+      waitInPlace: waitForThisAppsDaemon,
       checkLiveness: checkProcessLiveness,
       killVerifiedPid: (pid) => killVerifiedDaemonPid(pid, { definitiveOnly: true }),
       // #545 — tasklist-independent confirmation that the old daemon finished

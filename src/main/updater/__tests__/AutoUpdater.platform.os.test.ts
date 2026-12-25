@@ -628,6 +628,25 @@ describe('AutoUpdater #502 — quit after launching the installer', () => {
     expect(plan.pids).toEqual([4242, 4243, 4244, 4245]);
   });
 
+  it.each([
+    ['runs from its own copy: it and its panes stay up', { ownRuntime: true }, [4242], false],
+    ['runs from the install root: it is shut down', { ownRuntime: false }, [4242, 4243], true],
+    ['does not say where it runs from: it is shut down', {}, [4242], true],
+    ['says it has its own copy but is found under the root: it is shut down', { ownRuntime: true }, [4242, 4243], true],
+    ['has its own copy but no known pid: it is shut down', { ownRuntime: true, connectedPid: null }, [4242], true],
+    ['is not connected: it is shut down', { ownRuntime: true, connected: false }, [4242], true],
+  ])('win32: an install whose daemon %s', async (_name, daemon, pids, shutDown) => {
+    const loaded = await loadForPlatform('win32', downloadRoutes);
+    loaded.teardown.collectInstallRootProcesses.mockReturnValue({ pids, ownTree: new Set<number>(), daemonPids: new Set<number>() });
+    const hooks = { ...quitHooks(), getDaemon: vi.fn(() => ({ connected: true, connectedPid: 4243 as number | null, pidFilePid: 4243 as number | null, ...daemon })) };
+    const { installHandler } = await downloadUpdateFor(loaded, hooks);
+
+    await installHandler();
+
+    expect(hooks.onInstallRequiresFullShutdown).toHaveBeenCalledTimes(shutDown ? 1 : 0);
+    expect(loaded.appQuit).toHaveBeenCalledTimes(1);
+  });
+
   it('win32: an unknown daemon pid still fails safe when the daemon is not ours (#980)', async () => {
     const loaded = await loadForPlatform('win32', downloadRoutes);
     loaded.teardown.collectInstallRootProcesses.mockReturnValue({

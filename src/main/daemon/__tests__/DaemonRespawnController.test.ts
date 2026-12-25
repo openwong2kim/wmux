@@ -6,6 +6,7 @@ import {
   type DaemonReplacementHooks,
   type RespawnEvent,
 } from '../DaemonRespawnController';
+import { DAEMON_PROTOCOL } from '../../../shared/daemon/daemonCompat';
 import type { DaemonClient } from '../../DaemonClient';
 import type { DaemonInfo } from '../launcher';
 import { LaunchdJobQueuedError } from '../../../shared/daemon/launchdDaemonJob';
@@ -1034,6 +1035,105 @@ describe('DaemonRespawnController stale-daemon replacement', () => {
     // Our own socket to the old daemon was released during replacement.
     expect(oldClient.disconnectCalls).toBe(1);
     expect(h.controller.isHealthy).toBe(true);
+  });
+
+  describe('an older daemon with running panes', () => {
+    const KEPT_PONG = {
+      status: 'ok', pid: 4242, spawnedByVersion: '3.16.0', channelsEpoch: 2,
+      daemonProtocol: DAEMON_PROTOCOL, ownRuntime: true, liveSessions: 3,
+    };
+    const start = async (pong: Record<string, unknown>, more: Partial<DaemonReplacementHooks> = {}) => {
+      let ensureCall = 0;
+      const hooks = Object.assign(makeReplacementHooks(), more);
+      const h = makeHarness({
+        replacement: hooks,
+        config: { healthIntervalMs: 0 },
+        ensureDaemonImpl: async () => (++ensureCall === 1
+          ? { pid: 4242, authToken: 'tok', pipeName: 'pipe', spawned: false }
+          : { pid: 5000, authToken: 'tok2', pipeName: 'pipe', spawned: true }),
+      });
+      const older = new FakeDaemonClient();
+      older.rpcImpl = async () => pong;
+      const fresh = new FakeDaemonClient();
+      fresh.rpcImpl = async () => NEW_PONG;
+      h.clientQueue.push(older, fresh);
+      return { installed: await h.controller.bootstrap(), older, fresh, hooks, h };
+    };
+
+    it('is kept: nothing is shut down and its client is installed', async () => {
+      const { installed, older, hooks, h } = await start(KEPT_PONG);
+      expect(installed).toBe(older);
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(h.ensureDaemonCalls).toBe(1);
+      expect(h.events).not.toContainEqual({ type: 'replacing' });
+    });
+
+    it('hands its panes to a new daemon when it can, and then is not kept', async () => {
+      const handOver = vi.fn(async () => ({ acked: true, stateSaved: true }));
+      const { installed, older, fresh, hooks, h } = await start(KEPT_PONG, { handOver });
+      expect(handOver).toHaveBeenCalledWith(older, expect.any(Number));
+      expect(installed).toBe(fresh);
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(h.controller.keptOlderDaemon).toBeNull();
+      expect(older.disconnectCalls).toBe(1);
+    });
+
+    it('is waited for, not ended, when its own process becomes the new one', async () => {
+      const waitInPlace = vi.fn(async () => true);
+      const { installed, older, fresh, hooks } = await start(KEPT_PONG, { handOver: async () => ({ acked: true, samePid: true as const }), waitInPlace });
+      expect(waitInPlace).toHaveBeenCalledWith(4242);
+      expect(installed).toBe(fresh);
+      expect(older.disconnectCalls).toBe(1);
+      expect(hooks.killCalls).toEqual([]);
+      expect(hooks.raceShutdownCalls).toBe(0);
+    });
+
+    it('is kept when it refuses to hand them over', async () => {
+      const { installed, older, hooks, h } = await start(KEPT_PONG, { handOver: async () => ({ acked: false, reason: 'refused: a chat is working' }) });
+      expect(installed).toBe(older);
+      expect(hooks.raceShutdownCalls).toBe(0);
+      expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
+      expect(h.events).not.toContainEqual({ type: 'replacing' });
+    });
+
+    it('is ended and replaced when the user asks, its panes notwithstanding', async () => {
+      const { older, fresh, hooks, h } = await start(KEPT_PONG);
+      expect(h.controller.keptOlderDaemon).toEqual({ version: '3.16.0' });
+      const again = new FakeDaemonClient();
+      again.rpcImpl = async () => KEPT_PONG;
+      h.clientQueue.length = 0;
+      h.clientQueue.push(again, fresh);
+      h.deps.ensureDaemon = async () => (hooks.raceShutdownCalls === 0
+        ? { pid: 4242, authToken: 'tok', pipeName: 'pipe', spawned: false }
+        : { pid: 5000, authToken: 'tok2', pipeName: 'pipe', spawned: true });
+
+      expect(h.controller.restartKeptDaemon()).toBe(true);
+      expect(h.controller.restartKeptDaemon()).toBe(false); // already under way
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(hooks.raceShutdownCalls).toBe(1);
+      expect(h.controller.getClient()).toBe(fresh);
+      expect(h.controller.keptOlderDaemon).toBeNull();
+      expect(older.isConnected).toBe(false);
+    });
+
+    it('has nothing to end when the daemon is this app\'s own', async () => {
+      const { h } = await start({ ...KEPT_PONG, spawnedByVersion: '3.17.0' });
+      expect(h.controller.keptOlderDaemon).toBeNull();
+      expect(h.controller.restartKeptDaemon()).toBe(false);
+    });
+
+    it.each([
+      ['no pane runs in it', { liveSessions: 0 }],
+      ['it runs from the installed files', { ownRuntime: false }],
+      ['it predates the protocol number', { daemonProtocol: undefined }],
+      ['its channels schema is older', { channelsEpoch: 1 }],
+      ['it does not report its channels schema', { channelsEpoch: undefined }],
+    ])('is replaced when %s', async (_name, change) => {
+      const { installed, fresh, hooks } = await start({ ...KEPT_PONG, ...change });
+      expect(installed).toBe(fresh);
+      expect(hooks.raceShutdownCalls).toBe(1);
+    });
   });
 
   it('#1019 second review: still disconnects the old client on the no-verifiable-pid bail-out', async () => {

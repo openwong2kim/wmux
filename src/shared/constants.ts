@@ -437,6 +437,8 @@ export const IPC = {
   // Read what Settings › Updates must say even when no event reached it:
   // in-app updates are off for this instance (a data suffix), or the
   // published update failed verification and is not retried until it changes.
+  /** Whether installing now can leave the running panes alone (Windows). */
+  UPDATE_KEEPS_PANES: 'update:keeps-panes',
   UPDATE_GET_NOTICE: 'update:get-notice',
   // Settings sync (renderer → main)
   TOAST_ENABLED: 'settings:toast-enabled',
@@ -454,6 +456,8 @@ export const IPC = {
   REVIEW_NUDGE_HOLD_MINUTES: 'settings:review-nudge-hold-minutes',
   // Settings › Language and updates "Spell check" (main/spellcheckSetting.ts).
   SPELLCHECK_ENABLED: 'settings:spellcheck-enabled',
+  DAEMON_KEPT_OLDER: 'daemon:kept-older',
+  DAEMON_RESTART_KEPT: 'daemon:restart-kept',
   TERMINAL_CORE_SETTINGS_GET: 'settings:terminal-core:get',
   LABS_SETTINGS_GET: 'settings:labs:get',
   LABS_SETTINGS_SET: 'settings:labs:set',

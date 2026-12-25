@@ -154,3 +154,6 @@ export function releaseDaemonFiles(wmuxDir: string, pid: number, writtenPipeName
   }
   if (writtenPipeName !== null) unlinkIfContent(path.join(wmuxDir, 'daemon-pipe'), writtenPipeName);
 }
+
+/** In the data dir: where a daemon left its panes for the next one (daemon/paneHandover.ts). */
+export const PANE_HANDOVER_FILE = 'pane-handover.json';

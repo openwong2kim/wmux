@@ -5,6 +5,7 @@ import { spawn, execFileSync } from 'child_process';
 import * as crypto from 'crypto';
 import { getWmuxDir } from '../../daemon/config';
 import { DAEMON_STDERR_TO_FILE_ENV } from './daemonStderrFlag';
+import { withOwnRuntimeFlag, type DaemonCompatPong } from './daemonCompat';
 import { getDaemonPipeName, readDaemonAuthToken } from '../../main/DaemonClient';
 import { DAEMON_EXIT_ALREADY_RUNNING, ENV_KEYS, dataSuffix } from '../constants';
 import {
@@ -18,7 +19,7 @@ import {
 import { classifyTasklistOutput, classifyKillOutcome, type ProcessLiveness } from '../processLiveness';
 import { handleLiveness } from '../processHandleLiveness';
 import { readProcessCommandLine } from '../../main/pty/winSnapshotNative';
-import { createFileExclusive, replaceFileAtomic, unlinkIfContent } from './daemonFiles';
+import { createFileExclusive, PANE_HANDOVER_FILE, replaceFileAtomic, unlinkIfContent } from './daemonFiles';
 import { DAEMON_PROGRESS_DEFAULTS, sampleDaemonProcess, waitOutProgressingDaemon } from './daemonProgress';
 
 export interface DaemonInfo {
@@ -443,7 +444,7 @@ export function argvIdentifiesDaemonScript(argv: string[], scriptCandidates: str
   );
 }
 
-export interface DaemonPingResult {
+export interface DaemonPingResult extends DaemonCompatPong {
   status?: string;
   pid?: number;
   uptime?: number;
@@ -979,6 +980,51 @@ export function withDaemonStderrFlag(env: Record<string, string | undefined>, to
   return next;
 }
 
+/**
+ * This app's daemon, for a running one to turn into (`daemon.handOver` on
+ * macOS and Linux): what spawnDaemon would run, and the variables it sets.
+ * The rest of the environment stays the running daemon's. Null when there is
+ * no daemon script.
+ */
+export function nextDaemonInPlace(deps: Pick<DaemonLauncherDeps, 'resolveDaemonScriptCandidates' | 'isElectronHost' | 'resolveSpawnedByVersion' | 'appSpawned'>): { file: string; args: string[]; env: Record<string, string> } | null {
+  const script = deps.resolveDaemonScriptCandidates().find((c) => fs.existsSync(c));
+  if (!script) return null;
+  return {
+    file: findNodePath(),
+    args: daemonProcessArgs(script),
+    env: {
+      [ENV_KEYS.SPAWNED_BY_VERSION]: deps.resolveSpawnedByVersion(),
+      ...(deps.appSpawned === true ? { [ENV_KEYS.APP_SPAWNED_DAEMON]: '1' } : {}),
+      ...(deps.isElectronHost() ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    },
+  };
+}
+
+/**
+ * Waits for the daemon `pid` to have turned into the one `version` started.
+ * True once it answers, or once it is gone and a new one may be started;
+ * false when it does neither within the time any daemon start gets.
+ */
+export async function waitForDaemonInPlace(pid: number, version: string, opts: {
+  timeoutMs?: number;
+  ping?: () => Promise<DaemonPingResult | null>;
+  liveness?: (pid: number) => ProcessLiveness;
+} = {}): Promise<boolean> {
+  const ping = opts.ping ?? (async () => {
+    const pipe = readPipeNameFromFile(getWmuxDir());
+    const token = readDaemonAuthToken();
+    return pipe && token ? daemonPing(pipe, token, 2000) : null;
+  });
+  const by = Date.now() + (opts.timeoutMs ?? DAEMON_READY_HARD_CEILING_MS);
+  while (Date.now() < by) {
+    const pong = await ping();
+    if (pong?.pid === pid && pong.spawnedByVersion === version) return true;
+    if ((opts.liveness ?? checkProcessLiveness)(pid) === 'dead') return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
 function spawnDaemon(
   deps: DaemonLauncherDeps,
   staged: { script: string; nodePath: string; dir: string } | null,
@@ -1008,7 +1054,8 @@ function spawnDaemon(
 
     (deps.log ?? console.log)(`[launcher] Spawning daemon: ${[nodePath, ...daemonProcessArgs(daemonScript)].join(' ')}`);
 
-    const env: Record<string, string | undefined> = { ...process.env };
+    // Whether it runs from its own copy: read back in daemon.ping (daemonCompat.ts).
+    const env = withOwnRuntimeFlag(process.env, staged !== null);
     if (deps.isElectronHost()) {
       env.ELECTRON_RUN_AS_NODE = '1';
     }
@@ -2048,8 +2095,14 @@ export function killDaemonByPidFileOutcome(scriptCandidates: string[] = []): Dae
   } catch {
     return 'dead'; // no pid file: no daemon recorded
   }
+  // To the pane reaper a killed daemon is a crashed one, whose panes wait for
+  // the next (daemon/paneHandover.ts). This kill is meant to end them too.
+  const endPanes = path.join(getWmuxDir(), `${PANE_HANDOVER_FILE}.end`);
+  if (process.platform === 'win32') try { fs.writeFileSync(endPanes, ''); } catch { /* they end a minute later */ }
   // Relaxed mode: no image lookup, but never a kill without script identity.
-  return killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
+  const outcome = killVerifiedDaemonPidOutcome(pid, { definitiveOnly: false, scriptCandidates });
+  if (outcome !== 'killed') try { fs.rmSync(endPanes, { force: true }); } catch { /* the next daemon removes it */ }
+  return outcome;
 }
 
 /**
