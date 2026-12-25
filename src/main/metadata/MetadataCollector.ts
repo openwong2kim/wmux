@@ -1,5 +1,7 @@
-import { access as fsAccess } from 'node:fs/promises';
+import { access as fsAccess, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { getExecEnv } from '../../shared/execEnv';
+import { parseHead } from '../pty/gitContextWatch';
 import { execInPaneFolder, NETWORK_REPO } from './paneFolderExec';
 
 /** How long a resolved branch is reused before `git` is asked again. */
@@ -113,6 +115,8 @@ export class MetadataCollector {
    *   - "not a git repository" — outside a repo;
    *   - "dubious ownership" — git refuses the repo (common on Windows
    *     external drives and WSL paths), and will keep refusing;
+   *   - "cannot use bare repository" — not read by git here (see
+   *     execInPaneFolder): the branch comes from its HEAD, as in the watcher;
    *   - ENOENT on the cwd itself — the directory is gone.
    * `git symbolic-ref` rather than `rev-parse --abbrev-ref`: a repo on an
    * unborn branch (fresh `git init`) answers with its branch name, the same
@@ -146,6 +150,8 @@ export class MetadataCollector {
         return null;
       }
       const stderr = typeof e.stderr === 'string' ? e.stderr : '';
+      const bare = /cannot use bare repository '(.+)' \(/.exec(stderr);
+      if (bare) return readFile(path.join(bare[1], 'HEAD'), 'utf8').then((head) => parseHead(head) ?? undefined, () => null);
       return /not a git repository|dubious ownership/i.test(stderr) ? undefined : null;
     }
   }

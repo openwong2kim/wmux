@@ -46,6 +46,7 @@ import { botKindLabel, templateLabel } from '../Room/roomFormat';
 import { SettingsSection, SettingRow, SettingNote } from './SettingsLayout';
 import { ApprovalRules } from './ApprovalRules';
 import { getBotWorkFolderPort } from '../Bots/BotWorkFolder';
+import { NewBotFolders, useNewBotFolders } from '../Bots/BotConnectedFolders';
 import { WorksIn } from '../Bots/WorksIn';
 import { BotRootSetting } from './BotRootSetting';
 import Button from '../ui/Button';
@@ -363,6 +364,13 @@ function RepoNoRemoteNote({ reason, originSet, onRecheck, t }: { reason: string;
   );
 }
 
+/** Connect the form's folders to the bot it made. The bot stays whatever comes
+ *  of it: one that was not connected is said in a toast. */
+export async function attachFolders(folders: Pick<ReturnType<typeof useNewBotFolders>, 'attach'>, bot: { id: string } | undefined, reads: boolean, t: T): Promise<void> {
+  const why = bot && reads ? await folders.attach(bot.id) : null;
+  if (why) useStore.getState().pushToast({ message: t('bots.connected.notConnected', { reason: why }), level: 'error' });
+}
+
 /** How long the form waits for main's suggestion before it lets the owner
  *  add without one. */
 export const REPO_SUGGEST_TIMEOUT_MS = 10_000;
@@ -523,6 +531,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
   // The engine: Claude unless the owner picks a Hermes.
   const [engine, setEngine] = useState<EnginePick>({ engine: 'claude-sdk' });
   const repo = useAddBotRepo(port, rows, workspaceId, pickFolder);
+  const folders = useNewBotFolders(t);
   // A name is required; a job is optional but, when written, one the store keeps.
   const typedName = normalizeBotName(name);
   const typedJob = normalizeBotJob(job);
@@ -556,7 +565,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
   useEffect(() => { if (blocked) setConfirmOn((c) => (c === 'bot' ? null : c)); }, [blocked]);
 
   const add = async (turnOnFirst: boolean) => {
-    if (!port.create || !typedName || blocked) return;
+    if (!port.create || !typedName || blocked || folders.busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -576,7 +585,10 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
         ...(engine.engine !== 'claude-sdk' ? { engine: engine.engine } : {}),
         ...(engine.engine === 'my-hermes' && engine.profile ? { hermesProfile: engine.profile } : {}),
       });
-      if (r.ok) onDone(r.bot);
+      if (r.ok) {
+        await attachFolders(folders, r.bot, engine.engine === 'claude-sdk', t);
+        onDone(r.bot);
+      }
       // Declined in main's My Hermes confirm: the form stays as it was.
       else if (r.code !== 'cancelled') setError(r.message || t('settings.factory.addBotFailed'));
     } catch (err) {
@@ -711,6 +723,12 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
           <WorksIn name={teamMode ? null : name} t={t} labelled />
         </div>
       )}
+      {!teamMode && engine.engine === 'claude-sdk' && folders.available && (
+        <div className="flex items-start gap-2 text-[12px] text-[var(--text-sub)]">
+          <span className="w-[120px] shrink-0 pt-[3px]">{t('bots.connected.formLabel')}</span>
+          <NewBotFolders state={folders} t={t} disabled={busy} />
+        </div>
+      )}
       <div className="flex items-center gap-2 text-[12px] text-[var(--text-sub)]">
         <span className="w-[120px] shrink-0">{t('settings.factory.addBotRepo')}</span>
         <AddBotRepoRow view={repo.view} t={t} busy={busy} onChoose={() => void repo.choose()} onNone={repo.chooseNone} onRecheck={repo.recheck} labelled />
@@ -727,7 +745,7 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
           text={confirmOn === 'team' ? t('settings.factory.addTeamTurnsOn') : t('settings.factory.addBotTurnsOn', { name: typedName ?? '' })}
           confirmLabel={t('settings.factory.addBotTurnOnAndAdd')}
           cancelLabel={t('settings.factory.cancel')}
-          busy={busy}
+          busy={busy || (confirmOn === 'bot' && folders.busy)}
           tone="primary"
           onConfirm={() => void (confirmOn === 'team' ? addTeam(true) : add(true))}
           onCancel={() => setConfirmOn(null)}
@@ -747,10 +765,11 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
             {t('settings.factory.addTeam')}
           </Button>
         </div>
-      ) : (
+      ) : (<>
+        {/* On a line of their own: beside the buttons they break in two. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><BotImportButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /><BotImportAppsButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /></div>
         <div className="flex items-center justify-end gap-1.5">
           {blocked && <span data-testid="factory-add-bot-blocked" className="mr-auto min-w-0 truncate text-[11px] text-[var(--text-muted)]">{t(blocked, { max: BOT_NAME_MAX })}</span>}
-          <span className={`flex items-center gap-3 ${blocked ? '' : 'mr-auto'}`}><BotImportButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /><BotImportAppsButton workspaceId={workspaceId || null} t={t} onAdded={() => onDone()} /></span>
           {canTeam && (
             <Button
               size="sm"
@@ -769,12 +788,12 @@ export function AddBotForm(props: AddBotFormProps): React.ReactElement {
             variant="primary"
             data-testid="factory-add-bot-submit"
             onClick={() => (props.botsOff ? setConfirmOn('bot') : void add(false))}
-            disabled={busy || blocked !== null}
+            disabled={busy || folders.busy || blocked !== null}
           >
             {t('settings.factory.addBotSubmit')}
           </Button>
         </div>
-      )}
+      </>)}
     </div>
   );
 }

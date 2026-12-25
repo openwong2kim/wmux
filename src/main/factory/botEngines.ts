@@ -36,7 +36,7 @@ import type { BrainAdapter } from '../deck/BrainAdapter';
 import { ClaudeSdkAdapter } from '../deck/ClaudeSdkAdapter';
 import { AcpBrainAdapter } from '../deck/AcpBrainAdapter';
 import { dataSuffix } from '../../shared/constants';
-import { getBotStore } from './botStore';
+import { everyConnectedFolder, getBotStore } from './botStore';
 import { isExecutableFile, resolveClaudeExecutable } from '../claude/resolveClaudeExecutable';
 import { botRepoReadRoot } from './botRepoRead';
 import { recordBotAuthSource, resolveBotClaudeAuth, type BotClaudeAuth } from './claudeApiKey';
@@ -222,7 +222,7 @@ export function createDefaultBotEngineFactory(deps: DefaultBotEngineDeps = {}): 
             // main), and keeps files in its work folder (botFiles.ts); where the
             // OS sandbox runs, it also runs commands there (botExec.ts). Both are
             // checked again on every turn.
-            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true, takeSearch: (peek) => {
+            bot: { ...bot, repoRoot: botRepoReadRoot(input.profile), auth: claudeAuth, onAuthSeen, exec: () => execSupport(claudeExecutable()), folder: () => workFolderOf(input.profile.id), connected: () => getBotStore()?.get(input.profile.id)?.connected ?? [], closedToCommands: everyConnectedFolder, onExecFailed: (version) => markBotExecFailed(claudeExecutable(), version), commandReviewer, web: () => getBotStore()?.get(input.profile.id)?.web === true, takeSearch: (peek) => {
               let ok = false;
               getBotStore()?.mutateUsage(input.profile.id, (u) => { ok = takeSearch(u, Date.now(), peek); });
               return ok;

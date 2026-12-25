@@ -539,6 +539,14 @@ describe('buildBots', () => {
     expect(openApprovalsBy([open], VERIFIER)).toBe(0);
   });
 
+  it('a skill to read counts on its bot\'s needs-you count and waits there, until it is decided', () => {
+    const line = (state: 'open' | 'resolved') => card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', state, threadId: `dm:${LEAD}` as RoomCard['threadId'], refs: { botId: LEAD }, notice: { code: 'skill.toRead', args: { skill: 'x' } } });
+    const open = line('open');
+    const lead = (c: RoomCard) => { const m = buildBots(input({ cards: new Map([['w1', [c]]]) })).conversations.find((x) => x.id === `bot:${LEAD}`); return m?.kind === 'bot' ? [m.needsYou, (m.waiting ?? []).map((w) => w.card.id)] : null; };
+    expect(lead(open)).toEqual([1, [open.id]]);
+    expect(lead(line('resolved'))).toEqual([0, []]);
+  });
+
   it('read-only (bots paused): the rows are kept, nothing is counted', () => {
     const cards = new Map<string, RoomCard[]>([['w1', [card({ workspaceId: 'w1', actor: bot('w1', LEAD), kind: 'question', state: 'open' })]]]);
     const m = buildBots(input({ cards, readOnly: true, botTaskOf: { t1: LEAD }, workerClass: { t1: 'needsYou' } }));

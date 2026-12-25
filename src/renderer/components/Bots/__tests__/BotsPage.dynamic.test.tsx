@@ -585,6 +585,50 @@ describe('Bots page', () => {
     expect(q<HTMLButtonElement>('[data-bots-first-start]')!.disabled).toBe(false);
   });
 
+  it('first screen: Start waits while a picked folder is looked at', async () => {
+    bots = [];
+    seedRooms();
+    let picked: (r: unknown) => void = () => undefined;
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { connected: { pick: () => new Promise((r) => { picked = r; }), attach: vi.fn() } } });
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    await render(<BotsPage engine={{ readiness: async () => ({ ready: true }), login: async () => undefined }} />);
+    await act(async () => { await Promise.resolve(); });
+    const input = q<HTMLInputElement>('[data-bots-first-name]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const go = () => document.querySelector<HTMLButtonElement>('[data-bots-first-start]')!;
+    expect(go().disabled).toBe(false);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="new-bot-folder-add"]')!.click());
+    expect(go().disabled).toBe(true);
+    await act(async () => { picked({ ok: true, folder: { token: 't', path: '/h/docs', shown: '~/docs' } }); });
+    expect(go().disabled).toBe(false);
+    expect(document.querySelector('[data-new-bot-folder="/h/docs"]')).not.toBeNull();
+  });
+
+  it('the add form: Add waits while a picked folder is looked at', async () => {
+    seedRooms();
+    let picked: (r: unknown) => void = () => undefined;
+    vi.stubGlobal('electronAPI', { web: { status: vi.fn(async () => ({ running: false })) }, factory: { connected: { pick: () => new Promise((r) => { picked = r; }), attach: vi.fn() } } });
+    setFactoryBotPort({ ...port, create: vi.fn() } as unknown as FactoryBotPort);
+    await render(<BotsPage />);
+    await act(async () => { await Promise.resolve(); });
+    openAddBot();
+    const input = document.querySelector<HTMLInputElement>('[data-testid="factory-add-bot-name"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Ada');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const go = () => document.querySelector<HTMLButtonElement>('[data-testid="factory-add-bot-submit"]')!;
+    expect(go().disabled).toBe(false);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="new-bot-folder-add"]')!.click());
+    expect(go().disabled).toBe(true);
+    await act(async () => { picked({ ok: true, folder: { token: 't', path: '/h/docs', shown: '~/docs' } }); });
+    expect(go().disabled).toBe(false);
+    expect(document.querySelector('[data-new-bot-folder="/h/docs"]')).not.toBeNull();
+  });
+
   it('first screen: bots on an API key with none usable hold Start and offer Settings › Bots, not a sign-in', async () => {
     bots = [];
     seedRooms();
@@ -1954,6 +1998,25 @@ describe('Bots page', () => {
     expect(useStore.getState().botsWorkerPanel?.workspaceId).toBe('t1');
     expect(q('[data-bots-worker-panel="t1"]')).not.toBeNull();
     act(() => useStore.getState().setBotsWorkerPanel(null));
+  });
+
+  it('a skill to read keeps its button beside other system lines, and opens there', async () => {
+    const windowOpen = vi.fn(async () => ({ ok: false, error: 'gone' }));
+    const had = (window as unknown as { electronAPI?: object }).electronAPI;
+    (window as unknown as { electronAPI: unknown }).electronAPI = { ...had, factory: { ...(had as { factory?: object } | undefined)?.factory, skills: { windowOpen, windowDecide: vi.fn() } } };
+    try {
+      for (const [at, code] of [[500, 'skill.toRead'], [501, 'skill.archived']] as const) {
+        cards.push(card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', title: code, refs: { botId: LEAD }, ...(code === 'skill.toRead' ? { state: 'open' as const } : {}), notice: { code, args: { skill: 'report', version: '1.0.0', review: 'skr-1' } }, at }));
+      }
+      seedRooms();
+      await render(<BotsPage />);
+      act(() => q('[data-bots-row="group:grp-000000a1"]')!.click());
+      await act(async () => { (q('[data-bots-card-read-skill]') as HTMLButtonElement).click(); });
+      expect(windowOpen).toHaveBeenCalledWith({ kind: 'review', id: 'skr-1' });
+      expect(document.querySelector('[data-testid="skill-window"]')?.textContent).toContain('gone');
+    } finally {
+      (window as unknown as { electronAPI: unknown }).electronAPI = had;
+    }
   });
 
   it('the "Worker paused (resumable)" card offers Resume while its task\'s worker is resumable', async () => {

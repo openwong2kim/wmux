@@ -44,7 +44,7 @@
 // cut by a quit does, and every engine session is ended. Queued wakes stay
 // queued until the factory is on again.
 
-import { suggestionOfMessage } from './lookPending';
+import { suggestionOnWake } from './lookPending';
 import { LOOK_LIMITS } from '../../shared/botLookAround';
 import { getAccessRequestStore } from './accessRequests';
 import { heldGoogleRule, isGoogleFactKind } from '../../shared/googleTriggers';
@@ -88,7 +88,7 @@ import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from
 import { endHandsOnLifecycle } from './handGrants';
 import { noteOwnerAddresses, noteOwnerCards } from './webAddresses';
 import { clearSources } from './botWeb';
-import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type HeldBack } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 
 /** The wakes the owner started: a My Hermes bot that is not sent one says
  *  why in the room (BotRuntime.runTurn). */
@@ -124,6 +124,8 @@ export interface BotSessionRecord {
   /** It may hold a signed-in task's data, so it searches nothing
    *  (conversationMarks.ts conversationMaybeSignedIn). */
   maybeSignedIn?: true;
+  /** conversationMarks.ts ConversationNote. */
+  notes?: ConversationNote[];
   updatedAt: number;
 }
 
@@ -174,6 +176,7 @@ export class BotSessionStore {
         ...(typeof r.signedIn === 'boolean' ? { signedIn: r.signedIn } : {}),
         ...(typeof r.conversation === 'string' && r.conversation ? { conversation: r.conversation } : {}),
         ...(r.maybeSignedIn === true ? { maybeSignedIn: true as const } : {}),
+        ...(Array.isArray(r.notes) ? { notes: r.notes.filter((n): n is ConversationNote => n === 'connectedRead' || n === 'noSearch') } : {}),
         updatedAt: r.updatedAt as number,
       });
     }
@@ -459,9 +462,10 @@ export function savedMarks(rec: Pick<BotSessionRecord, 'tainted' | 'signedIn'>):
   return { tainted: tainted || rec.signedIn === true, signedIn: rec.signedIn ?? false };
 }
 
-function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn'> {
+function savedConversation(botId: string): Pick<BotSessionRecord, 'conversation' | 'maybeSignedIn' | 'notes'> {
   const id = conversationId(botId);
-  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}) };
+  const notes = conversationNotes(botId);
+  return { ...(id ? { conversation: id } : {}), ...(maybeSignedInNoted(botId) ? { maybeSignedIn: true as const } : {}), ...(notes.length > 0 ? { notes } : {}) };
 }
 
 /** The marks `rec` holds with `m` added (none taken away). */
@@ -827,11 +831,11 @@ export class BotRuntime {
   ): WakeItem | null {
     const profile = this.deps.store.get(botId);
     if (!profile) return null;
-    const suggestion = opts.text !== undefined ? suggestionOfMessage(botId, opts.text) : undefined;
+    const suggestion = opts.text !== undefined ? suggestionOnWake(botId, opts.text) : {};
     const reason: WakeReason = opts.text !== undefined
       ? {
           kind: 'human',
-          ...(suggestion ? { suggestion } : {}),
+          ...suggestion,
           text: opts.text,
           source: opts.source ?? 'desktop',
           ...(opts.clientMessageId ? { clientMessageId: opts.clientMessageId } : {}),
@@ -1456,6 +1460,7 @@ export class BotRuntime {
       routine: opts.routine === true,
       ...(saved?.conversation ? { id: saved.conversation } : {}),
       ...(saved?.maybeSignedIn ? { maybeSignedIn: true } : {}),
+      ...(saved?.notes ? { notes: saved.notes } : {}),
       other: !!saved && this.lastOwn.has(profile.id) && this.lastOwn.get(profile.id) !== saved.sessionId,
     });
     // The old one is let go only now that the new one runs.
@@ -1677,6 +1682,8 @@ export class BotRuntime {
         ownPrompt = ownHermesPrompt(item.reason.kind === 'human' ? item.reason.text : routine?.prompt ?? '');
       }
       if ((!s.live.ephemeral || cleanOwn) && this.wakeTainted(item)) markConversation(botId, 'tainted');
+      // On disk before the bot reads the words; a failed save fails the turn.
+      if (item.reason.kind === 'human' && item.reason.noSearch) await noteConversationSaved(botId, ['noSearch']);
       // What a signed-in task's worker read reaches this conversation now,
       // a guest's conversation of its own included (a wake of unknown
       // provenance runs there; its marks are never saved). A wake that
