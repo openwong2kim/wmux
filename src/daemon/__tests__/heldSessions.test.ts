@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HOLD_RESTAMP_MS, stampHeld, suspendedClockMs } from '../heldSessions';
+import { HOLD_RESTAMP_MS, stampHeld, storeCapSkipped, suspendedClockMs } from '../heldSessions';
 import type { DaemonSession } from '../types';
 
 function suspended(overrides: Partial<DaemonSession> = {}): DaemonSession {
@@ -51,5 +51,22 @@ describe('held suspended sessions', () => {
     expect(suspendedClockMs(suspended({ heldAt: new Date(now).toISOString() }))).toBe(now);
     expect(suspendedClockMs(suspended({ heldAt: '2026-09-01T00:00:00.000Z' }))).toBe(activity);
     expect(suspendedClockMs(suspended({ heldAt: 'garbage' }))).toBe(activity);
+  });
+});
+
+describe('a session the recovery cap skipped', () => {
+  const now = Date.parse('2026-10-20T12:00:00.000Z');
+
+  it.each(['attached', 'detached'] as const)('one a crash left %s is stored, and its TTL starts now', (state) => {
+    const record = suspended({ state });
+    expect(storeCapSkipped(record, now)).toBe(true);
+    expect(record.state).toBe('suspended');
+    expect(suspendedClockMs(record)).toBe(now);
+  });
+
+  it('one stored already keeps its clock', () => {
+    const record = suspended();
+    expect(storeCapSkipped(record, now)).toBe(false);
+    expect(record.heldAt).toBeUndefined();
   });
 });

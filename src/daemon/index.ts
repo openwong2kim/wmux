@@ -292,7 +292,7 @@ import { startHangWatchdog } from './hangWatchdog';
 import { newerTimestamp } from './util/idleAnchor';
 import type { DaemonSession, DaemonState } from './types';
 import { retireAdopted, withDiskOnlySessions } from './diskOnlySessions';
-import { releaseCoreHold, stampHeld } from './heldSessions';
+import { storeCapSkipped, releaseCoreHold, stampHeld } from './heldSessions';
 import { suspendedListEntry } from './suspendedListEntry';
 import { createPromoteOnce, type PromoteResult } from './promoteOnce';
 import type { DaemonEvent, DaemonCreateSessionParams, DaemonDestroySessionParams, DaemonDestroySessionTree, DaemonSessionIdParams, DaemonResizeParams, DaemonSetResumeBindingParams } from '../shared/rpc';
@@ -2475,13 +2475,15 @@ async function recoverSessions(
   // each one confirms the identity and kills right after that check, and the
   // loop waits for a session's entry before recreating it. WSL and
   // scheduled-run sessions keep their own paths below.
+  // The sessions the cap skipped come last: only their promote waits for them.
   const leftoverShells = rebooted
     ? new Map<string, Promise<void>>()
     : startLeftoverShellReaps(
       state.sessions.filter((s) =>
-        s.state !== 'dead' && s.state !== 'suspended' && recoverableIds.has(s.id)
+        s.state !== 'dead' && s.state !== 'suspended'
         && !automationRunPtyIds.has(s.id) && !isWslShell(s.cmd)
-        && leftoverReapEligible(s, sameBootProven)),
+        && leftoverReapEligible(s, sameBootProven))
+        .sort((a, b) => Number(recoverableIds.has(b.id)) - Number(recoverableIds.has(a.id))),
       {
         limit: 6,
         isAlive: (pid) => ProcessMonitor.isAlive(pid),
@@ -2495,13 +2497,13 @@ async function recoverSessions(
         }),
       },
     );
+  leftoverShellStops = leftoverShells;
   // A WSL shell the previous daemon left running on this same boot: stopped,
   // identity-checked, before its record becomes a placeholder (the reaps above
   // leave WSL out). Whether the placeholder is then held or promoted later,
   // nothing may start a second shell beside the first.
   const reapWslSurvivor = async (session: DaemonSession): Promise<void> => {
-    if (rebooted || session.state === 'suspended' || !recoverableIds.has(session.id)
-      || !leftoverReapEligible(session, sameBootProven)) return;
+    if (rebooted || session.state === 'suspended' || !leftoverReapEligible(session, sameBootProven)) return;
     await reapIfIdentityConfirmed({ pid: session.pid, cmd: session.cmd,
       storedCreatedAtFt: session.pidCreatedAtFt, storedStartTime: session.pidStartTime, storedStartKernel: session.pidStartKernel,
       reason: `WSL recovery of ${session.id}` });
@@ -2590,9 +2592,16 @@ async function recoverSessions(
       continue;
     }
 
-    // Cap-skipped: leave session untouched in state.sessions. It will be
-    // re-evaluated on the next launch.
-    if (!recoverableIds.has(session.id)) continue;
+    // Cap-skipped: it stays on disk as a stored session, which its pane
+    // starts when it is shown. Its leftover shell is stopped meanwhile;
+    // promoteSession waits for that.
+    if (!recoverableIds.has(session.id)) {
+      if (storeCapSkipped(session, Date.now())) {
+        session.bufferDumpPath ??= stateWriter.getBufferDumpPath(session.id);
+        changed = true;
+      }
+      continue;
+    }
 
     // #3049 — a plain user shell main listed waits, like a WSL placeholder,
     // for main to start it with its credentials (sessions.json holds none).
@@ -4084,6 +4093,7 @@ function registerRpcHandlers(
       return { ok: true, alreadyActive: true };
     }
 
+    await leftoverShellStops.get(sessionId);
     const state = stateWriter.load();
     const session = sessionManager.getPendingRecovery(sessionId) ?? state.sessions.find((s) => s.id === sessionId && s.state === 'suspended');
     if (!session) {
@@ -10331,6 +10341,8 @@ let activeEventLogFormatVersion: number | undefined = undefined;
 let cachedBootId: string | undefined;
 /** Records recovery left on disk without managing them (see diskOnlySessions.ts). */
 let diskOnlySessions: DaemonSession[] = [];
+/** Recovery's stops of the shells a previous daemon left, by session: none is started before its own has settled. */
+let leftoverShellStops: ReadonlyMap<string, Promise<void>> = new Map();
 
 /** What every save writes: the managed sessions, then the disk-only records they have not taken. */
 /** Why a daemon writer must not type into `id` now (folderTrustState.ts):
